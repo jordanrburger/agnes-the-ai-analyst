@@ -1357,3 +1357,26 @@ def test_the_agent_owner_sees_the_names_of_only_the_channels_they_belong_to(worl
 
     assert view["channel_count"] == 2
     assert view["channels"] == [{"id": mine["id"], "name": "Pricing"}]
+
+
+def test_thread_state_is_content_free_and_goes_dark_for_anyone_who_is_not_a_live_member(world):
+    channel = _make_channel(world)
+    channel_id = channel["id"]
+    _add_member(world, channel_id, "bob")
+    thread = _thread(world, channel_id)
+    _post(world, thread["id"], "alice", "secret plan")
+    path = f"/api/v1/chat-channel-threads/{thread['id']}/state"
+
+    seen = _call(world, "GET", path, "bob")
+    assert seen.status_code == 200
+    assert seen.json() == {"source": "server", "last_seq": 1, "read_seq": 0, "thread_closed": False, "turn": None}
+    assert "secret plan" not in seen.text
+
+    outsider = _call(world, "GET", path, "carol")
+    assert outsider.status_code == 404 and outsider.json()["detail"]["code"] == "thread_not_found"
+
+    removed = _call(world, "DELETE", f"/api/v1/chat-channels/{channel_id}/members/{world.people['bob'].id}")
+    assert removed.status_code == 204
+    gone = _call(world, "GET", path, "bob")
+    assert gone.status_code == 404 and gone.json() == outsider.json()
+    assert "secret plan" not in gone.text

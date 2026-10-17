@@ -26799,6 +26799,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/chat-channel-threads/{thread_id}/state": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Thread State
+         * @description The content-free state of a thread for a client that polls: its last message number, the caller's read position, whether it is closed, and the turn running in it, if any. It checks the switch, the credential and the caller's live membership on every call; whether the caller may read the channel's data right now is answered from a cache of at most a minute, so a change is seen by the next call to `messages`, which always checks. A client reads the messages only when this state moved.
+         */
+        get: operations["get_thread_state_api_v1_chat_channel_threads__thread_id__state_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/chat-channel-turns/{turn_id}": {
         parameters: {
             query?: never;
@@ -37913,6 +37933,22 @@ export interface components {
              */
             unread: number;
         };
+        /** ChatChannelThreadStateOut */
+        ChatChannelThreadStateOut: {
+            /** Last Seq */
+            last_seq: number;
+            /** Read Seq */
+            read_seq: number;
+            /**
+             * Source
+             * @default server
+             * @constant
+             */
+            source: "server";
+            /** Thread Closed */
+            thread_closed: boolean;
+            turn?: components["schemas"]["ChatChannelTurnStateOut"] | null;
+        };
         /** ChatChannelTurnOut */
         ChatChannelTurnOut: {
             /** Actor Name */
@@ -37938,6 +37974,17 @@ export interface components {
             status: string;
             /** Thread Id */
             thread_id: string;
+        };
+        /** ChatChannelTurnStateOut */
+        ChatChannelTurnStateOut: {
+            /** Actor User Id */
+            actor_user_id: string;
+            /** Id */
+            id: string;
+            /** Kind */
+            kind: string;
+            /** Status */
+            status: string;
         };
         /** ChatChannelUpdateBody */
         ChatChannelUpdateBody: {
@@ -113517,6 +113564,53 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ChatChannelReadOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_thread_state_api_v1_chat_channel_threads__thread_id__state_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                thread_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChatChannelThreadStateOut"];
                 };
             };
             /** @description Not authenticated */

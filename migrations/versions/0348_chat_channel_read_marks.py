@@ -32,6 +32,11 @@ def upgrade() -> None:
             nullable=False,
         ),
     )
+    op.execute(
+        "UPDATE chat_channel_members m SET joined_seq_by_thread = COALESCE("
+        "(SELECT jsonb_object_agg(t.id, t.message_seq) FROM chat_channel_threads t WHERE t.channel_id = m.channel_id), "
+        "'{}'::jsonb)"
+    )
 
 
 def downgrade() -> None:

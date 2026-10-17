@@ -98,7 +98,9 @@
     thread: null,
     bySeq: new Map(),
     firstSeq: 0,
-    shownTo: 0,
+    fetchedTo: 0,
+    seenTo: 0,
+    observer: null,
     readSeq: 0,
     markedSeq: 0,
     marking: null,
@@ -215,15 +217,41 @@
     S.railTimer = null;
   }
 
+  function makeObserver() {
+    if (typeof IntersectionObserver !== "function") return null;
+    const steps = [];
+    for (let i = 0; i <= 20; i += 1) steps.push(i / 20);
+    return new IntersectionObserver(
+      (entries) => {
+        let moved = false;
+        for (const entry of entries) {
+          if (!entry.isIntersecting) continue;
+          const reachedEnd = entry.intersectionRect.bottom >= entry.boundingClientRect.bottom - 2;
+          if (entry.intersectionRatio < 0.5 && !reachedEnd) continue;
+          const seq = Number(entry.target.dataset.seq);
+          if (seq > S.seenTo) {
+            S.seenTo = seq;
+            moved = true;
+          }
+        }
+        if (moved) maybeMarkRead();
+      },
+      { root: el("cc-scroll"), threshold: steps }
+    );
+  }
+
   function resetThreadState() {
     S.threadGen += 1;
     clearTimeout(S.pollTimer);
     S.pollTimer = null;
+    if (S.observer) S.observer.disconnect();
+    S.observer = makeObserver();
     S.threadId = null;
     S.thread = null;
     S.bySeq = new Map();
     S.firstSeq = 0;
-    S.shownTo = 0;
+    S.fetchedTo = 0;
+    S.seenTo = 0;
     S.readSeq = 0;
     S.markedSeq = 0;
     S.turn = null;
@@ -237,7 +265,38 @@
     setText(el("cc-error"), "");
     el("cc-input").value = "";
     el("cc-ask").checked = false;
+    el("cc-rename-input").value = "";
+    closeRename();
   }
+
+  function exitChannelMode() {
+    if (!shell.classList.contains("is-channel") && view.hidden) return;
+    S.channelGen += 1;
+    S.locked = false;
+    stopTimers();
+    resetThreadState();
+    S.channelId = null;
+    S.channel = null;
+    S.threads = [];
+    S.closedThreads = null;
+    S.closedOpen = false;
+    S.listFailures = 0;
+    S.sending = null;
+    S.stopping = false;
+    clearChildren(el("cc-thread-list"));
+    clearChildren(el("cc-closed-list"));
+    el("cc-empty").hidden = true;
+    setText(el("cc-status"), "");
+    setText(el("cc-thread-error"), "");
+    shell.classList.remove("is-channel");
+    view.hidden = true;
+    if (window.railAgents && typeof window.railAgents.markActiveChannel === "function") {
+      window.railAgents.markActiveChannel(null);
+    }
+    syncUrl();
+  }
+
+  window.agnesChannels = { exit: exitChannelMode };
 
   function lock(code) {
     S.locked = true;
@@ -249,6 +308,7 @@
     S.thread = null;
     S.threadId = null;
     S.bySeq = new Map();
+    if (S.observer) S.observer.disconnect();
     clearChildren(el("cc-messages"));
     clearChildren(el("cc-thread-list"));
     clearChildren(el("cc-closed-list"));
@@ -443,21 +503,51 @@
     S.pollTimer = setTimeout(poll, pollDelay());
   }
 
+  function turnKey(turn) {
+    return turn ? `${turn.id}:${turn.status}` : "";
+  }
+
+  function stateMoved(state) {
+    return (
+      Number(state.last_seq || 0) > S.fetchedTo ||
+      !!state.thread_closed !== S.threadClosed ||
+      turnKey(state.turn) !== turnKey(S.turn)
+    );
+  }
+
+  function advanceFetched(page) {
+    const rows = page.data || [];
+    for (const row of rows) S.fetchedTo = Math.max(S.fetchedTo, Number(row.seq));
+    if (!page.has_more) S.fetchedTo = Math.max(S.fetchedTo, Number(page.last_seq || 0));
+  }
+
+  async function fetchNew(tok) {
+    let more = true;
+    while (more) {
+      const page = await api(
+        "GET",
+        `/api/v1/chat-channel-threads/${enc(S.threadId)}/messages?after_seq=${S.fetchedTo}&limit=${FETCH_LIMIT}`
+      );
+      if (!fresh(tok)) return false;
+      applyPage(page);
+      advanceFetched(page);
+      more = !!page.has_more;
+    }
+    return true;
+  }
+
   async function poll() {
     if (S.locked || !S.threadId) return;
     const tok = token();
     if (S.pollingFor === tok.t) return;
     S.pollingFor = tok.t;
     try {
-      let more = true;
-      while (more) {
-        const page = await api(
-          "GET",
-          `/api/v1/chat-channel-threads/${enc(S.threadId)}/messages?after_seq=${S.shownTo}&limit=${FETCH_LIMIT}`
-        );
-        if (!fresh(tok)) return;
-        applyPage(page);
-        more = !!page.has_more;
+      const state = await api("GET", `/api/v1/chat-channel-threads/${enc(S.threadId)}/state`);
+      if (!fresh(tok)) return;
+      if (stateMoved(state)) {
+        if (!(await fetchNew(tok))) return;
+      } else {
+        S.readSeq = Math.max(S.readSeq, state.read_seq || 0);
       }
       S.pollFailures = 0;
     } catch (err) {
@@ -536,10 +626,11 @@
         }
       }
       list.insertBefore(node, before);
+      if (S.observer) S.observer.observe(node);
     }
     const seqs = [...S.bySeq.keys()];
     S.firstSeq = Math.min(...seqs);
-    S.shownTo = Math.max(...seqs);
+    if (!S.observer) S.seenTo = Math.max(...seqs);
     paintEarlier();
     if (stick) scrollToBottom();
     return true;
@@ -632,14 +723,22 @@
     show(composer, true);
   }
 
-  async function markRead() {
+  function markTarget() {
+    if (S.firstSeq > S.readSeq + 1) return 0;
+    let contiguous = S.firstSeq;
+    while (S.bySeq.has(contiguous + 1)) contiguous += 1;
+    return Math.min(contiguous, S.seenTo);
+  }
+
+  async function markRead(target) {
     if (S.marking) return;
     const tok = token();
-    const target = S.shownTo;
     S.marking = tok.t;
+    let marked = false;
     try {
       const result = await api("POST", `/api/v1/chat-channel-threads/${enc(S.threadId)}/read`, { seq: target });
       if (!fresh(tok)) return;
+      marked = true;
       S.readSeq = Math.max(S.readSeq, result.read_seq);
       S.markedSeq = Math.max(S.markedSeq, target);
       for (const list of [S.threads, S.closedThreads || []]) {
@@ -656,15 +755,15 @@
     } finally {
       if (S.marking === tok.t) S.marking = null;
     }
-    if (fresh(tok) && S.shownTo > S.markedSeq && S.shownTo > S.readSeq) maybeMarkRead();
+    if (marked && fresh(tok)) maybeMarkRead();
   }
 
   function maybeMarkRead() {
     if (S.locked || !S.threadId || !S.bySeq.size) return;
     if (document.visibilityState !== "visible" || view.hidden) return;
-    if (S.firstSeq > S.readSeq + 1) return;
-    if (S.shownTo <= S.readSeq || S.shownTo <= S.markedSeq) return;
-    markRead();
+    const target = markTarget();
+    if (target <= S.readSeq || target <= S.markedSeq) return;
+    markRead(target);
   }
 
   async function loadEarlier() {
@@ -720,25 +819,10 @@
       S.thread = thread;
       S.threadClosed = !!thread.closed_at;
       S.readSeq = thread.read_seq || 0;
-      const start = Math.max(0, Number(thread.message_count || 0) - PAGE);
-      const page = await api(
-        "GET",
-        `/api/v1/chat-channel-threads/${enc(threadId)}/messages?after_seq=${start}&limit=${FETCH_LIMIT}`
-      );
-      if (!fresh(tok)) return;
-      applyPage(page);
+      S.fetchedTo = Math.max(0, Number(thread.message_count || 0) - PAGE);
+      if (!(await fetchNew(tok))) return;
       scrollToBottom();
       paintThreads();
-      let more = !!page.has_more;
-      while (more) {
-        const next = await api(
-          "GET",
-          `/api/v1/chat-channel-threads/${enc(threadId)}/messages?after_seq=${S.shownTo}&limit=${FETCH_LIMIT}`
-        );
-        if (!fresh(tok)) return;
-        applyPage(next);
-        more = !!next.has_more;
-      }
       maybeMarkRead();
       schedulePoll();
     } catch (err) {

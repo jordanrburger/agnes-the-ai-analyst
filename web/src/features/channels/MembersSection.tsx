@@ -145,7 +145,7 @@ export function MembersSection({
                     {mayRemove(member) && (
                       <Button
                         type="button"
-                        variant="secondary"
+                        variant="danger"
                         size="small"
                         disabled={busy}
                         onClick={() => setRemoving(member)}

@@ -141,8 +141,8 @@
 }
 
 .cc-thread-row[aria-current="true"] {
-  color: var(--ds-text-primary);
-  background: var(--ds-primary-light);
+  color: var(--ds-state-selected-ink);
+  background: var(--ds-state-selected-bg);
   font-weight: 600;
 }
 

@@ -325,6 +325,9 @@ def readable_refusal(
     return None
 
 
+UNBOUNDED_LIST_LIMIT = 2**31 - 1
+
+
 def runnable_channel_agents(user_id: str) -> list[dict]:
     from src.repositories import agents_repo, resource_grants_repo
 
@@ -371,7 +374,7 @@ def scope_options(user_id: str, agent_id: str) -> dict[str, list[dict]]:
     members = data_packages_repo().list_member_ids_bulk()
     packages = [
         {"id": p["id"], "name": p["name"], "table_count": len(members.get(p["id"], []))}
-        for p in data_packages_repo().list(limit=1000)
+        for p in data_packages_repo().list(limit=UNBOUNDED_LIST_LIMIT)
         if members.get(p["id"]) and all(tid in open_tables for tid in members[p["id"]])
     ]
     return {

@@ -823,6 +823,49 @@ class ChatChannelsPgRepository:
             for r in rows
         ]
 
+    def thread_state(self, thread_id: str, user_id: str) -> dict | None:
+        with self._engine.connect() as conn:
+            row = (
+                conn.execute(
+                    sa.text(
+                        "SELECT t.channel_id, t.message_seq, (t.closed_at IS NOT NULL) AS closed, "
+                        "GREATEST(COALESCE((m.joined_seq_by_thread ->> t.id)::bigint, 0), "
+                        "COALESCE(r.last_read_seq, 0)) AS read_seq, "
+                        "u.id AS turn_id, u.kind AS turn_kind, u.status AS turn_status, "
+                        "u.actor_user_id AS turn_actor_user_id "
+                        "FROM chat_channel_threads t "
+                        "JOIN chat_channel_members m ON m.channel_id = t.channel_id "
+                        "AND m.user_id = :u AND m.left_at IS NULL "
+                        "LEFT JOIN chat_channel_read_marks r ON r.thread_id = t.id AND r.user_id = :u "
+                        "LEFT JOIN LATERAL (SELECT id, kind, status, actor_user_id FROM chat_channel_turns "
+                        "WHERE thread_id = t.id AND status = 'running' LIMIT 1) u ON TRUE "
+                        "WHERE t.id = :t"
+                    ),
+                    {"t": thread_id, "u": user_id},
+                )
+                .mappings()
+                .first()
+            )
+        if row is None:
+            return None
+        last_seq = int(row["message_seq"])
+        return {
+            "channel_id": row["channel_id"],
+            "last_seq": last_seq,
+            "read_seq": min(int(row["read_seq"]), last_seq),
+            "thread_closed": bool(row["closed"]),
+            "turn": (
+                {
+                    "id": row["turn_id"],
+                    "kind": row["turn_kind"],
+                    "status": row["turn_status"],
+                    "actor_user_id": row["turn_actor_user_id"],
+                }
+                if row["turn_id"] is not None
+                else None
+            ),
+        }
+
     def list_channels_for_agent_member(self, agent_id: str, user_id: str) -> list[dict]:
         with self._engine.connect() as conn:
             rows = (

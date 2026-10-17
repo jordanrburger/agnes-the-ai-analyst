@@ -3,3 +3,4 @@
 
 ### Changed
 - The thread messages endpoint of Chat Channels also returns the thread's last message number, the caller's read position and the content-free state of a running turn, and records at most one audit row per person and thread every five minutes instead of one per request, so polling does not flood the audit log.
+- The channel view polls a cheap `GET /api/v1/chat-channel-threads/{id}/state` (last message number, read position, closed flag, running turn; one query instead of a full authorized read) and loads messages only when it moves. The scope picker of a new channel lists every eligible data package, and a person who was already a member when read marks arrived starts with every existing message read.

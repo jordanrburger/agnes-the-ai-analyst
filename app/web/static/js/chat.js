@@ -7911,7 +7911,14 @@ document.addEventListener("agnes:agent-conversations-updated", async () => {
   if (reconciled && reconciled.ok && !reconciled.superseded) _markMainConversationRead(chatId);
 });
 
+function _leaveChannelMode() {
+  if (typeof window.agnesChannels === "object" && window.agnesChannels !== null && typeof window.agnesChannels.exit === "function") {
+    window.agnesChannels.exit();
+  }
+}
+
 async function newChat(agentSlug, artifactId, { ask = false, dockVersion = null, attachUploadIds = [], onAttached = null } = {}) {
+  _leaveChannelMode();
   _flushUserNoteDismissals();
   await _releaseEmptyCurrentSession();
   const following = _chipsThatFollowANewChat();
@@ -8895,6 +8902,7 @@ function _awaitingSubmitAnswer(chatId) {
  * the pre-conversation hero with a dead id in hand.
  */
 async function openSession(chatId, wsUrlOverride, { restoring = false, reconnecting = false, turnInFlight: turnInFlightHint = null, turnStatus: turnStatusHint = null } = {}) {
+  if (!restoring && !reconnecting) _leaveChannelMode();
   _stopLines.delete(chatId);
   if (!reconnecting) _agentAccessRevoked.delete(chatId);
   // Claim this open. Every await below is followed by a check that we are

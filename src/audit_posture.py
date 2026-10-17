@@ -1589,6 +1589,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/v1/chat-channels/{channel_id}/threads": "exempt:self",
     "GET /api/v1/chat-channel-threads/{thread_id}": "exempt:self",
     "GET /api/v1/chat-channel-threads/{thread_id}/messages": "chat_channel.messages_read",
+    "GET /api/v1/chat-channel-threads/{thread_id}/state": "exempt:noise",
     "GET /api/v1/chat-channel-turns/{turn_id}": "exempt:self",
     "GET /api/v1/agents/{agent_slug}/allow-in-channels": "exempt:self",
     "GET /api/admin/chat-channels": "chat_channel.admin_list",

@@ -19240,6 +19240,45 @@
         "title": "ChatChannelThreadOut",
         "type": "object"
       },
+      "ChatChannelThreadStateOut": {
+        "properties": {
+          "last_seq": {
+            "title": "Last Seq",
+            "type": "integer"
+          },
+          "read_seq": {
+            "title": "Read Seq",
+            "type": "integer"
+          },
+          "source": {
+            "const": "server",
+            "default": "server",
+            "title": "Source",
+            "type": "string"
+          },
+          "thread_closed": {
+            "title": "Thread Closed",
+            "type": "boolean"
+          },
+          "turn": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ChatChannelTurnStateOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "last_seq",
+          "read_seq",
+          "thread_closed"
+        ],
+        "title": "ChatChannelThreadStateOut",
+        "type": "object"
+      },
       "ChatChannelTurnOut": {
         "properties": {
           "actor_name": {
@@ -19316,6 +19355,34 @@
           "created_at"
         ],
         "title": "ChatChannelTurnOut",
+        "type": "object"
+      },
+      "ChatChannelTurnStateOut": {
+        "properties": {
+          "actor_user_id": {
+            "title": "Actor User Id",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "status",
+          "actor_user_id"
+        ],
+        "title": "ChatChannelTurnStateOut",
         "type": "object"
       },
       "ChatChannelUpdateBody": {
@@ -162348,6 +162415,71 @@
           }
         },
         "summary": "Mark Thread Read",
+        "tags": [
+          "chat-channels"
+        ]
+      }
+    },
+    "/api/v1/chat-channel-threads/{thread_id}/state": {
+      "get": {
+        "description": "The content-free state of a thread for a client that polls: its last message number, the caller's read position, whether it is closed, and the turn running in it, if any. It checks the switch, the credential and the caller's live membership on every call; whether the caller may read the channel's data right now is answered from a cache of at most a minute, so a change is seen by the next call to `messages`, which always checks. A client reads the messages only when this state moved.",
+        "operationId": "get_thread_state_api_v1_chat_channel_threads__thread_id__state_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "thread_id",
+            "required": true,
+            "schema": {
+              "title": "Thread Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatChannelThreadStateOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Thread State",
         "tags": [
           "chat-channels"
         ]

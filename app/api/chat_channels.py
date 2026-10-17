@@ -46,8 +46,31 @@ MESSAGES_READ_AUDIT_WINDOW_SECONDS = 300
 _MESSAGES_READ_GATE = WindowedAuditGate(window_s=MESSAGES_READ_AUDIT_WINDOW_SECONDS)
 RAIL_PAUSED_TTL_SECONDS = 60
 RAIL_PAUSED_CACHE_LIMIT = 5000
-_rail_paused: dict[str, tuple[float, bool]] = {}
-_rail_paused_lock = threading.Lock()
+
+
+class _TtlCache:
+    def __init__(self, ttl_seconds: float, limit: int) -> None:
+        self._ttl = ttl_seconds
+        self._limit = limit
+        self._items: dict[Any, tuple[float, Any]] = {}
+        self._lock = threading.Lock()
+
+    def get(self, key: Any) -> tuple[bool, Any]:
+        with self._lock:
+            hit = self._items.get(key)
+        if hit is not None and hit[0] > time.monotonic():
+            return True, hit[1]
+        return False, None
+
+    def put(self, key: Any, value: Any) -> None:
+        with self._lock:
+            if len(self._items) >= self._limit:
+                self._items.clear()
+            self._items[key] = (time.monotonic() + self._ttl, value)
+
+
+_rail_paused = _TtlCache(RAIL_PAUSED_TTL_SECONDS, RAIL_PAUSED_CACHE_LIMIT)
+_readable_refusals = _TtlCache(RAIL_PAUSED_TTL_SECONDS, RAIL_PAUSED_CACHE_LIMIT)
 
 
 def require_channels_enabled() -> None:
@@ -265,6 +288,21 @@ class ChatChannelMessageListOut(BaseModel):
     read_seq: int = 0
     thread_closed: bool = False
     turn: ChatChannelTurnOut | None = None
+
+
+class ChatChannelTurnStateOut(BaseModel):
+    id: str
+    kind: str
+    status: str
+    actor_user_id: str
+
+
+class ChatChannelThreadStateOut(BaseModel):
+    source: Literal["server"] = "server"
+    last_seq: int
+    read_seq: int
+    thread_closed: bool
+    turn: ChatChannelTurnStateOut | None = None
 
 
 class ChatChannelPostedMessageOut(BaseModel):
@@ -947,6 +985,39 @@ def list_messages(thread_id: str, after_seq: int = 0, limit: int = 100, user: di
     }
 
 
+def _cached_readable_refusal(channel_id: str, user_id: str) -> str | None:
+    key = (user_id, channel_id)
+    hit, code = _readable_refusals.get(key)
+    if hit:
+        return code
+    repo = chat_channel_repo()
+    channel = repo.get_channel(channel_id)
+    if channel is None:
+        return "channel_not_found"
+    refusal = rules.readable_refusal(channel, user_id, repo.list_scope_items(channel_id))
+    code = refusal[0] if refusal is not None else None
+    _readable_refusals.put(key, code)
+    return code
+
+
+@router.get("/chat-channel-threads/{thread_id}/state", response_model=ChatChannelThreadStateOut)
+def get_thread_state(thread_id: str, user: dict = Depends(_person)) -> dict:
+    """The content-free state of a thread for a client that polls: its last message number, the caller's read position, whether it is closed, and the turn running in it, if any. It checks the switch, the credential and the caller's live membership on every call; whether the caller may read the channel's data right now is answered from a cache of at most a minute, so a change is seen by the next call to `messages`, which always checks. A client reads the messages only when this state moved."""
+    state = chat_channel_repo().thread_state(thread_id, user["id"])
+    if state is None:
+        raise _error(404, "thread_not_found")
+    code = _cached_readable_refusal(state["channel_id"], user["id"])
+    if code is not None:
+        raise _error(ADMISSION_STATUS.get(code, 409), "thread_not_found" if code == "channel_not_found" else code)
+    return {
+        "source": "server",
+        "last_seq": state["last_seq"],
+        "read_seq": state["read_seq"],
+        "thread_closed": state["thread_closed"],
+        "turn": state["turn"],
+    }
+
+
 @router.post("/chat-channel-threads/{thread_id}/read", response_model=ChatChannelReadOut)
 def mark_thread_read(thread_id: str, body: ChatChannelReadBody, user: dict = Depends(_person)) -> dict:
     """Record that the caller has read the thread up to message `seq`. Only a member who can read the thread may do it. The mark only moves forward, and a `seq` beyond the thread's last message is refused (`422 read_beyond_thread`). The effective read position never falls below the thread's last message at the moment the caller joined the channel."""
@@ -1164,17 +1235,12 @@ def _allow_view(agent_id: str, user_id: str, allowed: bool) -> dict:
 
 
 def _paused_for_rail(channel: dict, items: list[dict]) -> bool:
-    now = time.monotonic()
-    with _rail_paused_lock:
-        hit = _rail_paused.get(channel["id"])
-    if hit is not None and hit[0] > now:
-        return hit[1]
+    hit, value = _rail_paused.get(channel["id"])
+    if hit:
+        return value
     state = rules.evaluate_channel(channel, chat_channel_repo().list_members(channel["id"]), items)
     paused = state.status in (rules.STATUS_BLOCKED, rules.STATUS_AGENT_UNAVAILABLE)
-    with _rail_paused_lock:
-        if len(_rail_paused) >= RAIL_PAUSED_CACHE_LIMIT:
-            _rail_paused.clear()
-        _rail_paused[channel["id"]] = (now + RAIL_PAUSED_TTL_SECONDS, paused)
+    _rail_paused.put(channel["id"], paused)
     return paused
 
 
