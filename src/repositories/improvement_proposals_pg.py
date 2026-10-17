@@ -52,6 +52,20 @@ _JUDGEMENT = sa.text(
     "WHERE p.target_kind = 'memory' AND e.evidence_kind = 'signal' AND e.signal_kind IS NOT NULL "
     "GROUP BY e.signal_kind ORDER BY e.signal_kind"
 )
+_NORMALIZED = "lower(regexp_replace(trim({}), '\\s+', ' ', 'g'))"
+_UNBACKED_FILTER = (
+    f"p.target_kind = '{TARGET_KIND_MEMORY}' AND p.status IN {_OPEN_SQL} "
+    "AND EXISTS (SELECT 1 FROM improvement_proposal_evidence e "
+    "WHERE e.proposal_id = p.id AND e.evidence_kind = 'signal' AND e.withdrawn_at IS NULL "
+    "AND NOT EXISTS (SELECT 1 FROM memory_signals s WHERE s.source = e.source AND s.thread_id = e.thread_id "
+    f"AND s.signal_kind = e.signal_kind AND {_NORMALIZED.format('s.statement')} = "
+    f"{_NORMALIZED.format('e.statement')}))"
+)
+_UNBACKED_COUNT = sa.text(f"SELECT COUNT(*) FROM improvement_proposals p WHERE {_UNBACKED_FILTER}")
+_UNBACKED_LIST = sa.text(
+    f"SELECT p.id, p.subject, p.status FROM improvement_proposals p WHERE {_UNBACKED_FILTER} "
+    "ORDER BY p.created_at, p.id LIMIT :limit"
+)
 _LATEST_CHECK = (
     "(SELECT v.status FROM memory_check_evaluations v WHERE v.proposal_id = p.id AND v.trigger <> 'recheck' "
     "AND v.status IN ('verified', 'unverified') ORDER BY v.started_at DESC, v.id DESC LIMIT 1)"
@@ -774,6 +788,12 @@ class ImprovementProposalsPgRepository:
             for r in rows
             if any(r[c] for c in counts)
         ]
+
+    def unbacked_evidence(self, *, limit: int) -> dict[str, Any]:
+        with self._engine.connect() as conn:
+            count = int(conn.execute(_UNBACKED_COUNT).scalar_one())
+            rows = [dict(r._mapping) for r in conn.execute(_UNBACKED_LIST, {"limit": limit})]
+        return {"count": count, "proposals": rows}
 
     def impact_counts(self, *, since: datetime, until: datetime) -> dict[str, int]:
         with self._engine.connect() as conn:

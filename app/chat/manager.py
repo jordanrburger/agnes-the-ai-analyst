@@ -127,11 +127,14 @@ from src.sharepoint_access.turn_marks import TurnMarksUnavailable
 from src.source_access import session_audience
 from src.source_access.refusals import SourceAccessRefusal
 from src.source_access.session_origin import inherited_origin
+from src.standing_instructions import capture as standing_capture
 
 if TYPE_CHECKING:  # import cost only where it is free
     from app.chat.artifact_harvest import HarvestSummary
 
 logger = logging.getLogger(__name__)
+
+_RULES_WITHHELD = object()
 
 # Process-wide handle to the live ChatManager (Task 9). ``app/main.py``'s
 # lifespan calls `set_current_chat_manager(app.state.chat_manager)` once
@@ -402,6 +405,16 @@ def _acquire_claim_in_thread(state: _ClaimAcquireState, key: str, chat_id: str, 
         except Exception:
             logger.warning("could not release message claim for %s (client_msg_id=%s)", chat_id, client_msg_id)
     return accept
+
+
+def _current_tool_fingerprint() -> str | None:
+    try:
+        from app.api.mcp.foundation_tools import feature_tool_fingerprint
+
+        return feature_tool_fingerprint()
+    except Exception:
+        logger.warning("tool-set fingerprint unavailable", exc_info=True)
+        return None
 
 
 def _agent_uses_git_broker(agent_id: object) -> bool:
@@ -899,6 +912,8 @@ class LiveSession:
     pending_approvals: dict = field(default_factory=dict)
     prompt_free_approvals: set = field(default_factory=set)
     artifact_states_told: dict = field(default_factory=dict)
+    standing_instructions_version: str | None = None
+    tool_set_fingerprint: str | None = None
     artifact_ids_seen: list = field(default_factory=list)
     #: Question cards (AskUserQuestion round-trip) raised but not yet
     #: answered, keyed by request_id. Same lifecycle rules as
@@ -2098,6 +2113,7 @@ class ChatManager:
         error the turn itself reported.
         """
         turn_id = turn_id if turn_id is not None else _executing_turn_id(live)
+        self._end_standing_capture(live.chat_id, turn_id)
         # Taken off the session BEFORE the span bookkeeping, which returns
         # early when there is no span to end: a run whose span never opened
         # (a tracer that raised) still has to be closed. Nothing else will
@@ -2154,6 +2170,16 @@ class ChatManager:
         except Exception:
             logger.debug("turn close failed for %s (non-fatal)", live.chat_id, exc_info=True)
         self._close_agent_run(live, run, frame, usage, cost, reason=reason)
+
+    @staticmethod
+    def _end_standing_capture(chat_id: str, turn_id: str | None) -> None:
+        try:
+            from src.standing_instructions import settings as standing_settings
+
+            if turn_id and standing_settings.enabled():
+                standing_capture.end_context(chat_id, turn_id)
+        except Exception:
+            logger.debug("standing instruction capture context not ended for %s", chat_id, exc_info=True)
 
     def _close_agent_run(
         self,
@@ -3182,7 +3208,16 @@ class ChatManager:
                     time_due = active_total > seconds_cap
                 if not time_due and (live is not None or session.sandbox_id is not None):
                     time_due = (datetime.now(UTC) - started).total_seconds() > seconds_cap
-            if not tokens_due and not time_due:
+            tools_due = False
+            if live is not None and live.tool_set_fingerprint is not None:
+                current_tools = _current_tool_fingerprint()
+                tools_due = (
+                    current_tools is not None
+                    and live.tool_set_fingerprint != current_tools
+                    and bool(live.sinks)
+                    and not live.turns_undone
+                )
+            if not tokens_due and not time_due and not tools_due:
                 return False
             sinks = list(live.sinks) if live is not None else []
             if live is not None:
@@ -3204,7 +3239,10 @@ class ChatManager:
             write_audit(
                 user_email=session.user_email,
                 action="chat.session_segment_renewed",
-                details={"session_id": chat_id, "reason": "tokens" if tokens_due else "active_time"},
+                details={
+                    "session_id": chat_id,
+                    "reason": "tokens" if tokens_due else "active_time" if time_due else "tool_set",
+                },
             )
             if sinks:
                 fresh = await asyncio.to_thread(self._repo.get_session, chat_id)
@@ -3977,7 +4015,7 @@ class ChatManager:
             logger.exception("agent row lookup failed for agent_id=%s — spawn continues without it", agent_id)
             return None
 
-    def _narrow_session_memory_rules(self, session: ChatSession, agent_row: dict, session_dir: Path) -> None:
+    def _narrow_session_memory_rules(self, session: ChatSession, agent_row: dict, session_dir: Path) -> Any:
         """Re-materialize `.claude/rules/km_*.md` for a session whose identity
         narrows its caller's — a scoped agent.
 
@@ -4011,13 +4049,14 @@ class ChatManager:
 
             owner = users_repo().get_by_email(session.user_email)
             if owner is None:
-                return
+                return None
             owner = dict(owner)
             principal = content_principal(session, owner)
             if not narrows_the_caller(principal, owner):
-                return
+                return None
             files = render_memory_rule_files(session.user_email, principal=principal) if principal else None
             self._workdir_mgr.override_session_memory_rules(session_dir, session.user_email, files or {})
+            return principal if files is not None else _RULES_WITHHELD
         except Exception:
             logger.exception(
                 "narrowed corporate-memory materialization failed for session=%s — spawn continues",
@@ -4027,6 +4066,7 @@ class ChatManager:
                 self._workdir_mgr.override_session_memory_rules(session_dir, session.user_email, {})
             except Exception:
                 logger.exception("could not withhold corporate memory from session=%s", session.id)
+        return _RULES_WITHHELD
 
     # --- artifact-companion: fail-closed lifecycle (Ask Agnes phase 2, B5-B7)
 
@@ -4338,12 +4378,14 @@ class ChatManager:
                 except Exception:
                     logger.exception("preview skill materialization failed for session=%s", chat_id)
 
+        standing_version: str | None = None
         # V1c Task 3: materialize this agent's active memories into the
         # workdir BEFORE spawn — the same host-dir-then-uploaded seam
         # build_profile's persona took above. session_dir is a host path;
         # _spawn_runner (next line) is what actually uploads it into the
         # remote sandbox, so this must run first or the agent never sees
         # its memories. Never raises — see agent_profile.materialize_memories.
+        narrowed_subject: Any = None
         if agent_row is not None and not is_action_mode_session(session):
             if companion is None:
                 agent_profile.materialize_memories(
@@ -4363,15 +4405,32 @@ class ChatManager:
             # memory, and this session links it. An agent whose scope narrows
             # its caller must not read that set — same seam, same reason as the
             # memories on the line above.
-            self._narrow_session_memory_rules(session, agent_row, session_dir)
+            narrowed_subject = self._narrow_session_memory_rules(session, agent_row, session_dir)
 
-        from app.chat.memory_rules import record_session_memory_delivery, render_check_session_rules
+        from app.chat.memory_rules import (
+            record_session_decision_delivery,
+            record_session_memory_delivery,
+            render_check_session_rules,
+            session_decisions_text,
+        )
 
         check_files = await asyncio.to_thread(render_check_session_rules, session)
         if check_files is not None:
             self._workdir_mgr.override_session_memory_rules(session_dir, session.user_email, check_files)
         record_session_memory_delivery(session)
-        handle = await self._spawn_runner(session, session_dir)
+        if check_files is None and narrowed_subject is not _RULES_WITHHELD:
+            await asyncio.to_thread(
+                record_session_decision_delivery,
+                session,
+                narrowed_subject,
+                rendered=session_decisions_text(session_dir),
+            )
+        if agent_row is not None:
+            from src.standing_instructions import delivery as standing_delivery
+
+            standing_version = await asyncio.to_thread(standing_delivery.materialize, session, session_dir)
+        tool_fingerprint = _current_tool_fingerprint()
+        handle = await self._spawn_runner(session, session_dir, refresh_standing=False)
         import time as _t
 
         # #867: the sandbox now exists (spawned) but its kill-on-exit
@@ -4408,6 +4467,8 @@ class ChatManager:
             # conversation isn't misread by session_counts_toward_cap as
             # "never turned" — see _last_turn_marker's docstring.
             live.turn_id = self._last_turn_marker(chat_id)
+            live.standing_instructions_version = standing_version
+            live.tool_set_fingerprint = tool_fingerprint
             await turn_record.on_spawn(live, session, materialized=True)
             await self._durable.adopt(live)
             self._live[chat_id] = live
@@ -5193,6 +5254,7 @@ class ChatManager:
         session_dir = await self._prepare_companion_respawn(session, live, stage="respawn")
         if session_dir is None:
             session_dir = live.session_dir or self._workdir_mgr.prepare_session_dir(session.user_email, live.chat_id)
+        tool_fingerprint = _current_tool_fingerprint()
         new_handle = await self._spawn_runner(session, session_dir)
         # Defense in depth (wave-2F final review F2): a kill() — or a
         # lost-ownership teardown — can race this spawn window from a call
@@ -5222,6 +5284,7 @@ class ChatManager:
                     logger.warning("destroy fallback for orphaned respawn sandbox %s failed", new_handle.sandbox_id)
             return
         await self._install_runner(live, new_handle)
+        live.tool_set_fingerprint = tool_fingerprint
         live.state = SessionState.ACTIVE
         live.active_since = _t.monotonic()
         self._repo.set_sandbox_ref(live.chat_id, sandbox_id=new_handle.sandbox_id, runner_pid=new_handle.pid)
@@ -5707,9 +5770,14 @@ class ChatManager:
             # a replay loop (B5b).
             logger.info("companion %s: pending turn not redelivered after respawn (access refused)", live.chat_id)
 
-    async def _spawn_runner(self, session: ChatSession, session_dir: Path):
+    async def _spawn_runner(self, session: ChatSession, session_dir: Path, *, refresh_standing: bool = True):
         from app.auth.access import mint_co_session_jwt, mint_session_jwt
         from app.instance_config import get_instance_brand_short
+
+        if refresh_standing and getattr(session, "agent_id", None):
+            from src.standing_instructions import delivery as standing_delivery
+
+            await asyncio.to_thread(standing_delivery.materialize, session, session_dir)
 
         if session.is_co_session:
             # SR-5: NO seed fallback for co-sessions. A mint failure re-raises
@@ -7352,6 +7420,7 @@ class ChatManager:
             if await self._refuse_cancelled_respawn(live.chat_id, sandbox_id=session.sandbox_id, live=live):
                 return
             try:
+                tool_fingerprint = _current_tool_fingerprint()
                 new_handle = await self._spawn_runner(session, session_dir)
             except Exception:
                 # Same gap, other cause: the respawn raised, so nothing
@@ -7372,6 +7441,7 @@ class ChatManager:
                 self._close_turn(live, {"type": "done"}, reason="runner_gone")
                 raise
             await self._install_runner(live, new_handle)
+            live.tool_set_fingerprint = tool_fingerprint
             live.state = SessionState.ACTIVE
             # Refresh the persisted refs or a later pause/resume cycle would
             # try to reconnect the DEAD sandbox and lose the agent context.
@@ -7518,8 +7588,10 @@ class ChatManager:
                 await live.handle.kill()
             except Exception:
                 logger.exception("_respawn_native_runner_for_profile_change: kill old handle failed")
+        tool_fingerprint = _current_tool_fingerprint()
         new_handle = await self._spawn_runner(session, session_dir)
         await self._install_runner(live, new_handle)
+        live.tool_set_fingerprint = tool_fingerprint
         live.state = SessionState.ACTIVE
         self._repo.set_sandbox_ref(live.chat_id, sandbox_id=new_handle.sandbox_id, runner_pid=new_handle.pid)
         await self._push_ticket_frame(live)
@@ -7715,6 +7787,10 @@ class ChatManager:
         await self._refresh_native_exec_profile(live)
         await self._refuse_cancelled_delivery(live, turn_id)
         artifact_states = await self._artifact_states(live)
+        original_text = text
+        standing_session: Any = None
+        standing_version: str | None = None
+        standing_note = ""
         queued_turn_id: str | None = None
         new_turn_id: str | None = None
         opened_own_turn = False
@@ -7768,6 +7844,14 @@ class ChatManager:
                 # The turn id rides the frame so a turn-targeted cancel can
                 # name a turn the runner has queued rather than started.
                 wire_text = await self._text_with_voice_handoff(live, text)
+                standing_session, standing_version, standing_note = await self._standing_instructions_turn(
+                    live,
+                    turn_id=new_turn_id,
+                    message_id=message_id,
+                    sender_email=self._turn_actor_email(live, sender_email),
+                )
+                if standing_note:
+                    wire_text = f"{standing_note}\n{wire_text}"
                 payload = json.dumps({"type": "user_msg", "text": wire_text, "turn_id": live.turn_id}) + "\n"
                 # Queued BEFORE the write, still under the lock (so the queue
                 # order is the stdin order): `drain()` can yield under write
@@ -7790,6 +7874,8 @@ class ChatManager:
                 write_started = True
                 stdin.write(payload.encode("utf-8"))
                 await live.handle.stdin.drain()
+                if standing_version is not None:
+                    live.standing_instructions_version = standing_version
                 live.artifact_states_told.update(states_to_tell)
                 await self._durable.mark_delivered(live, queued_turn_id)
                 if posts_consumed_upto is not None:
@@ -7839,6 +7925,8 @@ class ChatManager:
                 publish_executing_turn(live.chat_id, live.turns_undone[0] if live.turns_undone else None)
             if queued_turn_id is not None:
                 await self._durable.settle_failed_delivery(live, queued_turn_id, write_started)
+            if standing_session is not None:
+                await asyncio.to_thread(standing_capture.end_context, live.chat_id, new_turn_id)
             was_still_deferred = new_turn_id is not None and new_turn_id in live.deferred_turn_opens
             if new_turn_id is not None:
                 live.deferred_turn_opens.pop(new_turn_id, None)
@@ -7852,6 +7940,10 @@ class ChatManager:
                 live.turn_error_kind = "delivery_failed"
                 self._close_turn(live, {"type": "done"}, turn_id=new_turn_id)
             raise
+        if standing_session is not None:
+            await self._apply_standing_command(
+                live, standing_session, new_turn_id, message_id, original_text, self._turn_actor_email(live, sender_email)
+            )
         live.turn_buffer.clear()
         live.live_activity = None
         live.unpaired_approvals.clear()
@@ -8261,6 +8353,76 @@ class ChatManager:
         return artifact_state_notes.note_for(changes) + text, {
             artifact_id: state for artifact_id, _title, state in changes
         }
+
+    async def _standing_instructions_turn(
+        self, live: LiveSession, *, turn_id: str | None, message_id: str | None, sender_email: str | None
+    ) -> tuple[Any, str | None, str]:
+        from src.standing_instructions import resolver as standing_resolver
+        from src.standing_instructions import settings as standing_settings
+
+        if not standing_settings.enabled():
+            told = live.standing_instructions_version
+            if told in (None, "empty"):
+                return None, None, ""
+            session_dir = getattr(live, "session_dir", None)
+            if session_dir is not None:
+                from src.standing_instructions import delivery as standing_delivery
+
+                await asyncio.to_thread(standing_delivery.remove, session_dir)
+            return None, "empty", standing_resolver.WITHDRAWN_NOTE
+        try:
+            session = await asyncio.to_thread(self._repo.get_session, live.chat_id)
+        except Exception:
+            logger.warning("standing instructions could not be prepared for %s", live.chat_id, exc_info=True)
+            return None, None, ""
+        if session is None or not getattr(session, "agent_id", None):
+            return None, None, ""
+        try:
+            await asyncio.to_thread(
+                standing_capture.mint_context,
+                session,
+                turn_id=turn_id,
+                message_id=message_id,
+                sender_email=sender_email,
+            )
+            snapshot = await asyncio.to_thread(standing_resolver.for_session, session)
+        except Exception:
+            logger.warning("standing instructions could not be prepared for %s", live.chat_id, exc_info=True)
+            return session, None, ""
+        if snapshot is None or snapshot.version == live.standing_instructions_version:
+            return session, None, ""
+        session_dir = getattr(live, "session_dir", None)
+        if session_dir is not None:
+            from src.standing_instructions import delivery as standing_delivery
+
+            await asyncio.to_thread(standing_delivery.apply, snapshot, session_dir)
+        told = live.standing_instructions_version
+        speak = snapshot.text is not None or told not in (None, "empty")
+        return session, snapshot.version, standing_resolver.turn_note(snapshot) if speak else ""
+
+    async def _apply_standing_command(
+        self,
+        live: LiveSession,
+        session: Any,
+        turn_id: str | None,
+        message_id: str | None,
+        text: str,
+        sender_email: str | None,
+    ) -> None:
+        try:
+            changes = await asyncio.to_thread(
+                standing_capture.apply_command,
+                session,
+                turn_id=turn_id,
+                message_id=message_id,
+                text=text,
+                sender_email=sender_email,
+            )
+            event = standing_capture.inline_event(turn_id, changes)
+            if event is not None:
+                await self._broadcast(live, event)
+        except Exception:
+            logger.warning("standing instruction command failed for %s", live.chat_id, exc_info=True)
 
     async def _with_agent_posts_note(self, live: LiveSession, text: str) -> tuple[str, tuple[datetime, str] | None]:
         from app.chat.agent_conversations import AGENT_POST_MAX_CHARS, AGENT_POSTS_HEADER, is_agent_thread
@@ -9683,8 +9845,10 @@ class ChatManager:
                 await live.handle.kill()
             except Exception:
                 logger.exception("_respawn_co_runner: kill old handle failed")
+        tool_fingerprint = _current_tool_fingerprint()
         new_handle = await self._spawn_runner(session, session_dir)
         await self._install_runner(live, new_handle)
+        live.tool_set_fingerprint = tool_fingerprint
         live.state = SessionState.ACTIVE
         # Same stale-ref hazard as the crash-respawn path: persist the new
         # sandbox identity for later pause/resume.

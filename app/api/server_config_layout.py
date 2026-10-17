@@ -2319,6 +2319,15 @@ FIELDS: dict[str, _Field] = {
         "help": "Lets people with decision rights record binding company decisions that every agent follows.",
         "control": "toggle",
     },
+    "company_decisions.bundle_token_budget": {
+        "label": "Decisions file size",
+        "area": "knowledge",
+        "group": "Company decisions",
+        "tier": "advanced",
+        "unit": "tokens",
+        "help": "How much of an agent's rules the active decisions may take. Decisions that "
+        "don't fit in full are listed by title, then counted. Between 500 and 50000.",
+    },
     "semantic_layer.annotations_enabled": {
         "label": "Turn on semantic annotations",
         "area": "knowledge",
@@ -3254,6 +3263,34 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "Most messages one agent run or turn may post into conversations with its posting tool.",
     },
+    "features.standing_instructions_enabled": {
+        "label": "Let agents keep standing instructions for each person",
+        "area": "server",
+        "group": "AI",
+        "tier": "advanced",
+        "help": "A person's lasting preferences for an agent are recorded when they say them, applied in every run of that agent for them, and shown and edited in Agnes. Personal artifact agent rules become standing instructions. Off by default.",
+    },
+    "standing_instructions.max_count": {
+        "label": "Standing instructions per person and agent",
+        "area": "server",
+        "group": "AI",
+        "tier": "advanced",
+        "help": "Most active standing instructions one person can keep for one agent.",
+    },
+    "standing_instructions.max_chars": {
+        "label": "Standing instruction characters per person and agent",
+        "area": "server",
+        "group": "AI",
+        "tier": "advanced",
+        "help": "Most characters all of one person's active standing instructions for one agent may hold. Empty uses the personal agent rules limit.",
+    },
+    "standing_instructions.model": {
+        "label": "Standing instruction reading model",
+        "area": "server",
+        "group": "AI",
+        "tier": "advanced",
+        "help": "The model that picks the standing instruction out of a person's own message. Use a small, cheap one.",
+    },
     "features.personal_agent_digest_enabled": {
         "label": "Send the daily personal agent digest",
         "area": "server",
@@ -3413,6 +3450,7 @@ _ONLY_WHEN_RULES: list[tuple[tuple[str, ...], _OnlyWhen]] = [
         {"key": "features.agent_run_cancel", "values": [True]},
     ),
     (("corporate_memory_v2.min_distinct_users",), {"key": "corporate_memory_v2.approval_policy", "values": ["auto"]}),
+    (("company_decisions.bundle_token_budget",), {"key": "company_decisions.enabled", "values": [True]}),
     (
         ("data_source.snowflake.private_key_env", "data_source.snowflake.private_key_passphrase_env"),
         {"key": "data_source.snowflake.auth_type", "values": ["key_pair"]},

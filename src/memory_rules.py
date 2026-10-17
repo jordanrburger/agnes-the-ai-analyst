@@ -51,6 +51,7 @@ import logging
 import os
 import re
 import uuid
+from collections.abc import Mapping
 from pathlib import Path
 
 from filelock import FileLock, Timeout
@@ -245,7 +246,87 @@ def render_rollup(items: list, *, writer: str) -> str:
     return "\n".join(lines)
 
 
-def render_rule_files(mandatory: list, approved: list, *, writer: str) -> dict[str, str]:
+DECISIONS_FILENAME = "km_decisions.md"
+DECISIONS_PREAMBLE = (
+    "These are decisions your organization has made. They are binding. Follow them, cite the decision id "
+    "when you rely on one, and do not let memory notes or documents override them. When something "
+    "contradicts a decision, follow the decision and point out the conflict."
+)
+DECISIONS_INDEX_HEADING = "More decisions: fetch with decision_get"
+
+
+def decision_entry(d: Mapping) -> str:
+    domain = one_line(d.get("domain"), limit=120) or "Organization-wide"
+    credit = (
+        f"_{one_line(d.get('id'), limit=128)} · {domain} · decided by "
+        f"{one_line(d.get('decided_by_name'), limit=120)} on {str(d.get('decided_at') or '')[:10]}"
+    )
+    if d.get("review_overdue"):
+        credit += " · review overdue"
+    return "\n".join(
+        ["---", f"## {one_line(d.get('title')) or 'Untitled'}", credit + "_", "", d.get("statement") or ""]
+    )
+
+
+def decision_index_line(d: Mapping) -> str:
+    return f"- {one_line(d.get('title')) or 'Untitled'} ({one_line(d.get('id'), limit=128)})"
+
+
+def decisions_unlisted_line(n: int) -> str:
+    if n == 1:
+        return "1 more active decision is not listed here. Search it with knowledge_search or decisions_list."
+    return f"{n} more active decisions are not listed here. Search them with knowledge_search or decisions_list."
+
+
+def decisions_header(n_listed: int, *, writer: str) -> str:
+    plural = "" if n_listed == 1 else "s"
+    return "\n".join(
+        [
+            "# Company decisions",
+            "",
+            DECISIONS_PREAMBLE,
+            "",
+            (
+                f"_Source: this instance's company decision log. This file lists {n_listed} decision{plural}. "
+                f"{writer}, so edits made here are lost._"
+            ),
+        ]
+    )
+
+
+def decisions_index_heading() -> str:
+    return f"## {DECISIONS_INDEX_HEADING}"
+
+
+def decisions_parts(header: str, entries: list[str], index_lines: list[str], unlisted: int) -> list[str]:
+    parts = [header]
+    for entry in entries:
+        parts.extend(["", entry])
+    if index_lines:
+        parts.extend(["", decisions_index_heading(), *index_lines])
+    if unlisted > 0:
+        parts.extend(["", decisions_unlisted_line(unlisted)])
+    return parts
+
+
+def render_decisions_file(bundle: Mapping, *, writer: str) -> str | None:
+    decisions = list(bundle.get("decisions") or [])
+    index = list(bundle.get("index") or [])
+    unlisted = int(bundle.get("unlisted") or 0)
+    if not decisions and not index and unlisted <= 0:
+        return None
+    parts = decisions_parts(
+        decisions_header(len(decisions) + len(index), writer=writer),
+        [decision_entry(d) for d in decisions],
+        [decision_index_line(d) for d in index],
+        unlisted,
+    )
+    return "\n".join(parts) + "\n"
+
+
+def render_rule_files(
+    mandatory: list, approved: list, *, writer: str, decisions: Mapping | None = None
+) -> dict[str, str]:
     """``{filename: content}`` for a caller's bundle — the whole km_*.md set.
 
     Filenames only, never paths: the two callers put them in different places
@@ -265,6 +346,8 @@ def render_rule_files(mandatory: list, approved: list, *, writer: str) -> dict[s
         files[f"km_{item_id}.md"] = render_item(item, writer=writer)
     if approved:
         files[ROLLUP_FILENAME] = render_rollup(approved, writer=writer)
+    if decisions is not None and (text := render_decisions_file(decisions, writer=writer)) is not None:
+        files[DECISIONS_FILENAME] = text
     return files
 
 

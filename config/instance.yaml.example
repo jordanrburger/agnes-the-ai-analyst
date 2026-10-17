@@ -554,6 +554,10 @@ auth:
 #   stale_after_days: 90          # propose retiring items unused and not re-verified this long; 0 = never
 #   trust_upstream_approval: false  # apply a Keboola Kai note the project already approved, no person
 
+# company_decisions:
+#   enabled: false
+#   bundle_token_budget: 4000   # tokens, 500-50000; size cap of the decisions file delivered to agents
+
 # --- Per-trail retention (optional, Track E3 Slice 1) ---
 # Opt-in day windows for the other unbounded audit/activity trails. EVERY
 # key below defaults to 0 = keep forever = the daily retention-prune

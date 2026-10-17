@@ -544,6 +544,18 @@ def _agent_conversations_nav_enabled(user: dict | None) -> bool:
         return False
 
 
+def _agent_topics_nav_enabled(user: dict | None) -> bool:
+    from app.chat.agent_conversations import topics_enabled
+
+    if not _agent_conversations_nav_enabled(user):
+        return False
+    try:
+        return topics_enabled()
+    except Exception:
+        logger.warning("agent topics visibility could not be resolved", exc_info=True)
+        return False
+
+
 def _personal_agent_conversation_agent_id(user: dict | None) -> str | None:
     from src.repositories import personal_agents_repo
 
@@ -3428,8 +3440,15 @@ async def agents_page(
         wallet_spending=_wallet_spending(user["id"]),
         voice_state=_voice_page_state(),
         report_actions_enabled=_report_actions_enabled(),
+        standing_instructions_enabled=_standing_instructions_enabled(),
     )
     return templates.TemplateResponse(request, "agents.html", ctx)
+
+
+def _standing_instructions_enabled() -> bool:
+    from src.standing_instructions import settings
+
+    return settings.enabled()
 
 
 def _report_actions_enabled() -> bool:
@@ -4997,6 +5016,7 @@ def _chrome_ctx(request: Request, user: dict | None) -> dict:
         "can_artifacts": _artifacts_nav_enabled(),
         "can_personal_agent": _personal_agent_nav_enabled(user),
         "can_agent_conversations": _agent_conversations_nav_enabled(user),
+        "can_agent_topics": _agent_topics_nav_enabled(user),
         "personal_agent_conversation_agent_id": _personal_agent_conversation_agent_id(user),
         "can_wallet": _wallet_nav_enabled(user),
         # "Report a problem" rail/user-menu entry + dialog — issue reports

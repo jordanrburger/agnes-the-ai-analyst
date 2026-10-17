@@ -2949,6 +2949,7 @@ _STATIC_EDITABLE_SECTIONS: tuple[str, ...] = (
     "agents",
     "personal_agent",
     "agent_conversations",
+    "standing_instructions",
 )
 
 #: Sections that are editable here although their registry switch is locked
@@ -3206,6 +3207,7 @@ _SECTION_BASELINE_EFFECT: dict[str, str] = {
     "agents": "live",
     "personal_agent": "live",
     "agent_conversations": "live",
+    "standing_instructions": "live",
     "graph": "live",  # both switches (enabled/visibility_mode) are read per-call — feature_enabled()/switch_value(), no cached object
     "sharepoint": "live",
     "acl_sync": "live",  # matches both switches under it (guarantee_mode/max_stale_hours)
@@ -4146,6 +4148,33 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             ),
         },
     },
+    "standing_instructions": {
+        "max_count": {
+            "kind": "int",
+            "default": 30,
+            "hint": (
+                "Most active standing instructions one person can keep for one agent. A person above the limit "
+                "can still edit and remove, not add. Read on every call."
+            ),
+        },
+        "max_chars": {
+            "kind": "int",
+            "default": 4000,
+            "hint": (
+                "Most characters all active standing instructions of one person for one agent may hold. Empty "
+                "means the personal agent rules limit (personal_agent.rules_max_chars). A person above the "
+                "limit can still shorten and remove, not add. Read on every call."
+            ),
+        },
+        "model": {
+            "kind": "string",
+            "default": "claude-haiku-5-5",
+            "hint": (
+                "The model that reads a person's own message and picks out the standing instruction in it. It "
+                "sees that message and the person's current instructions only, with no tools. Read on every call."
+            ),
+        },
+    },
     "personal_agent": {
         "model": {
             "kind": "string",
@@ -4918,6 +4947,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "kind": "bool",
             "default": _flag_default("company_decisions", "enabled", False),
             "hint": "Turn on the company decision log. Postgres-only.",
+        },
+        "bundle_token_budget": {
+            "kind": "int",
+            "default": 4000,
+            "hint": (
+                "Largest size, in tokens (about four characters each), of the decisions file delivered "
+                "to an agent. Between 500 and 50000. Decisions that do not fit are listed by title, then "
+                "counted. Applies to the next sync or chat session, no restart."
+            ),
         },
     },
     "corporate_memory_v2": {
@@ -5709,6 +5747,16 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "agent's post_to_conversation tool. Needs agent conversations. OFF hides existing topics, "
                 "refuses writes to them and the topic routes answer 409 agent_topics_disabled. Turn on only "
                 "once every gateway, API process and worker runs a release that carries it."
+            ),
+        },
+        "standing_instructions_enabled": {
+            "kind": "bool",
+            "default": _flag_default("features", "standing_instructions_enabled", False),
+            "hint": (
+                "Standing instructions: lasting preferences a person gives an agent, kept per person and agent "
+                "and applied in every run of that agent for that person. OFF records and applies nothing and "
+                "personal artifact agent rules work as before. Turn on only once every gateway, API process "
+                "and worker runs a release that carries it."
             ),
         },
         "personal_agent_digest_enabled": {

@@ -547,7 +547,9 @@ def _mandate_authorized_tool(tool_name: str) -> bool:
 
 
 _POSTING_TOOLS = frozenset(
-    f"mcp__{server}__post_to_conversation" for server in (_AGNES_MCP_SERVER_NAME, _FOUNDATION_MCP_SERVER_NAME)
+    f"mcp__{server}__{tool}"
+    for server in (_AGNES_MCP_SERVER_NAME, _FOUNDATION_MCP_SERVER_NAME)
+    for tool in ("post_to_conversation", "remember_standing_instruction")
 )
 
 
