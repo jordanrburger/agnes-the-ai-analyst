@@ -6,24 +6,26 @@ from typing import Any
 logger = logging.getLogger(__name__)
 
 
-def remove_connection_state(connection: dict[str, Any]) -> list[str]:
+def remove_connection_state(connection: dict[str, Any]) -> dict[str, list[str]]:
     from src.repositories import RequiresPostgresBackend
 
     connection_id = str(connection["id"])
-    retired = _retire_collections(connection_id, connection.get("config") or {})
+    outcome = _release_collections(connection_id, connection.get("config") or {})
     try:
         purge_connection_state(connection_id)
     except RequiresPostgresBackend:
         pass
-    return retired
+    return outcome
 
 
 def purge_connection_state(connection_id: str) -> None:
     from src.repositories import sharepoint_acl_repo, sharepoint_crawl_items_repo, sharepoint_state_repo
+    from src.sharepoint_access.readability_cache import publish_invalidation
 
     sharepoint_acl_repo().purge_connection(connection_id)
     sharepoint_crawl_items_repo().delete_connection(connection_id)
     sharepoint_state_repo().delete_connection(connection_id)
+    publish_invalidation()
 
 
 def prune_removed_connections() -> list[str]:
@@ -38,12 +40,12 @@ def prune_removed_connections() -> list[str]:
     return removed
 
 
-def _retire_collections(connection_id: str, config: dict[str, Any]) -> list[str]:
+def _release_collections(connection_id: str, config: dict[str, Any]) -> dict[str, list[str]]:
     from app.api.collections import _schedule_derived_purge
     from app.resource_types import ResourceType
     from connectors.sharepoint.acl_sync import ACL_SYNC_SENTINEL
     from connectors.sharepoint.drive_paths import connection_collection_ids
-    from src.repositories import file_corpora_repo, resource_grants_repo, source_connections_repo
+    from src.repositories import corpus_files_repo, file_corpora_repo, resource_grants_repo, source_connections_repo
 
     routed_elsewhere = {
         collection_id
@@ -52,14 +54,20 @@ def _retire_collections(connection_id: str, config: dict[str, Any]) -> list[str]
         for collection_id in connection_collection_ids(other.get("config") or {})
     }
     grants = resource_grants_repo()
-    retired: list[str] = []
+    outcome: dict[str, list[str]] = {"retired_collections": [], "kept_collections": []}
     for collection_id in connection_collection_ids(config):
-        if collection_id in routed_elsewhere or file_corpora_repo().get(collection_id) is None:
+        if collection_id in routed_elsewhere:
             continue
-        _schedule_derived_purge(collection_id)
-        file_corpora_repo().soft_delete(collection_id)
+        collection = file_corpora_repo().get(collection_id, include_deleted=True)
+        if collection is None:
+            continue
+        if collection.get("deleted_at") is None and corpus_files_repo().list_for_corpus(collection_id, limit=1):
+            outcome["kept_collections"].append(collection_id)
+        else:
+            _schedule_derived_purge(collection_id)
+            file_corpora_repo().soft_delete(collection_id)
+            outcome["retired_collections"].append(collection_id)
         for grant in grants.list_all(resource_type=ResourceType.COLLECTION.value):
             if grant.get("resource_id") == collection_id and (grant.get("assigned_by") or "") == ACL_SYNC_SENTINEL:
                 grants.delete(grant["id"])
-        retired.append(collection_id)
-    return retired
+    return outcome

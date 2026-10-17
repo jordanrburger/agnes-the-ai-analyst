@@ -79,7 +79,11 @@ def actions_env(stack, pg_engine, monkeypatch):  # noqa: F811
     runs = ReportActionRunsPgRepository(pg_engine)
     policies.replace("agent-linear", {"linear_create_issue": {"team": {"fixed": "ENG"}}}, OWNER)
     monkeypatch.setattr("src.repositories.agents_repo", lambda: agents)
+    from src.repositories.report_action_dispatches_pg import ReportActionDispatchesPgRepository
+
     monkeypatch.setattr("src.repositories.report_action_runs_repo", lambda: runs)
+    dispatch_repo = ReportActionDispatchesPgRepository(pg_engine)
+    monkeypatch.setattr("src.repositories.report_action_dispatches_repo", lambda: dispatch_repo)
     monkeypatch.setattr("src.artifacts.live_data.live_data_service", lambda: stack["live"])
     with pg_engine.begin() as conn:
         conn.execute(
@@ -463,6 +467,12 @@ def test_confirm_is_refused_over_the_api_for_a_token_credential(state_backend, s
     assert refused.status_code == 403
     prepare_refused = c.post(f"/api/artifacts/{pub['id']}/actions/file-issue/prepare", json={}, headers=pat)
     assert prepare_refused.status_code == 403
+    approval_refused = c.post(
+        f"/api/artifacts/{pub['id']}/action-runs/arn_x/approval",
+        json={"approval_id": "appr-1", "decision": "allow"},
+        headers=pat,
+    )
+    assert approval_refused.status_code == 403
 
 
 def test_the_silent_sink_detaches_when_the_first_turn_is_done(actions_env):
@@ -546,14 +556,13 @@ def test_an_action_workspace_carries_the_agents_instructions_and_nothing_else(ac
 @pytest.mark.parametrize(
     ("frames", "status", "code"),
     [
-        ([{"type": "done", "completion": "executor_end"}], "succeeded", None),
+        ([{"type": "done", "completion": "executor_end"}], "failed", "no_approved_write"),
         (
             [{"type": "error", "kind": "engine_failed"}, {"type": "done", "completion": "executor_end"}],
             "failed",
             "engine_failed",
         ),
         ([{"type": "cancelled"}, {"type": "done"}], "cancelled", None),
-        ([{"type": "done"}], "unknown", "completion_unverified"),
     ],
 )
 def test_the_end_of_the_turn_settles_the_run(actions_env, frames, status, code):
@@ -606,3 +615,408 @@ def test_the_frozen_task_is_withheld_once_viewer_data_authorization_is_gone(acti
     monkeypatch.setattr("src.artifacts.viewer_authors.is_approved_author", lambda uid: False)
     shown = action_runs.status(env["artifact"], _reader(), run["id"])
     assert shown["payload_withheld"] is True and "task" not in shown and shown["status"] == "prepared"
+
+
+LINEAR_ARGS = {"team": "ENG", "title": "Revenue is down"}
+
+
+@pytest.fixture
+def dispatch_env(actions_env, pg_engine, monkeypatch):
+    from app.api.mcp_policy import CallerAuthority
+    from app.chat.types import Surface
+    from src.repositories.chat_sessions_pg import ChatSessionPgRepository
+    from src.repositories.mcp_sources_pg import MCPSourcePgRepository
+    from src.repositories.report_action_dispatches_pg import ReportActionDispatchesPgRepository
+    from src.repositories.tool_registry_pg import ToolRegistryPgRepository
+
+    env = actions_env
+    sources = MCPSourcePgRepository(pg_engine)
+    tools = ToolRegistryPgRepository(pg_engine)
+    dispatches = ReportActionDispatchesPgRepository(pg_engine)
+    sessions = ChatSessionPgRepository(pg_engine)
+    monkeypatch.setattr("src.repositories.mcp_sources_repo", lambda: sources)
+    monkeypatch.setattr("src.repositories.tool_registry_repo", lambda: tools)
+    monkeypatch.setattr("src.repositories.report_action_dispatches_repo", lambda: dispatches)
+    monkeypatch.setattr("src.repositories.chat_session_repo", lambda: sessions)
+    sources.upsert(
+        id="src-linear", name="Linear", transport="http", url="https://linear.example.com/mcp", scope="per_user"
+    )
+    for name, mutating, hint in (("create_issue", True, None), ("get_team", False, True), ("list_labels", False, None)):
+        tools.upsert(
+            tool_id=f"src-linear.{name}",
+            source_id="src-linear",
+            original_name=name,
+            exposed_name=name,
+            mode="passthrough",
+            description=name,
+            mutating=mutating,
+            read_only_hint=hint,
+        )
+    env["policies"].replace(
+        "agent-linear",
+        {
+            "src-linear.create_issue": {"team": {"fixed": "ENG"}},
+            "src-linear.get_team": {},
+            "src-linear.list_labels": {},
+        },
+        OWNER,
+    )
+    _publish(env)
+    run = _prepared(env)["run"]
+    action_runs.confirm(env["artifact"], _reader(), run["id"], run["payload_hash"])
+    session = sessions.create_session(
+        user_email="r@example.com",
+        surface=Surface.WEB,
+        agent_id="agent-linear",
+        profile="agent-action",
+        profile_context={"agent_id": "agent-linear"},
+    )
+    env["runs"].bind_session(run["id"], session.id)
+    env["run_id"] = run["id"]
+    env["session_id"] = session.id
+    env["dispatches"] = dispatches
+    env["tool"] = tools.get("src-linear.create_issue")
+    env["source"] = sources.get("src-linear")
+    env["authority"] = CallerAuthority(
+        user_id=OWNER, agent_id="agent-linear", restricted=True, action_mode=True, session_id=session.id
+    )
+    return env
+
+
+class ApprovalManager:
+    def __init__(self) -> None:
+        self.calls: list[tuple] = []
+
+    async def deliver_approval_decision(self, session_id, request_id, decision, *, sender_email=None, action_run=False):
+        self.calls.append((session_id, request_id, decision, action_run))
+        return SimpleNamespace(delivered=True, outcome=SimpleNamespace(value="accepted_local"))
+
+
+def _frame(request_id="appr-1", tool="mcp__agnes__Linear.create_issue", arguments=None):
+    return {
+        "type": "approval_request",
+        "request_id": request_id,
+        "tool": tool,
+        "arguments": dict(LINEAR_ARGS if arguments is None else arguments),
+    }
+
+
+def _admit(env, **kwargs):
+    from src.artifacts import action_dispatch
+
+    return action_dispatch.admit(env["session_id"], _frame(**kwargs), 1)
+
+
+class _NoManager:
+    pass
+
+
+def _approve(env, request_id="appr-1", decision="allow", reader=None, manager=None):
+    from src.artifacts import action_dispatch
+
+    if isinstance(manager, _NoManager):
+        manager = None
+    elif manager is None:
+        manager = ApprovalManager()
+    return asyncio.run(
+        action_dispatch.answer(
+            manager,
+            env["artifact"],
+            reader or _reader(),
+            env["run_id"],
+            request_id,
+            decision,
+        )
+    )
+
+
+def _send(env, arguments, outcome):
+    from src.artifacts import action_dispatch
+
+    sent: list[dict] = []
+    guard = action_dispatch.prepare_guard(env["authority"], env["tool"], env["source"], arguments, lambda *_args: None)
+
+    async def call(before_call):
+        await before_call()
+        sent.append(dict(guard.arguments))
+        if isinstance(outcome, Exception):
+            raise outcome
+        return outcome
+
+    async def go():
+        return await action_dispatch.forward_guarded(guard, call)
+
+    return sent, go
+
+
+def _created(url="https://linear.app/acme/issue/ENG-1"):
+    return SimpleNamespace(is_error=False, data={"url": url})
+
+
+def test_a_change_runs_only_after_the_reader_approves_it_and_only_once(dispatch_env):
+    from src.artifacts import action_dispatch
+
+    env = dispatch_env
+    assert _admit(env, request_id="appr-read", tool="mcp__agnes__Linear.get_team", arguments={}).kind == "allow_read"
+    assert _admit(env, request_id="appr-x", tool="mcp__agnes__Linear.delete_everything").kind == "refuse"
+    admitted = _admit(env)
+    assert admitted.kind == "register" and admitted.external_call["arguments"] == LINEAR_ARGS
+    shown = action_runs.status(env["artifact"], _reader(), env["run_id"])["approval"]
+    assert shown["state"] == "pending" and shown["arguments"] == LINEAR_ARGS and shown["tool"] == "create_issue"
+    assert _admit(env, request_id="appr-2").kind == "refuse"
+
+    manager = ApprovalManager()
+    answered = _approve(env, manager=manager)
+    assert answered["delivered"] is True and answered["state"] == "authorized"
+    assert manager.calls == [(env["session_id"], "appr-1", "allow", True)]
+
+    again_sent, prepared_again = _send(env, dict(LINEAR_ARGS), _created())
+    sent, go = _send(env, dict(LINEAR_ARGS), _created())
+    asyncio.run(go())
+    assert sent == [LINEAR_ARGS]
+    done = action_runs.status(env["artifact"], _reader(), env["run_id"])
+    assert done["status"] == "succeeded" and done["external_link"] == "https://linear.app/acme/issue/ENG-1"
+
+    with pytest.raises(action_dispatch.DispatchRefused):
+        _send(env, dict(LINEAR_ARGS), _created())
+    with pytest.raises(action_dispatch.DispatchRefused):
+        asyncio.run(prepared_again())
+    assert again_sent == []
+    assert _admit(env, request_id="appr-3").kind == "refuse"
+
+
+def test_a_dispatch_without_approval_or_with_changed_arguments_is_refused_unsent(dispatch_env):
+    from src.artifacts import action_dispatch
+
+    env = dispatch_env
+    unapproved_sent, unapproved = _send(env, dict(LINEAR_ARGS), _created())
+    with pytest.raises(action_dispatch.DispatchRefused) as none_yet:
+        asyncio.run(unapproved())
+    assert none_yet.value.code == "approval_required"
+
+    _admit(env)
+    pending_sent, pending = _send(env, dict(LINEAR_ARGS), _created())
+    with pytest.raises(action_dispatch.DispatchRefused):
+        asyncio.run(pending())
+
+    _approve(env)
+    changed_sent, changed = _send(env, {**LINEAR_ARGS, "title": "Something else"}, _created())
+    with pytest.raises(action_dispatch.DispatchRefused):
+        asyncio.run(changed())
+    assert unapproved_sent == pending_sent == changed_sent == []
+    assert action_runs.status(env["artifact"], _reader(), env["run_id"])["status"] == "running"
+
+    sent, go = _send(env, dict(LINEAR_ARGS), _created())
+    asyncio.run(go())
+    assert len(sent) == 1
+
+
+def test_concurrent_dispatches_of_one_approval_send_exactly_once(dispatch_env):
+    from src.artifacts import action_dispatch
+
+    env = dispatch_env
+    _admit(env)
+    _approve(env)
+    sent: list[dict] = []
+    guards = [
+        action_dispatch.prepare_guard(env["authority"], env["tool"], env["source"], dict(LINEAR_ARGS), lambda *_a: None)
+        for _ in range(8)
+    ]
+
+    async def call_for(guard):
+        async def call(before_call):
+            await before_call()
+            sent.append(guard.arguments)
+            return _created()
+
+        return await action_dispatch.forward_guarded(guard, call)
+
+    async def go():
+        return await asyncio.gather(*(call_for(g) for g in guards), return_exceptions=True)
+
+    outcomes = asyncio.run(go())
+    assert len(sent) == 1
+    assert sum(isinstance(o, action_dispatch.DispatchRefused) for o in outcomes) == 7
+
+
+def test_another_reader_cannot_answer_and_a_stale_approval_cannot_be_used(dispatch_env, pg_engine):
+    from src.artifacts import action_dispatch
+
+    env = dispatch_env
+    _admit(env)
+    with pytest.raises(ArtifactError) as foreign:
+        _approve(env, reader=_reader(OTHER))
+    assert foreign.value.code == "action_run_not_found"
+    assert env["dispatches"].get_by_approval(env["session_id"], "appr-1")["state"] == "pending"
+
+    with pg_engine.begin() as conn:
+        conn.execute(sa.text("UPDATE report_action_dispatches SET expires_at = now() - interval '1 minute'"))
+    with pytest.raises(ArtifactError) as expired:
+        _approve(env)
+    assert expired.value.code == "approval_not_pending"
+
+    assert _admit(env, request_id="appr-2").kind == "register"
+    _approve(env, request_id="appr-2")
+    action_dispatch.retire_session(env["session_id"], "runner_replaced")
+    sent, go = _send(env, dict(LINEAR_ARGS), _created())
+    with pytest.raises(action_dispatch.DispatchRefused):
+        asyncio.run(go())
+    assert sent == []
+
+    env["dispatches"].retire(env["session_id"], "appr-2", "test")
+    assert _admit(env, request_id="appr-3").kind == "register"
+    assert action_runs.status(env["artifact"], _reader(), env["run_id"])["approval"]["approval_id"] == "appr-3"
+    action_dispatch.retire_session(env["session_id"], "session_resumed")
+    assert action_runs.status(env["artifact"], _reader(), env["run_id"])["approval"] is None
+
+
+def test_a_call_carrying_a_credential_argument_is_refused_and_nothing_is_registered(dispatch_env):
+    env = dispatch_env
+    for secret in (
+        {**LINEAR_ARGS, "api_token": "s3cr3t"},
+        {**LINEAR_ARGS, "nested": [{"password": "hunter2"}]},
+        {**LINEAR_ARGS, "apiToken": "s3cr3t"},
+        {**LINEAR_ARGS, "clientSecret": "s3cr3t"},
+    ):
+        assert _admit(env, arguments=secret).kind == "refuse"
+    assert env["dispatches"].open_for_run(env["run_id"]) is None
+    assert (
+        _admit(env, arguments={**LINEAR_ARGS, "token_id": "t-1", "secret_name": "prod", "tokenId": "t-2"}).kind
+        == "register"
+    )
+
+
+def test_a_tool_without_an_explicit_read_only_classification_counts_as_mutating():
+    from src.artifacts import action_dispatch
+
+    assert action_dispatch.is_mutating({}) is True
+    assert action_dispatch.is_mutating({"mutating": False}) is True
+    assert action_dispatch.is_mutating({"mutating": False, "read_only_hint": False}) is True
+    assert action_dispatch.is_mutating({"mutating": True, "read_only_hint": True}) is True
+    assert action_dispatch.is_mutating({"mutating": False, "read_only_hint": True}) is False
+
+
+def test_a_default_classified_tool_needs_approval_in_action_mode(dispatch_env):
+    from src.artifacts import action_dispatch
+
+    env = dispatch_env
+    unclassified = action_dispatch.admit(
+        env["session_id"], _frame(tool="mcp__agnes__Linear.list_labels", arguments={"q": "x"}), 1
+    )
+    assert unclassified.kind == "register"
+    from src.repositories import tool_registry_repo
+
+    tool = tool_registry_repo().get("src-linear.list_labels")
+    guard = action_dispatch.prepare_guard(env["authority"], tool, env["source"], {"q": "x"}, lambda *_a: None)
+    assert guard is not None
+
+
+def test_a_write_whose_result_is_uncertain_reads_unknown_and_is_never_retried(dispatch_env):
+    from src.artifacts.action_session import _SilentSink
+
+    env = dispatch_env
+    _admit(env)
+    _approve(env)
+    sent, go = _send(env, dict(LINEAR_ARGS), TimeoutError("upstream went away"))
+    with pytest.raises(TimeoutError):
+        asyncio.run(go())
+    assert len(sent) == 1
+    shown = action_runs.status(env["artifact"], _reader(), env["run_id"])
+    assert shown["status"] == "unknown" and shown["error_code"] == "write_result_uncertain"
+    assert _admit(env, request_id="appr-2").kind == "refuse"
+
+    manager = FakeManager()
+
+    async def finish():
+        sink = _SilentSink(manager, env["session_id"], env["run_id"])
+        manager.sinks.append(sink)
+        await sink.send_json({"type": "done", "completion": "executor_end"})
+        await sink.settled()
+
+    asyncio.run(finish())
+    assert action_runs.status(env["artifact"], _reader(), env["run_id"])["status"] == "unknown"
+
+
+def test_a_call_too_large_to_show_in_full_is_refused_not_shortened(dispatch_env):
+    env = dispatch_env
+    huge = {"team": "ENG", "title": "x" * 40000}
+    assert _admit(env, arguments=huge).kind == "refuse"
+    assert env["dispatches"].open_for_run(env["run_id"]) is None
+
+
+def test_the_generic_session_routes_cannot_answer_an_action_approval():
+    from types import MethodType
+
+    from app.chat.manager import ChatManager
+
+    stub = SimpleNamespace(
+        _live={},
+        _repo=SimpleNamespace(get_session=lambda chat_id: SimpleNamespace(profile="agent-action")),
+    )
+    stub._is_action_chat = MethodType(ChatManager._is_action_chat, stub)
+    delivery = asyncio.run(ChatManager.deliver_approval_decision(stub, "chat-1", "appr-1", "allow"))
+    assert delivery.outcome.value == "failed" and delivery.reason == "action_mode_approval_via_run"
+
+
+@pytest.mark.parametrize(
+    ("tool", "data", "expected"),
+    [
+        ("create_issue", {"url": "https://linear.app/acme/issue/ENG-1"}, "https://linear.app/acme/issue/ENG-1"),
+        ("create_issue", {"url": "https://evil.example.com/linear.app"}, None),
+        ("create_issue", {"url": "https://linear.app.evil.example.com/x"}, None),
+        ("create_issue", {"url": "http://linear.app/x"}, None),
+        ("create_issue", {"url": "https://user:pw@linear.app/x"}, None),
+        ("create_issue", {"url": "https://linear.app\\@evil.example.com/x"}, None),
+        ("create_issue", {"url": "https://linear.app/x\n"}, None),
+        ("create_issue", {"link": "https://linear.app/x"}, None),
+        ("create_issue", "https://linear.app/x", None),
+        (
+            "slack_send_message",
+            {"permalink": "https://acme.slack.com/archives/C1/p1"},
+            "https://acme.slack.com/archives/C1/p1",
+        ),
+        ("unlisted_tool", {"url": "https://linear.app/x"}, None),
+    ],
+)
+def test_only_known_tools_with_a_valid_expected_host_yield_a_link(tool, data, expected):
+    from src.artifacts import action_links
+
+    assert action_links.external_link(tool, data) == expected
+
+
+def test_arguments_are_normalized_once_and_non_json_values_are_refused():
+    from src.artifacts import action_dispatch
+
+    first = action_dispatch.normalize_arguments({"b": 1, "a": [1, {"z": None}], "skip": None})
+    second = action_dispatch.normalize_arguments({"a": [1, {"z": None}], "b": 1})
+    assert first.digest == second.digest and first.canonical == '{"a":[1,{"z":null}],"b":1}'
+    for bad in ({"a": {1, 2}}, {"a": float("nan")}, {"a": object()}, {1: "x"}, ["not", "an", "object"]):
+        with pytest.raises(action_dispatch.ArgumentsRefused):
+            action_dispatch.normalize_arguments(bad)
+
+
+def test_without_a_local_manager_the_decision_rides_the_coordination_stream(dispatch_env, monkeypatch):
+    env = dispatch_env
+    published: list[tuple] = []
+
+    async def publish_control(chat_id, command, *, reason=None, extra=None):
+        published.append((chat_id, command, extra))
+        return 1
+
+    monkeypatch.setattr("app.chat.routing.owner_of", lambda chat_id: "gateway-2")
+    monkeypatch.setattr("app.chat.inbound.publish_control", publish_control)
+    _admit(env)
+    answered = _approve(env, manager=_NoManager())
+    assert answered["delivered"] is True and answered["outcome"] == "published" and answered["state"] == "authorized"
+    assert published == [
+        (
+            env["session_id"],
+            "approval",
+            {"request_id": "appr-1", "decision": "allow", "sender": "artdata-reader@example.com"},
+        )
+    ]
+    monkeypatch.setattr("app.chat.routing.owner_of", lambda chat_id: None)
+    env["dispatches"].retire(env["session_id"], "appr-1", "test")
+    assert _admit(env, request_id="appr-2").kind == "register"
+    unowned = _approve(env, request_id="appr-2", manager=_NoManager())
+    assert unowned["delivered"] is False and unowned["state"] == "retired"

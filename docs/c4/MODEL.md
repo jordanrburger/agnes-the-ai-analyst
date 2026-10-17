@@ -743,7 +743,7 @@ Named multi-project source connections (Keboola, Databricks, Snowflake, SharePoi
   - → `googleWorkspace` Google Workspace — Per-user OAuth consent for BigQuery passthrough [OAuth 2.0]
   - → `appState` App state — Connections; RBAC-filtered views of system tables [SQL]
   - → `apiMcpConnector` Universal MCP connector — Introspects a derived MCP source's tools; PKCE for per-user source OAuth [in-process]
-  - → `apiSharepointAccess` SharePoint read scope — Retires a removed SharePoint connection's collections and drops its access and crawl state [in-process]
+  - → `apiSharepointAccess` SharePoint read scope — Releases a removed SharePoint connection's collections and drops its access and crawl state [in-process]
 - Used by:
   - ← `jira` Atlassian Jira — Signed issue webhooks [HTTPS]
   - ← `cliKnowledge` Knowledge, semantics and sources commands — Per-user data-source credentials [HTTPS]
@@ -917,7 +917,7 @@ The one place that decides which corpus files, chunks, claims and aliases a call
   - → `apiPatResolver` Caller resolution — Takes the human caller and the admin bypass from the authenticated request [in-process]
   - → `coordination` Coordination backend — Clears every replica's readable-ACL-Set cache on sp-readability-invalidate [Redis]
 - Used by:
-  - ← `apiSourceConnections` Source connections — Retires a removed SharePoint connection's collections and drops its access and crawl state [in-process]
+  - ← `apiSourceConnections` Source connections — Releases a removed SharePoint connection's collections and drops its access and crawl state [in-process]
   - ← `apiCollectionsApi` Collections and fact graph API — Scopes file lists, previews, search, folder authorization and reindex counts to what the caller may read [in-process]
   - ← `apiKnowledgeSearch` Knowledge search — Scopes chunk search and digest reads [in-process]
   - ← `apiKnowledgeApi` Corporate memory and knowledge API — Gates memory and digest delivery on their sources [in-process]
@@ -1748,12 +1748,12 @@ The /api/chat REST and WebSocket routes (sessions, streaming and join, uploads, 
 
 *Component · FastAPI, SSE*
 
-The agent API: POST /api/v1/agents/{slug}/responses (with the durable-runs switch on every call becomes an agent_run job through the agent_job_protocol outbox and a synchronous call waits for it; otherwise it runs on the local ChatManager or is queued as an agent_response job), multi-turn sessions streamed as AG-UI SSE, run reads and attention, and depth-1 delegation that spawns the delegate under the original caller's identity. A coordination lease serializes turns per session.
+The agent API: POST /api/v1/agents/{slug}/responses (with the durable-runs switch on every call becomes an agent_run job through the agent_job_protocol outbox and a synchronous call waits for it; otherwise it runs on the local ChatManager or is queued as an agent_response job), multi-turn sessions streamed as AG-UI SSE, each person's private main conversation with an agent (opened, read and marked read through /api/v1/agents/{agent_id}/conversation, paged newest first, never archived or deleted), run reads and attention, and depth-1 delegation that spawns the delegate under the original caller's identity. A coordination lease serializes turns per session.
 
 - Uses:
   - → `gwChatManager` ChatManager — create_session, turns, cancel and handle_delegation [in-process]
   - → `coordination` Coordination backend — Per-session turn lease [Redis]
-  - → `appState` App state — agent_runs, jobs and session artifacts [SQL]
+  - → `appState` App state — agent_runs, jobs, session artifacts and main conversations [SQL]
   - → `apiBroker` Secret broker — Flushes the broker usage ledger before reporting an agent's monthly usage [in-process]
   - → `wkRuntime` Job runtime — Queues an asynchronous response as an agent_response job [job queue]
   - → `gwAgentRuns` Agent runs — Opens and closes agent runs, dispatches durable agent jobs, runs one-shot turns through the headless and SSE sinks, validates structured output [in-process]
@@ -1768,7 +1768,7 @@ The agent API: POST /api/v1/agents/{slug}/responses (with the durable-runs switc
 
 *Component · Python*
 
-Owns every live chat and agent session on its replica: create, spawn through a sandbox provider, turn pump, seq-stamped broadcast, idle reap, takeover of a foreign session, delegation and auto-title. Built only in a gateway-role process; a session's live state exists only on the replica holding its chat:{id} lease.
+Owns every live chat and agent session on its replica: create, spawn through a sandbox provider, turn pump, seq-stamped broadcast, idle reap, takeover of a foreign session, delegation, auto-title and the renewal of a main conversation's sandbox between turns when its time or token limit is reached. Built only in a gateway-role process; a session's live state exists only on the replica holding its chat:{id} lease.
 
 - Uses:
   - → `apiSharepointAccess` SharePoint read scope — Scopes chat document links and agent ingredients to the user [in-process]
@@ -2343,7 +2343,7 @@ Admin-started permission walk per drive: one Graph delta listing with the sharin
 
 *Component · Python, Microsoft Graph*
 
-Keeps a drive whose permissions have been read current. A change notification or the 5-minute dispatcher bumps the drive's requested generation; sp-delta reads the drive's Graph delta and applies permission changes through the ACL Set and ACL Binding store, sp-content-delta applies content changes to the corpus (honouring excluded subtrees by item ancestry) and stores the drive's folder tree, sp-acl-refresh re-reads the permissions of known ACL Sets when a delta answers 410 or an admin asks, and sp-reconcile re-checks every drive every few hours. A 410 starts a background permission re-walk while content keeps flowing. Reads are fenced on the drive lease and a completed generation; a connection's webhook secret lives in the vault once its first walk is done.
+Keeps a drive whose permissions have been read current. A change notification or the 5-minute dispatcher bumps the drive's requested generation, and a change notification also queues a refresh of the drive's site groups, at most one per site every 30 seconds; sp-delta reads the drive's Graph delta and applies permission changes through the ACL Set and ACL Binding store, sp-content-delta applies content changes to the corpus (honouring excluded subtrees by item ancestry) and stores the drive's folder tree, sp-acl-refresh re-reads the permissions of known ACL Sets when a delta answers 410 or an admin asks, and sp-reconcile re-checks every drive every few hours. A 410 starts a background permission re-walk while content keeps flowing. Reads are fenced on the drive lease and a completed generation; a connection's webhook secret lives in the vault once its first walk is done.
 
 - Uses:
   - → `sharepoint` Microsoft SharePoint — Drive delta, item permissions and change subscriptions [Microsoft Graph]
@@ -2847,7 +2847,7 @@ Users, groups, grants, table_registry, jobs, chat, knowledge, semantic models, a
   - ← `apiWeb` Web pages — Page data [SQL]
   - ← `apiSharepointAccess` SharePoint read scope — corpus_files origin, content dependencies and the read model's inputs [SQL]
   - ← `gwChatApi` Chat API — chat_sessions and chat_messages [SQL]
-  - ← `gwAgentSessions` Agent sessions API — agent_runs, jobs and session artifacts [SQL]
+  - ← `gwAgentSessions` Agent sessions API — agent_runs, jobs, session artifacts and main conversations [SQL]
   - ← `gwChatManager` ChatManager — chat_sessions, chat_messages, participants and user_workdirs [SQL]
   - ← `gwWorkspace` Workspace and profile staging — Agent rows for the spawn-time profile and scope [SQL]
   - ← `gwAgentRuns` Agent runs — agent_runs, the agent_job_protocol outbox and execution profiles [SQL]

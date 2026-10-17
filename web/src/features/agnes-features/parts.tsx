@@ -2,8 +2,8 @@ import { Badge } from '@keboola/design'
 import type { ComponentProps } from 'react'
 import type { CapabilityTone } from '../../patterns/ProseBlocks'
 import { Timestamp } from '../../patterns'
-import { capabilityChip, plainText } from './blocks'
-import type { FeatureCard, FeatureNewsEntry } from './types'
+import { plainText } from './blocks'
+import type { FeatureNewsEntry } from './types'
 
 type BadgeColor = ComponentProps<typeof Badge>['color']
 
@@ -29,20 +29,6 @@ const KIND_COLOR: Record<FeatureNewsEntry['kind'], BadgeColor> = {
   changed: 'amber-inverse',
   deprecated: 'amber-inverse',
   removed: 'red',
-}
-
-export function CardChip({ card }: { card: FeatureCard }) {
-  const chip = capabilityChip(card.status, card.maturity, card.availability)
-  if (!chip) return null
-  return (
-    <Badge variant="pill" color={TONE_COLOR[chip.tone]}>
-      {chip.label}
-    </Badge>
-  )
-}
-
-export function kindLabel(kind: FeatureNewsEntry['kind']): string {
-  return KIND_LABEL[kind]
 }
 
 export function KindBadge({ kind }: { kind: FeatureNewsEntry['kind'] }) {

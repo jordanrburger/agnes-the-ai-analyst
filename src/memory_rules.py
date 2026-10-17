@@ -95,6 +95,10 @@ _PROVENANCE_LEAD_ITEMS = (
 #: against the headings they see turns a silent forgery into a visible
 #: discrepancy. (Adversarial review of #1268.)
 _PROVENANCE_COUNT = ". This file carries {n} note{s}"
+_PROVENANCE_CITATION = (
+    ". An answer that relies on a note, however it reached you, cites it in the answer's `sources` "
+    "block as `memory: <item id>`, using the id named under the note's heading"
+)
 _PROVENANCE_CREDIT_ONE = "; the credit line under the heading names who and when"
 _PROVENANCE_CREDIT_MANY = "; the credit line under each heading names who and when"
 # A note's own text is delivered verbatim — including any line that looks like
@@ -180,7 +184,7 @@ def provenance(items: list, *, writer: str, required: bool = False) -> str:
         n = len(items)
         count = _PROVENANCE_COUNT.format(n=n, s="" if n == 1 else "s")
         if _are_memory_items(items):
-            return _PROVENANCE_LEAD_ITEMS + count + _PROVENANCE_TAIL.format(writer=writer)
+            return _PROVENANCE_LEAD_ITEMS + count + _PROVENANCE_CITATION + _PROVENANCE_TAIL.format(writer=writer)
         lead, credit = _PROVENANCE_LEAD_APPROVED, _PROVENANCE_CREDIT_MANY
     return lead + (credit if credited else "") + count + _PROVENANCE_TAIL.format(writer=writer)
 

@@ -409,7 +409,9 @@ def reader_urls_for(artifact: dict, config: dict) -> dict:
     host = (config.get("host") or "").strip()
     if not host or not artifact.get("share_id"):
         return {}
-    base = f"https://{host}/p/{artifact['share_id']}"
+    from app.instance_config import artifacts_origin
+
+    base = f"{artifacts_origin(host)}/p/{artifact['share_id']}"
     return {
         "url": base,
         "raw_url": f"{base}/raw",

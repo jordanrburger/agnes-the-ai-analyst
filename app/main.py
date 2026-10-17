@@ -633,6 +633,7 @@ from app.api.admin_bigquery_test import router as admin_bigquery_test_router
 from app.api.admin_chat import router as admin_chat_router
 from app.api.admin_contributed_skills import router as admin_contributed_skills_router
 from app.api.admin_dashboard import router as admin_dashboard_router
+from app.api.admin_data_app_files_secrets import router as admin_data_app_files_secrets_router
 from app.api.admin_datasource_secrets import router as admin_datasource_secrets_router
 from app.api.admin_doctor import router as admin_doctor_router
 from app.api.admin_extraction import router as admin_extraction_router
@@ -666,6 +667,7 @@ from app.api.admin_user_sessions import router as admin_user_sessions_router
 from app.api.admin_voice_secrets import router as admin_voice_secrets_router
 from app.api.admin_wallet_secrets import router as admin_wallet_secrets_router
 from app.api.agent_builder import router as agent_builder_router
+from app.api.agent_conversations import router as agent_conversations_router
 from app.api.agent_credentials import router as agent_credentials_router
 from app.api.agent_delegation import router as agent_delegation_router
 from app.api.agent_execution_profile import router as agent_execution_profile_router
@@ -730,9 +732,14 @@ from app.api.cowork_bundle import (
 )
 from app.api.data import router as data_router
 from app.api.data_apps import router as data_apps_router
+from app.api.data_apps_collaborators import router as data_apps_collaborators_router
+from app.api.data_apps_deployments import router as data_apps_deployments_router
+from app.api.data_apps_files import router as data_apps_files_router
 from app.api.data_apps_git import router as data_apps_git_router
 from app.api.data_apps_proxy import router as data_apps_proxy_router
+from app.api.data_apps_secrets import router as data_apps_secrets_router
 from app.api.data_apps_tables import router as data_apps_tables_router
+from app.api.data_apps_usage import router as data_apps_usage_router
 from app.api.data_packages import router as data_packages_router
 from app.api.db_state import router as db_state_router
 from app.api.design_systems import admin_router as design_systems_admin_router
@@ -3736,6 +3743,7 @@ def create_app() -> FastAPI:
     app.include_router(admin_agents_router)
     app.include_router(agent_runtime_router)
     app.include_router(agent_sessions_router)
+    app.include_router(agent_conversations_router)
     app.include_router(agent_delegation_router)
     app.include_router(agent_webhooks_router)
     app.include_router(agent_memory_router)
@@ -3766,6 +3774,7 @@ def create_app() -> FastAPI:
     app.include_router(wallet_access_router)
     app.include_router(wallet_finance_access_router)
     app.include_router(admin_support_secrets_router)
+    app.include_router(admin_data_app_files_secrets_router)
     app.include_router(admin_ai_key_router)
     app.include_router(admin_voice_secrets_router)
     app.include_router(me_phone_numbers_router)
@@ -3979,6 +3988,11 @@ def create_app() -> FastAPI:
     # secrets, logs, readiness, admin reap-idle. See app/api/data_apps.py.
     app.include_router(data_apps_router)
     app.include_router(data_apps_tables_router)
+    app.include_router(data_apps_files_router)
+    app.include_router(data_apps_secrets_router)
+    app.include_router(data_apps_collaborators_router)
+    app.include_router(data_apps_deployments_router)
+    app.include_router(data_apps_usage_router)
 
     # Web UI for hosted data apps: GET /apps (list) + GET /apps/detail/{slug}
     # (detail) — see app/web/router.py's `apps_web_router`. MUST be

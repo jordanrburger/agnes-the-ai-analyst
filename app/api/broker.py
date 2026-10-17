@@ -63,6 +63,7 @@ from app.api.broker_vertex import (
     vertex_upstream_base,
 )
 from app.auth.access import mint_agent_session_jwt, mint_co_session_jwt, require_admin
+from app.auth.data_app_viewer import is_data_app_collaborator
 from app.auth.dependencies import require_session_token
 from app.auth.jwt import create_access_token
 from app.auth.pat_resolver import ADMIN_GATE_CLOSED_CLAIM
@@ -991,7 +992,7 @@ async def data_apps_git_broker(
     app_row = data_apps_repo().get_by_slug(slug)
     if app_row is None:
         raise HTTPException(status_code=404, detail="data_app_not_found")
-    if app_row.get("owner_user_id") != user["id"]:
+    if not (app_row.get("owner_user_id") == user["id"] or is_data_app_collaborator(user["id"], app_row)):
         try:
             audit_repo().log(
                 action="broker_data_apps_git_rejected",

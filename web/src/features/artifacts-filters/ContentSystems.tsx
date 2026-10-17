@@ -2,7 +2,7 @@ import { Badge, Button, Modal, Tooltip } from '@keboola/design'
 import { Info, Maximize2, X } from '@keboola/design/icons'
 import { useQuery } from '@tanstack/react-query'
 import type { MouseEvent, ReactNode } from 'react'
-import { FitGuide, IndexBody, SidePanel, StateView } from '../../patterns'
+import { FitGuide, IndexBody, matchesAllTerms, SidePanel, StateView } from '../../patterns'
 import { AgentPrompt } from './AgentPrompt'
 import { KEYS, type FiltersApi } from './api'
 import { T } from './styles'
@@ -30,10 +30,7 @@ interface ContentSystemPayload {
 
 export function matchesContentSystem(row: ContentSystemRow, q: string | undefined): boolean {
   if (!q) return true
-  const needle = q.trim().toLowerCase()
-  return [row.title, row.purpose, row.when_to_use, row.publisher].some((v) =>
-    v?.toLowerCase().includes(needle),
-  )
+  return matchesAllTerms([row.title, row.purpose, row.when_to_use ?? '', row.publisher], q)
 }
 
 export function contentSystemKey(row: ContentSystemRow): string {
@@ -41,11 +38,15 @@ export function contentSystemKey(row: ContentSystemRow): string {
   return slug ?? row.ref.split('@', 1)[0] ?? row.ref
 }
 
+export function contentSystemSel(row: ContentSystemRow): string {
+  return `content:${contentSystemKey(row)}`
+}
+
 export function contentSystemHref(row: ContentSystemRow): string {
   return `/artifacts/content-systems/${row.kind === 'starter' ? contentSystemKey(row) : row.ref}`
 }
 
-const isStyle = (row: ContentSystemRow) => row.content_kind === 'style'
+export const isStyle = (row: ContentSystemRow) => row.content_kind === 'style'
 
 export function contentSystemChatPrompt(row: ContentSystemRow): string {
   return isStyle(row)
@@ -57,7 +58,7 @@ function plainClick(event: MouseEvent<HTMLElement>): boolean {
   return !(event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0)
 }
 
-function ContentSystemCard({
+export function ContentSystemCard({
   row,
   selected,
   onSelect,
@@ -74,7 +75,7 @@ function ContentSystemCard({
           <a
             href={contentSystemHref(row)}
             aria-current={selected ? 'true' : undefined}
-            data-row-title={contentSystemKey(row)}
+            data-row-title={contentSystemSel(row)}
             data-card-title=""
             onClick={(event) => {
               if (!plainClick(event)) return
@@ -226,7 +227,7 @@ export function withLinks(
     parts.push(
       <a
         key={match.index}
-        href={`/artifacts?view=content-systems&sel=${encodeURIComponent(contentSystemKey(target))}`}
+        href={`/artifacts?view=systems&sel=${encodeURIComponent(contentSystemSel(target))}`}
         onClick={(event) => {
           if (!plainClick(event)) return
           event.preventDefault()
@@ -389,7 +390,7 @@ const LAYERS = [
   },
   {
     title: 'Design system',
-    href: '/artifacts?view=design-systems',
+    href: '/artifacts?view=systems',
     text: 'How it looks: colours, fonts and components.',
     example: 'Executive report: navy and gold, serif headings.',
   },

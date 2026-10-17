@@ -8,10 +8,7 @@ readme = "README.md"
 
 dependencies = [
     # Core database
-    # 1.5.2 fixes a FK-dependency regression that affected ALTER TABLE on
-    # tables referenced by other tables — broke the test_db migration
-    # ladder replay on 1.5.1. CI runs 1.5.2; local devs need it too.
-    "duckdb>=1.5.2",
+    "duckdb>=1.5.6",
     # DuckDB RUNTIME dependency, not a first-party import: duckdb's Python
     # timezone path (ICU casts, `ducklake_snapshots()`, tz-aware timestamp
     # ops) imports `pytz` by NAME at query time, so no static grep of our
