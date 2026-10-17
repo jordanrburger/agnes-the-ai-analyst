@@ -16130,35 +16130,64 @@
       "CaptureHealthOut": {
         "properties": {
           "abandoned": {
+            "description": "References on captures abandoned after repeated failures.",
             "title": "Abandoned",
+            "type": "integer"
+          },
+          "abandoned_conversations": {
+            "description": "Conversations whose capture was abandoned.",
+            "title": "Abandoned Conversations",
             "type": "integer"
           },
           "dropped": {
             "additionalProperties": {
               "type": "integer"
             },
+            "description": "References the signal pass dropped, by reason.",
             "title": "Dropped",
             "type": "object"
           },
           "pending": {
+            "description": "References on captures waiting for a retry.",
             "title": "Pending",
             "type": "integer"
           },
+          "pending_conversations": {
+            "description": "Conversations whose capture is waiting for a retry.",
+            "title": "Pending Conversations",
+            "type": "integer"
+          },
+          "questions": {
+            "description": "Missing-knowledge references stored as Open Knowledge Questions.",
+            "title": "Questions",
+            "type": "integer"
+          },
           "refs": {
+            "description": "Knowledge-signal references found in conversations; the sum of every bucket below.",
             "title": "Refs",
             "type": "integer"
           },
           "stored": {
+            "description": "References stored as memory signals.",
             "title": "Stored",
+            "type": "integer"
+          },
+          "untracked": {
+            "description": "References on captures stored before per-reference outcomes were recorded.",
+            "title": "Untracked",
             "type": "integer"
           }
         },
         "required": [
           "refs",
           "stored",
+          "questions",
           "dropped",
           "pending",
-          "abandoned"
+          "abandoned",
+          "untracked",
+          "pending_conversations",
+          "abandoned_conversations"
         ],
         "title": "CaptureHealthOut",
         "type": "object"
@@ -52281,6 +52310,9 @@
             },
             "title": "Stages",
             "type": "array"
+          },
+          "unbacked_evidence": {
+            "$ref": "#/components/schemas/UnbackedEvidenceOut"
           }
         },
         "required": [
@@ -52293,7 +52325,8 @@
           "judgement",
           "embeddings",
           "kai",
-          "captures"
+          "captures",
+          "unbacked_evidence"
         ],
         "title": "PipelineOut",
         "type": "object"
@@ -74624,6 +74657,52 @@
           "comments"
         ],
         "title": "UiPreviewSummary",
+        "type": "object"
+      },
+      "UnbackedEvidenceOut": {
+        "properties": {
+          "count": {
+            "description": "Open memory proposals with live signal evidence that no stored signal of its conversation backs.",
+            "title": "Count",
+            "type": "integer"
+          },
+          "proposals": {
+            "description": "The oldest of those proposals, at most 100.",
+            "items": {
+              "$ref": "#/components/schemas/UnbackedProposalOut"
+            },
+            "title": "Proposals",
+            "type": "array"
+          }
+        },
+        "required": [
+          "count",
+          "proposals"
+        ],
+        "title": "UnbackedEvidenceOut",
+        "type": "object"
+      },
+      "UnbackedProposalOut": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "subject": {
+            "title": "Subject",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "subject",
+          "status"
+        ],
+        "title": "UnbackedProposalOut",
         "type": "object"
       },
       "UndoOut": {
@@ -144605,7 +144684,7 @@
     },
     "/api/memory/pipeline": {
       "get": {
-        "description": "Corporate memory's loop health for the last `days` days: runs per stage, cost per purpose, signal volume, knowledge-signal references found against signals stored (with drop reasons, pending and abandoned captures), how reviewers judged each signal kind, and whether embeddings or the lexical fallback are in use. Admin only.",
+        "description": "Corporate memory's loop health for the last `days` days: runs per stage, cost per purpose, signal volume, knowledge-signal references found against signals stored, Open Knowledge Questions, drops by reason, pending, abandoned and pre-tracking references, which add up to the references found, open proposals whose signal evidence no stored signal backs, how reviewers judged each signal kind, and whether embeddings or the lexical fallback are in use. Admin only.",
         "operationId": "memory_pipeline_api_memory_pipeline_get",
         "parameters": [
           {

@@ -60,6 +60,10 @@ class LLMFormatError(LLMError):
     """
 
 
+class LLMTruncatedError(LLMFormatError):
+    """The response stopped at ``max_tokens`` before the JSON was complete."""
+
+
 class LLMUnsupportedError(LLMError):
     """Provider does not support a required feature.
 

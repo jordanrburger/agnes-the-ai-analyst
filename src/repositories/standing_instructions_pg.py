@@ -301,7 +301,7 @@ class StandingInstructionsPgRepository:
             revision = (
                 conn.execute(
                     sa.text(
-                        "SELECT r.id, r.instruction_id, r.previous_revision_id, r.action, r.undone_at "
+                        "SELECT r.id, r.instruction_id, r.previous_revision_id, r.action, r.source, r.undone_at "
                         "FROM standing_instruction_revisions r JOIN standing_instructions i "
                         "ON i.id = r.instruction_id "
                         "WHERE r.id = :id AND i.agent_id = :agent AND i.person_user_id = :person"
@@ -365,10 +365,11 @@ class StandingInstructionsPgRepository:
                     ),
                     {"prev": previous, "rev": revision["id"], "id": instruction["id"]},
                 )
-            conn.execute(
-                sa.text("UPDATE standing_instructions SET legacy_rule_id = NULL WHERE id = :id"),
-                {"id": instruction["id"]},
-            )
+            if revision["action"] == "remove" and revision["source"] == "migration":
+                conn.execute(
+                    sa.text("UPDATE standing_instructions SET legacy_rule_id = NULL WHERE id = :id"),
+                    {"id": instruction["id"]},
+                )
             conn.execute(
                 sa.text("UPDATE standing_instruction_revisions SET undone_at = CURRENT_TIMESTAMP WHERE id = :id"),
                 {"id": revision["id"]},

@@ -4299,9 +4299,120 @@ html[data-ui-layout="rail"] .rail-agentsec + .rail-chatsec .rail-chatsec-hd {
     margin-top: 12px;
 }
 
-html[data-ui-layout="rail"] .rail-agentsec .cloud-chat-list li.is-unread .cloud-chat-list-label {
+html[data-ui-layout="rail"] .rail-agentsec .cloud-chat-list li.is-unread > .cloud-chat-list-link > .cloud-chat-list-label {
     font-weight: 600;
     color: var(--ds-text-primary);
+}
+
+html[data-ui-layout="rail"] .rail-agentsec li.has-topics > .cloud-chat-list-link {
+    padding-right: 4px;
+}
+
+html[data-ui-layout="rail"] .rail-agent-action {
+    flex: 0 0 auto;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 24px;
+    align-self: center;
+    height: 24px;
+    margin-right: 2px;
+    padding: 0;
+    border: none;
+    border-radius: 6px;
+    background: none;
+    color: var(--ds-text-muted);
+    cursor: pointer;
+    opacity: 0;
+}
+
+html[data-ui-layout="rail"] .rail-agent-action svg {
+    width: 14px;
+    height: 14px;
+}
+
+html[data-ui-layout="rail"] .rail-agentsec li:hover > .rail-agent-action,
+html[data-ui-layout="rail"] .rail-agentsec li:focus-within > .rail-agent-action,
+html[data-ui-layout="rail"] .rail-agentsec li.is-expanded > .rail-agent-toggle {
+    opacity: 1;
+}
+
+html[data-ui-layout="rail"] .rail-agent-action:hover {
+    background: var(--ds-state-pressed);
+    color: var(--ds-text-primary);
+}
+
+html[data-ui-layout="rail"] .rail-agent-toggle svg {
+    transition: transform 120ms ease;
+    transform: rotate(-90deg);
+}
+
+html[data-ui-layout="rail"] .rail-agentsec li.is-expanded > .rail-agent-toggle svg {
+    transform: none;
+}
+
+html[data-ui-layout="rail"] .rail-topics-group {
+    display: block;
+    list-style: none;
+}
+
+html[data-ui-layout="rail"] .rail-topic-list {
+    margin: 0 0 4px;
+    padding: 0 0 0 14px;
+    list-style: none;
+}
+
+html[data-ui-layout="rail"] .rail-topic-new-form {
+    padding: 2px var(--rail-row-pad-x) 2px 8px;
+}
+
+html[data-ui-layout="rail"] .rail-topic-new-input {
+    width: 100%;
+    box-sizing: border-box;
+    padding: 4px 8px;
+    font: inherit;
+    font-size: 13px;
+    color: var(--ds-text-primary);
+    background: var(--ds-surface);
+    border: 1px solid var(--ds-border);
+    border-radius: var(--ds-radius-btn);
+}
+
+html[data-ui-layout="rail"] .rail-topic-new-error {
+    margin: 2px var(--rail-row-pad-x) 4px 8px;
+    font-size: 12px;
+    line-height: 1.3;
+    color: var(--ds-text-secondary);
+    list-style: none;
+}
+
+html[data-ui-layout="rail"] .rail-topics-closed-toggle,
+html[data-ui-layout="rail"] .rail-topic-reopen {
+    border: none;
+    background: none;
+    padding: 3px 8px;
+    font: inherit;
+    font-size: 12px;
+    color: var(--ds-text-muted);
+    cursor: pointer;
+    border-radius: 6px;
+}
+
+html[data-ui-layout="rail"] .rail-topics-closed-toggle:hover,
+html[data-ui-layout="rail"] .rail-topic-reopen:hover {
+    color: var(--ds-text-primary);
+    background: var(--ds-state-pressed);
+}
+
+html[data-ui-layout="rail"] .rail-topics-closed {
+    list-style: none;
+}
+
+html[data-ui-layout="rail"] .rail-topics-note {
+    padding: 3px 8px;
+    font-size: 12px;
+    color: var(--ds-text-muted);
+    list-style: none;
 }
 
 html[data-ui-layout="rail"] .rail-agent-unread-dot {
