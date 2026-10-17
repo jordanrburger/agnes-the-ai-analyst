@@ -52,7 +52,7 @@ class MemoryItem(Base):
             "idx_memory_items_scope_owner",
             "scope_user_id",
             "scope_agent_id",
-            postgresql_where=text("scope_kind NOT IN ('all', 'group')"),
+            postgresql_where=text("scope_kind <> 'all' AND scope_kind <> 'group'"),
         ),
     )
 

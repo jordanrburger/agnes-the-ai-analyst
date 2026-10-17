@@ -74,7 +74,7 @@ def upgrade() -> None:
         "idx_memory_items_scope_owner",
         "memory_items",
         ["scope_user_id", "scope_agent_id"],
-        postgresql_where=sa.text("scope_kind NOT IN ('all', 'group')"),
+        postgresql_where=sa.text("scope_kind <> 'all' AND scope_kind <> 'group'"),
     )
 
 
