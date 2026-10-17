@@ -247,7 +247,7 @@ class AgentConversationPgRepository:
         if existing is not None:
             return AgentPost(message=_to_message(existing), created=False, seq=int(locked[0]))
         msg_id = f"msg_{secrets.token_hex(6)}"
-        now = datetime.now(UTC)
+        now = conn.execute(sa.text("SELECT clock_timestamp()")).scalar()
         insert_message_on(
             conn,
             msg_id=msg_id,
