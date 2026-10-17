@@ -2170,18 +2170,15 @@ async def release_session_runtime(
     if s.message_count > 0:
         raise HTTPException(409, detail={"code": "session_active"})
     mgr = getattr(request.app.state, "chat_manager", None)
-    if mgr is not None and mgr.hosts_session(chat_id):
-        try:
-            released = await mgr.release_idle_conversation(chat_id, reason="user_release")
-        except Exception:
-            logger.exception("release of %s failed", chat_id)
-            raise _teardown_failed("kill_failed", operation="released") from None
-        if not released:
-            raise HTTPException(409, detail={"code": "session_active"})
-        return {"id": chat_id}
-    torn_down, why = await _kill_quietly(request, chat_id, reason="user_release", confirm=True)
-    if not torn_down:
-        raise _teardown_failed(why, operation="released")
+    if mgr is None or not mgr.hosts_session(chat_id):
+        raise HTTPException(409, detail={"code": "session_active"})
+    try:
+        released = await mgr.release_idle_conversation(chat_id, reason="user_release")
+    except Exception:
+        logger.exception("release of %s failed", chat_id)
+        raise _teardown_failed("kill_failed", operation="released") from None
+    if not released:
+        raise HTTPException(409, detail={"code": "session_active"})
     return {"id": chat_id}
 
 
