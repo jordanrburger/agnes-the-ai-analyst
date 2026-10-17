@@ -14,7 +14,7 @@ They are yours. Each person has their own standing instructions for each agent, 
 
 ## Telling an agent
 
-Say it in a chat you type yourself, in {{ brand }} or in a direct message: "From now on answer in Czech." The agent records it at once, without asking, and the chat shows **Remembered** with **Undo** and **Edit**. What is stored is your own sentence, word for word, in the language you wrote it. If you change your mind, say so ("stop doing that", "answer in English from now on") or use **Undo**.
+Say it in a chat you type yourself, in {{ brand }} or in a direct message: "From now on answer in Czech." The agent records it at once, without asking, and the web chat shows **Remembered** with **Undo** and **Edit**; in Slack the agent says so in its reply, and you manage the list from the web or the command line. What is stored is your own sentence, word for word, in the language you wrote it. If you change your mind, say so ("stop doing that", "answer in English from now on") or use **Undo**.
 
 To be sure, with no model involved, start a message with `/remember` and the instruction:
 

@@ -502,3 +502,111 @@ def test_a_migrated_total_above_the_limit_is_kept_whole_and_can_only_shrink(pers
     assert grow.value.code == "instructions_too_long"
     shrunk = service.edit(personal.agent_id, personal.user_id, kept[0]["id"], "short", source="web")
     assert shrunk["text"] == "short"
+
+
+def _next_turn(manager, live, session_user):
+    import asyncio
+
+    from app.chat.manager import ChatManager
+
+    _, version, note = asyncio.run(
+        ChatManager._standing_instructions_turn(
+            manager, live, turn_id=None, message_id=None, sender_email=session_user
+        )
+    )
+    if version is not None:
+        live.standing_instructions_version = version
+    return note
+
+
+def test_both_engines_pick_up_an_edit_and_an_undo_at_the_next_turn(world, tmp_path):
+    from app.api.kai import _standing_instruction_members
+    from app.chat.types import Surface
+    from src.repositories import chat_session_repo
+    from src.standing_instructions import delivery, resolver, service
+
+    session = chat_session_repo().create_session(user_email=GRANTEE, surface=Surface.WEB, agent_id=world.agent_id)
+    manager = SimpleNamespace(_repo=chat_session_repo())
+    live = SimpleNamespace(chat_id=session.id, standing_instructions_version=delivery.materialize(session, tmp_path))
+    rules_file = tmp_path / ".claude" / "rules" / resolver.RULES_FILENAME
+    kai_member = ".claude/rules/standing_instructions.md"
+    assert _next_turn(manager, live, GRANTEE) == ""
+
+    added = service.add(world.agent_id, "grantee1", "Always answer in Czech", source="web")
+    note = _next_turn(manager, live, GRANTEE)
+    assert "Always answer in Czech" in note and "replaces every earlier" in note
+    assert _next_turn(manager, live, GRANTEE) == ""
+    assert "Always answer in Czech" in _standing_instruction_members(session)[kai_member].decode()
+    delivery.materialize(session, tmp_path)
+    assert "Always answer in Czech" in rules_file.read_text()
+
+    edited = service.edit(world.agent_id, "grantee1", added["id"], "Always answer in English", source="web")
+    changed = _next_turn(manager, live, GRANTEE)
+    assert "Always answer in English" in changed and "Czech" not in changed
+    service.undo(world.agent_id, "grantee1", edited["revision_id"])
+    assert "Always answer in Czech" in _next_turn(manager, live, GRANTEE)
+
+    service.remove(world.agent_id, "grantee1", added["id"], source="web")
+    emptied = _next_turn(manager, live, GRANTEE)
+    assert "Czech" not in emptied and "not given you any standing instructions" in emptied
+    delivery.materialize(session, tmp_path)
+    assert "Czech" not in rules_file.read_text()
+
+
+def test_a_shared_chat_is_told_when_the_last_shared_instruction_goes_and_loses_the_file(world, tmp_path):
+    from app.chat.types import Surface
+    from src.repositories import chat_session_repo
+    from src.standing_instructions import delivery, resolver, service
+
+    own = service.add(world.agent_id, "owner1", "Cite sources", source="web")
+    service.set_sharing(world.agent_id, "owner1", own["id"], shared=True)
+    thread = chat_session_repo().create_session(
+        user_email=GRANTEE, surface=Surface.SLACK_THREAD, agent_id=world.agent_id
+    )
+    manager = SimpleNamespace(_repo=chat_session_repo())
+    live = SimpleNamespace(chat_id=thread.id, standing_instructions_version=delivery.materialize(thread, tmp_path))
+    rules_file = tmp_path / ".claude" / "rules" / resolver.RULES_FILENAME
+    assert "Cite sources" in rules_file.read_text()
+    assert _next_turn(manager, live, GRANTEE) == ""
+
+    service.set_sharing(world.agent_id, "owner1", own["id"], shared=False)
+    told = _next_turn(manager, live, GRANTEE)
+    assert "no standing instructions for you any more" in told
+    delivery.materialize(thread, tmp_path)
+    assert not rules_file.exists()
+
+
+def _session_credential(user_id, email, session_id):
+    from app.auth.jwt import create_access_token
+
+    return create_access_token(user_id, email, extra_claims={"scope": "mcp-oauth", "chat_session_id": session_id})
+
+
+def test_the_capture_route_serves_only_the_live_session_credential_of_that_person(world, monkeypatch):
+    from src.standing_instructions import capture, service
+
+    message = "Odpovídej vždy česky."
+    session, turn_id, message_id = _human_turn(world, text=message)
+    url = "/api/v1/standing-instruction-captures"
+    credential = _auth(_session_credential("grantee1", GRANTEE, session.id))
+
+    plain = world.client.post(url, json={}, headers=_auth(world.grantee))
+    assert plain.status_code == 403 and plain.json()["detail"]["code"] == "post_requires_agent_session"
+    crud = world.client.get(_url(world), headers=credential)
+    assert crud.status_code == 403
+
+    before_mint = world.client.post(url, json={}, headers=credential)
+    assert before_mint.status_code == 403 and before_mint.json()["detail"]["code"] == "capture_not_allowed_here"
+
+    capture.mint_context(session, turn_id=turn_id, message_id=message_id, sender_email=GRANTEE)
+    wrong_message = world.client.post(url, json={"message_id": "msg_other"}, headers=credential)
+    assert wrong_message.status_code == 403
+
+    model = _StubModel([{"action": "add", "instruction_id": "", "quote": "Odpovídej vždy česky"}])
+    monkeypatch.setattr("connectors.llm.create_extractor_from_env_or_config", lambda *a, **k: model)
+    done = world.client.post(url, json={"message_id": message_id}, headers=credential)
+    assert done.status_code == 200 and done.json()["status"] == "remembered"
+    assert [row["text"] for row in service.list_for(world.agent_id, "grantee1")] == ["Odpovídej vždy česky"]
+
+    intruder = _auth(_session_credential("other1", OTHER, session.id))
+    assert world.client.post(url, json={}, headers=intruder).status_code == 403
