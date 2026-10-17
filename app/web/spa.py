@@ -52,6 +52,7 @@ from app.auth.dependencies import (
 )
 from app.auth.provider_registry import provider_allowed
 from app.branding import brand_spa_tokens_css, bundled_spa_theme, get_brand, is_operator_brand, spa_theme_tokens_css
+from app.chat.agent_conversations import conversations_enabled
 from app.instance_config import (
     get_agent_profiles_enabled,
     get_agnes_features_enabled,
@@ -1174,6 +1175,8 @@ def build_bootstrap(
         bootstrap["chat_return"] = {"href": chat_return["href"], "label": chat_return["label"]}
     if route.guard == "artifacts":
         bootstrap["artifacts"] = _artifact_settings()
+    if route.path == "/me/personal-agent" and conversations_enabled():
+        bootstrap["agent_conversations"] = True
     if route.guard == "password_change" and uid is not None:
         bootstrap["password"] = {"has_password": _has_password(str(uid))}
     return bootstrap

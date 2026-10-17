@@ -45,6 +45,19 @@ restored. Your daily and monthly allowances are not reset by this, and the
 agent's notes about you carry over. Very old details may not be remembered
 exactly, so say again what matters.
 
+## In the web
+
+Your agents with a main conversation appear in an **Agents** section at the top of the conversation list in the navigation, above your chats. Each agent has one row. A bold name with a dot means the agent has written something you have not read yet; opening the row marks it read. On a narrow screen the same rows are at the top of the expanded navigation, and a dot on the menu control tells you something is unread while the navigation is closed. Main conversations are not listed among your chats.
+
+You can reach a conversation from:
+
+- the Agents section in the navigation;
+- the **Chat** button on an agent in [Agents](/agents), which opens your main conversation with that agent;
+- a link of the form `/chat?agent=<agent>`;
+- your artifact agent entry in the account menu, when you have one, which opens its conversation. Its settings stay at [Your artifact agent](/me/personal-agent), which also has an **Open conversation** button, and are linked from the conversation's menu as **Agent settings**.
+
+Open the conversation's menu in the header and choose **Open as a separate chat** to start a fresh chat with the same agent that is listed among your chats. When you open a long conversation you see its latest messages first; scroll up to load earlier ones.
+
 ## Your artifact agent writes to you here
 
 If you use the personal artifact agent, what it has to tell you arrives as a

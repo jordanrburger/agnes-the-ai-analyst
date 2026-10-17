@@ -785,6 +785,7 @@ def _session_row(
         # it was simply never projected onto the wire.
         "agent_id": s.agent_id,
         "agent_label": _agent_label(s.agent_id, agent_label_cache),
+        "agent_thread": getattr(s, "agent_thread", None),
         # Pin state for the history panel's Pinned group. `pinned_at` is
         # also exposed so a client can order pins itself; the repo already
         # returns pinned-first, so the flag alone is enough for the rail.
@@ -2982,6 +2983,9 @@ def _artifact_subject_ref(session: Any) -> str | None:
     return None
 
 
+_BACKWARD_SEED_MESSAGES = 200
+
+
 async def _backward_page(s: Any, user: dict, *, cursor: str | None, limit: int | None) -> dict:
     from app.cursor import decode_id_cursor, encode_id_cursor, raise_invalid_cursor
     from src.repositories import agent_conversation_repo
@@ -2996,10 +3000,30 @@ async def _backward_page(s: Any, user: dict, *, cursor: str | None, limit: int |
         )
     except (ValueError, LookupError):
         raise_invalid_cursor()
+    seed_tool_calls: list[Any] = []
+    seed_tool_results: list[Any] = []
+    seed_artifact_uses: list[Any] = []
+    if rows and more:
+        from app.chat.artifact_sources import artifact_uses, read_uses
+        from app.chat.message_parts import extend_tool_history
+
+        preceding, _ = await asyncio.to_thread(
+            agent_conversation_repo().list_messages_before,
+            s.id,
+            before_id=rows[0].id,
+            limit=_BACKWARD_SEED_MESSAGES,
+        )
+        for m in preceding:
+            extend_tool_history(m, seed_tool_calls, seed_tool_results)
+            if getattr(m, "role", None) == "assistant":
+                seed_artifact_uses.extend(read_uses(artifact_uses(getattr(m, "parts", None))))
     page = await asyncio.to_thread(
         _message_rows,
         rows,
         user,
+        seed_tool_calls,
+        seed_tool_results,
+        seed_artifact_uses=seed_artifact_uses,
         subject_ref=_artifact_subject_ref(s),
         stamp_artifacts=False,
         files_by_turn=await asyncio.to_thread(_files_by_turn, s.id) if s.user_email == user["email"] else {},

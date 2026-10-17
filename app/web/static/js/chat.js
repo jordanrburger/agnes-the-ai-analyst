@@ -1081,6 +1081,10 @@ const WS_RECONNECT_FAILED_COPY =
 // The refusal already arrived as a `companion_access` error frame; retrying
 // would only reproduce it.
 const WS_CLOSE_REJECTED = new Set([4404, 4409]);
+function _agentConversationsOn() {
+  return document.body.dataset.agentConversations === "1";
+}
+const _agentAccessRevoked = new Set();
 // The server's own drain (app/chat/manager.py's ChatShuttingDown) closes
 // with this dedicated code instead of leaving an unhandled exception to
 // uvicorn's generic 1011 — see app/api/chat.py's ws_stream. Retrying INTO a
@@ -1216,6 +1220,7 @@ function _resetWsReconnect() {
 /** Re-open ``chatId`` after an unexpected drop — silently — or, with the
  *  budget spent, tell the reader what to do about it. */
 function _scheduleWsReconnect(chatId) {
+  if (_agentAccessRevoked.has(chatId)) return;
   if (_wsReconnectAttempts >= WS_RECONNECT_MAX_ATTEMPTS) {
     _stopTurnWatcher();
     setStatus(WS_RECONNECT_FAILED_COPY, "error");
@@ -1853,6 +1858,19 @@ function _ensureThreadMoreMenu(header) {
           },
         },
         copyBtn && { id: "copy", label: "Copy transcript", run: () => copyBtn.click() },
+        _currentMainConversation() && {
+          id: "separate-chat",
+          label: "Open as a separate chat",
+          run: () => {
+            const main = _currentMainConversation();
+            if (main) newChat(main.meta.agent_id).catch((err) => console.error("chat: could not open a separate chat", err));
+          },
+        },
+        _currentMainConversation()?.row?.is_personal_agent && {
+          id: "agent-settings",
+          label: "Agent settings",
+          run: () => window.location.assign("/me/personal-agent"),
+        },
       ];
     },
   });
@@ -4832,9 +4850,23 @@ function _transcriptPartsLines(m) {
  *  on a failed fetch so the caller can distinguish "couldn't read it" from
  *  "couldn't copy it". */
 async function fetchTranscriptMarkdown(chatId, title) {
-  const res = await fetch(`/api/chat/sessions/${encodeURIComponent(chatId)}/messages`);
+  const exportNewestFirst = typeof _readsNewestFirst === "function" && _readsNewestFirst(chatId);
+  const res = await fetch(
+    `/api/chat/sessions/${encodeURIComponent(chatId)}/messages${exportNewestFirst ? "?direction=backward&limit=200" : ""}`,
+  );
   if (!res.ok) throw new Error(`messages → ${res.status}`);
-  const msgs = await res.json();
+  const first = await res.json();
+  let msgs = Array.isArray(first) ? first : first.messages || [];
+  let olderCursor = !Array.isArray(first) ? first.next_cursor || null : null;
+  while (olderCursor) {
+    const more = await fetch(
+      `/api/chat/sessions/${encodeURIComponent(chatId)}/messages?direction=backward&limit=200&cursor=${encodeURIComponent(olderCursor)}`,
+    );
+    if (!more.ok) throw new Error(`messages → ${more.status}`);
+    const page = await more.json();
+    msgs = [...(page.messages || []), ...msgs];
+    olderCursor = page.next_cursor || null;
+  }
   const out = [`# ${title}`, "", `Session: \`${chatId}\``, `Exported: ${new Date().toISOString()}`, ""];
   for (const m of msgs) {
     const who = m.role === "user" ? "You" : m.role === "assistant" ? _brandName() : m.role;
@@ -5007,7 +5039,25 @@ function wireSuggestionButtons() {
   });
 }
 
+const _historyPaging = new Map();
+
+function _historyChatIdOf(path) {
+  const m = /^\/api\/chat\/sessions\/([^/?]+)\/messages$/.exec(path);
+  return m ? decodeURIComponent(m[1]) : null;
+}
+
+function _acceptHistoryEnvelope(chatId, data) {
+  if (Array.isArray(data)) {
+    _historyPaging.delete(chatId);
+    return data;
+  }
+  _historyPaging.set(chatId, { hasMore: !!data.next_cursor, nextCursor: data.next_cursor || null });
+  return Array.isArray(data.messages) ? data.messages : [];
+}
+
 async function api(path, init = {}) {
+  const historyChatId = init.method ? null : _historyChatIdOf(path);
+  if (historyChatId && _readsNewestFirst(historyChatId)) path = `${path}?direction=backward&limit=50`;
   const r = await fetch(path, {
     headers: { "Content-Type": "application/json" },
     credentials: "same-origin",
@@ -5055,6 +5105,7 @@ async function api(path, init = {}) {
   // data", which is what surfaced as `Could not delete: JSON.parse: …`.
   if (r.status === 204 || r.headers.get("content-length") === "0") return null;
   const data = await r.json();
+  if (historyChatId) return _acceptHistoryEnvelope(historyChatId, data);
   if (path === "/api/chat/sessions" && init.method === "POST" && data && data.id && data.tools_check) {
     _toolsNoteByChat.set(data.id, data);
   }
@@ -5111,12 +5162,15 @@ function _isBackgroundRun(s) {
  *  which draws this same list on every other page. `undefined` (a server that
  *  does not project the count) keeps the row. */
 function _showsInRail(s) {
+  if (window.railAgents && s.agent_thread === "main") return false;
   return s.message_count !== 0;
 }
 
 async function loadSidebar() {
   const list = await api("/api/chat/sessions");
   _sessionsCache = list;
+  _applyMainConversationTitles();
+  if (window.railAgents) window.railAgents.reload();
   const ul = $("chat-list");
   if (!ul) return;
   // The rail gives pinned conversations a SECTION of their own above the feed
@@ -5487,6 +5541,7 @@ async function archiveSession(chatId) {
  *  conversation currently visible in the main panel. Safe to call when
  *  ``chatId`` is null — clears every highlight. */
 function markActiveSidebar(chatId) {
+  if (window.railAgents) window.railAgents.markActive(chatId);
   // Both lists: under rail the open conversation may be a pinned one, living in
   // the rail's Pinned section rather than in #chat-list (see loadSidebar).
   for (const li of _sidebarRows()) {
@@ -7229,6 +7284,8 @@ function _openConversationTitles(ids) {
 async function _releaseEmptyCurrentSession() {
   if (!currentChatId || _sessionHasTurns || !_sessionEmptyConfirmed) return;
   const leaving = currentChatId;
+  const leavingMeta = _sessionsCache.find(s => s.id === leaving);
+  if (leavingMeta && leavingMeta.agent_thread === "main") return;
   try {
     await api(`/api/chat/sessions/${leaving}/archived`, {
       method: "PUT",
@@ -7254,6 +7311,104 @@ async function _followersStillUploaded(followerIds) {
     return followerIds;
   }
 }
+
+function _applyMainConversationTitles() {
+  const rail = window.railAgents;
+  if (!rail) return;
+  for (const s of _sessionsCache) {
+    if (s.agent_thread !== "main") continue;
+    const row = rail.rowForSession(s.id);
+    const started = s.message_count > 0 || (s.id === currentChatId && _sessionHasTurns);
+    if (row && started) s.title = row.agent_name;
+  }
+}
+
+function _currentMainConversation() {
+  const meta = currentChatId ? _sessionsCache.find(s => s.id === currentChatId) : null;
+  if (!meta || meta.agent_thread !== "main") return null;
+  const row = window.railAgents ? window.railAgents.rowForSession(meta.id) : null;
+  return { meta, row };
+}
+
+async function _markMainConversationRead(chatId) {
+  const rail = window.railAgents;
+  if (!rail || document.visibilityState !== "visible") return;
+  let row = rail.rowForSession(chatId);
+  if (!row) {
+    await rail.reload();
+    row = rail.rowForSession(chatId);
+  }
+  if (!row || chatId !== currentChatId || !row.unread) return;
+  rail.markRead(row.agent_id, row.agent_post_seq);
+}
+
+async function openMainConversation(agentRef) {
+  _flushUserNoteDismissals();
+  await _releaseEmptyCurrentSession();
+  let view;
+  try {
+    view = await api(`/api/v1/agents/${encodeURIComponent(agentRef)}/conversation`, {
+      method: "POST",
+      body: "{}",
+    });
+  } catch (err) {
+    if (err.status === 409 && err.code === "agent_conversations_disabled") return newChat(agentRef);
+    throw err;
+  }
+  const railRow = window.railAgents ? window.railAgents.rowForSession(view.session_id) : null;
+  const agent = _agentById(view.agent_id);
+  const existing = _sessionsCache.find(s => s.id === view.session_id);
+  const name = (railRow && railRow.agent_name) || (agent && agent.name) || null;
+  if (existing) {
+    existing.agent_thread = "main";
+    if (name && existing.message_count > 0) existing.title = name;
+  } else {
+    _sessionsCache.unshift({
+      id: view.session_id,
+      surface: "web",
+      title: view.message_count > 0 ? name : null,
+      agent_id: view.agent_id,
+      agent_thread: "main",
+      started_at: view.last_message_at || new Date().toISOString(),
+      last_message_at: view.last_message_at,
+      message_count: view.message_count,
+      pinned: false,
+      pinned_at: null,
+      paused: false,
+      status: null,
+      subject: null,
+      artifact_chat: null,
+      memory_off: false,
+    });
+  }
+  setThreadTitle(null);
+  await openSession(view.session_id);
+  if (window.railAgents) await window.railAgents.reload();
+  return view.session_id;
+}
+
+if (window.railAgents) {
+  window.railAgents.onOpen((row) => {
+    openMainConversation(row.agent_id).catch((err) => {
+      console.error("chat: could not open the agent conversation", err);
+      if (!handleExpiredSession(err) && window.appToast) {
+        window.appToast({ kind: requestErrorTone(err.status, err.code || err.message), msg: _agentStartMessage(err) });
+      }
+    });
+  });
+}
+
+document.addEventListener("agnes:agent-conversations-updated", async () => {
+  _applyMainConversationTitles();
+  const current = _currentMainConversation();
+  if (!current) return;
+  if (current.row) _resyncOpenSessionMeta();
+  if (!current.row || !current.row.unread || document.visibilityState !== "visible") return;
+  if (_turnInFlight) return;
+  const chatId = current.meta.id;
+  const reconciled = await reconcileHistory(chatId).catch(() => null);
+  if (reconciled && reconciled.ok && !reconciled.superseded) _markMainConversationRead(chatId);
+});
 
 async function newChat(agentSlug, artifactId, { ask = false, dockVersion = null, attachUploadIds = [], onAttached = null } = {}) {
   _flushUserNoteDismissals();
@@ -7587,6 +7742,113 @@ async function _retryHistoryLoad(chatId, gen, quiet) {
  * from a payload in hand or a fast local fetch, and flashing a skeleton over
  * a conversation the reader is actively looking at would be a regression,
  * not a fix. */
+const OLDER_HISTORY_RENDERED_EVENT = "agnes:history-rendered";
+let _olderHistoryLoading = false;
+let _olderHistoryNote = null;
+let _olderHistoryFailedFor = null;
+
+function _clearOlderHistoryNote() {
+  if (_olderHistoryNote) _olderHistoryNote.remove();
+  _olderHistoryNote = null;
+  _olderHistoryFailedFor = null;
+}
+
+function _showOlderHistoryFailure(chatId) {
+  _clearOlderHistoryNote();
+  _olderHistoryFailedFor = chatId;
+  renderSystemNote("Could not load earlier messages", "warn", {
+    action: {
+      label: "Retry",
+      onClick: () => {
+        _clearOlderHistoryNote();
+        _loadOlderHistory(chatId);
+      },
+    },
+  });
+  const host = $("chat-messages");
+  _olderHistoryNote = host.lastElementChild;
+  host.prepend(_olderHistoryNote);
+}
+
+function _readsNewestFirst(chatId) {
+  const meta = _sessionsCache.find(s => s.id === chatId);
+  return meta ? meta.agent_thread === "main" : _agentConversationsOn();
+}
+
+function _afterHistoryRendered(chatId) {
+  _armOlderHistory(chatId);
+  if (_historyPaging.has(chatId)) _markMainConversationRead(chatId);
+}
+
+function _armOlderHistory(chatId) {
+  const el = $("chat-messages");
+  if (!el) return;
+  _olderHistoryNote = null;
+  _olderHistoryFailedFor = null;
+  if (el._olderHistoryHandler) {
+    el.removeEventListener("scroll", el._olderHistoryHandler);
+    el._olderHistoryHandler = null;
+  }
+  const paging = _historyPaging.get(chatId);
+  if (!paging || !paging.hasMore) return;
+  const handler = () => {
+    if (el.scrollTop < 160) _loadOlderHistory(chatId);
+  };
+  el._olderHistoryHandler = handler;
+  el.addEventListener("scroll", handler, { passive: true });
+  requestAnimationFrame(() => {
+    if (el.scrollHeight <= el.clientHeight + 40) _loadOlderHistory(chatId);
+  });
+}
+
+async function _loadOlderHistory(chatId) {
+  const el = $("chat-messages");
+  const paging = _historyPaging.get(chatId);
+  if (_olderHistoryLoading || !el || !paging || !paging.hasMore || !paging.nextCursor) return;
+  if (chatId !== currentChatId || _olderHistoryFailedFor === chatId) return;
+  _olderHistoryLoading = true;
+  const gen = _openGeneration;
+  try {
+    const body = await api(
+      `/api/chat/sessions/${chatId}/messages?direction=backward&limit=50&cursor=${encodeURIComponent(paging.nextCursor)}`,
+    );
+    if (gen !== _openGeneration || chatId !== currentChatId) return;
+    const older = Array.isArray(body.messages) ? body.messages : [];
+    _historyPaging.set(chatId, { hasMore: !!body.next_cursor, nextCursor: body.next_cursor || null });
+    _clearOlderHistoryNote();
+    const firstBefore = el.firstElementChild;
+    const lastBefore = el.lastElementChild;
+    const heightBefore = el.scrollHeight;
+    const topBefore = el.scrollTop;
+    const keepArticle = lastAssistantArticle;
+    const keepUserText = lastUserText;
+    _endToolGroup();
+    for (const m of older) renderMessage(m);
+    _endToolGroup();
+    const added = [];
+    for (let n = lastBefore ? lastBefore.nextElementSibling : el.firstElementChild; n; n = n.nextElementSibling) {
+      added.push(n);
+    }
+    for (const n of added) el.insertBefore(n, firstBefore);
+    if (keepArticle) _markLatestAssistant(keepArticle);
+    lastAssistantArticle = keepArticle;
+    lastUserText = keepUserText;
+    el.scrollTop = topBefore + (el.scrollHeight - heightBefore);
+    noteSelfScroll(el);
+    document.dispatchEvent(new CustomEvent(OLDER_HISTORY_RENDERED_EVENT, { detail: { chatId } }));
+  } catch (err) {
+    if (!handleExpiredSession(err) && chatId === currentChatId && gen === _openGeneration) {
+      _showOlderHistoryFailure(chatId);
+    }
+  } finally {
+    _olderHistoryLoading = false;
+    const more = _historyPaging.get(chatId);
+    if (more && more.hasMore && chatId === currentChatId && el.scrollHeight <= el.clientHeight + 40) {
+      requestAnimationFrame(() => _loadOlderHistory(chatId));
+    }
+  }
+}
+
 async function loadAndRenderHistory(chatId, { prefetched = null, switching = false } = {}) {
   // Whichever open (or `full_refresh`) we belong to. If another one starts
   // while our fetch is in flight, the transcript below is no longer ours to
@@ -7791,6 +8053,7 @@ async function loadAndRenderHistory(chatId, { prefetched = null, switching = fal
   // not in openSession, because a reconcile and a `full_refresh` redraw the
   // transcript through this same function.
   document.dispatchEvent(new CustomEvent("agnes:history-rendered", { detail: { chatId } }));
+  if (typeof _afterHistoryRendered === "function") _afterHistoryRendered(chatId);
   // TEAG-126: what the reload's OWN persisted tail says the last user turn
   // was — `null` when there is none. Informational: the bounded page cannot
   // decide whether a submit landed (past 500 rows its tail is not the
@@ -8131,6 +8394,7 @@ function _awaitingSubmitAnswer(chatId) {
  */
 async function openSession(chatId, wsUrlOverride, { restoring = false, reconnecting = false, turnInFlight: turnInFlightHint = null, turnStatus: turnStatusHint = null } = {}) {
   _stopLines.delete(chatId);
+  if (!reconnecting) _agentAccessRevoked.delete(chatId);
   // Claim this open. Every await below is followed by a check that we are
   // still the newest one; a superseded call returns without touching the
   // transcript, `currentChatId` or `ws`.
@@ -8458,6 +8722,11 @@ async function openSession(chatId, wsUrlOverride, { restoring = false, reconnect
     // already awaiting the current one is bridged onto the new attach rather
     // than left to time out (see resetServerReady).
     resetServerReady(chatId);
+    if (_agentAccessRevoked.has(chatId)) {
+      _stopTurnWatcher();
+      setStatus("");
+      return;
+    }
     // A rejection is not a dropped connection — a new socket would be turned
     // away identically, so skip the retries and say so now.
     const closeAction = wsCloseAction(ev.code, ev.reason, {
@@ -8795,6 +9064,14 @@ function handleFrame(frame) {
       // An older server sends no flag at all, which reads as false and
       // leaves the sentence that tells them to type it.
       const canResume = /human_input_timeout|turn_paused/i.test(String(frame.kind || "")) && frame.resumable === true;
+      if (frame.kind === "agent_access") {
+        _agentAccessRevoked.add(currentChatId);
+        renderSystemNote("You no longer have access to this agent, so it cannot answer here.", "warn");
+        setTurnInFlight(false);
+        onboardingNoteTurnEnded();
+        _collapseFinishedToolCalls();
+        break;
+      }
       if (frame.kind === "companion_access" && _boundDiscussMeta() && window.ArtifactDock) {
         _renderArtifactChatClosed(frame.reason);
         setTurnInFlight(false);
@@ -10518,6 +10795,9 @@ function _handleUserMessageNack(frame) {
     _takeBackRefusedArtifacts(currentChatId, frame.client_msg_id);
     renderSystemNote(window.ArtifactDock.selectionRefusalCopy(frame.reason), "warn");
     return;
+  }
+  if (frame && frame.reason === "agent_access") {
+    renderSystemNote("You no longer have access to this agent, so it cannot answer here.", "warn");
   }
   _settlePendingSubmit(currentChatId, frame && frame.client_msg_id);
 }
@@ -19596,7 +19876,9 @@ if (_recoveredDraftAttachments.length) {
       hideCapabilities();
       const _composerGenAtStart = _composerInputGen;
       _pendingMemoryOff = false;
-      newChat(_artifactId ? null : _agentSlug || null, _artifactId || null)
+      (!_artifactId && _agentSlug && _agentConversationsOn()
+        ? openMainConversation(_agentSlug)
+        : newChat(_artifactId ? null : _agentSlug || null, _artifactId || null))
         .then((sessionId) => { if (_artifactId && sessionId) _prefillArtifactStarter(_artifactId, _foldCommentId, sessionId, _composerGenAtStart); })
         .catch((err) => {
           console.error("chat: could not start a session for this deep link", err);

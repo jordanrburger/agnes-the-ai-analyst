@@ -28,6 +28,7 @@ export function agentHeader(
   status: AgentStatus,
   busy: boolean,
   onTogglePause: () => void,
+  conversationAgentId: string | null = null,
 ): DetailHeader {
   const userPaused = status.pause_reason === 'user'
   const canToggle = status.provisioned && (status.pause_reason === null || userPaused)
@@ -35,6 +36,15 @@ export function agentHeader(
     eyebrow: 'Your account',
     title: 'Your artifact agent',
     subtitle: 'Watches the artifacts you follow and tells you only about changes that matter.',
+    primaryAction: conversationAgentId ? (
+      <Button
+        onClick={() =>
+          window.location.assign(`/chat?agent=${encodeURIComponent(conversationAgentId)}`)
+        }
+      >
+        Open conversation
+      </Button>
+    ) : undefined,
     secondaryAction: canToggle ? (
       <Button variant="secondary" disabled={busy} onClick={onTogglePause}>
         {userPaused ? 'Resume agent' : 'Pause agent'}

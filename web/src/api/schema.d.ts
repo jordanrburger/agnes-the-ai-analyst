@@ -25377,6 +25377,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/agent-conversations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Agent Conversations
+         * @description The caller's main conversations, one per agent they can still run, with the unread marker.
+         */
+        get: operations["list_agent_conversations_api_v1_agent_conversations_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/agent-runs/attention": {
         parameters: {
             query?: never;
@@ -49431,6 +49451,29 @@ export interface components {
             } | null;
             /** Dismissed */
             dismissed?: boolean | null;
+        };
+        /** RailConversationOut */
+        RailConversationOut: {
+            /** Agent Id */
+            agent_id: string;
+            /** Agent Name */
+            agent_name: string;
+            /** Agent Post Seq */
+            agent_post_seq: number;
+            /** Agent Slug */
+            agent_slug: string;
+            /** Is Default */
+            is_default: boolean;
+            /** Is Personal Agent */
+            is_personal_agent: boolean;
+            /** Last Message At */
+            last_message_at?: string | null;
+            /** Read Seq */
+            read_seq: number;
+            /** Session Id */
+            session_id: string;
+            /** Unread */
+            unread: boolean;
         };
         /** RateRequest */
         RateRequest: {
@@ -107920,6 +107963,51 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_agent_conversations_api_v1_agent_conversations_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RailConversationOut"][];
+                };
             };
             /** @description Not authenticated */
             401: {
