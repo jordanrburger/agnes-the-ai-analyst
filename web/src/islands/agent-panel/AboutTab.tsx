@@ -49,13 +49,49 @@ function areaValue(panel: AgentPanel, area: Area) {
   )
 }
 
+function actsAsOwnerFacts(panel: AgentPanel): Fact[] {
+  const reach = panel.reach
+  const owner = panel.owner_name ?? 'its owner'
+  if (!reach || panel.relation === 'owner') return []
+  const facts: Fact[] = []
+  const named = (reach.acts_as_owner ?? []).map((c) => c.name)
+  if (named.length > 0)
+    facts.push({
+      label: 'Acts as its owner',
+      tone: 'warn',
+      value: `${named.join(', ')} ${named.length === 1 ? 'acts' : 'act'} as ${owner}. Anything you change through ${named.length === 1 ? 'it' : 'them'} is changed under their account.`,
+    })
+  const hidden = reach.acts_as_owner_hidden ?? 0
+  if (hidden > 0)
+    facts.push({
+      label: 'Acts as its owner',
+      tone: 'warn',
+      key: 'acts-as-hidden',
+      value: `${hidden === 1 ? '1 connection you can’t see acts' : `${hidden} connections you can’t see act`} as ${owner}. Anything changed through ${hidden === 1 ? 'it is' : 'them is'} changed under their account.`,
+    })
+  return facts
+}
+
 export function reachFacts(panel: AgentPanel): Fact[] {
+  if (panel.reach?.unavailable)
+    return [
+      {
+        label: 'Reach',
+        tone: 'warn',
+        value: 'Couldn’t check what this agent can reach right now. Reopen the panel to try again.',
+      },
+    ]
   const areas = [...(panel.reach?.areas ?? [])].sort(
     (a, b) => AREA_ORDER.indexOf(a.area) - AREA_ORDER.indexOf(b.area),
   )
   return areas
     .filter((a) => a.open_ended || a.unresolved || (a.items?.length ?? 0) > 0 || a.hidden_count > 0)
-    .map((a) => ({ label: AREA_LABEL[a.area] ?? a.area, value: areaValue(panel, a), key: a.area }))
+    .map((a): Fact => ({
+      label: AREA_LABEL[a.area] ?? a.area,
+      value: areaValue(panel, a),
+      key: a.area,
+    }))
+    .concat(actsAsOwnerFacts(panel))
 }
 
 export function aboutFacts(panel: AgentPanel): Fact[] {

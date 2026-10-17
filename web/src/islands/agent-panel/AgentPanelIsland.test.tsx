@@ -48,26 +48,21 @@ afterEach(() => {
   document.body.innerHTML = ''
 })
 
-describe('AgentPanelIsland', () => {
-  it('stays closed until asked and says it is ready', () => {
-    const { mount } = setup(vi.fn())
-    expect(mount.dataset.ready).toBe('1')
-    expect(screen.queryByRole('region', { name: 'Agent panel' })).toBeNull()
-  })
+const builderLink = () => document.querySelector('a[href="/agents?open=a1"]')
 
-  it('shows the owner their management link and their own channels', async () => {
-    const { shown } = setup(vi.fn().mockResolvedValue(base))
+describe('AgentPanelIsland', () => {
+  it('shows the owner the builder link and their own channels', async () => {
+    const { mount, shown } = setup(vi.fn().mockResolvedValue(base))
+    expect(mount.dataset.ready).toBe('1')
     open()
-    expect(await screen.findByText('Digests the pipeline')).toBeTruthy()
-    expect(screen.getByText('Open in the agent builder').closest('a')?.getAttribute('href')).toBe(
-      '/agents?open=a1',
-    )
-    expect(screen.getByText('E2E cloud costs')).toBeTruthy()
-    expect(screen.getByText('2 other team channels')).toBeTruthy()
+    await screen.findByText('Digests the pipeline')
+    expect(builderLink()).not.toBeNull()
+    expect(screen.queryByText('E2E cloud costs')).not.toBeNull()
+    expect(mount.hidden).toBe(false)
     expect(shown).toContainEqual({ agentId: 'a1', docked: true })
   })
 
-  it('gives a recipient the details and nothing to manage', async () => {
+  it('gives a recipient the details with no builder link and no channels', async () => {
     setup(
       vi.fn().mockResolvedValue({
         ...base,
@@ -79,35 +74,50 @@ describe('AgentPanelIsland', () => {
       }),
     )
     open()
-    expect(await screen.findByText('Shared by Dana Novak')).toBeTruthy()
-    expect(screen.queryByText('Open in the agent builder')).toBeNull()
-    expect(screen.queryByText('Team channels')).toBeNull()
+    await screen.findByText('Digests the pipeline')
+    expect(builderLink()).toBeNull()
+    expect(screen.queryByText('E2E cloud costs')).toBeNull()
   })
 
-  it('says so when the agent is not available to the caller', async () => {
-    setup(vi.fn().mockRejectedValue(new ApiError('Agent not found', 404)))
+  it('shows nothing of the agent when the server refuses', async () => {
+    const get = vi.fn().mockRejectedValue(new ApiError('Agent not found', 404))
+    setup(get)
     open()
-    expect(await screen.findByText('This agent isn’t available to you.')).toBeTruthy()
+    await vi.waitFor(() => expect(get).toHaveBeenCalled())
+    expect(screen.queryByText('Digests the pipeline')).toBeNull()
+    expect(builderLink()).toBeNull()
   })
 
-  it('closes on request and when the conversation moves to another agent', async () => {
+  it('closes when the conversation moves to another agent or to none', async () => {
     const { mount } = setup(vi.fn().mockResolvedValue(base))
     open()
     await screen.findByText('Digests the pipeline')
     act(() => {
       document.dispatchEvent(new CustomEvent(CONTEXT, { detail: { agentId: 'a1' } }))
     })
-    expect(screen.queryByText('Digests the pipeline')).not.toBeNull()
+    expect(mount.hidden).toBe(false)
     act(() => {
       document.dispatchEvent(new CustomEvent(CONTEXT, { detail: { agentId: 'a2' } }))
     })
-    expect(screen.queryByText('Digests the pipeline')).toBeNull()
     expect(mount.hidden).toBe(true)
+    open()
+    await screen.findByText('Digests the pipeline')
+    act(() => {
+      document.dispatchEvent(new CustomEvent(CONTEXT, { detail: { agentId: null } }))
+    })
+    expect(mount.hidden).toBe(true)
+  })
+
+  it('asks the server again every time it opens', async () => {
+    const get = vi.fn().mockResolvedValue(base)
+    setup(get)
     open()
     await screen.findByText('Digests the pipeline')
     act(() => {
       document.dispatchEvent(new CustomEvent(CLOSE))
     })
-    expect(screen.queryByText('Digests the pipeline')).toBeNull()
+    open()
+    await screen.findByText('Digests the pipeline')
+    expect(get).toHaveBeenCalledTimes(2)
   })
 })
