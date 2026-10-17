@@ -1,6 +1,6 @@
 import { Button, Label, Textarea } from '@keboola/design'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useId, useState } from 'react'
+import { useId, useRef, useState } from 'react'
 import {
   ConfirmAction,
   FactList,
@@ -29,6 +29,7 @@ function EditInstructionDialog({
   initial,
   busy,
   failure,
+  unsaved,
   onCancel,
   onSave,
   onReload,
@@ -36,9 +37,10 @@ function EditInstructionDialog({
   initial: string
   busy: boolean
   failure: EditFailure | null
+  unsaved: string | null
   onCancel: () => void
   onSave: (text: string) => void
-  onReload: () => void
+  onReload: (draft: string) => void
 }) {
   const [draft, setDraft] = useState(initial)
   const text = draft.trim()
@@ -61,11 +63,12 @@ function EditInstructionDialog({
         minRows={3}
         maxRows={10}
       />
+      {unsaved !== null && <p>Your unsaved text: {unsaved}</p>}
       {failure && (
         <p role="alert">
           {failure.message}{' '}
           {failure.superseded && (
-            <Button variant="secondary" size="small" onClick={onReload}>
+            <Button variant="secondary" size="small" onClick={() => onReload(draft)}>
               Reload
             </Button>
           )}
@@ -130,8 +133,12 @@ export function StandingInstructions({
   const key = standingKeys(agentId ?? '')
   const [editing, setEditing] = useState<StandingInstruction | null>(null)
   const [editFailure, setEditFailure] = useState<EditFailure | null>(null)
+  const [unsaved, setUnsaved] = useState<string | null>(null)
+  const editGeneration = useRef(0)
   const openEdit = (item: StandingInstruction | null) => {
+    editGeneration.current += 1
     setEditFailure(null)
+    setUnsaved(null)
     setEditing(item)
   }
   const list = useQuery({
@@ -259,24 +266,32 @@ export function StandingInstructions({
       </p>
       {editing && (
         <EditInstructionDialog
+          key={`${editing.id}:${editing.revision_id}`}
           initial={editing.text}
           busy={edit.isPending}
           failure={editFailure}
+          unsaved={unsaved}
           onCancel={() => openEdit(null)}
           onSave={(text) => edit.mutate({ id: editing.id, text, revision: editing.revision_id })}
-          onReload={() => {
+          onReload={(draft) => {
+            const id = editing.id
+            const generation = editGeneration.current
             void api.list(agentId ?? '').then(
               (fresh) => {
+                if (generation !== editGeneration.current) return
                 queryClient.setQueryData(key, fresh)
-                const latest = fresh.data.find((item) => item.id === editing.id)
-                if (latest) {
-                  setEditFailure(null)
-                  setEditing(latest)
-                } else {
+                const latest = fresh.data.find((item) => item.id === id)
+                if (!latest) {
                   openEdit(null)
+                  return
                 }
+                setEditFailure(null)
+                setUnsaved(draft)
+                setEditing(latest)
               },
-              (e: Error) => fail(e),
+              (e: Error) => {
+                if (generation === editGeneration.current) fail(e)
+              },
             )
           }}
         />

@@ -3998,7 +3998,7 @@
     if (!STANDING_ON) return Promise.resolve();
     var gen = ++standingGen;
     var agentId = a && a.id;
-    var st = { agentId: agentId, data: null, failed: !agentId, busy: false, editId: null, editText: '', editRevision: null, editError: '', editSuperseded: false, filter: '', newText: '', undo: null, error: '' };
+    var st = { agentId: agentId, data: null, failed: !agentId, busy: false, editId: null, editText: '', editRevision: null, editGen: 0, editUnsaved: null, editError: '', editSuperseded: false, filter: '', newText: '', undo: null, error: '' };
     standing = st;
     if (!agentId) return Promise.resolve();
     return standingFetch(agentId, 'standing-instructions').then(function (data) {
@@ -4024,8 +4024,9 @@
           '<textarea rows="3" maxlength="4000" data-ag-standing-input>' + esc(standing.editText) + '</textarea></label>' +
         (standing.editError
           ? '<div class="ag-note ag-note--err" role="alert">' + esc(standing.editError) +
-            (standing.editSuperseded ? ' <button type="button" class="ag-edit" data-ag-standing="reload-edit">Reload</button>' : '') + '</div>'
+            (standing.editSuperseded ? ' <button type="button" class="ag-edit" data-ag-standing="reload-edit" data-id="' + esc(item.id) + '" data-gen="' + standing.editGen + '">Reload</button>' : '') + '</div>'
           : '') +
+        (standing.editUnsaved !== null ? '<p class="ag-row-desc">Your unsaved text: ' + esc(standing.editUnsaved) + '</p>' : '') +
         '<div class="ag-sch-foot">' +
           '<button type="button" class="cc-btn cc-btn--primary" data-ag-standing="save" data-id="' + esc(item.id) + '"' + (standing.busy ? ' disabled' : '') + '>Save changes</button>' +
           '<button type="button" class="cc-btn" data-ag-standing="cancel">Cancel</button>' +
@@ -4173,7 +4174,7 @@
     return st.data && st.data.data.filter(function (x) { return x.id === id; })[0];
   }
 
-  function standingAct(act, id) {
+  function standingAct(act, id, gen) {
     var st = standing;
     if (!st) return;
     var base = 'standing-instructions';
@@ -4192,21 +4193,37 @@
       st.editId = id;
       st.editText = item.text;
       st.editRevision = item.revision_id;
+      st.editGen += 1;
+      st.editUnsaved = null;
       st.editError = '';
       st.editSuperseded = false;
       refreshStanding();
       var field = document.querySelector('[data-ag-standing-input]');
       if (field) field.focus();
     } else if (act === 'reload-edit') {
-      var latest = standingItem(st, st.editId);
-      if (latest) {
-        st.editRevision = latest.revision_id;
-        st.editError = '';
-        st.editSuperseded = false;
-      } else {
-        st.editId = null;
-      }
-      refreshStanding();
+      var reloadId = id;
+      var reloadGen = gen;
+      var draft = st.editText;
+      if (st.editId !== reloadId || String(st.editGen) !== String(reloadGen)) return;
+      standingFetch(st.agentId, base).then(function (data) {
+        if (standing !== st || st.editId !== reloadId || String(st.editGen) !== String(reloadGen)) return;
+        st.data = data;
+        var latest = standingItem(st, reloadId);
+        if (latest) {
+          st.editRevision = latest.revision_id;
+          st.editText = latest.text;
+          st.editUnsaved = draft;
+          st.editError = '';
+          st.editSuperseded = false;
+        } else {
+          st.editId = null;
+        }
+        refreshStanding();
+      }).catch(function (err) {
+        if (standing !== st || st.editId !== reloadId || String(st.editGen) !== String(reloadGen)) return;
+        st.editError = standingErrorText(err);
+        refreshStanding();
+      });
     } else if (act === 'cancel') {
       st.editId = null;
       refreshStanding();
@@ -4251,7 +4268,7 @@
   document.addEventListener('click', function (e) {
     var el = e.target.closest && e.target.closest('[data-ag-standing]');
     if (!el || el.disabled) return;
-    standingAct(el.getAttribute('data-ag-standing'), el.getAttribute('data-id'));
+    standingAct(el.getAttribute('data-ag-standing'), el.getAttribute('data-id'), el.getAttribute('data-gen'));
   });
   document.addEventListener('input', function (e) {
     var el = e.target;
