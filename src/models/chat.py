@@ -119,6 +119,8 @@ class ChatSession(Base):
     thread_read_seq: Mapped[int] = mapped_column(BigInteger, server_default=text("0"), nullable=False)
     thread_segment_started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     thread_segment_token_base: Mapped[int] = mapped_column(BigInteger, server_default=text("0"), nullable=False)
+    thread_posts_consumed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    thread_posts_consumed_id: Mapped[str | None] = mapped_column(String, nullable=True)
 
     __table_args__ = (
         Index("idx_chat_sessions_user", "user_email", "last_message_at"),

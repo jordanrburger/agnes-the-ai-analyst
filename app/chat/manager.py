@@ -5652,7 +5652,11 @@ class ChatManager:
         already-answered one (Devin review on #1030).
         """
         assert live.handle is not None
-        msgs = self._repo.list_recent_messages(live.chat_id, limit=1)
+        msgs = [
+            m
+            for m in self._repo.list_recent_messages(live.chat_id, limit=50)
+            if not str(getattr(m, "client_msg_id", None) or "").startswith("personal_agent")
+        ][:1]
         if not msgs or msgs[0].role != "user":
             return
         last = msgs[0]
@@ -7710,6 +7714,7 @@ class ChatManager:
                 await self._refuse_foreign_turn_at_delivery(live.chat_id, turn_id)
                 artifact_states = await self._fresh_artifact_states(live, artifact_states)
                 text, states_to_tell = self._with_artifact_state_note(live, text, artifact_states)
+                text, posts_consumed_upto = await self._with_agent_posts_note(live, text)
                 # Turn bookkeeping runs INSIDE the lock, immediately before
                 # the write it describes. `LiveSession` holds exactly one
                 # turn — one id, one span, one `agent_runs` row — so
@@ -7776,6 +7781,8 @@ class ChatManager:
                 await live.handle.stdin.drain()
                 live.artifact_states_told.update(states_to_tell)
                 await self._durable.mark_delivered(live, queued_turn_id)
+                if posts_consumed_upto is not None:
+                    await self._consume_agent_posts(live.chat_id, posts_consumed_upto)
                 dispatched_run = live.run_for_turn.get(queued_turn_id)
                 if dispatched_run is not None:
                     self._run_dispatch[(live.chat_id, queued_turn_id)] = (
@@ -8242,6 +8249,44 @@ class ChatManager:
         return artifact_state_notes.note_for(changes) + text, {
             artifact_id: state for artifact_id, _title, state in changes
         }
+
+    async def _with_agent_posts_note(self, live: LiveSession, text: str) -> tuple[str, tuple[datetime, str] | None]:
+        from app.chat.agent_conversations import AGENT_POST_MAX_CHARS, AGENT_POSTS_HEADER, is_main_conversation
+        from src.repositories import agent_conversation_repo
+
+        try:
+            session = await asyncio.to_thread(self._repo.get_session, live.chat_id)
+            if session is None or not is_main_conversation(session):
+                return text, None
+            posts = await asyncio.to_thread(agent_conversation_repo().unseen_agent_posts, live.chat_id)
+        except Exception:
+            logger.warning("unseen agent posts could not be read for %s", live.chat_id, exc_info=True)
+            return text, None
+        if not posts:
+            return text, None
+        lines = "\n".join(f"- {post.content[:AGENT_POST_MAX_CHARS]}" for post in posts)
+        return f"{AGENT_POSTS_HEADER}\n{lines}\n\n{text}", (posts[-1].created_at, posts[-1].id)
+
+    async def _consume_agent_posts(self, chat_id: str, upto: tuple[datetime, str]) -> None:
+        from src.repositories import agent_conversation_repo
+
+        try:
+            await asyncio.to_thread(agent_conversation_repo().consume_agent_posts, chat_id, *upto)
+        except Exception:
+            logger.warning("agent post cursor could not advance for %s", chat_id, exc_info=True)
+
+    async def _note_away_reply(self, live: LiveSession) -> None:
+        from app.chat.agent_conversations import is_main_conversation
+        from src.repositories import agent_conversation_repo
+
+        if live.sinks:
+            return
+        try:
+            session = await asyncio.to_thread(self._repo.get_session, live.chat_id)
+            if session is not None and is_main_conversation(session):
+                await asyncio.to_thread(agent_conversation_repo().note_away_reply, live.chat_id)
+        except Exception:
+            logger.warning("away reply could not be counted as unread for %s", live.chat_id, exc_info=True)
 
     def _approval_window_seconds(self, session: ChatSession) -> int:
         if is_action_mode_session(session):
@@ -9917,6 +9962,14 @@ class ChatManager:
         return executing if self._durable.tracks(live, executing) else live.turn_id
 
     async def _append_assistant(
+        self, live: LiveSession, *, interrupted_reason: str | None = None, **message: Any
+    ) -> bool:
+        stored = await self._store_assistant(live, interrupted_reason=interrupted_reason, **message)
+        if stored and not interrupted_reason:
+            await self._note_away_reply(live)
+        return stored
+
+    async def _store_assistant(
         self, live: LiveSession, *, interrupted_reason: str | None = None, **message: Any
     ) -> bool:
         turn_id = message.get("turn_id")

@@ -57,3 +57,19 @@ You can reach a conversation from:
 - your artifact agent entry in the account menu, when you have one, which opens its conversation. Its settings stay at [Your artifact agent](/me/personal-agent), which also has an **Open conversation** button, and are linked from the conversation's menu as **Agent settings**.
 
 Open the conversation's menu in the header and choose **Open as a separate chat** to start a fresh chat with the same agent that is listed among your chats. When you open a long conversation you see its latest messages first; scroll up to load earlier ones.
+
+## Your artifact agent writes to you here
+
+If you use the personal artifact agent, what it has to tell you arrives as a
+message in your main conversation with it, instead of as an entry in your
+inbox. A message about a mention or a share, and the daily digest, are posted
+there, with a link to what it is about. Nothing is posted twice: for each
+mention or share you get either your agent's message or the standard
+notification, never both. Messages the agent marks important still reach you
+on Slack or Telegram when you have linked them, and the link in that message
+opens this conversation.
+
+The next time you write to the agent, it is shown what it posted since your
+last message, so you can answer a post without repeating it. When the agent
+finishes a reply while you are not looking at the conversation, the
+conversation counts as unread.
