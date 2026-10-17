@@ -77,8 +77,9 @@ migration services name the published image
 `ghcr.io/keboola/agnes-the-ai-analyst` (`AGNES_IMAGE_REPO`, `AGNES_TAG`). That
 package is being made private: before pulling it, run `docker login ghcr.io`
 with a GitHub account that can read it (a token with `read:packages`), or point
-`AGNES_IMAGE_REPO` at your own mirror. `docker compose up --build` builds every
-service from this checkout instead.
+`AGNES_IMAGE_REPO` at your own mirror. `docker compose up --build` builds the
+Agnes services, the migration services included, from this checkout instead;
+Postgres and Caddy still come from their own public images.
 
 See [DEPLOYMENT.md](DEPLOYMENT.md) for full server setup instructions.
 
