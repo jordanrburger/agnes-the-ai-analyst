@@ -278,6 +278,11 @@ CATALOG: dict[str, AuditEvent] = {
         "mutation",
         "Session analysis wrote a note it captured from a person's conversation into their notebook.",
     ),
+    "memory.agent_capture": AuditEvent(
+        "memory.agent_capture",
+        "mutation",
+        "Session analysis wrote a note it captured from a named agent's conversation into that agent's notebook, or deferred it.",
+    ),
     "notification.read": AuditEvent(
         "notification.read", "mutation", "A user marked one of their own inbox notifications as read."
     ),

@@ -47083,6 +47083,10 @@ export interface components {
         };
         /** MemoryEvidenceOut */
         MemoryEvidenceOut: {
+            /** Agent Id */
+            agent_id?: string | null;
+            /** Agent Name */
+            agent_name?: string | null;
             /** Confirmed By User */
             confirmed_by_user?: boolean | null;
             /** Conversation End */

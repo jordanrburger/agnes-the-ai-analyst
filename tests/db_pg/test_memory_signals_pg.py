@@ -288,3 +288,49 @@ def test_erasing_a_person_removes_their_personal_signals_and_declines_only(pg_en
     assert [r["subject"] for r in repo.signals_for_conversation(source="chat", thread_id="c1", prompt_version=4)] == [
         "active customer"
     ]
+
+
+def test_agent_signals_and_declines_are_invisible_to_the_organisation_but_a_promoted_one_is_not(pg_engine, monkeypatch):
+    repo = _make_repo(pg_engine, monkeypatch)
+    lesson = {**_row(1, "definition of churn"), "agent_id": "agent_7", "content_hash": "h-churn"}
+    assert _replace(repo, [_row(0, "active customer")], version=4) is True
+    assert (
+        repo.record_agent_signals(source="chat", thread_id="c1", conversation_end=T0, prompt_version=4, rows=[lesson])
+        == 1
+    )
+    reread = {**lesson, "user_id": "u2"}
+    assert (
+        repo.record_agent_signals(source="chat", thread_id="c1", conversation_end=T0, prompt_version=4, rows=[reread])
+        == 0
+    )
+    assert [r["user_id"] for r in repo.unconsumed_agent_signals(agent_id="agent_7", since=T0 - timedelta(days=1))] == [
+        "u2"
+    ]
+    repo.record_agent_decline(agent_id="agent_7", content_hash="h-other")
+    repo.record_agent_decline(agent_id="agent_7", content_hash="h-other")
+
+    assert {r["subject"] for r in repo.list_signals(limit=10, prompt_version=4, include_direct=True)} == {
+        "active customer"
+    }
+    assert repo.counts_by_kind(prompt_version=4, include_direct=True) == {"user_taught": 1}
+    assert repo.claim_direct(limit=10, lease_seconds=60, max_attempts=3) == []
+    assert [r["subject"] for r in repo.unconsumed_agent_signals(agent_id="agent_7", since=T0 - timedelta(days=1))] == [
+        "definition of churn"
+    ]
+    assert repo.agent_declined(agent_id="agent_7", content_hash="h-other") is True
+    assert repo.agent_declined(agent_id="agent_8", content_hash="h-other") is False
+
+    promoted = repo.record_direct(
+        origin="explicit_capture",
+        source="chat",
+        thread_id="note:n1",
+        user_id="owner",
+        subject="definition of churn",
+        statement="Churn counts accounts with no order in 90 days.",
+        pii_findings=[],
+        confirmed_by_user=True,
+        capture_id="n1",
+        agent_id="agent_7",
+    )
+    claimed = repo.claim_direct(limit=10, lease_seconds=60, max_attempts=3)
+    assert [row["id"] for row in claimed] == [promoted["id"]] and claimed[0]["agent_id"] == "agent_7"

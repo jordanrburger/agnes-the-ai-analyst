@@ -3,6 +3,7 @@ from __future__ import annotations
 import logging
 import time
 from collections.abc import Callable, Sequence
+from dataclasses import replace
 from datetime import datetime, timedelta
 from enum import StrEnum
 from typing import Any
@@ -12,6 +13,7 @@ from sqlalchemy.engine import Connection
 from app.instance_config import get_memory_config
 from connectors.llm.base import StructuredExtractor
 from src.audit_helpers import log_safe
+from src.corporate_memory.agent_capture import capturing_agent, route_agent
 from src.corporate_memory.personal_capture import content_hash, personal_owner, route_personal
 from src.corporate_memory.personal_signal_pass import run_personal_signal_pass
 from src.corporate_memory.signal_pass import (
@@ -152,6 +154,18 @@ def _personal_owner_or_none(record: ConversationRecord, arrived_at: datetime | N
         return None
 
 
+def _capturing_agent_or_none(record: ConversationRecord, arrived_at: datetime | None) -> dict | None:
+    try:
+        return capturing_agent(record, arrived_at=arrived_at)
+    except Exception:
+        logger.exception("agent-capture: agent lookup failed for %s/%s", record.source, record.thread_id)
+        return None
+
+
+def _stays_with_agent(draft: MemorySignalDraft) -> bool:
+    return draft.signal_kind in EXCERPTABLE_KINDS and draft.audience_hint == "org-wide" and not draft.pii_findings
+
+
 def _repo(repo_factory: Callable[[], Any] | None) -> Any:
     if get_memory_config() is None:
         return None
@@ -174,6 +188,7 @@ def store_signals(
     prompt_version: int,
     rows: list[dict[str, Any]],
     knowledge_signals: list[dict[str, Any]] | None = None,
+    agent_rows: Sequence[dict[str, Any]] = (),
 ) -> bool:
     superseded: list[dict[str, Any]] = []
 
@@ -202,6 +217,7 @@ def store_signals(
         rows=rows,
         on_superseded=reconcile,
         knowledge_signals=knowledge_signals,
+        agent_rows=agent_rows,
     )
     for result in superseded:
         outcome = finish_superseded(result)
@@ -251,6 +267,12 @@ def capture_signals(
         return _record_incomplete(repo, record, refs, prompt_version, skipped=skipped, failed=failed)
     organisation = [draft for draft in drafts if draft.owner_user_id is None]
     personal = [draft for draft in drafts if draft.owner_user_id is not None]
+    agent = _capturing_agent_or_none(record, arrived_at)
+    lessons: list[MemorySignalDraft] = []
+    if agent is not None:
+        organisation = [replace(draft, agent_id=agent["id"]) for draft in organisation]
+        lessons = [draft for draft in organisation if _stays_with_agent(draft)]
+    row_model = extractor_model(extractor) or model
     try:
         stored = store_signals(
             repo,
@@ -258,16 +280,29 @@ def capture_signals(
             thread_id=record.thread_id,
             conversation_end=record.conversation_end,
             prompt_version=prompt_version,
-            rows=[draft.to_row(record, model=extractor_model(extractor) or model) for draft in organisation],
+            rows=[draft.to_row(record, model=row_model) for draft in organisation],
             knowledge_signals=outcomes,
+            agent_rows=[
+                {**draft.to_row(record, model=row_model), "content_hash": content_hash(draft.statement)}
+                for draft in lessons
+            ],
         )
     except Exception as exc:
         logger.exception("memory-signals: could not store the signals of %s/%s", record.source, record.thread_id)
         return _record_incomplete(
             repo, record, refs, prompt_version, skipped=0, failed=max(len(refs), 1), transient=_transient(exc)
         )
+    if stored and agent is not None and lessons:
+        try:
+            logger.info("agent-capture: %s %s", agent["id"], route_agent(agent["id"]))
+        except Exception:
+            logger.exception(
+                "agent-capture: routing failed for %s/%s; the next improvement run routes it",
+                record.source,
+                record.thread_id,
+            )
     if stored and owner is not None:
-        _store_personal(repo, record, personal, owner, prompt_version, extractor_model(extractor) or model)
+        _store_personal(repo, record, personal, owner, prompt_version, row_model)
     return CaptureStatus.STORED if stored else CaptureStatus.STALE
 
 

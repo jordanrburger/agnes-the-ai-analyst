@@ -78,6 +78,7 @@ def _evidence(signal: dict) -> dict[str, Any]:
         "conversation_end": signal.get("conversation_end"),
         "confirmed_by_user": signal.get("confirmed_by_user"),
         "approved_upstream": signal.get("approved_upstream"),
+        "agent_id": signal.get("agent_id"),
     }
 
 
@@ -471,6 +472,9 @@ def run_improvement(
         logger.warning("memory-improvement: stopped by an account-level model error after %s", run.snapshot())
         raise
     stats = run.snapshot()
+    from src.corporate_memory.agent_capture import route_pending_agents
+
     stats["personal_notes_routed"] = route_pending_personal()["written"]
+    stats["agent_lessons_routed"] = route_pending_agents()["written"]
     logger.info("memory-improvement: %s", stats)
     return stats
