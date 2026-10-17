@@ -280,4 +280,24 @@ describe('AgentPanelIsland', () => {
     expect(screen.queryByRole('button', { name: 'Share' })).toBeNull()
     expect(screen.queryByRole('button', { name: 'Share again' })).toBeNull()
   })
+
+  it('keeps an unsaved instruction draft when switching tabs', async () => {
+    instructionList = {
+      source: 'server',
+      data: [],
+      shared_with_you: [],
+      limits: { max_count: 20, max_chars: 4000, count: 0, chars: 0 },
+      is_agent_owner: true,
+    }
+    setup(vi.fn().mockResolvedValue({ ...base, tabs: ['about', 'instructions'] }))
+    open()
+    await userEvent.click(await screen.findByRole('radio', { name: 'Instructions' }))
+    const box = await screen.findByRole('textbox', { name: 'Add an instruction' })
+    await userEvent.type(box, 'Answer in Czech')
+    await userEvent.click(screen.getByRole('radio', { name: 'About' }))
+    await userEvent.click(screen.getByRole('radio', { name: 'Instructions' }))
+    expect((await screen.findByRole('textbox', { name: 'Add an instruction' })).textContent).toBe(
+      'Answer in Czech',
+    )
+  })
 })

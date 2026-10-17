@@ -105,10 +105,12 @@ function PanelBody({
   const tabs = query.data?.tabs ?? FALLBACK_TABS
   const [chosen, setChosen] = useState<string | undefined>(target.tab)
   const tab = tabs.find((t) => t === chosen) ?? tabs[0]
+  const [editing, setEditing] = useState(false)
   const panel = (
     <SidePanel
       open
       docked={docked}
+      lockEscape={editing}
       onOpenChange={(open) => {
         if (!open) onClose()
       }}
@@ -121,7 +123,13 @@ function PanelBody({
         items: tabs.map((t) => ({ value: t, label: TAB_LABEL[t] })),
       }}
     >
-      <Body query={query} tab={tab ?? 'about'} schedules={api.schedules} standing={api.standing} />
+      <Body
+        query={query}
+        tab={tab ?? 'about'}
+        schedules={api.schedules}
+        standing={api.standing}
+        onEditing={setEditing}
+      />
     </SidePanel>
   )
   return docked ? <div className="agent-panel-frame">{panel}</div> : panel
@@ -132,12 +140,18 @@ function Body({
   tab,
   schedules,
   standing,
+  onEditing,
 }: {
   query: { data?: AgentPanel; isPending: boolean; error: Error | null }
   tab: PanelTab
   schedules: AgentSchedulesApi
   standing: StandingApi
+  onEditing: (editing: boolean) => void
 }) {
+  const [visited, setVisited] = useState<readonly PanelTab[]>([tab])
+  useEffect(() => {
+    setVisited((now) => (now.includes(tab) ? now : [...now, tab]))
+  }, [tab])
   if (query.isPending) return <StateView state="loading" message="Loading the agent…" />
   if (query.error || !query.data) {
     const gone = query.error instanceof ApiError && query.error.status === 404
@@ -150,7 +164,21 @@ function Body({
       />
     )
   }
-  if (tab === 'schedules') return <SchedulesTab api={schedules} agentId={query.data.agent_id} />
-  if (tab === 'instructions') return <InstructionsTab api={standing} panel={query.data} />
-  return <AboutTab panel={query.data} />
+  const panel = query.data
+  const shown = visited.includes(tab) ? visited : [...visited, tab]
+  return (
+    <>
+      {shown.map((t) => (
+        <div key={t} hidden={t !== tab}>
+          {t === 'schedules' ? (
+            <SchedulesTab api={schedules} agentId={panel.agent_id} />
+          ) : t === 'instructions' ? (
+            <InstructionsTab api={standing} panel={panel} onEditing={onEditing} />
+          ) : (
+            <AboutTab panel={panel} />
+          )}
+        </div>
+      ))}
+    </>
+  )
 }

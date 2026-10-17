@@ -1,6 +1,6 @@
 import { Button, Label, Textarea } from '@keboola/design'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useId, useRef, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import {
   ConfirmAction,
   FactList,
@@ -142,11 +142,13 @@ export function StandingInstructions({
   agentId,
   inPanel = false,
   canShare = false,
+  onEditing,
 }: {
   api: StandingApi
   agentId: string | null
   inPanel?: boolean
   canShare?: boolean
+  onEditing?: (editing: boolean) => void
 }) {
   const queryClient = useQueryClient()
   const key = standingKeys(agentId ?? '')
@@ -162,6 +164,11 @@ export function StandingInstructions({
     setUnsaved(null)
     setEditing(item)
   }
+  const isEditing = editing !== null
+  useEffect(() => {
+    onEditing?.(isEditing)
+    return () => onEditing?.(false)
+  }, [isEditing, onEditing])
   const list = useQuery({
     queryKey: key,
     queryFn: () => api.list(agentId ?? ''),
@@ -305,13 +312,24 @@ export function StandingInstructions({
         </p>
       )}
       {inPanel && list.data.shared_with_you.length > 0 ? (
-        <FactList
-          facts={list.data.shared_with_you.map((shared, index) => ({
+        <LongList
+          rows={list.data.shared_with_you.map((shared, index) => ({
             label: `Shared with you ${index + 1}`,
             key: shared.id,
             value: shared.text,
           }))}
-        />
+          noun={{ one: 'shared instruction', other: 'shared instructions' }}
+          searchFrom={QUICK_FILTER_THRESHOLD}
+          matches={(fact, term) => matchesAllTerms([fact.label, String(fact.value)], term)}
+        >
+          {(visible, state) =>
+            state === 'nothing_found' ? (
+              <StateView state="nothing_found" message="Nothing matches your search." />
+            ) : (
+              <FactList facts={visible} />
+            )
+          }
+        </LongList>
       ) : null}
       <AddInstruction adding={add.isPending} onAdd={(text) => add.mutateAsync(text)} />
       {facts.length === 0 ? (

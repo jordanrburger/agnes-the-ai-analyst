@@ -131,6 +131,8 @@ def test_instructions_tab_follows_the_switch_and_the_viewer(env, monkeypatch):
 
     assert "instructions" not in _panel(env, "owner1").json()["tabs"]
     monkeypatch.setattr(settings, "enabled", lambda: True)
+    assert "instructions" not in _panel(env, "owner1").json()["tabs"]
+    monkeypatch.setattr("app.api.agent_panel.use_pg", lambda: True)
     assert _panel(env, "owner1").json()["tabs"] == ["about", "schedules", "instructions"]
     assert _panel(env, "recipient1").json()["tabs"] == ["about", "instructions"]
     assert _panel(env, "admin1").json()["tabs"] == ["about"]

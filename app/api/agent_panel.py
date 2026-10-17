@@ -13,7 +13,7 @@ from app.auth.access import is_user_admin, require_agent_profiles_enabled
 from app.auth.dependencies import _get_db, require_person_credential
 from app.services.agent_recipient_reach import build_recipient_reach
 from src.personal_agent.provisioning import is_personal_agent
-from src.repositories import RequiresPostgresBackend, chat_channel_repo
+from src.repositories import RequiresPostgresBackend, chat_channel_repo, use_pg
 from src.standing_instructions import settings as standing_settings
 
 router = APIRouter(
@@ -84,7 +84,7 @@ def panel_tabs(relation: str, kind: str) -> list[PanelTab]:
     tabs: list[PanelTab] = ["about"]
     if relation == "owner" and kind != "default":
         tabs.append("schedules")
-    if relation in ("owner", "recipient") and kind != "default" and standing_settings.enabled():
+    if relation in ("owner", "recipient") and kind != "default" and standing_settings.enabled() and use_pg():
         tabs.append("instructions")
     return tabs
 
