@@ -1040,6 +1040,23 @@ FIELDS: dict[str, _Field] = {
         "stay stable. Every this many days they are refitted from scratch "
         "instead. 1 to 3650.",
     },
+    "session_analysis.taxonomy.match_threshold": {
+        "label": "How alike a Conversation Topic must be to keep its identity",
+        "area": "knowledge",
+        "group": "Session analysis",
+        "tier": "advanced",
+        "help": "After each refit, a new group of conversations keeps an existing "
+        "Conversation Topic's name and history only if it is at least this similar. "
+        "Lowering it merges different work into one Conversation Topic. 0.5 to 1.0.",
+    },
+    "session_analysis.taxonomy.retire_after_cold_refits": {
+        "label": "Full refits before an unused Conversation Topic retires",
+        "area": "knowledge",
+        "group": "Session analysis",
+        "tier": "advanced",
+        "help": "How many full refits in a row a Conversation Topic can go unmatched "
+        "before it is retired. Until then it is paused and can come back. 1 to 100.",
+    },
     "session_analysis.failure_issues.enabled": {
         "label": "File recurring tool failures as issue reports",
         "area": "knowledge",

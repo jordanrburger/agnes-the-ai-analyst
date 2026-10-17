@@ -34,7 +34,8 @@
     "0342_standing_instructions",
     "0343_standing_instr_lineage",
     "0344_company_decision_usage",
-    "0345_chat_channels"
+    "0345_chat_channels",
+    "0346_session_taxonomy"
   ],
-  "stamp": "0346_memory_signals_personal"
+  "stamp": "0347_memory_signals_personal"
 }
