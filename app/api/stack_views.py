@@ -85,8 +85,6 @@ def _emit_view(
 
 
 def _require_access(user: dict, rt: ResourceType, resource_id: str, conn) -> None:
-    if is_user_admin(user["id"], conn):
-        return
     if not can_access(user["id"], rt.value, resource_id, conn):
         raise HTTPException(
             status_code=403,
@@ -302,12 +300,17 @@ def view_data_package_detail(
 
 
 def domain_item_audience(user, conn=None):
+    from app.auth.elevation import elevation_paused
     from app.auth.session_principal import PRINCIPAL_TYPES
     from src.corporate_memory.delivery import audience_for
     from src.sharepoint_access.scope import read_scope_for_request
 
     if not isinstance(user, PRINCIPAL_TYPES) and isinstance(user, dict) and user.get("id"):
-        if is_user_admin(user["id"], conn) and not read_scope_for_request(user, conn).sp_active:
+        if (
+            is_user_admin(user["id"], conn)
+            and not elevation_paused(user["id"])
+            and not read_scope_for_request(user, conn).sp_active
+        ):
             return None
     return audience_for(user)
 
