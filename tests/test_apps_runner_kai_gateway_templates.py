@@ -86,7 +86,7 @@ def test_a_malformed_map_is_ignored_not_fatal(gateway, monkeypatch):  # noqa: F8
     assert _create(client, templateID="kai").status_code == 201
 
 
-def test_a_template_create_never_adopts_a_default_image_spare(gateway, monkeypatch):  # noqa: F811
+def test_a_template_create_never_adopts_a_default_image_spare(gateway, monkeypatch, shared_credentials):  # noqa: F811
     client, fake, *_ = gateway
     monkeypatch.setenv("KAI_SANDBOX_WARM_POOL", "1")
     _images(monkeypatch, {"python-heavy": HEAVY})
