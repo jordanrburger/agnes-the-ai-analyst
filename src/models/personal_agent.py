@@ -135,6 +135,8 @@ class PersonalAgentOutbox(Base):
     inbox_state: Mapped[str] = mapped_column(String, nullable=False, server_default=sql_text("'pending'"))
     slack_state: Mapped[str] = mapped_column(String, nullable=False, server_default=sql_text("'pending'"))
     telegram_state: Mapped[str] = mapped_column(String, nullable=False, server_default=sql_text("'pending'"))
+    target_session_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    target_client_msg_id: Mapped[str | None] = mapped_column(String, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=_NOW)
 
     __table_args__ = (

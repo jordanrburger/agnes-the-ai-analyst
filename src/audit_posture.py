@@ -444,6 +444,8 @@ POSTURE: dict[str, str] = {
     "DELETE /api/v1/sessions/{session_id}": "agent.session.delete",
     "POST /api/v1/agents/{slug}/sessions": "agent.session.create",
     "POST /api/v1/sessions/{session_id}/cancel": "agent.session.cancel",
+    "POST /api/v1/agents/{agent_id}/conversation": "agent.conversation.ensure",
+    "POST /api/v1/agents/{agent_id}/conversation/read": "exempt:noise",
     "POST /api/v1/sessions/{session_id}/messages": "agent.session.message",
     "POST /api/v1/sessions/{session_id}/approvals/{request_id}": "agent.session.approval",
     "POST /api/v1/sessions/{session_id}/questions/{request_id}": "agent.session.question",
@@ -1054,6 +1056,7 @@ POSTURE: dict[str, str] = {
     "POST /api/artifacts/access-requests/{request_id}/decision": "artifact.access_request.decide",
     "POST /api/artifacts/{artifact_id}/actions/{action_id}/prepare": "artifact.action.prepare",
     "POST /api/artifacts/{artifact_id}/action-runs/{run_id}/confirm": "artifact.action.confirm",
+    "POST /api/artifacts/{artifact_id}/action-runs/{run_id}/approval": "artifact.action.approval",
     "POST /api/artifacts/{artifact_id}/decisions": "artifact.decision.create",
     "PATCH /api/artifacts/{artifact_id}/decisions/{decision_id}": "artifact.decision.update",
     "DELETE /api/artifacts/{artifact_id}/decisions/{decision_id}": "artifact.decision.delete",
@@ -1548,6 +1551,8 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/v1/agents/{slug}/triggers/{trigger_id}/deliveries": "exempt:self",
     # -- app.api.agent_sessions --
     "GET /api/v1/sessions/{session_id}": "exempt:self",
+    "GET /api/v1/agents/{agent_id}/conversation": "exempt:self",
+    "GET /api/v1/agent-conversations": "exempt:self",
     "GET /api/v1/sessions/{session_id}/artifacts": "exempt:self",
     "GET /api/v1/sessions/{session_id}/artifacts/{artifact_id}": "agent.session.artifact_download",
     # -- app.api.agent_webhooks --
@@ -1558,6 +1563,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/v1/agents/{agent_id}/reach": "exempt:self",
     "GET /api/v1/agents/{agent_id}/memories": "exempt:self",
     "GET /api/v1/agents/{agent_id}/tool-approvals": "exempt:self",
+    "GET /api/v1/agents/{agent_id}/action-tools": "exempt:self",
     # The owner's (or an admin's governance) read of one agent's execution
     # profile — configuration of the same class as GET /api/v1/agents/{agent_id}.
     "GET /api/v1/agents/{agent_id}/execution-profile": "exempt:self",
@@ -2424,6 +2430,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /_pub/p/{share_id}/data/{name}/runs/{run_key}": "artifact.read",
     "GET /_pub/p/{share_id}/data/jobs/{job_id}": "exempt:noise",
     "GET /_pub/p/{share_id}/numbers": "artifact.read",
+    "GET /_pub/p/{share_id}/actions/{action_id}": "exempt:noise",
     # The design-system gallery and its machine endpoints are brand
     # presentation, public on the host by design (spec §12).
     "GET /_pub/ds": "exempt:noise",
@@ -2468,6 +2475,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /artifacts-access": "exempt:ui_support",
     "GET /artifacts/design-systems": "exempt:ui_support",
     "GET /artifacts/content-systems": "exempt:ui_support",
+    "GET /artifacts/{artifact_id}/actions/{action_id}": "exempt:ui_support",
     "GET /artifacts/content-systems/{ref:path}": "exempt:ui_support",
     "GET /artifacts/{artifact_id}": "exempt:ui_support",
     "GET /artifacts/{artifact_id}/ask": "exempt:ui_support",

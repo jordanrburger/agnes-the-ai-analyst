@@ -2554,7 +2554,7 @@ def _main_loop(coord: Coordinator, lines: queue.Queue[StdinItem]) -> int:
             return 0
 
 
-def run_jsonl(*, slug: str | None, session_id: str | None, expected_protocol: int | None) -> int:
+def run_jsonl(*, slug: str | None, session_id: str | None, expected_protocol: int | None, new: bool = False) -> int:
     """The `--jsonl` entry point: `HELLO`, open/resume, then the stdin loop.
 
     Returns the exit code. Unreachable in practice — `hard_exit` calls
@@ -2616,6 +2616,7 @@ def run_jsonl(*, slug: str | None, session_id: str | None, expected_protocol: in
     ).start()
 
     created: str | None = None
+    main_opened = False
     body: dict[str, Any] | None = None
     try:
         # Signal first, then a buffered `exit`/EOF, at every checkpoint: both
@@ -2628,18 +2629,20 @@ def run_jsonl(*, slug: str | None, session_id: str | None, expected_protocol: in
             return _abort_during_startup(guard, out, abort, None)
         if session_id is None:
             assert slug is not None  # typer's own option validation guarantees one of the two
-            created, err = chat_mod._open_session(slug)
+            session_id, owned, err = chat_mod._open_agent_session(slug, new=new)
             if err is not None:
                 return _startup_failed(guard, out, err, None)
-            guard.created = created  # a signal timer firing from here on can name it
-            session_id = created
+            main_opened = not owned
+            if owned:
+                created = session_id
+                guard.created = created
         if signal_state.reason is not None:
             return _signal_during_startup(guard, out, signal_state.reason, created)
         abort = _startup_abort_reason(lines)
         if abort is not None:
             return _abort_during_startup(guard, out, abort, created)
         assert session_id is not None
-        body, err = chat_mod._resume_session(session_id)
+        body, err = chat_mod._resume_session(session_id, recent=main_opened)
         if err is not None:
             return _startup_failed(guard, out, err, created)
         if signal_state.reason is not None:
@@ -2660,6 +2663,7 @@ def run_jsonl(*, slug: str | None, session_id: str | None, expected_protocol: in
     guard.claim()
     signal_state.startup_exit = None
     messages, truncated = cap_messages(body.get("messages", []))
+    truncated = truncated or body.get("next_cursor") is not None
     out.write(
         session_record(
             session_id,

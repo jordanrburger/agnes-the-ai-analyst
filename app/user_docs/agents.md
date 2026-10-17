@@ -335,6 +335,12 @@ the tools their own groups may use. From the command line:
 `agnes agent sign-ins <agent> --mine <connection>`, `--only-me <connection>`
 or `--each-person <connection>`.
 
+## One lasting conversation
+
+Where your administrator has turned it on, you keep one lasting conversation
+with each agent instead of starting a new chat every time. See
+[Talking to an agent in one conversation](/documentation/agent-conversations).
+
 ## Your personal artifact agent
 
 If your administrator has turned on the personal artifact agent for you, you

@@ -853,6 +853,22 @@ FIELDS: dict[str, _Field] = {
         "unit": "KiB",
         "help": "The largest answer a reader can send through an artifact form, 1 KiB to 200 KiB.",
     },
+    "artifacts.limits.action_approval_ttl_seconds": {
+        "label": "Report action approval window",
+        "area": "server",
+        "group": "Integrations",
+        "tier": "advanced",
+        "unit": "seconds",
+        "help": "How long a reader has to allow the one external change a report action asks to make, 30 to 3600 seconds.",
+    },
+    "artifacts.limits.action_call_max_bytes": {
+        "label": "Largest report action change",
+        "area": "server",
+        "group": "Integrations",
+        "tier": "advanced",
+        "unit": "bytes",
+        "help": "The largest external change a report action may ask a reader to approve, 1024 to 262144 bytes. A larger one is refused, never shortened.",
+    },
     "artifacts.limits.max_filtered_runs_per_hour": {
         "label": "Filtered runs per report per hour",
         "area": "server",
@@ -3209,6 +3225,13 @@ FIELDS: dict[str, _Field] = {
         "group": "Personal artifact agent",
         "tier": "advanced",
         "help": "exclude keeps a person in both lists out; include lets membership of an include group win. An empty include list never overrides an exclusion.",
+    },
+    "features.agent_conversations_enabled": {
+        "label": "Give each agent one main conversation per person",
+        "area": "server",
+        "group": "AI",
+        "tier": "advanced",
+        "help": "A person talks to an agent in one conversation that keeps its full history, instead of a new chat each time. Off by default.",
     },
     "features.personal_agent_digest_enabled": {
         "label": "Send the daily personal agent digest",

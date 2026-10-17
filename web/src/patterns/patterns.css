@@ -6607,3 +6607,18 @@ button.resource-chip:active {
   color: var(--ds-text-muted);
   font-size: 12px;
 }
+
+.editorial-card {
+  border: 1px solid var(--ds-border);
+  border-radius: var(--ds-radius-card);
+  background: var(--ds-surface);
+}
+
+.editorial-card--link:hover {
+  background-image: linear-gradient(var(--ds-state-hover), var(--ds-state-hover));
+}
+
+.editorial-card--link:focus-visible {
+  outline: var(--ds-focus-outline);
+  outline-offset: var(--ds-focus-outline-offset);
+}
