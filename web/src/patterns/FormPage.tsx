@@ -1,6 +1,7 @@
 import {
   Button,
   ButtonInline,
+  Combobox,
   FileUpload,
   FormGroup,
   Label,
@@ -27,6 +28,7 @@ import { ApiError } from '../api/errors'
 import type { CodeTool } from './CodeField'
 import { ConfirmAction } from './ConfirmAction'
 import { formatSize } from './fileSize'
+import { QUICK_FILTER_THRESHOLD, matchesAllTerms } from './quickFilter'
 import { LeaveGuard } from './leaveGuard'
 import type { QueryLike } from './IndexPage'
 import { PageHeader, type PageHeaderProps } from './PageHeader'
@@ -419,6 +421,45 @@ function FileInput({
   )
 }
 
+function SearchableSelect({
+  spec,
+  help,
+  value,
+  errors,
+  onChange,
+}: {
+  spec: Extract<FormField, { kind: 'select' }>
+  help: ReactNode
+  value: FormValue
+  errors: readonly unknown[]
+  onChange: (value: string) => void
+}) {
+  const inputId = useId()
+  const messages = errors.map(errorText).filter((e): e is string => e !== undefined)
+  return (
+    <FormGroup state={messages.length > 0 ? 'error' : 'default'}>
+      <Label htmlFor={inputId}>
+        {spec.label}
+        {spec.required && <Label.Required />}
+      </Label>
+      <Combobox<SelectOption>
+        id={inputId}
+        items={spec.options}
+        value={spec.options.find((option) => option.value === value) ?? null}
+        allowClear={false}
+        filter={(option, query) => matchesAllTerms(option.label, query)}
+        itemToStringLabel={(option) => option.label}
+        isItemEqualToValue={(a, b) => a.value === b.value}
+        onValueChange={(next) => {
+          if (next) onChange(next.value)
+        }}
+      />
+      {help && <FormGroup.Help>{help}</FormGroup.Help>}
+      <FormGroup.Error errors={messages} />
+    </FormGroup>
+  )
+}
+
 function FieldActionButton({
   action,
   onValue,
@@ -561,6 +602,16 @@ function FieldControl({
               />
             )
           case 'select':
+            if (spec.options.length > QUICK_FILTER_THRESHOLD)
+              return (
+                <SearchableSelect
+                  spec={spec}
+                  help={help}
+                  value={field.state.value}
+                  errors={field.state.meta.errors}
+                  onChange={(next) => field.handleChange(next)}
+                />
+              )
             return (
               <field.SelectField
                 label={spec.label}

@@ -360,12 +360,6 @@ def test_instance_handoff_round_trip(artifacts_e2e, api, page):
     )
     target = _reader_url(reader_base, pub["share_id"])
 
-    # No prior visit to the main origin, no cookie set anywhere: the
-    # reader host has no viewer session, so it redirects through
-    # /artifacts/handoff on the main origin (LOCAL_DEV_MODE
-    # authenticates that request from configuration, same as any other
-    # main-origin call) and back to /_handoff on the reader host, which
-    # mints the viewer cookie and redirects to the clean URL.
     _goto_through_sign_in_gate(page, target)
 
     assert page.url.endswith(f"/p/{pub['share_id']}"), f"handoff did not land back on the clean URL: {page.url}"

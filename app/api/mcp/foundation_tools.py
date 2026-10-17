@@ -11544,7 +11544,7 @@ def register_foundation_tools(
         Args:
             auto_follow:       Follow artifacts automatically from your interaction (default on).
             digest_local_time: Local time of the daily digest, ``HH:MM``; ``"default"`` goes back to the instance default.
-            timezone:          IANA time zone name, e.g. ``Europe/Prague``; ``"default"`` goes back to the instance default.
+            timezone:          IANA time zone name, e.g. ``Europe/Prague``; ``"default"`` goes back to the instance default. Convert what the person said (a city, country or abbreviation such as "Praha", "London", "CET") to the IANA name yourself, tell them which zone you picked, and ask when it is ambiguous.
             paused:            ``true`` pauses the agent's autonomous wakes, ``false`` resumes them.
 
         At least one field is required; to only read the settings, call

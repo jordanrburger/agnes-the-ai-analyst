@@ -1561,6 +1561,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/v1/agents/{agent_id}/reach": "exempt:self",
     "GET /api/v1/agents/{agent_id}/memories": "exempt:self",
     "GET /api/v1/agents/{agent_id}/tool-approvals": "exempt:self",
+    "GET /api/v1/agents/{agent_id}/action-tools": "exempt:self",
     # The owner's (or an admin's governance) read of one agent's execution
     # profile — configuration of the same class as GET /api/v1/agents/{agent_id}.
     "GET /api/v1/agents/{agent_id}/execution-profile": "exempt:self",

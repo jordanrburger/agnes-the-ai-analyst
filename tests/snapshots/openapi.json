@@ -2057,6 +2057,83 @@
         "title": "ActionRun",
         "type": "object"
       },
+      "ActionToolOut": {
+        "properties": {
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "input_schema": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Input Schema"
+          },
+          "mutating": {
+            "default": false,
+            "title": "Mutating",
+            "type": "boolean"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "source_id": {
+            "title": "Source Id",
+            "type": "string"
+          },
+          "source_name": {
+            "title": "Source Name",
+            "type": "string"
+          },
+          "tool_id": {
+            "title": "Tool Id",
+            "type": "string"
+          },
+          "usable_in_action_mode": {
+            "default": true,
+            "title": "Usable In Action Mode",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "tool_id",
+          "source_id",
+          "source_name",
+          "name"
+        ],
+        "title": "ActionToolOut",
+        "type": "object"
+      },
+      "ActionToolsResponse": {
+        "properties": {
+          "tools": {
+            "items": {
+              "$ref": "#/components/schemas/ActionToolOut"
+            },
+            "title": "Tools",
+            "type": "array"
+          }
+        },
+        "required": [
+          "tools"
+        ],
+        "title": "ActionToolsResponse",
+        "type": "object"
+      },
       "ActionsList": {
         "properties": {
           "actions": {
@@ -79820,7 +79897,7 @@
   "info": {
     "description": "Self-hosted AI harness: governed data access, skills marketplace, corporate memory, and agent workspaces",
     "title": "AI Harness",
-    "version": "1.6.0"
+    "version": "1.3.0"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -84590,9 +84667,23 @@
     },
     "/api/admin/artifacts/code-review/models": {
       "get": {
-        "description": "``{provider, default_model, current_model, models: [{id, label}],\nsource}`` \u2014 live from the provider where it can list its models,\notherwise (Vertex, or a failed listing) ``source: \"curated\"``.",
+        "description": "``{provider, default_model, current_model, models: [{id, label}],\nsource}`` \u2014 live from the provider where it can list its models,\notherwise (Vertex, or a failed listing) ``source: \"curated\"``.\n``via=chat`` lists what the chat model access (``chat.llm``) can call\ninstead of the ``ai:`` block.",
         "operationId": "code_review_models_api_admin_artifacts_code_review_models_get",
         "parameters": [
+          {
+            "in": "query",
+            "name": "via",
+            "required": false,
+            "schema": {
+              "default": "ai",
+              "enum": [
+                "ai",
+                "chat"
+              ],
+              "title": "Via",
+              "type": "string"
+            }
+          },
           {
             "in": "header",
             "name": "authorization",
@@ -154238,6 +154329,71 @@
           }
         },
         "summary": "Update Agent",
+        "tags": [
+          "agents"
+        ]
+      }
+    },
+    "/api/v1/agents/{agent_id}/action-tools": {
+      "get": {
+        "description": "MCP tools this agent can reach, with their input schemas, for building\nits action policy. Whoever may edit the agent; the list is the agent's own\nreach (its owner's grants narrowed to its connections), never wider.",
+        "operationId": "list_agent_action_tools_api_v1_agents__agent_id__action_tools_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "agent_id",
+            "required": true,
+            "schema": {
+              "title": "Agent Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ActionToolsResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Agent Action Tools",
         "tags": [
           "agents"
         ]

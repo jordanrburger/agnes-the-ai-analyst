@@ -17,7 +17,6 @@
 
 **Known gaps:**
 
-- `FormPage` select options (`web/src/patterns/FormPage.tsx`).
 - `EditableRows` choice columns (`web/src/patterns/EditableRows.tsx`); a long option list belongs in a `select` column, which filters.
 - The direct `Combobox` in `web/src/features/artifacts-filters/ArtifactSharing.tsx`.
 - `CollapsibleList`: showing 5 items does not bound a collection.

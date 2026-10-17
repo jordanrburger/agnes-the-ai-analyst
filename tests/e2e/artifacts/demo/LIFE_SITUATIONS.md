@@ -13,8 +13,7 @@ artifact shows and who should open it. It is not part of the document.
 
 - **Main app:** http://localhost:8010. In this test stack the browser is always signed in as
   the admin `dev@localhost`.
-- **Reader host:** artifacts are read on `https://hub.localhost`. The certificate is a local test
-  one: the first time, choose **Advanced → Proceed to hub.localhost**.
+- **Reader host:** artifacts are read on `http://hub.localhost:8010`.
 - **Being someone else:** Admin → Access → **By person**, pick the person, **View a page as
   them**. Do it in a private window, one per person. The session is read-only: you see what
   they see, but you cannot comment or change anything as them.
