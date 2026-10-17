@@ -464,7 +464,7 @@
       title.className = "rail-channels-title";
       title.textContent = "Channels";
       head.appendChild(title);
-      if (entry.row || entry.runnable) {
+      if ((entry.row || entry.runnable) && entry.canCreateChannel !== false) {
         const add = document.createElement("a");
         add.className = "rail-channels-new";
         add.href = `/channels/new?agent=${encodeURIComponent(entry.agentId)}`;
@@ -499,6 +499,7 @@
         row,
         agentId: row.agent_id,
         agentName: row.agent_name,
+        canCreateChannel: (channelRows.find((g) => g.agent_id === row.agent_id) || {}).can_create_channel,
         channels: (channelRows.find((g) => g.agent_id === row.agent_id) || { channels: [] }).channels,
       }));
       for (const group of channelRows) {
@@ -508,6 +509,7 @@
           agentId: group.agent_id,
           agentName: group.agent_name,
           runnable: group.runnable === true,
+          canCreateChannel: group.can_create_channel === true,
           channels: group.channels,
         });
       }
