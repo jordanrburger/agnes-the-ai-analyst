@@ -70,7 +70,7 @@ class World:
     def proposal(self, *, status, signal_kind="user_taught", edited_fields=None):
         self.n += 1
         decided = status in ("applied", "rejected")
-        payload = {"statement": "s", "edited_fields": edited_fields or []}
+        payload = {"statement": "s", "scope": "all", "edited_fields": edited_fields or []}
         self._exec(
             "INSERT INTO improvement_proposals (id, action, status, subject, payload, created_at, decided_at) "
             "VALUES (:id, 'create', :status, 's', CAST(:payload AS jsonb), :t, :d)",
