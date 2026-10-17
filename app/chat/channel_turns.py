@@ -272,6 +272,23 @@ async def _kill_orphaned_seats(manager: Any) -> None:
                 logger.warning("channel seat teardown failed for %s", seat_id, exc_info=True)
 
 
+async def _purge_orphaned_workdirs(manager: Any) -> None:
+    from src.repositories import chat_channel_repo
+
+    candidates = await asyncio.to_thread(manager.channel_workdir_ids)
+    if not candidates:
+        return
+    live_here = set(manager.channel_seat_ids())
+    kept = await asyncio.to_thread(chat_channel_repo().live_seat_ids, candidates)
+    for seat_id in candidates:
+        if seat_id in kept or seat_id in live_here:
+            continue
+        try:
+            await asyncio.to_thread(manager.purge_channel_workdir, seat_id)
+        except Exception:
+            logger.warning("channel seat workdir purge failed for %s", seat_id, exc_info=True)
+
+
 async def sweep_channel_turns(manager: Any) -> None:
     from src.chat_channels.rules import build_channel_principal, reconcile_channel
     from src.repositories import chat_channel_repo
@@ -282,6 +299,7 @@ async def sweep_channel_turns(manager: Any) -> None:
         await revoke_cancelled_turns(manager, expired)
     await _reconcile_local_tasks(manager, repo)
     await _kill_orphaned_seats(manager)
+    await _purge_orphaned_workdirs(manager)
     running = await asyncio.to_thread(repo.running_turns)
     for channel_id in dict.fromkeys(turn["channel_id"] for turn in running):
         try:
@@ -425,7 +443,7 @@ async def _wait_for_answer(sink: ChannelBufferSink, timeout_s: float) -> bool:
 
 async def run_channel_turn(manager: Any, turn_id: str) -> None:
     from src.chat_channels import config as channel_config
-    from src.chat_channels.rules import turn_conditions
+    from src.chat_channels.rules import agent_gap_keys, reconcile_channel, turn_conditions
     from src.repositories import chat_channel_repo, users_repo
     from src.repositories.chat_channels_pg import TurnFenced
 
@@ -484,8 +502,21 @@ async def run_channel_turn(manager: Any, turn_id: str) -> None:
 
     def validate(channel: dict, _thread: dict, members: list[dict]):
         items = repo.list_scope_items(channel["id"])
-        return turn_conditions(channel, members, actor_id, items)
+        refusal = turn_conditions(channel, members, actor_id, items)
+        if refusal is not None:
+            return refusal
+        if agent_gap_keys(channel["agent_id"], items):
+            return "context_epoch_changed", {}
+        return None
 
+    try:
+        await asyncio.to_thread(reconcile_channel, turn["channel_id"])
+    except Exception:
+        logger.warning("channel reconcile before publication failed for %s", turn_id, exc_info=True)
+        await asyncio.to_thread(
+            repo.end_turn, turn_id, attempt=attempt, status="failed", refusal_code="turn_failed", system_note=True
+        )
+        return
     try:
         await asyncio.to_thread(
             repo.publish_turn, turn_id, attempt=attempt, body=answer, validate=validate, fed_seq=fed_upto

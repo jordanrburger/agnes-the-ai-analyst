@@ -152,6 +152,12 @@ class FakeManager:
     def channel_seat_ids(self):
         return list(self.seat_ids)
 
+    def channel_workdir_ids(self):
+        return []
+
+    def purge_channel_workdir(self, _chat_id):
+        return None
+
     async def attach(self, chat_id, sink, *, is_primary=True):
         self.sinks[chat_id] = sink
 
@@ -929,6 +935,80 @@ def test_erasing_a_channel_revokes_seat_tickets_and_the_gateway_sweep_kills_the_
     assert manager.killed == [seat.seat_id]
 
 
+def test_an_answer_is_withheld_when_the_agent_lost_part_of_its_scope_during_the_turn(world, monkeypatch):
+    from src.repositories import agents_repo, chat_channel_repo
+
+    def narrow_the_agent():
+        agents_repo().update(world.agent_id, tables_mode="selected")
+        agents_repo().set_scope(world.agent_id, [("table", "t_sales")])
+
+    channel = _make_channel(world)
+    thread = _thread(world, channel["id"])
+    manager = FakeManager("an answer about margin", before_answer=narrow_the_agent)
+    _install_manager(monkeypatch, manager)
+    turn_id = _mention(world, thread["id"], "alice").json()["turn"]["id"]
+
+    _run_turn(manager, turn_id)
+
+    turn = chat_channel_repo().get_turn(turn_id)
+    assert turn["status"] == "refused" and turn["refusal_code"] == "context_epoch_changed"
+    assert all(m["author_kind"] != "agent" for m in _messages(world, thread["id"]))
+
+
+def test_two_simultaneous_mentions_by_one_person_cannot_both_pass_the_concurrency_cap(world):
+    import threading
+    import time
+    from concurrent.futures import ThreadPoolExecutor
+
+    from src.repositories import chat_channel_repo
+    from src.repositories.chat_channels_pg import ActorCapReached
+
+    channel = _make_channel(world)
+    first = _thread(world, channel["id"])
+    second = _thread(world, channel["id"])
+    repo = chat_channel_repo()
+    barrier = threading.Barrier(2)
+
+    def slow_validate(*_args):
+        time.sleep(0.3)
+
+    def admit(thread_id: str) -> str:
+        barrier.wait()
+        try:
+            repo.admit_turn(
+                thread_id,
+                actor_user_id=world.people["alice"].id,
+                message_id=None,
+                kind="mention",
+                lease_seconds=60,
+                validate=slow_validate,
+                actor_cap=(1, 0),
+            )
+        except ActorCapReached:
+            return "cap"
+        return "admitted"
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        outcomes = sorted(pool.map(admit, [first["id"], second["id"]]))
+
+    assert outcomes == ["admitted", "cap"]
+
+
+def test_the_sweep_purges_the_workdirs_of_retired_and_erased_seats_only(world, monkeypatch, tmp_path):
+    from tests.chat_fakes import FakeHandle
+
+    seat = _running_seat(world, monkeypatch)
+    manager = _real_manager(tmp_path, FakeHandle())
+    root = tmp_path / "data" / "channel_sessions"
+    orphan = "chat_" + uuid.uuid4().hex[:12]
+    for name in (seat.seat_id, orphan):
+        (root / name / "work").mkdir(parents=True)
+
+    asyncio.run(manager._sweep_channel_turns())
+
+    assert (root / seat.seat_id).is_dir() and not (root / orphan).exists()
+
+
 def test_a_kai_mention_is_refused_while_the_engine_tool_broker_is_off(world, monkeypatch):
     channel = _make_channel(world)
     thread = _thread(world, channel["id"])
@@ -985,6 +1065,12 @@ def test_a_seat_on_the_kai_engine_is_served_only_the_channel_tools(world, monkey
     ):
         refused = rpc("tools/call", {"name": name, "arguments": arguments}).json()["result"]
         assert refused["isError"] is True, (name, arguments)
+
+    paged = rpc(
+        "tools/call",
+        {"name": "collection_files", "arguments": {"collection_id": "nope", "offset": 5, "limit": 5}},
+    ).json()["result"]
+    assert "invalid arguments" not in paged["content"][0]["text"]
 
     tickets = world.client.post("/api/kai/tickets", headers=_auth(credential))
     assert tickets.status_code == 200 and set(tickets.json()) == {"llm", "mcp", "otlp"}

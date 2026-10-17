@@ -811,9 +811,7 @@ def _admit_mention(manager: Any, thread_id: str, user: dict, channel: dict, mess
 
         if not _broker_mcp_enabled():
             raise refuse(503, "channel_tools_unavailable", provider=engine)
-    cap = _actor_cap_refusal(manager, user)
-    if cap is not None:
-        raise refuse(429, "concurrency_cap", **cap)
+    actor_cap = _actor_cap_inputs(manager, user)
 
     def validate(ch: dict, _thread_row: dict, members: list[dict]):
         return rules.turn_conditions(ch, members, user["id"], repo.list_scope_items(ch["id"]))
@@ -826,7 +824,10 @@ def _admit_mention(manager: Any, thread_id: str, user: dict, channel: dict, mess
             kind="mention",
             lease_seconds=channel_config.turn_lease_seconds(),
             validate=validate,
+            actor_cap=actor_cap,
         )
+    except pg.ActorCapReached as exc:
+        raise refuse(429, "concurrency_cap", active=exc.active, cap=exc.cap) from exc
     except pg.ThreadBusy as exc:
         raise refuse(409, "channel_thread_busy", turn_id=exc.turn["id"]) from exc
     except pg.AdmissionRefused as exc:
@@ -869,22 +870,19 @@ def _jsonable(message: dict) -> dict:
     return {**message, "created_at": message["created_at"].isoformat() if message.get("created_at") else None}
 
 
-def _actor_cap_refusal(manager: Any, user: dict) -> dict | None:
+def _actor_cap_inputs(manager: Any, user: dict) -> tuple[int, int]:
     from app.chat.config import concurrency_cap_for
 
     repo = chat_channel_repo()
     email = str(user["email"])
     cap = concurrency_cap_for(manager.config, email)
-    counted_live = 0
+    channel_live = 0
     for turn in repo.running_turns(actor_user_id=user["id"], alive_only=True):
         seat_id = turn.get("seat_session_id")
         live = manager.get_live(seat_id) if seat_id else None
-        if live is None or str(live.user_email).lower() != email.lower():
-            counted_live += 1
-    active = manager.active_count_for_user(email) + counted_live
-    if active >= cap:
-        return {"active": active, "cap": cap}
-    return None
+        if live is not None and str(live.user_email).lower() == email.lower():
+            channel_live += 1
+    return cap, max(manager.active_count_for_user(email) - channel_live, 0)
 
 
 @router.get("/chat-channel-turns/{turn_id}", response_model=ChatChannelTurnOut)

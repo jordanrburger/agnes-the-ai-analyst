@@ -1275,6 +1275,23 @@ class WorkdirManager:
         (root / "CLAUDE.md").write_text(claude_md, encoding="utf-8")
         return root
 
+    def channel_session_ids(self) -> list[str]:
+        root = self._data_dir / "channel_sessions"
+        if not root.is_dir():
+            return []
+        return sorted(entry.name for entry in root.iterdir())
+
+    def purge_channel_session_dir(self, chat_id: str) -> None:
+        import shutil
+
+        root = self._data_dir / "channel_sessions"
+        target = _contained_session_dir(root, chat_id)
+        entry = root / chat_id
+        if entry.is_symlink():
+            entry.unlink()
+        elif target.is_dir():
+            shutil.rmtree(target)
+
     def purge_user(self, user_email: str) -> int:
         """GDPR hard-delete. Returns file count removed."""
         import shutil

@@ -92,6 +92,13 @@ class AdmissionRefused(Exception):
         self.detail = detail or {}
 
 
+class ActorCapReached(Exception):
+    def __init__(self, active: int, cap: int) -> None:
+        super().__init__("actor_concurrency_cap")
+        self.active = active
+        self.cap = cap
+
+
 class TurnFenced(Exception):
     pass
 
@@ -860,8 +867,13 @@ class ChatChannelsPgRepository:
         kind: str,
         lease_seconds: int,
         validate: Callable[[dict, dict, list[dict]], tuple[str, dict] | None],
+        actor_cap: tuple[int, int] | None = None,
     ) -> dict:
         with self._engine.begin() as conn:
+            conn.execute(
+                sa.text("SELECT pg_advisory_xact_lock(hashtext(:key))"),
+                {"key": f"chat_channel_actor:{actor_user_id}"},
+            )
             thread, channel = self._lock_pair(conn, thread_id)
             self._expire_in_tx(conn, thread)
             running = (
@@ -878,6 +890,20 @@ class ChatChannelsPgRepository:
             refusal = validate(channel, thread, members)
             if refusal is not None:
                 raise AdmissionRefused(refusal[0], refusal[1])
+            if actor_cap is not None:
+                cap, other_active = actor_cap
+                running = int(
+                    conn.execute(
+                        sa.text(
+                            "SELECT COUNT(*) FROM chat_channel_turns WHERE actor_user_id = :a "
+                            "AND status = 'running' AND lease_expires_at > now()"
+                        ),
+                        {"a": actor_user_id},
+                    ).scalar()
+                    or 0
+                )
+                if other_active + running >= cap:
+                    raise ActorCapReached(other_active + running, cap)
             turn_id = _new_id("turn")
             row = (
                 conn.execute(
@@ -1101,6 +1127,19 @@ class ChatChannelsPgRepository:
                 {"s": seat_id, "id": turn_id},
             )
         return seat_id, retired
+
+    def live_seat_ids(self, candidates: list[str]) -> set[str]:
+        if not candidates:
+            return set()
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text(
+                    "SELECT id FROM chat_sessions WHERE id = ANY(:ids) AND archived = FALSE "
+                    "AND channel_thread_id IS NOT NULL"
+                ),
+                {"ids": list(candidates)},
+            ).all()
+        return {r[0] for r in rows}
 
     def thread_ids_for_agent_turns(self, agent_id: str) -> list[dict]:
         with self._engine.connect() as conn:

@@ -2931,6 +2931,12 @@ class ChatManager:
         except Exception:
             logger.warning("channel turn sweep failed", exc_info=True)
 
+    def channel_workdir_ids(self) -> list[str]:
+        return self._workdir_mgr.channel_session_ids()
+
+    def purge_channel_workdir(self, chat_id: str) -> None:
+        self._workdir_mgr.purge_channel_session_dir(chat_id)
+
     def channel_seat_ids(self) -> list[str]:
         return [chat_id for chat_id, live in list(self._live.items()) if getattr(live, "channel_seat", False)]
 

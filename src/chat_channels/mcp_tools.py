@@ -13,6 +13,9 @@ QUERY_TEXT_MAX_CHARS = 2000
 QUERY_ROWS_MAX = 1000
 SAMPLE_ROWS_MAX = 100
 SEARCH_RESULTS_MAX = 50
+FILE_LIST_LIMIT_MAX = 200
+PREVIEW_CHARS_MAX = 200_000
+OFFSET_MAX = 100_000_000
 
 
 class ToolArgumentError(ValueError):
@@ -64,6 +67,26 @@ def _integer(arguments: dict[str, Any], key: str, *, default: int, maximum: int)
     if isinstance(value, bool) or not isinstance(value, int) or value < 1:
         raise ToolArgumentError(f"{key} must be a positive integer")
     return min(value, maximum)
+
+
+def _offset(arguments: dict[str, Any], key: str) -> int | None:
+    value = arguments.get(key)
+    if value is None:
+        return None
+    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+        raise ToolArgumentError(f"{key} must be a non-negative integer")
+    return min(value, OFFSET_MAX)
+
+
+def _optional_limit(arguments: dict[str, Any], key: str, maximum: int) -> int | None:
+    if arguments.get(key) is None:
+        return None
+    return _integer(arguments, key, default=maximum, maximum=maximum)
+
+
+def _paged(path: str, params: dict[str, Any]) -> str:
+    present = {key: value for key, value in params.items() if value is not None}
+    return f"{path}?{urlencode(present)}" if present else path
 
 
 def _reject_unknown(arguments: dict[str, Any], allowed: set[str]) -> None:
@@ -139,15 +162,25 @@ def _build_collection_get(arguments: dict[str, Any]) -> ChannelRequest:
 
 
 def _build_collection_files(arguments: dict[str, Any]) -> ChannelRequest:
-    _reject_unknown(arguments, {"collection_id"})
-    return ChannelRequest("GET", f"/api/collections/{_segment(arguments, 'collection_id')}/files")
+    _reject_unknown(arguments, {"collection_id", "offset", "limit", "name_contains"})
+    path = f"/api/collections/{_segment(arguments, 'collection_id')}/files"
+    params = {
+        "offset": _offset(arguments, "offset"),
+        "limit": _optional_limit(arguments, "limit", FILE_LIST_LIMIT_MAX),
+        "q": _string(arguments, "name_contains", required=False, limit=IDENTIFIER_MAX_CHARS),
+    }
+    return ChannelRequest("GET", _paged(path, params))
 
 
 def _build_collection_file_preview(arguments: dict[str, Any]) -> ChannelRequest:
-    _reject_unknown(arguments, {"collection_id", "file_id"})
+    _reject_unknown(arguments, {"collection_id", "file_id", "offset", "limit"})
     collection = _segment(arguments, "collection_id")
     file_id = _segment(arguments, "file_id")
-    return ChannelRequest("GET", f"/api/collections/{collection}/files/{file_id}/preview")
+    params = {
+        "offset": _offset(arguments, "offset"),
+        "limit": _optional_limit(arguments, "limit", PREVIEW_CHARS_MAX),
+    }
+    return ChannelRequest("GET", _paged(f"/api/collections/{collection}/files/{file_id}/preview", params))
 
 
 def _schema(properties: dict[str, Any], required: list[str] | None = None) -> dict[str, Any]:
@@ -225,14 +258,30 @@ CHANNEL_TOOLS: tuple[ChannelTool, ...] = (
     ),
     ChannelTool(
         "collection_files",
-        "List the files of one collection.",
-        _schema({"collection_id": _TEXT}, ["collection_id"]),
+        "List the files of one collection, a page at a time.",
+        _schema(
+            {
+                "collection_id": _TEXT,
+                "offset": {"type": "integer", "minimum": 0},
+                "limit": {"type": "integer", "minimum": 1, "maximum": FILE_LIST_LIMIT_MAX},
+                "name_contains": _TEXT,
+            },
+            ["collection_id"],
+        ),
         _build_collection_files,
     ),
     ChannelTool(
         "collection_file_preview",
-        "Read the text preview of one file of a collection.",
-        _schema({"collection_id": _TEXT, "file_id": _TEXT}, ["collection_id", "file_id"]),
+        "Read the text preview of one file of a collection. Continue with offset set to next_offset until it is null.",
+        _schema(
+            {
+                "collection_id": _TEXT,
+                "file_id": _TEXT,
+                "offset": {"type": "integer", "minimum": 0},
+                "limit": {"type": "integer", "minimum": 1, "maximum": PREVIEW_CHARS_MAX},
+            },
+            ["collection_id", "file_id"],
+        ),
         _build_collection_file_preview,
     ),
 )
