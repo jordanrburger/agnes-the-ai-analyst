@@ -683,6 +683,7 @@ the right tool:
 |---|---|---|
 | Chart a large, foggy effort — destination known, too many decisions open to write a plan | `agnes-wayfinder` | a map + numbered decision tickets as markdown under `docs/superpowers/maps/<effort>/`; resolve one per session (`research` excepted) until the route is clear, then hand off to `superpowers:writing-plans` → `/agnes-build`. Explicit invocation only; if you can already state the steps, skip it. |
 | Verify a change before claiming it's done | `verify-agnes-change` | cheapest-first loop: `scripts/verify_syncmap.py` (instant, the sync-map rows no test guards) → the guards your diff touches → `--lane smoke` → `/agnes-review`. Broader suites are CI's job: the smoke set and the impacted lane (or a stratified sample) on the PR, the full suite in the merge queue. Fix and re-run each gate until it passes. |
+| Prove a change works in the running app, or reproduce a user report | `verify-agnes-app` | launches a disposable local Agnes from an empty data dir, drives the feature through the browser pane, the CLI and the REST API as its feature map describes, and keeps the evidence after cleanup. `maintain-verify-agnes-app` (explicit invocation only) keeps that feature map honest as the app changes. |
 | Decide whether a change needs a test, write the few that do, or fix a bug | `agnes-test-writing` | is the feature covered, is the change a named exception; basic coverage for a new feature (a handful of tests); extend the owning test; the kinds never written and the speed rules (`wait_until`, `shared_app`). |
 | Delete or merge a test, or clean up after a change that made one meaningless | `agnes-test-pruning` | the reasons a test goes, the evidence each needs, what stays protected. |
 | Cut down the tests of one area | `agnes-test-review` | measure the area, map tests to features, delete, merge and speed up, then one PR with a before/after report. Explicit invocation only. |
@@ -708,7 +709,9 @@ the right tool:
 **Skills** (`.claude/skills/`): knowledge — `agnes-orchestrator`, `agnes-rbac`,
 `agnes-connectors`, `agnes-release-process`; implementation playbooks —
 `agnes-conventions` (`SKILL.md` + `references/{connector,repo-parity,migration,endpoint-rbac,web-page}.md`);
-verification — `verify-agnes-change` (the pre-merge loop); testing —
+verification — `verify-agnes-change` (the pre-merge loop), `verify-agnes-app`
+(drive the running app and keep the evidence) and `maintain-verify-agnes-app`
+(keep its feature map current, explicit invocation only); testing —
 `agnes-test-writing` (whether a change needs a test, and the few that do),
 `agnes-test-pruning` (deleting with evidence) and `agnes-test-review` (cutting
 an area's tests down, explicit invocation only); planning —
@@ -862,7 +865,9 @@ defects came from whole-surface checks. Evidence and the cleanup:
 [`docs/superpowers/specs/2026-10-08-test-diet-design.md`](docs/superpowers/specs/2026-10-08-test-diet-design.md).
 
 **Default: no new test.** A change is verified by running it: the existing
-tests the impacted lane selects, the app, the CLI, the smoke run.
+tests the impacted lane selects, the app, the CLI, the smoke run. To run the
+app the way a user does and keep the evidence, use the `verify-agnes-app`
+skill.
 
 **A new or uncovered feature gets basic coverage:** its main use case, one
 refusal and one boundary — a handful of tests at whatever level is cheapest
