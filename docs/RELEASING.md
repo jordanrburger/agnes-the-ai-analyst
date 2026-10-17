@@ -433,7 +433,7 @@ from an environment that can push branches but can't dispatch a workflow:
 ```bash
 python3 scripts/release_cut.py --version 2026.42.0   # this week's next YYYY.W.P
 git checkout -b release-cut/v<version>
-git add CHANGELOG.md pyproject.toml server.json
+git add CHANGELOG.md pyproject.toml server.json uv.lock
 git add -A changelog.d   # the cut deleted the shipped fragments — stage the deletions
 git commit -m "release: <version>"
 git push -u origin HEAD
@@ -759,9 +759,13 @@ an image.
 - Push to non-main `<prefix>/<branch>` → `:dev`, `:dev-YYYY.MM.N`,
   `:dev-<branch-slug>`, and (when prefix isn't a Git Flow convention)
   `:dev-<prefix>-latest` alias.
-- Dispatch on a `vX.Y.Z` tag (`tag-release.yml` does this right after it
-  creates the tag; `gh workflow run release.yml --ref vX.Y.Z` repairs it) →
-  `:vX.Y.Z` only, built from the commit the tag names. The image carries
+- Dispatch on a `vX.Y.Z` tag → `:vX.Y.Z` only, built from the commit the tag
+  names. `tag-release.yml` dispatches it when it creates or publishes the tag,
+  never for a release that was already published, and only when the tag's own
+  `release.yml` has this path (an older tag would run its old workflow and
+  publish a dev image, so it gets a warning and no build). A rebuild by hand,
+  `gh workflow run release.yml --ref vX.Y.Z`, replaces the image under the
+  same tag. Runs on a version tag queue instead of cancelling each other. The image carries
   `AGNES_BUILD_TAG=vX.Y.Z`, `AGNES_COMMIT_SHA=<that commit>` and
   `AGNES_VERSION=X.Y.Z+<year>.<month>.<run id>`, and the run refuses a tag
   whose `pyproject.toml` version differs. It claims no CalVer tag, moves no

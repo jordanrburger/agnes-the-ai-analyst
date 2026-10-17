@@ -283,8 +283,10 @@ def test_the_docstring_claim_about_bash_is_actually_exercised(steps: list[dict])
     assert "list<<TAGS_EOF" in body, "the output is no longer the heredoc the harness parses"
 
 
-def test_a_version_tag_run_is_smoke_tested_and_never_rolls_back() -> None:
-    jobs = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))["jobs"]
+def test_a_version_tag_run_is_smoke_tested_never_cancelled_and_never_rolls_back() -> None:
+    workflow = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
+    assert "!startsWith(github.ref, 'refs/tags/v')" in workflow["concurrency"]["cancel-in-progress"]
+    jobs = workflow["jobs"]
     assert jobs["smoke-test"]["if"] == "github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')"
     assert jobs["rollback-on-smoke-fail"]["if"].endswith("&& github.ref == 'refs/heads/main'")
     assert jobs["e2e-bind-mount"]["if"] == "github.ref == 'refs/heads/main'"

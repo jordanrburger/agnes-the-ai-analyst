@@ -30,7 +30,7 @@ Triggered by the user / main agent saying "review the release-cut PR" or
      match, and match the new `## [X.Y.Z]` CHANGELOG heading.
    - The cut folded every `changelog.d/` fragment that existed at the base
      (all of them deleted in this diff; `python3 scripts/release_cut.py
-     --dry-run` on the base lists the bullets) plus whatever sat under
+     --version <the cut's version> --dry-run` on the base lists the bullets) plus whatever sat under
      `[Unreleased]` into the new block, and did not touch any previously
      released section.
    - No OTHER open PR still carries an un-shipped fragment that
@@ -48,10 +48,10 @@ Triggered by the user / main agent saying "review the release-cut PR" or
      from a checkout of `main` and show the user the computed plan (previous
      and next version, the bullets it would ship).
    - Run `python3 scripts/release_cut.py --version <version>` for real (writes
-     `CHANGELOG.md`, `pyproject.toml`, `server.json` and deletes the shipped
+     `CHANGELOG.md`, `pyproject.toml`, `server.json`, `uv.lock` and deletes the shipped
      `changelog.d/` fragments).
    - `git checkout -b release-cut/v<version>`, `git add -A changelog.d
-     CHANGELOG.md pyproject.toml server.json` (the fragment deletions must be
+     CHANGELOG.md pyproject.toml server.json uv.lock` (the fragment deletions must be
      staged too, exactly as `daily-cut.yml` does — otherwise the next cut
      republishes the same notes), commit as `release: <version>`,
      push, and `gh pr create --label release-cut --title "release: <version>"`
