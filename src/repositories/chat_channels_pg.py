@@ -332,19 +332,24 @@ class ChatChannelsPgRepository:
             conn.execute(sa.text("DELETE FROM chat_channels WHERE id = :id"), {"id": channel_id})
         return seat_ids
 
-    def set_sealed(self, channel_id: str, reason: str | None) -> tuple[dict, list[dict]]:
+    def set_state(
+        self, channel_id: str, *, sealed_reason: str | None, agent_gap: str | None
+    ) -> tuple[dict, list[dict]]:
         cancelled: list[dict] = []
         with self._engine.begin() as conn:
             current = self._lock_channel(conn, channel_id)
-            if (current["sealed_reason"] or None) != (reason or None):
+            sealed_changed = (current["sealed_reason"] or None) != (sealed_reason or None)
+            gap_changed = (current["agent_gap"] or None) != (agent_gap or None)
+            if sealed_changed or gap_changed:
                 conn.execute(
                     sa.text(
-                        "UPDATE chat_channels SET sealed_reason = :reason, context_epoch = context_epoch + 1, "
-                        "updated_at = now() WHERE id = :id"
+                        "UPDATE chat_channels SET sealed_reason = :sealed, agent_gap = :gap, "
+                        "context_epoch = context_epoch + 1, updated_at = now() WHERE id = :id"
                     ),
-                    {"id": channel_id, "reason": reason},
+                    {"id": channel_id, "sealed": sealed_reason, "gap": agent_gap},
                 )
-                cancelled = self._cancel_in_tx(conn, channel_id, "channel_sealed") if reason is not None else []
+                if sealed_changed and sealed_reason is not None:
+                    cancelled = self._cancel_in_tx(conn, channel_id, "channel_sealed")
         channel = self.get_channel(channel_id)
         assert channel is not None
         return channel, cancelled

@@ -734,3 +734,22 @@ def test_a_seat_on_the_real_manager_streams_nothing_to_members_and_runs_as_the_a
         persona = (tmp_path / "data" / "channel_sessions" / seat_id / "CLAUDE.md").read_text()
     assert runs == 0
     assert "Team channel" in persona
+
+
+def test_the_agent_losing_a_scope_item_starts_a_new_context_epoch(world):
+    from src.repositories import chat_channel_repo, resource_grants_repo
+
+    channel = _make_channel(world)
+    repo = chat_channel_repo()
+    epoch = repo.get_channel(channel["id"])["context_epoch"]
+    assert _call(world, "GET", f"/api/v1/chat-channels/{channel['id']}", "alice").status_code == 200
+    assert repo.get_channel(channel["id"])["context_epoch"] == epoch
+
+    for grant in resource_grants_repo().list_all(resource_type="data_package"):
+        if grant["resource_id"] == world.package_id:
+            resource_grants_repo().delete(grant["id"])
+
+    view = _call(world, "GET", f"/api/v1/chat-channels/{channel['id']}", "alice").json()
+    assert view["status"] in ("blocked", "agent_unavailable")
+    refreshed = repo.get_channel(channel["id"])
+    assert refreshed["context_epoch"] == epoch + 1 and refreshed["agent_gap"].startswith("agent_lost:")

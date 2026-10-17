@@ -31,6 +31,7 @@ class ChatChannel(Base):
     created_by_user_id: Mapped[str] = mapped_column(String, nullable=False)
     context_epoch: Mapped[int] = mapped_column(BigInteger, server_default=text("0"), nullable=False)
     sealed_reason: Mapped[str | None] = mapped_column(String, nullable=True)
+    agent_gap: Mapped[str | None] = mapped_column(String, nullable=True)
     archived_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=text("now()"), nullable=False)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=text("now()"), nullable=False)

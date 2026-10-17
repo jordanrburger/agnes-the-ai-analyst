@@ -380,7 +380,7 @@ def _channel_ctx(channel_id: str, user: dict, *, require_readable: bool) -> tupl
     member = repo.get_member(channel_id, user["id"]) if channel is not None else None
     if channel is None or member is None:
         raise _error(404, "channel_not_found")
-    channel, cancelled = rules.reconcile_seal(channel_id)
+    channel, cancelled = rules.reconcile_channel(channel_id)
     channel_turns.schedule_revocation(cancelled)
     items = repo.list_scope_items(channel_id)
     if require_readable:

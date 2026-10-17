@@ -21,6 +21,7 @@ def upgrade() -> None:
         sa.Column("created_by_user_id", sa.String(), nullable=False),
         sa.Column("context_epoch", sa.BigInteger(), server_default=sa.text("0"), nullable=False),
         sa.Column("sealed_reason", sa.String(), nullable=True),
+        sa.Column("agent_gap", sa.String(), nullable=True),
         sa.Column("archived_at", sa.DateTime(timezone=True), nullable=True),
         sa.Column("created_at", sa.DateTime(timezone=True), server_default=sa.text("now()"), nullable=False),
         sa.Column("updated_at", sa.DateTime(timezone=True), server_default=sa.text("now()"), nullable=False),

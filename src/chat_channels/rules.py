@@ -177,18 +177,30 @@ def evaluate_channel(channel: dict, members: list[dict], items: list[dict]) -> C
     return ChannelState(status=STATUS_OPEN)
 
 
-def reconcile_seal(channel_id: str) -> tuple[dict, list[dict]]:
+def agent_gap_keys(agent_id: str, items: list[dict]) -> list[str]:
+    from src.agent_scope_intersection import resolve_agent_authority
+
+    authority = resolve_agent_authority(agent_id)
+    return sorted(
+        item_key(i) for i in items if i["resource_id"] not in authority.get(i["resource_type"], frozenset())
+    )
+
+
+def reconcile_channel(channel_id: str) -> tuple[dict, list[dict]]:
     from src.repositories import chat_channel_repo
 
     repo = chat_channel_repo()
     channel = repo.get_channel(channel_id)
     if channel is None:
         raise LookupError(channel_id)
-    sealed = sealed_item_keys(repo.list_scope_items(channel_id))
-    reason = "policy_changed:" + ",".join(sealed) if sealed else None
-    if (channel.get("sealed_reason") or None) == reason:
+    items = repo.list_scope_items(channel_id)
+    sealed = sealed_item_keys(items)
+    gap = agent_gap_keys(channel["agent_id"], items)
+    sealed_reason = "policy_changed:" + ",".join(sealed) if sealed else None
+    agent_gap = "agent_lost:" + ",".join(gap) if gap else None
+    if (channel.get("sealed_reason") or None) == sealed_reason and (channel.get("agent_gap") or None) == agent_gap:
         return channel, []
-    return repo.set_sealed(channel_id, reason)
+    return repo.set_state(channel_id, sealed_reason=sealed_reason, agent_gap=agent_gap)
 
 
 def turn_conditions(

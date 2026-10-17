@@ -224,7 +224,7 @@ def schedule_revocation(turns: list[dict], seat_ids: Sequence[str] = ()) -> None
 
 
 async def sweep_channel_turns(manager: Any) -> None:
-    from src.chat_channels.rules import build_channel_principal, reconcile_seal
+    from src.chat_channels.rules import build_channel_principal, reconcile_channel
     from src.repositories import chat_channel_repo
 
     repo = chat_channel_repo()
@@ -234,7 +234,7 @@ async def sweep_channel_turns(manager: Any) -> None:
     running = await asyncio.to_thread(repo.running_turns)
     for channel_id in dict.fromkeys(turn["channel_id"] for turn in running):
         try:
-            _channel, sealed_cancelled = await asyncio.to_thread(reconcile_seal, channel_id)
+            _channel, sealed_cancelled = await asyncio.to_thread(reconcile_channel, channel_id)
             if sealed_cancelled:
                 await revoke_cancelled_turns(manager, sealed_cancelled)
         except Exception:
