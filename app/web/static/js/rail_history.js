@@ -163,6 +163,7 @@
     const expandedAgents = new Set();
     const closedOpen = new Set();
     const closedCache = new Map();
+    const closedCursor = new Map();
     const newTopicOpen = new Set();
     const newTopicError = new Map();
     const newTopicDraft = new Map();
@@ -337,6 +338,20 @@
           ul.appendChild(note);
         } else {
           for (const topic of closed) ul.appendChild(makeTopicRow(row, topic, { closed: true }));
+          if (closedCursor.has(row.agent_id)) {
+            const moreLi = document.createElement("li");
+            moreLi.className = "rail-topics-closed";
+            const moreBtn = document.createElement("button");
+            moreBtn.type = "button";
+            moreBtn.className = "rail-topics-closed-toggle";
+            moreBtn.textContent = "Load more";
+            moreBtn.addEventListener("click", async () => {
+              await loadClosed(row.agent_id, { more: true });
+              render();
+            });
+            moreLi.appendChild(moreBtn);
+            ul.appendChild(moreLi);
+          }
         }
       }
       group.appendChild(ul);
@@ -424,13 +439,6 @@
       return { ok: r.ok, status: r.status, body };
     }
 
-    function threadRows(body) {
-      if (Array.isArray(body)) return body;
-      if (body && Array.isArray(body.items)) return body.items;
-      if (body && Array.isArray(body.rows)) return body.rows;
-      return [];
-    }
-
     function errorDetail(result) {
       const detail = result.body && result.body.detail;
       return detail && typeof detail === "object" ? detail : {};
@@ -470,15 +478,22 @@
       openTopic(fresh, created || { session_id: result.body.session_id, title });
     }
 
-    async function loadClosed(agentId) {
+    async function loadClosed(agentId, { more = false } = {}) {
+      const params = new URLSearchParams({ closed_only: "true", limit: "50" });
+      const cursor = closedCursor.get(agentId);
+      if (more && cursor) params.set("cursor", cursor);
       const result = await jsonRequest(
-        `/api/v1/agents/${encodeURIComponent(agentId)}/threads?include_closed=true`,
+        `/api/v1/agents/${encodeURIComponent(agentId)}/threads?${params.toString()}`,
         { method: "GET" },
       );
-      closedCache.set(
-        agentId,
-        result.ok ? threadRows(result.body).filter((t) => t.kind === "topic" && t.closed_at) : [],
-      );
+      const page = result.ok && result.body && Array.isArray(result.body.data) ? result.body.data : [];
+      const loaded = more ? closedCache.get(agentId) || [] : [];
+      closedCache.set(agentId, loaded.concat(page.filter((t) => t.kind === "topic" && t.closed_at)));
+      if (result.ok && result.body && result.body.has_more && result.body.next_cursor) {
+        closedCursor.set(agentId, result.body.next_cursor);
+      } else {
+        closedCursor.delete(agentId);
+      }
     }
 
     async function toggleClosed(row) {
@@ -489,6 +504,7 @@
       }
       closedOpen.add(row.agent_id);
       closedCache.delete(row.agent_id);
+      closedCursor.delete(row.agent_id);
       render();
       await loadClosed(row.agent_id);
       render();

@@ -7377,17 +7377,6 @@ function _paintTopicBanner(closed) {
   _paintPausedComposer(meta ? _agentById(meta.agent_id) : null);
 }
 
-async function _topicAgentIdFor(chatId, meta) {
-  if (meta && meta.agent_id) return meta.agent_id;
-  const rail = window.railAgents;
-  if (!rail) return null;
-  for (const row of rail.rows()) {
-    const found = await _fetchAgentThreads(row.agent_id);
-    if (found.some(t => t.session_id === chatId && t.kind === "topic")) return row.agent_id;
-  }
-  return null;
-}
-
 async function _syncTopicChrome(chatId) {
   if (!_agentTopicsOn()) return;
   const meta = _sessionsCache.find(s => s.id === chatId);
@@ -7397,11 +7386,8 @@ async function _syncTopicChrome(chatId) {
     return;
   }
   if (!meta && !_historyPaging.has(chatId)) return;
-  const agentId = await _topicAgentIdFor(chatId, meta);
-  if (!agentId || chatId !== currentChatId) return;
-  const threads = await _fetchAgentThreads(agentId);
+  const view = await _fetchThread(chatId);
   if (chatId !== currentChatId) return;
-  const view = threads.find(t => t.session_id === chatId);
   if (!view || view.kind !== "topic") {
     _openTopic = null;
     if (_openTopicClosed) _paintTopicBanner(false);
@@ -7432,11 +7418,11 @@ async function _syncTopicChrome(chatId) {
   if (!view.closed_at) _markTopicRead(view);
 }
 
-async function _fetchAgentThreads(agentId) {
+async function _fetchThread(sessionId) {
   try {
-    return _threadRows(await api(`/api/v1/agents/${encodeURIComponent(agentId)}/threads?include_closed=true`));
+    return await api(`/api/v1/agent-threads/${encodeURIComponent(sessionId)}`);
   } catch (_err) {
-    return [];
+    return null;
   }
 }
 
@@ -7444,13 +7430,6 @@ function _markTopicRead(view) {
   const rail = window.railAgents;
   if (!rail || document.visibilityState !== "visible" || !view.unread) return;
   rail.markThreadRead(view.session_id, view.agent_post_seq);
-}
-
-function _threadRows(body) {
-  if (Array.isArray(body)) return body;
-  if (body && Array.isArray(body.items)) return body.items;
-  if (body && Array.isArray(body.rows)) return body.rows;
-  return [];
 }
 
 function _applyTopicState(view) {
