@@ -3998,7 +3998,7 @@
     if (!STANDING_ON) return Promise.resolve();
     var gen = ++standingGen;
     var agentId = a && a.id;
-    var st = { agentId: agentId, data: null, failed: !agentId, busy: false, editId: null, editText: '', editRevision: null, editGen: 0, editUnsaved: null, editError: '', editSuperseded: false, filter: '', newText: '', undo: null, error: '' };
+    var st = { agentId: agentId, data: null, failed: !agentId, busy: false, editId: null, editText: '', editRevision: null, editGen: 0, editReloading: false, editUnsaved: null, editError: '', editSuperseded: false, filter: '', newText: '', undo: null, error: '' };
     standing = st;
     if (!agentId) return Promise.resolve();
     return standingFetch(agentId, 'standing-instructions').then(function (data) {
@@ -4021,14 +4021,14 @@
     if (standing.editId === item.id) {
       return '<div class="ag-row"><div class="ag-row-body">' +
         '<label class="ag-field"><span>Instruction</span>' +
-          '<textarea rows="3" maxlength="4000" data-ag-standing-input>' + esc(standing.editText) + '</textarea></label>' +
+          '<textarea rows="3" maxlength="4000" data-ag-standing-input' + (standing.editReloading ? ' disabled' : '') + '>' + esc(standing.editText) + '</textarea></label>' +
         (standing.editError
           ? '<div class="ag-note ag-note--err" role="alert">' + esc(standing.editError) +
-            (standing.editSuperseded ? ' <button type="button" class="ag-edit" data-ag-standing="reload-edit" data-id="' + esc(item.id) + '" data-gen="' + standing.editGen + '">Reload</button>' : '') + '</div>'
+            (standing.editSuperseded ? ' <button type="button" class="ag-edit" data-ag-standing="reload-edit" data-id="' + esc(item.id) + '" data-gen="' + standing.editGen + '"' + (standing.editReloading ? ' disabled' : '') + '>' + (standing.editReloading ? 'Reloading…' : 'Reload') + '</button>' : '') + '</div>'
           : '') +
         (standing.editUnsaved !== null ? '<p class="ag-row-desc">Your unsaved text: ' + esc(standing.editUnsaved) + '</p>' : '') +
         '<div class="ag-sch-foot">' +
-          '<button type="button" class="cc-btn cc-btn--primary" data-ag-standing="save" data-id="' + esc(item.id) + '"' + (standing.busy ? ' disabled' : '') + '>Save changes</button>' +
+          '<button type="button" class="cc-btn cc-btn--primary" data-ag-standing="save" data-id="' + esc(item.id) + '"' + (standing.busy || standing.editReloading ? ' disabled' : '') + '>Save changes</button>' +
           '<button type="button" class="cc-btn" data-ag-standing="cancel">Cancel</button>' +
         '</div></div></div>';
     }
@@ -4194,6 +4194,7 @@
       st.editText = item.text;
       st.editRevision = item.revision_id;
       st.editGen += 1;
+      st.editReloading = false;
       st.editUnsaved = null;
       st.editError = '';
       st.editSuperseded = false;
@@ -4204,9 +4205,12 @@
       var reloadId = id;
       var reloadGen = gen;
       var draft = st.editText;
-      if (st.editId !== reloadId || String(st.editGen) !== String(reloadGen)) return;
+      if (st.editReloading || st.editId !== reloadId || String(st.editGen) !== String(reloadGen)) return;
+      st.editReloading = true;
+      refreshStanding();
       standingFetch(st.agentId, base).then(function (data) {
         if (standing !== st || st.editId !== reloadId || String(st.editGen) !== String(reloadGen)) return;
+        st.editReloading = false;
         st.data = data;
         var latest = standingItem(st, reloadId);
         if (latest) {
@@ -4221,6 +4225,7 @@
         refreshStanding();
       }).catch(function (err) {
         if (standing !== st || st.editId !== reloadId || String(st.editGen) !== String(reloadGen)) return;
+        st.editReloading = false;
         st.editError = standingErrorText(err);
         refreshStanding();
       });

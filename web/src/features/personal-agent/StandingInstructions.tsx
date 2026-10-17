@@ -28,6 +28,7 @@ interface EditFailure {
 function EditInstructionDialog({
   initial,
   busy,
+  reloading,
   failure,
   unsaved,
   onCancel,
@@ -36,6 +37,7 @@ function EditInstructionDialog({
 }: {
   initial: string
   busy: boolean
+  reloading: boolean
   failure: EditFailure | null
   unsaved: string | null
   onCancel: () => void
@@ -52,7 +54,7 @@ function EditInstructionDialog({
       confirmLabel="Save changes"
       busyLabel="Saving…"
       busy={busy}
-      confirmDisabled={text === '' || text === initial.trim()}
+      confirmDisabled={reloading || text === '' || text === initial.trim()}
       onCancel={onCancel}
       onConfirm={() => onSave(text)}
     >
@@ -62,14 +64,20 @@ function EditInstructionDialog({
         onValueChange={setDraft}
         minRows={3}
         maxRows={10}
+        disabled={reloading}
       />
       {unsaved !== null && <p>Your unsaved text: {unsaved}</p>}
       {failure && (
         <p role="alert">
           {failure.message}{' '}
           {failure.superseded && (
-            <Button variant="secondary" size="small" onClick={() => onReload(draft)}>
-              Reload
+            <Button
+              variant="secondary"
+              size="small"
+              disabled={reloading}
+              onClick={() => onReload(draft)}
+            >
+              {reloading ? 'Reloading…' : 'Reload'}
             </Button>
           )}
         </p>
@@ -134,9 +142,11 @@ export function StandingInstructions({
   const [editing, setEditing] = useState<StandingInstruction | null>(null)
   const [editFailure, setEditFailure] = useState<EditFailure | null>(null)
   const [unsaved, setUnsaved] = useState<string | null>(null)
+  const [reloading, setReloading] = useState(false)
   const editGeneration = useRef(0)
   const openEdit = (item: StandingInstruction | null) => {
     editGeneration.current += 1
+    setReloading(false)
     setEditFailure(null)
     setUnsaved(null)
     setEditing(item)
@@ -269,6 +279,7 @@ export function StandingInstructions({
           key={`${editing.id}:${editing.revision_id}`}
           initial={editing.text}
           busy={edit.isPending}
+          reloading={reloading}
           failure={editFailure}
           unsaved={unsaved}
           onCancel={() => openEdit(null)}
@@ -276,11 +287,14 @@ export function StandingInstructions({
           onReload={(draft) => {
             const id = editing.id
             const generation = editGeneration.current
+            if (reloading) return
+            setReloading(true)
             void api.list(agentId ?? '').then(
               (fresh) => {
                 if (generation !== editGeneration.current) return
                 queryClient.setQueryData(key, fresh)
                 const latest = fresh.data.find((item) => item.id === id)
+                setReloading(false)
                 if (!latest) {
                   openEdit(null)
                   return
@@ -290,7 +304,9 @@ export function StandingInstructions({
                 setEditing(latest)
               },
               (e: Error) => {
-                if (generation === editGeneration.current) fail(e)
+                if (generation !== editGeneration.current) return
+                setReloading(false)
+                fail(e)
               },
             )
           }}
