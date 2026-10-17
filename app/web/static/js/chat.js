@@ -3184,6 +3184,8 @@ const _CLAIM_LABEL = {
   glossary: "glossary",
   document: "document",
   artifact: "artifact",
+  memory: "memory item",
+  decision: "company decision",
   assumption: "assumes",
 };
 
@@ -3309,6 +3311,10 @@ function _artifactName(claim) {
  *  with the version read and — for a live-data query — the query's name
  *  and when its rows were computed, as muted metadata after it. */
 function _appendClaimFace(chip, c) {
+  if (_RECORD_KINDS.has(c.kind)) {
+    chip.appendChild(document.createTextNode(_recordName(c)));
+    return;
+  }
   if (c.kind !== "artifact") {
     chip.appendChild(document.createTextNode(c.ref));
     return;
@@ -3401,7 +3407,22 @@ function _bubbleHasFigure(bubble) {
 //: `VERIFIABLE_KINDS` by tests/test_chat_sources_ui.py. `assumption` has
 //: none on purpose — it is not a reference, and it wears an origin badge
 //: instead (see `_renderAssumptionChip`).
-const _CLAIM_ICON = { table: "table", metric: "chart-line", glossary: "book-open", document: "file-text", artifact: "file" };
+const _CLAIM_ICON = {
+  table: "table",
+  metric: "chart-line",
+  glossary: "book-open",
+  document: "file-text",
+  artifact: "file",
+  memory: "notebook",
+  decision: "flag",
+};
+
+const _RECORD_KINDS = new Set(["memory", "decision"]);
+
+function _recordName(claim) {
+  const title = typeof claim.title === "string" ? claim.title.trim() : "";
+  return title || claim.ref;
+}
 
 //: How many references the row shows before the rest fold behind "+N more".
 //: Four covers the overwhelming majority of answers outright — under it there
@@ -3589,12 +3610,17 @@ function renderSourcesChips(bubble, verdict) {
     // the chip. Both ride the accessible name, and the verdict keeps the
     // tooltip it always had.
     const kindWord = _CLAIM_LABEL[c.kind] || c.kind;
-    const name = c.kind === "artifact" ? _artifactName(c) : c.ref;
+    const name = c.kind === "artifact" ? _artifactName(c) : _RECORD_KINDS.has(c.kind) ? _recordName(c) : c.ref;
     if (c.verified === false) {
       chip.title = "No tool call in this turn touched this — the answer named it, nothing ran on it.";
       chip.setAttribute("aria-label", `${kindWord} ${name}, unverified`);
     } else if (c.verified === true) {
-      chip.title = c.kind === "artifact" ? "The agent read this artifact in this turn." : "A tool call in this turn used this.";
+      chip.title =
+        c.kind === "artifact"
+          ? "The agent read this artifact in this turn."
+          : _RECORD_KINDS.has(c.kind)
+            ? `${c.ref}, available to this conversation.`
+            : "A tool call in this turn used this.";
       chip.setAttribute("aria-label", `${kindWord} ${name}, verified`);
     } else {
       chip.setAttribute("aria-label", `${kindWord} ${name}`);
@@ -13248,6 +13274,12 @@ const _ARTIFACT_FRAME_H = 720;
 
 const _ARTIFACT_TOOL_SERVERS = ["mcp__agnes__", "mcp__host__"];
 
+function _isArtifactReaderUrl(url) {
+  if (typeof url !== "string" || !/^https?:\/\/[^/]+\/p\/[A-Za-z0-9_-]+\/?$/.test(url)) return false;
+  if (url.startsWith("https://")) return true;
+  try { return !!_artifactReaderOrigin && new URL(url).origin === _artifactReaderOrigin; } catch (_) { return false; }
+}
+
 function _artifactResultOf(toolName, args, result) {
   if (typeof toolName !== "string" || !_ARTIFACT_TOOL_SERVERS.some((prefix) => toolName.startsWith(prefix))) return null;
   const tool = _bareToolName(toolName);
@@ -13255,7 +13287,7 @@ function _artifactResultOf(toolName, args, result) {
   const parsed = _asToolResultObject(result);
   const out = parsed && typeof parsed === "object" && Array.isArray(parsed.content) ? _unwrapMcpEnvelope(parsed) : parsed;
   if (!out || typeof out !== "object") return null;
-  const url = typeof out.url === "string" && /^https:\/\/[^/]+\/p\/[A-Za-z0-9_-]+\/?$/.test(out.url) ? out.url.replace(/\/+$/, "") : "";
+  const url = _isArtifactReaderUrl(out.url) ? out.url.replace(/\/+$/, "") : "";
   const created = tool === "artifact_create";
   const id = created ? out.id : out.artifact_id;
   const version = created ? out.head_version : out.number;

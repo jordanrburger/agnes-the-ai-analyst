@@ -621,6 +621,16 @@ class ImprovementProposalsPgRepository:
         with self._engine.connect() as conn:
             return self._get(conn, proposal_id, reader)
 
+    def count_open(self, target_kind: str, *, reader: MemoryReader) -> int:
+        proposals = self._proposals
+        stmt = sa.select(sa.func.count()).where(
+            proposals.c.target_kind == target_kind,
+            proposals.c.status.in_(OPEN_STATUSES),
+            reader.proposal_clause(proposals),
+        )
+        with self._engine.connect() as conn:
+            return int(conn.execute(stmt).scalar() or 0)
+
     def list(
         self,
         *,

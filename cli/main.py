@@ -3,9 +3,11 @@
 Primary interface for AI agents. Install: uv tool install agnes-the-ai-analyst
 """
 
+import json
 import sys
 from importlib.metadata import PackageNotFoundError
 from importlib.metadata import version as _pkg_version
+from typing import NoReturn
 
 from cli.profile import InvalidProfileName, set_explicit_profile, strip_profile_argv
 
@@ -640,6 +642,19 @@ app.add_typer(issue_app, name="issue", rich_help_panel=_PANEL_SUPPORT)
 app.add_typer(admin_app, name="admin", rich_help_panel=_PANEL_ADMIN)
 
 
+def _report_transport_error(error) -> NoReturn:
+    if "--json" in sys.argv[1:]:
+        payload = {"error": "transport_error", "message": error.user_message}
+        if error.hint:
+            payload["hint"] = error.hint
+        typer.echo(json.dumps(payload, indent=2))
+    else:
+        typer.echo(f"Error: {error.user_message}", err=True)
+        if error.hint:
+            typer.echo(error.hint, err=True)
+    sys.exit(error.exit_code)
+
+
 def main() -> None:
     """Wrap ``app()`` so AgnesTransportError (and other typed CLI errors)
     surface as a one-line message + exit, never as a Python traceback. The
@@ -716,16 +731,9 @@ def main() -> None:
             typer.echo(exc.hint, err=True)
         sys.exit(exc.exit_code)
     except AgnesTransportError as exc:
-        typer.echo(f"Error: {exc.user_message}", err=True)
-        if exc.hint:
-            typer.echo(exc.hint, err=True)
-        sys.exit(exc.exit_code)
+        _report_transport_error(exc)
     except httpx.TransportError as exc:
-        translated = translate_unhandled_transport_error(exc)
-        typer.echo(f"Error: {translated.user_message}", err=True)
-        if translated.hint:
-            typer.echo(translated.hint, err=True)
-        sys.exit(translated.exit_code)
+        _report_transport_error(translate_unhandled_transport_error(exc))
     except (WorkspaceProfileMismatch, ProfileNotFound, InvalidProfileName) as exc:
         typer.echo(f"error: {exc.user_message}", err=True)
         if exc.hint:

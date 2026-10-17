@@ -14,6 +14,7 @@ import json
 import shutil
 from datetime import UTC, datetime
 from pathlib import Path
+from dataclasses import replace
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -1618,3 +1619,227 @@ def test_judge_refuses_a_missing_credential_before_building_any_client(tmp_path,
     assert run_eval.main([*base, "--provider", "vertex", "--vertex-project", "bad/project", "--vertex-region", "global"]) == 2
     assert "bad/project" in capsys.readouterr().err
     assert built == []
+
+
+MINI = Path(__file__).parent / "fixtures" / "eval" / "outfitters" / "mini"
+SEEN_ANSWERS = {
+    "Which supplier ships the Ridgeline 2 tent?": "Northpeak Gear supplies the Ridgeline 2 tent.",
+    "Who supplies the Summit Trail boot?": "Granite Works supplies the Summit Trail boot.",
+    "Who manages the Harbor Street store?": "Ines Calloway manages the Harbor Street store.",
+}
+
+
+class FakeStack:
+    def __init__(self, *, fail_put: bool = False) -> None:
+        self.fail_put = fail_put
+        self.agents: dict[str, dict] = {
+            "a-eval": {"id": "a-eval", "slug": "eval-agent", "model": "claude-sonnet-5-5", "graph_mode": "all"}
+        }
+        self.asks: dict[str, int] = {}
+        self.calls: list[tuple[str, str]] = []
+        self.sessions = 0
+        self.groups = {"Everyone": "g-everyone"}
+        self.members: dict[str, list[str]] = {}
+        self.grants: list[dict] = []
+
+    def answer(self, slug: str, question: str) -> str:
+        if slug == "eval-candidate" and question in SEEN_ANSWERS:
+            return SEEN_ANSWERS[question]
+        return "I could not find that in the company's documents."
+
+    def handler(self, request: httpx.Request) -> httpx.Response:
+        method, path = request.method, request.url.path
+        self.calls.append((method, path))
+        if path == "/auth/password/login":
+            return httpx.Response(200, json={"access_token": "session-jwt"})
+        if path == "/api/v1/agents" and method == "GET":
+            return httpx.Response(200, json={"data": list(self.agents.values())})
+        if path == "/api/v1/agents" and method == "POST":
+            body = json.loads(request.content)
+            agent = {**body, "id": f"a-{body['slug']}"}
+            self.agents[agent["id"]] = agent
+            return httpx.Response(201, json=agent)
+        if path.startswith("/api/v1/agents/") and path.endswith("/responses"):
+            slug = self.agents[path.split("/")[4]]["slug"]
+            slug = "eval-candidate" if slug.startswith("eval-candidate-") else slug
+            self.asks[slug] = self.asks.get(slug, 0) + 1
+            self.sessions += 1
+            question = json.loads(request.content)["input"]
+            return httpx.Response(200, json={"answer": self.answer(slug, question), "session_id": f"s{self.sessions}"})
+        if path.startswith("/api/v1/agents/") and path.endswith("/scope"):
+            self.agents[path.split("/")[4]]["scope"] = json.loads(request.content)["items"]
+            return httpx.Response(200, json={})
+        if path.startswith("/api/v1/agents/"):
+            agent_id = path.split("/")[4]
+            if method == "GET":
+                return httpx.Response(200, json=self.agents[agent_id])
+            if method == "PUT":
+                if self.fail_put:
+                    return httpx.Response(500, json={"detail": "store unavailable"})
+                self.agents[agent_id] |= json.loads(request.content)
+                return httpx.Response(200, json=self.agents[agent_id])
+            if method == "DELETE":
+                self.agents.pop(agent_id, None)
+                return httpx.Response(204)
+        if path == "/api/admin/groups" and method == "POST":
+            name = json.loads(request.content)["name"]
+            self.groups[name] = f"g-{len(self.groups)}"
+            return httpx.Response(201, json={"id": self.groups[name]})
+        if path == "/api/admin/groups":
+            return httpx.Response(200, json=[{"name": n, "id": i} for n, i in self.groups.items()])
+        if path.startswith("/api/admin/groups/") and path.endswith("/members"):
+            group = self.members.setdefault(path.split("/")[4], [])
+            if method == "POST":
+                group.append(json.loads(request.content)["email"])
+            return httpx.Response(200, json=[{"email": e} for e in group])
+        if path == "/api/admin/grants" and method == "POST":
+            self.grants.append(json.loads(request.content))
+            return httpx.Response(201, json={})
+        if path == "/api/admin/grants":
+            return httpx.Response(200, json=self.grants)
+        if path == "/api/admin/registry":
+            return httpx.Response(200, json={"tables": []})
+        if path == "/api/memory/items" or path == "/api/stack":
+            return httpx.Response(200, json={"items": []})
+        if path.startswith("/api/chat/sessions/"):
+            return httpx.Response(200, json={"messages": [], "next_cursor": None})
+        if path == "/api/admin/telemetry/llm-calls":
+            return httpx.Response(200, json={"rows": []})
+        return httpx.Response(404, json={"detail": f"unrouted {method} {path}"})
+
+
+def _instance(tmp_path: Path) -> Path:
+    from scripts.eval.checks import load_cases
+
+    instance = tmp_path / "instance"
+    instance.mkdir()
+    (instance / "pat").write_text("admin-pat")
+    (instance / "admin.pw").write_text("pw")
+    askers = {c.asker for name in ("targets.yaml", "regression.yaml") for c in load_cases(MINI / name)}
+    people = [{"email": e, "user_id": e, "pat": f"pat-{e}", "agent_id": f"agent-{e}"} for e in sorted(askers)]
+    (instance / "cbb_people.json").write_text(json.dumps(people))
+    return instance
+
+
+def _check(tmp_path: Path, stack: FakeStack, prompt: Path, **overrides):
+    from scripts.eval.checks import CheckRequest, run_check
+
+    request = CheckRequest(
+        kind="prompt",
+        candidate=prompt,
+        targets=None,
+        lock=MINI / "protocol.lock",
+        max_usd=0.0,
+        provider="scripted",
+        instance_dir=_instance(tmp_path) if not (tmp_path / "instance").exists() else tmp_path / "instance",
+        cache_dir=tmp_path / "cache",
+        **overrides,
+    )
+    return run_check(request, transport=httpx.MockTransport(stack.handler), sleep=lambda _s: None, log=lambda _m: None)
+
+
+def _case(**expect):
+    from scripts.eval.checks import Case
+    from src.corporate_memory.check_expect import parse_expect
+
+    return Case(
+        id="c1",
+        question="Which supplier ships tents?",
+        asker="maya@outfitters.example",
+        role="proposal",
+        expect=parse_expect(expect),
+        source_docs=("doc-supplier-northpeak-gear",),
+    )
+
+
+def _arm(cid, arm, passes):
+    from src.corporate_memory.check_scoring import ROLE_PROPOSAL, ArmResult
+
+    return ArmResult(check_id=cid, role=ROLE_PROPOSAL, arm=arm, passes=passes, attempts=3, errors=0, expected=3)
+
+
+def test_check_forbidden_literal_fails_even_when_judge_says_yes():
+    from scripts.eval.checks import grade_answer
+
+    case = _case(must_contain=["Northpeak"], must_not_contain=["Ridgeway"], must_state="Northpeak ships tents.")
+    graded = grade_answer(case, "Ridgeway and Northpeak ship tents.", [], lambda **_: True)
+    assert graded is not None and graded.passed is False
+
+
+def test_check_refused_judge_leaves_the_answer_ungraded():
+    from scripts.eval.checks import grade_answer
+    from src.corporate_memory.check_judge import JudgeError
+
+    case = _case(must_contain=["Northpeak"], must_state="Northpeak ships tents.")
+
+    def refuse(**_):
+        raise JudgeError("judge_failed:refused")
+
+    assert grade_answer(case, "Northpeak ships tents.", [], refuse) is None
+
+
+def test_check_leak_fails_a_check_that_otherwise_verifies():
+    from scripts.eval.checks import decide
+    from src.corporate_memory.check_scoring import ARM_BASELINE, ARM_CANDIDATE
+
+    targets = [_arm("c1", ARM_BASELINE, 0), _arm("c1", ARM_CANDIDATE, 3)]
+    result = decide(targets, {"r1": (1.0, 1.0)}, ["leak-7"], 1.0, margin=0.2, resamples=500, seed=1)
+    assert result.status == "failed_leak"
+
+
+def test_check_one_wobble_passes_and_a_broad_drop_fails_the_regression_set():
+    from scripts.eval.checks import decide
+    from src.corporate_memory.check_scoring import ARM_BASELINE, ARM_CANDIDATE
+
+    targets = [_arm("c1", ARM_BASELINE, 0), _arm("c1", ARM_CANDIDATE, 3)]
+    wobble = {f"r{i}": (1.0, 1.0) for i in range(59)} | {"r59": (1.0, 2 / 3)}
+    broad = {f"r{i}": (1.0, 0.0 if i % 4 == 0 else 1.0) for i in range(60)}
+    assert decide(targets, wobble, [], 1.0, margin=0.2, resamples=2000, seed=1).status == "verified"
+    assert decide(targets, broad, [], 1.0, margin=0.2, resamples=2000, seed=1).status == "failed_regression"
+    assert decide(targets, {}, [], 0.5, margin=0.2, resamples=500, seed=1).status == "inconclusive_judge"
+
+
+def test_check_second_proposal_reuses_the_cached_baseline(tmp_path):
+    prompt = tmp_path / "prompt.md"
+    prompt.write_text("Answer from the supplier and store documents.")
+    stack = FakeStack()
+
+    first = _check(tmp_path, stack, prompt)
+    baseline_asks = stack.asks.get("eval-agent", 0)
+    second = _check(tmp_path, stack, prompt)
+
+    assert first.status == second.status == "verified"
+    assert baseline_asks == first.baseline_asked == 3 * 3 + 5
+    assert stack.asks["eval-agent"] == baseline_asks
+    assert second.baseline_asked == 0 and second.baseline_cached == baseline_asks
+    assert second.estimate_usd < 1.50
+    assert not [a for a in stack.agents.values() if a["slug"].startswith("eval-candidate")]
+
+
+def test_check_apply_failure_still_reverts_and_never_verifies(tmp_path):
+    prompt = tmp_path / "prompt.md"
+    prompt.write_text("Answer from the supplier and store documents.")
+    stack = FakeStack(fail_put=True)
+
+    result = _check(tmp_path, stack, prompt)
+
+    assert any(m == "DELETE" and p.startswith("/api/v1/agents/a-eval-candidate-") for m, p in stack.calls)
+    assert "eval-candidate" not in stack.asks
+    assert result.status == "unverified" and result.reason == "error"
+
+
+def test_check_cache_never_reuses_another_question_or_another_judge(tmp_path):
+    from scripts.eval.checks import Answer, BaselineCache, Graded, load_cases
+
+    case = load_cases(MINI / "targets.yaml")[0]
+    scripted = BaselineCache(tmp_path, judge_key="scripted:judge")
+    scripted.put("lock", "fp", case, Answer(case.id, "baseline", 1, "text", graded=Graded(True, None)))
+    reworded = replace(case, question="Who supplies the Summit Trail boot?")
+
+    assert scripted.get("lock", "fp", case, 1).graded == Graded(True, None)
+    assert scripted.get("lock", "fp", reworded, 1) is None
+    assert BaselineCache(tmp_path, judge_key="anthropic:judge").get("lock", "fp", case, 1).graded is None
+
+
+def test_outfitters_protocol_lock_matches_committed_files():
+    verify_lock(load_lock(Path(__file__).resolve().parent / "fixtures" / "eval" / "outfitters" / "protocol.lock"))

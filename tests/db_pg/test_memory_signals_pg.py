@@ -268,6 +268,9 @@ def test_a_personal_signal_and_a_decline_are_invisible_to_every_organisation_rea
     )] == [
         "user's manager"
     ]
+    assert repo.personal_signals_for_conversation(
+        source="chat", thread_id="c1", reader=MemoryReader.personal_router("u2")
+    ) == []
     assert repo.personal_declined(owner_user_id="u1", content_hash="h1", reader=MemoryReader.personal_router("u1")) is True
     assert repo.personal_declined(owner_user_id="u2", content_hash="h1", reader=MemoryReader.personal_router("u2")) is False
 
@@ -283,6 +286,9 @@ def test_erasing_a_person_removes_their_personal_signals_and_declines_only(pg_en
     assert repo.delete_personal_for_owner("u1") == 2
     assert repo.personal_declined(owner_user_id="u1", content_hash="h-u1", reader=MemoryReader.personal_router("u1")) is False
     assert repo.personal_declined(owner_user_id="u2", content_hash="h-u2", reader=MemoryReader.personal_router("u2")) is True
+    assert repo.personal_signals_for_conversation(
+        source="chat", thread_id="c1", reader=MemoryReader.personal_router("u1")
+    ) == []
     assert [r["owner_user_id"] for r in repo.personal_signals_for_conversation(
         source="chat", thread_id="c1", reader=MemoryReader.personal_router("u2")
     )] == ["u2"]

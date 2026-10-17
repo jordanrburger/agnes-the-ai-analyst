@@ -119,7 +119,7 @@ If a term isn't defined anywhere, the agent should tell you so or ask what you m
 
 ### Check the sources on an answer
 
-In the web chat, an answer that contains figures shows a **Sources** row listing the tables, metrics, glossary terms and documents it relied on. Click a source to see its details. A source that nothing in the answer actually ran on is marked as unverified. If the row says **none declared**, the answer named no source for its figures.
+In the web chat, an answer that contains figures shows a **Sources** row listing the tables, metrics, glossary terms, documents and corporate-memory items it relied on. Click a source to see its details. A source that nothing in the answer actually ran on is marked as unverified. If the row says **none declared**, the answer named no source for its figures.
 
 Some answers also show an **Assumptions** row with the choices made along the way, such as treating "this year" as "up to today". An assumption marked **on own judgment** is one that nothing in your question, the definitions or the data decided. Read these before sharing a number.
 

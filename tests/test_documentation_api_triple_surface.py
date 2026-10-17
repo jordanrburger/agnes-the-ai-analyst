@@ -369,6 +369,7 @@ _COHORT: dict[str, tuple[str, str]] = {
     "/api/data-apps/{slug}": ("app show", "data_app_get"),
     "/api/data-apps/{slug}/deploy": ("app deploy", "data_app_deploy"),
     "/api/data-apps/{slug}/logs": ("app logs", "data_app_logs"),
+    "/api/data-apps/{slug}/usage": ("app usage", "data_app_usage"),
     # "Add artifacts to My Stack" — Stack membership for personal file
     # Collections (permission = ownership/sharing, not admin-RBAC grants).
     # POST (add) → stack_artefact_add; DELETE (remove) → stack_artefact_remove
@@ -418,6 +419,27 @@ _COHORT: dict[str, tuple[str, str]] = {
     "/api/data-apps/{slug}/tables": ("app tables list", "data_app_tables_list"),
     "/api/data-apps/{slug}/tables/{table}": ("app tables declare", "data_app_table_declare"),
     "/api/data-apps/{slug}/tables/{table}/rows": ("app tables append", "data_app_table_append"),
+    "/api/data-apps/{slug}/files": ("app files ls", "data_app_files_list"),
+    "/api/data-apps/{slug}/secrets": ("app secrets ls", "data_app_secrets_list"),
+    "/api/data-apps/{slug}/secrets/{name}": ("app secrets unset", "data_app_secret_unset"),
+    "/api/data-apps/{slug}/stop": ("app stop", "data_app_stop"),
+    "/api/data-apps/{slug}/readiness": ("app readiness", "data_app_readiness"),
+    "/api/data-apps/{slug}/files/{path}": ("app files put", "data_app_file_put"),
+    "/api/data-apps/{slug}/deployments": ("app deployments ls", "data_app_deployments_list"),
+    "/api/data-apps/{slug}/deployments/{deployment_id}": ("app deployments show", "data_app_deployment_get"),
+    "/api/data-apps/{slug}/deployments/{deployment_id}/rollback": (
+        "app deployments rollback",
+        "data_app_deployment_rollback",
+    ),
+    "/api/data-apps/{slug}/deployments/{deployment_id}/approve": (
+        "app deployments approve",
+        "data_app_deployment_approve",
+    ),
+    "/api/data-apps/{slug}/deployments/{deployment_id}/unapprove": (
+        "app deployments unapprove",
+        "data_app_deployment_unapprove",
+    ),
+    "/api/data-apps/{slug}/collaborators": ("app collaborators ls", "data_app_collaborators"),
     # Artifacts (spec 2026-09-15, plan Task 6). One cohort row per PATH (`_live_surface_paths` collapses
     # methods), matching the MCP foundation tool list of spec §15:
     # artifact_create/update/get/list/versions/diff/comments/comment/share,
@@ -889,6 +911,15 @@ _AGENT_SHARED_FILE_REASON = (
     "`agent_session_file_download`) and is meant to be opened in a browser, so "
     "it has no CLI verb or tool of its own"
 )
+_AGENT_CONVERSATION_REASON = (
+    "agent conversations — the caller's own main conversation with an agent "
+    "(ensure/read/mark-read). The CLI reaches the ensure route through "
+    "`agnes chat <slug>`, which resumes the conversation and streams every "
+    "turn over the session routes; the unread marker is a web-rail control "
+    "with no CLI verb. No MCP analogue by design: the conversation is a "
+    "person-to-agent surface whose turns are an open SSE stream, not a "
+    "request/response tool call an MCP client can await"
+)
 _AGENT_SESSION_REASON = (
     "agent-as-API multi-turn sessions (agent-api V1b Task 4) — session "
     "create/history/cancel/delete around a Server-Sent Events turn stream. "
@@ -1044,26 +1075,14 @@ _AGENT_MEMORY_ADMIN_REASON = (
     "posture as _AGENT_SCOPE_REASON and _AGENT_TOKENS_REASON above."
 )
 
-_DATA_APPS_REASON = (
-    "control-plane REST for hosted data apps (data-apps platform plan, Task 7). "
-    "CLI landed in Task 10 (`agnes app list/show/create/deploy/stop/delete/logs`, "
-    "cli/commands/data_apps.py); list/show/deploy/logs got MCP tools in Task 11 "
-    "and moved to _COHORT. `create`/`delete`/`stop` have no MCP analogue planned "
-    "(create/delete piggy-back on the list/show cohort paths' REST+CLI-only "
-    "methods; `stop` is its own path with no MCP tool — mirrors the "
-    "list(GET)/create(POST) and show(GET)/delete(DELETE) shared-path pattern "
-    "already used for /api/jobs and /api/collections/{collection_id})."
-)
 _DATA_APPS_SECRETS_REASON = (
-    "secrets are set once via an operator/automation flow (`PUT .../secrets`), "
-    "not a routine interactive analyst action — no CLI command planned (mirrors "
-    "the write-only /api/admin/datasource-secrets exemption) and no MCP analogue."
-)
-_DATA_APPS_READINESS_REASON = (
-    "polling primitive consumed by the ingress-proxy waking page "
-    "(app/api/data_apps_proxy.py's holding-page poll loop), not an interactive "
-    "analyst action; `agnes app show`/`agnes app open` (Task 10) cover the "
-    "human-facing state check. No CLI/MCP analogue planned."
+    "setting a hosted app's secret value is a vault write: CLI-reachable via "
+    "`agnes app secrets set` (hidden prompt or --from-stdin, never argv) and "
+    "deliberately never MCP-exposed per the 'admin credential-provisioning "
+    "writes' standing exemption in CONTRIBUTING.md - an agent-invokable tool "
+    "that stores a credential is a privilege-escalation seam. The same paths' "
+    "GET (names only) and DELETE are in _COHORT as `data_app_secrets_list` / "
+    "`data_app_secret_unset`."
 )
 _LIBRARY_MOVE_REASON = (
     "Backs the Library's drag-and-drop: moving a file between collections is a "
@@ -1994,6 +2013,21 @@ _EXEMPT: dict[str, str] = {
         "tool that stores the credential an external tracker authenticates "
         "with is a privilege-escalation seam, not a convenience"
     ),
+    "/api/admin/data-app-files-secrets": (
+        "hosted-app file store credentials presence (never a value) - "
+        "CLI-reachable via `agnes admin data-app-files-secret status`, deliberately "
+        "never MCP-exposed per the 'operator security-posture diagnostics' "
+        "standing exemption in CONTRIBUTING.md: it reports whether the "
+        "credentials this instance uses for its object store are stored"
+    ),
+    "/api/admin/data-app-files-secrets/{name}": (
+        "hosted-app file store credential set/clear (write-only vault write) - "
+        "CLI-reachable via `agnes admin data-app-files-secret set|clear`, "
+        "deliberately never MCP-exposed per the 'admin credential-provisioning "
+        "writes' standing exemption in CONTRIBUTING.md: an agent-invokable "
+        "tool that stores an object-store credential is a privilege-escalation "
+        "seam, not a convenience"
+    ),
     "/api/v1/agents/{agent_id}/instruction-artifact": (
         "agent instruction-artifact binding (owner/admin) - CLI-reachable via "
         "`agnes agent instruction-artifact <slug> [--set <id> | --clear]`, "
@@ -2542,6 +2576,8 @@ _EXEMPT: dict[str, str] = {
     "/api/v1/jobs/{job_id}/files/download": _AGENT_JOB_FILES_REASON,
     "/api/v1/files/shared/{token}": _AGENT_SHARED_FILE_REASON,
     "/api/v1/agents/{slug}/sessions": _AGENT_SESSION_REASON,
+    "/api/v1/agents/{agent_id}/conversation": _AGENT_CONVERSATION_REASON,
+    "/api/v1/agents/{agent_id}/conversation/read": _AGENT_CONVERSATION_REASON,
     "/api/v1/agents/{slug}/webhooks": _AGENT_WEBHOOKS_REASON,
     "/api/v1/agents/{slug}/webhooks/{webhook_id}": _AGENT_WEBHOOKS_REASON,
     "/api/v1/agents/{slug}/schedules": _AGENT_SCHEDULES_REASON,
@@ -2583,6 +2619,13 @@ _EXEMPT: dict[str, str] = {
     # no MCP analogue, permanently: an approval lets the agent run a write
     # tool with nobody watching, so it is a human-witnessed owner action —
     # an agent's own tool call must never be able to grant itself one.
+    "/api/v1/agents/{agent_id}/action-tools": (
+        "owner-facing list of the MCP tools (with input schemas) an agent can "
+        "reach, for building its action policy. Reachable via `agnes agent "
+        "action-policy --list-tools`; deliberately no MCP analogue: the action "
+        "policy is a human-witnessed owner setting (same posture as "
+        "`/api/v1/agents/{agent_id}/tool-approvals`)"
+    ),
     "/api/v1/agents/{agent_id}/tool-approvals": (
         "owner-facing unattended tool approvals — which tools an agent may run "
         "without asking in runs nobody is watching. Reachable via `agnes agent "
@@ -3763,9 +3806,6 @@ _EXEMPT: dict[str, str] = {
     # `logs` also moved to _COHORT (Task 11: `data_app_deploy`/
     # `data_app_logs`). `stop` has its own path and no MCP tool planned.
     # `secrets`/`readiness` have their own reasons below.
-    "/api/data-apps/{slug}/stop": _DATA_APPS_REASON,
-    "/api/data-apps/{slug}/secrets": _DATA_APPS_SECRETS_REASON,
-    "/api/data-apps/{slug}/readiness": _DATA_APPS_READINESS_REASON,
     # git-credential/drafts got their CLI + MCP surfaces in wave 3B Task 8 —
     # see the /api/data-apps/{slug}/drafts* and /git-credential entries in
     # _COHORT above.
@@ -4069,4 +4109,24 @@ def test_new_endpoints_are_classified():
         f"{len(unclassified)} new endpoint(s) not classified — add each to "
         f"_COHORT (triple-surface: land CLI + MCP) or _EXEMPT (REST-only, with a "
         f"reason):\n" + "\n".join(f"  {p}" for p in sorted(unclassified))
+    )
+
+
+_VAULT_WRITE_PUT_ROUTES = {
+    "PUT /api/data-apps/{slug}/secrets": _DATA_APPS_SECRETS_REASON,
+    "PUT /api/data-apps/{slug}/secrets/{name}": _DATA_APPS_SECRETS_REASON,
+}
+
+
+def test_data_app_secret_writes_have_no_mcp_tool():
+    import asyncio
+
+    from app.api.mcp_http import mcp
+
+    names = {t.name for t in asyncio.run(mcp.list_tools())}
+    setters = {
+        n for n in names if "data_app" in n and "secret" in n and any(w in n for w in ("set", "put", "write", "update"))
+    }
+    assert setters <= {"data_app_secret_unset"}, (
+        f"vault writes are never MCP-exposed - {sorted(_VAULT_WRITE_PUT_ROUTES)}: {_DATA_APPS_SECRETS_REASON}"
     )

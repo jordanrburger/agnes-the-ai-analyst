@@ -3,6 +3,24 @@ import { IndexBody, Timestamp, formatTimestamp, type Column } from '../../patter
 import { label, SIGNAL_LABELS } from './format'
 import type { Evidence } from './types'
 
+const SOURCE_LABELS: Record<string, string> = {
+  chat: 'Chat',
+  analyst: 'Analyst session',
+  memory_check: 'Memory check',
+  memory_item: 'Item report',
+  keboola_kai_memory: 'Kai note',
+}
+
+function humanizeSource(source: string): string {
+  const words = source.replace(/_/g, ' ').trim()
+  return words.charAt(0).toUpperCase() + words.slice(1)
+}
+
+function conversationLabel(row: Evidence): string {
+  if (!row.source) return row.thread_id ? 'Conversation' : ''
+  return SOURCE_LABELS[row.source] ?? humanizeSource(row.source)
+}
+
 const EVIDENCE_COLUMNS: Column<Evidence>[] = [
   {
     id: 'kind',
@@ -40,9 +58,14 @@ const EVIDENCE_COLUMNS: Column<Evidence>[] = [
   {
     id: 'conversation',
     header: 'Conversation',
-    cell: (row) => [row.source, row.thread_id].filter(Boolean).join(' · '),
+    cell: (row) => <span title={row.thread_id ?? undefined}>{conversationLabel(row)}</span>,
   },
-  { id: 'user', header: 'Person', cell: (row) => row.user_id ?? '' },
+  {
+    id: 'user',
+    header: 'Person',
+    cell: (row) =>
+      row.user_id ? <span title={row.user_id}>{row.user_name ?? 'Unknown person'}</span> : null,
+  },
   { id: 'when', header: 'When', cell: (row) => <Timestamp value={row.conversation_end} /> },
 ]
 

@@ -65,6 +65,11 @@ def _row_to_session(row) -> ChatSession:
         origin=row.get("origin"),
         private_since=row.get("private_since"),
         delegated_from=row.get("delegated_from"),
+        agent_thread=row.get("agent_thread"),
+        thread_agent_post_seq=int(row.get("thread_agent_post_seq") or 0),
+        thread_read_seq=int(row.get("thread_read_seq") or 0),
+        thread_segment_started_at=row.get("thread_segment_started_at"),
+        thread_segment_token_base=int(row.get("thread_segment_token_base") or 0),
     )
 
 
@@ -425,7 +430,10 @@ class ChatSessionPgRepository:
         per surface)."""
         with self._engine.begin() as conn:
             conn.execute(
-                sa.text("UPDATE chat_sessions SET archived = TRUE, pinned_at = NULL WHERE id = :id"),
+                sa.text(
+                    "UPDATE chat_sessions SET archived = TRUE, pinned_at = NULL "
+                    "WHERE id = :id AND agent_thread IS DISTINCT FROM 'main'"
+                ),
                 {"id": chat_id},
             )
 
@@ -512,7 +520,7 @@ class ChatSessionPgRepository:
         non-cascading tables are only reached once the row is known to be
         going.
         """
-        sql = "DELETE FROM chat_sessions WHERE id = :id"
+        sql = "DELETE FROM chat_sessions WHERE id = :id AND agent_thread IS DISTINCT FROM 'main'"
         if require_archived:
             sql += " AND archived = TRUE"
         with self._engine.begin() as conn:
@@ -703,6 +711,7 @@ class ChatSessionPgRepository:
             "UPDATE chat_sessions s SET archived = TRUE "
             "WHERE s.user_email = :user_email "
             "  AND s.archived = FALSE "
+            "  AND s.agent_thread IS DISTINCT FROM 'main' "
             "  AND NOT EXISTS ("
             "    SELECT 1 FROM chat_messages m WHERE m.session_id = s.id)"
         )

@@ -230,6 +230,121 @@ class TestPolicyApi:
         )
         assert empty.status_code == 422, empty.text
 
+    def test_a_value_of_the_wrong_type_for_the_argument_is_refused(self, tmp_path, monkeypatch, pg_engine):
+        from src.repositories import tool_registry_repo
+
+        client, token = _client("pg", tmp_path, monkeypatch, pg_engine)
+        tool = _tool(uuid.uuid4().hex[:6])
+        tool_registry_repo().upsert(
+            tool_id=tool["tool_id"],
+            source_id=tool["source_id"],
+            original_name="create",
+            exposed_name="create_x",
+            mode="passthrough",
+            description="tool",
+            input_schema={
+                "type": "object",
+                "properties": {
+                    "limit": {"type": "integer"},
+                    "channel": {"type": "string"},
+                    "priority": {"type": "string", "enum": ["low", "high"]},
+                    "level": {"enum": [1, 2]},
+                    "labels": {"type": "array", "items": {"type": "string"}},
+                },
+            },
+        )
+        agent_id = client.post("/api/v1/agents", json={"name": "N"}, headers=_auth(token)).json()["id"]
+
+        def put(constraints):
+            return client.put(
+                f"/api/v1/agents/{agent_id}",
+                json={"action_policy": {tool["tool_id"]: constraints}},
+                headers=_auth(token),
+            )
+
+        for bad in (
+            {"limit": {"fixed": "5"}},
+            {"limit": {"fixed": 2.5}},
+            {"limit": {"fixed": True}},
+            {"channel": {"allowed": ["C1", 7]}},
+            {"priority": {"fixed": "medium"}},
+            {"labels": {"fixed": "bug"}},
+        ):
+            resp = put(bad)
+            assert resp.status_code == 422, (bad, resp.text)
+            assert resp.json()["detail"]["code"] == "action_argument_type_mismatch", resp.text
+        good = {"limit": {"fixed": 5}, "channel": {"allowed": ["C1", "C2"]}, "priority": {"fixed": "high"}}
+        assert put(good).status_code == 200
+        assert put({"limit": {"fixed": 5.0}}).status_code == 200
+        assert put({"level": {"fixed": 1.0}}).status_code == 200
+        assert put({"level": {"fixed": True}}).status_code == 422
+        from src.agent_action_policy import argument_violation
+
+        assert argument_violation({"limit": {"fixed": 5.0}}, {"limit": 5}) is None
+        assert argument_violation({"limit": {"fixed": 1}}, {"limit": True}) is not None
+
+    def test_the_action_tools_list_shows_reachable_tools_to_the_owner_only(self, tmp_path, monkeypatch, pg_engine):
+        from app.auth.jwt import create_access_token
+        from src.repositories import tool_registry_repo, users_repo
+
+        client, token = _client("pg", tmp_path, monkeypatch, pg_engine)
+        tool = _tool(uuid.uuid4().hex[:6])
+        tool_registry_repo().upsert(
+            tool_id=tool["tool_id"],
+            source_id=tool["source_id"],
+            original_name="create",
+            exposed_name="create_x",
+            mode="passthrough",
+            description="tool",
+            mutating=True,
+            input_schema={"type": "object", "properties": {"channel": {"type": "string"}}},
+        )
+        sibling = _tool(uuid.uuid4().hex[:6], "sibling")
+        shared = _tool(uuid.uuid4().hex[:6], "shared", scope="shared")
+        _grant_everyone([t["tool_id"] for t in (tool, sibling, shared)], {"id": "admin1"})
+        agent_id = client.post("/api/v1/agents", json={"name": "N"}, headers=_auth(token)).json()["id"]
+        scoped = client.put(
+            f"/api/v1/agents/{agent_id}",
+            json={"connections": [t["source_id"] for t in (tool, sibling, shared)]},
+            headers=_auth(token),
+        )
+        assert scoped.status_code == 200, scoped.text
+        listed = client.get(f"/api/v1/agents/{agent_id}/action-tools", headers=_auth(token))
+        assert listed.status_code == 200, listed.text
+        row = next(t for t in listed.json()["tools"] if t["tool_id"] == tool["tool_id"])
+        assert row["mutating"] is True
+        assert row["input_schema"]["properties"] == {"channel": {"type": "string"}}
+
+        saved = client.put(
+            f"/api/v1/agents/{agent_id}",
+            json={"action_policy": {tool["tool_id"]: {}}},
+            headers=_auth(token),
+        )
+        assert saved.status_code == 200, saved.text
+        again = client.get(f"/api/v1/agents/{agent_id}/action-tools", headers=_auth(token)).json()["tools"]
+        by_id = {t["tool_id"]: t for t in again}
+        assert sibling["tool_id"] in by_id
+        assert by_id[sibling["tool_id"]]["usable_in_action_mode"] is True
+        assert by_id[shared["tool_id"]]["usable_in_action_mode"] is False
+        refused_shared = client.put(
+            f"/api/v1/agents/{agent_id}",
+            json={"action_policy": {shared["tool_id"]: {}}},
+            headers=_auth(token),
+        )
+        assert refused_shared.status_code == 422, refused_shared.text
+        assert refused_shared.json()["detail"]["code"] == "action_tool_needs_personal_sign_in"
+        unsafe = client.put(
+            f"/api/v1/agents/{agent_id}",
+            json={"action_policy": {tool["tool_id"]: {"n": {"fixed": 2**60}}}},
+            headers=_auth(token),
+        )
+        assert unsafe.status_code == 400, unsafe.text
+
+        users_repo().create(id="other1", email="other@test.com", name="Other")
+        other = create_access_token("other1", "other@test.com")
+        refused = client.get(f"/api/v1/agents/{agent_id}/action-tools", headers=_auth(other))
+        assert refused.status_code == 404, refused.text
+
     def test_duckdb_answers_the_typed_501(self, tmp_path, monkeypatch, pg_engine):
         client, token = _client("duckdb", tmp_path, monkeypatch, pg_engine)
         agent_id = client.post("/api/v1/agents", json={"name": "N"}, headers=_auth(token)).json()["id"]
