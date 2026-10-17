@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import json
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 from types import SimpleNamespace
@@ -407,3 +408,329 @@ def test_a_turn_whose_lease_ran_out_is_fenced_and_frees_the_thread(world):
     assert [t["id"] for t in repo.expire_stale_turns()] == [turn["id"]]
     assert repo.running_turn_for_thread(thread["id"]) is None
     assert all(m["author_kind"] != "agent" for m in repo.list_messages(thread["id"]))
+
+
+def _running_seat(world, monkeypatch, who: str = "alice"):
+    from app.auth.access import mint_channel_session_jwt
+    from src.repositories import chat_channel_repo
+
+    channel = _make_channel(world)
+    _add_member(world, channel["id"], "bob")
+    thread = _thread(world, channel["id"], who)
+    manager = FakeManager()
+    _install_manager(monkeypatch, manager)
+    turn = _mention(world, thread["id"], who).json()["turn"]
+    repo = chat_channel_repo()
+    seat_id = repo.ensure_seat(
+        thread_id=thread["id"], channel_id=channel["id"], agent_id=world.agent_id, session_id=f"chat_{uuid.uuid4().hex[:12]}"
+    )
+    token = mint_channel_session_jwt(seat_id, turn["id"], 1)
+    return SimpleNamespace(channel=channel, thread=thread, turn=turn, seat_id=seat_id, token=token)
+
+
+def test_a_seat_credential_reaches_only_the_declared_scope_and_nothing_else(world, monkeypatch):
+    seat = _running_seat(world, monkeypatch)
+    bearer = _auth(seat.token)
+
+    catalog = world.client.get("/api/v2/catalog", headers=bearer)
+    assert catalog.status_code == 200, catalog.text
+    assert {t["id"] for t in catalog.json()["tables"]} == {"t_sales", "t_margin"}
+
+    hidden = world.client.get("/api/v2/schema/t_hr", headers=bearer)
+    assert hidden.status_code in (403, 404)
+
+    for method, path in (
+        ("GET", "/api/v1/chat-channels"),
+        ("GET", "/api/v1/agents"),
+    ):
+        response = world.client.request(method, path, headers=bearer, json={} if method == "POST" else None)
+        assert response.status_code == 401, (method, path, response.text)
+        assert response.json()["detail"] == "channel_capability_not_allowed"
+
+
+def test_a_seat_credential_stops_working_the_moment_its_turn_is_revoked(world, monkeypatch):
+    seat = _running_seat(world, monkeypatch)
+    bearer = _auth(seat.token)
+    assert world.client.get("/api/v2/catalog", headers=bearer).status_code == 200
+
+    stopped = _call(world, "POST", f"/api/v1/chat-channel-turns/{seat.turn['id']}/stop")
+    assert stopped.status_code == 200 and stopped.json()["status"] == "cancelled"
+
+    after = world.client.get("/api/v2/catalog", headers=bearer)
+    assert after.status_code == 401 and after.json()["detail"] == "channel_turn_not_running"
+
+
+def test_no_authenticated_route_outside_the_allowlist_serves_a_seat_credential(world, monkeypatch):
+    import re
+
+    from fastapi.routing import APIRoute
+
+    from app.auth.dependencies import get_current_user
+    from src.chat_channels.capabilities import channel_capability_allowed
+
+    seat = _running_seat(world, monkeypatch)
+    bearer = _auth(seat.token)
+
+    def authenticates(dependant) -> bool:
+        return dependant.call is get_current_user or any(authenticates(d) for d in dependant.dependencies)
+
+    checked = 0
+    for route in world.client.app.routes:
+        if not isinstance(route, APIRoute) or not authenticates(route.dependant):
+            continue
+        path = re.sub(r"\{[^}]+\}", "x", route.path)
+        for method in route.methods - {"HEAD", "OPTIONS"}:
+            if channel_capability_allowed(method, path):
+                continue
+            response = world.client.request(
+                method, path, headers=bearer, json={} if method != "GET" else None, follow_redirects=False
+            )
+            to_login = response.status_code in (302, 303, 307) and "/login" in response.headers.get("location", "")
+            assert 400 <= response.status_code < 500 or to_login, (
+                method,
+                route.path,
+                response.status_code,
+                response.text[:200],
+            )
+            if response.status_code == 401:
+                assert response.json().get("detail") in (
+                    "channel_capability_not_allowed",
+                    "Not authenticated",
+                    "Missing or invalid Authorization header",
+                ), (method, route.path, response.text[:200])
+            checked += 1
+    assert checked > 200
+
+
+def test_a_row_policy_on_a_scope_table_seals_the_channel_until_it_is_removed(world, monkeypatch):
+    from src.repositories import chat_channel_repo, table_registry_repo
+
+    channel = _make_channel(world)
+    channel_id = channel["id"]
+    _add_member(world, channel_id, "bob")
+    thread = _thread(world, channel_id)
+    path = f"/api/v1/chat-channel-threads/{thread['id']}/messages"
+    assert _call(world, "POST", path, "bob", json={"text": "before the policy"}).status_code == 201
+    epoch = chat_channel_repo().get_channel(channel_id)["context_epoch"]
+
+    table_registry_repo().set_access_policy("t_sales", "user_email = $user_email", None, "admin1")
+
+    for who in ("alice", "bob"):
+        sealed = _call(world, "GET", path, who)
+        assert sealed.status_code == 409 and sealed.json()["detail"]["code"] == "channel_sealed"
+    view = _call(world, "GET", f"/api/v1/chat-channels/{channel_id}", "alice").json()
+    assert view["status"] == "sealed" and view["sealed_items"] == ["table:t_sales"]
+    assert chat_channel_repo().get_channel(channel_id)["context_epoch"] == epoch + 1
+    assert _add_member(world, channel_id, "carol").status_code in (409, 422)
+    assert _call(world, "POST", path, "bob", json={"text": "after"}).status_code == 409
+
+    table_registry_repo().set_access_policy("t_sales", None, None, "admin1")
+
+    assert _call(world, "GET", path, "bob").status_code == 200
+    assert chat_channel_repo().get_channel(channel_id)["context_epoch"] == epoch + 2
+
+
+def test_a_new_epoch_starts_the_seat_from_the_visible_messages_not_from_old_context(world, monkeypatch):
+    from src.repositories import chat_channel_repo, table_registry_repo
+
+    channel = _make_channel(world)
+    thread = _thread(world, channel["id"])
+    manager = FakeManager("first")
+    _install_manager(monkeypatch, manager)
+    first = _mention(world, thread["id"], "alice", "@analyst one").json()["turn"]["id"]
+    _run_turn(manager, first)
+    seat_id = chat_channel_repo().seat_session_id(thread["id"])
+    assert seat_id and manager.killed == []
+
+    table_registry_repo().set_access_policy("t_sales", "user_email = $user_email", None, "admin1")
+    assert _call(world, "GET", f"/api/v1/chat-channels/{channel['id']}", "alice").json()["status"] == "sealed"
+    table_registry_repo().set_access_policy("t_sales", None, None, "admin1")
+    assert _call(world, "GET", f"/api/v1/chat-channels/{channel['id']}", "alice").json()["status"] == "open"
+
+    second = _mention(world, thread["id"], "alice", "@analyst two").json()["turn"]["id"]
+    manager.answer = "second"
+    _run_turn(manager, second)
+
+    assert manager.killed == [seat_id]
+    prompt = manager.sent[1][1]
+    assert "Alice: @analyst one" in prompt and "Alice: @analyst two" in prompt
+    assert chat_channel_repo().get_thread(thread["id"])["seat_epoch"] == chat_channel_repo().get_channel(
+        channel["id"]
+    )["context_epoch"]
+
+
+def test_channel_content_never_reaches_per_person_surfaces_exports_or_run_history(world, monkeypatch):
+    from datetime import UTC, datetime, timedelta
+
+    from app.chat.session_export import export_chat_session_jsonl
+    from src.db_pg import get_engine
+    from src.repositories import chat_channel_repo, chat_message_repo, chat_session_repo
+    import sqlalchemy as sa
+
+    channel = _make_channel(world)
+    _add_member(world, channel["id"], "bob")
+    thread = _thread(world, channel["id"])
+    manager = FakeManager("a team answer")
+    _install_manager(monkeypatch, manager)
+    turn_id = _mention(world, thread["id"], "bob").json()["turn"]["id"]
+    _run_turn(manager, turn_id)
+    seat_id = chat_channel_repo().seat_session_id(thread["id"])
+    chat_message_repo().append_message(session_id=seat_id, role="assistant", content="a team answer")
+
+    now = datetime.now(UTC)
+    window = {"since": now - timedelta(days=1), "until": now + timedelta(days=1)}
+    assert all(row["id"] != seat_id for row in chat_session_repo().list_completed_between(**window))
+    assert all(s.id != seat_id for s in chat_session_repo().list_recently_active())
+    assert export_chat_session_jsonl(seat_id) is None
+
+    for who in ("alice", "bob", "carol", "admin"):
+        response = _call(world, "GET", f"/api/v1/sessions/{seat_id}", who)
+        assert response.status_code in (403, 404), (who, response.status_code)
+        assert "a team answer" not in response.text
+    for who in ("alice", "bob"):
+        assert seat_id not in _call(world, "GET", "/api/v1/agent-conversations", who).text
+
+    with get_engine().connect() as conn:
+        runs = conn.execute(sa.text("SELECT COUNT(*) FROM agent_runs WHERE agent_id = :a"), {"a": world.agent_id}).scalar()
+    assert runs == 0
+
+
+def test_the_turn_actor_not_the_seat_is_who_pays_and_who_the_broker_names(world, monkeypatch):
+    from app.api.broker import _agent_and_caller_for_ticket
+    from app.chat import channel_turns
+    from app.chat.channel_seat import ChannelSeatRefused
+    from src.repositories import chat_session_repo
+
+    seat = _running_seat(world, monkeypatch, "bob")
+    session = chat_session_repo().get_session(seat.seat_id)
+
+    agent_row, caller_id = _agent_and_caller_for_ticket({"session_id": seat.seat_id}, session)
+    assert agent_row["id"] == world.agent_id and caller_id == world.people["bob"].id
+
+    channel_turns.assert_deliverable(session, seat.turn["id"], world.people["bob"].email)
+    with pytest.raises(ChannelSeatRefused) as wrong_person:
+        channel_turns.assert_deliverable(session, seat.turn["id"], world.people["alice"].email)
+    assert wrong_person.value.code == "channel_actor_mismatch"
+    with pytest.raises(ChannelSeatRefused):
+        channel_turns.assert_deliverable(session, None, world.people["bob"].email)
+
+
+def test_ticket_scopes_other_than_the_data_and_llm_ones_are_refused_for_a_seat(world, monkeypatch):
+    from app.chat import channel_turns
+
+    seat = _running_seat(world, monkeypatch)
+    for scope in ("mcp", "data_apps", "foundation_mcp", "git"):
+        assert (
+            channel_turns.gate_broker_ticket({"session_id": seat.seat_id, "scope": scope})
+            == "channel_ticket_scope_not_allowed"
+        )
+    assert channel_turns.gate_broker_ticket({"session_id": seat.seat_id, "scope": "main"}) is None
+    assert channel_turns.gate_broker_ticket({"session_id": seat.seat_id, "scope": "llm"}) is None
+
+
+def test_channel_routes_answer_a_typed_501_on_a_duckdb_instance(state_backend, seeded_app_both, channels_on):
+    if state_backend != "duckdb":
+        pytest.skip("only the frozen DuckDB backend refuses")
+    response = seeded_app_both["client"].get(
+        "/api/v1/chat-channels", headers=_auth(seeded_app_both["admin_token"])
+    )
+    assert response.status_code == 501
+    assert response.json()["error"] == "requires_postgres_backend"
+
+
+def test_channel_routes_are_unreachable_while_the_switch_is_off(state_backend, seeded_app_both):
+    response = seeded_app_both["client"].get("/api/v1/chat-channels", headers=_auth(seeded_app_both["analyst_token"]))
+    assert response.status_code == 404
+    assert response.json()["detail"]["code"] == "chat_channels_disabled"
+
+
+def test_a_seat_on_the_real_manager_streams_nothing_to_members_and_runs_as_the_actor(world, monkeypatch, tmp_path):
+    from unittest.mock import AsyncMock, MagicMock
+
+    from app.chat.channel_seat import ChannelSeatRefused
+    from app.chat.channel_turns import run_channel_turn
+    from app.chat.config import ChatConfig
+    from app.chat.manager import ChatManager, SinkEntry
+    from app.chat.persistence import ChatRepository
+    from app.chat.turn_context import read_turn
+    from app.chat.workdir import WorkdirManager
+    from app.coordination.factory import coordination
+    from src.db_pg import get_engine
+    from src.repositories import chat_channel_repo
+    from tests.chat_fakes import FakeHandle, FakeWS, _wait_until
+    import sqlalchemy as sa
+
+    channel = _make_channel(world)
+    _add_member(world, channel["id"], "bob")
+    thread = _thread(world, channel["id"])
+    _install_manager(monkeypatch, FakeManager())
+    turn_id = _mention(world, thread["id"], "bob", "@analyst totals?").json()["turn"]["id"]
+
+    bundled = tmp_path / "bundled"
+    bundled.mkdir()
+    (bundled / "CLAUDE.md").write_text("d")
+    repo = ChatRepository(None)
+    workdir = WorkdirManager(
+        data_dir=tmp_path / "data",
+        repo=repo,
+        bundled_template_dir=bundled,
+        server_url="https://example",
+        agnes_version="0.55.0",
+        get_marketplace_sha=lambda: "sha-1",
+        get_template_status=lambda: None,
+    )
+    provider = MagicMock()
+    handle = FakeHandle()
+    provider.spawn = AsyncMock(return_value=handle)
+    manager = ChatManager(
+        provider=provider,
+        workdir_mgr=workdir,
+        repo=repo,
+        config=ChatConfig(enabled=True, concurrency_per_user=2, provider="docker"),
+    )
+    leak = FakeWS()
+    seen = {}
+
+    async def feeder():
+        await _wait_until(lambda: any(b'"user_msg"' in line for line in handle._stdin_buf))
+        seat_id = chat_channel_repo().seat_session_id(thread["id"])
+        live = manager._live[seat_id]
+        seen["email"] = live.user_email
+        seen["record"] = read_turn(seat_id)
+        live.sinks.append(SinkEntry(participant_email="member@test.com", sink=leak))
+        handle.emit({"type": "token", "text": "partial secret"})
+        handle.emit({"type": "assistant_message", "content": "Team answer", "tokens_in": 1, "tokens_out": 1})
+        handle.emit({"type": "done"})
+
+    async def scenario():
+        feeder_task = asyncio.create_task(feeder())
+        await run_channel_turn(manager, turn_id)
+        await feeder_task
+        seat_id = chat_channel_repo().seat_session_id(thread["id"])
+        with pytest.raises(ChannelSeatRefused) as attach_refused:
+            await manager.attach(seat_id, FakeWS())
+        with pytest.raises(ChannelSeatRefused):
+            await manager.add_sink(seat_id, FakeWS(), world.people["bob"].email)
+        with pytest.raises(ChannelSeatRefused) as ended:
+            await manager.send_user_message(seat_id, "again", sender_email=world.people["bob"].email, turn_id=turn_id)
+        await manager.kill(seat_id, reason="test_done")
+        handle.emit_eof()
+        return seat_id, attach_refused.value.code, ended.value.code
+
+    seat_id, attach_code, ended_code = asyncio.run(scenario())
+
+    assert attach_code == "channel_seat_not_attachable" and ended_code == "channel_turn_not_running"
+    assert leak.sent == []
+    assert coordination().stream_read(f"chat-out:{seat_id}") == []
+    assert seen["email"] == world.people["bob"].email
+    assert seen["record"].user_id == world.people["bob"].id
+    tickets = [json.loads(line) for line in handle._stdin_buf if b'"ticket_push"' in line]
+    assert tickets and set(tickets[0]) == {"type", "main"}
+    messages = _messages(world, thread["id"], "bob")
+    assert [m["body"] for m in messages if m["author_kind"] == "agent"] == ["Team answer"]
+    assert "partial secret" not in str(messages)
+    with get_engine().connect() as conn:
+        runs = conn.execute(sa.text("SELECT COUNT(*) FROM agent_runs WHERE agent_id = :a"), {"a": world.agent_id}).scalar()
+        persona = (tmp_path / "data" / "channel_sessions" / seat_id / "CLAUDE.md").read_text()
+    assert runs == 0
+    assert "Team channel" in persona
