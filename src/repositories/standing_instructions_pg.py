@@ -366,6 +366,10 @@ class StandingInstructionsPgRepository:
                     {"prev": previous, "rev": revision["id"], "id": instruction["id"]},
                 )
             conn.execute(
+                sa.text("UPDATE standing_instructions SET legacy_rule_id = NULL WHERE id = :id"),
+                {"id": instruction["id"]},
+            )
+            conn.execute(
                 sa.text("UPDATE standing_instruction_revisions SET undone_at = CURRENT_TIMESTAMP WHERE id = :id"),
                 {"id": revision["id"]},
             )
@@ -417,69 +421,82 @@ class StandingInstructionsPgRepository:
                 is not None
             )
 
+    def _lineage_instruction(self, conn: Connection, person_user_id: str, rule_id: str | None) -> str | None:
+        if not rule_id:
+            return None
+        row = conn.execute(
+            sa.text(
+                "SELECT i.id FROM standing_instructions i WHERE i.person_user_id = :person AND i.legacy_rule_id = :rule "
+                "UNION SELECT r.instruction_id FROM standing_instruction_revisions r "
+                "JOIN standing_instructions i2 ON i2.id = r.instruction_id "
+                "WHERE i2.person_user_id = :person AND r.legacy_rule_id = :rule LIMIT 1"
+            ),
+            {"person": person_user_id, "rule": rule_id},
+        ).first()
+        return str(row[0]) if row else None
+
     def sync_legacy(self, *, agent_id: str, person_user_id: str, live_rules: list[dict[str, Any]]) -> dict[str, int]:
         added = updated = removed = 0
         live_ids = {str(rule["id"]) for rule in live_rules}
         with self._engine.begin() as conn:
             self._lock(conn, agent_id, person_user_id)
-            wanted = [str(rule["id"]) for rule in live_rules] + [
-                str(rule["replaces_id"]) for rule in live_rules if rule.get("replaces_id")
-            ]
-            mapped: dict[str, str] = {}
-            if wanted:
-                found = conn.execute(
-                    sa.text(
-                        "SELECT r.legacy_rule_id, r.instruction_id FROM standing_instruction_revisions r "
-                        "JOIN standing_instructions i ON i.id = r.instruction_id "
-                        "WHERE i.person_user_id = :person AND r.legacy_rule_id IN :ids"
-                    ).bindparams(sa.bindparam("ids", expanding=True)),
-                    {"person": person_user_id, "ids": wanted},
-                ).all()
-                mapped = {str(row[0]): str(row[1]) for row in found}
             for rule in sorted(live_rules, key=lambda item: int(item.get("version") or 0)):
                 rule_id = str(rule["id"])
-                if rule_id in mapped:
+                if self._lineage_instruction(conn, person_user_id, rule_id) is not None:
                     continue
                 text = str(rule["text"])
                 replaces = str(rule["replaces_id"]) if rule.get("replaces_id") else None
-                target_id = mapped.get(replaces) if replaces else None
+                target_id = self._lineage_instruction(conn, person_user_id, replaces)
                 if target_id is not None:
                     target = self._one_in(conn, agent_id, person_user_id, target_id)
                     if target is None or target["status"] != "active":
                         continue
-                    legacy_of_current = conn.execute(
-                        sa.text("SELECT legacy_rule_id FROM standing_instruction_revisions WHERE id = :id"),
-                        {"id": target["current_revision_id"]},
-                    ).scalar_one_or_none()
-                    if legacy_of_current != replaces:
-                        continue
-                    revision_id = self._insert_revision(
-                        conn,
-                        instruction_id=target_id,
-                        previous_revision_id=target["current_revision_id"],
-                        action="update",
-                        text=text,
-                        source="migration",
-                        created_by_user_id=None,
-                        legacy_rule_id=rule_id,
+                    current = (
+                        conn.execute(
+                            sa.text(
+                                "SELECT legacy_rule_id, created_at FROM standing_instruction_revisions WHERE id = :id"
+                            ),
+                            {"id": target["current_revision_id"]},
+                        )
+                        .mappings()
+                        .one()
                     )
-                    conn.execute(
-                        sa.text(
-                            "UPDATE standing_instructions SET current_revision_id = :rev, "
-                            "updated_at = CURRENT_TIMESTAMP WHERE id = :id"
-                        ),
-                        {"rev": revision_id, "id": target_id},
+                    decided = rule.get("decided_at") or rule.get("created_at")
+                    legacy_is_newer = current["legacy_rule_id"] is not None or (
+                        decided is not None and decided > current["created_at"]
                     )
-                    mapped[rule_id] = target_id
-                    updated += 1
+                    if legacy_is_newer:
+                        revision_id = self._insert_revision(
+                            conn,
+                            instruction_id=target_id,
+                            previous_revision_id=target["current_revision_id"],
+                            action="update",
+                            text=text,
+                            source="migration",
+                            created_by_user_id=None,
+                            legacy_rule_id=rule_id,
+                        )
+                        conn.execute(
+                            sa.text(
+                                "UPDATE standing_instructions SET current_revision_id = :rev, legacy_rule_id = :rule, "
+                                "updated_at = CURRENT_TIMESTAMP WHERE id = :id"
+                            ),
+                            {"rev": revision_id, "rule": rule_id, "id": target_id},
+                        )
+                        updated += 1
+                    else:
+                        conn.execute(
+                            sa.text("UPDATE standing_instructions SET legacy_rule_id = :rule WHERE id = :id"),
+                            {"rule": rule_id, "id": target_id},
+                        )
                     continue
                 instruction_id = f"si_{uuid4().hex}"
                 conn.execute(
                     sa.text(
-                        "INSERT INTO standing_instructions (id, agent_id, person_user_id, status) "
-                        "VALUES (:id, :agent, :person, 'active')"
+                        "INSERT INTO standing_instructions (id, agent_id, person_user_id, status, legacy_rule_id) "
+                        "VALUES (:id, :agent, :person, 'active', :rule)"
                     ),
-                    {"id": instruction_id, "agent": agent_id, "person": person_user_id},
+                    {"id": instruction_id, "agent": agent_id, "person": person_user_id, "rule": rule_id},
                 )
                 revision_id = self._insert_revision(
                     conn,
@@ -495,14 +512,34 @@ class StandingInstructionsPgRepository:
                     sa.text("UPDATE standing_instructions SET current_revision_id = :rev WHERE id = :id"),
                     {"rev": revision_id, "id": instruction_id},
                 )
-                mapped[rule_id] = instruction_id
                 added += 1
             for item in self._active_in(conn, agent_id, person_user_id):
-                legacy = conn.execute(
-                    sa.text("SELECT legacy_rule_id FROM standing_instruction_revisions WHERE id = :id"),
-                    {"id": item["current_revision_id"]},
+                tracked = conn.execute(
+                    sa.text("SELECT legacy_rule_id FROM standing_instructions WHERE id = :id"), {"id": item["id"]}
+                ).scalar_one()
+                if tracked is None or tracked in live_ids:
+                    continue
+                current = (
+                    conn.execute(
+                        sa.text(
+                            "SELECT legacy_rule_id, created_at FROM standing_instruction_revisions WHERE id = :id"
+                        ),
+                        {"id": item["current_revision_id"]},
+                    )
+                    .mappings()
+                    .one()
+                )
+                superseded = conn.execute(
+                    sa.text("SELECT superseded_at FROM personal_agent_rules WHERE id = :id"), {"id": tracked}
                 ).scalar_one_or_none()
-                if legacy is None or legacy in live_ids:
+                legacy_is_newer = current["legacy_rule_id"] is not None or (
+                    superseded is not None and superseded > current["created_at"]
+                )
+                if not legacy_is_newer:
+                    conn.execute(
+                        sa.text("UPDATE standing_instructions SET legacy_rule_id = NULL WHERE id = :id"),
+                        {"id": item["id"]},
+                    )
                     continue
                 revision_id = self._insert_revision(
                     conn,
@@ -522,4 +559,3 @@ class StandingInstructionsPgRepository:
                 )
                 removed += 1
         return {"added": added, "updated": updated, "removed": removed}
-
