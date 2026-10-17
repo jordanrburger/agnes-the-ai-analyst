@@ -1,0 +1,6 @@
+{
+  "apply": [
+    "0346_session_taxonomy"
+  ],
+  "stamp": "0347_chat_channel_read_marks"
+}
