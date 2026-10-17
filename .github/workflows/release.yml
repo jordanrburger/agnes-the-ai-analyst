@@ -11,7 +11,7 @@ on:
       - "**"  # build :dev-<slug> image for any branch push (e.g. feature/x, zs/edit, fix/y)
       - "!gh-readonly-queue/**"
       - "!dependabot/**"
-  workflow_dispatch:  # manual trigger for explicit dev-<slug> builds, and the vX.Y.Z build tag-release.yml starts
+  workflow_dispatch:  # manual trigger for explicit dev-<slug> builds
 
 permissions:
   contents: read
@@ -307,7 +307,7 @@ jobs:
             echo "::error::$IMAGE already exists; a version image is never replaced, so cut the next version instead"
             exit 1
           fi
-          if ! grep -qi 'manifest unknown\|not found' <<< "$answer"; then
+          if ! grep -qi 'manifest unknown\|no such manifest\|not found' <<< "$answer"; then
             echo "::error::could not tell whether $IMAGE exists: ${answer//[$'\r\n']/ }"
             exit 1
           fi

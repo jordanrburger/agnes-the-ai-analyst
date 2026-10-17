@@ -647,9 +647,11 @@ re-run click, not a second push.
   Closing the PR leaves its `release-cut/vX.Y.Z` branch behind on the
   remote; there is nothing to clean up first — the branch is workflow-owned,
   and the re-dispatch force-pushes over it when it is given the same version.
-- **Wrong version number tagged?** `git tag -d vX.Y.Z && git push --delete
-  origin vX.Y.Z` then re-tag against the right SHA. Update the GitHub Release if
-  you already created it, and rebuild the image with
+- **Wrong version number tagged?** Once `:vX.Y.Z` is published the version is
+  spent: a version image is never replaced, so cut the next version instead.
+  Before the image exists, `git tag -d vX.Y.Z && git push --delete origin
+  vX.Y.Z`, re-tag against the right SHA, update the GitHub Release if you
+  already created it, and build the image with
   `gh workflow run release.yml --ref vX.Y.Z`.
 
 ### CHANGELOG merge hazards

@@ -2,10 +2,7 @@ name: Release cut
 
 # E1 (docs/RELEASING.md § Release-cut is a dedicated cut PR): feature PRs no
 # longer carry a release-cut — they only ever add bullets under
-# `## [Unreleased]`. This workflow is the cut: dispatched with the `version`
-# to cut, it rewrites CHANGELOG.md + pyproject.toml (+
-# server.json when present), and opens a PR labeled `release-cut` for a
-# human to review and merge — it never merges or tags anything itself.
+# `## [Unreleased]`.
 #
 # The cut arithmetic lives in scripts/release_cut.py (pure functions, unit
 # tested in tests/test_release_cut.py); this workflow only wires it up.

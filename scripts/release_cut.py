@@ -13,12 +13,8 @@ instead of conflicting (see ``docs/RELEASING.md`` § CHANGELOG merge hazards).
 The fix moves the cut out of feature PRs entirely: they only ever add a
 changelog entry — since #2295 a ``changelog.d/`` fragment, see below — and
 never the version bump or rename. A single **cut PR** (opened by
-``.github/workflows/daily-cut.yml`` when a release is started, or by a human
-when Actions is unavailable) does the version bump + rename from a clean
-``main``. The version is calendar-based, ``YYYY.W.P``: the ISO year and week of
-the cut's date in Europe/Prague, then the number of the cut within that week
-from 0 — the caller names it and :func:`check_version` refuses anything else.
-This module
+``.github/workflows/daily-cut.yml``, or by a human) does the version bump +
+rename from a clean ``main``. This module
 is the cut logic as pure functions over file contents, so the workflow and a
 human both call the exact same code the unit tests pin — no divergent shell
 implementation to drift from the tests.

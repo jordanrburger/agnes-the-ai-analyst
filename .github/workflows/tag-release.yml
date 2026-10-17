@@ -14,9 +14,6 @@ name: Tag release
 # no-op, a tag that exists without its Release gets the Release created
 # (repairing a half-finished run), and a tag pointing at a different
 # commit refuses — release tags never move.
-#
-# Semver tags do NOT trigger release.yml by themselves (its `on:` has no tag
-# events); the `build-image` job below dispatches it on the tag instead.
 
 #
 # It also fires ITSELF when a release cut lands on main. Dispatching it by
