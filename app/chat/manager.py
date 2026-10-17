@@ -8050,7 +8050,6 @@ class ChatManager:
         # A new (or no) runner has no turns in flight: whatever the old one
         # held is gone with it, and a redelivery re-queues it.
         live.turns_undone.clear()
-        publish_executing_turn(live.chat_id, None)
         live.deferred_turn_opens.clear()
         live.run_bindings.clear()
         retired = list(live.pending_approvals)

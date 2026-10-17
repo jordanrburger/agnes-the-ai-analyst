@@ -167,6 +167,7 @@ class AgentThreadPostReceipt(Base):
     fingerprint: Mapped[str] = mapped_column(String, nullable=False)
     message_id: Mapped[str] = mapped_column(String, nullable=False)
     seq: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    response: Mapped[str] = mapped_column(Text, nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
 
     __table_args__ = (Index("idx_agent_thread_post_receipts_producer", "producer_id"),)

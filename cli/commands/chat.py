@@ -2532,8 +2532,10 @@ def chat_topics(
         return
     for row in rows:
         typer.echo(_thread_line(row))
+    typer.echo("source: server")
     if body.get("has_more") and body.get("next_cursor"):
-        typer.echo(f"More: agnes chat topics {slug}{' --closed' if closed else ''} --cursor {body['next_cursor']}")
+        flags = (" --closed" if closed else "") + (f" --limit {limit}" if limit is not None else "")
+        typer.echo(f"More: agnes chat topics {slug}{flags} --cursor {body['next_cursor']}")
 
 
 @topic_app.command("new")

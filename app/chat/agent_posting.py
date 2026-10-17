@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import uuid
 from dataclasses import dataclass
 from urllib.parse import quote
 
@@ -68,10 +69,10 @@ def execution_identity(session_id: str) -> str:
     raise _error(409, "post_requires_active_turn")
 
 
-def _operation_key(key: str | None, target: PostTarget, text: str) -> str:
+def _operation_key(key: str | None) -> str:
     if key:
         return hashlib.sha256(key.encode("utf-8")).hexdigest()
-    return hashlib.sha256(f"{target.label()}\n{text}".encode()).hexdigest()
+    return uuid.uuid4().hex
 
 
 def _fingerprint(target: PostTarget, text: str) -> str:
@@ -126,7 +127,7 @@ def post_to_agent_thread(
     try:
         result = agent_conversation_repo().post_to_thread(
             producer_id=producer_id,
-            operation_key=_operation_key(key, target, content),
+            operation_key=_operation_key(key),
             fingerprint=_fingerprint(target, content),
             from_session_id=session_id,
             user_email=session.user_email,

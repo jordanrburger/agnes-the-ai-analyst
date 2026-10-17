@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from datetime import datetime
+from typing import Literal
 
 import duckdb
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -10,7 +11,7 @@ from app.api.agent_conversations import MarkReadBody, _conversation_agent, _conv
 from app.api.agent_runtime import refuse_paused_agent
 from app.auth.access import require_agent_profiles_enabled
 from app.auth.dependencies import _get_db, get_current_user
-from app.auth.session_principal import AgentPrincipal, SessionPrincipal
+from app.auth.session_principal import PRINCIPAL_TYPES, AgentPrincipal
 from app.chat.agent_conversations import (
     TOPIC_THREAD,
     max_open_topics,
@@ -21,7 +22,7 @@ from app.chat.agent_conversations import (
     thread_view,
 )
 from app.chat.agent_posting import PostTarget, post_to_agent_thread
-from app.cursor import check_limit, decode_cursor, encode_cursor, raise_invalid_cursor
+from app.cursor import check_limit, decode_key_cursor, encode_key_cursor, raise_invalid_cursor
 from src.repositories import agent_conversation_repo, agents_repo, chat_message_repo
 from src.repositories.agent_conversations_pg import TopicLimitReached, TopicNotFound, TurnRunning
 from src.voice.instructions import InstructionAccessDenied, InstructionsUnavailable, assert_email_may_use
@@ -55,6 +56,7 @@ class ThreadOut(BaseModel):
 
 
 class ThreadListOut(BaseModel):
+    source: Literal["server"] = "server"
     data: list[ThreadOut]
     has_more: bool
     next_cursor: str | None = None
@@ -126,28 +128,42 @@ def list_agent_threads(
     cursor: str | None = None,
     resolved: tuple[dict, dict] = Depends(_conversation_agent),
 ) -> dict:
-    """One page of the caller's main conversation and topics with this agent, the main conversation first, then by last activity: `{data, has_more, next_cursor}`. Closed topics only with `include_closed`, or only closed ones with `closed_only`. `limit` is 1 to 200 (default 50); carry `next_cursor` back verbatim as `cursor`."""
+    """One page of the caller's main conversation and topics with this agent, the main conversation first, then by creation, newest first: `{data, has_more, next_cursor}`. Closed topics only with `include_closed`, or only closed ones with `closed_only`. `limit` is 1 to 200 (default 50); carry `next_cursor` back verbatim as `cursor`."""
     user, agent = resolved
     check_limit(limit, THREADS_MAX_PAGE_SIZE)
     if limit < 1:
         raise HTTPException(status_code=400, detail={"error": "invalid_query", "message": "limit must be at least 1"})
-    try:
-        offset = decode_cursor(cursor)
-    except ValueError:
-        raise_invalid_cursor()
+    mode = "closed" if closed_only else "all" if include_closed else "open"
+    after = None
+    if cursor:
+        try:
+            key = decode_key_cursor(cursor, parts=4)
+            if key is None or key[0] != mode:
+                raise ValueError("cursor of another list")
+            after = (int(key[1]), datetime.fromisoformat(key[2]), key[3])
+        except ValueError:
+            raise_invalid_cursor()
     rows = agent_conversation_repo().list_threads(
         user["email"],
         agent["id"],
         include_closed=include_closed,
         closed_only=closed_only,
         limit=limit + 1,
-        offset=offset,
+        after=after,
     )
     more = len(rows) > limit
+    page = rows[:limit]
+    next_cursor = None
+    if more and page:
+        last = page[-1]
+        next_cursor = encode_key_cursor(
+            [mode, "1" if last.agent_thread == "main" else "0", last.started_at.isoformat(), last.id]
+        )
     return {
-        "data": [{**thread_view(thread), "agent_slug": agent["slug"]} for thread in rows[:limit]],
+        "source": "server",
+        "data": [{**thread_view(thread), "agent_slug": agent["slug"]} for thread in page],
         "has_more": more,
-        "next_cursor": encode_cursor(offset + limit) if more else None,
+        "next_cursor": next_cursor,
     }
 
 
@@ -190,6 +206,27 @@ def create_agent_topic(
     return thread_view(topic)
 
 
+def update_topic_for(request: Request, session_id: str, *, title: str | None, closed: bool | None):
+    from app.api.chat import turn_status
+
+    repo = chat_message_repo()
+    manager = getattr(request.app.state, "chat_manager", None)
+    try:
+        return agent_conversation_repo().update_topic(
+            session_id,
+            title=title,
+            closed=closed,
+            turn_in_flight=lambda: turn_status(manager, repo, session_id).in_flight,
+            limit=max_open_topics(),
+        )
+    except TopicNotFound as exc:
+        raise HTTPException(status_code=404, detail={"code": "thread_not_found"}) from exc
+    except TurnRunning as exc:
+        raise HTTPException(status_code=409, detail={"code": "turn_running"}) from exc
+    except TopicLimitReached as exc:
+        raise HTTPException(status_code=409, detail={"code": "topic_limit_reached", "limit": exc.limit}) from exc
+
+
 def close_topic_for(request: Request, session_id: str):
     from app.api.chat import turn_status
 
@@ -226,15 +263,8 @@ def update_agent_thread(
         raise HTTPException(status_code=409, detail={"code": "main_conversation"})
     if body.title is None and body.closed is None:
         raise HTTPException(status_code=422, detail={"code": "nothing_to_update"})
-    if body.closed is True:
-        close_topic_for(request, thread.id)
-    elif body.closed is False:
-        reopen_topic_for(thread.id)
-    if body.title is not None:
-        agent_conversation_repo().rename_topic(thread.id, body.title)
-    refreshed = agent_conversation_repo().get_thread(thread.id)
-    assert refreshed is not None
-    return thread_view(refreshed)
+    updated = update_topic_for(request, thread.id, title=body.title, closed=body.closed)
+    return {**thread_view(updated), "agent_slug": _agent["slug"]}
 
 
 @router.post("/agent-threads/{session_id}/read", response_model=ThreadOut)
@@ -250,14 +280,23 @@ def mark_agent_thread_read(
     return thread_view(refreshed)
 
 
+def _brokered_mcp_session_id(request: Request) -> str | None:
+    from app.auth.dependencies import _request_credential
+
+    _token, payload = _request_credential(request)
+    if payload.get("typ") == "session" and payload.get("scope") in ("mcp-oauth", "chat"):
+        return payload.get("chat_session_id") or None
+    return None
+
+
 def require_posting_session(request: Request, user=Depends(get_current_user)) -> tuple[str, str, str]:
     if isinstance(user, AgentPrincipal):
         if not user.caller_user_id or not user.caller_email:
             raise HTTPException(status_code=403, detail={"code": "post_requires_resolved_caller"})
         return user.session_id, user.caller_user_id, user.caller_email
-    if isinstance(user, SessionPrincipal):
+    if isinstance(user, PRINCIPAL_TYPES):
         raise HTTPException(status_code=403, detail={"code": "post_requires_single_driver"})
-    session_id = getattr(request.state, "chat_session_id", None)
+    session_id = _brokered_mcp_session_id(request)
     if not session_id:
         raise HTTPException(status_code=403, detail={"code": "post_requires_agent_session"})
     return session_id, user["id"], user["email"]
@@ -286,5 +325,5 @@ def create_agent_post(
         "seq": result.seq,
         "replayed": result.replayed,
         "topic_created": result.topic_created,
-        "title": result.thread.title,
+        "title": result.title,
     }

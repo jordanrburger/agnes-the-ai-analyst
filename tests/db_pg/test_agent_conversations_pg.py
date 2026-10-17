@@ -284,6 +284,7 @@ def test_post_receipt_makes_a_retry_idempotent_and_refuses_a_changed_payload(wor
 
     assert not first.replayed and again.replayed
     assert again.message_id == first.message_id and again.seq == first.seq
+    assert again.title == first.title == topic.title and again.topic_created == first.topic_created
     assert repo.get_thread(topic.id).message_count == 1
     with pytest.raises(OperationKeyConflict):
         post("different", fingerprint="f2")
@@ -316,6 +317,9 @@ def test_a_run_cannot_post_more_than_its_limit_and_new_topic_posts_are_limited_a
 
     first = post("a", "Matter A")
     assert first.topic_created and first.thread.thread_created_by == "agent"
+    replay = post("a", "Matter A")
+    assert replay.replayed and replay.topic_created and replay.title == "Matter A"
+    assert replay.session_id == first.session_id and replay.message_id == first.message_id
     assert repo.get_main(GRANTEE, world.agent_id) is not None
     with pytest.raises(TopicLimitReached):
         post("b", "Matter B", topic_limit=1)
@@ -571,5 +575,50 @@ def test_posting_needs_an_executing_turn(world, topics_on):
     with pytest.raises(HTTPException) as idle:
         post_to_agent_thread(**kwargs)
     assert idle.value.detail["code"] == "post_requires_active_turn"
+    from src.repositories import agent_runs_repo
+
+    agent_runs_repo().open_run(
+        "run_queued", world.agent_id, "owner1", "schedule", "go", status="queued", session_id=session.id
+    )
+    with pytest.raises(HTTPException) as queued:
+        post_to_agent_thread(**kwargs)
+    assert queued.value.detail["code"] == "post_requires_active_turn"
     publish_executing_turn(session.id, "turn-running")
     assert post_to_agent_thread(**kwargs).topic_created
+
+
+def test_a_failed_part_of_a_patch_changes_nothing_and_generic_rename_refuses_topics(world, topics_on):
+    from src.repositories import agent_conversation_repo
+    from src.repositories.agent_conversations_pg import TurnRunning
+
+    repo = agent_conversation_repo()
+    topic = _new_topic(repo, world.agent_id, title="before")
+    with pytest.raises(TurnRunning):
+        repo.update_topic(topic.id, title="after", closed=True, turn_in_flight=lambda: True, limit=20)
+    unchanged = repo.get_thread(topic.id)
+    assert unchanged.title == "before" and unchanged.thread_closed_at is None
+
+    both = repo.update_topic(topic.id, title="after", closed=True, turn_in_flight=lambda: False, limit=20)
+    assert both.title == "after" and both.thread_closed_at is not None
+
+    from app.chat.persistence import ChatRepository
+
+    world.client.app.state.chat_repo = ChatRepository(None)
+    headers = _auth(world.grantee_token)
+    refused = world.client.put(f"/api/chat/sessions/{topic.id}/title", json={"title": "x"}, headers=headers)
+    assert refused.status_code == 409 and refused.json()["detail"]["kind"] == "agent_topic"
+
+
+def test_generic_listing_never_returns_topics(world, topics_on):
+    from src.repositories import agent_conversation_repo, chat_session_repo
+
+    repo = agent_conversation_repo()
+    topic = _new_topic(repo, world.agent_id)
+    closed = _new_topic(repo, world.agent_id)
+    repo.close_topic(closed.id, turn_in_flight=lambda: False)
+
+    listed = chat_session_repo().list_sessions(GRANTEE, include_archived=True, hide_agent_threads=("topic",))
+    everything = chat_session_repo().list_sessions(GRANTEE, include_archived=True)
+
+    assert topic.id not in {s.id for s in listed} and closed.id not in {s.id for s in listed}
+    assert {topic.id, closed.id} <= {s.id for s in everything}

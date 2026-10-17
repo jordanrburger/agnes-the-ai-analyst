@@ -25909,7 +25909,7 @@ export interface paths {
         };
         /**
          * List Agent Threads
-         * @description One page of the caller's main conversation and topics with this agent, the main conversation first, then by last activity: `{data, has_more, next_cursor}`. Closed topics only with `include_closed`, or only closed ones with `closed_only`. `limit` is 1 to 200 (default 50); carry `next_cursor` back verbatim as `cursor`.
+         * @description One page of the caller's main conversation and topics with this agent, the main conversation first, then by creation, newest first: `{data, has_more, next_cursor}`. Closed topics only with `include_closed`, or only closed ones with `closed_only`. `limit` is 1 to 200 (default 50); carry `next_cursor` back verbatim as `cursor`.
          */
         get: operations["list_agent_threads_api_v1_agents__agent_id__threads_get"];
         put?: never;
@@ -54965,6 +54965,12 @@ export interface components {
             has_more: boolean;
             /** Next Cursor */
             next_cursor?: string | null;
+            /**
+             * Source
+             * @default server
+             * @constant
+             */
+            source: "server";
         };
         /** ThreadOut */
         ThreadOut: {

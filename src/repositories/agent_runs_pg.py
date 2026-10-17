@@ -741,7 +741,7 @@ class AgentRunsPgRepository:
         with self._engine.connect() as conn:
             row = conn.execute(
                 sa.text(
-                    "SELECT id FROM agent_runs WHERE session_id = :sid AND status IN ('queued', 'running') "
+                    "SELECT id FROM agent_runs WHERE session_id = :sid AND status = 'running' "
                     "ORDER BY started_at DESC, id DESC LIMIT 1"
                 ),
                 {"sid": session_id},
