@@ -727,7 +727,7 @@ def test_an_unusable_state_file_stops_blocking_the_sweep(gateway):
     assert (state_dir / f"{sid}.json.invalid").read_text() == "{ this is not json"  # kept for a look
 
 
-def test_well_formed_json_that_is_not_a_record_is_quarantined_too(gateway):
+def test_well_formed_json_that_is_not_a_record_is_quarantined_too(gateway, shared_credentials):
     """Parsing is not the same as being a record. A list, a string, a missing
     `container_id`, a non-numeric deadline — all valid JSON that then raises
     while the record is built. Unhandled, that propagates out of `reconcile`,
@@ -1799,7 +1799,7 @@ def test_resuming_a_paused_sandbox_at_the_cap_evicts_nothing(gateway, tmp_path, 
     assert _names(fake) == {"agnes-kaisbx-" + paused, "agnes-kaisbx-" + other}
 
 
-def test_the_reaper_trims_paused_sandboxes_down_to_a_lowered_cap(gateway, tmp_path):
+def test_the_reaper_trims_paused_sandboxes_down_to_a_lowered_cap(gateway, tmp_path, shared_credentials):
     client, fake, *_ = gateway
     now = time.time()
     ids = [_create_paused(client, fake, now + 10 * (i + 1)) for i in range(4)]
@@ -1810,7 +1810,7 @@ def test_the_reaper_trims_paused_sandboxes_down_to_a_lowered_cap(gateway, tmp_pa
     assert _names(fake) == {"agnes-kaisbx-" + s for s in ids[2:]}
 
 
-def test_the_reaper_never_trims_a_running_sandbox(gateway, tmp_path):
+def test_the_reaper_never_trims_a_running_sandbox(gateway, tmp_path, shared_credentials):
     client, fake, *_ = gateway
     running = [_create(client).json()["sandboxID"] for _ in range(3)]
     _set_cap(tmp_path, 1)
@@ -1820,7 +1820,7 @@ def test_the_reaper_never_trims_a_running_sandbox(gateway, tmp_path):
     assert _names(fake) == {"agnes-kaisbx-" + s for s in running}
 
 
-def test_a_cap_of_zero_disables_the_limit(gateway, tmp_path):
+def test_a_cap_of_zero_disables_the_limit(gateway, tmp_path, shared_credentials):
     client, fake, *_ = gateway
     _set_cap(tmp_path, 0)
     for _ in range(4):
@@ -2036,7 +2036,7 @@ def test_a_stopped_sandbox_that_will_not_start_is_removed_and_answers_404(gatewa
     assert not (state_dir / f"{sid}.json").exists()
 
 
-def test_capacity_evicts_a_stopped_sandbox_like_a_paused_one(gateway, tmp_path):
+def test_capacity_evicts_a_stopped_sandbox_like_a_paused_one(gateway, tmp_path, shared_credentials):
     client, fake, _envd, _state_dir = gateway
     (tmp_path / "app-state").mkdir(exist_ok=True)
     (tmp_path / "app-state" / "instance.yaml").write_text(
