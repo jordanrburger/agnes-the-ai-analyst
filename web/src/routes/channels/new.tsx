@@ -130,27 +130,18 @@ function NewChannelRoute() {
             maxLength: 2000,
             help: 'Optional. Shown to every member.',
           },
+          {
+            kind: 'readonly',
+            name: 'scope',
+            label: 'Data the agent may use',
+            help: 'Fixed when the channel is created. Everyone you add later must be able to read all of it, and the agent only ever uses data every member may read.',
+            value: <ScopePicker options={scope} selected={selected} onChange={setSelected} />,
+          },
         ],
         values: { name: '', description: '' },
         submitLabel: 'Create channel',
         submitDisabled: selected.size === 0,
         onSubmit: (values) => create(data, values),
-      },
-      {
-        id: 'scope',
-        title: 'Data the agent may use',
-        description:
-          'Fixed when the channel is created. Everyone you add later must be able to read all of it, and the agent only ever uses data every member may read.',
-        body: (onDirtyChange) => (
-          <ScopePicker
-            options={scope}
-            selected={selected}
-            onChange={(next) => {
-              setSelected(next)
-              onDirtyChange(next.size > 0)
-            }}
-          />
-        ),
       },
     ]
   }

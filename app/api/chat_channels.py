@@ -332,6 +332,8 @@ class ChatChannelRailChannelOut(BaseModel):
 class ChatChannelRailAgentOut(BaseModel):
     agent_id: str
     agent_name: str
+    runnable: bool
+    can_create_channel: bool
     channels: list[ChatChannelRailChannelOut]
 
 
@@ -582,9 +584,12 @@ def channel_rail(user: dict = Depends(_person)) -> dict:
         group = groups.get(channel["agent_id"])
         if group is None:
             agent = agents_repo().get_by_id(channel["agent_id"]) or {}
+            runnable = agents_repo().get_runnable_by_slug(user["id"], channel["agent_id"]) is not None
             group = groups[channel["agent_id"]] = {
                 "agent_id": channel["agent_id"],
                 "agent_name": agent.get("name") or "Agent",
+                "runnable": runnable,
+                "can_create_channel": runnable and rules.agent_unavailable_code(channel["agent_id"]) is None,
                 "channels": [],
             }
         group["channels"].append(

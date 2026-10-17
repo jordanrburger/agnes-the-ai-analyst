@@ -18999,17 +18999,27 @@
             "title": "Agent Name",
             "type": "string"
           },
+          "can_create_channel": {
+            "title": "Can Create Channel",
+            "type": "boolean"
+          },
           "channels": {
             "items": {
               "$ref": "#/components/schemas/ChatChannelRailChannelOut"
             },
             "title": "Channels",
             "type": "array"
+          },
+          "runnable": {
+            "title": "Runnable",
+            "type": "boolean"
           }
         },
         "required": [
           "agent_id",
           "agent_name",
+          "runnable",
+          "can_create_channel",
           "channels"
         ],
         "title": "ChatChannelRailAgentOut",
