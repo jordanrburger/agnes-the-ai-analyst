@@ -1081,6 +1081,9 @@ const WS_RECONNECT_FAILED_COPY =
 // The refusal already arrived as a `companion_access` error frame; retrying
 // would only reproduce it.
 const WS_CLOSE_REJECTED = new Set([4404, 4409]);
+function _agentConversationsOn() {
+  return document.body.dataset.agentConversations === "1";
+}
 const _agentAccessRevoked = new Set();
 // The server's own drain (app/chat/manager.py's ChatShuttingDown) closes
 // with this dedicated code instead of leaving an unhandled exception to
@@ -4848,7 +4851,7 @@ function _transcriptPartsLines(m) {
  *  "couldn't copy it". */
 async function fetchTranscriptMarkdown(chatId, title) {
   const exportMeta = _sessionsCache.find(s => s.id === chatId);
-  const exportNewestFirst = exportMeta ? exportMeta.agent_thread === "main" : !!$("rail-agents");
+  const exportNewestFirst = exportMeta ? exportMeta.agent_thread === "main" : _agentConversationsOn();
   const res = await fetch(
     `/api/chat/sessions/${encodeURIComponent(chatId)}/messages${exportNewestFirst ? "?direction=backward&limit=200" : ""}`,
   );
@@ -7262,11 +7265,15 @@ function _openConversationTitles(ids) {
 async function _releaseEmptyCurrentSession() {
   if (!currentChatId || _sessionHasTurns || !_sessionEmptyConfirmed) return;
   const leaving = currentChatId;
+  const leavingMeta = _sessionsCache.find(s => s.id === leaving);
+  const leavingMain = !!leavingMeta && leavingMeta.agent_thread === "main";
   try {
-    await api(`/api/chat/sessions/${leaving}/archived`, {
-      method: "PUT",
-      body: JSON.stringify({ archived: true }),
-    });
+    await (leavingMain
+      ? api(`/api/chat/sessions/${leaving}/release`, { method: "POST", body: "{}" })
+      : api(`/api/chat/sessions/${leaving}/archived`, {
+          method: "PUT",
+          body: JSON.stringify({ archived: true }),
+        }));
   } catch (err) {
     console.warn("chat: could not release the empty session being left", err);
   }
@@ -7294,7 +7301,8 @@ function _applyMainConversationTitles() {
   for (const s of _sessionsCache) {
     if (s.agent_thread !== "main") continue;
     const row = rail.rowForSession(s.id);
-    if (row) s.title = row.agent_name;
+    const started = s.message_count > 0 || (s.id === currentChatId && _sessionHasTurns);
+    if (row && started) s.title = row.agent_name;
   }
 }
 
@@ -7336,12 +7344,12 @@ async function openMainConversation(agentRef) {
   const name = (railRow && railRow.agent_name) || (agent && agent.name) || null;
   if (existing) {
     existing.agent_thread = "main";
-    if (name) existing.title = name;
+    if (name && existing.message_count > 0) existing.title = name;
   } else {
     _sessionsCache.unshift({
       id: view.session_id,
       surface: "web",
-      title: name,
+      title: view.message_count > 0 ? name : null,
       agent_id: view.agent_id,
       agent_thread: "main",
       started_at: view.last_message_at || new Date().toISOString(),
@@ -7719,10 +7727,35 @@ async function _retryHistoryLoad(chatId, gen, quiet) {
  * not a fix. */
 const _historyPaging = new Map();
 let _olderHistoryLoading = false;
+let _olderHistoryNote = null;
+let _olderHistoryFailedFor = null;
+
+function _clearOlderHistoryNote() {
+  if (_olderHistoryNote) _olderHistoryNote.remove();
+  _olderHistoryNote = null;
+  _olderHistoryFailedFor = null;
+}
+
+function _showOlderHistoryFailure(chatId) {
+  _clearOlderHistoryNote();
+  _olderHistoryFailedFor = chatId;
+  renderSystemNote("Could not load earlier messages", "warn", {
+    action: {
+      label: "Retry",
+      onClick: () => {
+        _clearOlderHistoryNote();
+        _loadOlderHistory(chatId);
+      },
+    },
+  });
+  const host = $("chat-messages");
+  _olderHistoryNote = host.lastElementChild;
+  host.prepend(_olderHistoryNote);
+}
 
 async function _fetchHistory(chatId) {
   const meta = _sessionsCache.find(s => s.id === chatId);
-  const newestFirst = meta ? meta.agent_thread === "main" : !!$("rail-agents");
+  const newestFirst = meta ? meta.agent_thread === "main" : _agentConversationsOn();
   const body = await api(
     `/api/chat/sessions/${chatId}/messages${newestFirst ? "?direction=backward&limit=50" : ""}`,
   );
@@ -7737,6 +7770,8 @@ async function _fetchHistory(chatId) {
 function _armOlderHistory(chatId) {
   const el = $("chat-messages");
   if (!el) return;
+  _olderHistoryNote = null;
+  _olderHistoryFailedFor = null;
   if (el._olderHistoryHandler) {
     el.removeEventListener("scroll", el._olderHistoryHandler);
     el._olderHistoryHandler = null;
@@ -7757,7 +7792,7 @@ async function _loadOlderHistory(chatId) {
   const el = $("chat-messages");
   const paging = _historyPaging.get(chatId);
   if (_olderHistoryLoading || !el || !paging || !paging.hasMore || !paging.nextCursor) return;
-  if (chatId !== currentChatId) return;
+  if (chatId !== currentChatId || _olderHistoryFailedFor === chatId) return;
   _olderHistoryLoading = true;
   const gen = _openGeneration;
   try {
@@ -7767,6 +7802,7 @@ async function _loadOlderHistory(chatId) {
     if (gen !== _openGeneration || chatId !== currentChatId) return;
     const older = Array.isArray(body.messages) ? body.messages : [];
     _historyPaging.set(chatId, { hasMore: !!body.next_cursor, nextCursor: body.next_cursor || null });
+    _clearOlderHistoryNote();
     const firstBefore = el.firstElementChild;
     const lastBefore = el.lastElementChild;
     const heightBefore = el.scrollHeight;
@@ -7788,7 +7824,9 @@ async function _loadOlderHistory(chatId) {
     noteSelfScroll(el);
     document.dispatchEvent(new CustomEvent("agnes:history-rendered", { detail: { chatId } }));
   } catch (err) {
-    handleExpiredSession(err);
+    if (!handleExpiredSession(err) && chatId === currentChatId && gen === _openGeneration) {
+      _showOlderHistoryFailure(chatId);
+    }
   } finally {
     _olderHistoryLoading = false;
     const more = _historyPaging.get(chatId);
@@ -19826,7 +19864,7 @@ if (_recoveredDraftAttachments.length) {
       hideCapabilities();
       const _composerGenAtStart = _composerInputGen;
       _pendingMemoryOff = false;
-      (!_artifactId && _agentSlug && $("rail-agents")
+      (!_artifactId && _agentSlug && _agentConversationsOn()
         ? openMainConversation(_agentSlug)
         : newChat(_artifactId ? null : _agentSlug || null, _artifactId || null))
         .then((sessionId) => { if (_artifactId && sessionId) _prefillArtifactStarter(_artifactId, _foldCommentId, sessionId, _composerGenAtStart); })

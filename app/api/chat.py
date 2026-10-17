@@ -2147,6 +2147,33 @@ async def set_session_archived(
     return {"id": chat_id, "archived": body.archived}
 
 
+class SessionReleasedResponse(BaseModel):
+    id: str
+
+
+@router.post("/sessions/{chat_id}/release", response_model=SessionReleasedResponse)
+async def release_session_runtime(
+    chat_id: str,
+    request: Request,
+    user: dict = Depends(require_chat_access),
+):
+    """Stop the sandbox of one of the caller's conversations without archiving it.
+
+    Used when the web client leaves an empty conversation that must stay (an agent's main
+    conversation cannot be archived). The row and its history are untouched and the next
+    message starts a fresh sandbox. Idempotent; 404 for a conversation that is not the caller's.
+    """
+    _reject_restricted_principal(user, "release a conversation")
+    repo = _get_repo(request)
+    s = repo.get_session(chat_id)
+    if s is None or s.user_email != user["email"]:
+        raise HTTPException(404)
+    torn_down, why = await _kill_quietly(request, chat_id, reason="user_release", confirm=True)
+    if not torn_down:
+        raise _teardown_failed(why, operation="released")
+    return {"id": chat_id}
+
+
 def fence_runs_before_teardown(session_ids: list[str], *, user_id: str | None = None) -> None:
     from src.repositories import agent_runs_repo
 
@@ -2983,6 +3010,9 @@ def _artifact_subject_ref(session: Any) -> str | None:
     return None
 
 
+_BACKWARD_SEED_MESSAGES = 200
+
+
 async def _backward_page(s: Any, user: dict, *, cursor: str | None, limit: int | None) -> dict:
     from app.cursor import decode_id_cursor, encode_id_cursor, raise_invalid_cursor
     from src.repositories import agent_conversation_repo
@@ -2997,10 +3027,30 @@ async def _backward_page(s: Any, user: dict, *, cursor: str | None, limit: int |
         )
     except (ValueError, LookupError):
         raise_invalid_cursor()
+    seed_tool_calls: list[Any] = []
+    seed_tool_results: list[Any] = []
+    seed_artifact_uses: list[Any] = []
+    if rows and more:
+        from app.chat.artifact_sources import artifact_uses, read_uses
+        from app.chat.message_parts import extend_tool_history
+
+        preceding, _ = await asyncio.to_thread(
+            agent_conversation_repo().list_messages_before,
+            s.id,
+            before_id=rows[0].id,
+            limit=_BACKWARD_SEED_MESSAGES,
+        )
+        for m in preceding:
+            extend_tool_history(m, seed_tool_calls, seed_tool_results)
+            if getattr(m, "role", None) == "assistant":
+                seed_artifact_uses.extend(read_uses(artifact_uses(getattr(m, "parts", None))))
     page = await asyncio.to_thread(
         _message_rows,
         rows,
         user,
+        seed_tool_calls,
+        seed_tool_results,
+        seed_artifact_uses=seed_artifact_uses,
         subject_ref=_artifact_subject_ref(s),
         stamp_artifacts=False,
         files_by_turn=await asyncio.to_thread(_files_by_turn, s.id) if s.user_email == user["email"] else {},

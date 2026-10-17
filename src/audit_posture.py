@@ -522,6 +522,7 @@ POSTURE: dict[str, str] = {
     "POST /api/chat/status/ticket": "chat.status.ticket",
     "PUT /api/chat/journey": "chat.journey_update",
     "PUT /api/chat/sessions/{chat_id}/archived": "chat.session.archive",
+    "POST /api/chat/sessions/{chat_id}/release": "exempt:noise",
     "PUT /api/chat/sessions/{chat_id}/pin": "chat.session.pin_set",
     "PUT /api/chat/sessions/{chat_id}/title": "chat.session.title_update",
     # -- app.api.chat_copresence -----------------------------------------------

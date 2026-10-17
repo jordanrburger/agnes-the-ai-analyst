@@ -15924,6 +15924,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/chat/sessions/{chat_id}/release": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Release Session Runtime
+         * @description Stop the sandbox of one of the caller's conversations without archiving it.
+         *
+         *     Used when the web client leaves an empty conversation that must stay (an agent's main
+         *     conversation cannot be archived). The row and its history are untouched and the next
+         *     message starts a fresh sandbox. Idempotent; 404 for a conversation that is not the caller's.
+         */
+        post: operations["release_session_runtime_api_chat_sessions__chat_id__release_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/chat/sessions/{chat_id}/status": {
         parameters: {
             query?: never;
@@ -52411,6 +52435,11 @@ export interface components {
             /** Pinned */
             pinned: boolean;
         };
+        /** SessionReleasedResponse */
+        SessionReleasedResponse: {
+            /** Id */
+            id: string;
+        };
         /**
          * SessionRenamedResponse
          * @description ``PUT /api/chat/sessions/{chat_id}/title``: the session's new title.
@@ -88795,6 +88824,53 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    release_session_runtime_api_chat_sessions__chat_id__release_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                chat_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SessionReleasedResponse"];
                 };
             };
             /** @description Not authenticated */
