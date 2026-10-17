@@ -26185,7 +26185,7 @@ export interface paths {
         };
         /**
          * Get Allow In Channels
-         * @description Whether the agent's owner allows it to take part in Chat Channels, and in how many open channels it sits.
+         * @description Whether the agent's owner allows it to take part in Chat Channels, how many open channels it sits in, and the names of those the owner currently belongs to.
          */
         get: operations["get_allow_in_channels_api_v1_agents__agent_slug__allow_in_channels_get"];
         /**
@@ -26779,6 +26779,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/chat-channel-threads/{thread_id}/read": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Mark Thread Read
+         * @description Record that the caller has read the thread up to message `seq`. Only a member who can read the thread may do it. The mark only moves forward, and a `seq` beyond the thread's last message is refused (`422 read_beyond_thread`). The effective read position never falls below the thread's last message at the moment the caller joined the channel.
+         */
+        post: operations["mark_thread_read_api_v1_chat_channel_threads__thread_id__read_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/chat-channel-turns/{turn_id}": {
         parameters: {
             query?: never;
@@ -26843,6 +26863,66 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/chat-channels/agent-options": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Channel Agent Options
+         * @description The agents the caller may seat in a new channel: agents they own or have been granted, that are available and that their owner allows in channels.
+         */
+        get: operations["channel_agent_options_api_v1_chat_channels_agent_options_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/chat-channels/agent-options/{agent_ref}/scope": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Channel Scope Options
+         * @description What the caller may declare as the scope of a new channel with this agent: the data packages, tables and collections that both the caller and the agent reach, leaving out any item with a row-level policy or per-document access. A package is listed only when every table in it qualifies.
+         */
+        get: operations["channel_scope_options_api_v1_chat_channels_agent_options__agent_ref__scope_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/chat-channels/rail": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Channel Rail
+         * @description The caller's channels grouped by the agent they share, for the navigation rail: per channel the number of unread messages in the threads the caller can currently read (none while the channel is sealed for them or they lost part of its data), and whether the agent is paused (`blocked`) or the history is hidden (`sealed`). Channels the caller left or was removed from never appear.
+         */
+        get: operations["channel_rail_api_v1_chat_channels_rail_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/chat-channels/{channel_id}": {
         parameters: {
             query?: never;
@@ -26852,7 +26932,7 @@ export interface paths {
         };
         /**
          * Get Channel
-         * @description One channel the caller belongs to with its live status: `open`, `blocked` (a member lost part of the data, the agent is paused), `sealed` (a row-level policy or per-document access was added to a scope item, history is hidden), `agent_unavailable` or `archived`. Owners and managers also see who and which item; members see the status only.
+         * @description One channel the caller belongs to with its live status: `open`, `blocked` (a member lost part of the data, the agent is paused), `sealed` (a row-level policy or per-document access was added to a scope item, history is hidden), `agent_unavailable` or `archived`. Owners and managers also see who and which item; members see the status only. `can_ask_agent` says whether the caller may @mention the agent right now and `ask_agent_refusal` carries the reason when not.
          */
         get: operations["get_channel_api_v1_chat_channels__channel_id__get"];
         put?: never;
@@ -37442,6 +37522,35 @@ export interface components {
             /** Sealed Reason */
             sealed_reason?: string | null;
         };
+        /** ChatChannelAgentChannelOut */
+        ChatChannelAgentChannelOut: {
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
+        };
+        /** ChatChannelAgentOptionOut */
+        ChatChannelAgentOptionOut: {
+            /** Description */
+            description?: string | null;
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
+            /** Slug */
+            slug?: string | null;
+        };
+        /** ChatChannelAgentOptionsOut */
+        ChatChannelAgentOptionsOut: {
+            /** Data */
+            data: components["schemas"]["ChatChannelAgentOptionOut"][];
+            /**
+             * Source
+             * @default server
+             * @constant
+             */
+            source: "server";
+        };
         /** ChatChannelAllowAgentBody */
         ChatChannelAllowAgentBody: {
             /** Allowed */
@@ -37455,6 +37564,8 @@ export interface components {
             allowed: boolean;
             /** Channel Count */
             channel_count: number;
+            /** Channels */
+            channels?: components["schemas"]["ChatChannelAgentChannelOut"][];
         };
         /** ChatChannelCreateBody */
         ChatChannelCreateBody: {
@@ -37527,14 +37638,30 @@ export interface components {
             data: components["schemas"]["ChatChannelMessageOut"][];
             /** Has More */
             has_more: boolean;
+            /**
+             * Last Seq
+             * @default 0
+             */
+            last_seq: number;
             /** Next After Seq */
             next_after_seq?: number | null;
+            /**
+             * Read Seq
+             * @default 0
+             */
+            read_seq: number;
             /**
              * Source
              * @default server
              * @constant
              */
             source: "server";
+            /**
+             * Thread Closed
+             * @default false
+             */
+            thread_closed: boolean;
+            turn?: components["schemas"]["ChatChannelTurnOut"] | null;
         };
         /** ChatChannelMessageOut */
         ChatChannelMessageOut: {
@@ -37572,6 +37699,10 @@ export interface components {
             agent_slug?: string | null;
             /** Archived At */
             archived_at?: string | null;
+            /** Ask Agent Refusal */
+            ask_agent_refusal?: string | null;
+            /** Can Ask Agent */
+            can_ask_agent?: boolean | null;
             /**
              * Created At
              * Format: date-time
@@ -37595,6 +37726,8 @@ export interface components {
             sealed_items?: string[] | null;
             /** Status */
             status?: string | null;
+            /** Viewer User Id */
+            viewer_user_id?: string | null;
         };
         /** ChatChannelPostMessageBody */
         ChatChannelPostMessageBody: {
@@ -37622,6 +37755,55 @@ export interface components {
             /** User Id */
             user_id: string;
         };
+        /** ChatChannelRailAgentOut */
+        ChatChannelRailAgentOut: {
+            /** Agent Id */
+            agent_id: string;
+            /** Agent Name */
+            agent_name: string;
+            /** Channels */
+            channels: components["schemas"]["ChatChannelRailChannelOut"][];
+        };
+        /** ChatChannelRailChannelOut */
+        ChatChannelRailChannelOut: {
+            /** Blocked */
+            blocked: boolean;
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
+            /** Sealed */
+            sealed: boolean;
+            /** Unread */
+            unread: number;
+        };
+        /** ChatChannelRailOut */
+        ChatChannelRailOut: {
+            /** Data */
+            data: components["schemas"]["ChatChannelRailAgentOut"][];
+            /**
+             * Source
+             * @default server
+             * @constant
+             */
+            source: "server";
+        };
+        /** ChatChannelReadBody */
+        ChatChannelReadBody: {
+            /** Seq */
+            seq: number;
+        };
+        /** ChatChannelReadOut */
+        ChatChannelReadOut: {
+            /** Last Seq */
+            last_seq: number;
+            /** Read Seq */
+            read_seq: number;
+            /** Thread Id */
+            thread_id: string;
+            /** Unread */
+            unread: number;
+        };
         /** ChatChannelScopeItemIn */
         ChatChannelScopeItemIn: {
             /** Id */
@@ -37645,6 +37827,28 @@ export interface components {
             /** Resource Type */
             resource_type: string;
         };
+        /** ChatChannelScopeOptionOut */
+        ChatChannelScopeOptionOut: {
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
+        };
+        /** ChatChannelScopeOptionsOut */
+        ChatChannelScopeOptionsOut: {
+            /** Collections */
+            collections: components["schemas"]["ChatChannelScopeOptionOut"][];
+            /** Data Packages */
+            data_packages: components["schemas"]["ChatChannelScopePackageOptionOut"][];
+            /**
+             * Source
+             * @default server
+             * @constant
+             */
+            source: "server";
+            /** Tables */
+            tables: components["schemas"]["ChatChannelScopeOptionOut"][];
+        };
         /** ChatChannelScopeOut */
         ChatChannelScopeOut: {
             /** Data */
@@ -37655,6 +37859,15 @@ export interface components {
              * @constant
              */
             source: "server";
+        };
+        /** ChatChannelScopePackageOptionOut */
+        ChatChannelScopePackageOptionOut: {
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
+            /** Table Count */
+            table_count: number;
         };
         /** ChatChannelThreadListOut */
         ChatChannelThreadListOut: {
@@ -37684,14 +37897,26 @@ export interface components {
             last_message_at?: string | null;
             /** Message Count */
             message_count: number;
+            /**
+             * Read Seq
+             * @default 0
+             */
+            read_seq: number;
             /** Started By User Id */
             started_by_user_id: string;
             /** Title */
             title: string;
             turn?: components["schemas"]["ChatChannelTurnOut"] | null;
+            /**
+             * Unread
+             * @default 0
+             */
+            unread: number;
         };
         /** ChatChannelTurnOut */
         ChatChannelTurnOut: {
+            /** Actor Name */
+            actor_name?: string | null;
             /** Actor User Id */
             actor_user_id: string;
             /** Channel Id */
@@ -113268,6 +113493,57 @@ export interface operations {
             };
         };
     };
+    mark_thread_read_api_v1_chat_channel_threads__thread_id__read_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                thread_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ChatChannelReadBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChatChannelReadOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     get_turn_api_v1_chat_channel_turns__turn_id__get: {
         parameters: {
             query?: never;
@@ -113431,6 +113707,143 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ChatChannelOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    channel_agent_options_api_v1_chat_channels_agent_options_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChatChannelAgentOptionsOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    channel_scope_options_api_v1_chat_channels_agent_options__agent_ref__scope_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                agent_ref: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChatChannelScopeOptionsOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    channel_rail_api_v1_chat_channels_rail_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChatChannelRailOut"];
                 };
             };
             /** @description Not authenticated */

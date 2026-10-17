@@ -16,7 +16,7 @@ from app.chat import channel_turns
 from app.chat.manager import get_current_chat_manager
 from app.cursor import check_limit
 from app.resource_types import ResourceType
-from src.audit_helpers import log_safe
+from src.audit_helpers import WindowedAuditGate, log_safe
 from src.chat_channels import config as channel_config
 from src.chat_channels import rules
 from src.chat_channels.capabilities import CHANNEL_ENGINE_PROVIDERS
@@ -38,6 +38,10 @@ ADMISSION_STATUS = {
     "channel_agent_unavailable": 409,
     "concurrency_cap": 429,
 }
+
+
+MESSAGES_READ_AUDIT_WINDOW_SECONDS = 300
+_MESSAGES_READ_GATE = WindowedAuditGate(window_s=MESSAGES_READ_AUDIT_WINDOW_SECONDS)
 
 
 def require_channels_enabled() -> None:
@@ -165,6 +169,9 @@ class ChatChannelOut(BaseModel):
     member_count: int | None = None
     problems: list[ChatChannelProblemOut] | None = None
     sealed_items: list[str] | None = None
+    viewer_user_id: str | None = None
+    can_ask_agent: bool | None = None
+    ask_agent_refusal: str | None = None
 
 
 class ChatChannelListOut(BaseModel):
@@ -205,6 +212,7 @@ class ChatChannelTurnOut(BaseModel):
     kind: str
     status: str
     actor_user_id: str
+    actor_name: str | None = None
     refusal_code: str | None = None
     created_at: datetime
     ended_at: datetime | None = None
@@ -220,6 +228,8 @@ class ChatChannelThreadOut(BaseModel):
     last_message_at: datetime | None = None
     closed_at: datetime | None = None
     turn: ChatChannelTurnOut | None = None
+    read_seq: int = 0
+    unread: int = 0
 
 
 class ChatChannelThreadListOut(BaseModel):
@@ -245,6 +255,10 @@ class ChatChannelMessageListOut(BaseModel):
     data: list[ChatChannelMessageOut]
     has_more: bool
     next_after_seq: int | None = None
+    last_seq: int = 0
+    read_seq: int = 0
+    thread_closed: bool = False
+    turn: ChatChannelTurnOut | None = None
 
 
 class ChatChannelPostedMessageOut(BaseModel):
@@ -252,10 +266,74 @@ class ChatChannelPostedMessageOut(BaseModel):
     turn: ChatChannelTurnOut | None = None
 
 
+class ChatChannelReadBody(BaseModel):
+    seq: int = Field(ge=0)
+
+
+class ChatChannelReadOut(BaseModel):
+    thread_id: str
+    read_seq: int
+    last_seq: int
+    unread: int
+
+
+class ChatChannelRailChannelOut(BaseModel):
+    id: str
+    name: str
+    unread: int
+    blocked: bool
+    sealed: bool
+
+
+class ChatChannelRailAgentOut(BaseModel):
+    agent_id: str
+    agent_name: str
+    channels: list[ChatChannelRailChannelOut]
+
+
+class ChatChannelRailOut(BaseModel):
+    source: Literal["server"] = "server"
+    data: list[ChatChannelRailAgentOut]
+
+
+class ChatChannelAgentOptionOut(BaseModel):
+    id: str
+    slug: str | None = None
+    name: str
+    description: str | None = None
+
+
+class ChatChannelAgentOptionsOut(BaseModel):
+    source: Literal["server"] = "server"
+    data: list[ChatChannelAgentOptionOut]
+
+
+class ChatChannelScopeOptionOut(BaseModel):
+    id: str
+    name: str
+
+
+class ChatChannelScopePackageOptionOut(ChatChannelScopeOptionOut):
+    table_count: int
+
+
+class ChatChannelScopeOptionsOut(BaseModel):
+    source: Literal["server"] = "server"
+    data_packages: list[ChatChannelScopePackageOptionOut]
+    tables: list[ChatChannelScopeOptionOut]
+    collections: list[ChatChannelScopeOptionOut]
+
+
+class ChatChannelAgentChannelOut(BaseModel):
+    id: str
+    name: str
+
+
 class ChatChannelAllowAgentOut(BaseModel):
     agent_id: str
     allowed: bool
     channel_count: int
+    channels: list[ChatChannelAgentChannelOut] = Field(default_factory=list)
 
 
 class ChatChannelAdminOut(BaseModel):
@@ -328,10 +406,14 @@ def _turn_dict(turn: dict) -> dict:
 
 
 def _turn_view(turn: dict | None) -> dict | None:
-    return None if turn is None else _turn_dict(turn)
+    if turn is None:
+        return None
+    return {**_turn_dict(turn), "actor_name": _names({turn["actor_user_id"]}).get(turn["actor_user_id"])}
 
 
-def _thread_view(thread: dict, turn: dict | None = None) -> dict:
+def _thread_view(thread: dict, turn: dict | None = None, read_seq: int | None = None) -> dict:
+    last_seq = int(thread["message_seq"])
+    read = last_seq if read_seq is None else min(int(read_seq), last_seq)
     return {
         "id": thread["id"],
         "channel_id": thread["channel_id"],
@@ -342,7 +424,13 @@ def _thread_view(thread: dict, turn: dict | None = None) -> dict:
         "last_message_at": thread["last_message_at"],
         "closed_at": thread["closed_at"],
         "turn": _turn_view(turn),
+        "read_seq": read,
+        "unread": last_seq - read,
     }
+
+
+def _read_seqs(user_id: str, thread_ids: list[str]) -> dict[str, int]:
+    return {r["thread_id"]: r["read_seq"] for r in chat_channel_repo().read_state(user_id, thread_ids=thread_ids)}
 
 
 def _message_view(message: dict, names: dict[str, str | None]) -> dict:
@@ -425,6 +513,63 @@ def list_channels(include_archived: bool = False, user: dict = Depends(_person))
     return {"source": "server", "data": data}
 
 
+@router.get("/chat-channels/rail", response_model=ChatChannelRailOut)
+def channel_rail(user: dict = Depends(_person)) -> dict:
+    """The caller's channels grouped by the agent they share, for the navigation rail: per channel the number of unread messages in the threads the caller can currently read (none while the channel is sealed for them or they lost part of its data), and whether the agent is paused (`blocked`) or the history is hidden (`sealed`). Channels the caller left or was removed from never appear."""
+    repo = chat_channel_repo()
+    channels = repo.list_channels_for_user(user["id"])
+    states = repo.read_state(user["id"], channel_ids=[c["id"] for c in channels])
+    unread_by_channel: dict[str, int] = {}
+    for row in states:
+        if not row["closed"]:
+            unread_by_channel[row["channel_id"]] = unread_by_channel.get(row["channel_id"], 0) + row["unread"]
+    groups: dict[str, dict] = {}
+    for channel in channels:
+        items = repo.list_scope_items(channel["id"])
+        state = rules.evaluate_channel(channel, repo.list_members(channel["id"]), items)
+        readable = rules.readable_refusal(channel, user["id"], items) is None
+        agent = agents_repo().get_by_id(channel["agent_id"]) or {}
+        group = groups.setdefault(
+            channel["agent_id"],
+            {"agent_id": channel["agent_id"], "agent_name": agent.get("name") or "Agent", "channels": []},
+        )
+        group["channels"].append(
+            {
+                "id": channel["id"],
+                "name": channel["name"],
+                "unread": unread_by_channel.get(channel["id"], 0) if readable else 0,
+                "blocked": state.status in (rules.STATUS_BLOCKED, rules.STATUS_AGENT_UNAVAILABLE),
+                "sealed": state.status == rules.STATUS_SEALED,
+            }
+        )
+    data = sorted(groups.values(), key=lambda g: (g["agent_name"].lower(), g["agent_id"]))
+    return {"source": "server", "data": data}
+
+
+@router.get("/chat-channels/agent-options", response_model=ChatChannelAgentOptionsOut)
+def channel_agent_options(user: dict = Depends(_person)) -> dict:
+    """The agents the caller may seat in a new channel: agents they own or have been granted, that are available and that their owner allows in channels."""
+    return {
+        "source": "server",
+        "data": [
+            {"id": a["id"], "slug": a.get("slug"), "name": a["name"], "description": a.get("description")}
+            for a in rules.runnable_channel_agents(user["id"])
+        ],
+    }
+
+
+@router.get("/chat-channels/agent-options/{agent_ref}/scope", response_model=ChatChannelScopeOptionsOut)
+def channel_scope_options(agent_ref: str, user: dict = Depends(_person)) -> dict:
+    """What the caller may declare as the scope of a new channel with this agent: the data packages, tables and collections that both the caller and the agent reach, leaving out any item with a row-level policy or per-document access. A package is listed only when every table in it qualifies."""
+    agent = agents_repo().get_runnable_by_slug(user["id"], agent_ref)
+    if agent is None or agent.get("deleted_at") is not None:
+        raise _error(404, "agent_not_found")
+    code = rules.agent_unavailable_code(agent["id"])
+    if code is not None:
+        raise _error(403 if code == "agent_not_allowed_in_channels" else 409, code)
+    return {"source": "server", **rules.scope_options(user["id"], agent["id"])}
+
+
 @router.post("/chat-channels", response_model=ChatChannelOut, status_code=201)
 def create_channel(body: ChatChannelCreateBody, user: dict = Depends(_person)) -> dict:
     """Create a channel with one shared agent and a fixed data scope. The caller becomes its owner. The agent must be runnable by the caller and its owner must allow channels (`403 agent_not_allowed_in_channels`). The scope (data packages, tables, collections) is expanded once into concrete items; every item must be reachable by the caller and the agent, and none may carry a row-level policy or per-document access (`422 scope_item_restricted`)."""
@@ -467,12 +612,19 @@ def create_channel(body: ChatChannelCreateBody, user: dict = Depends(_person)) -
 
 @router.get("/chat-channels/{channel_id}", response_model=ChatChannelOut)
 def get_channel(channel_id: str, user: dict = Depends(_person)) -> dict:
-    """One channel the caller belongs to with its live status: `open`, `blocked` (a member lost part of the data, the agent is paused), `sealed` (a row-level policy or per-document access was added to a scope item, history is hidden), `agent_unavailable` or `archived`. Owners and managers also see who and which item; members see the status only."""
+    """One channel the caller belongs to with its live status: `open`, `blocked` (a member lost part of the data, the agent is paused), `sealed` (a row-level policy or per-document access was added to a scope item, history is hidden), `agent_unavailable` or `archived`. Owners and managers also see who and which item; members see the status only. `can_ask_agent` says whether the caller may @mention the agent right now and `ask_agent_refusal` carries the reason when not."""
     channel, member, items = _channel_ctx(channel_id, user, require_readable=False)
     repo = chat_channel_repo()
     members = repo.list_members(channel_id)
     state = rules.evaluate_channel(channel, members, items)
-    extra: dict[str, Any] = {"status": state.status, "member_count": len(members)}
+    ask_refusal = rules.turn_conditions(channel, members, user["id"], items)
+    extra: dict[str, Any] = {
+        "status": state.status,
+        "member_count": len(members),
+        "viewer_user_id": user["id"],
+        "can_ask_agent": ask_refusal is None,
+        "ask_agent_refusal": ask_refusal[0] if ask_refusal else None,
+    }
     if member["role"] in (pg.ROLE_OWNER, pg.ROLE_MANAGER):
         extra["problems"] = [
             {
@@ -680,10 +832,9 @@ def list_threads(channel_id: str, include_closed: bool = False, user: dict = Dep
     """The channel's threads, most recently active first. Closed threads only with `include_closed`."""
     _channel_ctx(channel_id, user, require_readable=True)
     repo = chat_channel_repo()
-    data = [
-        _thread_view(t, repo.running_turn_for_thread(t["id"]))
-        for t in repo.list_threads(channel_id, include_closed=include_closed)
-    ]
+    threads = repo.list_threads(channel_id, include_closed=include_closed)
+    reads = _read_seqs(user["id"], [t["id"] for t in threads])
+    data = [_thread_view(t, repo.running_turn_for_thread(t["id"]), reads.get(t["id"], 0)) for t in threads]
     return {"source": "server", "data": data}
 
 
@@ -710,7 +861,11 @@ def create_thread(channel_id: str, body: ChatChannelCreateThreadBody, user: dict
 def get_thread(thread_id: str, user: dict = Depends(_person)) -> dict:
     """One thread with its running turn, if any (a contentless working state: the answer appears as a message once it is finished and checked)."""
     thread, _channel, _member, _items = _thread_ctx(thread_id, user)
-    return _thread_view(thread, chat_channel_repo().running_turn_for_thread(thread_id))
+    return _thread_view(
+        thread,
+        chat_channel_repo().running_turn_for_thread(thread_id),
+        _read_seqs(user["id"], [thread_id]).get(thread_id, 0),
+    )
 
 
 @router.patch("/chat-channel-threads/{thread_id}", response_model=ChatChannelThreadOut)
@@ -739,7 +894,11 @@ def update_thread(thread_id: str, body: ChatChannelUpdateThreadBody, user: dict 
         f"chat_channel:{thread['channel_id']}",
         {"thread_id": thread_id, "closed": body.closed},
     )
-    return _thread_view(updated, chat_channel_repo().running_turn_for_thread(thread_id))
+    return _thread_view(
+        updated,
+        chat_channel_repo().running_turn_for_thread(thread_id),
+        _read_seqs(user["id"], [thread_id]).get(thread_id, 0),
+    )
 
 
 @router.get("/chat-channel-threads/{thread_id}/messages", response_model=ChatChannelMessageListOut)
@@ -751,17 +910,43 @@ def list_messages(thread_id: str, after_seq: int = 0, limit: int = 100, user: di
             status_code=400,
             detail={"error": "invalid_query", "message": "limit must be at least 1 and after_seq not negative"},
         )
-    _thread_ctx(thread_id, user)
-    rows = chat_channel_repo().list_messages(thread_id, after_seq=after_seq, limit=limit + 1)
+    thread, channel, _member, _items = _thread_ctx(thread_id, user)
+    if _MESSAGES_READ_GATE.should_log((user["id"], thread_id)):
+        _audit(user, "chat_channel.messages_read", f"chat_channel:{channel['id']}", {"thread_id": thread_id})
+    repo = chat_channel_repo()
+    rows = repo.list_messages(thread_id, after_seq=after_seq, limit=limit + 1)
     more = len(rows) > limit
     page = rows[:limit]
     names = _names({m["author_user_id"] for m in page if m["author_user_id"]})
+    last_seq = max(int(thread["message_seq"]), int(page[-1]["seq"]) if page else 0)
     return {
         "source": "server",
         "data": [_message_view(m, names) for m in page],
         "has_more": more,
         "next_after_seq": int(page[-1]["seq"]) if more and page else None,
+        "last_seq": last_seq,
+        "read_seq": min(_read_seqs(user["id"], [thread_id]).get(thread_id, 0), last_seq),
+        "thread_closed": thread["closed_at"] is not None,
+        "turn": _turn_view(repo.running_turn_for_thread(thread_id)),
     }
+
+
+@router.post("/chat-channel-threads/{thread_id}/read", response_model=ChatChannelReadOut)
+def mark_thread_read(thread_id: str, body: ChatChannelReadBody, user: dict = Depends(_person)) -> dict:
+    """Record that the caller has read the thread up to message `seq`. Only a member who can read the thread may do it. The mark only moves forward, and a `seq` beyond the thread's last message is refused (`422 read_beyond_thread`). The effective read position never falls below the thread's last message at the moment the caller joined the channel."""
+    _thread_ctx(thread_id, user)
+    repo = chat_channel_repo()
+    try:
+        read_seq = repo.mark_read(thread_id, user["id"], body.seq)
+    except pg.ReadBeyondThread as exc:
+        raise _error(422, "read_beyond_thread", last_seq=exc.last_seq) from exc
+    except pg.ThreadNotFound as exc:
+        raise _error(404, "thread_not_found") from exc
+    except pg.MemberNotFound as exc:
+        raise _error(404, "thread_not_found") from exc
+    thread = repo.get_thread(thread_id)
+    last_seq = int(thread["message_seq"]) if thread else read_seq
+    return {"thread_id": thread_id, "read_seq": read_seq, "last_seq": last_seq, "unread": max(last_seq - read_seq, 0)}
 
 
 def _mentions(text: str, slug: str | None) -> bool:
@@ -926,14 +1111,9 @@ def stop_turn(turn_id: str, user: dict = Depends(_person)) -> dict:
 
 @agent_router.get("/agents/{agent_slug}/allow-in-channels", response_model=ChatChannelAllowAgentOut)
 def get_allow_in_channels(agent_slug: str, user: dict = Depends(_person)) -> dict:
-    """Whether the agent's owner allows it to take part in Chat Channels, and in how many open channels it sits."""
+    """Whether the agent's owner allows it to take part in Chat Channels, how many open channels it sits in, and the names of those the owner currently belongs to."""
     agent = _owned_agent(agent_slug, user)
-    repo = chat_channel_repo()
-    return {
-        "agent_id": agent["id"],
-        "allowed": repo.agent_allows_channels(agent["id"]),
-        "channel_count": len(repo.list_channels_for_agent(agent["id"])),
-    }
+    return _allow_view(agent["id"], user["id"], chat_channel_repo().agent_allows_channels(agent["id"]))
 
 
 @agent_router.put("/agents/{agent_slug}/allow-in-channels", response_model=ChatChannelAllowAgentOut)
@@ -952,10 +1132,18 @@ def put_allow_in_channels(agent_slug: str, body: ChatChannelAllowAgentBody, user
         f"agent:{agent['id']}",
         {"allowed": body.allowed, "cancelled_turns": len(cancelled)},
     )
+    return _allow_view(agent["id"], user["id"], body.allowed)
+
+
+def _allow_view(agent_id: str, user_id: str, allowed: bool) -> dict:
+    repo = chat_channel_repo()
     return {
-        "agent_id": agent["id"],
-        "allowed": body.allowed,
-        "channel_count": len(repo.list_channels_for_agent(agent["id"])),
+        "agent_id": agent_id,
+        "allowed": allowed,
+        "channel_count": len(repo.list_channels_for_agent(agent_id)),
+        "channels": [
+            {"id": c["id"], "name": c["name"]} for c in repo.list_channels_for_agent_member(agent_id, user_id)
+        ],
     }
 
 

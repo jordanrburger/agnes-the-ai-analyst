@@ -316,3 +316,64 @@ def readable_refusal(channel: dict, user_id: str, items: list[dict]) -> tuple[st
     if user_id in gaps:
         return "channel_scope_not_shared", {}
     return None
+
+
+def runnable_channel_agents(user_id: str) -> list[dict]:
+    from src.repositories import agents_repo, resource_grants_repo
+
+    repo = agents_repo()
+    candidates = {a["id"]: a for a in repo.list_for_user(user_id)}
+    for agent_id in resource_grants_repo().list_resource_ids_for_user(user_id, ResourceType.AGENT.value):
+        if agent_id not in candidates:
+            agent = repo.get_by_id(agent_id)
+            if agent is not None:
+                candidates[agent_id] = agent
+    available = [
+        a
+        for a in candidates.values()
+        if a.get("deleted_at") is None
+        and a.get("status") != "scratch"
+        and agent_unavailable_code(a["id"]) is None
+        and user_may_run_agent(user_id, a["id"])
+    ]
+    return sorted(available, key=lambda a: (str(a.get("name") or "").lower(), a["id"]))
+
+
+def scope_options(user_id: str, agent_id: str) -> dict[str, list[dict]]:
+    from src.agent_scope_intersection import reach_resolver, resolve_agent_authority
+    from src.repositories import chat_channel_repo, data_packages_repo, file_corpora_repo, table_registry_repo
+    from src.repositories.chat_channels_pg import POLICY_OPEN
+
+    reach = reach_resolver()
+    authority = resolve_agent_authority(agent_id)
+
+    def allowed(resource_type: str) -> frozenset[str]:
+        return reach(user_id, resource_type) & frozenset(authority.get(resource_type, frozenset()))
+
+    tables = allowed(ResourceType.TABLE.value)
+    collections = allowed(ResourceType.COLLECTION.value)
+    keys = [(ResourceType.TABLE.value, rid) for rid in tables] + [
+        (ResourceType.COLLECTION.value, rid) for rid in collections
+    ]
+    states = chat_channel_repo().item_policy_states(keys)
+    open_tables = frozenset(rid for rid in tables if states.get((ResourceType.TABLE.value, rid)) == POLICY_OPEN)
+    open_collections = frozenset(
+        rid for rid in collections if states.get((ResourceType.COLLECTION.value, rid)) == POLICY_OPEN
+    )
+    table_names = dict(table_registry_repo().list_name_index())
+    members = data_packages_repo().list_member_ids_bulk()
+    packages = [
+        {"id": p["id"], "name": p["name"], "table_count": len(members.get(p["id"], []))}
+        for p in data_packages_repo().list(limit=1000)
+        if members.get(p["id"]) and all(tid in open_tables for tid in members[p["id"]])
+    ]
+    return {
+        "data_packages": packages,
+        "tables": [
+            {"id": rid, "name": table_names.get(rid) or rid}
+            for rid in sorted(open_tables, key=lambda r: (str(table_names.get(r) or r).lower(), r))
+        ],
+        "collections": [
+            {"id": c["id"], "name": c["name"]} for c in file_corpora_repo().list_all() if c["id"] in open_collections
+        ],
+    }
