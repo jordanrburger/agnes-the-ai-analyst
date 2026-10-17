@@ -1,49 +1,4 @@
 #!/usr/bin/env python3
-"""Pure functions for the Agnes release-cut.
-
-Why this exists
-----------------
-Per-PR release-cuts (the old rule: "the version bump + CHANGELOG rename ship
-in the same PR that earns the version") caused a structural race — two PRs
-racing to claim the same version number produce a duplicated ``## [X.Y.Z]``
-heading once merged, silently, because git's merge strategy matches the
-heading line as "the same" section on both sides and interleaves the bodies
-instead of conflicting (see ``docs/RELEASING.md`` § CHANGELOG merge hazards).
-
-The fix moves the cut out of feature PRs entirely: they only ever add a
-changelog entry — since #2295 a ``changelog.d/`` fragment, see below — and
-never the version bump or rename. This module
-is the cut logic as pure functions over file contents, so the workflow and a
-human both call the exact same code the unit tests pin — no divergent shell
-implementation to drift from the tests.
-
-Every cut also stamps a sha256 of the RELEASED region of ``CHANGELOG.md``
-(everything from the first ``## [X.Y.Z]`` heading onward) into
-``pyproject.toml``'s ``[tool.agnes] released_changelog_sha256`` — a second
-guard, orthogonal to the duplicate-heading one above, for a merge that writes
-a bullet INTO an already-released block instead of racing on the heading
-itself (#1918). ``tests/test_changelog_integrity.py`` checks the live
-CHANGELOG against that stored digest on every push.
-
-Since #2295 a feature PR does not even write to ``CHANGELOG.md``: it adds one
-small **fragment** file under ``changelog.d/`` (``### <Group>`` headings +
-bullets, see ``changelog.d/README.md``). Two PRs never touch the same file, so
-the one merge conflict that fired on every ``main`` sync is gone. The cut
-folds every fragment into ``[Unreleased]`` (:func:`merge_fragments`) right
-before the rename and deletes the fragment files, so the released
-``CHANGELOG.md`` looks exactly as it always did.
-
-Usage::
-
-    scripts/release_cut.py --rebaseline            # re-stamp the checksum after a deliberate, reviewed edit to released history — cuts nothing
-
-Exit codes: ``0`` success (including the no-op case: an empty ``[Unreleased]``
-is not an error, it just means there is nothing to cut today), ``1`` a real
-problem (malformed CHANGELOG, duplicate version heading, bad version string).
-
-Stdlib only, on purpose — no venv required to run it.
-"""
-
 from __future__ import annotations
 
 import argparse
@@ -719,7 +674,7 @@ def _apply_plan(plan: ReleaseCutPlan, args: argparse.Namespace) -> list[str]:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser = argparse.ArgumentParser(description="Cut an Agnes release: fold changelog.d into CHANGELOG.md and set the version.")
     parser.add_argument("--changelog", type=Path, default=Path("CHANGELOG.md"))
     parser.add_argument("--pyproject", type=Path, default=Path("pyproject.toml"))
     parser.add_argument("--server-json", type=Path, default=Path("server.json"))

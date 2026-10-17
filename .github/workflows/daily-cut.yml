@@ -48,6 +48,13 @@ jobs:
       # it). A cut is disposable and regenerable — 8 of the 15 before it were
       # closed and re-cut — so past STALE_AFTER_DAYS we close it and cut fresh
       # on current `main` rather than wait indefinitely.
+      - name: Refuse a version this run cannot cut
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          python3 scripts/release_cut.py --version "$VERSION" --dry-run --json > /dev/null
+
       - name: Skip, or replace a stale one, if an open release-cut PR exists
         id: existing
         env:
