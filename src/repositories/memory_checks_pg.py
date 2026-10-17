@@ -62,7 +62,8 @@ def _visible_source(reader: MemoryReader, table: Any) -> sa.ColumnElement:
     hidden_proposal = sa.exists().where(
         proposals.c.id == table.c.proposal_id, reader.proposal_clause(proposals).is_not(sa.true())
     )
-    return sa.not_(sa.or_(hidden_item, hidden_proposal))
+    has_source = sa.or_(table.c.item_id.is_not(None), table.c.proposal_id.is_not(None))
+    return sa.and_(has_source, sa.not_(sa.or_(hidden_item, hidden_proposal)))
 
 
 class MemoryChecksPgRepository:

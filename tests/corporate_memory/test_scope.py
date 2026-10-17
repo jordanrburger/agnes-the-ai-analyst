@@ -16,6 +16,8 @@ def test_scopes_parse_strictly_and_each_reader_admits_only_its_own():
         "agent:a/user:",
         "group:Finance Team",
         "user:" + "x" * 129,
+        "all\n",
+        "group:g1\n",
     ):
         with pytest.raises(ValueError):
             Scope.parse(bad)

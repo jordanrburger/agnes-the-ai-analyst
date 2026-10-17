@@ -38,7 +38,7 @@ class Scope:
 
     @classmethod
     def parse(cls, value: str) -> Scope:
-        match = _PATTERN.match(value or "")
+        match = _PATTERN.fullmatch(value or "")
         if match is None:
             raise ValueError(f"invalid memory scope: {value!r}")
         if match["group"]:
