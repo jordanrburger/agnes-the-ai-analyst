@@ -14,21 +14,31 @@ import {
 import { toast } from '../../patterns/toast'
 import {
   standingFailure,
+  standingFailureCode,
   standingKeys,
   type StandingApi,
   type StandingInstruction,
 } from './standing'
 
+interface EditFailure {
+  message: string
+  superseded: boolean
+}
+
 function EditInstructionDialog({
   initial,
   busy,
+  failure,
   onCancel,
   onSave,
+  onReload,
 }: {
   initial: string
   busy: boolean
+  failure: EditFailure | null
   onCancel: () => void
   onSave: (text: string) => void
+  onReload: () => void
 }) {
   const [draft, setDraft] = useState(initial)
   const text = draft.trim()
@@ -51,6 +61,16 @@ function EditInstructionDialog({
         minRows={3}
         maxRows={10}
       />
+      {failure && (
+        <p role="alert">
+          {failure.message}{' '}
+          {failure.superseded && (
+            <Button variant="secondary" size="small" onClick={onReload}>
+              Reload
+            </Button>
+          )}
+        </p>
+      )}
     </ConfirmAction>
   )
 }
@@ -109,6 +129,11 @@ export function StandingInstructions({
   const queryClient = useQueryClient()
   const key = standingKeys(agentId ?? '')
   const [editing, setEditing] = useState<StandingInstruction | null>(null)
+  const [editFailure, setEditFailure] = useState<EditFailure | null>(null)
+  const openEdit = (item: StandingInstruction | null) => {
+    setEditFailure(null)
+    setEditing(item)
+  }
   const list = useQuery({
     queryKey: key,
     queryFn: () => api.list(agentId ?? ''),
@@ -137,13 +162,17 @@ export function StandingInstructions({
     mutationFn: ({ id, text, revision }: { id: string; text: string; revision: string }) =>
       api.edit(agentId ?? '', id, text, revision),
     onSuccess: () => {
-      setEditing(null)
+      openEdit(null)
       return refresh()
     },
     onError: (e) => {
-      fail(e)
-      setEditing(null)
-      return refresh()
+      const code = standingFailureCode(e)
+      if (code === 'instruction_not_found') {
+        fail(e)
+        openEdit(null)
+        return refresh()
+      }
+      setEditFailure({ message: standingFailure(e), superseded: code === 'revision_superseded' })
     },
   })
   const remove = useMutation({
@@ -188,7 +217,7 @@ export function StandingInstructions({
         <span>{item.text}</span>{' '}
         <RowActions
           actions={[
-            { label: 'Edit', disabled: busy, onClick: () => setEditing(item) },
+            { label: 'Edit', disabled: busy, onClick: () => openEdit(item) },
             { label: 'Remove', disabled: busy, onClick: () => remove.mutate(item.id) },
           ]}
         />
@@ -232,8 +261,24 @@ export function StandingInstructions({
         <EditInstructionDialog
           initial={editing.text}
           busy={edit.isPending}
-          onCancel={() => setEditing(null)}
+          failure={editFailure}
+          onCancel={() => openEdit(null)}
           onSave={(text) => edit.mutate({ id: editing.id, text, revision: editing.revision_id })}
+          onReload={() => {
+            void api.list(agentId ?? '').then(
+              (fresh) => {
+                queryClient.setQueryData(key, fresh)
+                const latest = fresh.data.find((item) => item.id === editing.id)
+                if (latest) {
+                  setEditFailure(null)
+                  setEditing(latest)
+                } else {
+                  openEdit(null)
+                }
+              },
+              (e: Error) => fail(e),
+            )
+          }}
         />
       )}
     </>

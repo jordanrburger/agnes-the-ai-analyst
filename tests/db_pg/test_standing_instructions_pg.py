@@ -691,6 +691,18 @@ def test_an_edit_made_against_a_stale_revision_is_refused_and_a_chat_edit_stays_
     )
     assert refused.status_code == 422 and refused.json()["detail"]["code"] == "invalid_source"
 
+    from src.repositories import chat_message_repo
+
+    not_mine = chat_message_repo().append_message(
+        session_id=session.id, role="user", content="someone else", sender_email=OTHER
+    )
+    borrowed = world.client.patch(
+        _url(world, f"/{item['id']}"),
+        json={"text": "Answer in English", "source_session_id": session.id, "source_message_id": not_mine.id},
+        headers=headers,
+    )
+    assert borrowed.status_code == 422 and borrowed.json()["detail"]["code"] == "invalid_source"
+
     fresh = world.client.patch(
         _url(world, f"/{item['id']}"),
         json={

@@ -3998,7 +3998,7 @@
     if (!STANDING_ON) return Promise.resolve();
     var gen = ++standingGen;
     var agentId = a && a.id;
-    var st = { agentId: agentId, data: null, failed: !agentId, busy: false, editId: null, editText: '', editRevision: null, filter: '', newText: '', undo: null, error: '' };
+    var st = { agentId: agentId, data: null, failed: !agentId, busy: false, editId: null, editText: '', editRevision: null, editError: '', editSuperseded: false, filter: '', newText: '', undo: null, error: '' };
     standing = st;
     if (!agentId) return Promise.resolve();
     return standingFetch(agentId, 'standing-instructions').then(function (data) {
@@ -4022,6 +4022,10 @@
       return '<div class="ag-row"><div class="ag-row-body">' +
         '<label class="ag-field"><span>Instruction</span>' +
           '<textarea rows="3" maxlength="4000" data-ag-standing-input>' + esc(standing.editText) + '</textarea></label>' +
+        (standing.editError
+          ? '<div class="ag-note ag-note--err" role="alert">' + esc(standing.editError) +
+            (standing.editSuperseded ? ' <button type="button" class="ag-edit" data-ag-standing="reload-edit">Reload</button>' : '') + '</div>'
+          : '') +
         '<div class="ag-sch-foot">' +
           '<button type="button" class="cc-btn cc-btn--primary" data-ag-standing="save" data-id="' + esc(item.id) + '"' + (standing.busy ? ' disabled' : '') + '>Save changes</button>' +
           '<button type="button" class="cc-btn" data-ag-standing="cancel">Cancel</button>' +
@@ -4150,7 +4154,7 @@
     }).catch(function (err) {
       if (standing !== st) return;
       st.error = standingErrorText(err);
-      if (onFail) onFail();
+      if (onFail) onFail(err);
     }).then(function () {
       if (standing !== st) return;
       return standingFetch(st.agentId, 'standing-instructions').then(function (data) {
@@ -4188,9 +4192,21 @@
       st.editId = id;
       st.editText = item.text;
       st.editRevision = item.revision_id;
+      st.editError = '';
+      st.editSuperseded = false;
       refreshStanding();
       var field = document.querySelector('[data-ag-standing-input]');
       if (field) field.focus();
+    } else if (act === 'reload-edit') {
+      var latest = standingItem(st, st.editId);
+      if (latest) {
+        st.editRevision = latest.revision_id;
+        st.editError = '';
+        st.editSuperseded = false;
+      } else {
+        st.editId = null;
+      }
+      refreshStanding();
     } else if (act === 'cancel') {
       st.editId = null;
       refreshStanding();
@@ -4200,8 +4216,15 @@
       standingMutate(st, function () { return standingFetch(st.agentId, base + '/' + encodeURIComponent(id), 'PATCH', { text: edited, expected_revision_id: st.editRevision }); }, function () {
         st.editId = null;
         st.undo = null;
-      }, function () {
-        st.editId = null;
+      }, function (err) {
+        st.error = '';
+        if (err && err.code === 'instruction_not_found') {
+          st.editId = null;
+          st.error = standingErrorText(err);
+        } else {
+          st.editError = standingErrorText(err);
+          st.editSuperseded = !!err && err.code === 'revision_superseded';
+        }
       });
     } else if (act === 'remove') {
       standingMutate(st, function () { return standingFetch(st.agentId, base + '/' + encodeURIComponent(id), 'DELETE'); }, function (removed) {

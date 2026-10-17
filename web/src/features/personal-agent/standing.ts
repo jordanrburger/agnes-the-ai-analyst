@@ -23,6 +23,15 @@ const MESSAGES: Record<string, string> = {
   standing_instructions_disabled: 'Standing instructions are switched off.',
 }
 
+export function standingFailureCode(error: unknown): string | null {
+  if (error instanceof ApiError) {
+    const detail = error.detail
+    if (detail && typeof detail === 'object' && 'code' in detail)
+      return String((detail as { code: unknown }).code)
+  }
+  return null
+}
+
 export function standingFailure(error: unknown): string {
   if (error instanceof ApiError) {
     const detail = error.detail

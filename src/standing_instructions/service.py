@@ -123,7 +123,7 @@ def verify_chat_source(agent_id: str, person_user_id: str, session_id: str | Non
         session is None
         or str(getattr(session, "agent_id", "") or "") != str(agent_id)
         or resolver.person_id_for(session) != str(person_user_id)
-        or not chat_message_repo().has_message(session_id, message_id)
+        or not chat_message_repo().has_message(session_id, message_id, sender_email=session.user_email)
     ):
         raise InstructionRefused("invalid_source")
 
