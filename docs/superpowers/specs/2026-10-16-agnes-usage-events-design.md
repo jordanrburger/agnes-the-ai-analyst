@@ -79,7 +79,7 @@ same columns.
 | `agent_slug` | text null | the agent profile involved |
 | `tool_name` | text null | `tool.called` only |
 | `duration_ms` | int null | |
-| `ok` | bool | |
+| `ok` | bool null | live rows always set; `NULL` only on a backfill row whose source kept no outcome (an `mcp.tool_call` audit row written before 2026-09-08, when the audit gained `result`) — error rates divide by `ok IS NOT NULL` |
 | `error_type` | text null | an exception class, an error code or an outcome word; never a message |
 | `trigger` | text null | agents: `manual` / `chat` / `schedule` / `webhook` / `delegation` / `api` / `event` (the `agent_runs.trigger_kind` values) |
 | `attrs` | jsonb | closed key list (§1.3) |
@@ -449,7 +449,7 @@ job holds a lease.
 | `artifact_comment_threads`, `_replies` | `artifact.commented` | author | — |
 | `artifact_reads`, `artifact_usage_events` (reads) | `artifact.opened` | reader where recorded | opens before readership or telemetry was on |
 | `agent_runs` | `agent.run_ended` (every column) | all | — |
-| `audit_log` `mcp.tool_call` | `tool.called` (`params.tool`, `result`, `duration_ms`, `driven_by`), `source_ref=("audit_log", id)` — distinct from the live key, hence the `live_since` bound | person, `client_kind='mcp'` | `client_name`, error payloads (§9c) |
+| `audit_log` `mcp.tool_call` | `tool.called` (`params.tool`, `result`, `duration_ms`, `driven_by`), `source_ref=("audit_log", id)` — distinct from the live key, hence the `live_since` bound; `ok` is `NULL` for rows with no `result` and no `params.status` (written before the audit carried a result, 2026-09-08) | person, `client_kind='mcp'` | `client_name`, error payloads (§9c) |
 | not backfillable | `agent.proposal_decided`, `artifact.data_refreshed` failures and durations, `client_name` | | |
 
 The one-off export delivered to the request's owner is this logic as SQL
@@ -508,7 +508,11 @@ g. **Opens for every artifact** through `_record_read`, anonymous reads with no
    person, the existing 15-minute `(artifact, reader)` dedupe folded into
    `event_id`.
 h. **Stubs never act.** `record` treats `users.kind != 'human'` and inactive
-   store stubs as `system`.
+   store stubs as `system`, and so does the backfill wherever it resolves a
+   person by e-mail (`chat_sessions.user_email`, `chat_messages.sender_email`):
+   the system accounts (`scheduler`, `semantic-drafter`, the memory runners)
+   own hundreds of API chat sessions on a live instance and would otherwise
+   count as one very active person.
 
 ## 10. Privacy
 
