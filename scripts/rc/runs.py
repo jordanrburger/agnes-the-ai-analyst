@@ -10,6 +10,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from collections.abc import Callable, Sequence
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -77,19 +78,49 @@ class GitHub:
                 return items
             page += 1
 
-    def latest_successful_run(self, repo: str, workflow: str) -> dict[str, Any] | None:
+    def latest_successful_run(self, repo: str, workflow: str, *, branch: str, event: str) -> dict[str, Any] | None:
         data = self.get(
             f"/repos/{repo}/actions/workflows/{urllib.parse.quote(workflow)}/runs",
-            {"status": "success", "per_page": 1},
+            {"status": "success", "branch": branch, "event": event, "per_page": 1},
         )
         found = data.get("workflow_runs") or []
         return found[0] if found else None
+
+    def run_jobs(self, repo: str, run_id: int) -> list[dict[str, Any]]:
+        return self._pages(f"/repos/{repo}/actions/runs/{run_id}/jobs", "jobs", {})
 
     def latest_artifact(self, repo: str, name: str) -> dict[str, Any] | None:
         artifacts = self._pages(f"/repos/{repo}/actions/artifacts", "artifacts", {"name": name})
         live = [artifact for artifact in artifacts if not artifact.get("expired")]
         live.sort(key=lambda artifact: str(artifact.get("created_at") or ""), reverse=True)
         return live[0] if live else None
+
+
+def unusable_reason(
+    run: dict[str, Any],
+    jobs: Sequence[dict[str, Any]],
+    *,
+    branch: str,
+    event: str,
+    job: str,
+    max_age: timedelta,
+    now: datetime,
+) -> str | None:
+    if run.get("head_branch") != branch:
+        return f"run {run.get('id')} ran on {run.get('head_branch')!r}, not {branch!r}"
+    if run.get("event") != event:
+        return f"run {run.get('id')} was started by {run.get('event')!r}, not {event!r}"
+    if run.get("status") != "completed" or run.get("conclusion") != "success":
+        return f"run {run.get('id')} did not complete successfully"
+    try:
+        created = datetime.fromisoformat(str(run.get("created_at")))
+    except ValueError:
+        return f"run {run.get('id')} has no readable creation time"
+    if created.tzinfo is None or now - created > max_age:
+        return f"run {run.get('id')} started at {run.get('created_at')}, more than {max_age} ago"
+    if not any(item.get("name") == job and item.get("conclusion") == "success" for item in jobs):
+        return f"run {run.get('id')} has no successful job {job!r}"
+    return None
 
 
 def _write_output(values: dict[str, str]) -> None:
@@ -109,8 +140,22 @@ def _github(args: argparse.Namespace) -> GitHub:
 
 
 def _cmd_latest(args: argparse.Namespace) -> int:
-    run = _github(args).latest_successful_run(args.repo, args.workflow)
+    github = _github(args)
+    run = github.latest_successful_run(args.repo, args.workflow, branch=args.branch, event=args.event)
     if run is None or not run.get("id"):
+        reason: str | None = f"no successful {args.event} run of {args.workflow} on {args.branch}"
+    else:
+        reason = unusable_reason(
+            run,
+            github.run_jobs(args.repo, int(run["id"])),
+            branch=args.branch,
+            event=args.event,
+            job=args.job,
+            max_age=timedelta(hours=args.max_age_hours),
+            now=datetime.now(UTC),
+        )
+    if run is None or reason is not None:
+        print(f"::warning::runs: {reason}")
         _write_output({"found": "false", "run_id": "", "run_url": ""})
     else:
         _write_output({"found": "true", "run_id": str(run["id"]), "run_url": str(run.get("html_url") or "")})
@@ -137,8 +182,15 @@ def main(argv: Sequence[str] | None = None) -> int:
         command.add_argument("--token-env", required=True, help="the environment variable holding the token")
         command.add_argument("--timeout-s", required=True, type=float, help="seconds per GitHub request")
     latest = sub.choices["latest"]
-    latest.description = "Write found, run_id and run_url of the newest successful run of a workflow."
+    latest.description = (
+        "Write found, run_id and run_url of the newest successful run of a workflow on a branch, started by an "
+        "event, whose named job succeeded and that is not older than a maximum age."
+    )
     latest.add_argument("--workflow", required=True, help="the workflow file name, e.g. rc-baseline.yml")
+    latest.add_argument("--branch", required=True, help="the only branch whose runs count")
+    latest.add_argument("--event", required=True, help="the only event whose runs count, e.g. workflow_dispatch")
+    latest.add_argument("--job", required=True, help="the job that must have succeeded in the run")
+    latest.add_argument("--max-age-hours", required=True, type=float, help="the oldest run that still counts")
     artifact = sub.choices["artifact"]
     artifact.description = "Write found and run_id of the run that holds the newest unexpired artifact of a name."
     artifact.add_argument("--name", required=True, help="the artifact name")

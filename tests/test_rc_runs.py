@@ -5,6 +5,7 @@ import io
 import json
 import sys
 import urllib.error
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
@@ -44,11 +45,11 @@ def test_latest_successful_run_asks_for_the_newest_success_and_sends_the_token()
         )
 
     github = runs.GitHub("https://api.github.com", "tok", 9, opener)
-    assert github.latest_successful_run("o/r", "rc-baseline.yml")["id"] == 7
+    assert github.latest_successful_run("o/r", "rc-baseline.yml", branch="main", event="workflow_dispatch")["id"] == 7
     assert seen == [
         (
             "/repos/o/r/actions/workflows/rc-baseline.yml/runs",
-            {"status": ["success"], "per_page": ["1"]},
+            {"status": ["success"], "branch": ["main"], "event": ["workflow_dispatch"], "per_page": ["1"]},
             "Bearer tok",
             9,
         )
@@ -59,7 +60,46 @@ def test_latest_successful_run_is_none_without_a_success():
     github = runs.GitHub(
         "https://api.github.com", "t", 1, lambda request, timeout_s: FakeResponse(b'{"workflow_runs": []}')
     )
-    assert github.latest_successful_run("o/r", "rc-baseline.yml") is None
+    assert github.latest_successful_run("o/r", "rc-baseline.yml", branch="main", event="workflow_dispatch") is None
+
+
+NOW = datetime(2026, 10, 16, 12, 0, tzinfo=UTC)
+JOB = "Run tests/remote on qa-baseline"
+BASELINE = {
+    "id": 7,
+    "head_branch": "main",
+    "event": "workflow_dispatch",
+    "status": "completed",
+    "conclusion": "success",
+    "created_at": "2026-10-16T08:00:00Z",
+}
+JOBS = [{"name": JOB, "conclusion": "success"}]
+
+
+def _unusable(run=BASELINE, jobs=JOBS):
+    return runs.unusable_reason(
+        run, jobs, branch="main", event="workflow_dispatch", job=JOB, max_age=timedelta(hours=24), now=NOW
+    )
+
+
+def test_a_fresh_main_dispatch_whose_job_passed_is_a_baseline():
+    assert _unusable() is None
+
+
+@pytest.mark.parametrize(
+    ("run", "jobs", "fragment"),
+    [
+        ({**BASELINE, "head_branch": "feature/x"}, JOBS, "not 'main'"),
+        ({**BASELINE, "event": "push"}, JOBS, "not 'workflow_dispatch'"),
+        ({**BASELINE, "conclusion": "failure"}, JOBS, "did not complete successfully"),
+        ({**BASELINE, "created_at": "2026-10-15T11:59:00Z"}, JOBS, "ago"),
+        ({**BASELINE, "created_at": "2026-10-16T08:00:00"}, JOBS, "ago"),
+        (BASELINE, [{"name": JOB, "conclusion": "failure"}], "no successful job"),
+        (BASELINE, [{"name": "Other", "conclusion": "success"}], "no successful job"),
+    ],
+)
+def test_a_run_that_is_not_a_trustworthy_baseline_is_refused(run, jobs, fragment):
+    assert fragment in _unusable(run, jobs)
 
 
 def test_github_client_maps_http_errors_without_the_token():
@@ -68,7 +108,7 @@ def test_github_client_maps_http_errors_without_the_token():
 
     github = runs.GitHub("https://api.github.com", "secret-token-value", 1, opener)
     with pytest.raises(runs.GitHubError) as caught:
-        github.latest_successful_run("o/r", "rc-baseline.yml")
+        github.latest_successful_run("o/r", "rc-baseline.yml", branch="main", event="workflow_dispatch")
     assert caught.value.status == 404
     assert "secret-token-value" not in str(caught.value)
 
