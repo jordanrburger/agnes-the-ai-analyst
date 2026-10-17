@@ -5,10 +5,10 @@ from dataclasses import dataclass
 from typing import Any
 
 from src.company_decisions import notify, request_notify, service
-from src.company_decisions.contradictions import propose_retirements
+from src.company_decisions.contradictions import propose_retirements, qualifying_items
 from src.company_decisions.errors import DecisionError
 from src.company_decisions.request_links import question_upsert
-from src.company_decisions.rights import owned_domain_ids, owns
+from src.company_decisions.rights import owned_domain_ids, owns, reaches
 from src.company_decisions.routing import owners_for
 from src.repositories import company_decisions_repo, decision_requests_repo, memory_domains_repo
 from src.repositories.company_decisions_pg import ACTIVE, PENDING
@@ -40,6 +40,10 @@ class Caller:
     person_credential: bool
     owned: set[str] | None
     via: str
+    audience: Any = None
+
+    def reaches(self, domain_id: str | None) -> bool:
+        return self.audience is not None and reaches(self.audience, domain_id)
 
     @property
     def admin(self) -> bool:
@@ -48,10 +52,18 @@ class Caller:
 
 def caller_for(user: Any, *, person_credential: bool, via: str) -> Caller:
     from src.audit_helpers import identity_for_audit
+    from src.corporate_memory.delivery import audience_for
 
     person, _email = identity_for_audit(user)
     owned = owned_domain_ids(user) if person_credential else set()
-    return Caller(user=user, person_id=person, person_credential=person_credential, owned=owned, via=via)
+    return Caller(
+        user=user,
+        person_id=person,
+        person_credential=person_credential,
+        owned=owned,
+        via=via,
+        audience=audience_for(user),
+    )
 
 
 def _state(fn: Any, *args: Any, **kwargs: Any) -> Any:
@@ -65,16 +77,24 @@ def _voters(request_id: str) -> set[str]:
     return set(decision_requests_repo().voters(request_id))
 
 
+def _own_request(caller: Caller, request: dict[str, Any]) -> bool:
+    if caller.person_id is None or caller.person_id != request["requested_by"]:
+        return False
+    return caller.person_credential or caller.reaches(request["domain_id"])
+
+
 def can_see(caller: Caller, request: dict[str, Any], voters: set[str] | None = None) -> bool:
-    if request["status"] == DRAFT:
-        return caller.person_id is not None and caller.person_id == request["requested_by"]
-    if caller.person_id is not None and caller.person_id == request["requested_by"]:
-        return True
+    if request["status"] == DRAFT or _own_request(caller, request):
+        return _own_request(caller, request)
     if caller.person_credential and owns(caller.owned, request["domain_id"]):
         return True
-    if caller.person_id is None:
+    if caller.person_id is None or not caller.reaches(request["domain_id"]):
         return False
     return caller.person_id in (voters if voters is not None else _voters(request["id"]))
+
+
+def redacted(request: dict[str, Any]) -> dict[str, Any]:
+    return {**request, "context": None, "readings": [], "origin_ref": None}
 
 
 def can_decide(caller: Caller, request: dict[str, Any]) -> bool:
@@ -89,13 +109,25 @@ def get_request(caller: Caller, request_id: str) -> dict[str, Any]:
 
 
 def list_requests(
-    caller: Caller, *, scope: str, status: str, domain_id: str | None, q: str | None, limit: int, offset: int
+    caller: Caller,
+    *,
+    scope: str,
+    status: str | None,
+    domain_id: str | None,
+    q: str | None,
+    limit: int,
+    offset: int,
 ) -> tuple[list[dict[str, Any]], bool]:
     if scope == "all" and not caller.admin:
         raise DecisionError("admin_required", 403)
     if scope == "routed" and not caller.person_credential:
         return [], False
-    statuses = list(STATUSES) if status == "all" else [status]
+    if status == "all":
+        statuses = list(STATUSES)
+    elif status:
+        statuses = [status]
+    else:
+        statuses = [OPEN, DRAFT] if scope == "mine" else [OPEN]
     rows = decision_requests_repo().list_for(
         scope=scope,
         user_id=caller.person_id,
@@ -106,6 +138,8 @@ def list_requests(
         limit=limit + 1,
         offset=offset,
     )
+    if scope == "mine":
+        rows = [r for r in rows if _own_request(caller, r) or (r["status"] != DRAFT and caller.reaches(r["domain_id"]))]
     return rows[:limit], len(rows) > limit
 
 
@@ -129,7 +163,7 @@ def _domain(domain_id: str | None) -> str | None:
     return domain_id
 
 
-def _origin(caller: Caller, payload: dict[str, Any]) -> tuple[str, str, str | None]:
+def _origin(caller: Caller, payload: dict[str, Any]) -> tuple[str, str | None, str, str | None]:
     question_id = payload.get("open_question_id")
     review_id = payload.get("review_decision_id")
     if question_id and review_id:
@@ -143,28 +177,28 @@ def _origin(caller: Caller, payload: dict[str, Any]) -> tuple[str, str, str | No
             question = find_open_question(question_id)
         except OpenQuestionError as exc:
             raise DecisionError(exc.code, exc.status) from exc
-        return question.subject, ORIGIN_OPEN_QUESTION, question.question_id
+        return question.subject, question.question_key, ORIGIN_OPEN_QUESTION, question.question_id
     text = " ".join(str(payload.get("question") or "").split())
     if not text:
         raise DecisionError("empty_question", 422)
     if review_id:
         reviewed = service.get_decision(caller.user, review_id, person_credential=caller.person_credential)
-        return text, ORIGIN_DECISION_REVIEW, reviewed["id"]
-    return text, ORIGIN_PERSON if caller.person_credential else ORIGIN_AGENT, None
+        return text, None, ORIGIN_DECISION_REVIEW, reviewed["id"]
+    return text, None, ORIGIN_PERSON if caller.person_credential else ORIGIN_AGENT, None
 
 
 def file_request(caller: Caller, payload: dict[str, Any]) -> tuple[dict[str, Any], str]:
     if caller.person_id is None:
         raise DecisionError("person_required", 403)
     _check_rate(caller.person_id)
-    question, origin, origin_ref = _origin(caller, payload)
+    question, key, origin, origin_ref = _origin(caller, payload)
     readings = list(payload.get("readings") or [])
     if len(readings) > MAX_READINGS:
         raise DecisionError("too_many_readings", 422)
     row = {
         "id": new_request_id(),
         "question": question[:500],
-        "question_key": decision_requests_repo().question_key(question),
+        "question_key": key if key is not None else decision_requests_repo().question_key(question),
         "context": payload.get("context"),
         "readings": readings,
         "domain_id": _domain(payload.get("domain_id")),
@@ -189,10 +223,10 @@ def confirm_request(caller: Caller, request_id: str) -> tuple[dict[str, Any], st
     draft = get_request(caller, request_id)
     if draft["status"] != DRAFT:
         raise DecisionError("not_a_draft", 409)
-    opened, folded = _state(decision_requests_repo().confirm_draft, request_id, caller.person_id, caller.via)
+    opened, folded, voted = _state(decision_requests_repo().confirm_draft, request_id, caller.person_id, caller.via)
     request_notify.draft_settled(draft, "Confirmed")
     if folded:
-        return opened, OUTCOME_VOTED
+        return opened, OUTCOME_VOTED if voted else OUTCOME_ALREADY_VOTED
     request_notify.routed(opened, owners_for(opened["domain_id"]).user_ids, caller.person_id)
     return opened, OUTCOME_CREATED
 
@@ -273,6 +307,7 @@ def decide_request(caller: Caller, request_id: str, payload: dict[str, Any]) -> 
         "source_refs": _source_refs(request, payload),
     }
     row, _predecessor = service.prepare_record(caller.user, record_payload)
+    contradicted = qualifying_items(caller.user, row["domain_id"], payload.get("contradicted_item_ids") or [])
     row = {**row, "request_id": request_id, "question_key": request["question_key"]}
     upsert = question_upsert(request["question_key"], row["decided_by_user_id"])
     updated, decision = _state(
@@ -286,7 +321,7 @@ def decide_request(caller: Caller, request_id: str, payload: dict[str, Any]) -> 
     if decision["status"] == PENDING:
         notify.confirmation_requested(decision)
         return updated, decision
-    propose_retirements(caller.user, decision, payload.get("contradicted_item_ids") or [], caller.person_id)
+    propose_retirements(decision, contradicted, caller.person_id)
     request_notify.resolved(updated, decision, caller.person_id)
     return updated, decision
 

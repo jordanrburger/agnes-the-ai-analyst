@@ -63,7 +63,11 @@ def list_requests(
     scope: str = typer.Option(
         "mine", "--scope", help="mine (default: filed or voted on), routed (domains you decide for) or all (admins)"
     ),
-    status: str = typer.Option("open", "--status", help="open (default), draft, decided, declined, withdrawn or all"),
+    status: str = typer.Option(
+        "",
+        "--status",
+        help="open, draft, decided, declined, withdrawn or all (default: open and drafts for mine, open otherwise)",
+    ),
     domain: str = typer.Option("", "--domain", help="Only this memory domain id"),
     limit: int = typer.Option(50, "--limit", help="Page size, 1-200"),
     offset: int = typer.Option(0, "--offset", help="Skip this many requests"),
@@ -72,7 +76,7 @@ def list_requests(
     """List decision requests you can see."""
     params = {
         "scope": scope,
-        "status": status,
+        **({"status": status} if status else {}),
         "limit": limit,
         "offset": offset,
         **({"domain_id": domain} if domain else {}),

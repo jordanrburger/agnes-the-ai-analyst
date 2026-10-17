@@ -1,11 +1,14 @@
 from __future__ import annotations
 
+import logging
 from collections.abc import Callable
 from typing import Any
 
 from sqlalchemy.engine import Connection
 
 from src.company_decisions import request_notify
+
+logger = logging.getLogger(__name__)
 
 Hook = Callable[[Connection, dict[str, Any]], None]
 
@@ -20,6 +23,11 @@ def question_upsert(question_key: str, decided_by: str | None) -> Callable[[Conn
     threads = questions.threads(question_key, prompt_version=SIGNALS_PROMPT_VERSION)
 
     def upsert(conn: Connection, decision_id: str) -> None:
+        existing = questions.get(question_key, conn=conn)
+        if existing is not None and existing["status"] != QUESTION_DECIDED:
+            considered = set(existing.get("considered_threads") or [])
+            if not set(threads) - considered:
+                return
         questions.decide(
             question_key=question_key,
             question_id=question_id_for(question_key),
@@ -65,3 +73,12 @@ def announce_answered(decision: dict[str, Any], actor_id: str | None) -> None:
     request = decision_requests_repo().get(decision["request_id"])
     if request is not None and request["status"] == "decided" and request["decision_id"] == decision["id"]:
         request_notify.resolved(request, decision, actor_id)
+
+
+def follow_replacement(old_id: str, new_id: str | None) -> None:
+    try:
+        from src.repositories import memory_open_questions_repo
+
+        memory_open_questions_repo().repoint_decision(old_id, new_id)
+    except Exception:
+        logger.exception("decided questions could not follow decision %s to %s", old_id, new_id)

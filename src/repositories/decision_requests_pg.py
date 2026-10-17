@@ -169,7 +169,7 @@ class DecisionRequestsPgRepository:
                 conn.execute(sa.insert(self._t).values(**{**row, "status": DRAFT}).returning(*self._t.c)).one()._mapping
             )
 
-    def confirm_draft(self, request_id: str, user_id: str, via: str) -> tuple[dict[str, Any], bool]:
+    def confirm_draft(self, request_id: str, user_id: str, via: str) -> tuple[dict[str, Any], bool, bool]:
         for _ in range(_FILE_RETRIES):
             try:
                 with self._engine.begin() as conn:
@@ -178,12 +178,12 @@ class DecisionRequestsPgRepository:
                         raise RequestStateError("not_the_requester")
                     existing = self._open_for_key(conn, draft["question_key"])
                     if existing is not None:
-                        self._vote(conn, existing["id"], user_id, via)
+                        voted = self._vote(conn, existing["id"], user_id, via)
                         conn.execute(sa.delete(self._t).where(self._t.c.id == request_id))
-                        return existing, True
+                        return existing, True, voted
                     opened = self._update(conn, request_id, status=OPEN, confirmed_at=sa.func.now())
                     self._vote(conn, request_id, user_id, via)
-                    return opened, False
+                    return opened, False, True
             except IntegrityError:
                 continue
         raise RequestStateError("filing_did_not_settle")
@@ -237,7 +237,9 @@ class DecisionRequestsPgRepository:
 
     def move(self, request_id: str, domain_id: str | None) -> dict[str, Any]:
         with self._engine.begin() as conn:
-            self._require(conn, request_id, OPEN)
+            request = self._require(conn, request_id, OPEN)
+            if request["pending_decision_id"] is not None:
+                raise RequestStateError("decision_pending")
             return self._update(conn, request_id, domain_id=domain_id)
 
     def decide(
