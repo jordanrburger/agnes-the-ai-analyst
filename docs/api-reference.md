@@ -6016,7 +6016,6 @@ field ever being non-empty.
   the same `409 teardown_failed` — with the same `reason` vocabulary — when
   that cannot be confirmed, leaving the conversation live and visible.
   `{"archived": false}` tears nothing down and is never refused for it.
-- /api/chat/sessions/{chat_id}/release — `POST`. Stops the conversation's sandbox without archiving it (`409 teardown_failed` when that cannot be confirmed); the row and history stay. The web page calls it when it leaves an empty conversation that cannot be archived, such as a main conversation.
 - /api/chat/sessions/{chat_id}/cost
 - /api/chat/sessions/{chat_id}/feedback
 - /api/chat/sessions/{chat_id}/next-actions/accept

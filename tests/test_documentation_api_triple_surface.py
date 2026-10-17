@@ -3739,10 +3739,6 @@ _EXEMPT: dict[str, str] = {
         "own conversations (the plain DELETE's soft-archive state, named and "
         "reversible); no analyst CLI/MCP analogue"
     ),
-    "/api/chat/sessions/{chat_id}/release": (
-        "web chat-page housekeeping — stops the sandbox of an empty conversation the "
-        "caller is leaving without archiving it; no analyst CLI/MCP analogue"
-    ),
     "/api/chat/sessions/{chat_id}/permanent": (
         "web chats-page affordance — permanently deletes one of the caller's "
         "own conversations and its messages; no analyst CLI/MCP analogue"

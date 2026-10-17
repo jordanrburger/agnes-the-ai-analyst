@@ -7266,14 +7266,12 @@ async function _releaseEmptyCurrentSession() {
   if (!currentChatId || _sessionHasTurns || !_sessionEmptyConfirmed) return;
   const leaving = currentChatId;
   const leavingMeta = _sessionsCache.find(s => s.id === leaving);
-  const leavingMain = !!leavingMeta && leavingMeta.agent_thread === "main";
+  if (leavingMeta && leavingMeta.agent_thread === "main") return;
   try {
-    await (leavingMain
-      ? api(`/api/chat/sessions/${leaving}/release`, { method: "POST", body: "{}" })
-      : api(`/api/chat/sessions/${leaving}/archived`, {
-          method: "PUT",
-          body: JSON.stringify({ archived: true }),
-        }));
+    await api(`/api/chat/sessions/${leaving}/archived`, {
+      method: "PUT",
+      body: JSON.stringify({ archived: true }),
+    });
   } catch (err) {
     console.warn("chat: could not release the empty session being left", err);
   }

@@ -2147,41 +2147,6 @@ async def set_session_archived(
     return {"id": chat_id, "archived": body.archived}
 
 
-class SessionReleasedResponse(BaseModel):
-    id: str
-
-
-@router.post("/sessions/{chat_id}/release", response_model=SessionReleasedResponse)
-async def release_session_runtime(
-    chat_id: str,
-    request: Request,
-    user: dict = Depends(require_chat_access),
-):
-    """Stop the sandbox of one of the caller's conversations without archiving it.
-
-    Used when the web client leaves an empty conversation that must stay (an agent's main
-    conversation cannot be archived). The row and its history are untouched and the next
-    message starts a fresh sandbox. Idempotent; 404 for a conversation that is not the caller's.
-    """
-    _reject_restricted_principal(user, "release a conversation")
-    s = await asyncio.to_thread(lambda: _get_repo(request).get_session(chat_id))
-    if s is None or s.user_email != user["email"]:
-        raise HTTPException(404)
-    if s.message_count > 0:
-        raise HTTPException(409, detail={"code": "session_active"})
-    mgr = getattr(request.app.state, "chat_manager", None)
-    if mgr is None or not mgr.hosts_session(chat_id):
-        raise HTTPException(409, detail={"code": "session_active"})
-    try:
-        released = await mgr.release_idle_conversation(chat_id, reason="user_release")
-    except Exception:
-        logger.exception("release of %s failed", chat_id)
-        raise _teardown_failed("kill_failed", operation="released") from None
-    if not released:
-        raise HTTPException(409, detail={"code": "session_active"})
-    return {"id": chat_id}
-
-
 def fence_runs_before_teardown(session_ids: list[str], *, user_id: str | None = None) -> None:
     from src.repositories import agent_runs_repo
 

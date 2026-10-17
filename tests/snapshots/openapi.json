@@ -63543,19 +63543,6 @@
         "title": "SessionPinnedResponse",
         "type": "object"
       },
-      "SessionReleasedResponse": {
-        "properties": {
-          "id": {
-            "title": "Id",
-            "type": "string"
-          }
-        },
-        "required": [
-          "id"
-        ],
-        "title": "SessionReleasedResponse",
-        "type": "object"
-      },
       "SessionRenamedResponse": {
         "description": "``PUT /api/chat/sessions/{chat_id}/title``: the session's new title.",
         "properties": {
@@ -126109,71 +126096,6 @@
           }
         },
         "summary": "Prepare Session",
-        "tags": [
-          "chat"
-        ]
-      }
-    },
-    "/api/chat/sessions/{chat_id}/release": {
-      "post": {
-        "description": "Stop the sandbox of one of the caller's conversations without archiving it.\n\nUsed when the web client leaves an empty conversation that must stay (an agent's main\nconversation cannot be archived). The row and its history are untouched and the next\nmessage starts a fresh sandbox. Idempotent; 404 for a conversation that is not the caller's.",
-        "operationId": "release_session_runtime_api_chat_sessions__chat_id__release_post",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "chat_id",
-            "required": true,
-            "schema": {
-              "title": "Chat Id",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/SessionReleasedResponse"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "401": {
-            "description": "Not authenticated"
-          },
-          "403": {
-            "description": "Insufficient permissions"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Release Session Runtime",
         "tags": [
           "chat"
         ]
