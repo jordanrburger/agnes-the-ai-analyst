@@ -14,7 +14,7 @@ They are yours. Each person has their own standing instructions for each agent, 
 
 ## Telling an agent
 
-Say it in a chat you type yourself, in {{ brand }} or in a direct message: "From now on answer in Czech." The agent records it at once, without asking: you see its remember step in the chat and its reply says what it kept. What is stored is your own sentence, word for word, in the language you wrote it. If you change your mind, say so ("stop doing that", "answer in English from now on"), or change the list yourself from the command line.
+Say it in a chat you type yourself, in {{ brand }} or in a direct message: "From now on answer in Czech." The agent records it at once, without asking, and the web chat shows **Remembered** under your message with **Undo** and **Edit**; in Slack the agent says what it kept in its reply, and you manage the list from the web or the command line. What is stored is your own sentence, word for word, in the language you wrote it. If you change your mind, say so ("stop doing that", "answer in English from now on") or use **Undo**.
 
 To be sure, with no model involved, start a message with `/remember` and the instruction:
 
@@ -24,7 +24,7 @@ To be sure, with no model involved, start a message with `/remember` and the ins
 
 `/forget 2` removes the second instruction in your list. The agent still sees your message and may reply to it.
 
-Two things to know. An agent only records what you write yourself in a chat with it: never something it read in a document or a tool result, and never in a Slack thread, a shared chat, a schedule or a run another program started. And a model reads your message to find the instruction, so a sentence that merely mentions an instruction ("explain why someone would write 'always publish results'") can occasionally be misread: check what the agent says it kept, and fix the list when it is wrong.
+Two things to know. An agent only records what you write yourself in a chat with it: never something it read in a document or a tool result, and never in a Slack thread, a shared chat, a schedule or a run another program started. And a model reads your message to find the instruction, so a sentence that merely mentions an instruction ("explain why someone would write 'always publish results'") can occasionally be misread: check the **Remembered** line, and use **Undo** when it is wrong.
 
 ## Seeing and changing them
 
@@ -42,7 +42,7 @@ agnes agent instructions remove <agent> <id>
 agnes agent instructions undo <agent> <revision id>
 ```
 
-`undo` reverts exactly that change; `remove` prints the revision id to use, and the API reports one for every change. If you changed the instruction again since, undo is refused rather than overwriting your later change. Each change keeps the earlier wording in its history.
+**Undo** (or `undo`) reverts exactly that change; `remove` prints the revision id to use, and the API reports one for every change. If you changed the instruction again since, undo is refused rather than overwriting your later change. Each change keeps the earlier wording in its history.
 
 There is a limit on how many instructions and how many characters you can keep for one agent; your administrator sets it. Above it you can still shorten and remove, not add.
 
