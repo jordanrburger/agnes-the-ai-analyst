@@ -290,6 +290,7 @@ remove_superseded_images() {
     local env_snapshot in_use keep_ids protected ref id repo line img_ref img_id
     local -a configured_refs gc_refs
     env_snapshot="$(cat /opt/agnes/.env 2>/dev/null)" || return 0
+    grep -qE '^[[:space:]]*(export[[:space:]]+)?[A-Z0-9_]+_IMAGE[[:space:]]*:' <<< "$env_snapshot" && return 0
     mapfile -t configured_refs < <(
         printf '%s\n' "$IMAGE"
         _env_snapshot_values '[A-Z0-9_]+_IMAGE' <<< "$env_snapshot"
@@ -302,11 +303,11 @@ remove_superseded_images() {
     keep_ids=""
     protected=""
     for ref in "${configured_refs[@]}" "${gc_refs[@]}"; do
-        case "$ref" in *'$'* | *'#'* | *[[:space:]]* | sha256:*) return 0 ;; esac
-        [[ "$ref" =~ ^[0-9a-f]{12,64}$ ]] && return 0
+        case "$ref" in *'$'* | *'#'* | *[[:space:]]*) return 0 ;; esac
     done
     for ref in "${configured_refs[@]}"; do
         [ -n "$ref" ] || continue
+        keep_ids+="$(docker image inspect -f '{{.Id}}' "$ref" 2>/dev/null || true)"$'\n'
         ref="$(_normalize_image_ref "$ref")"
         protected+="$ref"$'\n'
         id="$(_local_image_id "$ref")" || return 0
