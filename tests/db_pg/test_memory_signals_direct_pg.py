@@ -191,4 +191,4 @@ def test_count_direct_since_counts_one_users_recent_captures(repo):
         )
     since = datetime.now(UTC) - timedelta(hours=1)
     assert repo.count_direct_since(origin="explicit_capture", user_id="u1", since=since, reader=MemoryReader.organisation()) == 2
-    assert repo.count_direct_since(origin="explicit_capture", user_id="u2", since=since) == 0
+    assert repo.count_direct_since(origin="explicit_capture", user_id="u2", since=since, reader=MemoryReader.organisation()) == 0

@@ -73,8 +73,8 @@ def test_listing_by_domain_hides_unassigned_unless_asked(repo):
     unassigned = repo.create(action="create", subject="c", payload=_payload(()))
     ids = lambda rows: {r["id"] for r in rows}
     assert ids(repo.list(reader=MemoryReader.organisation())) == {finance["id"], data["id"], unassigned["id"]}
-    assert ids(repo.list(domain_ids=["md_finance"], include_unassigned=False)) == {finance["id"]}
-    assert ids(repo.list(status="drafted", domain_ids=["md_data"], include_unassigned=True)) == {
+    assert ids(repo.list(domain_ids=["md_finance"], include_unassigned=False, reader=MemoryReader.organisation())) == {finance["id"]}
+    assert ids(repo.list(status="drafted", domain_ids=["md_data"], include_unassigned=True, reader=MemoryReader.organisation())) == {
         data["id"],
         unassigned["id"],
     }
@@ -85,7 +85,7 @@ def test_listing_by_domain_tolerates_a_null_domain_ids_payload(repo):
     payload["domain_ids"] = None
     nulled = repo.create(action="create", subject="d", payload=payload)
     assert nulled["id"] in {r["id"] for r in repo.list(domain_ids=["md_finance"], include_unassigned=True, reader=MemoryReader.organisation())}
-    assert nulled["id"] not in {r["id"] for r in repo.list(domain_ids=["md_finance"], include_unassigned=False)}
+    assert nulled["id"] not in {r["id"] for r in repo.list(domain_ids=["md_finance"], include_unassigned=False, reader=MemoryReader.organisation())}
 
 
 def test_lock_returns_the_row_whatever_its_status(repo):
@@ -178,7 +178,7 @@ def test_handled_statements_are_normalised_per_conversation_whatever_the_status(
         "bench means the flag.",
         "fiscal year starts in july.",
     }
-    assert repo.handled_statements(source="slack", thread_id="c1") == set()
+    assert repo.handled_statements(source="slack", thread_id="c1", reader=MemoryReader.organisation()) == set()
 
 
 def test_open_proposal_with_statement_ignores_decided_proposals(repo):
@@ -187,14 +187,14 @@ def test_open_proposal_with_statement_ignores_decided_proposals(repo):
     )
     assert repo.open_proposal_with_statement("bench means the flag.", reader=MemoryReader.organisation()) == first["id"]
     _reject(repo, first["id"])
-    assert repo.open_proposal_with_statement("bench means the flag.") is None
-    assert repo.open_proposal_with_statement("something else") is None
+    assert repo.open_proposal_with_statement("bench means the flag.", reader=MemoryReader.organisation()) is None
+    assert repo.open_proposal_with_statement("something else", reader=MemoryReader.organisation()) is None
 
 
 def test_semantic_model_proposals_are_invisible_to_the_memory_lookups(repo):
     _semantic_model_proposal(repo, [_signal("u1", "c9", "Revenue excludes tax.")])
     assert repo.handled_statements(source="chat", thread_id="c9", reader=MemoryReader.organisation()) == set()
-    assert repo.open_proposal_with_statement("revenue excludes tax.") is None
+    assert repo.open_proposal_with_statement("revenue excludes tax.", reader=MemoryReader.organisation()) is None
 
 
 def test_handled_statements_use_the_python_normalisation_for_non_ascii_text(repo):

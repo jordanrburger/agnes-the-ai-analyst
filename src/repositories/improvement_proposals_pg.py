@@ -15,7 +15,7 @@ from sqlalchemy.engine import Connection, Engine
 from src.models.improvement_proposals import ImprovementProposal, ImprovementProposalEvidence
 from src.models.memory_checks import MemoryCheckEvaluation
 from src.repositories.memory_signals_pg import ITEM_REPORT_SOURCE
-from src.corporate_memory.scope import MemoryReader
+from src.corporate_memory.scope import ALL, MemoryReader
 
 TARGET_KIND_MEMORY = "memory"
 TARGET_KIND_SOURCE_GAP = "source_gap"
@@ -202,6 +202,7 @@ class ImprovementProposalsPgRepository:
     ) -> dict:
         if action not in PROPOSAL_ACTIONS:
             raise ValueError(f"unknown_action:{action}")
+        payload = {**payload, "scope": str(payload.get("scope") or ALL)}
         proposal_id = _proposal_id()
         with self._conn(conn) as c:
             c.execute(

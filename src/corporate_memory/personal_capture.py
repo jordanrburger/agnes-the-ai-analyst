@@ -126,7 +126,7 @@ def _route_batch(signals, pending, agent, cfg, owner_user_id, counts) -> bool:
             counts["declined"] += 1
             signals.mark_personal_routed(row["id"], note_id=None)
             continue
-        when = (row.get("conversation_end") or row["created_at"]).date().isoformat()
+        when = (row.get("conversation_end") or row["created_at"]).astimezone(UTC).date().isoformat()
         try:
             note = write_memory(
                 user_id=owner_user_id,

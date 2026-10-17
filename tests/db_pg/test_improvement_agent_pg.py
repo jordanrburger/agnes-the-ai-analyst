@@ -602,7 +602,7 @@ def test_a_team_lesson_keeps_its_audience_hint_in_the_proposal(store):
     _run(Scripted(_create()))
     [proposal] = proposals.list(reader=MemoryReader.organisation())
     assert proposal["payload"]["audience_hint"] == "team"
-    assert proposal["payload"]["audience"] == "all"
+    assert proposal["payload"]["scope"] == "all"
 
 
 def test_contact_details_in_entities_are_masked_in_the_proposal(store):
