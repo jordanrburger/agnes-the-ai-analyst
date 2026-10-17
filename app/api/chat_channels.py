@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import asyncio
 import re
+import threading
+import time
 from datetime import datetime
 from typing import Any, Literal
 
@@ -42,6 +44,10 @@ ADMISSION_STATUS = {
 
 MESSAGES_READ_AUDIT_WINDOW_SECONDS = 300
 _MESSAGES_READ_GATE = WindowedAuditGate(window_s=MESSAGES_READ_AUDIT_WINDOW_SECONDS)
+RAIL_PAUSED_TTL_SECONDS = 60
+RAIL_PAUSED_CACHE_LIMIT = 5000
+_rail_paused: dict[str, tuple[float, bool]] = {}
+_rail_paused_lock = threading.Lock()
 
 
 def require_channels_enabled() -> None:
@@ -523,23 +529,33 @@ def channel_rail(user: dict = Depends(_person)) -> dict:
     for row in states:
         if not row["closed"]:
             unread_by_channel[row["channel_id"]] = unread_by_channel.get(row["channel_id"], 0) + row["unread"]
+    from src.agent_scope_intersection import reach_resolver
+
     groups: dict[str, dict] = {}
+    reach = reach_resolver()
     for channel in channels:
         items = repo.list_scope_items(channel["id"])
-        state = rules.evaluate_channel(channel, repo.list_members(channel["id"]), items)
-        readable = rules.readable_refusal(channel, user["id"], items) is None
-        agent = agents_repo().get_by_id(channel["agent_id"]) or {}
-        group = groups.setdefault(
-            channel["agent_id"],
-            {"agent_id": channel["agent_id"], "agent_name": agent.get("name") or "Agent", "channels": []},
+        sealed = bool(rules.sealed_item_keys(items))
+        refusal = rules.readable_refusal(channel, user["id"], items, reach=reach, chat_allowed=True)
+        readable = refusal is None
+        blocked = not sealed and (
+            (refusal is not None and refusal[0] == "channel_scope_not_shared") or _paused_for_rail(channel, items)
         )
+        group = groups.get(channel["agent_id"])
+        if group is None:
+            agent = agents_repo().get_by_id(channel["agent_id"]) or {}
+            group = groups[channel["agent_id"]] = {
+                "agent_id": channel["agent_id"],
+                "agent_name": agent.get("name") or "Agent",
+                "channels": [],
+            }
         group["channels"].append(
             {
                 "id": channel["id"],
                 "name": channel["name"],
                 "unread": unread_by_channel.get(channel["id"], 0) if readable else 0,
-                "blocked": state.status in (rules.STATUS_BLOCKED, rules.STATUS_AGENT_UNAVAILABLE),
-                "sealed": state.status == rules.STATUS_SEALED,
+                "blocked": blocked,
+                "sealed": sealed,
             }
         )
     data = sorted(groups.values(), key=lambda g: (g["agent_name"].lower(), g["agent_id"]))
@@ -1145,6 +1161,21 @@ def _allow_view(agent_id: str, user_id: str, allowed: bool) -> dict:
             {"id": c["id"], "name": c["name"]} for c in repo.list_channels_for_agent_member(agent_id, user_id)
         ],
     }
+
+
+def _paused_for_rail(channel: dict, items: list[dict]) -> bool:
+    now = time.monotonic()
+    with _rail_paused_lock:
+        hit = _rail_paused.get(channel["id"])
+    if hit is not None and hit[0] > now:
+        return hit[1]
+    state = rules.evaluate_channel(channel, chat_channel_repo().list_members(channel["id"]), items)
+    paused = state.status in (rules.STATUS_BLOCKED, rules.STATUS_AGENT_UNAVAILABLE)
+    with _rail_paused_lock:
+        if len(_rail_paused) >= RAIL_PAUSED_CACHE_LIMIT:
+            _rail_paused.clear()
+        _rail_paused[channel["id"]] = (now + RAIL_PAUSED_TTL_SECONDS, paused)
+    return paused
 
 
 def _owned_agent(agent_slug: str, user: dict) -> dict:
