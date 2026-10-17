@@ -1186,8 +1186,15 @@ _ARTIFACTS_EDITABLE_LIMITS_KEYS: frozenset[str] = frozenset(
         "viewer_results_per_query",
         "max_rows_per_query",
         "max_result_bytes",
+        "action_approval_ttl_seconds",
+        "action_call_max_bytes",
     }
 )
+
+_ARTIFACTS_ACTION_LIMIT_RANGES: dict[str, tuple[int, int]] = {
+    "action_approval_ttl_seconds": (30, 3600),
+    "action_call_max_bytes": (1024, 262144),
+}
 
 _ARTIFACTS_VIEWER_QUERY_CONCURRENCY_RANGES: dict[str, tuple[int, int]] = {
     "viewer_query_concurrency_per_reader": (1, 16),
@@ -1456,7 +1463,10 @@ def _validate_artifacts_section(sections: dict[str, dict[str, Any]]) -> None:
                 raise HTTPException(
                     status_code=422, detail=f"artifacts.limits.{field} must be a non-negative integer (0 disables)"
                 )
-        for field, (low, high) in _ARTIFACTS_VIEWER_QUERY_CONCURRENCY_RANGES.items():
+        for field, (low, high) in {
+            **_ARTIFACTS_VIEWER_QUERY_CONCURRENCY_RANGES,
+            **_ARTIFACTS_ACTION_LIMIT_RANGES,
+        }.items():
             value = limits.get(field)
             if value is not None and (
                 isinstance(value, bool) or not isinstance(value, int) or not low <= value <= high
@@ -4698,6 +4708,23 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                     "hint": (
                         "Bytes of filtered results one artifact may hold in the cache at a time; past it new "
                         "filtered runs wait. 0 disables the cap. Read per call."
+                    ),
+                },
+                "action_approval_ttl_seconds": {
+                    "kind": "int",
+                    "default": 300,
+                    "hint": (
+                        "How long the reader has to allow the one external change a report action asks to make "
+                        "(30 to 3600 seconds). After that the approval is void and the change is not made. "
+                        "Read per call."
+                    ),
+                },
+                "action_call_max_bytes": {
+                    "kind": "int",
+                    "default": 16384,
+                    "hint": (
+                        "Largest external change, in bytes of arguments, a report action may ask the reader to "
+                        "approve (1024 to 262144). A larger call is refused, never shortened. Read per call."
                     ),
                 },
             },

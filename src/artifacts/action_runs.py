@@ -349,7 +349,13 @@ def status(artifact: dict, reader: dict, run_id: str, http_request: Any = None) 
     if not owner and not (run["scope_mode"] == "shared" and run["status"] in RESERVED + ("failed", "cancelled")):
         raise _refuse("action_run_not_found", 404, "no such action run")
     reveal = not owner or payload_allowed(artifact, reader, http_request)
-    return view(_settle(repo, run), owner=owner, reveal=reveal)
+    settled = _settle(repo, run)
+    out = view(settled, owner=owner, reveal=reveal)
+    if owner and reveal and settled["status"] == "running":
+        from src.artifacts import action_dispatch
+
+        out["approval"] = action_dispatch.open_approval(settled["id"])
+    return out
 
 
 def record_outcome(

@@ -1518,7 +1518,8 @@ class ApprovalGate:
         (`data_app_delete_draft`, `data_app_deploy`, `pull`, …) ran without
         the confirmation its own contract asks for.
         """
-        if _mcp_tool_is_read_only(tool_name) or _mandate_authorized_tool(tool_name):
+        action_mode = _action_mode_active()
+        if _mcp_tool_is_read_only(tool_name) or (not action_mode and _mandate_authorized_tool(tool_name)):
             return {}
         arguments = _args_preview(tool_input)
         display = _mcp_tool_display_name(tool_name)
@@ -1532,7 +1533,7 @@ class ApprovalGate:
                 # Keyed on tool + arguments, mirroring the Bash path's exact-
                 # command key: approving one delete must not pre-approve the
                 # next one with different arguments.
-                session_key=f"{tool_name} {arguments}",
+                session_key="" if action_mode else f"{tool_name} {arguments}",
                 copy=_MCP_COPY,
                 tool_use_id=tool_use_id,
                 arguments=tool_input if isinstance(tool_input, dict) else None,

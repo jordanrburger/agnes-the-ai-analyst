@@ -10,7 +10,8 @@ from app.artifacts.access import human_id, require_artifact_level, require_artif
 from app.auth.dependencies import require_session_token
 from app.auth.human_witnessed import deny_non_human
 from app.auth.session_principal import PRINCIPAL_TYPES
-from src.artifacts import action_runs, actions
+from app.chat.manager import get_current_chat_manager
+from src.artifacts import action_dispatch, action_runs, actions
 from src.artifacts.errors import ArtifactError
 from src.audit_helpers import log_safe
 from src.repositories import report_action_runs_repo
@@ -51,6 +52,7 @@ class ActionRun(BaseModel):
     agent: dict[str, Any] | None = None
     prepared_expires_at: str | None = None
     payload_withheld: bool | None = None
+    approval: dict[str, Any] | None = None
 
 
 class PrepareOut(BaseModel):
@@ -61,6 +63,22 @@ class PrepareOut(BaseModel):
 class ConfirmOut(BaseModel):
     state: Literal["started", "already_started"]
     run: ActionRun
+
+
+class ApprovalAnswerBody(BaseModel):
+    approval_id: str = Field(
+        min_length=1, max_length=200, description="The approval_id the run's pending approval shows."
+    )
+    decision: Literal["allow", "deny"]
+
+
+class ApprovalAnswerOut(BaseModel):
+    approval_id: str
+    decision: Literal["allow", "deny"]
+    delivered: bool
+    outcome: str | None = None
+    state: str
+    resolved: bool
 
 
 class PrepareBody(BaseModel):
@@ -190,5 +208,42 @@ def action_run_status(run_id: str, request: Request, ctx: Any = Depends(_require
         action="artifact.action.read",
         resource=pub["id"],
         params={"run_id": run_id, "status": out["status"], "withheld": bool(out.get("payload_withheld"))},
+    )
+    return out
+
+
+@router.post(
+    "/api/artifacts/{artifact_id}/action-runs/{run_id}/approval",
+    status_code=200,
+    response_model=ApprovalAnswerOut,
+)
+async def answer_action_approval(
+    run_id: str,
+    body: ApprovalAnswerBody,
+    request: Request,
+    ctx: Any = Depends(_require_read),
+    _session: dict = Depends(require_session_token),
+) -> dict:
+    """Allow or deny the one change a running action asks to make. `delivered` says the decision reached the
+    agent's session, not that the agent applied it: poll the run for `resolved` and the final status."""
+    user, pub, _level = ctx
+    reader = _person(user, request, what="Answering a report action approval is")
+    _gate()
+    try:
+        out = await action_dispatch.answer(
+            get_current_chat_manager(), pub, reader, run_id, body.approval_id, body.decision, request
+        )
+    except ArtifactError as exc:
+        raise _translate(exc) from exc
+    log_safe(
+        user_id=human_id(user),
+        action="artifact.action.approval",
+        resource=pub["id"],
+        params={
+            "run_id": run_id,
+            "approval_id": body.approval_id,
+            "decision": body.decision,
+            "delivered": out["delivered"],
+        },
     )
     return out
