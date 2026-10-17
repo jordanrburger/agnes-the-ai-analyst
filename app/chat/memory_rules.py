@@ -265,8 +265,8 @@ DECISION_ID_IN_TEXT_RE = re.compile(r"\bdec_[0-9a-f]{1,64}\b")
 
 def session_decisions_text(session_dir: Path | str) -> str | None:
     try:
-        return (Path(session_dir) / RULES_SUBDIR / DECISIONS_FILENAME).read_text(encoding="utf-8")
-    except (OSError, TypeError):
+        return (Path(session_dir) / RULES_SUBDIR / DECISIONS_FILENAME).read_text(encoding="utf-8", errors="replace")
+    except (OSError, TypeError, ValueError):
         return None
 
 
