@@ -51,7 +51,7 @@ export function AgentPanelIsland({ mount, api }: { mount: HTMLElement; api: Pane
     }
     const onContext = (e: Event) => {
       const agentId = asContextAgent((e as CustomEvent).detail)
-      setTarget((t) => (t && agentId && t.agentId !== agentId ? null : t))
+      setTarget((t) => (t && t.agentId !== agentId ? null : t))
     }
     document.addEventListener(OPEN, onOpen)
     document.addEventListener(CLOSE, onClose)

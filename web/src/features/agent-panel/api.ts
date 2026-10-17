@@ -28,5 +28,8 @@ export function useAgentPanelData(api: AgentPanelApi, agentId: string) {
     queryKey: panelKeys.one(agentId),
     queryFn: () => api.get(agentId),
     retry: false,
+    staleTime: 0,
+    gcTime: 0,
+    refetchOnMount: 'always',
   })
 }
