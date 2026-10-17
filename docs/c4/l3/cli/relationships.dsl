@@ -7,6 +7,7 @@ cliAuth -> apiAuthProviders "Password login and group refresh" "HTTPS"
 
 cliPull -> apiManifest "GET /api/sync/manifest and /api/data/{table}; pull confirmation" "HTTPS"
 cliPull -> apiKnowledgeApi "Memory bundle, knowledge digests and knowledge packages" "HTTPS"
+cliPull -> apiDecisions "Decisions bundle, written to .claude/rules/km_decisions.md" "HTTPS"
 cliPull -> apiSemanticApi "Semantic-model bundle" "HTTPS"
 cliPull -> objectStore "Downloads a table from its signed URL, md5-verified" "HTTPS"
 cliPull -> localAnalytics "Stores parquet and rebuilds local views" "DuckDB"

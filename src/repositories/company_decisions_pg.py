@@ -101,9 +101,18 @@ class CompanyDecisionsPgRepository:
         reach_domainless: bool,
         owned_domain_ids: Iterable[str],
         party_user_id: str | None,
+        after: tuple[Any, str] | None = None,
     ) -> list[dict[str, Any]]:
         t = self._t
         stmt = sa.select(t).where(t.c.status.in_(list(statuses)))
+        if after is not None:
+            after_decided_at, after_id = after
+            stmt = stmt.where(
+                sa.or_(
+                    t.c.decided_at < after_decided_at,
+                    sa.and_(t.c.decided_at == after_decided_at, t.c.id > after_id),
+                )
+            )
         if domain_id is not None:
             stmt = stmt.where(t.c.domain_id == domain_id)
         for term in (q or "").split():

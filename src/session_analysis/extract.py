@@ -36,8 +36,7 @@ from src.session_analysis.record import (
 )
 from src.session_analysis.signals import PERSONAL_KIND, KnowledgeSignalRef, parse_knowledge_signals
 
-MAX_RESPONSE_TOKENS = 800
-SIGNALS_MAX_RESPONSE_TOKENS = 1200
+MAX_RESPONSE_TOKENS = 4800
 
 
 class FacetExtractionError(RuntimeError):
@@ -248,7 +247,7 @@ def extract_facets(
         ):
             payload = extractor.extract_json(
                 prompt=prompt,
-                max_tokens=SIGNALS_MAX_RESPONSE_TOKENS if knowledge_signals else MAX_RESPONSE_TOKENS,
+                max_tokens=MAX_RESPONSE_TOKENS,
                 json_schema=facet_schema(knowledge_signals=knowledge_signals),
                 schema_name="conversation_facets",
                 system=system_prompt(knowledge_signals=knowledge_signals),

@@ -2806,6 +2806,13 @@ def get_company_decisions_enabled() -> bool:
     return feature_enabled("company_decisions", "enabled", default=False)
 
 
+def get_company_decisions_bundle_token_budget() -> int:
+    raw = get_value("company_decisions", "bundle_token_budget", default=4000)
+    if not isinstance(raw, int) or isinstance(raw, bool):
+        return 4000
+    return max(500, min(50000, raw))
+
+
 def get_mcp_source_url_runtime_enforce() -> bool:
     return feature_enabled(
         "mcp",

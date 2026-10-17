@@ -1174,6 +1174,7 @@ def _workspace_source() -> tuple[Path, bool]:
 _WORKSPACE_PROMPT_ARCNAME = "CLAUDE.md"
 #: Where an agent's active memories land — kept for a profiled session too.
 _AGENT_MEMORY_ARCNAME = f"{RULES_SUBDIR}/agent_memory.md"
+_STANDING_INSTRUCTIONS_ARCNAME = f"{RULES_SUBDIR}/standing_instructions.md"
 
 
 def _editor_prompt_overrides_a_git_template() -> bool:
@@ -1362,6 +1363,15 @@ def _agent_workspace_members(session: Any) -> dict[str, bytes]:
         return {}
 
 
+def _standing_instruction_members(session: Any) -> dict[str, bytes]:
+    from src.standing_instructions import resolver
+
+    snapshot = resolver.for_session(session)
+    if snapshot is None or snapshot.text is None:
+        return {}
+    return {_STANDING_INSTRUCTIONS_ARCNAME: snapshot.text.encode("utf-8")}
+
+
 def _profile_workspace_members(session: Any, owner: dict[str, Any] | None = None) -> dict[str, bytes]:
     """The static chat profile's overlay for this session's tarball — its
     persona (plus the session's own context) as ``CLAUDE.md`` and its skill at
@@ -1485,9 +1495,13 @@ def _memory_rule_members(
         now=getattr(session, "started_at", None),
     )
     if files:
-        from app.chat.memory_rules import record_session_memory_delivery
+        from app.chat.memory_rules import record_session_decision_delivery, record_session_memory_delivery
+        from src.memory_rules import DECISIONS_FILENAME
 
         record_session_memory_delivery(session, owner=owner)
+        record_session_decision_delivery(
+            session, principal or owner, owner, rendered=files.get(DECISIONS_FILENAME)
+        )
     return {f"{RULES_SUBDIR}/{name}": text.encode("utf-8") for name, text in (files or {}).items()}
 
 
@@ -2163,7 +2177,10 @@ def _build_workspace_archive_once(
     # convergence, and "server-managed" has to mean the same thing here.
     paths = {k: v for k, v in paths.items() if not k.startswith(f"{RULES_SUBDIR}/km_")}
     paths.pop(_AGENT_MEMORY_ARCNAME, None)
+    paths.pop(_STANDING_INSTRUCTIONS_ARCNAME, None)
     synthesized.update(_memory_rule_members(session, conn, owner))
+    if not companion and not profile_members:
+        synthesized.update(_standing_instruction_members(session))
     paths.pop(_data_overview_arcname(), None)
     paths = _paths_without_replaced_semantic(paths, overview_members)
     synthesized.update(overview_members)

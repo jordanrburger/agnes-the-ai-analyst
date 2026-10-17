@@ -168,6 +168,7 @@ from src.models.personal_agent import (
     PersonalAgentSpend,
 )
 from src.models.process_restart import ProcessRestartRequest
+from src.models.standing_instructions import StandingInstruction, StandingInstructionRevision
 from src.models.rbac import (
     ResourceGrant,
     User,
@@ -418,6 +419,8 @@ __all__ = [
     "PersonalAgentNotice",
     "PersonalAgentOutbox",
     "PersonalAgentRule",
+    "StandingInstruction",
+    "StandingInstructionRevision",
     "PersonalAgentSpend",
     "PersonalAccessToken",
     "ProcessRestartRequest",

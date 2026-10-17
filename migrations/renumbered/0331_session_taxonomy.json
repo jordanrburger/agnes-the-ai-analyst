@@ -10,7 +10,10 @@
     "0338_report_action_dispatches",
     "0339_tool_read_only_hint",
     "0340_agent_conversation_delivery",
-    "0341_agent_topics"
+    "0341_agent_topics",
+    "0342_standing_instructions",
+    "0343_standing_instr_lineage",
+    "0344_company_decision_usage"
   ],
-  "stamp": "0342_session_taxonomy"
+  "stamp": "0345_session_taxonomy"
 }

@@ -19,6 +19,13 @@ class RuleRefused(Exception):
         self.status = status
 
 
+def _refuse_while_standing_instructions() -> None:
+    from src.standing_instructions import settings
+
+    if settings.enabled():
+        raise RuleRefused("rules_are_standing_instructions", 409)
+
+
 def owner_turn(user: dict[str, Any], session_id: str | None) -> dict[str, str]:
     from app.chat.turn_context import read_turn
     from src.repositories import (
@@ -79,6 +86,7 @@ def _refusal_status(code: str) -> int:
 
 
 def propose_rule(user: dict[str, Any], session_id: str | None, text: str, replaces: str | None) -> dict[str, Any]:
+    _refuse_while_standing_instructions()
     from src.repositories import personal_agent_rules_repo
     from src.repositories.personal_agent_rules_pg import RuleRefusal
 
@@ -101,6 +109,7 @@ def propose_rule(user: dict[str, Any], session_id: str | None, text: str, replac
 
 
 def propose_removal(user: dict[str, Any], session_id: str | None, rule_id: str) -> dict[str, Any]:
+    _refuse_while_standing_instructions()
     from src.repositories import personal_agent_rules_repo
     from src.repositories.personal_agent_rules_pg import RuleRefusal
 
@@ -118,6 +127,7 @@ def propose_removal(user: dict[str, Any], session_id: str | None, rule_id: str) 
 
 
 def confirm_rule(user: dict[str, Any], rule_id: str) -> dict[str, Any]:
+    _refuse_while_standing_instructions()
     from src.repositories import personal_agent_rules_repo
     from src.repositories.personal_agent_rules_pg import RuleRefusal
 
@@ -129,6 +139,7 @@ def confirm_rule(user: dict[str, Any], rule_id: str) -> dict[str, Any]:
 
 
 def reject_rule(user: dict[str, Any], rule_id: str) -> None:
+    _refuse_while_standing_instructions()
     from src.repositories import personal_agent_rules_repo
 
     _require_available(user)
