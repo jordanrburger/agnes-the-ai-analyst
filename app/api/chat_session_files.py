@@ -1149,8 +1149,6 @@ async def list_files_for_chat(
             )
             live = SessionFilesResponse(files=[], truncated=False, source="engine", supported=False)
         return _merge_harvested(live, stored)
-    if not live:
-        return _merge_harvested(SessionFilesResponse(files=[], truncated=False), stored)
     files, truncated = _walk_session_files(user["email"], chat_id)
     host = SessionFilesResponse(files=[SessionFileEntry(**f) for f in files], truncated=truncated)
     return _merge_harvested(host, stored)

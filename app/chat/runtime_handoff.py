@@ -60,9 +60,9 @@ def engine_chat_key(chat_id: str) -> str:
         return str(uuid.uuid5(_ENGINE_KEY_NAMESPACE, str(chat_id)))
 
 
-MARK_ENGINE_SEEDED = "engine_seeded"  # the engine has answered this docker-born chat once
-MARK_OUTPUTS_RESTORED = "outputs_restored"  # the docker workspace received the harvested outputs
-MARK_HANDOFF_FROM_ENGINE = "handoff_from_engine"  # a kai→docker handoff happened (restore outputs on spawn)
+MARK_ENGINE_SEEDED = "engine_seeded"
+MARK_OUTPUTS_RESTORED = "outputs_restored"
+MARK_HANDOFF_FROM_ENGINE = "handoff_from_engine"
 _MARKERS_DIRNAME = "chat_runtime"
 
 

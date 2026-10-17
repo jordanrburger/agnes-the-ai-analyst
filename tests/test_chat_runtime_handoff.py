@@ -67,7 +67,7 @@ def test_restore_writes_missing_outputs_and_leaves_matching_ones_alone(tmp_path:
     restored = restore_harvested_outputs("s", tmp_path, rows=rows, store=store)
 
     assert restored == ["report.csv"]
-    assert (outputs / "report.csv").read_bytes() == b"v2"  # the newest harvested version wins
+    assert (outputs / "report.csv").read_bytes() == b"v2"
     assert (outputs / "old.txt").stat().st_mtime_ns == before
     assert store.reads == ["agent-artifacts/s/k3/report.csv"]
 
@@ -98,7 +98,7 @@ def test_full_history_keeps_the_newest_turns_in_order_within_the_bound():
         SimpleNamespace(role="user" if i % 2 == 0 else "assistant", content=f"turn {i} " + "x" * 100) for i in range(40)
     ]
     text = full_history_markdown(msgs, max_chars=1500)
-    assert len(text) <= 1500 + 200  # header allowance
+    assert len(text) <= 1500 + 200
     assert "turn 39" in text
     assert "turn 0" not in text
     assert text.index("turn 38") < text.index("turn 39")

@@ -8174,7 +8174,7 @@ def test_handoff_to_the_engine_releases_the_docker_sandbox_and_queues_the_histor
     transcript of its own for this chat yet."""
 
     async def run():
-        monkeypatch.setenv("DATA_DIR", str(tmp_path / "data"))  # durable handoff markers live under DATA_DIR
+        monkeypatch.setenv("DATA_DIR", str(tmp_path / "data"))
         mgr = _make_pause_manager(tmp_path)
         mgr._provider = _EngineShapedProvider()
         session = mgr._repo.create_session(user_email="back@example.test", surface=Surface.WEB)
@@ -8205,7 +8205,7 @@ def test_harvested_outputs_are_restored_only_on_the_first_spawn_after_a_handoff(
     does, once."""
 
     async def run():
-        monkeypatch.setenv("DATA_DIR", str(tmp_path / "data"))  # durable handoff markers live under DATA_DIR
+        monkeypatch.setenv("DATA_DIR", str(tmp_path / "data"))
         mgr = _make_pause_manager(tmp_path)
         restored: list[str] = []
         monkeypatch.setattr(
@@ -8234,20 +8234,20 @@ def test_engine_history_seed_is_derived_from_durable_state_not_from_the_handoff(
     the manager has persisted the engine's first assistant turn."""
 
     async def run():
-        monkeypatch.setenv("DATA_DIR", str(tmp_path / "data"))  # durable handoff markers live under DATA_DIR
+        monkeypatch.setenv("DATA_DIR", str(tmp_path / "data"))
         from app.chat import runtime_handoff
 
         mgr = _make_pause_manager(tmp_path)
         mgr._provider = _EngineShapedProvider()
         session = mgr._repo.create_session(user_email="reaped@example.test", surface=Surface.WEB)
-        assert session.id.startswith("chat_")  # docker-born ids are chat_<hex>
+        assert session.id.startswith("chat_")
         mgr._repo.append_message(session_id=session.id, role="user", content="q " + "x" * 5000)
         mgr._repo.append_message(session_id=session.id, role="assistant", content="Region A leads with 350.")
         assert mgr._repo.get_session(session.id).sandbox_id is None
 
         seed = mgr.engine_history_seed(session.id)
         assert seed and "Region A leads with 350." in seed
-        assert "/tmp/agnes-history.md" not in seed  # the engine has no such file
+        assert "/tmp/agnes-history.md" not in seed
 
         runtime_handoff.mark(session.id, runtime_handoff.MARK_ENGINE_SEEDED)
         assert mgr.engine_history_seed(session.id) is None
@@ -8263,7 +8263,7 @@ def test_engine_history_seed_is_derived_from_durable_state_not_from_the_handoff(
 
 def test_persisting_the_engines_first_answer_marks_the_seed_consumed(tmp_path, monkeypatch):
     async def run():
-        monkeypatch.setenv("DATA_DIR", str(tmp_path / "data"))  # durable handoff markers live under DATA_DIR
+        monkeypatch.setenv("DATA_DIR", str(tmp_path / "data"))
         from app.chat import runtime_handoff
 
         mgr = _make_pause_manager(tmp_path)
@@ -8285,7 +8285,7 @@ def test_outputs_restore_is_decided_from_durable_state(tmp_path, monkeypatch):
     a durable marker, not a per-process set."""
 
     async def run():
-        monkeypatch.setenv("DATA_DIR", str(tmp_path / "data"))  # durable handoff markers live under DATA_DIR
+        monkeypatch.setenv("DATA_DIR", str(tmp_path / "data"))
         mgr = _make_pause_manager(tmp_path)
         restored: list[str] = []
         monkeypatch.setattr(
@@ -8313,7 +8313,7 @@ def test_restore_excerpt_stops_at_the_first_overflow_instead_of_skipping_a_middl
         mgr = _make_pause_manager(tmp_path)
         session = await mgr.create_session(user_email="tail@example.test", surface=Surface.WEB)
         mgr._repo.append_message(session_id=session.id, role="user", content="OLD-QUESTION short")
-        for i in range(7):  # each cut to the per-message cap, together past the total cap
+        for i in range(7):
             mgr._repo.append_message(session_id=session.id, role="assistant", content=f"MIDDLE-{i} " + "m" * 5000)
         mgr._repo.append_message(session_id=session.id, role="user", content="NEW-QUESTION short")
         excerpt, full = mgr._build_restore_bundle(mgr._repo.get_session(session.id))

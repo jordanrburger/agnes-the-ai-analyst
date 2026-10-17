@@ -5939,7 +5939,7 @@ class ChatManager:
                 continue
             eligible.append(msg)
             if excerpt_full:
-                continue  # keep walking: the full transcript needs every eligible turn
+                continue
             if len(content) > self._RESTORE_MSG_CHAR_CAP:
                 content = content[: self._RESTORE_MSG_CHAR_CAP] + "\n…[truncated]"
                 truncated = True
