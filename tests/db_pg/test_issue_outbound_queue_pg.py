@@ -33,6 +33,7 @@ from tests.db_pg._issue_helpers import add_comment as _comment
 from tests.db_pg._issue_helpers import backdate as _backdate
 from tests.db_pg._issue_helpers import file_report as _file
 from tests.db_pg._issue_helpers import ids as _ids
+from tests.db_pg._issue_helpers import make_due as _make_due
 from tests.db_pg._issue_helpers import repo as _repo
 
 pytestmark = pytest.mark.parametrize("state_backend", ["pg"], indirect=True)
@@ -426,6 +427,30 @@ def test_the_hold_lifts_once_the_screenshot_lands(state_backend, seeded_app_both
     queued = _ids(_repo().list_pending_reports(cutover_at=since, limit=50, screenshot_deadline=None))
 
     assert row["id"] in queued
+
+
+def test_the_filing_grace_holds_a_new_report_and_keeps_a_backoff(state_backend, seeded_app_both):
+    _pg_only(state_backend)
+    c, token = seeded_app_both["client"], seeded_app_both["analyst_token"]
+    new = _file(c, token, title="new")
+    old = _file(c, token, title="old")
+    backed_off = _file(c, token, title="backed off")
+    hour_ago = datetime.now(UTC) - timedelta(hours=1)
+    _backdate(old["id"], hour_ago)
+    _backdate(backed_off["id"], hour_ago)
+    _repo().record_failed_send(backed_off["id"], base_seconds=600, max_seconds=3600)
+    since = datetime.now(UTC) - timedelta(days=1)
+
+    queued = _ids(_repo().list_pending_reports(cutover_at=since, limit=50, min_age_seconds=120))
+
+    assert queued == [old["id"]], "a report younger than the grace was listed, or the grace overrode a backoff"
+
+    _make_due(backed_off["id"])
+
+    queued = _ids(_repo().list_pending_reports(cutover_at=since, limit=50, min_age_seconds=120))
+
+    assert set(queued) == {old["id"], backed_off["id"]}
+    assert new["id"] not in queued
 
 
 def test_the_backoff_grows_but_never_past_its_cap(state_backend, seeded_app_both):

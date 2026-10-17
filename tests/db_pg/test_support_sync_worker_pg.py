@@ -615,6 +615,26 @@ def test_a_wedged_prefix_does_not_starve_newer_reports(state_backend, seeded_app
 
 
 @pytest.mark.pg_only
+def test_a_tick_leaves_a_new_report_to_the_immediate_send(state_backend, seeded_app_both, configured, monkeypatch):
+    import app.services.support_sender as sender
+
+    monkeypatch.setattr(sender, "post_file", lambda r: sender.SendResult(attempted=False))
+    row = _file(seeded_app_both["client"], seeded_app_both["analyst_token"])
+
+    sent: list[str] = []
+    monkeypatch.setattr(sender, "post_file", lambda r: sent.append(r["id"]) or sender.SendResult(external_id="SUP-7"))
+    _run()
+
+    assert sent == [], "the tick filed a report its immediate send may still be filing"
+
+    _make_due(row["id"])
+    _run()
+
+    assert sent == [row["id"]]
+    assert _repo().get(row["id"])["external_key"] == "SUP-7"
+
+
+@pytest.mark.pg_only
 def test_a_report_still_waiting_for_its_screenshot_is_not_filed(
     state_backend, seeded_app_both, configured, monkeypatch
 ):
