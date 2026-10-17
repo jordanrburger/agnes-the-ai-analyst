@@ -13,11 +13,6 @@ asserting the exact `docker`/`curl` command lines the topology
 detection + rolling-recreate + defer logic produces. This wrapper just
 makes it part of the ``pytest tests/`` run so CI enforces it automatically
 instead of requiring a manual invocation.
-
-Like ``tests/test_db_backup_pg_canary.py``, this needs a bash >=4
-interpreter on PATH. Skips rather than fails
-when no bash >=4 is discoverable, so an unpatched macOS toolchain doesn't
-block a local run; install one (e.g. ``brew install bash``) to exercise it.
 """
 
 from __future__ import annotations

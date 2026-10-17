@@ -286,6 +286,20 @@ _env_snapshot_values() {
       | sed -E -e 's/[[:space:]]+$//' -e 's/^"(.*)"$/\1/' -e "s/^'(.*)'\$/\1/"
 }
 
+_snapshot_app_images() {
+    local snapshot repos tags repo tag
+    snapshot="$(cat)"
+    repos="$(_env_snapshot_values 'AGNES_IMAGE_REPO' <<< "$snapshot")"
+    tags="$(_env_snapshot_values 'AGNES_TAG' <<< "$snapshot")"
+    [ -n "$repos" ] || repos="ghcr.io/keboola/agnes-the-ai-analyst"
+    [ -n "$tags" ] || tags="stable"
+    while IFS= read -r repo; do
+        while IFS= read -r tag; do
+            printf '%s:%s\n' "${repo:-ghcr.io/keboola/agnes-the-ai-analyst}" "${tag:-stable}"
+        done <<< "$tags"
+    done <<< "$repos"
+}
+
 remove_superseded_images() {
     local env_snapshot in_use keep_ids protected ref id repo line img_ref img_id
     local -a configured_refs gc_refs
@@ -294,6 +308,7 @@ remove_superseded_images() {
     mapfile -t configured_refs < <(
         printf '%s\n' "$IMAGE"
         _env_snapshot_values '[A-Z0-9_]+_IMAGE' <<< "$env_snapshot"
+        _snapshot_app_images <<< "$env_snapshot"
     )
     mapfile -t gc_refs < <(
         printf '%s\n' "$IMAGE"
