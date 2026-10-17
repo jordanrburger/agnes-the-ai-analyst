@@ -1004,6 +1004,7 @@ function _resyncOpenSessionMeta() {
   // new-chat prompt the early restore fell back to (Devin Review on #3066).
   if (_sessionHasTurns) _syncComposerForRun(meta);
   if (meta.title && _sessionHasTurns) setThreadTitle(meta.title);
+  _syncThreadMoreVisibility();
 }
 
 // Promise that resolves on the first ``ready`` / ``runner_ready`` frame from
@@ -1897,6 +1898,14 @@ function _ensureThreadMoreMenu(header) {
   header.appendChild(btn);
 }
 
+function _syncThreadMoreVisibility() {
+  const btn = document.querySelector("#chat-thread-header .cloud-chat-thread-more");
+  if (!btn) return;
+  const topic = _currentTopicMeta();
+  const hasOwnActions = topic ? !!_openTopic && _openTopicIsCurrent() && !_openTopic.closed_at : !!_currentMainConversation();
+  btn.classList.toggle("has-own-actions", hasOwnActions);
+}
+
 /** Set the title strip above the messages area. Pass ``null`` to
  *  hide it (empty-state / new-chat shell), pass a string to show it.
  *  Long titles ellipsis via CSS. */
@@ -1908,6 +1917,7 @@ function setThreadTitle(title) {
     node.textContent = title;
     header.hidden = false;
     _ensureThreadMoreMenu(header);
+    _syncThreadMoreVisibility();
   } else {
     header.hidden = true;
     if (_openTopicClosed) _paintTopicBanner(false);
@@ -7357,6 +7367,7 @@ function _currentTopicMeta() {
 
 function _paintTopicBanner(closed) {
   _openTopicClosed = closed;
+  _syncThreadMoreVisibility();
   const banner = $("chat-topic-banner");
   if (banner) banner.hidden = !closed;
   const ta = $("chat-input");
