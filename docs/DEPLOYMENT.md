@@ -1969,10 +1969,13 @@ the chat surfaces to gateway-role upstreams:
 - `/api/chat/*` — the chat WebSockets (stream/join) and the session
   lifecycle REST endpoints;
 - `/api/notifications/ws` — the desktop/browser notifications WS (absorbed
-  into the gateway role in wave-2F); and
+  into the gateway role in wave-2F);
 - `/api/slack/*` — **when Slack runs in webhook mode** (Socket Mode opens
   an outbound connection from the gateway leader and needs no inbound
-  route).
+  route); and
+- `/api/v1/chat-channel-threads/*/messages` — posting into a Chat Channel
+  thread, which starts the agent's turn and so needs a `ChatManager` (on an
+  api replica the post is stored and answered `503 chat_disabled`).
 
 The reference `deploy/caddy/Caddyfile.mtier` implements this rule: a
 path-matcher-scoped `reverse_proxy` to the `gateway` upstream placed

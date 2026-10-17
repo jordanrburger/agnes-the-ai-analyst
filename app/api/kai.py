@@ -88,7 +88,8 @@ from app.auth.access import can_access, require_chat_access
 from app.auth.dependencies import _get_db, reject_keboola_header_credential
 from app.auth.mcp_oauth import KAI_BROKER_CLIENT_ID, NATIVE_SANDBOX_BROKER_CLIENT_ID
 from app.auth.pat_resolver import ADMIN_GATE_CLOSED_CLAIM
-from app.chat import sandbox_uploads
+from app.api.kai_channel import build_channel_workspace_archive, handle_channel_mcp, is_channel_seat
+from app.chat import channel_turns, sandbox_uploads
 from app.chat.artifact_chat import is_artifact_bound
 from app.chat.artifact_chat import validate_bound_session as validate_companion_session
 from app.chat.artifact_companion import CompanionRefused
@@ -413,6 +414,8 @@ def _sandbox_profile_claim(session_id: str) -> dict[str, Any] | None:
     if not agent_id:
         return None
     claim = exec_policy.engine_claim(exec_policy.load_effective_profile(agent_id))
+    if is_channel_seat(session):
+        return {**(claim or {}), "allow_out": []}
     # Git broker (§D/§F): the engine enables its `insteadOf` rewrite only on
     # `sandbox_profile.git is true`, so the flag rides here under the same
     # condition `/api/kai/tickets` mints the `git` ticket on — and is emitted
@@ -529,6 +532,16 @@ def _require_session_credential(request: Request) -> dict[str, Any]:
     session = chat_session_repo().get_session(row["session_id"])
     if session is None:
         raise HTTPException(status_code=401, detail="kai_session_gone")
+    if is_channel_seat(session):
+        if row.get("scope") != _CREDENTIAL_SCOPE:
+            raise HTTPException(status_code=401, detail="kai_credential_scope_mismatch")
+        actor, refusal = channel_turns.seat_credential_actor(session.id)
+        if actor is None:
+            raise HTTPException(status_code=403, detail=refusal or "channel_turn_not_running")
+        row["session"] = session
+        row["owner"] = None
+        row["channel_actor"] = actor
+        return row
     # The chat grant is standing authority, not a one-time admission ticket.
     # Gating session creation alone only bounds who may *start*: an admin who
     # then revokes a user's chat access stops native chat at once (the 13 gated
@@ -640,7 +653,7 @@ async def issue_kai_tickets(
     # engine's `sandbox_profile` claim, so the engine never enables its
     # `insteadOf` rewrite without a ticket to carry it, or the reverse.
     agent_id = getattr(row.get("session"), "agent_id", None)
-    if await asyncio.to_thread(agent_has_git_credential, agent_id):
+    if not is_channel_seat(row.get("session")) and await asyncio.to_thread(agent_has_git_credential, agent_id):
         scopes["git"] = _GIT_BROKER_SCOPE
     response.headers.update(_NO_STORE)
     return await asyncio.to_thread(_rotate_egress_tickets, row["session_id"], scopes)
@@ -998,6 +1011,9 @@ async def kai_mcp(
     # Availability (kill switch + tool switch) is decided by
     # `_require_mcp_surface`, declared ahead of the ticket dependency.
     _require_scope(row, "kai_mcp")
+    seat_session = await asyncio.to_thread(chat_session_repo().get_session, row["session_id"])
+    if is_channel_seat(seat_session):
+        return await handle_channel_mcp(request, row)
     token = await asyncio.to_thread(_mint_mcp_access_token, row["session_id"])
     return await _forward_mcp_request(request, token)
 
@@ -2446,6 +2462,9 @@ async def kai_workspace(
 
     # One hop off the event loop for the whole payload: rendering the prompt is
     # a synchronous DB read and packing is filesystem work.
+    if is_channel_seat(row["session"]):
+        seat_archive = await asyncio.to_thread(build_channel_workspace_archive, row["session"])
+        return Response(content=seat_archive, media_type="application/gzip")
     try:
         archive = await asyncio.to_thread(_build_workspace_archive, row["session"], conn=conn, owner=row.get("owner"))
     except CompanionRefused as refused:

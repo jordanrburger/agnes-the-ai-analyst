@@ -123,6 +123,7 @@ class ChatSession(Base):
     thread_posts_consumed_id: Mapped[str | None] = mapped_column(String, nullable=True)
     thread_closed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     thread_created_by: Mapped[str | None] = mapped_column(String, nullable=True)
+    channel_thread_id: Mapped[str | None] = mapped_column(String, nullable=True)
 
     __table_args__ = (
         Index("idx_chat_sessions_user", "user_email", "last_message_at"),
@@ -132,6 +133,12 @@ class ChatSession(Base):
             "agent_id",
             unique=True,
             postgresql_where=text("agent_thread = 'main'"),
+        ),
+        Index(
+            "uq_chat_sessions_channel_thread",
+            "channel_thread_id",
+            unique=True,
+            postgresql_where=text("channel_thread_id IS NOT NULL AND archived = FALSE"),
         ),
         Index(
             "idx_chat_sessions_agent_threads",
