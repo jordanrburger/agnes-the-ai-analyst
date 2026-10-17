@@ -60,6 +60,9 @@ on:
       - "app/api/chat.py"
       - "app/chat/session_status.py"
       - "src/repositories/chat_messages_pg.py"
+      - "src/repositories/agent_runs_pg.py"
+      - "src/repositories/agents_pg.py"
+      - "src/voice/instructions.py"
   schedule:
     - cron: "17 4 * * 1"
   workflow_dispatch:
