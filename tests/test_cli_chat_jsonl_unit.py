@@ -16,6 +16,15 @@ from cli.client import AgnesTransportError, RedirectHardStop
 from tests._wait import wait_until
 
 
+@pytest.fixture(autouse=True)
+def _skip_conversation_probe(monkeypatch):
+    def open_agent_session(slug, *, new=False):
+        session_id, err = chat_mod._open_session(slug)
+        return session_id, True, err
+
+    monkeypatch.setattr(chat_mod, "_open_agent_session", open_agent_session)
+
+
 class _IdleStdin:
     """A stdin that never reaches EOF, for tests about something else.
 

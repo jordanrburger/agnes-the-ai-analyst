@@ -212,6 +212,7 @@ def _visible_passthrough_tools(
     *,
     catalog_rows: list[dict[str, Any]] | None = None,
     sources: dict[str, dict[str, Any]] | None = None,
+    ignore_agent_policy: bool = False,
 ) -> list[dict[str, Any]]:
     """List of passthrough tool rows the caller is allowed to see.
 
@@ -265,6 +266,8 @@ def _visible_passthrough_tools(
     if authority.action_mode:
         by_id = sources if sources is not None else {s["id"]: s for s in mcp_sources_repo().list_all()}
         rows = [t for t in rows if uses_personal_login(by_id.get(t.get("source_id")) or {})]
+    if ignore_agent_policy:
+        return rows
     return filter_by_agent_tool_policy(rows, authority)
 
 
