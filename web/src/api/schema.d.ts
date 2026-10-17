@@ -40876,6 +40876,8 @@ export interface components {
         DataPackageDetailTable: {
             /** Description */
             description?: string | null;
+            /** Display Name */
+            display_name?: string | null;
             /**
              * Gotchas
              * @default []
@@ -49270,6 +49272,8 @@ export interface components {
             age_minutes?: number | null;
             /** Bucket */
             bucket?: string | null;
+            /** Display Name */
+            display_name?: string | null;
             /** Id */
             id: string;
             /** Last Sync */
@@ -55978,6 +55982,8 @@ export interface components {
             connection_id?: string | null;
             /** Description */
             description?: string | null;
+            /** Display Name */
+            display_name?: string | null;
             /** Downloaded At */
             downloaded_at?: string | null;
             /** Effective Enforcement Mode */

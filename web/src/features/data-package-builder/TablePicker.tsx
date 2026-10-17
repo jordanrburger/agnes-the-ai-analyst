@@ -6,8 +6,13 @@ import type { RegistryTable } from './api'
 
 const NOUN = { one: 'table', other: 'tables' }
 
+export function tableLabel(table: RegistryTable): string {
+  return table.display_name || table.name
+}
+
 export function tableMeta(table: RegistryTable): string {
-  return [table.bucket, table.source_type, table.query_mode].filter(Boolean).join(' · ')
+  const id = tableLabel(table) === table.name ? null : table.id
+  return [id, table.bucket, table.source_type, table.query_mode].filter(Boolean).join(' · ')
 }
 
 export interface TablePickerProps {
@@ -70,7 +75,10 @@ export function TablePicker({ open, tables, chosen, onAdd, onDismiss }: TablePic
             term={term}
             noun={NOUN}
             matches={(table, query) =>
-              matchesAllTerms([table.name, table.id, tableMeta(table)].join(' '), query)
+              matchesAllTerms(
+                [tableLabel(table), table.name, table.id, tableMeta(table)].join(' '),
+                query,
+              )
             }
           >
             {(visible, state) =>
@@ -86,7 +94,7 @@ export function TablePicker({ open, tables, chosen, onAdd, onDismiss }: TablePic
                         description={tableMeta(table)}
                         onCheckedChange={(checked) => toggle(table.id, checked === true)}
                       >
-                        {table.name}
+                        {tableLabel(table)}
                       </Checkbox>
                     </li>
                   ))}

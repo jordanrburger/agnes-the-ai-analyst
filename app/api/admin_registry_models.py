@@ -39,6 +39,7 @@ class TableRegistryRow(BaseModel):
 
     id: str
     name: str
+    display_name: str | None = None
     source_type: str | None = None
     bucket: str | None = None
     source_table: str | None = None
