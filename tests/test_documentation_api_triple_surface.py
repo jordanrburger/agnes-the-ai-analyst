@@ -3622,6 +3622,12 @@ _EXEMPT: dict[str, str] = {
         "_COHORT by TCRD-296 synthesis C.15), this one still runs synchronously "
         "and has not (yet) gained a CLI/MCP surface."
     ),
+    "/api/decisions/bundle": (
+        "company decisions delivered to an analyst's agents, consumed by `agnes pull` "
+        "(written to .claude/rules/km_decisions.md, pruned when the feature is off); "
+        "no interactive CLI/MCP analogue, mirrors the /api/memory/bundle delivery channel — "
+        "an agent's live read path is `decisions_list`/`decision_get`"
+    ),
     "/api/knowledge/digests/{digest_id}/content": (
         "K4 maintained digests (#799) — digest markdown consumed by `agnes pull` "
         "(written to .claude/rules/ka_<slug>.md, pruned on de-authorization); "

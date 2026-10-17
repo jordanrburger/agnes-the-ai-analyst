@@ -989,7 +989,7 @@ flowchart LR
   e_apiDuckdbSessions -->|"attach_unity_catalog [in-process]"| e_wkDatabricks
   e_apiDuckdbSessions -->|"Per-connection attach token [in-process]"| e_wkKeboola
   e_apiSqlGate -->|"Catalog snapshot of local relations [in-process]"| e_apiDuckdbSessions
-  e_apiDecisions -->|"company_decisions, resource_grants, memory_domains, users [in-process]"| e_apiRepositories
+  e_apiDecisions -->|"company_decisions, company_decision_usage, resource_grants, memory_domains…"| e_apiRepositories
   e_apiKnowledgeSearch -->|"Candidate chunks, memory items, metrics and glossary [in-process]"| e_apiRepositories
   e_wkOrchestrator -->|"Takes the DuckLake writer singleton [in-process]"| e_apiDuckdbSessions
   classDef component fill:#85bbf0,stroke:#5d82a8,color:#000000
@@ -1295,7 +1295,7 @@ flowchart LR
   e_apiKnowledgeApi -->|"Fans one query over collections, knowledge and tables [in-process]"| e_apiKnowledgeSearch
   e_apiKnowledgeApi -->|"Proposal review, item retirement, problem reports queued for the improvement…"| e_wkMemoryCapture
   e_apiKnowledgeApi -->|"memory_items with their usage and dismissals, proposals…"| e_appState
-  e_apiDecisions -->|"company_decisions, resource_grants, memory_domains, users [in-process]"| e_apiRepositories
+  e_apiDecisions -->|"company_decisions, company_decision_usage, resource_grants, memory_domains…"| e_apiRepositories
   e_apiDecisions -->|"Confirmation requests, rejections and retirements [in-process]"| e_apiNotify
   e_apiCollectionsApi -->|"Ingests uploads when the process holds the worker role [in-process]"| e_apiCollectionsIngest
   e_apiCollectionsApi -->|"Upload type allowlists [in-process]"| e_gwFileIntake
@@ -1316,6 +1316,7 @@ flowchart LR
   e_apiCollectionsIngest -->|"Per-collection ingest lease [Redis]"| e_coordination
   e_apiCollectionsIngest -->|"corpus_files, corpus_chunks and the derived table's registry row [SQL]"| e_appState
   e_apiKnowledgeSearch -->|"Candidate chunks, memory items, metrics and glossary [in-process]"| e_apiRepositories
+  e_apiKnowledgeSearch -->|"Active decisions in the caller's audience as binding results [in-process]"| e_apiDecisions
   e_apiKnowledgeSearch -->|"BM25 indexes on the DuckDB backend [DuckDB]"| e_appState
   e_apiSharepointAccess -->|"corpus_files origin, content dependencies and the read model's inputs [SQL]"| e_appState
   e_apiSharepointAccess -->|"Reads sharepoint.read_model on every call [in-process]"| e_apiConfig
@@ -1331,6 +1332,7 @@ flowchart LR
   e_wkRuntime -->|"Marks SharePoint-origin files and rechecks folder reindex caller access…"| e_apiSharepointAccess
   e_gwChatApi -->|"Saves a session file or chat upload to the Library [in-process]"| e_apiCollectionsIngest
   e_gwWorkspace -->|"Corporate memory as .claude/rules/km_*.md [in-process]"| e_apiKnowledgeApi
+  e_gwWorkspace -->|"Active company decisions as .claude/rules/km_decisions.md [in-process]"| e_apiDecisions
   e_wkRuntime -->|"collections-purge runs the derived-table purge [in-process]"| e_apiCollectionsApi
   e_wkRuntime -->|"collections-purge re-ingests the file [in-process]"| e_apiCollectionsIngest
   e_wkCrawler -->|"Ingests the converted document [in-process]"| e_apiCollectionsIngest
@@ -1338,6 +1340,7 @@ flowchart LR
   e_wkFacts -->|"Ships facts through the facts ingest core [in-process]"| e_apiCollectionsApi
   e_wkCrawler -->|"Authorizes folder ACL roots and filters per-caller reindex outcomes [in-process]"| e_apiSharepointAccess
   e_cliPull -->|"Memory bundle, knowledge digests and knowledge packages [HTTPS]"| e_apiKnowledgeApi
+  e_cliPull -->|"Decisions bundle, written to .claude/rules/km_decisions.md [HTTPS]"| e_apiDecisions
   e_cliQuery -->|"/api/knowledge/search [HTTPS]"| e_apiKnowledgeApi
   e_cliQuery -->|"Reuses the server's retrieval scoring [in-process]"| e_apiKnowledgeSearch
   e_cliKnowledge -->|"Collections and the fact graph [HTTPS]"| e_apiCollectionsApi
@@ -2307,6 +2310,7 @@ Components of `gateway` in the group Sandbox and workspace.
 flowchart LR
   e_apiJiraConnector["Jira connector<br/>[Component in role: api: Python]"]
   e_apiKnowledgeApi["Corporate memory and knowledge API<br/>[Component in role: api: FastAPI]"]
+  e_apiDecisions["Company decisions API<br/>[Component in role: api: FastAPI]"]
   e_apiCollectionsApi["Collections and fact graph API<br/>[Component in role: api: FastAPI]"]
   e_apiBroker["Secret broker<br/>[Component in role: api: FastAPI]"]
   e_apiMarketplaceServer["Aggregated marketplace server<br/>[Component in role: api: FastAPI, git]"]
@@ -2341,6 +2345,7 @@ flowchart LR
   e_gwWorkspace -->|"Renders the workspace CLAUDE.md; reads the initial workspace template…"| e_apiWorkspaceTemplates
   e_gwWorkspace -->|"Packages the caller's filtered marketplace for the sandbox [in-process]"| e_apiMarketplaceServer
   e_gwWorkspace -->|"Corporate memory as .claude/rules/km_*.md [in-process]"| e_apiKnowledgeApi
+  e_gwWorkspace -->|"Active company decisions as .claude/rules/km_decisions.md [in-process]"| e_apiDecisions
   e_gwWorkspace -->|"Agent rows for the spawn-time profile and scope [SQL]"| e_appState
   e_gwFileIntake -->|"Converts a deck to PDF with LibreOffice [in-process]"| e_wkConvert
   e_gwFileIntake -->|"Jira attachment catalogue [in-process]"| e_apiJiraConnector
@@ -2349,7 +2354,7 @@ flowchart LR
   classDef component fill:#85bbf0,stroke:#5d82a8,color:#000000
   classDef datastore fill:#4a6fa5,stroke:#33507a,color:#ffffff
   classDef infra fill:#444444,stroke:#222222,color:#ffffff
-  class e_apiJiraConnector,e_apiKnowledgeApi,e_apiCollectionsApi,e_apiBroker,e_apiMarketplaceServer,e_apiWorkspaceTemplates,e_gwChatApi,e_gwChatManager,e_gwProvider,e_gwWorkspace,e_gwFileIntake,e_gwArtifacts,e_wkConvert component
+  class e_apiJiraConnector,e_apiKnowledgeApi,e_apiDecisions,e_apiCollectionsApi,e_apiBroker,e_apiMarketplaceServer,e_apiWorkspaceTemplates,e_gwChatApi,e_gwChatManager,e_gwProvider,e_gwWorkspace,e_gwFileIntake,e_gwArtifacts,e_wkConvert component
   class e_appState,e_stateDisk datastore
   class e_appsRunner,e_kaiAgent infra
 ```
@@ -3088,6 +3093,7 @@ flowchart LR
   end
   e_cliPull -->|"GET /api/sync/manifest and /api/data/{table}; pull confirmation [HTTPS]"| e_apiManifest
   e_cliPull -->|"Memory bundle, knowledge digests and knowledge packages [HTTPS]"| e_apiKnowledgeApi
+  e_cliPull -->|"Decisions bundle, written to .claude/rules/km_decisions.md [HTTPS]"| e_apiDecisions
   e_cliPull -->|"Semantic-model bundle [HTTPS]"| e_apiSemanticApi
   e_cliPull -->|"Downloads a table from its signed URL, md5-verified [HTTPS]"| e_objectStore
   e_cliPull -->|"Stores parquet and rebuilds local views [DuckDB]"| e_localAnalytics

@@ -1,4 +1,5 @@
 import { Button } from '@keboola/design'
+import type { ReactNode } from 'react'
 import {
   CollapsibleList,
   FactList,
@@ -363,6 +364,7 @@ export function agentSections({
   onReport,
   onConfirmRule,
   onRejectRule,
+  standing,
 }: {
   status: AgentStatus
   settings: AgentSettings | undefined
@@ -375,6 +377,7 @@ export function agentSections({
   onReport: (eventId: string) => void
   onConfirmRule: (ruleId: string) => void
   onRejectRule: (ruleId: string) => void
+  standing?: ReactNode
 }): DetailSection[] {
   const sections: DetailSection[] = [
     { id: 'status', title: 'Status', body: <FactList facts={statusFacts(status)} /> },
@@ -397,11 +400,13 @@ export function agentSections({
     })
   }
   sections.push(
-    {
-      id: 'rules',
-      title: 'Rules',
-      body: rulesBody(status.rules, deciding, onConfirmRule, onRejectRule),
-    },
+    standing === undefined
+      ? {
+          id: 'rules',
+          title: 'Rules',
+          body: rulesBody(status.rules, deciding, onConfirmRule, onRejectRule),
+        }
+      : { id: 'standing-instructions', title: 'Standing instructions', body: standing },
     { id: 'wakes', title: 'Latest wakes', body: wakesBody(status) },
     { id: 'digests', title: 'Daily digests', body: digestsBody(digests, reporting, onReport) },
   )

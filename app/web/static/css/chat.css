@@ -2993,6 +2993,31 @@ summary.cloud-chat-tool-head::-webkit-details-marker { display: none; }
 }
 .cloud-chat-note.is-collapsed .cloud-chat-note-outcome { color: var(--ds-text-primary); }
 .cloud-chat-note.is-collapsed .cloud-chat-note-actions { margin-top: 0; }
+.chat-standing-events {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: var(--space-1);
+  margin-right: calc(32px + var(--space-3));
+}
+.cloud-chat-note.chat-standing {
+  max-width: 80%;
+  box-sizing: border-box;
+}
+.chat-standing .cloud-chat-note-outcome {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.chat-standing .cloud-chat-note-error { margin: 0; }
+.cloud-chat-note.chat-standing.is-editing {
+  width: 32rem;
+  align-items: flex-start;
+}
+.cloud-chat-note.chat-standing.is-editing .cloud-chat-note-main {
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: flex-start;
+}
 /* Provenance badge on a follow-up served from corporate memory (spec
    2026-09-16 §2.5) — "Finance memory" or plain "memory" — the only visible
    difference from a model chip. Sits UNDER the title: `.rdb-action-txt` is a
