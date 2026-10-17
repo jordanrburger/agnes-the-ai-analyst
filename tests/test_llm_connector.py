@@ -359,7 +359,7 @@ class TestAnthropicExtractor:
         mock_sleep.assert_called_once_with(2)  # INITIAL_BACKOFF_SECONDS
 
     @patch("connectors.llm.anthropic_provider.anthropic.Anthropic")
-    def test_truncation_retries_with_doubled_budget(self, mock_client_cls):
+    def test_truncation_retries_with_doubled_budget(self, mock_client_cls, caplog):
         """stop_reason='max_tokens' on first attempt retries with 2x budget."""
         mock_client = MagicMock()
         mock_client_cls.return_value = mock_client
@@ -369,7 +369,14 @@ class TestAnthropicExtractor:
         mock_client.messages.create.side_effect = [truncated, success]
 
         ext = AnthropicExtractor(api_key="sk-ant-test", model="claude-haiku-4-5-20251001")
-        result = ext.extract_json("test", 1024, self.SCHEMA, "test_schema")
+        with caplog.at_level(logging.INFO):
+            result = ext.extract_json("test", 1024, self.SCHEMA, "test_schema")
+
+        attempts = [r for r in caplog.records if getattr(r, "event", None) == "llm_generation"]
+        assert [(r.is_error, getattr(r, "error_type", None)) for r in attempts] == [
+            (True, "LLMTruncatedError"),
+            (False, None),
+        ]
 
         assert result == {"items": ["ok"]}
         assert mock_client.messages.create.call_count == 2

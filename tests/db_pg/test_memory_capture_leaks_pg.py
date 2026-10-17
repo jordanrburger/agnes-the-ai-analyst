@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -216,6 +217,41 @@ def test_a_changed_conversation_whose_new_capture_failed_is_still_swept(stack, m
     assert ends == {datetime(2026, 9, 10, 8, tzinfo=UTC)}
 
 
+def _fail_signal_inserts(engine, sqlstate):
+    with engine.begin() as conn:
+        conn.execute(
+            sa.text(
+                "CREATE OR REPLACE FUNCTION fail_signal_insert() RETURNS trigger LANGUAGE plpgsql AS "
+                f"$$BEGIN RAISE EXCEPTION 'signal insert refused' USING ERRCODE = '{sqlstate}'; END$$"
+            )
+        )
+        conn.execute(sa.text("DROP TRIGGER IF EXISTS fail_signal_insert ON memory_signals"))
+        conn.execute(
+            sa.text(
+                "CREATE TRIGGER fail_signal_insert BEFORE INSERT ON memory_signals "
+                "FOR EACH ROW EXECUTE FUNCTION fail_signal_insert()"
+            )
+        )
+
+
+def test_a_deadlocked_store_stays_pending_without_spending_an_attempt(stack, monkeypatch):
+    worker, capture, engine, extractor = stack
+    _fail_signal_inserts(engine, "40P01")
+
+    for _ in range(capture.MAX_CAPTURE_ATTEMPTS + 1):
+        worker.run_session_facets({})
+
+    [row] = _ledger(engine)
+    assert (row["status"], row["attempts"]) == ("pending", 0)
+    assert extractor.signal_calls == capture.MAX_CAPTURE_ATTEMPTS + 1
+
+    _fail_signal_inserts(engine, "P0001")
+    worker.run_session_facets({})
+
+    [row] = _ledger(engine)
+    assert (row["status"], row["attempts"]) == ("pending", 1)
+
+
 def test_a_conversation_without_references_never_takes_a_sweep_slot(stack, monkeypatch):
     worker, capture, engine, extractor = stack
     extractor.facets = dict(FACETS, knowledge_signals=[])
@@ -250,11 +286,33 @@ def test_a_signal_the_pass_rejects_is_recorded_with_its_reason(stack, monkeypatc
 
     from src.repositories import memory_signals_repo
 
+    ref = {"kind": "user_taught", "subject": "s", "turn_ids": [0]}
+    question = {"kind": "knowledge_missing", "subject": "q", "turn_ids": [0], "outcome": "stored"}
+    with engine.begin() as conn:
+        conn.execute(
+            sa.text(
+                "INSERT INTO memory_signal_captures (source, thread_id, prompt_version, status, knowledge_signals) "
+                f"VALUES ('chat', :thread, {SIGNALS_PROMPT_VERSION}, :status, CAST(:refs AS json))"
+            ),
+            [
+                {"thread": "waiting", "status": "pending", "refs": json.dumps([ref, ref])},
+                {"thread": "given-up", "status": "abandoned", "refs": json.dumps([ref])},
+                {"thread": "before-outcomes", "status": "complete", "refs": json.dumps([ref])},
+                {"thread": "asked", "status": "complete", "refs": json.dumps([question])},
+            ],
+        )
+
     health = memory_signals_repo().capture_health(since=datetime.now(UTC) - timedelta(days=7))
     assert health == {
-        "refs": 1,
+        "refs": 6,
         "stored": 0,
+        "questions": 1,
         "dropped": {"quote_not_in_user_turn": 1},
-        "pending": 0,
-        "abandoned": 0,
+        "pending": 2,
+        "abandoned": 1,
+        "untracked": 1,
+        "pending_conversations": 1,
+        "abandoned_conversations": 1,
     }
+    buckets = ("stored", "questions", "pending", "abandoned", "untracked")
+    assert health["refs"] == sum(health[key] for key in buckets) + sum(health["dropped"].values())

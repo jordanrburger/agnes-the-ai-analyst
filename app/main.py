@@ -829,6 +829,7 @@ from app.api.slack import router as slack_router
 from app.api.source_credentials import router as source_credentials_router
 from app.api.stack import router as stack_router
 from app.api.stack_views import router as stack_views_router
+from app.api.standing_instructions import router as standing_instructions_router
 from app.api.store import router as store_router
 from app.api.store_lint_admin import router as store_lint_admin_router
 from app.api.support import router as support_router
@@ -3746,6 +3747,7 @@ def create_app() -> FastAPI:
     app.include_router(agent_sessions_router)
     app.include_router(agent_conversations_router)
     app.include_router(agent_topics_router)
+    app.include_router(standing_instructions_router)
     app.include_router(agent_delegation_router)
     app.include_router(agent_webhooks_router)
     app.include_router(agent_memory_router)

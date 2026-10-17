@@ -284,11 +284,11 @@ def test_spawn_live_materializes_memories_before_spawn_runner(spawn_env, monkeyp
         loaded = [session_dir / "CLAUDE.md", *sorted((session_dir / ".claude" / "rules").glob("*.md"))]
         return "".join(path.read_text(encoding="utf-8") for path in loaded if path.is_file())
 
-    async def _spy_spawn_runner(session, session_dir):
+    async def _spy_spawn_runner(session, session_dir, **kwargs):
         memory_file = session_dir / ".claude" / "rules" / "agent_memory.md"
         seen_at_spawn_runner["exists"] = memory_file.exists()
         seen_at_spawn_runner["text"] = _context_claude_code_loads(session_dir)
-        return await real_spawn_runner(session, session_dir)
+        return await real_spawn_runner(session, session_dir, **kwargs)
 
     mgr._spawn_runner = _spy_spawn_runner
 

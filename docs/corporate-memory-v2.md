@@ -375,12 +375,14 @@ happened before it and deleted the version-3 signals, and the evidence keeps
 only their statement, which version 4 re-extracted, so that transition cannot
 be reconciled after the fact. Before an instance moves to
 `approval_policy: auto`, an admin should look at open proposals whose live
-`signal` evidence no longer matches any stored signal of its conversation:
+`signal` evidence no longer matches any stored signal of its conversation.
+*Loop health* lists them under *Open memory proposals whose evidence no stored
+signal backs* (`unbacked_evidence` on `GET /api/memory/pipeline`), from this query:
 
 ```sql
 SELECT p.id, p.subject, p.status, p.support_distinct_users
 FROM improvement_proposals p
-WHERE p.status IN ('drafted', 'evaluating', 'unverified', 'verified')
+WHERE p.target_kind = 'memory' AND p.status IN ('drafted', 'evaluating', 'unverified', 'verified')
   AND EXISTS (
     SELECT 1 FROM improvement_proposal_evidence e
     WHERE e.proposal_id = p.id AND e.evidence_kind = 'signal' AND e.withdrawn_at IS NULL
@@ -1123,12 +1125,27 @@ never applies `retire`, so a person decides each one.
 - **Cost** of the `corporate_memory` LLM workload per purpose, and today's
   check spend against the budget;
 - **Signals** by kind and origin;
-- **Memory signals from conversations**: the knowledge-signal references session analysis found
-  in conversations captured in the window against the signals stored from them,
-  the references dropped by reason, and the captures still waiting for a retry
-  (`pending`) or given up after three failures (`abandoned`). A gap between
-  references found and signals stored that the drops and pending captures do
-  not explain is a leak to report;
+- **Memory signals from conversations**: every knowledge-signal reference
+  session analysis found in conversations captured in the window (`refs`),
+  split into buckets that add up to it: stored as a memory signal (`stored`),
+  a `knowledge_missing` reference stored as an Open Knowledge Question
+  (`questions`), dropped by the signal pass, by reason (`dropped`), on a
+  capture waiting for a retry (`pending`) or given up after three failures
+  (`abandoned`), and on a capture stored before each reference's outcome was
+  recorded (`untracked`, which drains as those captures leave the window).
+  All of these count references; `pending_conversations` and
+  `abandoned_conversations` count the captures themselves. A failed store
+  whose cause is a Postgres deadlock, a serialization failure or a dropped
+  connection (`src/db_transient.py`) leaves the capture pending without
+  spending one of its three attempts; any other failure spends one;
+- **Open memory proposals whose evidence no stored signal backs**
+  (`unbacked_evidence`): the count of open memory proposals (source gaps never auto-apply, so they are left out) with live `signal`
+  evidence that matches no stored signal of its conversation by kind and
+  normalized statement, and the oldest hundred of them by id, subject and
+  status. This is the review list for evidence the signals prompt 3 → 4
+  re-read orphaned (see *Evidence a new prompt version no longer supports*);
+  look at every proposal on it before an instance moves to
+  `approval_policy: auto`;
 - **Reviewer judgement** per signal kind: memory proposals approved as they
   were, approved with edits and rejected in the window, and those still open;
 - **Embeddings**: on, or the lexical fallback (spec §10 criterion 8);

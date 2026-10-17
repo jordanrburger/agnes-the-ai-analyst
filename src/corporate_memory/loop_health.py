@@ -10,6 +10,7 @@ from src.repositories.memory_signals_pg import KAI_MEMORY_SOURCE
 
 STAGE_KINDS = ("session-facets", "corporate-memory-improve", "corporate-memory-check", "corporate-memory-recheck")
 RECENT_RUNS = 10
+UNBACKED_LISTED = 100
 LEXICAL_FALLBACK = "lexical"
 
 
@@ -70,4 +71,5 @@ def pipeline(*, days: int, now: datetime, config: Mapping) -> dict:
         "embeddings": _embeddings(),
         "kai": signals.external_counts(source=KAI_MEMORY_SOURCE),
         "captures": signals.capture_health(since=since),
+        "unbacked_evidence": improvement_proposals_repo().unbacked_evidence(limit=UNBACKED_LISTED),
     }

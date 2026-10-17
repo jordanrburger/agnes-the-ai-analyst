@@ -1004,6 +1004,7 @@ function _resyncOpenSessionMeta() {
   // new-chat prompt the early restore fell back to (Devin Review on #3066).
   if (_sessionHasTurns) _syncComposerForRun(meta);
   if (meta.title && _sessionHasTurns) setThreadTitle(meta.title);
+  if (typeof _syncThreadMoreVisibility === "function") _syncThreadMoreVisibility();
 }
 
 // Promise that resolves on the first ``ready`` / ``runner_ready`` frame from
@@ -1083,6 +1084,14 @@ const WS_RECONNECT_FAILED_COPY =
 const WS_CLOSE_REJECTED = new Set([4404, 4409]);
 function _agentConversationsOn() {
   return document.body.dataset.agentConversations === "1";
+}
+function _agentTopicsOn() {
+  return document.body.dataset.agentTopics === "1";
+}
+let _openTopic = null;
+let _openTopicClosed = false;
+function _isTopicMeta(meta) {
+  return !!meta && meta.agent_thread === "topic";
 }
 const _agentAccessRevoked = new Set();
 // The server's own drain (app/chat/manager.py's ChatShuttingDown) closes
@@ -1354,6 +1363,7 @@ function _hideCapabilitiesUnderTranscript() {
   if (panel && !panel.hidden && first && !first.classList.contains("cloud-chat-history-loading")) panel.hidden = true;
 }
 function showCapabilities() {
+  if (_openTopicClosed) return;
   const panel = $("chat-capabilities");
   if (panel) panel.hidden = false;
 }
@@ -1888,6 +1898,16 @@ function _ensureThreadMoreMenu(header) {
           },
         },
         copyBtn && { id: "copy", label: "Copy transcript", run: () => copyBtn.click() },
+        _currentTopicMeta() && _openTopicIsCurrent() && !_openTopic.closed_at && {
+          id: "rename-topic",
+          label: "Rename topic",
+          run: () => renameOpenTopic(),
+        },
+        _currentTopicMeta() && _openTopicIsCurrent() && !_openTopic.closed_at && {
+          id: "close-topic",
+          label: "Close topic",
+          run: () => closeOpenTopic(),
+        },
         _currentMainConversation() && {
           id: "separate-chat",
           label: "Open as a separate chat",
@@ -1908,6 +1928,14 @@ function _ensureThreadMoreMenu(header) {
   header.appendChild(btn);
 }
 
+function _syncThreadMoreVisibility() {
+  const btn = document.querySelector("#chat-thread-header .cloud-chat-thread-more");
+  if (!btn) return;
+  const topic = _currentTopicMeta();
+  const hasOwnActions = topic ? !!_openTopic && _openTopicIsCurrent() && !_openTopic.closed_at : !!_currentMainConversation();
+  btn.classList.toggle("has-own-actions", hasOwnActions);
+}
+
 /** Set the title strip above the messages area. Pass ``null`` to
  *  hide it (empty-state / new-chat shell), pass a string to show it.
  *  Long titles ellipsis via CSS. */
@@ -1919,8 +1947,10 @@ function setThreadTitle(title) {
     node.textContent = title;
     header.hidden = false;
     _ensureThreadMoreMenu(header);
+    if (typeof _syncThreadMoreVisibility === "function") _syncThreadMoreVisibility();
   } else {
     header.hidden = true;
+    if (_openTopicClosed) _paintTopicBanner(false);
   }
   // Mirror the active-conversation state onto the shell so the rail
   // layout can reveal the floating +New-chat button only inside a
@@ -5192,7 +5222,7 @@ function _isBackgroundRun(s) {
  *  which draws this same list on every other page. `undefined` (a server that
  *  does not project the count) keeps the row. */
 function _showsInRail(s) {
-  if (window.railAgents && s.agent_thread === "main") return false;
+  if (window.railAgents && (s.agent_thread === "main" || s.agent_thread === "topic")) return false;
   return s.message_count !== 0;
 }
 
@@ -6864,11 +6894,11 @@ function _paintPausedComposer(agent) {
   const ta = $("chat-input");
   const send = document.querySelector("#chat-form .cloud-chat-send-btn");
   if (ta) {
-    ta.disabled = paused && !readOnly;
+    ta.disabled = (paused && !readOnly) || _openTopicClosed;
     ta.readOnly = _composerHeld || readOnly;
     if (paused && !readOnly) ta.placeholder = "This agent is paused";
   }
-  if (send) send.disabled = paused || readOnly;
+  if (send) send.disabled = paused || readOnly || _openTopicClosed;
 }
 
 function _summarizeReach(d) {
@@ -7317,7 +7347,7 @@ async function _releaseEmptyCurrentSession() {
   if (!currentChatId || _sessionHasTurns || !_sessionEmptyConfirmed) return;
   const leaving = currentChatId;
   const leavingMeta = _sessionsCache.find(s => s.id === leaving);
-  if (leavingMeta && leavingMeta.agent_thread === "main") return;
+  if (leavingMeta && (leavingMeta.agent_thread === "main" || leavingMeta.agent_thread === "topic")) return;
   try {
     await api(`/api/chat/sessions/${leaving}/archived`, {
       method: "PUT",
@@ -7361,6 +7391,190 @@ function _currentMainConversation() {
   const row = window.railAgents ? window.railAgents.rowForSession(meta.id) : null;
   return { meta, row };
 }
+
+function _currentTopicMeta() {
+  const meta = currentChatId ? _sessionsCache.find(s => s.id === currentChatId) : null;
+  return _isTopicMeta(meta) ? meta : null;
+}
+
+function _paintTopicBanner(closed) {
+  _openTopicClosed = closed;
+  if (typeof _syncThreadMoreVisibility === "function") _syncThreadMoreVisibility();
+  const banner = $("chat-topic-banner");
+  if (banner) banner.hidden = !closed;
+  const ta = $("chat-input");
+  const send = document.querySelector("#chat-form .cloud-chat-send-btn");
+  if (closed) {
+    hideCapabilities();
+    if (ta) {
+      if (!("topicPlaceholderSaved" in ta.dataset)) ta.dataset.topicPlaceholderSaved = ta.placeholder;
+      ta.disabled = true;
+      ta.placeholder = "This topic is closed";
+    }
+    if (send) send.disabled = true;
+    return;
+  }
+  if (ta && "topicPlaceholderSaved" in ta.dataset) {
+    ta.placeholder = ta.dataset.topicPlaceholderSaved;
+    delete ta.dataset.topicPlaceholderSaved;
+  }
+  const meta = currentChatId ? _sessionsCache.find(s => s.id === currentChatId) : null;
+  _paintPausedComposer(meta ? _agentById(meta.agent_id) : null);
+}
+
+async function _syncTopicChrome(chatId) {
+  if (!_agentTopicsOn()) return;
+  const meta = _sessionsCache.find(s => s.id === chatId);
+  if (meta && !_isTopicMeta(meta)) {
+    _openTopic = null;
+    if (_openTopicClosed) _paintTopicBanner(false);
+    return;
+  }
+  if (!meta && !_historyPaging.has(chatId)) return;
+  const view = await _fetchThread(chatId);
+  if (chatId !== currentChatId) return;
+  if (!view || view.kind !== "topic") {
+    _openTopic = null;
+    if (_openTopicClosed) _paintTopicBanner(false);
+    return;
+  }
+  _openTopic = view;
+  if (!meta) {
+    _sessionsCache.unshift({
+      id: view.session_id,
+      surface: "web",
+      title: view.title,
+      agent_id: view.agent_id,
+      agent_thread: "topic",
+      started_at: view.last_message_at || new Date().toISOString(),
+      last_message_at: view.last_message_at,
+      message_count: view.message_count,
+      pinned: false,
+      pinned_at: null,
+      paused: false,
+      status: null,
+      subject: null,
+      artifact_chat: null,
+      memory_off: false,
+    });
+  }
+  setThreadTitle(view.title || "Untitled topic");
+  _paintTopicBanner(!!view.closed_at);
+  if (!view.closed_at) _markTopicRead(view);
+}
+
+async function _fetchThread(sessionId) {
+  try {
+    return await api(`/api/v1/agent-threads/${encodeURIComponent(sessionId)}`);
+  } catch (_err) {
+    return null;
+  }
+}
+
+function _markTopicRead(view) {
+  const rail = window.railAgents;
+  if (!rail || document.visibilityState !== "visible" || !view.unread) return;
+  rail.markThreadRead(view.session_id, view.agent_post_seq);
+}
+
+function _applyTopicState(view) {
+  const meta = _sessionsCache.find(s => s.id === view.session_id);
+  if (meta) meta.title = view.title;
+  if (view.session_id === currentChatId) {
+    _openTopic = view;
+    setThreadTitle(view.title || "Untitled topic");
+    _paintTopicBanner(!!view.closed_at);
+  }
+  if (window.railAgents) {
+    window.railAgents.invalidateClosed(view.agent_id);
+    window.railAgents.reload();
+  }
+}
+
+function _topicErrorMessage(err, fallback) {
+  if (err.code === "turn_running") return "The agent is still answering in this topic. Close it when the answer is done.";
+  if (err.code === "topic_limit_reached") {
+    const limit = err.detail && err.detail.limit;
+    return limit
+      ? `You already have ${limit} open topics with this agent. Close one to open another.`
+      : "You already have the most open topics allowed with this agent. Close one to open another.";
+  }
+  return fallback;
+}
+
+function _openTopicIsCurrent() {
+  return !!_openTopic && _openTopic.session_id === currentChatId;
+}
+
+async function _patchOpenTopic(body, failure) {
+  if (!_openTopicIsCurrent()) return;
+  try {
+    const view = await api(`/api/v1/agent-threads/${encodeURIComponent(_openTopic.session_id)}`, {
+      method: "PATCH",
+      body: JSON.stringify(body),
+    });
+    _applyTopicState(view);
+  } catch (err) {
+    showToast(_topicErrorMessage(err, failure), requestErrorTone(err.status, err.code || err.message));
+  }
+}
+
+async function renameOpenTopic() {
+  if (!_openTopicIsCurrent() || typeof window.promptModal !== "function") return;
+  const renamingId = _openTopic.session_id;
+  const next = await window.promptModal({
+    title: "Rename topic",
+    message: "This is the name shown under the agent in the sidebar.",
+    defaultValue: _openTopic.title || "",
+    placeholder: "Topic title",
+    confirmText: "Rename",
+  });
+  if (next === null) return;
+  const title = next.trim();
+  if (!_openTopicIsCurrent() || _openTopic.session_id !== renamingId) return;
+  if (!title || title === (_openTopic.title || "")) return;
+  await _patchOpenTopic({ title }, "The topic could not be renamed. Try again.");
+}
+
+async function closeOpenTopic() {
+  await _patchOpenTopic({ closed: true }, "The topic could not be closed. Try again.");
+}
+
+async function reopenOpenTopic() {
+  await _patchOpenTopic({ closed: false }, "The topic could not be reopened. Try again.");
+}
+
+async function openTopicConversation(topic) {
+  _flushUserNoteDismissals();
+  await _releaseEmptyCurrentSession();
+  if (!_sessionsCache.some(s => s.id === topic.session_id)) {
+    _sessionsCache.unshift({
+      id: topic.session_id,
+      surface: "web",
+      title: topic.title,
+      agent_id: topic.agent_id,
+      agent_thread: "topic",
+      started_at: topic.last_message_at || new Date().toISOString(),
+      last_message_at: topic.last_message_at,
+      message_count: topic.message_count == null ? 1 : topic.message_count,
+      pinned: false,
+      pinned_at: null,
+      paused: false,
+      status: null,
+      subject: null,
+      artifact_chat: null,
+      memory_off: false,
+    });
+  }
+  setThreadTitle(topic.title || "Untitled topic");
+  await openSession(topic.session_id);
+  return topic.session_id;
+}
+
+document.addEventListener("click", (event) => {
+  const reopen = event.target.closest && event.target.closest("#chat-topic-reopen");
+  if (reopen && _openTopicIsCurrent()) reopenOpenTopic();
+});
 
 async function _markMainConversationRead(chatId) {
   const rail = window.railAgents;
@@ -7420,8 +7634,11 @@ async function openMainConversation(agentRef) {
 }
 
 if (window.railAgents) {
-  window.railAgents.onOpen((row) => {
-    openMainConversation(row.agent_id).catch((err) => {
+  window.railAgents.onOpen((row, topic) => {
+    const opening = topic
+      ? openTopicConversation({ ...topic, agent_id: row.agent_id })
+      : openMainConversation(row.agent_id);
+    opening.catch((err) => {
       console.error("chat: could not open the agent conversation", err);
       if (!handleExpiredSession(err) && window.appToast) {
         window.appToast({ kind: requestErrorTone(err.status, err.code || err.message), msg: _agentStartMessage(err) });
@@ -7430,8 +7647,30 @@ if (window.railAgents) {
   });
 }
 
+async function _reconcileOpenTopicWithRail(meta) {
+  const rail = window.railAgents;
+  if (!rail || !_agentTopicsOn()) return;
+  const chatId = meta.id;
+  const listed = rail.topicForSession(chatId);
+  const closedHere = _openTopicClosed;
+  if ((listed && closedHere) || (!listed && !closedHere && _openTopicIsCurrent())) {
+    await _syncTopicChrome(chatId);
+    return;
+  }
+  if (!listed || !listed.unread || document.visibilityState !== "visible" || _turnInFlight) return;
+  const reconciled = await reconcileHistory(chatId).catch(() => null);
+  if (reconciled && reconciled.ok && !reconciled.superseded && chatId === currentChatId) {
+    rail.markThreadRead(chatId, listed.agent_post_seq);
+  }
+}
+
 document.addEventListener("agnes:agent-conversations-updated", async () => {
   _applyMainConversationTitles();
+  const openTopicMeta = _currentTopicMeta();
+  if (openTopicMeta) {
+    await _reconcileOpenTopicWithRail(openTopicMeta);
+    return;
+  }
   const current = _currentMainConversation();
   if (!current) return;
   if (current.row) _resyncOpenSessionMeta();
@@ -7804,11 +8043,12 @@ function _showOlderHistoryFailure(chatId) {
 
 function _readsNewestFirst(chatId) {
   const meta = _sessionsCache.find(s => s.id === chatId);
-  return meta ? meta.agent_thread === "main" : _agentConversationsOn();
+  return meta ? meta.agent_thread === "main" || meta.agent_thread === "topic" : _agentConversationsOn();
 }
 
 function _afterHistoryRendered(chatId) {
   _armOlderHistory(chatId);
+  _syncTopicChrome(chatId);
   if (_historyPaging.has(chatId)) _markMainConversationRead(chatId);
 }
 
@@ -10851,6 +11091,10 @@ function _handleUserMessageNack(frame) {
   }
   if (frame && frame.reason === "agent_access") {
     renderSystemNote("You no longer have access to this agent, so it cannot answer here.", "warn");
+  }
+  if (frame && frame.reason === "topic_closed") {
+    if (_openTopic) _openTopic = { ..._openTopic, closed_at: _openTopic.closed_at || new Date().toISOString() };
+    _paintTopicBanner(true);
   }
   _settlePendingSubmit(currentChatId, frame && frame.client_msg_id);
 }
@@ -15890,7 +16134,7 @@ if (typeof ResizeObserver === "function") {
 }
 
 const _THREAD_TOP_ROW_SELECTOR =
-  ".cloud-chat-main > .cloud-chat-tools-note, .cloud-chat-main > .cloud-chat-subject, .cloud-chat-main > .cloud-chat-artifacts, .cloud-chat-main > .cloud-chat-artifact-questions";
+  ".cloud-chat-main > .cloud-chat-tools-note, .cloud-chat-main > .cloud-chat-topic-banner, .cloud-chat-main > .cloud-chat-subject, .cloud-chat-main > .cloud-chat-artifacts, .cloud-chat-main > .cloud-chat-artifact-questions";
 
 function _syncThreadTopHeightVar() {
   const shell = document.querySelector(".cloud-chat-shell");

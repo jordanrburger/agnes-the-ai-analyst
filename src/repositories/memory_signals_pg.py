@@ -27,6 +27,7 @@ NOTE_THREAD_PREFIX = "note:"
 KAI_MEMORY_SOURCE = "keboola_kai_memory"
 DIRECT_PROMPT_VERSION = 0
 EXPLICIT_SIGNAL_KIND = "user_taught"
+KNOWLEDGE_MISSING_KIND = "knowledge_missing"
 _CONFLICT_KEYS = {
     ORIGIN_EXPLICIT_CAPTURE: (("source", "thread_id", "turn_id", "capture_id"), "origin = 'explicit_capture'"),
     ORIGIN_EXTERNAL_KB: (("source", "source_ref", "external_id"), "origin = 'external_kb'"),
@@ -751,30 +752,38 @@ class MemorySignalsPgRepository:
                     params,
                 ).all()
             )
-            outcomes = conn.execute(
+            refs_by_outcome = conn.execute(
                 sa.text(
-                    "SELECT ref ->> 'outcome', count(*) FROM memory_signal_captures, "
+                    "SELECT status, ref ->> 'outcome', ref ->> 'kind', count(*) FROM memory_signal_captures, "
                     "json_array_elements(CASE WHEN json_typeof(knowledge_signals) = 'array' "
                     "THEN knowledge_signals ELSE '[]'::json END) AS ref "
-                    f"WHERE {in_window} GROUP BY 1"
+                    f"WHERE {in_window} GROUP BY 1, 2, 3"
                 ),
                 params,
             ).all()
-        refs = stored = 0
+        refs = 0
+        buckets = {"stored": 0, "questions": 0, "pending": 0, "abandoned": 0, "untracked": 0}
         dropped: dict[str, int] = {}
-        for outcome, count in outcomes:
+        for status, outcome, kind, count in refs_by_outcome:
             refs += count
             outcome = str(outcome or "")
-            if outcome == "stored":
-                stored += count
+            if status == CAPTURE_PENDING:
+                buckets["pending"] += count
+            elif status == CAPTURE_ABANDONED:
+                buckets["abandoned"] += count
+            elif outcome == "stored":
+                buckets["questions" if kind == KNOWLEDGE_MISSING_KIND else "stored"] += count
             elif outcome.startswith("dropped:"):
-                dropped[outcome.removeprefix("dropped:")] = count
+                reason = outcome.removeprefix("dropped:")
+                dropped[reason] = dropped.get(reason, 0) + count
+            else:
+                buckets["untracked"] += count
         return {
             "refs": refs,
-            "stored": stored,
+            **buckets,
             "dropped": dropped,
-            "pending": int(by_status.get(CAPTURE_PENDING, 0)),
-            "abandoned": int(by_status.get(CAPTURE_ABANDONED, 0)),
+            "pending_conversations": int(by_status.get(CAPTURE_PENDING, 0)),
+            "abandoned_conversations": int(by_status.get(CAPTURE_ABANDONED, 0)),
         }
 
     def unconsumed_conversations(self, *, prompt_version: int, limit: int) -> list[dict[str, Any]]:

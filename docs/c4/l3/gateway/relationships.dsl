@@ -14,6 +14,7 @@ gwChatApi -> gwProvider "Lists, previews and downloads session files from the en
 gwChatApi -> apiCollectionsIngest "Saves a session file or chat upload to the Library" "in-process"
 
 gwAgentSessions -> gwChatManager "create_session, turns, cancel and handle_delegation" "in-process"
+gwChatManager -> apiStandingInstructions "Mints the capture context at turn admission, writes the instructions into the sandbox rules at spawn, prefixes a change to the next turn and records /remember and /forget" "in-process"
 gwAgentSessions -> coordination "Per-session turn lease" "Redis"
 gwAgentSessions -> appState "agent_runs, jobs, session artifacts, main conversations, topics and post receipts" "SQL"
 gwAgentSessions -> apiBroker "Flushes the broker usage ledger before reporting an agent's monthly usage" "in-process"
