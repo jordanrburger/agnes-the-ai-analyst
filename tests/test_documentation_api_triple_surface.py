@@ -1283,6 +1283,11 @@ _EXEMPT: dict[str, str] = {
         "that must stay a human click on the trusted page and never something a token, CLI call or an agent's own "
         "tool call can do, so it has no CLI command or MCP tool by design"
     ),
+    "/api/artifacts/{artifact_id}/action-runs/{run_id}/approval": (
+        "allowing the one external change a running action asks to make is the initiating reader's own click on "
+        "the trusted page, bound to the exact call they were shown; a token, CLI call or an agent's own tool call "
+        "can never approve it, so it has no CLI command or MCP tool by design"
+    ),
     "/api/me/memory/notes/{memory_id}": (
         "taking a note out of use is the person's own curation, reached by `agnes memory notes remove`; no MCP "
         "tool lists, edits or removes memory, as the memory rebuild ruled (an agent never curates its own memory), "
@@ -2620,6 +2625,13 @@ _EXEMPT: dict[str, str] = {
     # no MCP analogue, permanently: an approval lets the agent run a write
     # tool with nobody watching, so it is a human-witnessed owner action —
     # an agent's own tool call must never be able to grant itself one.
+    "/api/v1/agents/{agent_id}/action-tools": (
+        "owner-facing list of the MCP tools (with input schemas) an agent can "
+        "reach, for building its action policy. Reachable via `agnes agent "
+        "action-policy --list-tools`; deliberately no MCP analogue: the action "
+        "policy is a human-witnessed owner setting (same posture as "
+        "`/api/v1/agents/{agent_id}/tool-approvals`)"
+    ),
     "/api/v1/agents/{agent_id}/tool-approvals": (
         "owner-facing unattended tool approvals — which tools an agent may run "
         "without asking in runs nobody is watching. Reachable via `agnes agent "

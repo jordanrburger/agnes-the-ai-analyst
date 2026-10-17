@@ -1409,15 +1409,24 @@ def _open_session(slug: str) -> tuple[str, None] | tuple[None, tuple[int, Any, s
     return None, (resp.status_code, body, _render_session_error(resp.status_code, body))
 
 
+def _post_conversation(slug: str) -> Any:
+    return api_post(f"/api/v1/agents/{encode_segment(slug)}/conversation", json={})
+
+
 def _open_agent_session(
     slug: str, *, new: bool
 ) -> tuple[str, bool, None] | tuple[None, bool, tuple[int, Any, str]]:
     if not new:
-        resp = api_post(f"/api/v1/agents/{encode_segment(slug)}/conversation", json={})
-        if resp.status_code == 200:
-            session_id = resp.json().get("session_id")
-            if session_id:
-                return session_id, False, None
+        resp = _post_conversation(slug)
+        if 200 <= resp.status_code < 300:
+            try:
+                payload = resp.json()
+            except ValueError:
+                payload = None
+            if isinstance(payload, dict) and payload.get("session_id"):
+                return payload["session_id"], False, None
+            message = "The server answered the conversation request without a conversation; not opening a throwaway session."
+            return None, False, (resp.status_code, payload, message)
         if not _is_conversation_capability_miss(resp):
             try:
                 body = resp.json()

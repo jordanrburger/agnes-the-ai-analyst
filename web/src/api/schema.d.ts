@@ -2011,6 +2011,8 @@ export interface paths {
          * @description ``{provider, default_model, current_model, models: [{id, label}],
          *     source}`` — live from the provider where it can list its models,
          *     otherwise (Vertex, or a failed listing) ``source: "curated"``.
+         *     ``via=chat`` lists what the chat model access (``chat.llm``) can call
+         *     instead of the ``ai:`` block.
          */
         get: operations["code_review_models_api_admin_artifacts_code_review_models_get"];
         put?: never;
@@ -13391,6 +13393,27 @@ export interface paths {
         get: operations["action_run_status_api_artifacts__artifact_id__action_runs__run_id__get"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/artifacts/{artifact_id}/action-runs/{run_id}/approval": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Answer Action Approval
+         * @description Allow or deny the one change a running action asks to make. `delivered` says the decision reached the
+         *     agent's session, not that the agent applied it: poll the run for `resolved` and the final status.
+         */
+        post: operations["answer_action_approval_api_artifacts__artifact_id__action_runs__run_id__approval_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -25575,6 +25598,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/agents/{agent_id}/action-tools": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Agent Action Tools
+         * @description MCP tools this agent can reach, with their input schemas, for building
+         *     its action policy. Whoever may edit the agent; the list is the agent's own
+         *     reach (its owner's grants narrowed to its connections), never wider.
+         */
+        get: operations["list_agent_action_tools_api_v1_agents__agent_id__action_tools_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/agents/{agent_id}/conversation": {
         parameters: {
             query?: never;
@@ -25590,7 +25635,7 @@ export interface paths {
         put?: never;
         /**
          * Ensure Agent Conversation
-         * @description Return the caller's main conversation with this agent, creating it on first use.
+         * @description Return the caller's main conversation with this agent: `201` when this call created it, `200` when it already existed.
          */
         post: operations["ensure_agent_conversation_api_v1_agents__agent_id__conversation_post"];
         delete?: never;
@@ -31936,6 +31981,10 @@ export interface components {
             agent?: {
                 [key: string]: unknown;
             } | null;
+            /** Approval */
+            approval?: {
+                [key: string]: unknown;
+            } | null;
             /** Artifact Id */
             artifact_id: string;
             /** Confirmed At */
@@ -31972,6 +32021,38 @@ export interface components {
             task?: string | null;
             /** Version */
             version: number;
+        };
+        /** ActionToolOut */
+        ActionToolOut: {
+            /** Description */
+            description?: string | null;
+            /** Input Schema */
+            input_schema?: {
+                [key: string]: unknown;
+            } | null;
+            /**
+             * Mutating
+             * @default false
+             */
+            mutating: boolean;
+            /** Name */
+            name: string;
+            /** Source Id */
+            source_id: string;
+            /** Source Name */
+            source_name: string;
+            /** Tool Id */
+            tool_id: string;
+            /**
+             * Usable In Action Mode
+             * @default true
+             */
+            usable_in_action_mode: boolean;
+        };
+        /** ActionToolsResponse */
+        ActionToolsResponse: {
+            /** Tools */
+            tools: components["schemas"]["ActionToolOut"][];
         };
         /** ActionsList */
         ActionsList: {
@@ -33408,6 +33489,37 @@ export interface components {
             mode: string;
             /** Template Sha */
             template_sha?: string | null;
+        };
+        /** ApprovalAnswerBody */
+        ApprovalAnswerBody: {
+            /**
+             * Approval Id
+             * @description The approval_id the run's pending approval shows.
+             */
+            approval_id: string;
+            /**
+             * Decision
+             * @enum {string}
+             */
+            decision: "allow" | "deny";
+        };
+        /** ApprovalAnswerOut */
+        ApprovalAnswerOut: {
+            /** Approval Id */
+            approval_id: string;
+            /**
+             * Decision
+             * @enum {string}
+             */
+            decision: "allow" | "deny";
+            /** Delivered */
+            delivered: boolean;
+            /** Outcome */
+            outcome?: string | null;
+            /** Resolved */
+            resolved: boolean;
+            /** State */
+            state: string;
         };
         /** ApprovalBlock */
         ApprovalBlock: {
@@ -60399,7 +60511,9 @@ export interface operations {
     };
     code_review_models_api_admin_artifacts_code_review_models_get: {
         parameters: {
-            query?: never;
+            query?: {
+                via?: "ai" | "chat";
+            };
             header?: {
                 authorization?: string | null;
             };
@@ -83165,6 +83279,57 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ActionRun"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    answer_action_approval_api_artifacts__artifact_id__action_runs__run_id__approval_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                run_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ApprovalAnswerBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApprovalAnswerOut"];
                 };
             };
             /** @description Not authenticated */
@@ -108307,6 +108472,53 @@ export interface operations {
             };
         };
     };
+    list_agent_action_tools_api_v1_agents__agent_id__action_tools_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                agent_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ActionToolsResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     get_agent_conversation_api_v1_agents__agent_id__conversation_get: {
         parameters: {
             query?: never;
@@ -108369,6 +108581,15 @@ export interface operations {
         responses: {
             /** @description Successful Response */
             200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EnsuredConversationOut"];
+                };
+            };
+            /** @description The conversation was created by this call. */
+            201: {
                 headers: {
                     [name: string]: unknown;
                 };

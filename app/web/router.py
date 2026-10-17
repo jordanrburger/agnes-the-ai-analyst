@@ -3427,8 +3427,15 @@ async def agents_page(
         daily_spend_limit=_daily_spend_limit(request, user.get("email") or ""),
         wallet_spending=_wallet_spending(user["id"]),
         voice_state=_voice_page_state(),
+        report_actions_enabled=_report_actions_enabled(),
     )
     return templates.TemplateResponse(request, "agents.html", ctx)
+
+
+def _report_actions_enabled() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value("report_actions"))
 
 
 def _voice_enabled() -> bool:
@@ -4742,9 +4749,7 @@ async def memory_domain_detail(
     domain = memory_domains_repo().get_by_slug(slug)
     if not domain:
         raise HTTPException(status_code=404, detail="memory_domain_not_found")
-    if not (
-        is_user_admin(user["id"], conn) or can_access(user["id"], ResourceType.MEMORY_DOMAIN.value, domain["id"], conn)
-    ):
+    if not can_access(user["id"], ResourceType.MEMORY_DOMAIN.value, domain["id"], conn):
         raise HTTPException(status_code=403, detail=f"not_shared:memory domain:{domain['name']}")
 
     source_hint = request.query_params.get("source", "direct")

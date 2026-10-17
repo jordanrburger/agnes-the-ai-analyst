@@ -201,6 +201,7 @@ _TOOL_UPSERT_FIELDS = (
     "input_schema",
     "description",
     "mutating",
+    "read_only_hint",
     "pii_fields",
     "rate_limit_pm",
     "schedule",
@@ -2376,6 +2377,7 @@ async def _register_derived_tools(source: dict[str, Any], connection_id: str, co
             input_schema=tool.input_schema,
             description=tool.description,
             mutating=mutating,
+            read_only_hint=tool.read_only,
             **curated,
         )
     # Reconcile: a tool the upstream no longer offers must not stay callable.
