@@ -20,8 +20,6 @@ drives the flag through the mocked ``get_value`` config instead.
 
 from __future__ import annotations
 
-from src.corporate_memory.scope import MemoryReader
-
 import datetime
 import json
 import re
@@ -4360,7 +4358,7 @@ def _install_item_resolver(monkeypatch, items: dict, *, drive_id: str = "drv1"):
         prefix = f"/v1.0/drives/{drive_id}/root:/"
         assert request.url.path.startswith(prefix), request.url.path
         path = request.url.path[len(prefix) :]
-        entry = items.get(path, reader=MemoryReader.organisation())
+        entry = items.get(path)
         if entry is None:
             return httpx.Response(404, json={"error": {"code": "itemNotFound"}})
         if isinstance(entry, int):
