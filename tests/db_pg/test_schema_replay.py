@@ -159,6 +159,25 @@ def test_a_reset_reuses_the_schema_and_puts_the_data_back(at_head):
     assert {name: _count(engine, name) for name in seeded} == seeded
 
 
+def test_a_transaction_left_open_fails_the_next_reset_instead_of_hanging_it(at_head, monkeypatch):
+    engine, _ = at_head
+    monkeypatch.setattr(_schema_replay, "RESET_LOCK_TIMEOUT", "200ms")
+    with engine.begin() as conn:
+        conn.execute(sa.text("INSERT INTO users (id, email, name) VALUES ('u-leak', 'leak@example.com', 'Leak')"))
+    leaked = engine.connect()
+    try:
+        leaked.execute(sa.text("UPDATE users SET name = 'Held' WHERE id = 'u-leak'"))
+        pid = leaked.execute(sa.text("SELECT pg_backend_pid()")).scalar()
+
+        with pytest.raises(_schema_replay.LeakedTransactionError, match=rf"terminated 1: pid {pid},"):
+            _schema_replay.reset_to_head(engine)
+
+        assert _schema_replay.reset_to_head(engine) is True
+        assert _count(engine, "users") == 0
+    finally:
+        leaked.invalidate()
+
+
 @pytest.mark.parametrize(
     "ddl",
     [
