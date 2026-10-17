@@ -47,8 +47,7 @@ export function RequestNotes({ row }: { row: DecisionRequest }) {
 export function QuestionSection({ row }: { row: DecisionRequest }) {
   return (
     <>
-      <p>{row.question}</p>
-      {row.context && <p>{row.context}</p>}
+      <p>{row.context || 'No context was given.'}</p>
       {row.readings.length > 0 && (
         <ul>
           {row.readings.map((reading, index) => (

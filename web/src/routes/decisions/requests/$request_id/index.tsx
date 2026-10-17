@@ -47,9 +47,7 @@ function DecisionRequestRoute() {
         menu: actions.menu,
       })}
       notes={(row) => <RequestNotes row={row} />}
-      sections={(row) => [
-        { id: 'question', title: 'What needs deciding', body: <QuestionSection row={row} /> },
-      ]}
+      sections={(row) => [{ id: 'context', title: 'Context', body: <QuestionSection row={row} /> }]}
       aside={(row) => [
         {
           id: 'facts',
