@@ -4,14 +4,6 @@ Schema-level tests for migration ``0124_issue_reports_external``, which is
 what lets an instance mirror a report to a configured external tracker and
 apply that tracker's changes back. PG-side by necessity: both tables are
 Postgres-only (A3 PG-first ratchet).
-
-The one test here that is a real guard rather than a shape assertion is
-:func:`test_a_second_row_for_the_same_external_comment_id_is_refused`. The
-inbound endpoint deduplicates on the external comment id before inserting,
-but that read and the insert are two steps. The partial unique index is what makes the
-deduplication total rather than merely likely: the loser's transaction
-aborts, the endpoint answers non-2xx, and the sender's sweep re-pushes into
-a state where the read now sees the row.
 """
 
 from __future__ import annotations

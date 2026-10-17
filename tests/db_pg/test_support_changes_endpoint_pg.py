@@ -754,15 +754,6 @@ class TestSyncedAuthorIsVisible:
 class TestConcurrentInsertConflict:
     """What happens when the partial unique index actually fires.
 
-    The index makes deduplication total, but the
-    tests around it are all SEQUENTIAL — they prove idempotency across
-    separate pushes, not the race. Two overlapping transactions against one
-    issue are not something a test can stage deterministically, so what is
-    pinned here instead is the half that IS deterministic and was the real
-    risk: that the endpoint answers a designed response when the constraint
-    fires rather than an unhandled 500, keeps going through the rest of the
-    batch, and still writes its audit row.
-
     The constraint's own behaviour is pinned separately, against a live
     database, in ``test_issue_reports_external_pg.py``.
     """
@@ -842,12 +833,6 @@ class TestConcurrentInsertConflict:
 
     def test_an_unrelated_integrity_error_is_not_called_a_conflict(self, state_backend, seeded_app_both, monkeypatch):
         """Devin review on #2611 — one diagnosis for every IntegrityError.
-
-        Only the deduplication index is a conflict; any
-        other constraint failure is a defect that no amount of re-pushing
-        fixes. Reporting it as `apply_conflict` would put the sender in a
-        retry loop for ever behind an error describing something that did
-        not happen, so it must surface as a real 500 instead.
         """
         _pg_only(state_backend)
         from sqlalchemy.exc import IntegrityError

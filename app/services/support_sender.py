@@ -710,12 +710,6 @@ def _deliver_report(issue_id: str) -> bool:
     row by a worker tick, and the worker's own queue read is a moment old by
     the time it gets here.
 
-    **These checks NARROW the race; they do not close it.** This is
-    check-then-act.
-    Closing it here would take a guarded claim (one ``UPDATE … WHERE
-    external_key IS NULL … RETURNING``, the way ``resolve()`` settles its own
-    race) and a column to claim into.
-
     The ``cutover_at`` check is repeated here even though
     ``list_pending_reports`` already applies it. The write path does not go
     through that query at all, so this is the only thing standing between a
