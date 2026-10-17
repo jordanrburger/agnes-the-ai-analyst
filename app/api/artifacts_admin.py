@@ -211,12 +211,16 @@ class CodeReviewModelTestBody(BaseModel):
 
 
 @router.get("/code-review/models", response_model=CodeReviewModelsResponse)
-def code_review_models(user: Any = Depends(require_admin)) -> dict:
+def code_review_models(via: Literal["ai", "chat"] = "ai", user: Any = Depends(require_admin)) -> dict:
     """``{provider, default_model, current_model, models: [{id, label}],
     source}`` — live from the provider where it can list its models,
-    otherwise (Vertex, or a failed listing) ``source: "curated"``."""
+    otherwise (Vertex, or a failed listing) ``source: "curated"``.
+    ``via=chat`` lists what the chat model access (``chat.llm``) can call
+    instead of the ``ai:`` block."""
     from src.artifacts import code_review
 
+    if via == "chat":
+        return code_review.available_chat_models()
     return code_review.available_models()
 
 

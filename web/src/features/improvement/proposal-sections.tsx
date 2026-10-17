@@ -16,7 +16,6 @@ import {
   nextStep,
   proposalChange,
   SharedWithCell,
-  sharedWithText,
   STATUS_LABELS,
   statusColor,
   WAITING_STATUSES,
@@ -40,11 +39,7 @@ export function isOpen(proposal: Proposal): boolean {
   return WAITING_STATUSES.includes(proposal.status)
 }
 
-export function proposalHeader(
-  proposal: Proposal,
-  handlers: ProposalHandlers,
-  domains: Domain[],
-): DetailHeader {
+export function proposalHeader(proposal: Proposal, handlers: ProposalHandlers): DetailHeader {
   const open = isOpen(proposal)
   const semantic = proposal.target_kind === 'semantic_model'
   const gap = proposal.target_kind === 'source_gap'
@@ -65,7 +60,6 @@ export function proposalHeader(
     status: { label: label(STATUS_LABELS, proposal.status), color: statusColor(proposal.status) },
     facts: [
       { label: 'Why', value: whyText(proposal) },
-      { label: 'Shared with', value: sharedWithText(proposal.shared_with, domains) },
       { label: 'Created', value: <Timestamp value={proposal.created_at} /> },
       ...(proposal.decided_at
         ? [{ label: 'Decided', value: <Timestamp value={proposal.decided_at} /> }]
@@ -123,13 +117,20 @@ export function proposalNotes(proposal: Proposal, domains: Domain[]) {
 }
 
 function statementSection(proposal: Proposal, current: Item | null): DetailSection {
-  const facts = []
-  if (current) facts.push({ label: 'Now', value: current.statement })
-  facts.push({ label: current ? 'Proposed' : 'Statement', value: proposal.statement || '–' })
+  const statement = proposal.statement || '–'
   return {
     id: 'statement',
     title: 'Statement',
-    body: <FactList facts={facts} />,
+    body: current ? (
+      <FactList
+        facts={[
+          { label: 'Now', value: current.statement },
+          { label: 'Proposed', value: statement },
+        ]}
+      />
+    ) : (
+      <p>{statement}</p>
+    ),
     footer: current ? (
       <AppLink href={itemPath(current.id)}>Open the current item</AppLink>
     ) : undefined,
@@ -217,7 +218,18 @@ export function proposalAside(proposal: Proposal, domains: Domain[]): DetailSect
             ...(proposal.domain_ids.length === 0
               ? [{ label: 'Domains', value: 'None (admins decide it)' }]
               : []),
-            ...(proposal.decided_by ? [{ label: 'Decided by', value: proposal.decided_by }] : []),
+            ...(proposal.decided_by
+              ? [
+                  {
+                    label: 'Decided by',
+                    value: (
+                      <span title={proposal.decided_by}>
+                        {proposal.decided_by_name ?? 'Unknown person'}
+                      </span>
+                    ),
+                  },
+                ]
+              : []),
           ]}
         />
       ),

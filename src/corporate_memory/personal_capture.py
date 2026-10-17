@@ -105,6 +105,26 @@ def route_personal(owner_user_id: str) -> dict[str, int]:
                 return counts
 
 
+def route_pending_personal() -> dict[str, int]:
+    totals = {"written": 0, "duplicate": 0, "declined": 0, "refused": 0, "deferred": 0}
+    if not personal_capture_on():
+        return totals
+    try:
+        owners = memory_signals_repo().owners_with_unconsumed_personal_signals(since=_lookback_start())
+    except Exception:
+        logger.exception("personal-capture: listing people with pending notes failed")
+        return totals
+    for owner_user_id in owners:
+        try:
+            counts = route_personal(owner_user_id)
+        except Exception:
+            logger.exception("personal-capture: routing failed for %s; the next improvement run retries", owner_user_id)
+            continue
+        for key, value in counts.items():
+            totals[key] += value
+    return totals
+
+
 def _route_batch(signals, pending, agent, cfg, owner_user_id, counts) -> bool:
     from app.api.agent_memory import MemoryWriteRefused, write_memory
 
@@ -118,7 +138,7 @@ def _route_batch(signals, pending, agent, cfg, owner_user_id, counts) -> bool:
             counts["declined"] += 1
             signals.mark_personal_routed(row["id"], note_id=None)
             continue
-        when = (row.get("conversation_end") or row["created_at"]).date().isoformat()
+        when = (row.get("conversation_end") or row["created_at"]).astimezone(UTC).date().isoformat()
         try:
             note = write_memory(
                 user_id=owner_user_id,

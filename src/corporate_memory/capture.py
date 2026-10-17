@@ -77,7 +77,7 @@ def _drafts(
                 continue
             remaining = None if deadline is None else deadline - time.monotonic()
             if remaining is not None and remaining < MIN_SIGNAL_CALL_SECONDS:
-                skipped += 1
+                logger.info("personal-capture: budget spent before %s/%s#%d", record.source, record.thread_id, ordinal)
                 continue
             try:
                 draft = run_personal_signal_pass(
@@ -85,13 +85,12 @@ def _drafts(
                 )
             except Exception:
                 logger.warning(
-                    "memory-signals: personal pass failed for %s/%s#%d",
+                    "personal-capture: personal pass failed for %s/%s#%d; the proposal is dropped",
                     record.source,
                     record.thread_id,
                     ordinal,
                     exc_info=True,
                 )
-                failed += 1
                 continue
             if draft is not None:
                 drafts.append(draft)

@@ -70,6 +70,7 @@ def _pending(agent):
 def test_routing_writes_each_personal_signal_once_defers_on_a_full_notebook_and_honours_dismissal_and_off(world, monkeypatch):
     import app.api.agent_memory as agent_memory
     from app.api.agents_admin import _record_personal_decline
+    from src.corporate_memory import personal_capture
     from src.corporate_memory.personal_capture import route_personal
     from src.repositories import agent_memories_repo, agents_repo
 
@@ -91,7 +92,8 @@ def test_routing_writes_each_personal_signal_once_defers_on_a_full_notebook_and_
     _store("t2", "The user is moving to Prague in November.")
     assert route_personal("u1")["deferred"] == 1
     monkeypatch.setattr(agent_memory, "current_memory_config", lambda: real_cfg)
-    assert route_personal("u1")["written"] == 1
+    monkeypatch.setattr(personal_capture, "personal_capture_on", lambda: True)
+    assert personal_capture.route_pending_personal()["written"] == 1
 
     dismissed = next(note for note in _pending(world) if "pricing" in note["content"])
     agent_memories_repo().delete(dismissed["id"])

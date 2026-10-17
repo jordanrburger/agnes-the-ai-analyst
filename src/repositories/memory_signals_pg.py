@@ -983,7 +983,9 @@ class MemorySignalsPgRepository:
                 inserted += created is not None
         return inserted
 
-    def personal_signals_for_conversation(self, *, source: str, thread_id: str) -> list[dict[str, Any]]:
+    def personal_signals_for_conversation(
+        self, *, source: str, thread_id: str, owner_user_id: str
+    ) -> list[dict[str, Any]]:
         table = self._table
         stmt = (
             sa.select(table)
@@ -991,6 +993,7 @@ class MemorySignalsPgRepository:
                 table.c.source == source,
                 table.c.thread_id == thread_id,
                 table.c.origin == ORIGIN_PERSONAL_CAPTURE,
+                table.c.owner_user_id == owner_user_id,
             )
             .order_by(table.c.created_at, table.c.id)
         )
@@ -1079,6 +1082,21 @@ class MemorySignalsPgRepository:
         )
         with self._engine.connect() as conn:
             return [_decode(dict(r._mapping)) for r in conn.execute(stmt)]
+
+    def owners_with_unconsumed_personal_signals(self, *, since: datetime) -> list[str]:
+        table = self._table
+        stmt = (
+            sa.select(sa.distinct(table.c.owner_user_id))
+            .where(
+                table.c.origin == ORIGIN_PERSONAL_CAPTURE,
+                table.c.owner_user_id.is_not(None),
+                table.c.consumed_at.is_(None),
+                table.c.created_at >= since,
+            )
+            .order_by(table.c.owner_user_id)
+        )
+        with self._engine.connect() as conn:
+            return [row[0] for row in conn.execute(stmt)]
 
     def delete_personal_for_owner(self, owner_user_id: str) -> int:
         table = self._table

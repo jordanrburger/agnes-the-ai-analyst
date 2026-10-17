@@ -1,0 +1,2 @@
+### Fixed
+- **A hosted app's Settings section now shows the same controls on the React page as on its Jinja twin.** Environment variables (add, edit, remove, saved with the rest of Settings), the Description field, and the Idle timeout / Sleep mode / Size help text and labels were missing from the React `/apps/detail/<slug>` page after it flipped to React independently of this change; they are back, together with the frontend parity gate's masks for the two heads' differing tab-strip vs. stacked-sections layout.

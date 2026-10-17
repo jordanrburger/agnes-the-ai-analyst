@@ -84,6 +84,7 @@ from app.chat.persistence import ChatRepository
 from app.chat.profile_context import PROFILE_KV_PREFIX
 from app.chat.profiles import ARTIFACT_DISCUSS_SLUG
 from app.chat.provider import SandboxCapacityError, SandboxHandle, SandboxProvider
+from app.chat.record_sources import attach_record_sources, declares_records
 from app.chat.replay import append_frame
 from app.chat.session_identity import content_principal
 from app.chat.session_status import build_status, derive_state, publish_session_status, session_counts_toward_cap
@@ -2221,6 +2222,21 @@ class ChatManager:
                 **fields,
             )
         )
+
+    def _attach_record_sources(self, live: Any, sources: dict[str, Any]) -> None:
+        from src.corporate_memory.usage import CHAT_SOURCE, record_cited
+
+        try:
+            found = users_repo().get_by_email(live.user_email)
+            owner = dict(found) if found else None
+            session_row = self._repo.get_session(live.chat_id) if owner else None
+            reader = content_principal(session_row, owner) if owner and session_row is not None else None
+        except Exception:
+            logger.warning("record sources: no reader for session %s — claims dropped", live.chat_id, exc_info=True)
+            owner = reader = None
+        cited = attach_record_sources(sources, reader, live.chat_id)
+        if cited and owner:
+            record_cited(str(live.chat_id), cited, user_id=owner.get("id"), source=CHAT_SOURCE)
 
     def _done_completion(self, frame: dict) -> str:
         if getattr(self._provider, "done_provenance", False) is not True:
@@ -6188,6 +6204,8 @@ class ChatManager:
                     owner = users_repo().get_by_email(live.user_email)
                     if owner:
                         attach_document_urls(frame["sources"], owner)
+                if declares_records(frame["sources"]):
+                    self._attach_record_sources(live, frame["sources"])
                 # The artifacts this answer was BUILT from, and what the whole
                 # conversation has done to which artifact (#2983) — both
                 # derived from the tool record, never from the model's text

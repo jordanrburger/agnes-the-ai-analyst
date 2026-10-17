@@ -1,5 +1,7 @@
 # Company-brain evaluator, Tests A and B — Implementation Plan
 
+**Superseded on 2026-10-16** by `docs/superpowers/plans/2026-10-16-company-brain-change-check.md`: the evaluator now runs on a synthetic company only, with no manual steps. Kept for the record of what #4461, #4428 and #4430 built.
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Run Test A (Agnes against plain Claude holding the same context) in the week of Oct 19, and Test B (Agnes with the graph against the same agent without it) once `graph_mode` ships, on a frozen held-out protocol, with one command per run.
