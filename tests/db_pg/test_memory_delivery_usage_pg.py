@@ -222,3 +222,36 @@ def test_a_cited_item_or_decision_the_reader_cannot_see_is_dropped_without_its_t
     assert attach_record_sources(earlier, owner, "chat-8", as_of=datetime(2000, 1, 1)) == []
     assert earlier["claims"] == []
     assert "resolution failed" not in caplog.text
+
+
+def test_a_cited_decision_records_its_retrieval_and_an_unverified_one_records_nothing(world):
+    from datetime import UTC, timedelta
+
+    from app.chat.manager import ChatManager
+    from app.chat.sources import verdict
+    from src.repositories import company_decision_usage_repo, company_decisions_repo
+
+    world.add_user("both1")
+    decided = datetime.now(UTC)
+    company_decisions_repo().insert(
+        {
+            "id": "dec_00aa11bb22cc33dd",
+            "title": "Travel policy",
+            "statement": "Economy class for flights under 6 hours.",
+            "domain_id": "md_finance",
+            "status": "active",
+            "decided_by_name": "Head of Finance",
+            "decided_at": decided,
+        }
+    )
+    manager = SimpleNamespace(_repo=SimpleNamespace(get_session=lambda chat_id: _session(chat_id)))
+    live = SimpleNamespace(user_email="both1@example.com", chat_id="chat-9")
+    sources = verdict(_answer("decision: dec_00aa11bb22cc33dd", "decision: dec_ffffffffffffffff"), []).to_dict()
+    ChatManager._attach_record_sources(manager, live, sources)
+    assert sources["claims"] == [
+        {"kind": "decision", "ref": "dec_00aa11bb22cc33dd", "verified": True, "title": "Travel policy"}
+    ]
+    since = decided - timedelta(minutes=1)
+    assert company_decision_usage_repo().retrieved_counts(
+        ["dec_00aa11bb22cc33dd", "dec_ffffffffffffffff"], since=since
+    ) == {"dec_00aa11bb22cc33dd": 1}
