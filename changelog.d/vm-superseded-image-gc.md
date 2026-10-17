@@ -9,5 +9,6 @@
   uses. Images in any other repository are never touched. A data-app runtime
   or chat sandbox image set in `instance.yaml` or per app is protected only
   while a container uses it, so keep those in their own repository (the
-  default); a removed custom chat sandbox image is not pulled back
-  automatically.
+  default); a removed custom chat sandbox image is pulled again by the next
+  sandbox only while the app is running, and an app restart without it does
+  not start chat.

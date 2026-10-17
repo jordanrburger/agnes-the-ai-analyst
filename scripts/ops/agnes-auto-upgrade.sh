@@ -312,7 +312,7 @@ remove_superseded_images() {
     env_snapshot="$(cat /opt/agnes/.env 2>/dev/null)" || return 0
     active_env="$(grep -v '^[[:space:]]*#' <<< "$env_snapshot" || true)"
     [ -z "$(_env_snapshot_values 'KAI_SANDBOX_IMAGES' <<< "$active_env" | tr -d '{}[:space:]')" ] || return 0
-    grep -qE '^[[:space:]]*(export[[:space:]]+)?[A-Z0-9_]+_IMAGE[[:space:]]*:' <<< "$env_snapshot" && return 0
+    grep -qE '^[[:space:]]*(export[[:space:]]+)?[A-Z0-9_]+_IMAGES?[[:space:]]*:' <<< "$env_snapshot" && return 0
     configured="$(_env_snapshot_values '[A-Z0-9_]+_IMAGE' <<< "$env_snapshot" \
       && _snapshot_app_images <<< "$env_snapshot")" || return 0
     gc_targets="$(_env_snapshot_values 'KAI_AGENT_IMAGE|DISPATCHER_IMAGE' <<< "$env_snapshot")" || return 0
