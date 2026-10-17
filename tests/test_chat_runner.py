@@ -1723,6 +1723,8 @@ def test_real_sdk_bash_timeout_stops_only_expired_foreground_children(tmp_path, 
                 " raise ConnectionError('scripted control failure')\n"
                 "claude_agent_sdk.ClaudeSDKClient.stop_task = fail_stop\n"
             ) + code
+        stderr_path = work / "runner.stderr"
+        stderr_file = stderr_path.open("wb")
         proc = await asyncio.create_subprocess_exec(
             sys.executable,
             "-c",
@@ -1731,9 +1733,9 @@ def test_real_sdk_bash_timeout_stops_only_expired_foreground_children(tmp_path, 
             env=env,
             stdin=asyncio.subprocess.PIPE,
             stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE,
+            stderr=stderr_file,
         )
-        stderr = asyncio.create_task(proc.stderr.read())
+        stderr_file.close()
         frames = []
         child_pid = None
 
@@ -1743,7 +1745,7 @@ def test_real_sdk_bash_timeout_stops_only_expired_foreground_children(tmp_path, 
                     line = await proc.stdout.readline()
                     if not line and stop_fails:
                         return
-                    assert line, (await stderr).decode()
+                    assert line, stderr_path.read_text()
                     frame = json.loads(line)
                     frames.append(frame)
                     if frame["type"] == "approval_request":
@@ -1773,10 +1775,14 @@ def test_real_sdk_bash_timeout_stops_only_expired_foreground_children(tmp_path, 
             await proc.stdin.drain()
             await read_turn()
             if stop_fails:
+                exited = await _wait_until(lambda: proc.returncode is not None, timeout=20)
+                assert exited, f"runner still alive after the failed stop: {frames}\n{stderr_path.read_text()}"
                 assert await proc.wait() != 0
-                assert not any(frame["type"] in ("done", "tool_result") for frame in frames)
+                assert not any(frame["type"] in ("done", "tool_result") for frame in frames), frames
                 return
-            assert await _wait_until(lambda: (work / "child.pid").exists(), timeout=3)
+            assert await _wait_until(lambda: (work / "child.pid").exists(), timeout=3), (
+                f"{frames}\n{stderr_path.read_text()}"
+            )
             child_pid = int((work / "child.pid").read_text())
             result = next(frame for frame in frames if frame["type"] == "tool_result")
             assert bool(result.get("is_error")) is not background
@@ -1808,7 +1814,6 @@ def test_real_sdk_bash_timeout_stops_only_expired_foreground_children(tmp_path, 
             except TimeoutError:
                 proc.kill()
                 await proc.wait()
-            await stderr
 
     try:
         asyncio.run(run())
