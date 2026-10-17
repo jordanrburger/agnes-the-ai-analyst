@@ -6304,6 +6304,14 @@ function _agentPanelReady() {
   return !!document.querySelector(AGENT_PANEL_ISLAND + "[data-ready]");
 }
 
+let _pendingAgentPanel = null;
+
+function _cancelPendingAgentPanel() {
+  if (!_pendingAgentPanel) return;
+  clearInterval(_pendingAgentPanel.timer);
+  _pendingAgentPanel = null;
+}
+
 function _openAgentPanel(agentId, fallbackHref) {
   if (!agentId) return;
   const send = () => document.dispatchEvent(new CustomEvent("agnes:agent-panel-open", { detail: { agentId } }));
@@ -6316,17 +6324,19 @@ function _openAgentPanel(agentId, fallbackHref) {
     fallBack();
     return;
   }
+  _cancelPendingAgentPanel();
   let waited = 0;
   const timer = setInterval(() => {
     waited += 100;
     if (_agentPanelReady()) {
-      clearInterval(timer);
+      _cancelPendingAgentPanel();
       send();
     } else if (waited >= 3000) {
-      clearInterval(timer);
+      _cancelPendingAgentPanel();
       fallBack();
     }
   }, 100);
+  _pendingAgentPanel = { agentId, timer };
 }
 
 function _paintAgentPanelOpener(badge, meta) {
@@ -6340,6 +6350,7 @@ function _paintAgentPanelOpener(badge, meta) {
     badge.removeAttribute("role");
     badge.removeAttribute("tabindex");
   }
+  if (_pendingAgentPanel && _pendingAgentPanel.agentId !== agentId) _cancelPendingAgentPanel();
   document.dispatchEvent(new CustomEvent("agnes:agent-panel-context", { detail: { agentId } }));
 }
 
