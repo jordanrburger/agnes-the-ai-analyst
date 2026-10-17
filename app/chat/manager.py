@@ -5016,6 +5016,8 @@ class ChatManager:
         self._live[session.id] = live
         await self._claim_routing_lease(session.id)
         self._repo.set_sandbox_paused_at(session.id, None)
+        if is_action_mode_session(session):
+            await asyncio.to_thread(action_dispatch.retire_session, session.id, "session_resumed")
         # This branch only runs when session.id IS a known-current-protocol
         # session (the legacy branch above returns early), but the runner's
         # relay memory does not survive the pause/resume round trip, so it
@@ -8130,6 +8132,7 @@ class ChatManager:
             admission = action_dispatch.Admission("refuse", "The approval could not be checked right now.")
         if admission.kind == "register":
             frame.pop("arguments", None)
+            frame["command"] = f"{admission.external_call['source']}.{admission.external_call['tool']}"
             frame["external_call"] = admission.external_call
             frame["allow_session"] = False
             return True

@@ -5,6 +5,7 @@ import hashlib
 import json
 import logging
 import math
+import re
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import datetime
@@ -94,9 +95,44 @@ def normalize_arguments(arguments: Any) -> NormalizedArguments:
     )
 
 
+CREDENTIAL_NOUNS = (
+    "password",
+    "passphrase",
+    "secret",
+    "client_secret",
+    "token",
+    "access_token",
+    "refresh_token",
+    "bearer_token",
+    "api_key",
+    "apikey",
+    "authorization",
+    "private_key",
+    "credential",
+    "credentials",
+)
+IDENTIFIER_SUFFIXES = ("_id", "_ids", "_name", "_type", "_count", "_url", "_uri", "_label", "_kind")
+
+
+def is_credential_name(name: str) -> bool:
+    key = re.sub(r"(?<=[a-z0-9])(?=[A-Z])", "_", name.strip()).lower().replace("-", "_")
+    if key.endswith(IDENTIFIER_SUFFIXES):
+        return False
+    return any(key == noun or key.endswith("_" + noun) for noun in CREDENTIAL_NOUNS)
+
+
+def contains_secret(value: Any) -> bool:
+    if isinstance(value, dict):
+        return any(
+            (is_credential_name(name) and item is not None) or contains_secret(item) for name, item in value.items()
+        )
+    if isinstance(value, list):
+        return any(contains_secret(item) for item in value)
+    return False
+
+
 def is_mutating(tool: dict[str, Any]) -> bool:
-    flag = tool.get("mutating")
-    return flag is None or bool(flag)
+    return not (tool.get("read_only_hint") is True and not tool.get("mutating"))
 
 
 def client_tool_name(source: dict[str, Any], tool: dict[str, Any]) -> str:
@@ -177,6 +213,8 @@ def admit(session_id: str, frame: dict[str, Any], generation: int) -> Admission:
         return _refuse_admission(f"The call cannot be approved: {exc}.")
     if not is_mutating(tool):
         return Admission("allow_read")
+    if contains_secret(normalized.value):
+        return _refuse_admission("The call carries a credential as an argument; connections supply their own.")
     if len(normalized.canonical.encode("utf-8")) > call_max_bytes():
         return _refuse_admission("The call is too large to show in full, so it cannot be approved.")
     if argument_violation(constraints, normalized.value):

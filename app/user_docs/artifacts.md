@@ -578,6 +578,8 @@ system), `cancelled` or `expired`. When the system returns a link to what it
 created, such as a Linear issue or a Slack message, the run shows it. Read a run
 with `agnes artifact actions <id> --run <run id>`.
 
+Actions trust each connection's own declaration of which tools only read, so connect only sources you trust. A tool that is not declared read-only always waits for your approval, and a call that passes a password or token as an argument is refused, because connections supply their own sign-in.
+
 Publishing a new version without `actions` keeps the previous version's
 declarations, also while an administrator has report actions turned off, so
 nothing is lost while the feature is dark.

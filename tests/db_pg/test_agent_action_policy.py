@@ -48,6 +48,7 @@ def _tool(tag: str, name: str = "create", *, mutating: bool = False, scope: str 
         mode=PASSTHROUGH,
         description="tool",
         mutating=mutating,
+        read_only_hint=True if not mutating else None,
     )
     return {"source_id": source_id, "tool_id": tool_id}
 

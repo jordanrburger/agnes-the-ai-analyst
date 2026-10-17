@@ -79,7 +79,11 @@ def actions_env(stack, pg_engine, monkeypatch):  # noqa: F811
     runs = ReportActionRunsPgRepository(pg_engine)
     policies.replace("agent-linear", {"linear_create_issue": {"team": {"fixed": "ENG"}}}, OWNER)
     monkeypatch.setattr("src.repositories.agents_repo", lambda: agents)
+    from src.repositories.report_action_dispatches_pg import ReportActionDispatchesPgRepository
+
     monkeypatch.setattr("src.repositories.report_action_runs_repo", lambda: runs)
+    dispatch_repo = ReportActionDispatchesPgRepository(pg_engine)
+    monkeypatch.setattr("src.repositories.report_action_dispatches_repo", lambda: dispatch_repo)
     monkeypatch.setattr("src.artifacts.live_data.live_data_service", lambda: stack["live"])
     with pg_engine.begin() as conn:
         conn.execute(
@@ -669,7 +673,7 @@ def dispatch_env(actions_env, pg_engine, monkeypatch):
     sources.upsert(
         id="src-linear", name="Linear", transport="http", url="https://linear.example.com/mcp", scope="per_user"
     )
-    for name, mutating in (("create_issue", True), ("get_team", False)):
+    for name, mutating, hint in (("create_issue", True, None), ("get_team", False, True), ("list_labels", False, None)):
         tools.upsert(
             tool_id=f"src-linear.{name}",
             source_id="src-linear",
@@ -678,10 +682,15 @@ def dispatch_env(actions_env, pg_engine, monkeypatch):
             mode="passthrough",
             description=name,
             mutating=mutating,
+            read_only_hint=hint,
         )
     env["policies"].replace(
         "agent-linear",
-        {"src-linear.create_issue": {"team": {"fixed": "ENG"}}, "src-linear.get_team": {}},
+        {
+            "src-linear.create_issue": {"team": {"fixed": "ENG"}},
+            "src-linear.get_team": {},
+            "src-linear.list_labels": {},
+        },
         OWNER,
     )
     _publish(env)
@@ -883,6 +892,53 @@ def test_another_reader_cannot_answer_and_a_stale_approval_cannot_be_used(dispat
     with pytest.raises(action_dispatch.DispatchRefused):
         asyncio.run(go())
     assert sent == []
+
+    env["dispatches"].retire(env["session_id"], "appr-2", "test")
+    assert _admit(env, request_id="appr-3").kind == "register"
+    assert action_runs.status(env["artifact"], _reader(), env["run_id"])["approval"]["approval_id"] == "appr-3"
+    action_dispatch.retire_session(env["session_id"], "session_resumed")
+    assert action_runs.status(env["artifact"], _reader(), env["run_id"])["approval"] is None
+
+
+def test_a_call_carrying_a_credential_argument_is_refused_and_nothing_is_registered(dispatch_env):
+    env = dispatch_env
+    for secret in (
+        {**LINEAR_ARGS, "api_token": "s3cr3t"},
+        {**LINEAR_ARGS, "nested": [{"password": "hunter2"}]},
+        {**LINEAR_ARGS, "apiToken": "s3cr3t"},
+        {**LINEAR_ARGS, "clientSecret": "s3cr3t"},
+    ):
+        assert _admit(env, arguments=secret).kind == "refuse"
+    assert env["dispatches"].open_for_run(env["run_id"]) is None
+    assert (
+        _admit(env, arguments={**LINEAR_ARGS, "token_id": "t-1", "secret_name": "prod", "tokenId": "t-2"}).kind
+        == "register"
+    )
+
+
+def test_a_tool_without_an_explicit_read_only_classification_counts_as_mutating():
+    from src.artifacts import action_dispatch
+
+    assert action_dispatch.is_mutating({}) is True
+    assert action_dispatch.is_mutating({"mutating": False}) is True
+    assert action_dispatch.is_mutating({"mutating": False, "read_only_hint": False}) is True
+    assert action_dispatch.is_mutating({"mutating": True, "read_only_hint": True}) is True
+    assert action_dispatch.is_mutating({"mutating": False, "read_only_hint": True}) is False
+
+
+def test_a_default_classified_tool_needs_approval_in_action_mode(dispatch_env):
+    from src.artifacts import action_dispatch
+
+    env = dispatch_env
+    unclassified = action_dispatch.admit(
+        env["session_id"], _frame(tool="mcp__agnes__Linear.list_labels", arguments={"q": "x"}), 1
+    )
+    assert unclassified.kind == "register"
+    from src.repositories import tool_registry_repo
+
+    tool = tool_registry_repo().get("src-linear.list_labels")
+    guard = action_dispatch.prepare_guard(env["authority"], tool, env["source"], {"q": "x"}, lambda *_a: None)
+    assert guard is not None
 
 
 def test_a_write_whose_result_is_uncertain_reads_unknown_and_is_never_retried(dispatch_env):
