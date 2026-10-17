@@ -211,10 +211,6 @@ def _external(repo: Any, row: dict[str, Any], destination: str) -> None:
         repo.set_destination(outbox_id, destination, "sent")
 
 
-class _DeliveryRevoked(Exception):
-    pass
-
-
 def _gate(repo: Any, row: dict[str, Any]) -> dict[str, Any] | None:
     from src.personal_agent.digest import digest_enabled
 
@@ -345,13 +341,9 @@ def _conversation_step(
                     for destination in ("inbox", "slack", "telegram"):
                         repo.set_destination_on(conn, outbox_id, destination, "skipped")
                     return {"dropped": "notified_elsewhere"}, row
-                if live_reason(user_id) is not None or not conversation.still_bound(user_id, session_id):
-                    raise _DeliveryRevoked
                 posted = conversation.post(conn, session_id, key, content)
                 if digest_id:
                     personal_agent_digests_repo().mark_delivered_on(conn, str(digest_id), datetime.now(UTC))
-        except _DeliveryRevoked:
-            return {"deferred": "revoked_before_delivery"}, row
         except Exception:
             log.warning("personal agent: conversation write failed, will retry", exc_info=True)
             return {"deferred": "conversation_unavailable"}, row
