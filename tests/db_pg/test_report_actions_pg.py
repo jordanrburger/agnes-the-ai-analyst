@@ -899,7 +899,9 @@ def test_another_reader_cannot_answer_and_a_stale_approval_cannot_be_used(dispat
     assert _admit(env, request_id="appr-3").kind == "register"
     assert action_runs.status(env["artifact"], _reader(), env["run_id"])["approval"]["approval_id"] == "appr-3"
     action_dispatch.retire_session(env["session_id"], "session_resumed")
-    assert action_runs.status(env["artifact"], _reader(), env["run_id"])["approval"] is None
+    retired = action_runs.status(env["artifact"], _reader(), env["run_id"])["approval"]
+    assert retired["approval_id"] == "appr-3"
+    assert retired["state"] == "retired" and retired["retired_reason"] == "session_resumed"
 
 
 def test_a_call_carrying_a_credential_argument_is_refused_and_nothing_is_registered(dispatch_env):
