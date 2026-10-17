@@ -23,11 +23,12 @@ memory for that session, never the session — the same posture as
 from __future__ import annotations
 
 import logging
+import re
 from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from src.memory_rules import WRITER_SANDBOX, render_rule_files, write_rule_files
+from src.memory_rules import DECISIONS_FILENAME, WRITER_SANDBOX, render_rule_files, write_rule_files
 
 if TYPE_CHECKING:
     from src.corporate_memory.overlay import CheckDelivery
@@ -259,9 +260,24 @@ def record_session_memory_delivery(session: Any, *, owner: dict | None = None) -
         return 0
 
 
-def record_session_decision_delivery(session: Any, subject: Any, owner: dict | None = None) -> int:
+DECISION_ID_IN_TEXT_RE = re.compile(r"\bdec_[0-9a-f]{1,64}\b")
+
+
+def session_decisions_text(session_dir: Path | str) -> str | None:
     try:
-        if session is None or getattr(session, "is_co_session", False):
+        return (Path(session_dir) / RULES_SUBDIR / DECISIONS_FILENAME).read_text(encoding="utf-8")
+    except (OSError, TypeError):
+        return None
+
+
+def record_session_decision_delivery(
+    session: Any, subject: Any, owner: dict | None = None, *, rendered: str | None
+) -> int:
+    try:
+        if session is None or getattr(session, "is_co_session", False) or not rendered:
+            return 0
+        in_file = set(DECISION_ID_IN_TEXT_RE.findall(rendered))
+        if not in_file:
             return 0
         from app.auth.system_users import is_check_runner
         from src.company_decisions.delivery import bundle_for
@@ -274,11 +290,15 @@ def record_session_decision_delivery(session: Any, subject: Any, owner: dict | N
         person = owner or users_repo().get_by_email(session.user_email)
         if not person:
             return 0
-        ids = bundle_for(
-            subject if subject is not None else dict(person),
-            now=getattr(session, "started_at", None),
-            writer=WRITER_SANDBOX,
-        ).ids()
+        ids = [
+            decision_id
+            for decision_id in bundle_for(
+                subject if subject is not None else dict(person),
+                now=getattr(session, "started_at", None),
+                writer=WRITER_SANDBOX,
+            ).ids()
+            if decision_id in in_file
+        ]
         return record_delivered(ids, user_id=dict(person).get("id"), source=SOURCE_CHAT, thread_id=str(session.id))
     except Exception:
         logger.exception("company decision delivery could not be recorded for session %s", getattr(session, "id", None))

@@ -357,3 +357,30 @@ def test_knowledge_search_returns_active_decisions_only_as_decision_hits(env):
     assert hits[0]["domain"] == "Finance"
     assert hits[0]["open"] == {"path": f"/decisions/{active['id']}"}
     assert company_decision_usage_repo().retrieved_counts([active["id"]], since=since) == {active["id"]: 1}
+
+
+def test_a_decision_past_the_first_page_still_reaches_search(env, monkeypatch):
+    from src.company_decisions import delivery
+
+    client, tokens, finance = env
+    oldest = _record(client, tokens["owner"], finance, title="Rail travel", statement="Take the train under 4 hours.")
+    for n in range(2):
+        _record(client, tokens["owner"], finance, title=f"Policy {n}", statement=f"Rule number {n}.")
+    monkeypatch.setattr(delivery, "PAGE_SIZE", 2)
+    hits = _decision_hits(client, tokens["reader"], query="train")
+    assert [hit["id"] for hit in hits] == [oldest.json()["id"]]
+
+
+def test_deleting_a_user_erases_their_decision_usage_outside_any_thread(env):
+    from datetime import UTC, datetime, timedelta
+
+    from src.repositories import company_decision_usage_repo
+    from src.session_purge import purge_user
+
+    client, tokens, finance = env
+    decision = _record(client, tokens["owner"], finance).json()
+    client.get(f"{BASE}/{decision['id']}", headers=_h(tokens["reader"]))
+    since = datetime.now(UTC) - timedelta(days=1)
+    assert company_decision_usage_repo().retrieved_counts([decision["id"]], since=since) == {decision["id"]: 1}
+    purge_user("reader1", "reader@example.com", [])
+    assert company_decision_usage_repo().retrieved_counts([decision["id"]], since=since) == {}

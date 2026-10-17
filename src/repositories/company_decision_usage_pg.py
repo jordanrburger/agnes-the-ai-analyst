@@ -72,6 +72,13 @@ class CompanyDecisionUsagePgRepository:
                 deleted += conn.execute(stmt).rowcount or 0
         return deleted
 
+    def delete_for_user(self, user_id: str) -> int:
+        if not user_id:
+            return 0
+        usage = self._usage
+        with self._engine.begin() as conn:
+            return conn.execute(sa.delete(usage).where(usage.c.user_id == user_id)).rowcount or 0
+
     def retrieved_counts(self, decision_ids: Sequence[str], *, since: datetime) -> dict[str, int]:
         wanted = list(dict.fromkeys(decision_ids))
         if not wanted:

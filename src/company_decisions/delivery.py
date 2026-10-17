@@ -17,7 +17,7 @@ from src.memory_rules import (
 from src.repositories import company_decision_usage_repo, company_decisions_repo, memory_domains_repo, use_pg
 from src.repositories.company_decisions_pg import ACTIVE
 
-MAX_CANDIDATES = 1000
+PAGE_SIZE = 1000
 RECENT_DAYS = 30
 
 
@@ -126,18 +126,24 @@ def active_in_audience(subject: Any, *, now: datetime | None = None) -> list[dic
         return []
     moment = now or datetime.now(UTC)
     audience = audience_for(subject)
-    rows = company_decisions_repo().list_visible(
-        statuses=[ACTIVE],
-        domain_id=None,
-        q=None,
-        limit=MAX_CANDIDATES,
-        offset=0,
-        admin=False,
-        reach_domain_ids=audience.domain_ids,
-        reach_domainless=not audience.restricted,
-        owned_domain_ids=set(),
-        party_user_id=None,
-    )
+    repo = company_decisions_repo()
+    rows: list[dict] = []
+    while True:
+        page = repo.list_visible(
+            statuses=[ACTIVE],
+            domain_id=None,
+            q=None,
+            limit=PAGE_SIZE,
+            offset=len(rows),
+            admin=False,
+            reach_domain_ids=audience.domain_ids,
+            reach_domainless=not audience.restricted,
+            owned_domain_ids=set(),
+            party_user_id=None,
+        )
+        rows.extend(page)
+        if len(page) < PAGE_SIZE:
+            break
     domains = memory_domains_repo()
     domain_names: dict[str, str | None] = {}
     for domain_id in {row["domain_id"] for row in rows if row["domain_id"]}:

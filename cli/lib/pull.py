@@ -2983,9 +2983,7 @@ def _register_snapshot_views(
 
 
 def _fetch_and_write_rules(workspace: Path) -> int:
-    """Fetch /api/memory/bundle and /api/decisions/bundle and write `.claude/rules/km_*.md` files.
-
-    Returns the count of rule files actually written.
+    """Returns the count of rule files actually written.
 
     Lazy mkdir contract — Task 8 fix vs. legacy `cli/commands/sync.py`:
     the rules directory is created only when the bundle has at least one

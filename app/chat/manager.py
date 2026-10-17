@@ -4374,6 +4374,7 @@ class ChatManager:
             record_session_decision_delivery,
             record_session_memory_delivery,
             render_check_session_rules,
+            session_decisions_text,
         )
 
         check_files = await asyncio.to_thread(render_check_session_rules, session)
@@ -4381,7 +4382,12 @@ class ChatManager:
             self._workdir_mgr.override_session_memory_rules(session_dir, session.user_email, check_files)
         record_session_memory_delivery(session)
         if check_files is None and narrowed_subject is not _RULES_WITHHELD:
-            await asyncio.to_thread(record_session_decision_delivery, session, narrowed_subject)
+            await asyncio.to_thread(
+                record_session_decision_delivery,
+                session,
+                narrowed_subject,
+                rendered=session_decisions_text(session_dir),
+            )
         handle = await self._spawn_runner(session, session_dir)
         import time as _t
 
