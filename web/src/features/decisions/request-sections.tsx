@@ -30,7 +30,7 @@ export function RequestNotes({ row }: { row: DecisionRequest }) {
     return (
       <Note tone="warn">
         A decision for this request was recorded for someone else. It closes the request once they
-        confirm it. <AppLink href={decisionPath(row.pending_decision_id)}>See the decision</AppLink>
+        confirm it.
       </Note>
     )
   }

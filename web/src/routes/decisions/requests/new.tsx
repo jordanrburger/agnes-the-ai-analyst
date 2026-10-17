@@ -16,6 +16,20 @@ import { FormPage, type FormSection, type FormValues } from '../../../patterns/F
 import { toast } from '../../../patterns/toast'
 
 const NO_DOMAIN = '__none__'
+const MAX_READINGS = 5
+
+function parseReadings(text: string): { label: string; statement: string }[] {
+  return text
+    .split('\n')
+    .map((line) => line.trim())
+    .filter((line) => line !== '')
+    .map((line) => {
+      const colon = line.indexOf(':')
+      const label = (colon > 0 ? line.slice(0, colon) : line).trim().slice(0, 120)
+      const statement = (colon > 0 ? line.slice(colon + 1).trim() : '') || line
+      return { label, statement: statement.slice(0, 1000) }
+    })
+}
 
 interface NewRequestSearch {
   open_question?: string
@@ -60,7 +74,6 @@ function NewDecisionRequestRoute() {
         openQuestionId ? memory.openQuestions(true) : Promise.resolve([]),
       ])
       const question = questions.find((q) => q.question_id === openQuestionId) ?? null
-      if (openQuestionId && !question) throw new Error('question_not_found')
       return { domains: domains.map((d) => ({ id: d.id, name: d.name })), question }
     },
     retry: false,
@@ -70,6 +83,12 @@ function NewDecisionRequestRoute() {
     const domain = String(values.domain_id ?? NO_DOMAIN)
     const question = String(values.question ?? '').trim()
     const context = String(values.context ?? '').trim()
+    const readings = parseReadings(String(values.readings ?? ''))
+    if (readings.length > MAX_READINGS) {
+      throw new ApiError(`List at most ${MAX_READINGS} competing answers.`, 422, [
+        { field: 'readings', message: `List at most ${MAX_READINGS} competing answers.` },
+      ])
+    }
     let filed: DecisionRequestFiled
     try {
       filed = await client.file({
@@ -77,7 +96,7 @@ function NewDecisionRequestRoute() {
         open_question_id: openQuestionId ?? null,
         context: context || null,
         domain_id: domain === NO_DOMAIN ? null : domain,
-        readings: [],
+        readings,
       })
     } catch (error) {
       if (error instanceof ApiError && error.fieldErrors.length > 0) throw error
@@ -93,12 +112,12 @@ function NewDecisionRequestRoute() {
     id: 'request',
     title: 'Request',
     fields: [
-      data.question
+      openQuestionId
         ? {
             kind: 'readonly' as const,
             name: 'question',
             label: 'Question',
-            value: data.question.subject,
+            value: data.question?.subject ?? 'The open knowledge question you chose',
           }
         : {
             kind: 'text' as const,
@@ -116,6 +135,13 @@ function NewDecisionRequestRoute() {
         help: 'What is at stake, where it came up, and the answers people are weighing.',
       },
       {
+        kind: 'multiline',
+        name: 'readings',
+        label: 'Competing answers',
+        maxLength: 5000,
+        help: `Optional. One answer per line, at most ${MAX_READINGS}, as "Label: what it means", for example "Build: we write it ourselves".`,
+      },
+      {
         kind: 'select',
         name: 'domain_id',
         label: 'Domain',
@@ -126,7 +152,7 @@ function NewDecisionRequestRoute() {
         help: 'The people with decision rights on this domain are asked. Without one, admins are.',
       },
     ],
-    values: { question: '', context: '', domain_id: NO_DOMAIN },
+    values: { question: '', context: '', readings: '', domain_id: NO_DOMAIN },
     submitLabel: 'Ask for a decision',
     onSubmit: submit,
   })
@@ -142,16 +168,7 @@ function NewDecisionRequestRoute() {
       })}
       sections={(data) => [section(data)]}
       loading="Loading the request form"
-      failed={
-        <StateView
-          state="failed"
-          message={
-            openQuestionId
-              ? 'That open question no longer exists, or only admins can see it.'
-              : 'Failed to load the request form.'
-          }
-        />
-      }
+      failed={<StateView state="failed" message={'Failed to load the request form.'} />}
     />
   )
 }

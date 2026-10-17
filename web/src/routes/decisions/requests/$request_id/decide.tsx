@@ -48,13 +48,23 @@ function DecideRequestRoute() {
   const navigate = Route.useNavigate()
   const { request_id: requestId } = Route.useParams()
 
+  const managedActive = async (): Promise<Decision[]> => {
+    const managed: Decision[] = []
+    let offset = 0
+    let more = true
+    while (more) {
+      const page = await decisions.list({ status: 'active', offset })
+      managed.push(...page.items.filter((decision) => decision.can_manage))
+      offset += page.items.length
+      more = page.has_more && page.items.length > 0
+    }
+    return managed
+  }
+
   const query = useQuery({
     queryKey: ['decision-requests', 'decide', requestId],
     queryFn: async (): Promise<FormData> => {
-      const [request, active] = await Promise.all([
-        client.detail(requestId),
-        decisions.list({ status: 'active' }).then((page) => page.items.filter((d) => d.can_manage)),
-      ])
+      const [request, active] = await Promise.all([client.detail(requestId), managedActive()])
       return { request, active }
     },
     retry: false,

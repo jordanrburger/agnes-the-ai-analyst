@@ -8,7 +8,9 @@ import {
   decideRequestPath,
   REQUESTS_PATH,
   requestErrorText,
+  requestPath,
   type DecisionRequest,
+  type DecisionRequestFiled,
   type DecisionRequestsClient,
 } from './requests'
 
@@ -22,6 +24,7 @@ interface RequestAction {
   done: string
   leaves?: boolean
   submit: (note: string) => Promise<unknown>
+  next?: (result: unknown) => { done: string; to: string } | undefined
 }
 
 export function requestActions(
@@ -38,6 +41,17 @@ export function requestActions(
       placement: 'primary',
       done: 'Request sent.',
       submit: () => client.confirm(row.id),
+      next: (result) => {
+        const filed = result as DecisionRequestFiled
+        if (filed.request.id === row.id) return undefined
+        return {
+          done:
+            filed.outcome === 'already_voted'
+              ? 'You had already asked for this decision, so the draft was dropped.'
+              : 'Someone already asked this. Your vote was added to their request.',
+          to: requestPath(filed.request.id),
+        }
+      },
     })
     acts.push({
       label: 'Discard draft',
@@ -73,7 +87,7 @@ export function requestActions(
       submit: (note) => client.decline(row.id, note),
     })
   }
-  if (row.can_withdraw) {
+  if (row.can_withdraw && !row.pending_decision_id) {
     acts.push({
       label: 'Withdraw',
       title: 'Withdraw this request?',
@@ -111,10 +125,12 @@ export function useRequestActions(
 
   const mutation = useMutation({
     mutationFn: (action: RequestAction) => action.submit(note.trim()),
-    onSuccess: (_, action) => {
-      toast.success(action.done)
+    onSuccess: (result, action) => {
+      const next = action.next?.(result)
+      toast.success(next?.done ?? action.done)
       close()
-      if (action.leaves) void navigate({ to: REQUESTS_PATH })
+      if (next) void navigate({ to: next.to })
+      else if (action.leaves) void navigate({ to: REQUESTS_PATH })
     },
     onError: (error: unknown) => toast.error(requestErrorText(error)),
     onSettled: () => queryClient.invalidateQueries({ queryKey: ['decision-requests'] }),
