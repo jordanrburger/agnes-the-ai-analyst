@@ -3,7 +3,6 @@
 Mirrors:
   - system_secrets (src/db.py v72)
 """
-
 from __future__ import annotations
 
 from datetime import datetime
@@ -20,7 +19,6 @@ class SystemSecret(Base):
     Holds the Fernet ciphertext of server-wide secrets not tied to an MCP
     source — currently the three Slack bot tokens.
     """
-
     __tablename__ = "system_secrets"
 
     name: Mapped[str] = mapped_column(String, primary_key=True)

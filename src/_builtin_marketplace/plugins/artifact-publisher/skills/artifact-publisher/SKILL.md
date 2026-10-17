@@ -194,7 +194,7 @@ opening it to everyone.
 artifact_share(id, group_id="Sales leadership", level="commenter")
 artifact_share(id, users=["colleague@example.com"], level="reader")
 artifact_unshare(id, users=["colleague@example.com"])
-artifact_share_get(id)  # who has access, in which role
+artifact_share_get(id)                     # who has access, in which role
 ```
 
 The MCP tool takes a group id or name. CLI: `agnes artifact share ID
@@ -234,13 +234,10 @@ may carry the complete suggested text) — see `artifact-collaboration`.
 
 ```python
 artifact_update(
-    id,
-    base_version=4,
-    html=new_html,
-    markdown_source=new_md,
+    id, base_version=4,
+    html=new_html, markdown_source=new_md,
     note="Corrected the EMEA total",
-    summary="Q3 revenue by region, EMEA total corrected.",
-    keywords=["q3", "revenue"],
+    summary="Q3 revenue by region, EMEA total corrected.", keywords=["q3", "revenue"],
     # design_system: omit to keep the base version's; send a new one to change it
     # queries: omit to keep the base version's live data; queries=[] removes it
 )

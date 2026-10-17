@@ -367,7 +367,9 @@ def is_anonymization_llm_key_env_allowed(name: str) -> bool:
         return False
     # A bare prefix match would accept the prefix itself; require something
     # after it so the name identifies a variable rather than the namespace.
-    return name.startswith(_ANONYMIZATION_LLM_KEY_ENV_PREFIX) and len(name) > len(_ANONYMIZATION_LLM_KEY_ENV_PREFIX)
+    return name.startswith(_ANONYMIZATION_LLM_KEY_ENV_PREFIX) and len(name) > len(
+        _ANONYMIZATION_LLM_KEY_ENV_PREFIX
+    )
 
 
 def is_anonymization_llm_host_allowed(url: str) -> bool:

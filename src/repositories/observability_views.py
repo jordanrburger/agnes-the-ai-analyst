@@ -33,14 +33,12 @@ class ObservabilityViewsRepository:
                     query = json.loads(query)
                 except (ValueError, TypeError):
                     pass
-            out.append(
-                {
-                    "id": r[0],
-                    "name": r[1],
-                    "query": query,
-                    "created_at": r[3].isoformat() if r[3] else None,
-                }
-            )
+            out.append({
+                "id": r[0],
+                "name": r[1],
+                "query": query,
+                "created_at": r[3].isoformat() if r[3] else None,
+            })
         return out
 
     def count_for_user(self, user_id: str) -> int:
@@ -77,7 +75,8 @@ class ObservabilityViewsRepository:
         )
         # Re-read to return the canonical row (id may differ on upsert).
         row = self.conn.execute(
-            "SELECT id, name, query_json, created_at FROM user_observability_views WHERE user_id = ? AND name = ?",
+            "SELECT id, name, query_json, created_at "
+            "FROM user_observability_views WHERE user_id = ? AND name = ?",
             [user_id, name],
         ).fetchone()
         q = row[2]

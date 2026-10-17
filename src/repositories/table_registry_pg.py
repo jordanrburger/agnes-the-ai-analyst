@@ -358,7 +358,9 @@ class TableRegistryPgRepository:
                 ).bindparams(sa.bindparam("keep_ids", expanding=True))
                 params = {"keep_ids": keep_ids}
             else:
-                select = sa.text("SELECT id FROM table_registry WHERE source_type = 'internal' AND id NOT IN ('')")
+                select = sa.text(
+                    "SELECT id FROM table_registry WHERE source_type = 'internal' AND id NOT IN ('')"
+                )
                 delete = sa.text(
                     """DELETE FROM table_registry
                         WHERE source_type = 'internal' AND id NOT IN ('')

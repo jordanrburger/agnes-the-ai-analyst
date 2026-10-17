@@ -53,7 +53,6 @@ def _hash(token: str) -> str:
 #: outlives its expiry.
 SWEEP_EXEMPT_SCOPES: frozenset[str] = frozenset({"kai_session"})
 
-
 class TicketRepository:
     def __init__(self, conn: duckdb.DuckDBPyConnection) -> None:
         self.conn = conn

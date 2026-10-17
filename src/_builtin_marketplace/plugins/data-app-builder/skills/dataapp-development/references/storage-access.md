@@ -215,11 +215,13 @@ Python (`keboola-query-service`):
 import os
 from keboola_query_service import Client
 
-base_url = os.environ.get("QUERY_SERVICE_URL") or os.environ["KBC_URL"].replace("://connection.", "://query.", 1)
+base_url = os.environ.get("QUERY_SERVICE_URL") or os.environ["KBC_URL"].replace(
+    "://connection.", "://query.", 1
+)
 client = Client(base_url=base_url, token=os.environ["KBC_TOKEN"])
 
 results = client.execute_query(
-    branch_id=os.environ["BRANCH_ID"],  # numeric, not "default"
+    branch_id=os.environ["BRANCH_ID"],   # numeric, not "default"
     workspace_id=os.environ["WORKSPACE_ID"],
     statements=['SELECT * FROM "KBC_REGION_PROJID"."in.c-main"."customers" LIMIT 100'],
 )
@@ -323,7 +325,6 @@ import os
 import pandas as pd
 import requests
 
-
 def query_data(sql: str) -> pd.DataFrame:
     endpoint = (
         f"{os.environ['KBC_URL']}/v2/storage/branch/"
@@ -425,14 +426,12 @@ Concentrate all env-var reads and SDK construction in one wrapper module. The re
 
 ```python
 """Thin wrapper around keboola-query-service Client."""
-
 import json
 import os
 from typing import Any
 
 try:  # dev-only — silently ignored in container
     from dotenv import load_dotenv  # type: ignore
-
     load_dotenv()
 except ImportError:
     pass
@@ -517,9 +516,7 @@ Usage from the rest of the app:
 ```python
 # Python
 rows = storage.select('SELECT "id", "name" FROM "KBC_REGION_PROJID"."in.c-main"."customers" LIMIT 100')
-storage.execute(
-    'INSERT INTO "KBC_REGION_PROJID"."out.c-data-app"."events" ("id","name") VALUES (\'abc-123\',\'Click\')'
-)
+storage.execute('INSERT INTO "KBC_REGION_PROJID"."out.c-data-app"."events" ("id","name") VALUES (\'abc-123\',\'Click\')')
 ```
 
 ```typescript
@@ -540,7 +537,6 @@ The Query Service accepts raw SQL and does **NOT** support parameterized queries
 
 ```python
 """Validate and escape every value that goes into SQL."""
-
 from typing import Final
 
 ALLOWED_STATUSES: Final[frozenset[str]] = frozenset({"pending", "approved", "rejected"})
@@ -635,8 +631,8 @@ This is documented behavior of the MCP-injected `query_data` function. Hand the 
 
 ```python
 df = query_data('SELECT "id", "value", "created_at" FROM "KBC_REGION_PROJID"."in.c-main"."events"')
-df["value"] = pd.to_numeric(df["value"], errors="coerce").fillna(0)
-df["created_at"] = pd.to_datetime(df["created_at"], errors="coerce")
+df['value'] = pd.to_numeric(df['value'], errors='coerce').fillna(0)
+df['created_at'] = pd.to_datetime(df['created_at'], errors='coerce')
 ```
 
 The DataFrame's dtype stays `object` (string) until you explicitly convert. Convert at the boundary — once, right after the query — not inside every chart.
@@ -681,7 +677,6 @@ Read pattern:
 
 ```python
 import pandas as pd
-
 df = pd.read_csv("/data/in/tables/customers.csv")
 ```
 

@@ -7,7 +7,6 @@ from typing import Any
 from src.ingest.embeddings import embed_texts, embedding_extra_installed
 from src.repositories import corpus_chunks_repo
 
-
 class EmbeddingBackfillFailed(RuntimeError):
     pass
 

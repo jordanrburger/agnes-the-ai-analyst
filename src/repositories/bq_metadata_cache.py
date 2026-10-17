@@ -64,7 +64,9 @@ class BqMetadataCacheRepository:
         return _row_to_dict(self.conn, result)
 
     def list_all(self) -> list[dict[str, Any]]:
-        results = self.conn.execute("SELECT * FROM bq_metadata_cache ORDER BY table_id").fetchall()
+        results = self.conn.execute(
+            "SELECT * FROM bq_metadata_cache ORDER BY table_id"
+        ).fetchall()
         if not results:
             return []
         columns = [desc[0] for desc in self.conn.description]
@@ -101,8 +103,12 @@ class BqMetadataCacheRepository:
         real schema instead of advertising columns the table doesn't have.
         """
         now = datetime.now(timezone.utc)
-        clustered_json = json.dumps(list(clustered_by)) if clustered_by is not None else None
-        known_columns_json = json.dumps(list(known_columns)) if known_columns is not None else None
+        clustered_json = (
+            json.dumps(list(clustered_by)) if clustered_by is not None else None
+        )
+        known_columns_json = (
+            json.dumps(list(known_columns)) if known_columns is not None else None
+        )
         self.conn.execute(
             """INSERT INTO bq_metadata_cache
                 (table_id, rows, size_bytes, partition_by, clustered_by,
@@ -120,14 +126,8 @@ class BqMetadataCacheRepository:
                 error_at      = NULL,
                 error_msg     = NULL""",
             [
-                table_id,
-                rows,
-                size_bytes,
-                partition_by,
-                clustered_json,
-                entity_type,
-                known_columns_json,
-                now,
+                table_id, rows, size_bytes, partition_by, clustered_json,
+                entity_type, known_columns_json, now,
             ],
         )
 
@@ -151,4 +151,6 @@ class BqMetadataCacheRepository:
 
     def delete(self, table_id: str) -> None:
         """Drop a row — used by admin endpoints when a table is unregistered."""
-        self.conn.execute("DELETE FROM bq_metadata_cache WHERE table_id = ?", [table_id])
+        self.conn.execute(
+            "DELETE FROM bq_metadata_cache WHERE table_id = ?", [table_id]
+        )

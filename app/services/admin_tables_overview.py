@@ -45,7 +45,9 @@ def build_admin_tables_overview() -> AdminTablesOverview:
             "access_policies", "enabled", env_var="AGNES_ACCESS_POLICIES_ENABLED", default=False
         ),
         studio_enabled=get_studio_enabled(),
-        delivery={table_id: TableDelivery.model_validate(entry) for table_id, entry in _table_delivery().items()},
+        delivery={
+            table_id: TableDelivery.model_validate(entry) for table_id, entry in _table_delivery().items()
+        },
         source_connections=_source_connection_names(),
         connected_sources=_connected_sources(),
         connected_source_types=_connected_source_types(),

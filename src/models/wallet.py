@@ -330,7 +330,9 @@ class WalletNoticeSettings(Base):
 
     user_id: Mapped[str] = mapped_column(String, primary_key=True)
     email_mode: Mapped[str] = mapped_column(Text, nullable=False)
-    muted_kinds: Mapped[list[str]] = mapped_column(ARRAY(Text), nullable=False, server_default=text("'{}'::text[]"))
+    muted_kinds: Mapped[list[str]] = mapped_column(
+        ARRAY(Text), nullable=False, server_default=text("'{}'::text[]")
+    )
     updated_at: Mapped[datetime] = _ts()
 
     __table_args__ = (

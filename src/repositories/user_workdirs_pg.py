@@ -4,7 +4,6 @@ Mirrors the ``user_workdirs`` operations of
 ``app/chat/persistence.py::ChatRepository``. Returns ``app.chat.types``
 dataclasses so ChatRepository can delegate transparently.
 """
-
 from __future__ import annotations
 
 from datetime import datetime, timezone
@@ -22,18 +21,14 @@ class UserWorkdirPgRepository:
 
     def get_workdir(self, user_email: str) -> Optional[UserWorkdir]:
         with self._engine.connect() as conn:
-            row = (
-                conn.execute(
-                    sa.text(
-                        "SELECT user_email, last_init_at, marketplace_sha, "
-                        "initial_workspace_sha, agnes_version_at_init "
-                        "FROM user_workdirs WHERE user_email = :ue"
-                    ),
-                    {"ue": user_email},
-                )
-                .mappings()
-                .first()
-            )
+            row = conn.execute(
+                sa.text(
+                    "SELECT user_email, last_init_at, marketplace_sha, "
+                    "initial_workspace_sha, agnes_version_at_init "
+                    "FROM user_workdirs WHERE user_email = :ue"
+                ),
+                {"ue": user_email},
+            ).mappings().first()
         if not row:
             return None
         return UserWorkdir(

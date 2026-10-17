@@ -37,17 +37,13 @@ def _with_version(base: str, version: str | None) -> str:
 
 
 def internal_asset_url(
-    slug: str,
-    plugin_name: str,
-    path: str,
-    version: str | None = None,
+    slug: str, plugin_name: str, path: str, version: str | None = None,
 ) -> str:
     """Served URL for an internal asset (cover photo, icon, …) inside the
     cloned marketplace working tree.
     """
     return _with_version(
-        f"{_ROUTE_PREFIX}/{slug}/{plugin_name}/asset/{path}",
-        version,
+        f"{_ROUTE_PREFIX}/{slug}/{plugin_name}/asset/{path}", version,
     )
 
 
@@ -57,10 +53,7 @@ def internal_doc_url(slug: str, plugin_name: str, path: str) -> str:
 
 
 def mirrored_url(
-    slug: str,
-    plugin_name: str,
-    key: str,
-    version: str | None = None,
+    slug: str, plugin_name: str, key: str, version: str | None = None,
 ) -> str:
     """Served URL for an external asset that has been mirrored to the cache.
 
@@ -70,6 +63,5 @@ def mirrored_url(
     consumer side.
     """
     return _with_version(
-        f"{_ROUTE_PREFIX}/{slug}/{plugin_name}/mirrored/{key}",
-        version,
+        f"{_ROUTE_PREFIX}/{slug}/{plugin_name}/mirrored/{key}", version,
     )

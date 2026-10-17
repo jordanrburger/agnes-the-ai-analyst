@@ -1470,7 +1470,9 @@ def credential_due(row: dict) -> bool:
 _GIT_CREDENTIAL_TTL = timedelta(hours=24)
 
 
-def mint_git_token(row: dict, *, parent_token_id: str | None = None, for_user: dict | None = None) -> tuple[str, str]:
+def mint_git_token(
+    row: dict, *, parent_token_id: str | None = None, for_user: dict | None = None
+) -> tuple[str, str]:
     """Mint the raw `data-app-git:<slug>` PAT that `_mint_git_credential`
     embeds, and return ``(token_id, jwt)``.
 

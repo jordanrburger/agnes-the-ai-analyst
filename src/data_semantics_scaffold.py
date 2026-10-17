@@ -317,7 +317,8 @@ def _merge_item(
     prior_hashes = {}
     if isinstance(prior_sync, dict) and isinstance(prior_sync.get("generated_fields"), dict):
         prior_hashes = {
-            k: v for k, v in prior_sync["generated_fields"].items() if isinstance(k, str) and isinstance(v, str)
+            k: v for k, v in prior_sync["generated_fields"].items()
+            if isinstance(k, str) and isinstance(v, str)
         }
 
     merged: Dict[str, Any] = copy.deepcopy(existing) if isinstance(existing, dict) else {}
@@ -330,7 +331,7 @@ def _merge_item(
             merged[fname] = dval
             status = "generated"
         elif ph is None:
-            status = "kept-human"  # human-added field on a generated item
+            status = "kept-human"          # human-added field on a generated item
         elif _field_hash(ev) == ph:
             if ev == dval:
                 status = "unchanged"
@@ -338,7 +339,7 @@ def _merge_item(
                 merged[fname] = dval
                 status = "regenerated"
         else:
-            status = "kept-edited"  # human edited since last generation
+            status = "kept-edited"          # human edited since last generation
         report.actions.append((item_key, fname, status))
         if status in _OWNED_STATUSES:
             new_hashes[fname] = _field_hash(merged[fname])
@@ -394,7 +395,10 @@ def _brief_skeleton(
         lines.append("| Table | Grain | Partition |")
         lines.append("|---|---|---|")
         for t in table_items:
-            lines.append(f"| `{t.get('id', '?')}` | {t.get('grain', '—')} | {t.get('partition_by', '—')} |")
+            lines.append(
+                f"| `{t.get('id', '?')}` | {t.get('grain', '—')} | "
+                f"{t.get('partition_by', '—')} |"
+            )
     else:
         lines.append("_No registered tables in this package yet._")
     lines.append("")
@@ -436,7 +440,8 @@ class ScaffoldReport:
 
     def wrote_changes(self) -> bool:
         return bool(self.briefs_seeded) or any(
-            status in ("generated", "regenerated", "removed") for _key, _field, status in self.actions
+            status in ("generated", "regenerated", "removed")
+            for _key, _field, status in self.actions
         )
 
 
@@ -512,12 +517,8 @@ def scaffold_pack(
             if isinstance(existing_item, list):
                 existing_item = existing_item[0] if existing_item else None
             merged = _merge_item(
-                derived,
-                existing_item if isinstance(existing_item, dict) else None,
-                source=_TABLE_SOURCE,
-                generated_at=ts,
-                report=report,
-                item_key=relpath,
+                derived, existing_item if isinstance(existing_item, dict) else None,
+                source=_TABLE_SOURCE, generated_at=ts, report=report, item_key=relpath,
             )
             files[relpath] = _dump_yaml(merged)
             table_items.append(merged)
@@ -532,12 +533,8 @@ def scaffold_pack(
             relpath = f"{slug}/metrics/{mname}.yml"
             derived = _derive_metric(row, package)
             merged = _merge_item(
-                derived,
-                _existing_metric(existing, relpath),
-                source=_METRIC_SOURCE,
-                generated_at=ts,
-                report=report,
-                item_key=relpath,
+                derived, _existing_metric(existing, relpath),
+                source=_METRIC_SOURCE, generated_at=ts, report=report, item_key=relpath,
             )
             files[relpath] = _dump_yaml([merged])
             metric_items.append(merged)
@@ -583,7 +580,9 @@ def comparable_view(files: Dict[str, str]) -> Dict[str, str]:
             except yaml.YAMLError:
                 out[relpath] = text
                 continue
-            out[relpath] = json.dumps(_strip_volatile(parsed), sort_keys=True, ensure_ascii=False, default=str)
+            out[relpath] = json.dumps(
+                _strip_volatile(parsed), sort_keys=True, ensure_ascii=False, default=str
+            )
         else:
             out[relpath] = text
     return out

@@ -77,7 +77,7 @@ The app the Apps page created is still "New App" at `new-app-<id>`. Name it on t
 
 ```python
 modify_python_js_data_app(
-    configuration_id=PROD,  # set -> UPDATE, never a create
+    configuration_id=PROD,              # set -> UPDATE, never a create
     name="Recent Jobs",
     description="Dashboard of the last 100 jobs",
     change_description="Name the app",
@@ -90,10 +90,10 @@ modify_python_js_data_app(
 modify_python_js_data_app(
     name="Recent jobs view",
     description="Adds a view of the last 100 jobs.",
-    configuration_id="",  # empty -> CREATE
-    parent_configuration_id=PROD,  # ...and this is what makes it a draft, not a second app
-    branch="add-recent-jobs",  # optional; defaults to a generated draft-<hex>
-    authentication_type="basic-auth",  # never "no-auth" on a draft; the MCP rejects it
+    configuration_id="",                # empty -> CREATE
+    parent_configuration_id=PROD,       # ...and this is what makes it a draft, not a second app
+    branch="add-recent-jobs",           # optional; defaults to a generated draft-<hex>
+    authentication_type="basic-auth",   # never "no-auth" on a draft; the MCP rejects it
 )
 ```
 
@@ -168,8 +168,8 @@ Ship only when the user asks to publish: the draft is how they review the change
 # draft only.
 modify_python_js_data_app(
     configuration_id=PROD,
-    storage_access=True,  # when the app reads Storage
-    storage={  # when the app writes to Storage
+    storage_access=True,              # when the app reads Storage
+    storage={                         # when the app writes to Storage
         "output": {
             "tables": [
                 {"destination": "out.c-data-app.records", "unload_strategy": "direct-grant"},
@@ -218,7 +218,7 @@ Otherwise the draft stays on the app as one more to choose from. In order:
 modify_python_js_data_app(
     name="Recent Jobs",
     description="...",
-    configuration_id="",  # CREATE...
+    configuration_id="",                # CREATE...
     # ...and no parent_configuration_id, so this is a PROD app with its own new repo.
     # Only correct when get_data_apps showed the project has no Python/JS app.
     # Say so in your reply before you send this.

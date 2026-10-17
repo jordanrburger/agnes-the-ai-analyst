@@ -104,9 +104,7 @@ class WalletStatusView(BaseModel):
     mandate_id: str | None
     task: str | None
     remaining_usd: str | None = Field(None, description="`null` when the budget is shared with you by the agent owner.")
-    outstanding_usd: str | None = Field(
-        None, description="`null` when the budget is shared with you by the agent owner."
-    )
+    outstanding_usd: str | None = Field(None, description="`null` when the budget is shared with you by the agent owner.")
     recent: list[WalletPurchaseSummary]
     authorization_ceiling_seconds: int | None = Field(
         None,

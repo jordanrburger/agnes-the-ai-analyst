@@ -402,7 +402,8 @@ class MarketplacePluginsRepository:
         # so we can't trust it to detect whether a row matched. RETURNING is
         # deterministic on both engines: one row per updated row.
         updated = self.conn.execute(
-            "UPDATE marketplace_plugins SET admin_disabled = ? WHERE marketplace_id = ? AND name = ? RETURNING name",
+            "UPDATE marketplace_plugins SET admin_disabled = ? "
+            "WHERE marketplace_id = ? AND name = ? RETURNING name",
             [bool(disabled), marketplace_id, plugin_name],
         ).fetchall()
         return len(updated) > 0
@@ -426,7 +427,8 @@ class MarketplacePluginsRepository:
         system reached NOBODY and must not be granted one.
         """
         rows = self.conn.execute(
-            "SELECT marketplace_id, name FROM marketplace_plugins WHERE is_system = TRUE AND admin_disabled = FALSE"
+            "SELECT marketplace_id, name FROM marketplace_plugins "
+            "WHERE is_system = TRUE AND admin_disabled = FALSE"
         ).fetchall()
         return [(r[0], r[1]) for r in rows]
 
@@ -451,6 +453,7 @@ class MarketplacePluginsRepository:
             [marketplace_id],
         ).fetchall()
         return [r[0] for r in rows]
+
 
 
 def _classify_source(source: Optional[Any]) -> Optional[str]:

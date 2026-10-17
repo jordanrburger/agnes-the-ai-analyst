@@ -132,7 +132,9 @@ class MemorySignalsPgRepository:
         stmt = pg_insert(self._captures).values(
             source=source, thread_id=thread_id, prompt_version=prompt_version, **values
         )
-        conn.execute(stmt.on_conflict_do_update(constraint="pk_memory_signal_captures", set_=values))
+        conn.execute(
+            stmt.on_conflict_do_update(constraint="pk_memory_signal_captures", set_=values)
+        )
 
     def _predecessors(
         self,
@@ -264,11 +266,7 @@ class MemorySignalsPgRepository:
                 superseded=older,
             )
             superseded = self._superseded(
-                conn,
-                source=source,
-                thread_id=thread_id,
-                prompt_version=prompt_version,
-                conversation_end=conversation_end,
+                conn, source=source, thread_id=thread_id, prompt_version=prompt_version, conversation_end=conversation_end
             )
             conn.execute(sa.delete(table).where(same_conversation))
             unconsumed = 0
@@ -589,7 +587,9 @@ class MemorySignalsPgRepository:
         with self._engine.connect() as conn:
             return [_decode(dict(r._mapping)) for r in conn.execute(stmt)]
 
-    def withdraw_external(self, *, source: str, source_ref: str, external_ids: Collection[str]) -> list[dict[str, Any]]:
+    def withdraw_external(
+        self, *, source: str, source_ref: str, external_ids: Collection[str]
+    ) -> list[dict[str, Any]]:
         wanted = list(dict.fromkeys(external_ids))
         if not wanted:
             return []
@@ -933,9 +933,9 @@ class MemorySignalsPgRepository:
     def external_counts(self, *, source: str) -> dict[str, int]:
         table = self._table
         withdrawn = table.c.withdrawn_at.is_not(None)
-        stmt = sa.select(sa.func.count().filter(sa.not_(withdrawn)), sa.func.count().filter(withdrawn)).where(
-            table.c.source == source
-        )
+        stmt = sa.select(
+            sa.func.count().filter(sa.not_(withdrawn)), sa.func.count().filter(withdrawn)
+        ).where(table.c.source == source)
         with self._engine.connect() as conn:
             active, gone = conn.execute(stmt).one()
         return {"active": int(active or 0), "withdrawn": int(gone or 0)}

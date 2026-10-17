@@ -27,6 +27,7 @@ class TopicClosedOnAdmission(RuntimeError):
     pass
 
 
+
 def _gen_id(prefix: str) -> str:
     return f"{prefix}_{secrets.token_hex(6)}"
 
@@ -102,7 +103,9 @@ def insert_message_on(
     )
     conn.execute(
         sa.text(
-            "UPDATE chat_sessions SET message_count = message_count + 1, last_message_at = :now WHERE id = :session_id"
+            "UPDATE chat_sessions "
+            "SET message_count = message_count + 1, last_message_at = :now "
+            "WHERE id = :session_id"
         ),
         {"now": now, "session_id": session_id},
     )
@@ -232,9 +235,7 @@ class ChatMessagePgRepository:
 
     @staticmethod
     def _refuse_closed_topic(conn, session_id: str) -> None:
-        kind = conn.execute(
-            sa.text("SELECT agent_thread FROM chat_sessions WHERE id = :id"), {"id": session_id}
-        ).scalar()
+        kind = conn.execute(sa.text("SELECT agent_thread FROM chat_sessions WHERE id = :id"), {"id": session_id}).scalar()
         if kind != "topic":
             return
         closed = conn.execute(

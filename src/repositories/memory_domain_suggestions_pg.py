@@ -13,7 +13,6 @@ row that's currently ``status='pending'``. Re-resolving an already
 resolved row returns ``False`` (no rowcount), matching the DuckDB
 sibling's behavior.
 """
-
 from __future__ import annotations
 
 import uuid
@@ -67,14 +66,12 @@ class MemoryDomainSuggestionsPgRepository:
     def get(self, sid: str) -> Optional[Dict[str, Any]]:
         """Fetch a single suggestion by id. Includes resolved rows."""
         with self._engine.connect() as conn:
-            row = (
-                conn.execute(
-                    sa.text("SELECT * FROM memory_domain_suggestions WHERE id = :id"),
-                    {"id": sid},
-                )
-                .mappings()
-                .first()
-            )
+            row = conn.execute(
+                sa.text(
+                    "SELECT * FROM memory_domain_suggestions WHERE id = :id"
+                ),
+                {"id": sid},
+            ).mappings().first()
         return dict(row) if row else None
 
     def list(
@@ -108,7 +105,10 @@ class MemoryDomainSuggestionsPgRepository:
         """Admin-queue badge count."""
         with self._engine.connect() as conn:
             row = conn.execute(
-                sa.text("SELECT COUNT(*) FROM memory_domain_suggestions WHERE status = 'pending'")
+                sa.text(
+                    "SELECT COUNT(*) FROM memory_domain_suggestions "
+                    "WHERE status = 'pending'"
+                )
             ).first()
         return int(row[0]) if row else 0
 

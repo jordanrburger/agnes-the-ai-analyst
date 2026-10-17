@@ -317,7 +317,9 @@ def _detail(query: dict[str, Any], user: Any, reach: _Reach) -> dict[str, Any]:
     body["linked_metric_ids"] = _linked_metric_ids(query["id"], user, reach)
     body["check"] = None
     if cert is not None:
-        body["check"] = checks.evaluate_health(query, cert, repo.get_check(cert["id"]), datetime.now(UTC)).as_dict()
+        body["check"] = checks.evaluate_health(
+            query, cert, repo.get_check(cert["id"]), datetime.now(UTC)
+        ).as_dict()
         body["check"]["next_sweep_at"] = checks.next_scheduled_sweep(query["id"], datetime.now(UTC))
     if cert is not None and can_see_reference(user, cert):
         body["reference"] = {

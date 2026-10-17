@@ -22,7 +22,9 @@ from typing import Any, Dict, List
 # Semver, permissive. Pre-release / build-meta segments accepted (we don't
 # enforce strict semver — operators surface the version as a label, not a
 # precedence key). Reject empty + obvious garbage.
-_SEMVER_RE = re.compile(r"^v?\d+(\.\d+){0,2}([\-+][0-9A-Za-z.\-]+)?$")
+_SEMVER_RE = re.compile(
+    r"^v?\d+(\.\d+){0,2}([\-+][0-9A-Za-z.\-]+)?$"
+)
 
 
 def check(plugin_dir: Path, type_: str) -> Dict[str, Any]:
@@ -51,7 +53,8 @@ def check(plugin_dir: Path, type_: str) -> Dict[str, Any]:
     # robust across small layout drifts and across legacy bundles uploaded
     # before the bake conventions tightened.
     if type_ == "skill":
-        skill_md_candidates = list(plugin_dir.rglob("SKILL.md")) + list(plugin_dir.rglob("skill.md"))
+        skill_md_candidates = list(plugin_dir.rglob("SKILL.md")) + \
+                              list(plugin_dir.rglob("skill.md"))
         if not skill_md_candidates:
             issues.append("missing_skill_md")
 

@@ -104,7 +104,9 @@ def _check_spending(spender: Spender, key: str, enabled: bool) -> FundingDecisio
         raise WalletRefused(Refusal.wallet_frozen)
     if wallet["scan_halted_reason"]:
         raise WalletRefused(Refusal.wallet_halted)
-    decision = resolve_funding(repo, spender.agent_id, spender.session_id, spender.spender_user_id, datetime.now(UTC))
+    decision = resolve_funding(
+        repo, spender.agent_id, spender.session_id, spender.spender_user_id, datetime.now(UTC)
+    )
     if decision.mandate is None:
         raise WalletRefused(Refusal.no_active_mandate, NO_BUDGET_DETAIL)
     return decision

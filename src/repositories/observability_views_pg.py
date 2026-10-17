@@ -2,7 +2,6 @@
 
 Mirrors ``src/repositories/observability_views.py``.
 """
-
 from __future__ import annotations
 
 import json
@@ -35,14 +34,12 @@ class ObservabilityViewsPgRepository:
                     query = json.loads(query)
                 except (ValueError, TypeError):
                     pass
-            out.append(
-                {
-                    "id": r[0],
-                    "name": r[1],
-                    "query": query,
-                    "created_at": r[3].isoformat() if r[3] else None,
-                }
-            )
+            out.append({
+                "id": r[0],
+                "name": r[1],
+                "query": query,
+                "created_at": r[3].isoformat() if r[3] else None,
+            })
         return out
 
     def count_for_user(self, user_id: str) -> int:
@@ -100,7 +97,10 @@ class ObservabilityViewsPgRepository:
     def delete(self, user_id: str, view_id: str) -> bool:
         with self._engine.begin() as conn:
             row = conn.execute(
-                sa.text("DELETE FROM user_observability_views WHERE id = :id AND user_id = :u RETURNING 1"),
+                sa.text(
+                    "DELETE FROM user_observability_views "
+                    "WHERE id = :id AND user_id = :u RETURNING 1"
+                ),
                 {"id": view_id, "u": user_id},
             ).first()
         return row is not None

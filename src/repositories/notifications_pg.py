@@ -3,7 +3,6 @@
 Mirrors ``src/repositories/notifications.py`` — three repositories over
 ``telegram_links``, ``pending_codes``, ``script_registry``.
 """
-
 from __future__ import annotations
 
 from datetime import datetime, timezone
@@ -40,14 +39,10 @@ class TelegramPgRepository:
 
     def get_link(self, user_id: str) -> Optional[Dict[str, Any]]:
         with self._engine.connect() as conn:
-            row = (
-                conn.execute(
-                    sa.text("SELECT * FROM telegram_links WHERE user_id = :u"),
-                    {"u": user_id},
-                )
-                .mappings()
-                .first()
-            )
+            row = conn.execute(
+                sa.text("SELECT * FROM telegram_links WHERE user_id = :u"),
+                {"u": user_id},
+            ).mappings().first()
         return dict(row) if row else None
 
     def get_all_links(self) -> List[Dict[str, Any]]:
@@ -64,20 +59,18 @@ class PendingCodePgRepository:
         now = datetime.now(timezone.utc)
         with self._engine.begin() as conn:
             conn.execute(
-                sa.text("INSERT INTO pending_codes (code, chat_id, created_at) VALUES (:c, :ci, :now)"),
+                sa.text(
+                    "INSERT INTO pending_codes (code, chat_id, created_at) VALUES (:c, :ci, :now)"
+                ),
                 {"c": code, "ci": chat_id, "now": now},
             )
 
     def verify_code(self, code: str) -> Optional[Dict[str, Any]]:
         with self._engine.begin() as conn:
-            row = (
-                conn.execute(
-                    sa.text("SELECT * FROM pending_codes WHERE code = :c"),
-                    {"c": code},
-                )
-                .mappings()
-                .first()
-            )
+            row = conn.execute(
+                sa.text("SELECT * FROM pending_codes WHERE code = :c"),
+                {"c": code},
+            ).mappings().first()
             if not row:
                 return None
             d = dict(row)
@@ -113,7 +106,8 @@ class ScriptPgRepository:
                          source = EXCLUDED.source,
                          deployed_at = EXCLUDED.deployed_at"""
                 ),
-                {"id": id, "name": name, "owner": owner, "schedule": schedule, "source": source, "now": now},
+                {"id": id, "name": name, "owner": owner,
+                 "schedule": schedule, "source": source, "now": now},
             )
 
     def undeploy(self, script_id: str) -> None:
@@ -125,14 +119,10 @@ class ScriptPgRepository:
 
     def get(self, script_id: str) -> Optional[Dict[str, Any]]:
         with self._engine.connect() as conn:
-            row = (
-                conn.execute(
-                    sa.text("SELECT * FROM script_registry WHERE id = :id"),
-                    {"id": script_id},
-                )
-                .mappings()
-                .first()
-            )
+            row = conn.execute(
+                sa.text("SELECT * FROM script_registry WHERE id = :id"),
+                {"id": script_id},
+            ).mappings().first()
         return dict(row) if row else None
 
     def list_all(self, owner: Optional[str] = None) -> List[Dict[str, Any]]:
@@ -163,7 +153,9 @@ class ScriptPgRepository:
 
     def record_run_result(self, script_id: str, status: str) -> None:
         if status not in ("success", "failure"):
-            raise ValueError(f"record_run_result: status must be 'success' or 'failure', got {status!r}")
+            raise ValueError(
+                f"record_run_result: status must be 'success' or 'failure', got {status!r}"
+            )
         with self._engine.begin() as conn:
             conn.execute(
                 sa.text("UPDATE script_registry SET last_status = :s WHERE id = :id"),

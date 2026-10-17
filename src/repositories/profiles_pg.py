@@ -2,7 +2,6 @@
 
 Mirrors ``src/repositories/profiles.py``.
 """
-
 from __future__ import annotations
 
 import json
@@ -35,7 +34,9 @@ class ProfilePgRepository:
     def get(self, table_id: str) -> Optional[Dict[str, Any]]:
         with self._engine.connect() as conn:
             row = conn.execute(
-                sa.text("SELECT profile, profiled_at FROM table_profiles WHERE table_id = :t"),
+                sa.text(
+                    "SELECT profile, profiled_at FROM table_profiles WHERE table_id = :t"
+                ),
                 {"t": table_id},
             ).first()
         if not row:
@@ -48,7 +49,9 @@ class ProfilePgRepository:
         out: Dict[str, dict] = {}
         with self._engine.connect() as conn:
             rows = conn.execute(
-                sa.text("SELECT table_id, profile, profiled_at FROM table_profiles ORDER BY table_id")
+                sa.text(
+                    "SELECT table_id, profile, profiled_at FROM table_profiles ORDER BY table_id"
+                )
             ).all()
         for row in rows:
             profile = row[1] if isinstance(row[1], dict) else json.loads(row[1])

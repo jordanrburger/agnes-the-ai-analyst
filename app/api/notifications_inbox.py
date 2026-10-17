@@ -229,9 +229,7 @@ def delete_notification(notification_id: str, user: dict = Depends(_caller), rep
     if outcome == "not_found":
         raise HTTPException(status_code=404, detail="notification_not_found")
     if outcome == "needs_you":
-        raise HTTPException(
-            status_code=409, detail="This still needs you, so it cannot be deleted until it is handled."
-        )
+        raise HTTPException(status_code=409, detail="This still needs you, so it cannot be deleted until it is handled.")
     return Response(status_code=204)
 
 

@@ -1,5 +1,4 @@
 """FastAPI backend for combined Python + Node app — serves /api/* endpoints."""
-
 import os
 from fastapi import FastAPI
 

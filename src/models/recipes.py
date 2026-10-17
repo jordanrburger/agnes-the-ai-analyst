@@ -7,7 +7,6 @@ stack-subscribe. ``related_table_ids`` is JSON-encoded VARCHAR on DuckDB
 and first-class ``JSONB`` on PG (same mirror pattern as data_packages.tags
 / knowledge_items.tags).
 """
-
 from __future__ import annotations
 
 from datetime import datetime
@@ -41,10 +40,14 @@ class Recipe(Base):
     # DDL has no NOT NULL but a server default — mirror the data_packages
     # convention and treat as nullable=False on the PG side (rows always
     # land with a default).
-    status: Mapped[str] = mapped_column(String, server_default=text("'prod'"), nullable=False)
+    status: Mapped[str] = mapped_column(
+        String, server_default=text("'prod'"), nullable=False
+    )
     # v54: soft-delete column. DELETE handlers set this; list/get filter
     # ``deleted_at IS NULL``.
-    deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    deleted_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
     # ``created_by`` is NULLABLE in DuckDB DDL — mirror that here so
     # autogenerate doesn't see drift.
     created_by: Mapped[str | None] = mapped_column(String, nullable=True)

@@ -11,7 +11,6 @@ PG-parity: resolves emails through the repository factory and reads grants
 through _allowed_ids_for_user (which is factory-routed) — no raw SQL on the
 passed conn.
 """
-
 from __future__ import annotations
 
 from typing import Optional
@@ -33,7 +32,6 @@ def compute_grant_intersection(
     def _user_by_email(email: str):
         if conn is not None and not use_pg():
             from src.repositories.users import UserRepository
-
             return UserRepository(conn).get_by_email(email)
         return users_repo().get_by_email(email)
 

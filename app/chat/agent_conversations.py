@@ -48,9 +48,7 @@ def require_topics_enabled() -> None:
 def max_open_topics() -> int:
     from app.instance_config import get_value
 
-    return _positive_int(
-        get_value("agent_conversations", "max_open_topics_per_agent", default=None), DEFAULT_MAX_OPEN_TOPICS
-    )
+    return _positive_int(get_value("agent_conversations", "max_open_topics_per_agent", default=None), DEFAULT_MAX_OPEN_TOPICS)
 
 
 def max_posts_per_run() -> int:

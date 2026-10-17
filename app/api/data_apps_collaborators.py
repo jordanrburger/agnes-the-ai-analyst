@@ -111,7 +111,9 @@ def list_data_app_collaborators(slug: str, user: dict = Depends(get_current_user
     response_model=CollaboratorsOut,
     dependencies=[Depends(reject_keboola_header_credential)],
 )
-def set_data_app_collaborators(slug: str, payload: SetCollaboratorsRequest, user: dict = Depends(get_current_user)):
+def set_data_app_collaborators(
+    slug: str, payload: SetCollaboratorsRequest, user: dict = Depends(get_current_user)
+):
     """Replace the app's collaborators with the listed users and groups — owner, Admin or a collaborator.
 
     A collaborator can change the app (deploy, settings, secrets, files, tables), share it and manage

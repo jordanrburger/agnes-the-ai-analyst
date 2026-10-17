@@ -3,7 +3,6 @@
 Shape mirrors the DuckDB equivalent defined inline in
 ``src/db.py:248-261`` (lines 248-261 of the _SYSTEM_SCHEMA block).
 """
-
 from __future__ import annotations
 
 from datetime import datetime

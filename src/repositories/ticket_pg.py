@@ -83,7 +83,8 @@ class TicketPgRepository:
         with self._engine.begin() as conn:
             conn.execute(
                 sa.text(
-                    "DELETE FROM chat_broker_tickets WHERE session_id = :session_id AND scope NOT IN :exempt"
+                    "DELETE FROM chat_broker_tickets WHERE session_id = :session_id "
+                    "AND scope NOT IN :exempt"
                 ).bindparams(sa.bindparam("exempt", expanding=True)),
                 {"session_id": session_id, "exempt": sorted(SWEEP_EXEMPT_SCOPES)},
             )

@@ -81,7 +81,8 @@ class SetupTokenRepository:
     def delete_expired(self) -> int:
         """Remove tokens older than 24 h past their expiry. Returns deleted count."""
         from datetime import timedelta
-
         cutoff = datetime.now(timezone.utc) - timedelta(hours=24)
-        rows = self.conn.execute("DELETE FROM setup_tokens WHERE expires_at < ? RETURNING id", [cutoff]).fetchall()
+        rows = self.conn.execute(
+            "DELETE FROM setup_tokens WHERE expires_at < ? RETURNING id", [cutoff]
+        ).fetchall()
         return len(rows)

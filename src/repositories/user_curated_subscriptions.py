@@ -148,6 +148,7 @@ class UserCuratedSubscriptionsRepository:
         ).fetchone()[0]
         return max(0, int(after) - int(before))
 
+
     def stack_counts(self) -> Dict[Tuple[str, str], int]:
         """Return ``{(marketplace_id, plugin_name): subscriber_count}`` for
         every curated plugin with at least one subscriber.
@@ -169,3 +170,4 @@ class UserCuratedSubscriptionsRepository:
             """
         ).fetchall()
         return {(r[0], r[1]): int(r[2]) for r in rows}
+

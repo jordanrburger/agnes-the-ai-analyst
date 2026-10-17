@@ -86,7 +86,10 @@ def _row_to_dict(row: tuple[Any, ...] | None) -> dict[str, Any] | None:
     }
 
 
-_FULL_COLUMNS = "id, version, intro, content, published, created_at, updated_at, created_by, published_at, published_by"
+_FULL_COLUMNS = (
+    "id, version, intro, content, published, created_at, updated_at, "
+    "created_by, published_at, published_by"
+)
 
 
 class NewsTemplateRepository:
@@ -99,14 +102,16 @@ class NewsTemplateRepository:
         """Latest published version. Returns None when no published row
         exists (web renders empty state)."""
         row = self.conn.execute(
-            f"SELECT {_FULL_COLUMNS} FROM news_template WHERE published = TRUE ORDER BY version DESC LIMIT 1"
+            f"SELECT {_FULL_COLUMNS} FROM news_template "
+            "WHERE published = TRUE ORDER BY version DESC LIMIT 1"
         ).fetchone()
         return _row_to_dict(row)
 
     def get_active_draft(self) -> Optional[dict[str, Any]]:
         """The single active draft (published = FALSE), if one exists."""
         row = self.conn.execute(
-            f"SELECT {_FULL_COLUMNS} FROM news_template WHERE published = FALSE ORDER BY version DESC LIMIT 1"
+            f"SELECT {_FULL_COLUMNS} FROM news_template "
+            "WHERE published = FALSE ORDER BY version DESC LIMIT 1"
         ).fetchone()
         return _row_to_dict(row)
 
@@ -121,7 +126,8 @@ class NewsTemplateRepository:
         """Versions ordered version DESC. Each row carries a short text
         preview of intro + content for the admin versions table."""
         rows = self.conn.execute(
-            f"SELECT {_FULL_COLUMNS} FROM news_template ORDER BY version DESC LIMIT ? OFFSET ?",
+            f"SELECT {_FULL_COLUMNS} FROM news_template "
+            "ORDER BY version DESC LIMIT ? OFFSET ?",
             [limit, offset],
         ).fetchall()
         out: list[dict[str, Any]] = []
@@ -181,7 +187,9 @@ class NewsTemplateRepository:
             ).fetchone()
         else:
             new_id = str(uuid.uuid4())
-            next_version = self.conn.execute("SELECT COALESCE(MAX(version), 0) + 1 FROM news_template").fetchone()[0]
+            next_version = self.conn.execute(
+                "SELECT COALESCE(MAX(version), 0) + 1 FROM news_template"
+            ).fetchone()[0]
             self.conn.execute(
                 """INSERT INTO news_template
                        (id, version, intro, content, published,
@@ -255,7 +263,8 @@ class NewsTemplateRepository:
         existing_draft = self.get_active_draft()
         if existing_draft is not None:
             raise AlreadyDraftError(
-                f"cannot unpublish version {version} while draft version {existing_draft['version']} is active"
+                f"cannot unpublish version {version} while draft "
+                f"version {existing_draft['version']} is active"
             )
 
         self.conn.execute(
@@ -281,7 +290,8 @@ class NewsTemplateRepository:
         # Identify the current-published id so we can spare it regardless
         # of age. NULL when no published version exists yet.
         current = self.conn.execute(
-            "SELECT id FROM news_template WHERE published = TRUE ORDER BY version DESC LIMIT 1"
+            "SELECT id FROM news_template "
+            "WHERE published = TRUE ORDER BY version DESC LIMIT 1"
         ).fetchone()
         current_id = current[0] if current else None
 

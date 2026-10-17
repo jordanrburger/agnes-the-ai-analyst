@@ -522,7 +522,9 @@ class StandingInstructionsPgRepository:
                     continue
                 current = (
                     conn.execute(
-                        sa.text("SELECT legacy_rule_id, created_at FROM standing_instruction_revisions WHERE id = :id"),
+                        sa.text(
+                            "SELECT legacy_rule_id, created_at FROM standing_instruction_revisions WHERE id = :id"
+                        ),
                         {"id": item["current_revision_id"]},
                     )
                     .mappings()

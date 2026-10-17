@@ -6,7 +6,6 @@ JSONB in PG; psycopg returns them as Python dict/list directly, so the
 tolerance (which doesn't occur on fresh PG installs, but kept for
 shared call-site behaviour).
 """
-
 from __future__ import annotations
 
 from datetime import datetime, timezone
@@ -24,14 +23,10 @@ class BqMetadataCachePgRepository:
 
     def get(self, table_id: str) -> Optional[dict[str, Any]]:
         with self._engine.connect() as conn:
-            row = (
-                conn.execute(
-                    sa.text("SELECT * FROM bq_metadata_cache WHERE table_id = :t"),
-                    {"t": table_id},
-                )
-                .mappings()
-                .first()
-            )
+            row = conn.execute(
+                sa.text("SELECT * FROM bq_metadata_cache WHERE table_id = :t"),
+                {"t": table_id},
+            ).mappings().first()
         if not row:
             return None
         out = dict(row)
@@ -41,7 +36,9 @@ class BqMetadataCachePgRepository:
 
     def list_all(self) -> list[dict[str, Any]]:
         with self._engine.connect() as conn:
-            rows = conn.execute(sa.text("SELECT * FROM bq_metadata_cache ORDER BY table_id")).mappings().all()
+            rows = conn.execute(
+                sa.text("SELECT * FROM bq_metadata_cache ORDER BY table_id")
+            ).mappings().all()
         out: list[dict[str, Any]] = []
         for r in rows:
             d = dict(r)
@@ -62,7 +59,6 @@ class BqMetadataCachePgRepository:
         known_columns: Optional[list[str]] = None,
     ) -> None:
         import json
-
         now = datetime.now(timezone.utc)
         with self._engine.begin() as conn:
             conn.execute(
@@ -86,9 +82,7 @@ class BqMetadataCachePgRepository:
                         error_msg     = NULL"""
                 ),
                 {
-                    "tid": table_id,
-                    "rows": rows,
-                    "sb": size_bytes,
+                    "tid": table_id, "rows": rows, "sb": size_bytes,
                     "pb": partition_by,
                     "cb": json.dumps(list(clustered_by)) if clustered_by is not None else None,
                     "et": entity_type,

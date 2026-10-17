@@ -90,7 +90,9 @@ class SemanticAnnotationsPgRepository:
         with self._engine.connect() as conn:
             return [dict(r._mapping) for r in conn.execute(stmt)]
 
-    def live_by_model(self, model_ids: Sequence[str], *, statuses: Sequence[str] = (ACTIVE,)) -> dict[str, list[dict]]:
+    def live_by_model(
+        self, model_ids: Sequence[str], *, statuses: Sequence[str] = (ACTIVE,)
+    ) -> dict[str, list[dict]]:
         if not model_ids:
             return {}
         stmt = (
@@ -106,7 +108,9 @@ class SemanticAnnotationsPgRepository:
         return grouped
 
     def lock(self, annotation_id: str, *, conn: Connection) -> dict | None:
-        row = conn.execute(sa.select(self._table).where(self._table.c.id == annotation_id).with_for_update()).first()
+        row = conn.execute(
+            sa.select(self._table).where(self._table.c.id == annotation_id).with_for_update()
+        ).first()
         return dict(row._mapping) if row is not None else None
 
     def set_status(

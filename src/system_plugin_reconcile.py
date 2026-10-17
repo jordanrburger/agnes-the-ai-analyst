@@ -118,7 +118,9 @@ def _convert_workspace_narrowing(everyone_id: str) -> bool:
         )["id"]
 
     moved_members = user_group_members_repo().move_all_members(everyone_id, target_id)
-    moved_grants = resource_grants_repo().repoint_group(everyone_id, target_id, exclude_types=list(MARKER_TYPES))
+    moved_grants = resource_grants_repo().repoint_group(
+        everyone_id, target_id, exclude_types=list(MARKER_TYPES)
+    )
     logger.info(
         "system-plugin reconcile: converted the %s narrowing into the ordinary group "
         "%r — %d membership(s) and %d grant(s) moved; %s left on the seeded group",

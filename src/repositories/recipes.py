@@ -9,7 +9,6 @@ junction table — the relationship is one-way (recipe → tables it touches)
 and per-recipe cardinality is small, so the junction would be more SQL
 plumbing than it's worth at this stage.
 """
-
 from __future__ import annotations
 
 import json
@@ -21,18 +20,9 @@ import duckdb
 
 class RecipesRepository:
     _COLS = [
-        "id",
-        "slug",
-        "title",
-        "description",
-        "icon",
-        "color",
-        "sql_template",
-        "related_table_ids",
-        "status",
-        "created_by",
-        "created_at",
-        "updated_at",
+        "id", "slug", "title", "description", "icon", "color",
+        "sql_template", "related_table_ids", "status",
+        "created_by", "created_at", "updated_at",
     ]
     _SELECT = ", ".join(_COLS)
 
@@ -75,13 +65,7 @@ class RecipesRepository:
             " related_table_ids, status, created_by) "
             "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             [
-                recipe_id,
-                slug,
-                title,
-                description,
-                icon,
-                color,
-                sql_template,
+                recipe_id, slug, title, description, icon, color, sql_template,
                 json.dumps(related_table_ids or []),
                 status or "prod",
                 created_by,
@@ -133,28 +117,22 @@ class RecipesRepository:
         fields: List[str] = []
         params: List[Any] = []
         if title is not None:
-            fields.append("title = ?")
-            params.append(title)
+            fields.append("title = ?"); params.append(title)
         if description is not None:
-            fields.append("description = ?")
-            params.append(description)
+            fields.append("description = ?"); params.append(description)
         if icon is not None:
-            fields.append("icon = ?")
-            params.append(icon)
+            fields.append("icon = ?"); params.append(icon)
         if color is not None:
-            fields.append("color = ?")
-            params.append(color)
+            fields.append("color = ?"); params.append(color)
         if sql_template is not None:
-            fields.append("sql_template = ?")
-            params.append(sql_template)
+            fields.append("sql_template = ?"); params.append(sql_template)
         if clear_related_tables:
             fields.append("related_table_ids = NULL")
         elif related_table_ids is not None:
             fields.append("related_table_ids = ?")
             params.append(json.dumps(related_table_ids))
         if status is not None:
-            fields.append("status = ?")
-            params.append(status)
+            fields.append("status = ?"); params.append(status)
         if not fields:
             return
         fields.append("updated_at = current_timestamp")

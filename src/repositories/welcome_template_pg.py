@@ -3,7 +3,6 @@
 Mirrors ``src/repositories/welcome_template.py``. Storage is the shared
 ``instance_templates`` table keyed ``'welcome'``.
 """
-
 from __future__ import annotations
 
 from datetime import datetime, timezone
@@ -23,13 +22,16 @@ class WelcomeTemplatePgRepository:
     def get(self) -> dict[str, Any]:
         with self._engine.begin() as conn:
             row = conn.execute(
-                sa.text("SELECT content, updated_at, updated_by FROM instance_templates WHERE key = :k"),
+                sa.text(
+                    "SELECT content, updated_at, updated_by FROM instance_templates WHERE key = :k"
+                ),
                 {"k": _KEY},
             ).first()
             if row is None:
                 conn.execute(
                     sa.text(
-                        "INSERT INTO instance_templates (key, content) VALUES (:k, NULL) ON CONFLICT (key) DO NOTHING"
+                        "INSERT INTO instance_templates (key, content) VALUES (:k, NULL) "
+                        "ON CONFLICT (key) DO NOTHING"
                     ),
                     {"k": _KEY},
                 )

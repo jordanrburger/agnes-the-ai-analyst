@@ -103,7 +103,8 @@ def resolve_provenance(source: Dict[str, Any]) -> tuple[str, Optional[str]]:
         return default
     if not isinstance(override, dict):
         raise ValueError(
-            f"semantic source {source_id!r}: config.provenance must be an object, got {type(override).__name__}"
+            f"semantic source {source_id!r}: config.provenance must be an object, "
+            f"got {type(override).__name__}"
         )
 
     label = override.get("source")

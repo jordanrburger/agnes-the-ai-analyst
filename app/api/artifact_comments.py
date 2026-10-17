@@ -103,7 +103,9 @@ def _with_urls(row: dict, pub: dict, svc: Any) -> dict:
     thread_id = row["id"]
     out = {**row, "url": svc.comment_url(pub, thread_id)}
     if row.get("replies") is not None:
-        out["replies"] = [{**reply, "url": svc.comment_url(pub, thread_id, reply["id"])} for reply in row["replies"]]
+        out["replies"] = [
+            {**reply, "url": svc.comment_url(pub, thread_id, reply["id"])} for reply in row["replies"]
+        ]
     return out
 
 
@@ -139,12 +141,7 @@ def list_comments(
     user, pub, level = ctx
     try:
         out = svc.list_comments(
-            actor=_actor(user, level=level),
-            artifact_id=pub["id"],
-            version_number=version,
-            status=status,
-            kind=kind,
-            origin=origin,
+            actor=_actor(user, level=level), artifact_id=pub["id"], version_number=version, status=status, kind=kind, origin=origin
         )
     except ArtifactError as exc:
         raise _translate(exc) from exc

@@ -46,7 +46,6 @@ Adjust the `max-w-*` to match the page's main content width.
 
 ```python
 import base64, os
-
 _LOGO_PATH = os.path.join(os.path.dirname(__file__), "static", "keboola-logo.svg")
 with open(_LOGO_PATH, "rb") as f:
     _LOGO_DATA_URI = "data:image/svg+xml;base64," + base64.b64encode(f.read()).decode()
@@ -101,7 +100,7 @@ Streamlit-specific UI extras:
 - **Logo:** store a PNG in `static/`, display with:
 
   ```python
-  LOGO_IMAGE_PATH = os.path.join(os.path.dirname(__file__), "static/keboola.png")
+  LOGO_IMAGE_PATH = os.path.join(os.path.dirname(__file__), 'static/keboola.png')
   st.image(LOGO_IMAGE_PATH)
   # Hide the fullscreen-view button on the logo
   st.markdown('<style>button[title="View fullscreen"]{visibility:hidden;}</style>', unsafe_allow_html=True)

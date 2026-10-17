@@ -112,9 +112,7 @@ class SharepointCrawlItemsPgRepository:
 
     def delete_connection(self, connection_id: str) -> None:
         with self._engine.begin() as conn:
-            conn.execute(
-                sa.text("DELETE FROM sharepoint_crawl_items WHERE connection_id = :cid"), {"cid": connection_id}
-            )
+            conn.execute(sa.text("DELETE FROM sharepoint_crawl_items WHERE connection_id = :cid"), {"cid": connection_id})
 
     def get_all(self, connection_id: str, kind: str) -> Dict[str, Dict[str, Any]]:
         """This connection's full ``{"ctags", "failed_items",

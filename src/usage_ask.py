@@ -113,8 +113,7 @@ def system_prompt(dialect: str = "duckdb") -> str:
     told to write PostgreSQL, not DuckDB (#513/#518 bug class).
     """
     intro, flavor_rule = _DIALECT_RULES.get(dialect, _DIALECT_RULES["duckdb"])
-    return (
-        f"""{intro}
+    return f"""{intro}
 
 Rules:
 1. Output a single SQL statement only.
@@ -126,15 +125,12 @@ Rules:
 7. Limit large result sets — default `LIMIT 100` unless the question asks for ALL rows.
 
 Schema:
-"""
-        + SCHEMA_DIGEST
-        + """
+""" + SCHEMA_DIGEST + """
 
 Return JSON with:
 - sql: the SELECT statement
 - rationale: 1-2 sentences explaining the query
 """
-    )
 
 
 # Backwards-compatible constant (DuckDB flavor) — prefer system_prompt(dialect).

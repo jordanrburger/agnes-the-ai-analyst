@@ -650,7 +650,9 @@ def install_passthrough(
             admin_closed_fn,
             caller_in_artifact_chat_fn,
             caller_graph_disabled_fn,
-        ) + (_passthrough_tools())
+        ) + (
+            _passthrough_tools()
+        )
 
     async def _filtered_list_tools() -> list[Any]:
         return await asyncio.to_thread(_list, await sdk_list_tools())

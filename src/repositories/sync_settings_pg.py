@@ -2,7 +2,6 @@
 
 Mirrors ``src/repositories/sync_settings.py``.
 """
-
 from __future__ import annotations
 
 from datetime import datetime, timezone
@@ -18,14 +17,12 @@ class SyncSettingsPgRepository:
 
     def get_user_settings(self, user_id: str) -> List[Dict[str, Any]]:
         with self._engine.connect() as conn:
-            rows = (
-                conn.execute(
-                    sa.text("SELECT * FROM user_sync_settings WHERE user_id = :u ORDER BY dataset"),
-                    {"u": user_id},
-                )
-                .mappings()
-                .all()
-            )
+            rows = conn.execute(
+                sa.text(
+                    "SELECT * FROM user_sync_settings WHERE user_id = :u ORDER BY dataset"
+                ),
+                {"u": user_id},
+            ).mappings().all()
         return [dict(r) for r in rows]
 
     def set_dataset_enabled(self, user_id: str, dataset: str, enabled: bool) -> None:
@@ -45,7 +42,9 @@ class SyncSettingsPgRepository:
     def is_dataset_enabled(self, user_id: str, dataset: str) -> bool:
         with self._engine.connect() as conn:
             row = conn.execute(
-                sa.text("SELECT enabled FROM user_sync_settings WHERE user_id = :u AND dataset = :d"),
+                sa.text(
+                    "SELECT enabled FROM user_sync_settings WHERE user_id = :u AND dataset = :d"
+                ),
                 {"u": user_id, "d": dataset},
             ).first()
         return bool(row and row[0])
@@ -53,7 +52,9 @@ class SyncSettingsPgRepository:
     def get_enabled_datasets(self, user_id: str) -> List[str]:
         with self._engine.connect() as conn:
             rows = conn.execute(
-                sa.text("SELECT dataset FROM user_sync_settings WHERE user_id = :u AND enabled = TRUE"),
+                sa.text(
+                    "SELECT dataset FROM user_sync_settings WHERE user_id = :u AND enabled = TRUE"
+                ),
                 {"u": user_id},
             ).all()
         return [r[0] for r in rows]

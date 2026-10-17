@@ -730,9 +730,7 @@ def attach_artifact_sources(
     declared = [c for c in claims if c.get("kind") == "artifact"]
     selected = grounded_target_of(user_text)
     prior_reads = (
-        list(prior_uses)
-        if prior_uses is not None
-        else read_uses(u for p in (prior_parts or ()) for u in artifact_uses(p))
+        list(prior_uses) if prior_uses is not None else read_uses(u for p in (prior_parts or ()) for u in artifact_uses(p))
     )
     if not reads and not declared and selected is None and not prior_reads:
         return sources

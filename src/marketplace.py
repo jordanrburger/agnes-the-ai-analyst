@@ -1238,7 +1238,6 @@ _BUILTIN_RBAC_SEEDS = [
 #: relaxes it to ``available`` is not overridden on the next boot.
 _BUILTIN_REQUIRED = {"artifact-publisher", "agent-wallet", "data-app-builder"}
 
-
 def seed_builtin_marketplace() -> None:
     """Idempotently seed the built-in marketplace on boot or upgrade.
 

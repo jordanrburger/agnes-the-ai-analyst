@@ -384,6 +384,7 @@ def _semantic(payload: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+
 def _fields(model: type[BaseModel], row: dict[str, Any], timestamp: str) -> dict[str, Any]:
     return {**{k: row.get(k) for k in model.model_fields}, timestamp: _iso(row.get(timestamp))}
 

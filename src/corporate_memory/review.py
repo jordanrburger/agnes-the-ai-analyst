@@ -67,7 +67,9 @@ def _require_curated(curated: set[str] | None, *domain_sets: Sequence[str]) -> N
             raise ReviewError("not_a_curator", 403)
 
 
-def _lock_targets(conn: Connection, target: str | None, losers: list[str], curated: set[str] | None) -> dict[str, str]:
+def _lock_targets(
+    conn: Connection, target: str | None, losers: list[str], curated: set[str] | None
+) -> dict[str, str]:
     if not target:
         raise ReviewError("target_not_active", 409)
     items = memory_items_repo()
@@ -206,10 +208,7 @@ def decide(
                 "evidence": proposals.evidence_rows(proposal_id, conn=conn),
             }
             if policy_decision == "auto":
-                if (
-                    decide_policy(rechecked, get_memory_config(), manifest_unknown=manifest_blocks_auto(rechecked))
-                    != "auto"
-                ):
+                if decide_policy(rechecked, get_memory_config(), manifest_unknown=manifest_blocks_auto(rechecked)) != "auto":
                     raise ReviewError("policy_declined", 409)
             if decision == "approve":
                 _validate(proposal["action"], payload)

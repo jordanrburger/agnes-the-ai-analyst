@@ -113,7 +113,6 @@ WATERMARK_NAME = f"session_facets:v{PROMPT_VERSION}"
 def walk_watermark_name(version: int) -> str:
     return f"session_facets:v{version}"
 
-
 #: The late-feedback sweep's own watermark (issue #2542). A thumbs-up/down is
 #: reconciliation Rule 1 — the highest-precedence signal there is — but it
 #: lands in ``chat_message_feedback``, which moves neither

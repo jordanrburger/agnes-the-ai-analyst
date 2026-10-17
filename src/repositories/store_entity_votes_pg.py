@@ -3,7 +3,6 @@
 Mirrors ``src/repositories/store_entity_votes.py`` — per-user thumbs up/down
 on store entities, one row per (entity, user).
 """
-
 from __future__ import annotations
 
 from datetime import datetime, timezone
@@ -33,11 +32,16 @@ class StoreEntityVotesPgRepository:
     def unvote(self, entity_id: str, user_id: str) -> None:
         with self._engine.begin() as conn:
             conn.execute(
-                sa.text("DELETE FROM store_entity_votes WHERE entity_id = :e AND user_id = :u"),
+                sa.text(
+                    "DELETE FROM store_entity_votes "
+                    "WHERE entity_id = :e AND user_id = :u"
+                ),
                 {"e": entity_id, "u": user_id},
             )
 
-    def get_aggregate(self, entity_id: str, user_id: Optional[str] = None) -> Dict[str, int]:
+    def get_aggregate(
+        self, entity_id: str, user_id: Optional[str] = None
+    ) -> Dict[str, int]:
         with self._engine.connect() as conn:
             row = conn.execute(
                 sa.text(
@@ -51,7 +55,10 @@ class StoreEntityVotesPgRepository:
             my_vote = 0
             if user_id is not None:
                 mine = conn.execute(
-                    sa.text("SELECT vote FROM store_entity_votes WHERE entity_id = :e AND user_id = :u"),
+                    sa.text(
+                        "SELECT vote FROM store_entity_votes "
+                        "WHERE entity_id = :e AND user_id = :u"
+                    ),
                     {"e": entity_id, "u": user_id},
                 ).first()
                 if mine is not None and mine[0] is not None:
@@ -61,7 +68,9 @@ class StoreEntityVotesPgRepository:
     def delete_all_for_entity(self, entity_id: str) -> int:
         with self._engine.begin() as conn:
             before = conn.execute(
-                sa.text("SELECT COUNT(*) FROM store_entity_votes WHERE entity_id = :e"),
+                sa.text(
+                    "SELECT COUNT(*) FROM store_entity_votes WHERE entity_id = :e"
+                ),
                 {"e": entity_id},
             ).scalar()
             conn.execute(

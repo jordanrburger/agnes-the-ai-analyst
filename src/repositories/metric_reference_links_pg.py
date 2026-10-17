@@ -138,11 +138,7 @@ class MetricReferenceLinksPgRepository:
                 .mappings()
                 .first()
             )
-            if (
-                current is None
-                or current["id"] != approval_id
-                or current["definition_hash"] != approval_definition_hash
-            ):
+            if current is None or current["id"] != approval_id or current["definition_hash"] != approval_definition_hash:
                 raise ReferenceNotCurrent(metric_id)
             lock_current_certification(conn, certified_query_id, certification_id)
             conn.execute(

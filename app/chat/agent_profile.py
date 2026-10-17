@@ -1053,9 +1053,7 @@ def _lookup_caller(caller_email: str | None) -> tuple[bool, dict | None]:
 
         return True, users_repo().get_by_email(caller_email)
     except Exception:
-        logger.warning(
-            "agent scope snapshot: caller lookup failed — recording the agent's scope without a caller", exc_info=True
-        )
+        logger.warning("agent scope snapshot: caller lookup failed — recording the agent's scope without a caller", exc_info=True)
         return False, None
 
 
@@ -1239,9 +1237,7 @@ def render_memories(agent_row: dict, reader_ids: list[str], *, shared_only: bool
     return _rendered_memories_with_count(agent_row, reader_ids, shared_only)[0]
 
 
-def materialize_memories(
-    agent_row: dict, session_dir: Path, reader_ids: list[str], *, shared_only: bool = False
-) -> int:
+def materialize_memories(agent_row: dict, session_dir: Path, reader_ids: list[str], *, shared_only: bool = False) -> int:
     """Write this agent's active memories into the session workdir.
 
     Called from ``ChatManager._spawn_live`` at the same pre-spawn seam as

@@ -226,3 +226,4 @@ def capture_standing_instruction(
         return capture.capture_from_turn(context, session)
     except capture.CaptureRefused as exc:
         raise HTTPException(status_code=exc.status, detail={"code": exc.code}) from exc
+

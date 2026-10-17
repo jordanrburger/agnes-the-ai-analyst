@@ -4,7 +4,6 @@ Mirrors ``src/repositories/news_template.py`` including the typed error
 classes (re-exported from the DuckDB module so callers can catch by the
 same class regardless of backend).
 """
-
 from __future__ import annotations
 
 import uuid
@@ -25,7 +24,10 @@ from src.repositories.news_template import (
 from src.sanitize_news import sanitize, stripped_text
 
 
-_FULL_COLUMNS = "id, version, intro, content, published, created_at, updated_at, created_by, published_at, published_by"
+_FULL_COLUMNS = (
+    "id, version, intro, content, published, created_at, updated_at, "
+    "created_by, published_at, published_by"
+)
 
 
 def _row_to_dict(row) -> Optional[dict[str, Any]]:
@@ -55,7 +57,8 @@ class NewsTemplatePgRepository:
         with self._engine.connect() as conn:
             row = conn.execute(
                 sa.text(
-                    f"SELECT {_FULL_COLUMNS} FROM news_template WHERE published = TRUE ORDER BY version DESC LIMIT 1"
+                    f"SELECT {_FULL_COLUMNS} FROM news_template "
+                    "WHERE published = TRUE ORDER BY version DESC LIMIT 1"
                 )
             ).first()
         return _row_to_dict(row)
@@ -64,7 +67,8 @@ class NewsTemplatePgRepository:
         with self._engine.connect() as conn:
             row = conn.execute(
                 sa.text(
-                    f"SELECT {_FULL_COLUMNS} FROM news_template WHERE published = FALSE ORDER BY version DESC LIMIT 1"
+                    f"SELECT {_FULL_COLUMNS} FROM news_template "
+                    "WHERE published = FALSE ORDER BY version DESC LIMIT 1"
                 )
             ).first()
         return _row_to_dict(row)
@@ -80,7 +84,10 @@ class NewsTemplatePgRepository:
     def list_versions(self, *, limit: int = 50, offset: int = 0) -> list[dict[str, Any]]:
         with self._engine.connect() as conn:
             rows = conn.execute(
-                sa.text(f"SELECT {_FULL_COLUMNS} FROM news_template ORDER BY version DESC LIMIT :limit OFFSET :offset"),
+                sa.text(
+                    f"SELECT {_FULL_COLUMNS} FROM news_template "
+                    "ORDER BY version DESC LIMIT :limit OFFSET :offset"
+                ),
                 {"limit": limit, "offset": offset},
             ).all()
         out: list[dict[str, Any]] = []
@@ -122,7 +129,10 @@ class NewsTemplatePgRepository:
         with self._engine.begin() as conn:
             if existing is not None:
                 conn.execute(
-                    sa.text("UPDATE news_template SET intro = :i, content = :c, updated_at = :now WHERE id = :id"),
+                    sa.text(
+                        "UPDATE news_template SET intro = :i, content = :c, updated_at = :now "
+                        "WHERE id = :id"
+                    ),
                     {"i": intro_clean, "c": content_clean, "now": now, "id": existing["id"]},
                 )
                 row = conn.execute(
@@ -131,7 +141,9 @@ class NewsTemplatePgRepository:
                 ).first()
             else:
                 new_id = str(uuid.uuid4())
-                next_version = conn.execute(sa.text("SELECT COALESCE(MAX(version), 0) + 1 FROM news_template")).scalar()
+                next_version = conn.execute(
+                    sa.text("SELECT COALESCE(MAX(version), 0) + 1 FROM news_template")
+                ).scalar()
                 conn.execute(
                     sa.text(
                         """INSERT INTO news_template
@@ -139,7 +151,8 @@ class NewsTemplatePgRepository:
                             created_at, updated_at, created_by)
                            VALUES (:id, :ver, :i, :c, FALSE, :now, :now, :by)"""
                     ),
-                    {"id": new_id, "ver": next_version, "i": intro_clean, "c": content_clean, "now": now, "by": by},
+                    {"id": new_id, "ver": next_version, "i": intro_clean,
+                     "c": content_clean, "now": now, "by": by},
                 )
                 row = conn.execute(
                     sa.text(f"SELECT {_FULL_COLUMNS} FROM news_template WHERE id = :id"),
@@ -190,7 +203,8 @@ class NewsTemplatePgRepository:
         existing_draft = self.get_active_draft()
         if existing_draft is not None:
             raise AlreadyDraftError(
-                f"cannot unpublish version {version} while draft version {existing_draft['version']} is active"
+                f"cannot unpublish version {version} while draft "
+                f"version {existing_draft['version']} is active"
             )
 
         with self._engine.begin() as conn:
@@ -215,7 +229,10 @@ class NewsTemplatePgRepository:
     def prune_old(self, *, threshold_days: int = PRUNE_THRESHOLD_DAYS) -> int:
         with self._engine.begin() as conn:
             current = conn.execute(
-                sa.text("SELECT id FROM news_template WHERE published = TRUE ORDER BY version DESC LIMIT 1")
+                sa.text(
+                    "SELECT id FROM news_template "
+                    "WHERE published = TRUE ORDER BY version DESC LIMIT 1"
+                )
             ).first()
             current_id = current[0] if current else None
 

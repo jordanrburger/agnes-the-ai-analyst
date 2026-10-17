@@ -142,8 +142,6 @@ def _gate_chat_channels() -> bool:
     from src.chat_channels.config import channels_enabled
 
     return _gate_agent_profiles() and channels_enabled()
-
-
 def _gate_standing_instructions() -> bool:
     from app.switches import switch_value
 

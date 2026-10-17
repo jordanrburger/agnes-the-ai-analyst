@@ -37,7 +37,9 @@ class StoreEntityVotesRepository:
             [entity_id, user_id],
         )
 
-    def get_aggregate(self, entity_id: str, user_id: Optional[str] = None) -> Dict[str, int]:
+    def get_aggregate(
+        self, entity_id: str, user_id: Optional[str] = None
+    ) -> Dict[str, int]:
         """Return ``{up, down, my_vote}`` for an entity.
 
         ``up`` / ``down`` are the global tallies; ``my_vote`` is the caller's
@@ -54,7 +56,8 @@ class StoreEntityVotesRepository:
         my_vote = 0
         if user_id is not None:
             mine = self.conn.execute(
-                "SELECT vote FROM store_entity_votes WHERE entity_id = ? AND user_id = ?",
+                "SELECT vote FROM store_entity_votes "
+                "WHERE entity_id = ? AND user_id = ?",
                 [entity_id, user_id],
             ).fetchone()
             if mine and mine[0] is not None:

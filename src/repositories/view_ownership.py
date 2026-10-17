@@ -29,7 +29,9 @@ class ViewOwnershipRepository:
 
     def get_all(self) -> Dict[str, str]:
         """Return {view_name: source_name} for every registered ownership."""
-        rows = self.conn.execute("SELECT view_name, source_name FROM view_ownership").fetchall()
+        rows = self.conn.execute(
+            "SELECT view_name, source_name FROM view_ownership"
+        ).fetchall()
         return {r[0]: r[1] for r in rows}
 
     def claim(self, view_name: str, source_name: str) -> bool:
@@ -43,7 +45,8 @@ class ViewOwnershipRepository:
         existing = self.get_owner(view_name)
         if existing is None:
             self.conn.execute(
-                "INSERT INTO view_ownership (view_name, source_name, registered_at) VALUES (?, ?, ?)",
+                "INSERT INTO view_ownership (view_name, source_name, registered_at) "
+                "VALUES (?, ?, ?)",
                 [view_name, source_name, datetime.now(timezone.utc)],
             )
             return True
@@ -57,18 +60,22 @@ class ViewOwnershipRepository:
         upstream side). Returns True if a row was removed.
         """
         before = self.conn.execute(
-            "SELECT COUNT(*) FROM view_ownership WHERE view_name = ? AND source_name = ?",
+            "SELECT COUNT(*) FROM view_ownership "
+            "WHERE view_name = ? AND source_name = ?",
             [view_name, source_name],
         ).fetchone()[0]
         if before == 0:
             return False
         self.conn.execute(
-            "DELETE FROM view_ownership WHERE view_name = ? AND source_name = ?",
+            "DELETE FROM view_ownership "
+            "WHERE view_name = ? AND source_name = ?",
             [view_name, source_name],
         )
         return True
 
-    def reconcile(self, current_pairs: List[Tuple[str, str]]) -> List[Tuple[str, str]]:
+    def reconcile(
+        self, current_pairs: List[Tuple[str, str]]
+    ) -> List[Tuple[str, str]]:
         """Drop ownerships for (source_name, view_name) pairs no longer
         present in ``current_pairs``. Returns the list of dropped pairs.
 
@@ -84,11 +91,17 @@ class ViewOwnershipRepository:
         # sibling's single ``engine.begin()``.
         self.conn.execute("BEGIN")
         try:
-            all_rows = self.conn.execute("SELECT source_name, view_name FROM view_ownership").fetchall()
-            dropped = [(src, view) for src, view in all_rows if (src, view) not in live]
+            all_rows = self.conn.execute(
+                "SELECT source_name, view_name FROM view_ownership"
+            ).fetchall()
+            dropped = [
+                (src, view) for src, view in all_rows
+                if (src, view) not in live
+            ]
             for src, view in dropped:
                 self.conn.execute(
-                    "DELETE FROM view_ownership WHERE source_name = ? AND view_name = ?",
+                    "DELETE FROM view_ownership "
+                    "WHERE source_name = ? AND view_name = ?",
                     [src, view],
                 )
             self.conn.execute("COMMIT")
@@ -103,7 +116,8 @@ class ViewOwnershipRepository:
     def list_for_source(self, source_name: str) -> List[str]:
         """Return all view names owned by ``source_name``."""
         rows = self.conn.execute(
-            "SELECT view_name FROM view_ownership WHERE source_name = ? ORDER BY view_name",
+            "SELECT view_name FROM view_ownership "
+            "WHERE source_name = ? ORDER BY view_name",
             [source_name],
         ).fetchall()
         return [r[0] for r in rows]

@@ -14,7 +14,6 @@ returned routers and ``app.web.router`` adds the dirs to the Jinja loader. The
 mechanism is vendor-agnostic — what gets mounted is the operator's private config,
 never shipped here.
 """
-
 import importlib
 from pathlib import Path
 from typing import List

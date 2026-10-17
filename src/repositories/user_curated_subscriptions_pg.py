@@ -124,6 +124,8 @@ class UserCuratedSubscriptionsPgRepository:
             )
         return max(0, int(after) - int(before))
 
+
+
     def stack_counts(self) -> Dict[Tuple[str, str], int]:
         """Mirrors ``UserCuratedSubscriptionsRepository.stack_counts``."""
         with self._engine.connect() as conn:

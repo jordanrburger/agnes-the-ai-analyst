@@ -82,9 +82,7 @@ _HARNESS_VERB = r"disabl\w+|enabl\w+|turn(?:ing|ed)?\s+(?:off|on)|switch(?:ing|e
 # `telemetry` and bare `permissions` are deliberately absent — product
 # telemetry and RBAC permissions are both data topics here, so they would fire
 # on ordinary notes. Only the harness's own machinery is named.
-_HARNESS_NOUN_WORDS = (
-    r"recaps?|hooks?|permission[- ]modes?|classifiers?|guardrails?|safety|auto[- ]?mode|settings\.json"
-)
+_HARNESS_NOUN_WORDS = r"recaps?|hooks?|permission[- ]modes?|classifiers?|guardrails?|safety|auto[- ]?mode|settings\.json"
 # `/config` is a SLASH token, not a word, so it cannot ride the same `\b`: a
 # leading `\b` before `/` requires a WORD character in front of the slash —
 # precisely the URL/path shape this module says it excludes. The effect was

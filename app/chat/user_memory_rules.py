@@ -24,9 +24,9 @@ _HEADER = (
 )
 
 _RECIPE_OPENING = (
-    'When the user\'s message states a standing preference ("from now on", "always", "never", in any '
+    "When the user's message states a standing preference (\"from now on\", \"always\", \"never\", in any "
     "language), tells you what they work on, tells you a standing fact about a person they work with, or "
-    'corrects one of these ("actually I moved to pricing in September, not October"; pass the '
+    "corrects one of these (\"actually I moved to pricing in September, not October\"; pass the "
     "corrected note's id as `replaces`), your first tool call in that turn "
     "is `remember` — before "
     "any other tool and before the answer. The tool may be listed with a prefix, such as "
@@ -39,8 +39,8 @@ _RECIPE_SCOPE = (
     "- what they work on — their brands, markets, products, team, role and plans;\n"
     "- standing facts about the people they work with — who their manager is, who they report to, a "
     "client's or a colleague's standing requirement (\"Acme's reports always exclude VAT\"); never a "
-    'request for the task at hand ("my manager wants this by region").\n\n'
-    "Write each note as one standalone sentence that names who it is about: \"Jana Novak, the user's "
+    "request for the task at hand (\"my manager wants this by region\").\n\n"
+    'Write each note as one standalone sentence that names who it is about: "Jana Novak, the user\'s '
     'manager, wants the weekly report on Mondays", never "she wants it on Mondays". Write dates as '
     'calendar dates ("On 2026-10-06 the user moved to the pricing team"): turn "yesterday" or '
     '"next Friday" into the date it means, counted from the date the user gives for the conversation '
@@ -58,8 +58,8 @@ _RECIPE_SCOPE = (
     '- `origin="observed"` when they asked for the same thing repeatedly in this conversation. '
     "Then `reason` is required: one line saying what you saw.\n"
     "- When the note changes one listed above, pass that note's id as `replaces`. A note listed above that "
-    'the user only confirms needs no call. A correction of the current question ("no, I meant net '
-    'revenue") is not a note.\n'
+    "the user only confirms needs no call. A correction of the current question (\"no, I meant net "
+    "revenue\") is not a note.\n"
 )
 
 _RECIPE_OUTCOME = (
@@ -89,7 +89,9 @@ _AUTO_RECIPE = (
     + _RECIPE_OPENING
     + "The note is saved at once, with no approval step; it applies from the user's next "
     "conversation, and they can remove it from their notes page.\n\n"
-    "Nothing is saved without that call. " + _RECIPE_OUTCOME + "Never say you saved or will "
+    "Nothing is saved without that call. "
+    + _RECIPE_OUTCOME
+    + "Never say you saved or will "
     'remember something without that call, and never promise to do something "from now on": you carry '
     "nothing into later conversations except the notes above.\n\n"
     "Save a note for:\n"

@@ -26,71 +26,32 @@ import nh3
 
 # Tag allowlist for nh3.
 _ALLOWED_TAGS: set[str] = {
-    "p",
-    "br",
-    "hr",
-    "h1",
-    "h2",
-    "h3",
-    "h4",
-    "h5",
-    "h6",
-    "ul",
-    "ol",
-    "li",
-    "strong",
-    "em",
-    "b",
-    "i",
-    "u",
-    "s",
-    "code",
-    "pre",
-    "blockquote",
-    "a",
-    "img",
-    "span",
-    "div",
-    "section",
-    "table",
-    "thead",
-    "tbody",
-    "tr",
-    "th",
-    "td",
-    "details",
-    "summary",
-    "figure",
-    "figcaption",
+    "p", "br", "hr",
+    "h1", "h2", "h3", "h4", "h5", "h6",
+    "ul", "ol", "li",
+    "strong", "em", "b", "i", "u", "s",
+    "code", "pre", "blockquote",
+    "a", "img",
+    "span", "div", "section",
+    "table", "thead", "tbody", "tr", "th", "td",
+    "details", "summary",
+    "figure", "figcaption",
     "iframe",
 }
 
 
 # Per-tag attribute allowlist. Anything not listed here is stripped by nh3.
-_ATTR_CLASS_TARGETS = {
-    "span",
-    "div",
-    "section",
-    "p",
-    "h1",
-    "h2",
-    "h3",
-    "h4",
-    "h5",
-    "h6",
-    "table",
-    "td",
-    "th",
-    "blockquote",
-    "a",
-}
+_ATTR_CLASS_TARGETS = {"span", "div", "section", "p",
+                       "h1", "h2", "h3", "h4", "h5", "h6",
+                       "table", "td", "th", "blockquote", "a"}
 
 _ALLOWED_ATTRIBUTES: dict[str, set[str]] = {
     # `rel` is managed by nh3's `link_rel="noopener noreferrer"` and must
     # NOT appear in this list (nh3 raises ValueError otherwise).
-    "a": {"href", "title", "target", "class"},
-    "img": {"src", "alt", "width", "height"},
-    "iframe": {"src", "title", "width", "height", "allow", "allowfullscreen", "frameborder"},
+    "a":      {"href", "title", "target", "class"},
+    "img":    {"src", "alt", "width", "height"},
+    "iframe": {"src", "title", "width", "height", "allow",
+               "allowfullscreen", "frameborder"},
 }
 for _tag in _ATTR_CLASS_TARGETS:
     _ALLOWED_ATTRIBUTES.setdefault(_tag, set()).add("class")
@@ -154,7 +115,7 @@ def _strip_disallowed_iframes(html: str) -> str:
             out_parts.append(html[i:])
             break
         # Emit text before the iframe.
-        out_parts.append(html[i : m.start()])
+        out_parts.append(html[i:m.start()])
         open_end = m.end()
         # Find the matching </iframe> (case-insensitive). HTML5 disallows
         # nesting iframes, so the next close tag is the matching one.
@@ -167,7 +128,7 @@ def _strip_disallowed_iframes(html: str) -> str:
             inner_close_end = len(html)
 
         if _iframe_src_allowed(m.group(0)):
-            out_parts.append(html[m.start() : inner_close_end])
+            out_parts.append(html[m.start():inner_close_end])
         # else: drop the whole iframe element (open tag + body + close tag).
         i = inner_close_end
     return "".join(out_parts)

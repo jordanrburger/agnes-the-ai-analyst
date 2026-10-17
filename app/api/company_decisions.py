@@ -160,9 +160,7 @@ def _out(
     fields = {k: row[k] for k in CompanyDecisionOut.model_fields if k in row}
     return CompanyDecisionOut(
         **fields,
-        supersedes=None
-        if predecessor is None
-        else CompanyDecisionRef(id=predecessor["id"], title=predecessor["title"]),
+        supersedes=None if predecessor is None else CompanyDecisionRef(id=predecessor["id"], title=predecessor["title"]),
         binding=row["status"] == ACTIVE,
         review_overdue=overdue,
         can_manage=owns(owned, row["domain_id"]),
