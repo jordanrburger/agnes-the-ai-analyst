@@ -134708,7 +134708,7 @@
     },
     "/api/decision-requests": {
       "get": {
-        "description": "List decision requests: `mine` (filed or voted on, drafts included), `routed` (open in domains you decide for) or `all` (admins).\n\nAn agent or connector credential sees only its person's own requests.",
+        "description": "List decision requests: `mine` (filed or voted on, drafts included), `routed` (in domains you decide for) or `all` (admins).\n\nWithout `status`, `mine` lists open requests and drafts, and the other scopes list open requests. An agent or\nconnector credential sees only its person's own requests in domains it can reach.",
         "operationId": "list_decision_requests_api_decision_requests_get",
         "parameters": [
           {
@@ -134731,17 +134731,23 @@
             "name": "status",
             "required": false,
             "schema": {
-              "default": "open",
-              "enum": [
-                "draft",
-                "open",
-                "decided",
-                "declined",
-                "withdrawn",
-                "all"
+              "anyOf": [
+                {
+                  "enum": [
+                    "draft",
+                    "open",
+                    "decided",
+                    "declined",
+                    "withdrawn",
+                    "all"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
               ],
-              "title": "Status",
-              "type": "string"
+              "title": "Status"
             }
           },
           {

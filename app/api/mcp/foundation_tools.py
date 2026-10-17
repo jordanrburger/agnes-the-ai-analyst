@@ -2561,7 +2561,7 @@ def register_foundation_tools(
             return body
 
     @tool(read_only=True)
-    async def decision_requests_list(status: str = "open", limit: int = 50) -> dict:
+    async def decision_requests_list(status: str = "", limit: int = 50) -> dict:
         """List the decision requests your person filed or voted on, including the drafts you filed for them.
 
         A decision request asks the people who decide for a domain to make a
@@ -2571,7 +2571,7 @@ def register_foundation_tools(
         `declined`, `withdrawn`), `votes` and, once decided, `decision`.
 
         Args:
-            status: `draft`, `open`, `decided`, `declined`, `withdrawn` or `all` (default `open`).
+            status: `draft`, `open`, `decided`, `declined`, `withdrawn` or `all` (default: open requests and drafts).
             limit: Page size, 1-200 (default 50).
 
         Mirrors ``GET /api/decision-requests`` and ``agnes decision-request list``.
@@ -2580,7 +2580,7 @@ def register_foundation_tools(
             r = await c.get(
                 f"{base_url}/api/decision-requests",
                 headers=headers_fn(),
-                params={"scope": "mine", "status": status, "limit": limit},
+                params={"scope": "mine", "limit": limit, **({"status": status} if status else {})},
                 timeout=30,
             )
             _raise_for_status_with_detail(r)

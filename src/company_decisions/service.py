@@ -5,9 +5,14 @@ from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
 from src.company_decisions import notify
-from src.company_decisions.contradictions import propose_retirements
+from src.company_decisions.contradictions import propose_retirements, qualifying_items
 from src.company_decisions.errors import DecisionError
-from src.company_decisions.request_links import announce_answered, request_closer, request_reopener
+from src.company_decisions.request_links import (
+    announce_answered,
+    follow_replacement,
+    request_closer,
+    request_reopener,
+)
 from src.company_decisions.rights import can_see, owned_domain_ids, owns, person_id, user_holds_rights, visibility
 from src.repositories import company_decisions_repo, memory_domains_repo, users_repo
 from src.repositories.company_decisions_pg import ACTIVE, PENDING, STATUSES, DecisionStateError, new_decision_id
@@ -149,6 +154,7 @@ def record(user: Any, payload: dict[str, Any], *, supersedes_id: str | None = No
     row, _predecessor = prepare_record(user, payload, supersedes_id=supersedes_id)
     actor = person_id(user)
     on_behalf = row["status"] == PENDING
+    contradicted = qualifying_items(user, row["domain_id"], payload.get("contradicted_item_ids") or [])
     repo = company_decisions_repo()
     rejected: list[dict[str, Any]] = []
     if supersedes_id is None:
@@ -160,7 +166,9 @@ def record(user: Any, payload: dict[str, Any], *, supersedes_id: str | None = No
     if on_behalf:
         notify.confirmation_requested(created)
     else:
-        propose_retirements(user, created, payload.get("contradicted_item_ids") or [], actor)
+        propose_retirements(created, contradicted, actor)
+        if supersedes_id is not None:
+            follow_replacement(supersedes_id, created["id"])
     for r in rejected:
         notify.rejected(r, actor)
     return created, [r["id"] for r in rejected]
@@ -200,6 +208,8 @@ def confirm(user: Any, decision_id: str) -> dict[str, Any]:
             notify.rejected(refused, actor)
         raise DecisionError(exc.code, 409, refused=refused) from exc
     notify.settled(confirmed, "Confirmed")
+    if confirmed.get("supersedes_id"):
+        follow_replacement(confirmed["supersedes_id"], confirmed["id"])
     announce_answered(confirmed, actor)
     return confirmed
 
@@ -220,6 +230,7 @@ def retire(user: Any, decision_id: str, reason: str) -> tuple[dict[str, Any], li
     _owner_row(user, decision_id)
     actor = person_id(user)
     retired, rejected = _state(company_decisions_repo().retire, decision_id, actor_id=actor, reason=reason)
+    follow_replacement(decision_id, None)
     notify.retired(retired, actor)
     for r in rejected:
         notify.rejected(r, actor)

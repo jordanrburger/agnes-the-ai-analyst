@@ -192,3 +192,37 @@ def test_a_contradicted_memory_item_gets_a_retire_proposal_that_stays_in_review(
     assert len(proposals) == 1
     assert proposals[0]["payload"]["decision_id"] == recorded.json()["id"]
     assert policy_decision(proposals[0], config) == "review"
+
+
+def test_a_duplicate_filing_outside_the_domain_adds_a_vote_without_revealing_the_request(env):
+    client, tokens, finance = env
+    filed = client.post(
+        BASE,
+        json={"question": "Do we hedge currency?", "context": "Board-only numbers.", "domain_id": finance},
+        headers=_h(tokens["owner"]),
+    ).json()["request"]
+    again = client.post(BASE, json={"question": "do we hedge currency?"}, headers=_h(tokens["outsider"])).json()
+    assert again["outcome"] == "voted" and again["request"]["id"] == filed["id"]
+    assert again["request"]["context"] is None
+    assert client.get(f"{BASE}/{filed['id']}", headers=_h(tokens["outsider"])).status_code == 404
+
+
+def test_retiring_the_answering_decision_reopens_its_question(env):
+    client, tokens, finance = env
+    _knowledge_missing("Who approves refunds?", "reader1", "t9")
+    question_id = client.get("/api/memory/open-questions", headers=_h(tokens["admin"])).json()["questions"][0][
+        "question_id"
+    ]
+    request = client.post(
+        BASE, json={"open_question_id": question_id, "domain_id": finance}, headers=_h(tokens["admin"])
+    ).json()["request"]
+    decided = client.post(
+        f"{BASE}/{request['id']}/decision",
+        json={"title": "Refunds", "statement": "Team leads approve refunds."},
+        headers=_h(tokens["owner"]),
+    ).json()
+    client.post(
+        f"/api/decisions/{decided['decision_id']}/retirement", json={"reason": "Gone."}, headers=_h(tokens["owner"])
+    )
+    listed = client.get("/api/memory/open-questions", headers=_h(tokens["admin"])).json()["questions"]
+    assert [(q["question_id"], q["status"]) for q in listed] == [(question_id, "open")]

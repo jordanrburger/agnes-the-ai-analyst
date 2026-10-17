@@ -18086,9 +18086,10 @@ export interface paths {
         };
         /**
          * List Decision Requests
-         * @description List decision requests: `mine` (filed or voted on, drafts included), `routed` (open in domains you decide for) or `all` (admins).
+         * @description List decision requests: `mine` (filed or voted on, drafts included), `routed` (in domains you decide for) or `all` (admins).
          *
-         *     An agent or connector credential sees only its person's own requests.
+         *     Without `status`, `mine` lists open requests and drafts, and the other scopes list open requests. An agent or
+         *     connector credential sees only its person's own requests in domains it can reach.
          */
         get: operations["list_decision_requests_api_decision_requests_get"];
         put?: never;
@@ -94455,7 +94456,7 @@ export interface operations {
         parameters: {
             query?: {
                 scope?: "mine" | "routed" | "all";
-                status?: "draft" | "open" | "decided" | "declined" | "withdrawn" | "all";
+                status?: ("draft" | "open" | "decided" | "declined" | "withdrawn" | "all") | null;
                 domain_id?: string | null;
                 q?: string | null;
                 limit?: number;

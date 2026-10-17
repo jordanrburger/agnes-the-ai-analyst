@@ -107,6 +107,20 @@ class MemoryOpenQuestionsPgRepository:
         with self._conn(conn) as c:
             return dict(c.execute(stmt).one()._mapping)
 
+    def repoint_decision(self, old_id: str, new_id: str | None, *, conn: Connection | None = None) -> int:
+        t = self._table
+        decided = sa.and_(t.c.decision_id == old_id, t.c.status == QUESTION_DECIDED)
+        with self._conn(conn) as c:
+            if new_id is None:
+                return c.execute(sa.delete(t).where(decided)).rowcount or 0
+            return c.execute(sa.update(t).where(decided).values(decision_id=new_id)).rowcount or 0
+
+    def get(self, question_key: str, *, conn: Connection | None = None) -> dict[str, Any] | None:
+        stmt = sa.select(self._table).where(self._table.c.question_key == question_key)
+        with self._conn(conn) as c:
+            row = c.execute(stmt.with_for_update()).first()
+            return dict(row._mapping) if row else None
+
     @contextmanager
     def _conn(self, conn: Connection | None) -> Iterator[Connection]:
         if conn is not None:

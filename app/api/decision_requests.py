@@ -150,6 +150,8 @@ def _outs(caller: service.Caller, rows: list[dict[str, Any]]) -> list[DecisionRe
     unowned = {domain_id: service.unowned(domain_id) for domain_id in {r["domain_id"] for r in rows}}
     out: list[DecisionRequestOut] = []
     for row in rows:
+        if not service.can_see(caller, row, {caller.person_id} if row["id"] in voted else set()):
+            row = service.redacted(row)
         decision = decisions.get(row["decision_id"]) if row.get("decision_id") else None
         mine = caller.person_id is not None and caller.person_id == row["requested_by"]
         fields = {k: row[k] for k in DecisionRequestOut.model_fields if k in row}
@@ -162,7 +164,10 @@ def _outs(caller: service.Caller, rows: list[dict[str, Any]]) -> list[DecisionRe
                 unowned=unowned[row["domain_id"]],
                 can_decide=service.can_decide(caller, row) and row["pending_decision_id"] is None,
                 can_confirm=caller.person_credential and mine and row["status"] == DRAFT,
-                can_withdraw=caller.person_credential and row["status"] == OPEN and (mine or caller.admin),
+                can_withdraw=caller.person_credential
+                and row["status"] == OPEN
+                and row["pending_decision_id"] is None
+                and (mine or caller.admin),
             )
         )
     return out
@@ -194,16 +199,17 @@ def _audit(user: Any, action: str, row: dict[str, Any], **params: Any) -> None:
 def list_decision_requests(
     request: Request,
     scope: Scope = "mine",
-    status: ListStatus = "open",
+    status: ListStatus | None = None,
     domain_id: str | None = None,
     q: str | None = Query(default=None, max_length=200),
     limit: int = Query(default=50, ge=1, le=200),
     offset: int = Query(default=0, ge=0),
     user: Any = Depends(get_current_user),
 ) -> DecisionRequestListOut:
-    """List decision requests: `mine` (filed or voted on, drafts included), `routed` (open in domains you decide for) or `all` (admins).
+    """List decision requests: `mine` (filed or voted on, drafts included), `routed` (in domains you decide for) or `all` (admins).
 
-    An agent or connector credential sees only its person's own requests.
+    Without `status`, `mine` lists open requests and drafts, and the other scopes list open requests. An agent or
+    connector credential sees only its person's own requests in domains it can reach.
     """
     caller = _caller(request, user)
     rows, more = _run(
