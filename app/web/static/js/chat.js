@@ -1332,6 +1332,7 @@ function _hideCapabilitiesUnderTranscript() {
   if (panel && !panel.hidden && first && !first.classList.contains("cloud-chat-history-loading")) panel.hidden = true;
 }
 function showCapabilities() {
+  if (_openTopicClosed) return;
   const panel = $("chat-capabilities");
   if (panel) panel.hidden = false;
 }
@@ -7361,6 +7362,7 @@ function _paintTopicBanner(closed) {
   const ta = $("chat-input");
   const send = document.querySelector("#chat-form .cloud-chat-send-btn");
   if (closed) {
+    hideCapabilities();
     if (ta) {
       if (!("topicPlaceholderSaved" in ta.dataset)) ta.dataset.topicPlaceholderSaved = ta.placeholder;
       ta.disabled = true;

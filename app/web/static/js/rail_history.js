@@ -167,6 +167,8 @@
     const newTopicOpen = new Set();
     const newTopicError = new Map();
     const newTopicDraft = new Map();
+    const newTopicPending = new Set();
+    const closedFailed = new Set();
     let newTopicFocusAgent = null;
     const CHEVRON_SVG =
       '<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="m6 9 6 6 6-6" stroke="currentColor" ' +
@@ -272,6 +274,7 @@
       input.maxLength = 400;
       input.placeholder = "Topic title";
       input.dataset.agentId = row.agent_id;
+      input.disabled = newTopicPending.has(row.agent_id);
       input.value = newTopicDraft.get(row.agent_id) || "";
       input.addEventListener("input", () => newTopicDraft.set(row.agent_id, input.value));
       input.setAttribute("aria-label", `New topic title for ${row.agent_name}`);
@@ -330,7 +333,27 @@
       ul.appendChild(closedLi);
       if (closedIsOpen) {
         const closed = closedCache.get(row.agent_id);
-        const noteText = closed === undefined ? "Loading..." : closed.length === 0 ? "No closed topics" : "";
+        const failed = closedFailed.has(row.agent_id);
+        const noteText = closed === undefined ? "Loading..." : failed && closed.length === 0 ? "" : closed.length === 0 ? "No closed topics" : "";
+        if (failed) {
+          const errLi = document.createElement("li");
+          errLi.className = "rail-topics-note";
+          errLi.setAttribute("role", "alert");
+          errLi.textContent = "Closed topics could not be loaded. ";
+          const retry = document.createElement("button");
+          retry.type = "button";
+          retry.className = "rail-topics-closed-toggle";
+          retry.textContent = "Retry";
+          retry.addEventListener("click", async () => {
+            closedCache.delete(row.agent_id);
+            closedFailed.delete(row.agent_id);
+            render();
+            await loadClosed(row.agent_id);
+            render();
+          });
+          errLi.appendChild(retry);
+          ul.appendChild(errLi);
+        }
         if (noteText) {
           const note = document.createElement("li");
           note.className = "rail-topics-note";
@@ -453,12 +476,22 @@
 
     async function createTopic(row, rawTitle) {
       const title = (rawTitle || "").trim();
-      if (!title) return;
-      const result = await jsonRequest(`/api/v1/agents/${encodeURIComponent(row.agent_id)}/topics`, {
-        method: "POST",
-        body: JSON.stringify({ title }),
-      });
+      if (!title || newTopicPending.has(row.agent_id)) return;
+      newTopicPending.add(row.agent_id);
+      newTopicError.delete(row.agent_id);
+      render();
+      let result;
+      try {
+        result = await jsonRequest(`/api/v1/agents/${encodeURIComponent(row.agent_id)}/topics`, {
+          method: "POST",
+          body: JSON.stringify({ title }),
+        });
+      } catch (_) {
+        result = { ok: false, status: 0, body: null };
+      }
+      newTopicPending.delete(row.agent_id);
       if (!result.ok) {
+        newTopicFocusAgent = row.agent_id;
         newTopicError.set(
           row.agent_id,
           errorDetail(result).code === "topic_limit_reached"
@@ -482,10 +515,21 @@
       const params = new URLSearchParams({ closed_only: "true", limit: "50" });
       const cursor = closedCursor.get(agentId);
       if (more && cursor) params.set("cursor", cursor);
-      const result = await jsonRequest(
-        `/api/v1/agents/${encodeURIComponent(agentId)}/threads?${params.toString()}`,
-        { method: "GET" },
-      );
+      let result;
+      try {
+        result = await jsonRequest(
+          `/api/v1/agents/${encodeURIComponent(agentId)}/threads?${params.toString()}`,
+          { method: "GET" },
+        );
+      } catch (_) {
+        result = { ok: false, status: 0, body: null };
+      }
+      if (!result.ok) {
+        closedFailed.add(agentId);
+        if (!more) closedCache.set(agentId, []);
+        return;
+      }
+      closedFailed.delete(agentId);
       const page = result.ok && result.body && Array.isArray(result.body.data) ? result.body.data : [];
       const loaded = more ? closedCache.get(agentId) || [] : [];
       closedCache.set(agentId, loaded.concat(page.filter((t) => t.kind === "topic" && t.closed_at)));
@@ -511,11 +555,17 @@
     }
 
     async function reopenTopic(row, topic) {
-      const result = await jsonRequest(`/api/v1/agent-threads/${encodeURIComponent(topic.session_id)}`, {
-        method: "PATCH",
-        body: JSON.stringify({ closed: false }),
-      });
+      let result;
+      try {
+        result = await jsonRequest(`/api/v1/agent-threads/${encodeURIComponent(topic.session_id)}`, {
+          method: "PATCH",
+          body: JSON.stringify({ closed: false }),
+        });
+      } catch (_) {
+        result = { ok: false, status: 0, body: null };
+      }
       if (!result.ok) {
+        expandedAgents.add(row.agent_id);
         newTopicError.set(
           row.agent_id,
           errorDetail(result).code === "topic_limit_reached"
