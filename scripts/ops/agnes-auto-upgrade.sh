@@ -253,31 +253,49 @@ _image_repo() {
     printf '%s' "$ref"
 }
 
+_local_image_id() {
+    local ref="$1"
+    case "$ref" in
+        *@*)
+            docker image ls --digests --no-trunc --format '{{.Repository}}@{{.Digest}} {{.ID}}' "$(_image_repo "$ref")" \
+              | awk -v r="$ref" '$1 == r {print $2}'
+            ;;
+        *)
+            docker image ls -q --no-trunc "$ref"
+            ;;
+    esac
+}
+
 remove_superseded_images() {
-    local in_use keep_ids ref repo line img_ref img_id
+    local in_use keep_ids ref id repo line img_ref img_id
+    local -a protected_refs gc_refs
+    mapfile -t protected_refs < <(printf '%s\n' "$IMAGE"; grep -E '^[A-Z0-9_]+_IMAGE=' /opt/agnes/.env 2>/dev/null | cut -d= -f1 | while IFS= read -r key; do _env_get "$key"; done)
+    gc_refs=( "$IMAGE" "$(_env_get KAI_AGENT_IMAGE)" "$(_env_get DISPATCHER_IMAGE)" )
     in_use="$(docker ps -a -q | xargs -r docker inspect -f '{{.Image}}')" || return 0
     keep_ids=""
-    for ref in "$@"; do
+    for ref in "${protected_refs[@]}"; do
         [ -n "$ref" ] || continue
-        keep_ids+="$(docker image inspect -f '{{.Id}}' "$ref" 2>/dev/null)"$'\n' || return 0
+        id="$(_local_image_id "$ref")" || return 0
+        keep_ids+="$id"$'\n'
     done
-    for ref in "$@"; do
+    for ref in "${gc_refs[@]}"; do
         [ -n "$ref" ] || continue
         repo="$(_image_repo "$ref")"
         while IFS= read -r line; do
             img_ref="${line% *}"
             img_id="${line##* }"
             case "$img_ref" in *"<none>"*) continue ;; esac
-            [ "$img_ref" = "$ref" ] && continue
+            grep -qxF "$img_ref" < <(printf '%s\n' "${protected_refs[@]}") && continue
             grep -qxF "$img_id" <<< "$in_use" && continue
             grep -qxF "$img_id" <<< "$keep_ids" && continue
+            [ "$(docker image inspect -f '{{len .RepoTags}}' "$img_id" 2>/dev/null)" = 1 ] || continue
             docker image rm "$img_ref" >/dev/null 2>&1 \
               && logger -t agnes-auto-upgrade "removed superseded image $img_ref"
         done < <(docker image ls --no-trunc --format '{{.Repository}}:{{.Tag}} {{.ID}}' "$repo")
     done
 }
 
-remove_superseded_images "$IMAGE" "$(_env_get KAI_AGENT_IMAGE)" "$(_env_get DISPATCHER_IMAGE)" || true
+remove_superseded_images || true
 
 # Refresh the bind-mounted config files (compose overlays + Caddyfile) on
 # every tick. Without this, an image-only change is fine, but a change to
