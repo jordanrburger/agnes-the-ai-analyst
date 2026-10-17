@@ -116,7 +116,8 @@ _NEXT_ACTIONS_OPEN_RE = re.compile(r"```next_actions[ \t]*\r?\n", re.IGNORECASE)
 #: `s`) in the kind words, which `str.casefold` does not (security playbook,
 #: section 5).
 _CLAIM_HEAD_RE = re.compile(
-    r"^\s*(?:[-*+•]\s+|\d+[.)]\s+)?(table|metric|glossary|document|artifact|assumption)\s*:", re.IGNORECASE
+    r"^\s*(?:[-*+•]\s+|\d+[.)]\s+)?(table|metric|glossary|document|artifact|memory|decision|assumption)\s*:",
+    re.IGNORECASE,
 )
 
 #: Claim kinds that name something the agent should have touched, and can
@@ -168,8 +169,10 @@ VERIFIABLE_KINDS = frozenset({"table", "metric", "glossary", "document"})
 #: a panel. The client's label vocabulary is pinned to :data:`CLAIM_KINDS`.
 DERIVED_KINDS = frozenset({"artifact"})
 
+RECORD_KINDS = frozenset({"memory", "decision"})
+
 #: Every ``kind`` a serialized verdict can carry on the wire.
-CLAIM_KINDS = VERIFIABLE_KINDS | DERIVED_KINDS | frozenset({"assumption"})
+CLAIM_KINDS = VERIFIABLE_KINDS | DERIVED_KINDS | RECORD_KINDS | frozenset({"assumption"})
 
 #: Floor on a needle this module DERIVES from a claim (a document's basename,
 #: its extensionless stem) rather than one the answer wrote. Peeling is meant

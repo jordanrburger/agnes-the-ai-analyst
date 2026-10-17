@@ -32,6 +32,7 @@ class OktaConfig:
     group_prefix: str
     groups: tuple[str, ...] = ()
     membership_mode: str = "user"
+    admin_group: str = ""
 
     @property
     def complete(self) -> bool:
@@ -66,6 +67,12 @@ def groups_error(groups: tuple[str, ...]) -> str | None:
     return None
 
 
+def admin_group_error(group_id: str) -> str | None:
+    if group_id and not _GROUP_ID_RE.match(group_id):
+        return f"{group_id!r} is not an Okta group ID (letters, digits, - and _, for example 00g1abcd2EFGH3ijk4l5)."
+    return None
+
+
 def prefix_error(prefix: str) -> str | None:
     if any(ch in prefix for ch in ('"', "\\")) or any(ord(ch) < 32 or ord(ch) == 127 for ch in prefix):
         return "The group prefix must not contain quotes, backslashes or control characters."
@@ -85,6 +92,7 @@ def load() -> OktaConfig:
         group_prefix=text("group_prefix"),
         membership_mode="group" if text("membership_mode") == "group" else "user",
         groups=parse_groups(instance_config.get_value(SECTION, "okta", "groups", default=[])),
+        admin_group=text("admin_group"),
     )
 
 

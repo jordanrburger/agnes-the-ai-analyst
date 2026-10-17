@@ -51,6 +51,7 @@ class ToolRegistryRepository:
         schedule: Optional[str] = None,
         enabled: bool = True,
         projection_map: Optional[Dict[str, str]] = None,
+        read_only_hint: Optional[bool] = None,
     ) -> None:
         if mode not in _VALID_MODES:
             raise ValueError(f"invalid mode: {mode}; must be one of {_VALID_MODES}")

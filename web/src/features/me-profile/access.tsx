@@ -1,6 +1,7 @@
-import { Badge, Link } from '@keboola/design'
+import { Badge } from '@keboola/design'
 import { useState } from 'react'
 import {
+  AppLink,
   CollapsibleList,
   FactList,
   IndexSection,
@@ -75,7 +76,7 @@ const accessColumns: Column<AccessItem>[] = [
       const href = itemHref(item)
       return (
         <span>
-          {href ? <Link href={href}>{name}</Link> : name}
+          {href ? <AppLink href={href}>{name}</AppLink> : name}
           {item.unresolved ? ' — no longer exists' : null}
         </span>
       )

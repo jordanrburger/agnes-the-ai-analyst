@@ -739,6 +739,7 @@ class FilteredRuns:
             "expires_at": body.get("expires_at"),
             "result_id": result_id,
             "filters": body.get("filters"),
+            "verification": body.get("verification"),
         }
 
     def owned_query_name(self, artifact: dict, result_id: str, reader: dict | None) -> str | None:

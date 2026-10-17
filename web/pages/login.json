@@ -17,7 +17,8 @@
     "heads": {
       "jinja": [
         "app/web/templates/login.html",
-        "app/web/templates/base_login.html"
+        "app/web/templates/base_login.html",
+        "app/web/templates/_login_made_by.html"
       ],
       "react": [
         "web/src/routes/login/index.tsx",

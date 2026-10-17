@@ -189,7 +189,7 @@ function WhatsNewTimelineRoute() {
         />
       }
       intro={
-        weeks.length > 1 ? (
+        weeks.length > 0 ? (
           <ChartTile
             title="Changes per week"
             description={`${pluralChanges(shown.length)} in the period shown`}

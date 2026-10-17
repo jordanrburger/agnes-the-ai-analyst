@@ -1515,6 +1515,46 @@ class TestWalletAuthorizationCeilingSetting:
         assert resp.status_code == 200, resp.text
 
 
+class TestDataAppsObjectStoreBackend:
+    @pytest.mark.parametrize(
+        "store",
+        [
+            {"backend": "azure"},
+            {"backend": "gcs", "bucket": "b", "endpoint_url": "https://storage.example.com"},
+            {"backend": "gcs"},
+            {"backend": "local", "root": "/etc/agnes-files"},
+            {"backend": "local", "root": "../outside"},
+        ],
+    )
+    def test_an_invalid_backend_setting_is_refused(self, store, tmp_path, monkeypatch):
+        from fastapi import HTTPException
+
+        from app.api.admin import _validate_data_apps_section
+
+        monkeypatch.setenv("DATA_DIR", str(tmp_path))
+        with pytest.raises(HTTPException) as exc:
+            _validate_data_apps_section({"data_apps": {"object_store": store}})
+        assert exc.value.status_code == 422
+
+    def test_s3_without_a_bucket_is_refused_when_switching_to_it(self, tmp_path, monkeypatch):
+        from fastapi import HTTPException
+
+        from app.api.admin import _validate_data_apps_section
+
+        monkeypatch.setenv("DATA_DIR", str(tmp_path))
+        state_dir = tmp_path / "state"
+        state_dir.mkdir()
+        (state_dir / "instance.yaml").write_text("data_apps:\n  object_store:\n    backend: local\n")
+        from app import instance_config
+
+        instance_config._instance_config = None
+        with pytest.raises(HTTPException) as exc:
+            _validate_data_apps_section({"data_apps": {"object_store": {"backend": "s3"}}})
+        assert exc.value.status_code == 422
+        _validate_data_apps_section({"data_apps": {"object_store": {"backend": "local", "root": "files"}}})
+        _validate_data_apps_section({"data_apps": {"object_store": {"backend": "gcs", "bucket": "b"}}})
+
+
 class TestDataAppsSection:
     def test_deploy_wait_and_credential_windows_are_editable_and_the_rest_is_refused(self):
         from fastapi import HTTPException

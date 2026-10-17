@@ -37,7 +37,9 @@ new `agnes chat <slug> --jsonl`. Every client must support that path.
 ## Command surface
 
 ```text
-agnes chat <slug> --jsonl [--protocol N]        new session with agent <slug>, machine mode
+agnes chat <slug> --jsonl [--protocol N] [--new]   machine mode: the main conversation with agent <slug> where agent
+                                                  conversations are on (`SESSION.resumed` is true, `delete` answers
+                                                  `409 main_conversation`), else a new session; `--new` always opens a new one
 agnes chat --agent <slug> --jsonl               same, unambiguous when <slug> collides with a subcommand
 agnes chat --session <id> --jsonl               resume an existing session, machine mode
 agnes chat --session <id>                       resume in the human REPL

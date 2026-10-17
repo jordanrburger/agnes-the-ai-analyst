@@ -30,7 +30,7 @@ cleared after a save; `pinned` renders it read-only because an environment
 variable outranks it. A `file` field takes one file within `accept` and
 `maxSize`, names the `current` one and sends the `File` only when chosen.
 Text and multiline fields take `maxLength` (a live "N / max" counter) and a
-`pattern` with its message; any field can take `visibleWhen` (a hidden field
+`pattern` with its message, and a text field takes `type: 'email'`; any field can take `visibleWhen` (a hidden field
 is neither validated nor sent), and `help` or a read-only `value` can be a
 function of the current form values. A section can carry header `badges`, an `intro` above
 its fields and a `test` action ("Test connection") whose result is announced
@@ -205,11 +205,15 @@ design-system `Select` is not a list filter. The filter bars already in
 
 Inside `web/src/features/`, a page's parts are built from `@keboola/design`
 components (`Card`, `Button`, `field.SelectField`, `TextInput`, `Textarea`,
-`Table`) — never a native `<select>`, `<input>`, `<button>`, `<table>` or
-`<textarea>`, never a `.css` import, never a new `stylesheets` entry in
+`Table`, `Label`, `Collapsible`, `Kbd`, `Separator`) — never a native
+`<select>`, `<input>`, `<button>`, `<table>`, `<textarea>`, `<label>`,
+`<details>`, `<kbd>` or `<hr>`. A link is the router's `Link` for an in-app
+path and the design-system `Link` only for an external URL (it opens a new
+tab), never a native `<a>`. Never a `.css` import, never a new `stylesheets` entry in
 `web/pages/`. ESLint and `web/src/design-system-baseline.test.ts`
-enforce this; `web/design-system-baseline.json` holds the pages that predate
-the rule and only shrinks.
+enforce this, except which `Link` a destination gets: that one is the
+reviewer's call. `web/design-system-baseline.json` holds the pages that
+predate the rule, counts their native elements per tag, and only shrinks.
 
 ## Loading is the archetype's job
 

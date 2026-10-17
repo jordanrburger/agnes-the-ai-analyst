@@ -18,7 +18,6 @@ import pytest
 
 from app.artifacts import access
 from app.chat import approval_preview as ap
-from src.artifacts.queries import DEFAULT_MAX_ROWS
 from tests.chat_fakes import _wait_until
 
 ARTIFACT = {
@@ -1031,7 +1030,7 @@ def test_live_data_that_cannot_be_compared_is_flagged_for_review(readable, monke
     assert ld["comparable"] is False and ld["current"] is None and ld["submitted"] == 1
     assert ld["added"] == [] and ld["removed"] == [] and ld["changed"] == []
     assert ld["queries"] == [
-        {"name": "a", "sql": "SELECT 1", "sql_truncated": False, "max_rows": DEFAULT_MAX_ROWS, "description": None}
+        {"name": "a", "sql": "SELECT 1", "sql_truncated": False, "max_rows": None, "description": None}
     ]
     # A head that HAS a bundle we cannot read, and a submission without one:
     # that may be a removal, and must be said as unverifiable.
@@ -1170,12 +1169,6 @@ def test_an_unreadable_base_is_unverified_never_an_unbranded_one():
 
 
 def test_a_changed_row_limit_or_description_is_a_change_and_is_said_per_query(readable, monkeypatch):
-    """`max_rows` caps what the live-data reader returns and `description`
-    is published with the query: a version that changes only those must
-    not read as "unchanged" (review round 3). The comparison is over every
-    field `_shape` keeps — name, sql (stripped, as it is stored), description,
-    max_rows (defaulted, as it is stored) — and the card is told WHAT
-    changed per query."""
     repo = MagicMock()
     repo.get_version.return_value = _head_row(queries_key="artifacts/x/v5/queries.json")
     monkeypatch.setattr("src.repositories.artifacts_repo", lambda: repo)
@@ -1183,7 +1176,7 @@ def test_a_changed_row_limit_or_description_is_a_change_and_is_said_per_query(re
         "schema": 1,
         "queries": [
             {"name": "revenue", "sql": "SELECT 1", "description": "Revenue by month", "max_rows": 10},
-            {"name": "churn", "sql": "SELECT 2", "description": None, "max_rows": DEFAULT_MAX_ROWS},
+            {"name": "churn", "sql": "SELECT 2", "description": None},
             {"name": "same", "sql": "SELECT 3", "description": "d", "max_rows": 50},
         ],
     }
@@ -1206,8 +1199,8 @@ def test_a_changed_row_limit_or_description_is_a_change_and_is_said_per_query(re
     assert ld["changed"] == [
         {"name": "churn", "sql": False, "description": True, "max_rows": None},
         {"name": "revenue", "sql": False, "description": False, "max_rows": {"from": 10, "to": 1000}},
-    ], "surrounding whitespace in sql and an omitted max_rows (the default) are not changes; a limit or text is"
-    assert ld["queries"][1]["max_rows"] == DEFAULT_MAX_ROWS and ld["queries"][1]["description"] == "Now described"
+    ], "surrounding whitespace in sql and a max_rows omitted on both sides are not changes; a limit or text is"
+    assert ld["queries"][1]["max_rows"] is None and ld["queries"][1]["description"] == "Now described"
     assert ld["queries"][1]["sql"] == "SELECT 2", "shown as it will be stored"
 
 

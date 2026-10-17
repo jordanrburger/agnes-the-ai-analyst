@@ -1,6 +1,7 @@
 import {
   Button,
   ButtonInline,
+  Combobox,
   FileUpload,
   FormGroup,
   Label,
@@ -22,9 +23,12 @@ import {
   type FormEvent,
   type ReactNode,
 } from 'react'
+import { humanError } from '../api/errorMessages'
 import { ApiError } from '../api/errors'
 import type { CodeTool } from './CodeField'
 import { ConfirmAction } from './ConfirmAction'
+import { formatSize } from './fileSize'
+import { QUICK_FILTER_THRESHOLD, matchesAllTerms } from './quickFilter'
 import { LeaveGuard } from './leaveGuard'
 import type { QueryLike } from './IndexPage'
 import { PageHeader, type PageHeaderProps } from './PageHeader'
@@ -41,6 +45,7 @@ interface FieldBase {
   name: string
   label: string
   help?: ComputedNode
+  tooltip?: ReactNode
   visibleWhen?: (values: FormValues) => boolean
 }
 
@@ -57,7 +62,13 @@ export interface TextLimits {
 export type FileAccept = Record<string, string[]>
 
 export type FormField =
-  | (FieldBase & TextLimits & { kind: 'text'; required?: boolean; placeholder?: string })
+  | (FieldBase &
+      TextLimits & {
+        kind: 'text'
+        required?: boolean
+        placeholder?: string
+        type?: 'email'
+      })
   | (FieldBase & { kind: 'number'; required?: boolean; min?: number; max?: number })
   | (FieldBase &
       TextLimits & {
@@ -102,6 +113,7 @@ export interface FieldAction {
 export interface SelectOption {
   value: string
   label: string
+  hint?: ReactNode
 }
 
 export type SecretState = 'set' | 'unset' | 'pinned'
@@ -130,6 +142,7 @@ export interface FormSection {
   revision?: string
   submitLabel?: string
   submitDisabled?: boolean
+  disableSubmitUntilDirty?: boolean
   submitConfirm?: SubmitConfirm | ((values: FormValues) => SubmitConfirm)
   test?: SectionTest
   onSubmit: (values: FormValues) => Promise<unknown>
@@ -185,7 +198,7 @@ export interface FormPageProps<T> {
 }
 
 function message(error: unknown): string {
-  return error instanceof Error ? error.message : String(error)
+  return humanError(error)
 }
 
 function ReadonlyRow({
@@ -308,18 +321,6 @@ function LengthCounter({ value, max }: { value: FormValue; max: number }) {
   )
 }
 
-const MEBIBYTE = 1024 * 1024
-
-function formatSize(bytes: number): string {
-  if (bytes >= MEBIBYTE) {
-    return `${Math.floor((bytes / MEBIBYTE) * 10) / 10} MB`
-  }
-  if (bytes >= 1024) {
-    return `${Math.floor(bytes / 1024)} KB`
-  }
-  return `${bytes} bytes`
-}
-
 function formatTypes(accept: FileAccept): string {
   const extensions = [
     ...new Set(
@@ -420,6 +421,45 @@ function FileInput({
   )
 }
 
+function SearchableSelect({
+  spec,
+  help,
+  value,
+  errors,
+  onChange,
+}: {
+  spec: Extract<FormField, { kind: 'select' }>
+  help: ReactNode
+  value: FormValue
+  errors: readonly unknown[]
+  onChange: (value: string) => void
+}) {
+  const inputId = useId()
+  const messages = errors.map(errorText).filter((e): e is string => e !== undefined)
+  return (
+    <FormGroup state={messages.length > 0 ? 'error' : 'default'}>
+      <Label htmlFor={inputId}>
+        {spec.label}
+        {spec.required && <Label.Required />}
+      </Label>
+      <Combobox<SelectOption>
+        id={inputId}
+        items={spec.options}
+        value={spec.options.find((option) => option.value === value) ?? null}
+        allowClear={false}
+        filter={(option, query) => matchesAllTerms(option.label, query)}
+        itemToStringLabel={(option) => option.label}
+        isItemEqualToValue={(a, b) => a.value === b.value}
+        onValueChange={(next) => {
+          if (next) onChange(next.value)
+        }}
+      />
+      {help && <FormGroup.Help>{help}</FormGroup.Help>}
+      <FormGroup.Error errors={messages} />
+    </FormGroup>
+  )
+}
+
 function FieldActionButton({
   action,
   onValue,
@@ -489,6 +529,7 @@ function FieldControl({
                 help={help}
                 required={spec.required}
                 placeholder={spec.placeholder}
+                type={spec.type}
                 action={
                   spec.maxLength !== undefined && (
                     <LengthCounter value={field.state.value} max={spec.maxLength} />
@@ -561,9 +602,20 @@ function FieldControl({
               />
             )
           case 'select':
+            if (spec.options.length > QUICK_FILTER_THRESHOLD)
+              return (
+                <SearchableSelect
+                  spec={spec}
+                  help={help}
+                  value={field.state.value}
+                  errors={field.state.meta.errors}
+                  onChange={(next) => field.handleChange(next)}
+                />
+              )
             return (
               <field.SelectField
                 label={spec.label}
+                tooltip={spec.tooltip}
                 help={help}
                 required={spec.required}
                 items={spec.options}
@@ -766,6 +818,9 @@ function SectionForm({
 }) {
   const form = useSectionForm(section)
   const formId = `${section.id}-form`
+  const greyUntilDirty =
+    section.disableSubmitUntilDirty === true &&
+    section.fields.some((field) => field.kind !== 'readonly')
   const [confirming, setConfirming] = useState(false)
   const confirm = section.submitConfirm
   const askFirst = (event: FormEvent) => {
@@ -820,7 +875,23 @@ function SectionForm({
                 )}
               </form.Subscribe>
             ) : (
-              <form.SubmitButton form={formId}>{section.submitLabel ?? 'Save'}</form.SubmitButton>
+              <form.Subscribe
+                selector={(state) => ({
+                  pristine: state.isDefaultValue,
+                  submitting: state.isSubmitting,
+                })}
+              >
+                {({ pristine, submitting }) => (
+                  <Button
+                    type="submit"
+                    form={formId}
+                    variant={greyUntilDirty && pristine ? 'secondary' : 'primary'}
+                    disabled={(greyUntilDirty && pristine) || submitting}
+                  >
+                    {section.submitLabel ?? 'Save'}
+                  </Button>
+                )}
+              </form.Subscribe>
             )}
           </div>
         </form.FormBody>

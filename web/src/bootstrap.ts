@@ -44,9 +44,11 @@ export const BootstrapSchema = z.object({
       public_links: z.boolean(),
       default_visibility: z.enum(['instance', 'public']),
       host: z.string().nullable(),
+      origin: z.string().nullable().optional(),
     })
     .optional(),
   password: z.object({ has_password: z.boolean() }).optional(),
+  agent_conversations: z.boolean().optional(),
 })
 
 export type Bootstrap = z.infer<typeof BootstrapSchema>

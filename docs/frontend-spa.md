@@ -65,11 +65,12 @@ PR rather than letting it land ungated.
    `field.SelectField`, a button is `Button`, a table is `Table` or the
    `IndexBody` pattern. Two guards hold this, both fed by
    `web/design-system-baseline.json`: ESLint refuses a native `<select>`,
-   `<input>`, `<button>`, `<table>` or `<textarea>` and any `.css` import in
+   `<input>`, `<button>`, `<table>`, `<textarea>`, `<a>`, `<label>`,
+   `<details>`, `<kbd>` or `<hr>` and any `.css` import in
    `web/src/routes/` and `web/src/features/`, and
    `web/src/design-system-baseline.test.ts` refuses a `stylesheets` entry the
    baseline does not already hold and a native element beyond the count the
-   baseline records for its file. The baseline lists only the pages that
+   baseline records for its file and tag. The baseline lists only the pages that
    predate the guard and only shrinks; when you migrate one, lower or drop its
    entries and the totals in the test. A look the DS and the patterns cannot
    produce follows the ladder in `.claude/rules/frontend-patterns.md` →

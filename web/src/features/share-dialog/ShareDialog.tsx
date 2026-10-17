@@ -1,7 +1,7 @@
 import { Alert, AlertModal, Badge, Button, Combobox, Modal, Select } from '@keboola/design'
 import { Lock, Search, Users } from '@keboola/design/icons'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { useEffect, useMemo, useRef, useState, type ComponentProps } from 'react'
+import { useEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode } from 'react'
 import type { ApiClient } from '../../api/client'
 import { toast } from '../../patterns/toast'
 import {
@@ -62,9 +62,17 @@ export interface ShareDialogProps {
   onClose: () => void
   onSaved: (result: SavedResult) => void
   onDeclinesSeen: () => void
+  extra?: ReactNode
 }
 
-export function ShareDialog({ api, request, onClose, onSaved, onDeclinesSeen }: ShareDialogProps) {
+export function ShareDialog({
+  api,
+  request,
+  onClose,
+  onSaved,
+  onDeclinesSeen,
+  extra,
+}: ShareDialogProps) {
   const queryClient = useQueryClient()
   const type = request.resourceType
   const id = request.resourceId
@@ -387,6 +395,7 @@ export function ShareDialog({ api, request, onClose, onSaved, onDeclinesSeen }: 
                     />
                   ))}
                 </ul>
+                {extra}
               </div>
             )}
             {error && (

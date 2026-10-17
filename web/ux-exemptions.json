@@ -48,10 +48,6 @@
       "kind": "debt",
       "reason": "Suggestions queue grows without bound; only a status filter exists."
     },
-    "routes/apps/index.tsx": {
-      "kind": "debt",
-      "reason": "Data apps a person can see are not capped at 6."
-    },
     "routes/documentation/index.tsx": {
       "kind": "debt",
       "reason": "Has its own submit-to-search box against the server instead of the pattern's search (server: true)."

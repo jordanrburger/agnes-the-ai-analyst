@@ -1,0 +1,446 @@
+# SharePoint document-level access
+
+How Agnes decides who may read a SharePoint document, how fast a change in
+SharePoint reaches Agnes, and how an admin switches an instance from the
+collection model to the document model and back. This page is written from
+the admin's and the API caller's view. The end-user version is the admin guide
+shipped with the image (`app/user_docs/admin-guide.md` → *SharePoint read
+model* and *SharePoint document permissions*); this page adds the operational
+detail and the known gaps. Design and decisions:
+[`superpowers/specs/2026-09-30-sharepoint-document-level-access-design.md`](superpowers/specs/2026-09-30-sharepoint-document-level-access-design.md)
+(v7; the `D`, `N` and `O` numbers below refer to it).
+
+Words used here (see also [`GLOSSARY.md`](../GLOSSARY.md)):
+
+| Word | Meaning |
+|---|---|
+| **Read model** | the instance setting `sharepoint.read_model`: `collection` or `document` |
+| **Permission Walk** | one listing of a library that reads who may open every folder and file with its own permissions |
+| **ACL Set** | one list of principals that may open an item; many documents share one set |
+| **ACL Binding** | the link from one Agnes document to the ACL Set that applies to it; `verified` or `unverified` |
+| **Membership Snapshot** | a person's Entra groups, owned Microsoft 365 groups and account state, read from Microsoft Graph; site groups have their own snapshots |
+| **SharePoint Origin** | whether an Agnes document came from SharePoint (`sharepoint`) or not (`non_sharepoint`), stored as `corpus_files.sp_origin` |
+
+## Two read models
+
+The setting is `sharepoint.read_model` (*How SharePoint access is decided*,
+under Privacy → Advanced in `/admin/server-config`). Default `collection`.
+
+**Collection model (`collection`).** A SharePoint document is readable by
+everyone who can read the collection it sits in. Collection grants
+(`resource_grants`, see [`RBAC.md`](RBAC.md)) decide. SharePoint's own
+permissions are read and shown on the connection panel, but they decide
+nothing.
+
+**Document model (`document`).** Each SharePoint document is checked
+against its own SharePoint permissions. A person reads a document only when
+**all** of these hold:
+
+1. **Identity.** The person signed in through the instance's Entra SSO at
+   least once, so their Agnes account is linked to one Entra user (same
+   tenant, same object id). A person who signs in only in another way (Google,
+   e-mail link) has no link and reads no SharePoint document.
+2. **Membership Snapshot.** Their snapshot has completed at least once, is
+   younger than `sharepoint.access.max_age_hours`, and the account is enabled
+   in Entra.
+3. **ACL Binding.** The document has a `verified` binding to an ACL Set.
+4. **ACL Set.** The set was read successfully (status `ok`) within
+   `max_age_hours`, and the library it belongs to had a completed walk or
+   delta read within the same limit.
+5. **Principal match.** The set names the person, one of their Entra or
+   Microsoft 365 groups, a SharePoint site group that contains them, or a
+   tenant-wide claim they hold.
+6. **Collection.** They may also read the collection the document sits in.
+
+Point 6 means the collection grant still applies, on top of SharePoint. A
+SharePoint collection granted to **Everyone** therefore means "SharePoint
+decides". A collection granted only to a narrower group is narrowed further
+for everyone outside that group, even when SharePoint would allow them.
+
+The tenant-wide claims ("Everyone", "Everyone except external users") are
+given only to Entra users whose user type is `Member`. Guests do not get them.
+
+Documents whose origin is `non_sharepoint` (uploads and other sources) keep
+the usual collection rule in both models.
+
+What the person sees follows the same check everywhere: knowledge and
+collection search, the Library, file lists, previews, raw files, chat document
+links, the knowledge graph (an entity exists for a person only when they can
+read at least one of its documents), digests, memory, and `agnes pull` (which
+ships no SharePoint content in document mode). A collection in which the
+person can read no document is **not listed at all**, and every count covers
+only documents they can read. The admin guide has the full list.
+
+The check is in `src/sharepoint_access/predicate.py` and
+`src/sharepoint_access/scope.py`. Readable ACL Sets are cached per person for
+at most 60 seconds; every job that changes access data clears the cache on
+all processes.
+
+### Fail-closed cases
+
+In the document model a SharePoint document is hidden (for everyone except an
+admin with the `all` surface, see below) when:
+
+| Case | Shows up as |
+|---|---|
+| the person has no Entra SSO link | no snapshot exists for them, so they are not counted in `membership_snapshots` |
+| their snapshot never completed | `membership_snapshots.never_complete` |
+| their snapshot is older than `max_age_hours` | `membership_snapshots.stale` |
+| their Entra account is disabled | `membership_snapshots.disabled` |
+| the document has no binding, or only an `unverified` one | `unbound_sharepoint_files`, `readiness.files_not_ready` |
+| its ACL Set failed to read (`partial`) or is older than `max_age_hours` | `acl_sets` by status per drive |
+| its library was never walked, or its permission data is older than `max_age_hours` | drive `not ready`, `not_walked_scopes` |
+
+On the DuckDB app-state backend the document model is never enforced: the save
+is refused (see Errors), and the collection model applies.
+
+A failed refresh attempt alone hides nothing: the last complete snapshot or
+ACL Set stays in use until it is older than `max_age_hours`. So a Microsoft
+outage hides content only after about `max_age_hours` (default 24 h). A
+site group whose members Agnes may not see (`forbidden`), or whose snapshot is
+stale, adds no one, but the other entries of the same ACL Set still count.
+
+## What Agnes does not model
+
+- **Organization and anyone links grant nothing (N1, D11).** A person who
+  opened an organization-wide link is a reader in SharePoint, but SharePoint
+  search does not show them the document, and neither does Agnes. Links of
+  the `users` kind grant access to the people named on them. The connection
+  panel counts redeemed organization links (items, bound documents and
+  redeemers), and the walk logs each one. To give such a person access, share
+  the document with them directly in SharePoint.
+- **Ignored permission entries (N9).** An entry Agnes cannot resolve grants
+  nobody: a site group whose members only its members may see, an unknown
+  link or principal shape, or a permission level that is not read, write or
+  owner. The rest of the ACL Set still counts, because SharePoint item
+  permissions only grant and never deny. The panel counts ignored entries by
+  reason; each is logged with site, library, item and permission ids.
+- **Restricted site access and restricted content discovery** (SharePoint
+  Advanced Management) cannot be read with read-only consent, so a site counts
+  as not restricted. Custom permission levels without "Open Items" may be
+  reported as read. The customer's IT confirms before the switch that neither
+  is in use; the panel lists sites with such levels.
+- **Conditional Access** (device, location) is not evaluated.
+
+## The admin bypass (N5)
+
+An Agnes admin reads SharePoint content the same way they read tables
+([`table-access-policies.md`](table-access-policies.md) → *The admin bypass*):
+
+| Credential | Surface | SharePoint documents in the document model |
+|---|---|---|
+| browser session | `all` | all |
+| PAT with surface `all` | `all` | all |
+| PAT with surface `stack` (what `agnes init` and `agnes login` create) | `stack` | only what SharePoint allows the admin |
+| web chat agent (its token has scope `chat`) | `stack` | only what SharePoint allows the admin |
+| MCP OAuth token | `stack` | only what SharePoint allows the admin |
+
+So an admin with no SharePoint access of their own loses SharePoint content
+**in web chat** after the switch, while the browser pages and previews still
+show it. This was seen in the dev rehearsal and is intended (N5): the chat
+agent never runs with the bypass. Non-admins are always filtered. The risk of
+the bypass is tracked for tables and SharePoint together in #4063.
+
+## Freshness and latency
+
+How a change in SharePoint or Entra reaches Agnes, in the document model, at
+the default settings. "Applied" means the next read in Agnes follows the
+change.
+
+| Change | Path | Typical | Bound |
+|---|---|---|---|
+| file permission changed, file moved under other permissions | drive security webhook → `sp-delta` | within about a minute of the notification | 5-minute dispatch if the notification is lost |
+| folder, library or site permission changed | webhook → `sp-delta`, change log or path re-read, re-walk as fallback | minutes | the re-walk: about 45 minutes per million items |
+| person added to or removed from a SharePoint **site group** | drive security webhook → site-group refresh of that site; 15-minute site-group refresh as backstop | about 1–2 minutes | notification delay + 30 s + job pickup; 15 minutes without a subscription |
+| person added to or removed from an **Entra or Microsoft 365 group**, account disabled | per-user membership refresh | about half of the bound | `refresh_interval_hours` + one 15-minute tick: about **2 h 15 min** |
+| new person signs in through SSO for the first time | first snapshot on the next membership run (#4671) | up to 15 minutes | 15 minutes |
+| content edited, added, deleted | webhook → `sp-content-delta` | `extraction.webhook_min_interval_s` (300 s) + about 15 s | 5-minute dispatch |
+| anything missed | ACL Set refresh (`refresh_interval_hours`), reconcile (`reconcile_interval_hours`), daily re-walk | — | — |
+
+**Permission changes** arrive through the drive's change-notification
+subscriptions, created with security notifications included
+(`includesecuritywebhooks`), and through delta reads. The webhook handler
+(`connectors/sharepoint/access/webhook_route.py`) only records that the drive
+needs a read and enqueues `sp-delta` (permissions), `sp-content-delta`
+(content) and a site-group refresh of the drive's site (see below). A 5-minute dispatcher (`sp-freshness-dispatch`) is the backstop for
+a lost notification. Microsoft must reach the instance's public URL; an
+instance it cannot reach runs on the 5-minute dispatch alone.
+
+**Site group changes** do fire the drive security webhook. In the document
+model, every notification for a walked library also queues a refresh of the
+site groups of that library's site (an `sp-membership-part` job of kind
+`site`, run 30 seconds later). Notifications that arrive while that refresh
+is queued join it; one that arrives while it runs queues one more, because the
+change may have landed after its read. So a burst gives at most one queued and
+one running refresh per site. Microsoft sends the notification about 30–35
+seconds after a site group change, and the change reaches Agnes in about 1–2
+minutes: measured on a test tenant, 67 seconds for a removal and 76 seconds for
+an addition (group assigned directly on a file). When the group is assigned on
+a folder or the whole site, Microsoft answers the permission delta with `410`
+instead, and that path also refreshes the site groups (41 seconds in the same
+test). It needs no new consent; the cost is one site-group read plus one
+members read per group of that site, at most once per site every 30 seconds.
+In the collection model this does not run.
+
+**Entra and Microsoft 365 group changes** do not come through those webhooks:
+Microsoft sends no drive notification for them. They come, like the scheduled
+site-group backstop, through the membership job `sp-membership-refresh`, which
+runs every 15 minutes per connection and enqueues one part per site and one
+part for users (`app/worker/kinds_sharepoint_access.py`):
+
+- the **site** parts re-read every SharePoint site group of the site on every
+  run;
+- the **users** part re-reads only the people whose snapshot is older than
+  `sharepoint.access.refresh_interval_hours` (default 2), or who have none
+  (`refresh_due_users` in `connectors/sharepoint/access/memberships.py`). A
+  failed person is tried again after 10 minutes.
+
+So an Entra or Microsoft 365 group change is applied at that person's next
+due refresh: after up to `refresh_interval_hours` plus one 15-minute tick.
+Measured on a dev instance in the R1 rehearsal (2026-10-15): a removal from a
+Microsoft 365 group took **58 minutes**, a grant back **83 minutes**; the
+users part ran every 2 h 0–15 min, so the worst case is about **2 h 15 min**.
+A grant and a removal take the same path and the same time.
+
+**There is no forced refresh yet.** `agnes admin sharepoint access
+membership-refresh` re-reads all site groups at once, but its users part still
+takes only people whose snapshot is due, so it usually refreshes nobody
+(#4617). For an urgent cut, deactivate the person in Agnes
+(`agnes admin deactivate <email>`): this blocks sign-in and rejects their
+existing tokens at once. The only other lever is a lower
+`refresh_interval_hours`, which costs more Graph calls for every person.
+Planned improvements:
+
+- #4639 ("pick up Entra group membership changes within minutes"): a
+  tenant-wide `/groups/delta` read with a `/groups` webhook as the trigger.
+  Measured on a test tenant, changes appear within 12–67 seconds. It needs the
+  Graph application permission `GroupMember.Read.All`, a new consent.
+- #4671 ("first SSO sign-in waits up to ~15 min for the first membership
+  snapshot"): today nothing starts a snapshot at sign-in, so a new person
+  reads no SharePoint document until the next 15-minute membership run.
+
+Background research on push and delta for group membership is in issue #4639.
+
+### Settings
+
+All under `sharepoint.access` in `/admin/server-config` (Privacy). Read on
+every use, no restart.
+
+| Key | Default | Range | Meaning |
+|---|---|---|---|
+| `refresh_interval_hours` | 2 | 1–24 | how old a person's snapshot or an ACL Set may get before it is read again |
+| `max_age_hours` | 24 | 1–72 | permission data older than this hides the content (fail closed) |
+| `reconcile_interval_hours` | 3 | 1–24 | how often each library is fully reconciled |
+| `rate_limit_ru_per_minute` | 1000 | 60–100000 | Graph resource units Agnes may use per minute per tenant |
+
+A save is refused with `sharepoint_access_invalid` unless
+`refresh_interval_hours × 1.2 + 5 minutes < max_age_hours` (20 % jitter on
+the ACL Set refresh, plus the 5-minute dispatch). The older `acl_sync.*`
+settings drive the legacy mirrored-scope sync and play no role in the document
+model.
+
+## Switching to the document model
+
+Rehearsed end to end on a dev instance (R1, 2026-10-15): ten libraries, about
+1,700 files, six Entra test users. No document leaked and nobody was wrongly
+denied in either model, and the rollback gave the same result as before the
+switch.
+
+### Before you switch
+
+1. **Consent.** The connection's app needs read-only `Sites.Selected` (site
+   role `read`) on Graph and on SharePoint for every connected site, plus Graph
+   `User.Read.All`, and must use a certificate. Check with `agnes admin
+   sharepoint access consent-check <connection-id>`.
+2. **Scopes.** Scope a whole library as a library (drive) scope, through the
+   connection wizard. `agnes admin sharepoint scope bulk-add --path /` is
+   accepted, but the crawl then finds 0 files (#4614).
+3. **SSO.** Set up the Entra SSO sign-in, and have every person sign in once
+   so their identity is linked. On an instance with a BigQuery connection in
+   passthrough mode, the first sign-in may send an Entra user on to Google
+   account linking; their Agnes session is already valid (#4618).
+4. **Walk every connection.** Run `agnes admin sharepoint access walk
+   <connection-id>` for **every** SharePoint connection, also old ones. The
+   walk starts the membership job. Origin classification is instance-wide (see
+   below): documents of a connection that was never walked, and documents left
+   behind by a deleted connection, become invisible to everyone at the switch.
+5. **Webhooks.** Make sure every connection has a webhook secret and
+   subscriptions. The switch does **not** create them for a connection that
+   never had any (#4616); it only upgrades existing subscriptions to include
+   permission changes. To create them:
+   - `agnes admin sharepoint webhook-secret rotate <connection-id>` (or
+     `POST /api/admin/sharepoint/connections/{id}/webhook`);
+   - then `POST /api/admin/sharepoint/connections/{id}/subscriptions/ensure`
+     (no CLI verb yet). It creates one subscription per library, valid for
+     about 25 days and renewed automatically.
+
+   You can also do this right after the switch; until then permission changes
+   arrive only through the 5-minute dispatch.
+6. **Graph names.** Run `agnes admin graph alias-provenance rebuild` once, so
+   entity names recorded before this feature are matched to their documents.
+7. **Restricted sites.** Confirm with the tenant's IT that restricted site
+   access, restricted content discovery and custom levels without "Open Items"
+   are not used on the connected sites.
+8. **Fact extraction budget.** If you run fact extraction on the content,
+   decide the budget first: a running pass cannot be stopped cleanly (#4615).
+   `extraction.facts.run_timeout_s` (default 3600 s) bounds one pass; there is
+   no cost cap.
+
+### The readiness check
+
+`agnes admin sharepoint access status <connection-id>` (or `--json`,
+`GET /api/admin/sharepoint/connections/{id}/access`) shows the same figures as
+the connection's *Document permissions* panel. The switch screen itself shows
+no readiness numbers. Before the switch, for every connection:
+
+| Field | Ready when |
+|---|---|
+| each drive | `ready` (walk completed within `max_age_hours`) |
+| `not_walked_scopes` | empty |
+| `readiness.drives_walked`, `readiness.drives_fresh` | `true` |
+| `readiness.unbound_sharepoint_files`, `readiness.files_not_ready` | 0, or a number you understand |
+| `membership_snapshots` | `complete` equals the number of people who should read |
+| `entries.ignored_total`, redeemed organization links | numbers you understand (they grant nothing) |
+| `site_groups` | `forbidden` groups are expected for SharePoint system groups (sharing-link and limited-access groups) |
+| `subscriptions` | one per library, `security: true` |
+| `readiness.origin_classification_pending` | any number; it is instance-wide, see below |
+
+### The switch
+
+Save `sharepoint.read_model: document` in `/admin/server-config`, or with
+`agnes admin config apply`.
+
+- If any document still waits for origin classification, the first save is
+  refused with **422 `sharepoint_origin_classification_pending`** and starts
+  the classification job. Save again a little later. On dev the job took about
+  a second, and the second save applied.
+- Within about 5 minutes the dispatcher takes over the content of every walked
+  library, re-creates existing subscriptions with permission changes included,
+  and moves an existing webhook secret into the vault.
+- From the next read, users see only what SharePoint allows: collection lists
+  and file lists both shrink, and a person with no SharePoint access sees no
+  SharePoint collection. A chat question about a document the person cannot
+  read gets "not found" with no citation.
+
+**Origin classification is instance-wide.** The classification job
+(`sharepoint-origin-classify`) marks a document `sharepoint` when it has a
+Graph source id, sits in a collection that is a scope of **any** SharePoint
+connection, has no source id but sits in a collection with Graph-sourced
+documents, or is a file inside a SharePoint archive. Other documents stay
+`non_sharepoint`. A `sharepoint` document of a connection with no walk has no
+verified binding, so it is hidden from everyone except an admin on the `all`
+surface. On dev this hit 16 files of a deleted and an old, broken connection.
+
+### Rollback
+
+Save `sharepoint.read_model: collection`. It is never refused and applies at
+once; collection grants decide again. Existing subscriptions are re-created
+without permission changes, the webhook secret stays in the vault, and the
+first extraction may list each library in full once. On dev the rollback gave
+the same results as the baseline before the switch, including admin web chat.
+
+## Removing a connection
+
+`agnes admin connection remove <id>` (`DELETE
+/api/admin/source-connections/{id}`) cleans up the connection's SharePoint
+state (#4612, #4619): its rows in the `sp_*` access tables, its crawl state
+and crawl items. Its SharePoint jobs end with `connection_removed` on their
+next run, and the 5-minute dispatcher also prunes the state of connections
+that are already gone. The run history (`extraction_runs`) stays.
+
+What happens to the connection's collections (#4620; a collection another
+SharePoint connection still routes to is left as it is):
+
+- a collection that holds documents is **kept**, as on a scope untick;
+- an empty collection, or one an earlier failed removal already soft-deleted,
+  is soft-deleted;
+- in both cases, the grants the permission sync created are deleted; grants
+  an admin made stay.
+
+Nobody new gains access. With the bindings gone, no document of the removed
+connection passes the document-model check:
+
+| Read model | Before removal | After removal |
+|---|---|---|
+| Collection | admins, holders of sync-made grants, holders of admin-made grants | admins, holders of admin-made grants |
+| Document | admins, people SharePoint allows | admins only |
+
+Delete a kept collection in the Library when you no longer need it. Known gap:
+the knowledge graph still shows facts and citations from a soft-deleted
+collection to admins and, in the collection model, to holders of an
+admin-made grant on it (#4663). Delete the subscriptions (`DELETE
+/api/admin/sharepoint/connections/{id}/subscriptions`) and the webhook secret
+(`agnes admin sharepoint webhook-secret delete <id>`) before you remove the
+connection.
+
+## Errors
+
+| Code | Where | Meaning and fix |
+|---|---|---|
+| `sharepoint_origin_classification_pending` (422) | saving `document` | classification started; save again in a few minutes |
+| `requires_postgres_backend` (422) | saving `document` | the document model needs the Postgres app-state backend |
+| `sharepoint_access_invalid` (422) | saving `sharepoint.access.*` | a value is out of range, or the refresh and max-age rule fails |
+| `sso_identity_conflict` | SSO sign-in | the account is linked to another Entra identity (other tenant, reused e-mail); `agnes admin relink-identity <email>` if intended |
+| `sharepoint_package_withdrawn` (403) | `agnes pull` | a knowledge package built with SharePoint content before the switch; the next packaging run rebuilds it |
+| `no_drive_found` (409) | consent check | the app sees no library in the scoped sites; check the site grant |
+| `webhook_secret_missing`, `public_url_not_configured`, `sharepoint_cert_unresolved`, `sharepoint_disabled` (409) | subscriptions ensure | set the secret, the instance's public URL, the certificate, or turn SharePoint on |
+| `sharepoint_graph_error` (502) | subscriptions ensure | Microsoft Graph refused the call; retry, check consent |
+| `vault_not_writable` (409) | webhook secret rotate | the vault cannot store the secret |
+
+An admin endpoint called with a `stack`-surface PAT answers 403: it needs an
+admin credential with the `all` surface.
+
+## Troubleshooting
+
+**A user sees no SharePoint content at all.** Check, in order:
+
+1. Did they sign in through Entra SSO? Without the link there is no snapshot.
+2. `membership_snapshots` in `access status`: is theirs `complete`, or
+   `never_complete` / `stale` / `disabled`? A new person gets one within about
+   15 minutes of the first SSO sign-in.
+3. Do they use web chat as an admin? Web chat is filtered even for admins.
+4. Is the collection granted to them (or to Everyone)? The collection grant
+   still applies on top of SharePoint.
+5. Is the library `ready`? A library with no completed walk, or with data
+   older than `max_age_hours`, is hidden from everyone.
+
+**One user sees too much or too little after a group change.** Group changes
+in Entra or Microsoft 365 take up to about 2 h 15 min at default settings.
+Site group changes take about 1–2 minutes when the library has a security
+subscription, and up to 15 minutes without one. There is no forced refresh (#4617). To
+cut access now, `agnes admin deactivate <email>`.
+
+**A library shows `not ready`.** It was never walked, or its permission data
+is older than `max_age_hours`. Run `agnes admin sharepoint access walk
+<connection-id>`; a running walk shows in `access status`. If reads keep
+failing, check consent with `consent-check` and the drive's `last error`.
+
+**Snapshots are stale or show `last_attempt_failed`.** The last complete
+snapshot is still used until it is older than `max_age_hours`. Check that the
+worker runs and that Graph `User.Read.All` is consented. Fix the cause; the
+next 15-minute run retries.
+
+**Many documents are hidden after the switch.** Look at
+`unbound_sharepoint_files` and `not_walked_scopes`, and walk every connection,
+also old ones. Documents of a deleted connection stay hidden in the document
+model (only admins on the `all` surface read them).
+
+**Permission changes arrive only every few minutes.** The connection has no
+security subscriptions. Create them as in *Before you switch*, step 5, and
+check `subscriptions` in `access status`.
+
+**A fact extraction pass costs more than planned.** It cannot be stopped
+cleanly (#4615). Setting `extraction.facts.enabled` to false only stops the
+next pass, and a graceful worker restart lets the running pass continue. Set
+`extraction.facts.run_timeout_s` before a large pass. On dev, fact
+extraction cost about $0.004 per document with a small model.
+
+## See also
+
+- `app/user_docs/admin-guide.md` → *SharePoint read model*, *SharePoint
+  document permissions* (ships with the image)
+- [`sharepoint-extraction.md`](sharepoint-extraction.md) — crawling SharePoint
+- [`sharepoint-delta-and-permissions.md`](sharepoint-delta-and-permissions.md)
+- [`table-access-policies.md`](table-access-policies.md) — the same bypass and
+  surface rules for tables
+- [`RBAC.md`](RBAC.md) — groups and grants
