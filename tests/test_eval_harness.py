@@ -1641,15 +1641,66 @@ class FakeStack:
         self.groups = {"Everyone": "g-everyone"}
         self.members: dict[str, list[str]] = {}
         self.grants: list[dict] = []
+        self.notes: list[str] = []
+        self.items: dict[str, dict] = {}
+        self.decisions: list[dict] = []
+        self.store: dict[str, str] = {}
+        self.puts: list[dict] = []
 
     def answer(self, slug: str, question: str) -> str:
-        if slug == "eval-candidate" and question in SEEN_ANSWERS:
+        active = any(i["status"] == "active" for i in self.items.values())
+        skilled = slug == "eval-candidate" and bool(self.agents_by_slug(slug).get("skilled"))
+        knows = active or skilled or (slug == "eval-candidate" and not self.store)
+        if knows and question in SEEN_ANSWERS:
             return SEEN_ANSWERS[question]
         return "I could not find that in the company's documents."
+
+    def agents_by_slug(self, slug: str) -> dict:
+        return next((a for a in self.agents.values() if str(a["slug"]).startswith(slug)), {})
+
+    def skills(self, method: str, path: str, request: httpx.Request) -> httpx.Response | None:
+        if path == "/api/store/entities" and method == "POST":
+            assert b'name="type"' in request.content and b"SKILL.md" in request.content
+            self.store["e1"] = "uploaded"
+            return httpx.Response(201, json={"id": "e1", "visibility_status": "pending"})
+        if path == "/api/store/entities/e1/install":
+            self.store["e1"] = "installed" if method == "POST" else "uninstalled"
+            return httpx.Response(204 if method == "DELETE" else 200, json={"installed": method == "POST"})
+        if path == "/api/store/entities/e1" and method == "DELETE":
+            self.store["e1"] = "archived"
+            return httpx.Response(204)
+        return None
+
+    def memory(self, method: str, path: str, request: httpx.Request) -> httpx.Response | None:
+        if path == "/api/admin/memory-domains":
+            return httpx.Response(200, json=[{"id": "d-sales", "slug": "sales"}])
+        if path == "/api/me/memory/notes":
+            self.notes.append(json.loads(request.content)["content"])
+            return httpx.Response(201, json={"id": "n1", "status": "suggested"})
+        if path == "/api/jobs" or path.startswith("/api/jobs/"):
+            return httpx.Response(200, json={"job": {"id": "j1", "status": "done"}})
+        if path == "/api/memory/proposals":
+            drafted = request.url.params.get("status") == "drafted" and self.notes and not self.decisions
+            return httpx.Response(200, json={"proposals": [{"id": "p1"}] if drafted else []})
+        if path == "/api/memory/proposals/p1" and method == "GET":
+            return httpx.Response(200, json={"id": "p1", "evidence": [{"statement": n} for n in self.notes]})
+        if path == "/api/memory/proposals/p1" and method == "PATCH":
+            self.decisions.append(json.loads(request.content))
+            self.items["i1"] = {"id": "i1", "status": "active", "updated_at": "t1"}
+            return httpx.Response(200, json={"proposal": {"id": "p1"}, "item": {"id": "i1"}})
+        if path == "/api/memory/items/i1/retire":
+            self.items["i1"] |= {"status": "retired", "updated_at": "t2"}
+            return httpx.Response(200, json=self.items["i1"])
+        if path == "/api/memory/items":
+            return httpx.Response(200, json={"items": [i for i in self.items.values() if i["status"] == "active"]})
+        return None
 
     def handler(self, request: httpx.Request) -> httpx.Response:
         method, path = request.method, request.url.path
         self.calls.append((method, path))
+        handled = self.memory(method, path, request) or self.skills(method, path, request)
+        if handled is not None:
+            return handled
         if path == "/auth/password/login":
             return httpx.Response(200, json={"access_token": "session-jwt"})
         if path == "/api/v1/agents" and method == "GET":
@@ -1676,7 +1727,9 @@ class FakeStack:
             if method == "PUT":
                 if self.fail_put:
                     return httpx.Response(500, json={"detail": "store unavailable"})
-                self.agents[agent_id] |= json.loads(request.content)
+                body = json.loads(request.content)
+                self.puts.append(body)
+                self.agents[agent_id] |= body | {"skilled": "e1" in (body.get("plugins") or [])}
                 return httpx.Response(200, json=self.agents[agent_id])
             if method == "DELETE":
                 self.agents.pop(agent_id, None)
@@ -1699,7 +1752,7 @@ class FakeStack:
             return httpx.Response(200, json=self.grants)
         if path == "/api/admin/registry":
             return httpx.Response(200, json={"tables": []})
-        if path == "/api/memory/items" or path == "/api/stack":
+        if path == "/api/stack":
             return httpx.Response(200, json={"items": []})
         if path.startswith("/api/chat/sessions/"):
             return httpx.Response(200, json={"messages": [], "next_cursor": None})
@@ -1721,11 +1774,11 @@ def _instance(tmp_path: Path) -> Path:
     return instance
 
 
-def _check(tmp_path: Path, stack: FakeStack, prompt: Path, **overrides):
+def _check(tmp_path: Path, stack: FakeStack, prompt: Path | None, **overrides):
     from scripts.eval.checks import CheckRequest, run_check
 
     request = CheckRequest(
-        kind="prompt",
+        kind=overrides.pop("kind", "prompt"),
         candidate=prompt,
         targets=None,
         lock=MINI / "protocol.lock",
@@ -1841,5 +1894,54 @@ def test_check_cache_never_reuses_another_question_or_another_judge(tmp_path):
     assert BaselineCache(tmp_path, judge_key="anthropic:judge").get("lock", "fp", case, 1).graded is None
 
 
+def test_check_memory_item_goes_through_review_and_is_retired(tmp_path):
+    item = tmp_path / "item.yaml"
+    item.write_text("statement: Northpeak Gear supplies the Ridgeline 2 tent.\naudience: sales\n")
+    stack = FakeStack()
+
+    result = _check(tmp_path, stack, item, kind="memory_item")
+
+    assert result.status == "verified"
+    assert stack.decisions[0]["decision"] == "approve" and stack.decisions[0]["domain_ids"] == ["d-sales"]
+    assert stack.items["i1"]["status"] == "retired"
+    assert any("approved" in note for note in result.notes)
+
+
+def test_check_platform_replays_the_baseline_from_the_agnes_runs(tmp_path):
+    stack = FakeStack()
+
+    result = _check(tmp_path, stack, None, kind="platform", tier="comparison")
+
+    assert stack.asks == {"eval-agent": 3 * 3 + 10 * 3}
+    assert result.baseline_cached == 0 and result.tier == "comparison"
+    assert result.judge_agreement == 1.0
+    assert result.regression_drop is not None
+    assert result.test is not None and result.test["bar"] == 0.10
+
+
+def test_check_skill_is_uploaded_scoped_to_a_clone_and_archived(tmp_path):
+    skill = tmp_path / "supplier-lookup"
+    skill.mkdir()
+    (skill / "SKILL.md").write_text("---\nname: supplier-lookup\ndescription: Find who supplies a product.\n---\n")
+    stack = FakeStack()
+    stack.agents["a-eval"] |= {"plugins_mode": "selected", "plugins": ["store/existing"]}
+
+    result = _check(tmp_path, stack, skill, kind="skill")
+
+    assert result.status == "verified"
+    assert stack.store == {"e1": "archived"}
+    assert ("DELETE", "/api/store/entities/e1/install") in stack.calls
+    assert not any(slug.startswith("eval-candidate-") for slug in (a["slug"] for a in stack.agents.values()))
+    clone = next(body for body in stack.puts if "plugins" in body)
+    assert clone["plugins"] == ["store/existing", "e1"] and clone["plugins_mode"] == "selected"
+
+
 def test_outfitters_protocol_lock_matches_committed_files():
-    verify_lock(load_lock(Path(__file__).resolve().parent / "fixtures" / "eval" / "outfitters" / "protocol.lock"))
+    from scripts.eval.checks import load_cases, settings_from
+
+    lock = load_lock(Path(__file__).resolve().parent / "fixtures" / "eval" / "outfitters" / "protocol.lock")
+    verify_lock(lock)
+    settings = settings_from(lock)
+    regression, graph = load_cases(lock.file("regression")), load_cases(lock.file("graph"))
+    assert settings.second_judge_model and settings.test_bars == {"platform": 0.10, "graph": 0.05}
+    assert sum(c.leak_probe for c in regression) == 12 and all(c.role == "proposal" for c in graph)

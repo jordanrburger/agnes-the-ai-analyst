@@ -1,22 +1,38 @@
 from __future__ import annotations
 
+import io
+import time
 import uuid
+import zipfile
 from pathlib import Path
 from typing import Any
 
-from scripts.bench_memory.cbb_agnes import Driver
+import yaml
+
+from scripts.bench_memory.cbb_agnes import OPEN_PROPOSALS, REVIEWER, Driver
 from scripts.eval.checks import (
+    BASELINE_REPLAY,
+    BASELINE_STACK,
     TIER_COMPARISON,
     TIER_PROPOSAL,
     ChangeKind,
     agent_by_slug,
     share_with_askers,
 )
+from src.corporate_memory.check_expect import normalise_text
 
 BENCH_OWNER = "bench-owner@bench.invalid"
 CANDIDATE_SLUG = "eval-candidate"
 GRAPH_ON_SLUG = "eval-graph-on"
 GRAPH_OFF_SLUG = "eval-graph-off"
+IMPROVE_JOB = "corporate-memory-improve"
+IMPROVE_ROUNDS = 3
+CURATOR_NOTE = "change check: scripted curator"
+SKILL_FILE = "SKILL.md"
+PLATFORM_NOTE = (
+    "platform: the baseline is plain Claude given the eval agent's instructions and every tool result "
+    "of the matching Agnes run (A3r)"
+)
 AUDIENCE_PIN = "audience_class_pin"
 CLONED_SETTINGS = (
     "memory_mode",
@@ -95,6 +111,29 @@ def require_eval_agent(driver: Driver, eval_agent: str, *, model: str) -> dict[s
     return agent
 
 
+def reviewer_token(driver: Driver) -> str | None:
+    reviewer = driver.people().get(REVIEWER)
+    return reviewer.pat if reviewer else None
+
+
+def skill_archive(directory: Path) -> bytes:
+    if not directory.is_dir() or not (directory / SKILL_FILE).is_file():
+        raise KindError(f"{directory} is not a skill directory with a {SKILL_FILE}")
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
+        for path in sorted(p for p in directory.rglob("*") if p.is_file()):
+            archive.write(path, f"{directory.name}/{path.relative_to(directory).as_posix()}")
+    return buffer.getvalue()
+
+
+def plugin_overrides(source: dict[str, Any], entity_id: str) -> dict[str, Any]:
+    mode = source.get("plugins_mode") or "all"
+    if mode == "all":
+        return {}
+    kept = [str(p) for p in source.get("plugins") or []] if mode == "selected" else []
+    return {"plugins": [*kept, entity_id], "plugins_mode": "selected"}
+
+
 def differences(clone: dict[str, Any], source: dict[str, Any]) -> list[str]:
     changed = [k for k in COMPARED_SETTINGS if clone.get(k) != source.get(k)]
     if scope_body(clone) != scope_body(source):
@@ -106,6 +145,11 @@ class PromptKind:
     name: str = "prompt"
     tiers: tuple[str, ...] = (TIER_PROPOSAL, TIER_COMPARISON)
     cacheable_baseline: bool = True
+    baseline_mode: str = BASELINE_STACK
+    default_targets: str | None = None
+
+    def report(self) -> tuple[str, ...]:
+        return ()
 
     def __init__(self) -> None:
         self.run_slug = CANDIDATE_SLUG
@@ -145,6 +189,12 @@ class GraphKind:
     name: str = "graph"
     tiers: tuple[str, ...] = (TIER_PROPOSAL, TIER_COMPARISON)
     cacheable_baseline: bool = True
+    baseline_mode: str = BASELINE_STACK
+    default_targets: str | None = "graph"
+
+    def report(self) -> tuple[str, ...]:
+        return ()
+
     arms: tuple[tuple[str, str], ...] = ((GRAPH_OFF_SLUG, "none"), (GRAPH_ON_SLUG, "all"))
 
     def baseline_slug(self, eval_agent: str) -> str:
@@ -183,4 +233,171 @@ class GraphKind:
         return None
 
 
-KINDS: dict[str, ChangeKind] = {kind.name: kind for kind in (PromptKind(), GraphKind())}
+class MemoryItemKind:
+    name: str = "memory_item"
+    tiers: tuple[str, ...] = (TIER_PROPOSAL, TIER_COMPARISON)
+    cacheable_baseline: bool = True
+    baseline_mode: str = BASELINE_STACK
+    default_targets: str | None = None
+
+    def __init__(self) -> None:
+        self.item_id: str | None = None
+        self.proposal_id: str | None = None
+        self.notes: list[str] = []
+
+    def report(self) -> tuple[str, ...]:
+        return tuple(self.notes)
+
+    def baseline_slug(self, eval_agent: str) -> str:
+        return eval_agent
+
+    def candidate_slug(self, eval_agent: str) -> str:
+        return eval_agent
+
+    def prepare(self, driver: Driver, *, eval_agent: str, answer_model: str) -> None:
+        require_eval_agent(driver, eval_agent, model=answer_model)
+
+    def apply(self, driver: Driver, candidate: Path | None, *, eval_agent: str, answer_model: str) -> None:
+        self.item_id = self.proposal_id = None
+        self.notes = []
+        if candidate is None:
+            raise KindError("the memory_item kind needs --candidate <item YAML with statement and audience>")
+        spec = yaml.safe_load(candidate.read_text()) or {}
+        statement, audience = str(spec.get("statement") or "").strip(), str(spec.get("audience") or "").strip()
+        if not statement or not audience:
+            raise KindError(f"{candidate} needs a statement and an audience (a memory domain slug)")
+        domains = {str(d["slug"]): str(d["id"]) for d in driver.call("GET", "/api/admin/memory-domains")}
+        if audience not in domains:
+            raise KindError(f"audience {audience!r} is not a memory domain; known: {', '.join(sorted(domains))}")
+        started = time.monotonic()
+        driver.call("POST", "/api/me/memory/notes", json={"content": statement, "scope": "organization"})
+        self.proposal_id = self._await_proposal(driver, statement)
+        body = {"decision": "approve", "note": CURATOR_NOTE, "statement": statement, "domain_ids": [domains[audience]]}
+        decided = driver.decide(self.proposal_id, body, token=reviewer_token(driver))
+        item = decided.get("item") or {}
+        if not item.get("id"):
+            raise KindError(f"approving proposal {self.proposal_id} produced no memory item")
+        self.item_id = str(item["id"])
+        self.notes.append(
+            f"memory_item: item {self.item_id} approved {time.monotonic() - started:.0f}s after the note, "
+            "through the improvement pipeline"
+        )
+
+    def _await_proposal(self, driver: Driver, statement: str) -> str:
+        wanted = normalise_text(statement)
+        for _ in range(IMPROVE_ROUNDS):
+            job = driver.run_job(IMPROVE_JOB)
+            if job.get("status") != "done":
+                raise KindError(f"{IMPROVE_JOB} ended {job.get('status')}: {job.get('error')}")
+            for status in OPEN_PROPOSALS:
+                for summary in driver.proposals(status=status):
+                    detail = driver.proposal(str(summary["id"]))
+                    if any(normalise_text(e.get("statement") or "") == wanted for e in detail.get("evidence") or []):
+                        return str(detail["id"])
+        raise KindError(f"no proposal carries the note after {IMPROVE_ROUNDS} {IMPROVE_JOB} runs")
+
+    def revert(self, driver: Driver, *, eval_agent: str) -> None:
+        if self.item_id:
+            driver.call("POST", f"/api/memory/items/{self.item_id}/retire", json={"note": CURATOR_NOTE})
+        elif self.proposal_id:
+            driver.decide(self.proposal_id, {"decision": "reject", "note": CURATOR_NOTE}, token=reviewer_token(driver))
+
+
+class SkillKind:
+    name: str = "skill"
+    tiers: tuple[str, ...] = (TIER_PROPOSAL, TIER_COMPARISON)
+    cacheable_baseline: bool = True
+    baseline_mode: str = BASELINE_STACK
+    default_targets: str | None = None
+
+    def __init__(self) -> None:
+        self.run_slug = CANDIDATE_SLUG
+        self.created_id: str | None = None
+        self.entity_id: str | None = None
+        self.installed = False
+        self.notes: list[str] = []
+
+    def report(self) -> tuple[str, ...]:
+        return tuple(self.notes)
+
+    def baseline_slug(self, eval_agent: str) -> str:
+        return eval_agent
+
+    def candidate_slug(self, eval_agent: str) -> str:
+        return self.run_slug
+
+    def prepare(self, driver: Driver, *, eval_agent: str, answer_model: str) -> None:
+        require_eval_agent(driver, eval_agent, model=answer_model)
+
+    def apply(self, driver: Driver, candidate: Path | None, *, eval_agent: str, answer_model: str) -> None:
+        self.run_slug = f"{CANDIDATE_SLUG}-{uuid.uuid4().hex[:8]}"
+        self.created_id = self.entity_id = None
+        self.installed = False
+        self.notes = []
+        if candidate is None:
+            raise KindError("the skill kind needs --candidate <skill directory with a SKILL.md>")
+        archive = skill_archive(candidate)
+        source = agent_by_slug(driver, eval_agent)
+        if source is None:
+            raise KindError(f"the eval agent {eval_agent!r} is not on the stack")
+        files = {"file": (f"{candidate.name}.zip", archive, "application/zip")}
+        entity = driver.call("POST", "/api/store/entities", files=files, data={"type": "skill", "access": "private"})
+        self.entity_id = str(entity["id"])
+        driver.call("POST", f"/api/store/entities/{self.entity_id}/install")
+        self.installed = True
+        token = session_token(driver)
+        self.created_id = create_clone(driver, token, source, self.run_slug, answer_model)
+        configure_clone(driver, token, self.created_id, source, plugin_overrides(source, self.entity_id))
+        self.notes.append(f"skill: {candidate.name} uploaded as store entity {self.entity_id} and installed")
+
+    def revert(self, driver: Driver, *, eval_agent: str) -> None:
+        failures: list[str] = []
+        steps = []
+        if self.created_id:
+            steps.append(("delete the clone", lambda: delete_agent_id(driver, str(self.created_id))))
+        if self.installed:
+            steps.append(
+                ("uninstall the skill", lambda: driver.call("DELETE", f"/api/store/entities/{self.entity_id}/install"))
+            )
+        if self.entity_id:
+            steps.append(("archive the skill", lambda: driver.call("DELETE", f"/api/store/entities/{self.entity_id}")))
+        for label, step in steps:
+            try:
+                step()
+            except Exception as exc:  # noqa: BLE001
+                failures.append(f"{label}: {exc}")
+        self.created_id = self.entity_id = None
+        self.installed = False
+        if failures:
+            raise KindError("; ".join(failures))
+
+
+class PlatformKind:
+    name: str = "platform"
+    tiers: tuple[str, ...] = (TIER_COMPARISON,)
+    cacheable_baseline: bool = False
+    baseline_mode: str = BASELINE_REPLAY
+    default_targets: str | None = "regression"
+
+    def report(self) -> tuple[str, ...]:
+        return (PLATFORM_NOTE,)
+
+    def baseline_slug(self, eval_agent: str) -> str:
+        return eval_agent
+
+    def candidate_slug(self, eval_agent: str) -> str:
+        return eval_agent
+
+    def prepare(self, driver: Driver, *, eval_agent: str, answer_model: str) -> None:
+        require_eval_agent(driver, eval_agent, model=answer_model)
+
+    def apply(self, driver: Driver, candidate: Path | None, *, eval_agent: str, answer_model: str) -> None:
+        return None
+
+    def revert(self, driver: Driver, *, eval_agent: str) -> None:
+        return None
+
+
+KINDS: dict[str, ChangeKind] = {
+    kind.name: kind for kind in (PromptKind(), GraphKind(), MemoryItemKind(), SkillKind(), PlatformKind())
+}

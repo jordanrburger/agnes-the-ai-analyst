@@ -795,7 +795,12 @@ def _build_parser() -> argparse.ArgumentParser:
     check_p.add_argument("--tier", choices=("proposal", "comparison"), default="proposal")
     check_p.add_argument("--kind", required=True, help="memory_item, skill, prompt, graph or platform")
     check_p.add_argument("--candidate", type=Path, default=None, help="The change: a prompt file, skill dir or item YAML")
-    check_p.add_argument("--targets", type=Path, default=None, help="Target cases YAML (default: the lock's targets)")
+    check_p.add_argument(
+        "--targets",
+        type=Path,
+        default=None,
+        help="Target cases YAML (default: the lock's targets, else the kind's own set)",
+    )
     check_p.add_argument("--lock", required=True, type=Path, help="protocol.lock; the check refuses on any mismatch")
     check_p.add_argument("--max-usd", required=True, type=float, help="Stop before a call would pass this spend")
     check_p.add_argument(
