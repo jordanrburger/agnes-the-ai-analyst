@@ -132,11 +132,6 @@ jobs:
           DIGEST=$(docker buildx imagetools inspect "$REPO:$SOURCE" --format '{{json .Manifest}}' | jq -er .digest)
           echo "Promoting $REPO:$SOURCE ($DIGEST) to :daily"
 
-          # --prefer-index=false makes each alias a carbon copy of the source
-          # manifest. The default wraps a single-platform manifest in a NEW
-          # manifest list: the alias then gets a different digest, and the
-          # weekly prune sees the source version as alias-less and may delete
-          # the child the list still points at.
           ALIASES=("$REPO:daily" "$REPO:standard")
           if [ "$AR_ENABLED" = "true" ]; then
             ALIASES+=("$AR_REPO:daily" "$AR_REPO:standard")

@@ -199,31 +199,40 @@ jobs:
             done
             return 1
           }
-          STATUS=0
+          verify_aliases() {
+            local want="$1" alias got status=0
+            shift
+            for alias in "$@"; do
+              got=$(digest_of "$alias" || echo "unresolved")
+              if [ "$got" != "$want" ]; then
+                echo "::error::$alias is $got, not the rollback target $TARGET ($want) — re-run this workflow with the same inputs"
+                status=1
+              fi
+            done
+            return "$status"
+          }
+
           WANT=$(digest_of "$REPO:$TARGET")
-          copy_with_retry "$REPO:stable" "$REPO@$WANT" || STATUS=1
-          copy_with_retry "$REPO:rapid" "$REPO@$WANT" || STATUS=1
-          ALIASES=("$REPO:stable" "$REPO:rapid")
+          GHCR_STATUS=0
+          copy_with_retry "$REPO:stable" "$REPO@$WANT" || GHCR_STATUS=1
+          copy_with_retry "$REPO:rapid" "$REPO@$WANT" || GHCR_STATUS=1
+          verify_aliases "$WANT" "$REPO:stable" "$REPO:rapid" || GHCR_STATUS=1
+          [ "$GHCR_STATUS" = "0" ] || exit 1
+
+          AR_STATUS=0
           if [ "$AR_ENABLED" = "true" ] && [ "$AR_LOGIN" != "success" ]; then
             echo "::error::Artifact Registry authentication failed — the mirror's :stable and :rapid were NOT rolled back"
-            STATUS=1
+            AR_STATUS=1
           elif [ "$AR_ENABLED" = "true" ]; then
-            copy_with_retry "$AR_REPO:stable" "$REPO@$WANT" || STATUS=1
-            copy_with_retry "$AR_REPO:rapid" "$REPO@$WANT" || STATUS=1
-            ALIASES+=("$AR_REPO:stable" "$AR_REPO:rapid")
+            copy_with_retry "$AR_REPO:stable" "$REPO@$WANT" || AR_STATUS=1
+            copy_with_retry "$AR_REPO:rapid" "$REPO@$WANT" || AR_STATUS=1
+            verify_aliases "$WANT" "$AR_REPO:stable" "$AR_REPO:rapid" || AR_STATUS=1
           fi
-          for alias in "${ALIASES[@]}"; do
-            GOT=$(digest_of "$alias" || echo "unresolved")
-            if [ "$GOT" != "$WANT" ]; then
-              echo "::error::$alias is $GOT, not the rollback target $TARGET ($WANT) — re-run this workflow with the same inputs"
-              STATUS=1
-            fi
-          done
-          [ "$STATUS" = "0" ] || exit 1
 
           docker pull "$REPO:$FAILED"
           docker tag "$REPO:$FAILED" "$REPO:$DEPRECATED"
           docker push "$REPO:$DEPRECATED"
+          [ "$AR_STATUS" = "0" ] || exit 1
 
       - name: Open tracking issue
         # Also after a failed re-tag: a half-finished rollback is exactly when

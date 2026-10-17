@@ -31,10 +31,6 @@ yaml = pytest.importorskip("yaml")
 
 WORKFLOW = Path(__file__).resolve().parents[1] / ".github" / "workflows" / "release.yml"
 
-#: Every tag the workflow can emit, as (env var, value) — the three
-#: unconditional GHCR ones first, then the ones that are empty unless their
-#: condition holds. GHCR_RAPID carries the rapid delivery channel and is set
-#: only on a main build.
 REQUIRED = ("GHCR_CHANNEL", "GHCR_VERSIONED", "GHCR_SHA")
 OPTIONAL = (
     "GHCR_RAPID",
@@ -166,16 +162,16 @@ class TestTheAssembledListIsRight:
         rc, tags = _run_assembly(
             steps,
             tmp_path,
-            GHCR_CHANNEL="ghcr.io/o/r:stable",
-            GHCR_VERSIONED="ghcr.io/o/r:stable-2026.09.765",
+            GHCR_CHANNEL="ghcr.io/o/r:dev",
+            GHCR_VERSIONED="ghcr.io/o/r:dev-2026.09.765",
             GHCR_SHA="ghcr.io/o/r:sha-deadbee",
-            AR_CHANNEL="eu-docker.pkg.dev/p/repo/agnes:stable",
-            AR_VERSIONED="eu-docker.pkg.dev/p/repo/agnes:stable-2026.09.765",
+            AR_CHANNEL="eu-docker.pkg.dev/p/repo/agnes:dev",
+            AR_VERSIONED="eu-docker.pkg.dev/p/repo/agnes:dev-2026.09.765",
         )
         assert rc == 0
         assert tags[-2:] == [
-            "eu-docker.pkg.dev/p/repo/agnes:stable",
-            "eu-docker.pkg.dev/p/repo/agnes:stable-2026.09.765",
+            "eu-docker.pkg.dev/p/repo/agnes:dev",
+            "eu-docker.pkg.dev/p/repo/agnes:dev-2026.09.765",
         ]
 
     def test_an_unset_optional_tag_is_dropped_not_passed_as_a_blank(self, steps, tmp_path) -> None:

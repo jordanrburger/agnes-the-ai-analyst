@@ -855,7 +855,7 @@ anything new.
 
 ### Artifact Registry mirror
 
-`release.yml` (on `main` only), `promote-daily.yml` and `rollback.yml` also
+`release.yml`, `promote-daily.yml` and `rollback.yml` also
 publish to a private Artifact Registry repository when all five repository
 variables are set: `AR_LOCATION`, `AR_PROJECT`, `AR_REPO`, `AR_WIF_PROVIDER`
 (the full Workload Identity provider resource name) and `AR_WRITER_SA` (the
@@ -865,8 +865,8 @@ authenticate through GitHub OIDC and Workload Identity Federation
 (`id-token: write`); no service-account key is stored in GitHub. The mirror
 carries the same channel tags as GHCR — `stable`, `rapid`, `daily`,
 `standard` — plus the `stable-YYYY.MM.N` CalVer tags of builds made while it
-was enabled, and `rollback.yml` re-points its `stable` and `rapid` together
-with GHCR's. Branch (`dev-*`) builds are not mirrored.
+was enabled, the branch (`dev`, `dev-YYYY.MM.N`) tags, and `rollback.yml`
+re-points its `stable` and `rapid` together with GHCR's.
 
 `promote-daily.yml` runs daily and re-points `:daily` and `:standard` (GHCR,
 plus the Artifact Registry mirror when configured) at the digest `:rapid` holds

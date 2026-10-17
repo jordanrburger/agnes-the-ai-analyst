@@ -276,9 +276,8 @@ jobs:
           AR_REPO: ${{ vars.AR_REPO }}
           AR_WIF_PROVIDER: ${{ vars.AR_WIF_PROVIDER }}
           AR_WRITER_SA: ${{ vars.AR_WRITER_SA }}
-          REF: ${{ github.ref }}
         run: |
-          if [ "$REF" = "refs/heads/main" ] && [ -n "$AR_LOCATION" ] && [ -n "$AR_PROJECT" ] && [ -n "$AR_REPO" ] \
+          if [ -n "$AR_LOCATION" ] && [ -n "$AR_PROJECT" ] && [ -n "$AR_REPO" ] \
              && [ -n "$AR_WIF_PROVIDER" ] && [ -n "$AR_WRITER_SA" ]; then
             echo "enabled=true" >> "$GITHUB_OUTPUT"
           else
