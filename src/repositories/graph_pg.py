@@ -3791,12 +3791,14 @@ class GraphPgRepository:
                 JOIN nodes f ON f.id = m.fact_id
                 WHERE f.type = ANY(:types) AND {withheld}
             ),
-            {self._facet_top_values_sql(
-                q_present=bool(q_norm),
-                label_where=label_where,
-                counted_labels=counted_labels.text,
-                top_labels=top_labels.text,
-            )}
+            {
+                self._facet_top_values_sql(
+                    q_present=bool(q_norm),
+                    label_where=label_where,
+                    counted_labels=counted_labels.text,
+                    top_labels=top_labels.text,
+                )
+            }
             """
         )
         out: Dict[str, List[Dict[str, Any]]] = {t: [] for t in types}

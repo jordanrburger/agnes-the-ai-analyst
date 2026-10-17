@@ -16,6 +16,7 @@ Implementation differences vs. DuckDB:
   docstring — one-way relationship, small cardinality, junction would
   be more plumbing than it's worth).
 """
+
 from __future__ import annotations
 
 import json
@@ -123,19 +124,19 @@ class RecipesPgRepository:
                 row[k] = []
         return row
 
-    def get(
-        self, recipe_id: str, *, include_deleted: bool = False
-    ) -> Optional[Dict[str, Any]]:
+    def get(self, recipe_id: str, *, include_deleted: bool = False) -> Optional[Dict[str, Any]]:
         """Fetch a single recipe. Soft-deleted rows are hidden by default
         — pass ``include_deleted=True`` (used by /restore)."""
         guard = "" if include_deleted else " AND deleted_at IS NULL"
         with self._engine.connect() as conn:
-            row = conn.execute(
-                sa.text(
-                    f"SELECT * FROM recipes WHERE id = :id{guard}"
-                ),
-                {"id": recipe_id},
-            ).mappings().first()
+            row = (
+                conn.execute(
+                    sa.text(f"SELECT * FROM recipes WHERE id = :id{guard}"),
+                    {"id": recipe_id},
+                )
+                .mappings()
+                .first()
+            )
         return self._normalize_row(dict(row)) if row else None
 
     def get_by_slug(self, slug: str) -> Optional[Dict[str, Any]]:
@@ -143,10 +144,7 @@ class RecipesPgRepository:
         with the same slug doesn't resurrect the wrong row."""
         with self._engine.connect() as conn:
             row = conn.execute(
-                sa.text(
-                    "SELECT id FROM recipes "
-                    "WHERE slug = :slug AND deleted_at IS NULL"
-                ),
+                sa.text("SELECT id FROM recipes WHERE slug = :slug AND deleted_at IS NULL"),
                 {"slug": slug},
             ).first()
         return self.get(row[0]) if row else None
@@ -218,10 +216,7 @@ class RecipesPgRepository:
         params["recipe_id"] = recipe_id
         with self._engine.begin() as conn:
             conn.execute(
-                sa.text(
-                    f"UPDATE recipes SET {', '.join(fields)} "
-                    f"WHERE id = :recipe_id"
-                ),
+                sa.text(f"UPDATE recipes SET {', '.join(fields)} WHERE id = :recipe_id"),
                 params,
             )
 
@@ -229,10 +224,7 @@ class RecipesPgRepository:
         """Soft-delete: sets ``deleted_at`` to now. Undo via ``restore``."""
         with self._engine.begin() as conn:
             conn.execute(
-                sa.text(
-                    "UPDATE recipes SET deleted_at = CURRENT_TIMESTAMP "
-                    "WHERE id = :id"
-                ),
+                sa.text("UPDATE recipes SET deleted_at = CURRENT_TIMESTAMP WHERE id = :id"),
                 {"id": recipe_id},
             )
 
@@ -240,10 +232,7 @@ class RecipesPgRepository:
         """Reverse a soft delete. Idempotent."""
         with self._engine.begin() as conn:
             conn.execute(
-                sa.text(
-                    "UPDATE recipes SET deleted_at = NULL "
-                    "WHERE id = :id"
-                ),
+                sa.text("UPDATE recipes SET deleted_at = NULL WHERE id = :id"),
                 {"id": recipe_id},
             )
 

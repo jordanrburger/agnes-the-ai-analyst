@@ -1,4 +1,5 @@
 """Streamlit data app — minimal template for Keboola deployment."""
+
 import base64
 import os
 

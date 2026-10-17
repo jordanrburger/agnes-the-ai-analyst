@@ -11,8 +11,7 @@ _PER_USER_PROBLEMS = ("unavailable:ambiguous_login", "unavailable:binding_confli
 _PER_USER_SQL = ", ".join(f"'{outcome}'" for outcome in _PER_USER_PROBLEMS)
 
 _COLUMNS = (
-    "user_id, source, attempted_at, synced_at, last_outcome, "
-    "external_id, external_tenant, login_at_link, linked_at"
+    "user_id, source, attempted_at, synced_at, last_outcome, external_id, external_tenant, login_at_link, linked_at"
 )
 
 
@@ -141,9 +140,7 @@ class GroupSyncStatePgRepository:
 
     def purge_source(self, source: str) -> int:
         with self._engine.begin() as conn:
-            removed = conn.execute(
-                text("DELETE FROM user_group_members WHERE source = :s"), {"s": source}
-            ).rowcount
+            removed = conn.execute(text("DELETE FROM user_group_members WHERE source = :s"), {"s": source}).rowcount
             conn.execute(
                 text(
                     "UPDATE group_sync_state SET applied_fetch_at = clock_timestamp(), attempted_at = NULL "

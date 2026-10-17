@@ -8846,9 +8846,7 @@ async def admin_grants_redirect(request: Request, user: dict = Depends(require_a
     return RedirectResponse(url=target, status_code=308)
 
 
-@router.get(
-    f"{LEGACY_MIRROR_PREFIX}/admin/linked-apps", response_class=HTMLResponse, include_in_schema=False
-)
+@router.get(f"{LEGACY_MIRROR_PREFIX}/admin/linked-apps", response_class=HTMLResponse, include_in_schema=False)
 @router.get("/admin/linked-apps", response_class=HTMLResponse)
 async def admin_linked_apps_page(
     request: Request,

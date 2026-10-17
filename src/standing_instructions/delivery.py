@@ -65,4 +65,3 @@ def materialize(session: Any, session_dir: Path) -> str | None:
         )
         remove(session_dir)
         return None
-

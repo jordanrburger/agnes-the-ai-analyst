@@ -5,6 +5,7 @@ backend-agnostic I/O wrapper around ``save()`` — is provided by the shared
 ``ColumnMetadataImportMixin`` so DuckDB and PG share one implementation
 (see #499/#513 drift class).
 """
+
 from __future__ import annotations
 
 from datetime import datetime, timezone
@@ -47,49 +48,55 @@ class ColumnMetadataPgRepository(ColumnMetadataImportMixin):
                          updated_at = EXCLUDED.updated_at"""
                 ),
                 {
-                    "t": table_id, "c": column_name, "bt": basetype,
-                    "desc": description, "conf": confidence, "src": source,
-                    "src_ref": source_ref, "now": now,
+                    "t": table_id,
+                    "c": column_name,
+                    "bt": basetype,
+                    "desc": description,
+                    "conf": confidence,
+                    "src": source,
+                    "src_ref": source_ref,
+                    "now": now,
                 },
             )
         return self.get(table_id, column_name)  # type: ignore[return-value]
 
     def get(self, table_id: str, column_name: str) -> Optional[Dict[str, Any]]:
         with self._engine.connect() as conn:
-            row = conn.execute(
-                sa.text(
-                    "SELECT * FROM column_metadata WHERE table_id = :t AND column_name = :c"
-                ),
-                {"t": table_id, "c": column_name},
-            ).mappings().first()
+            row = (
+                conn.execute(
+                    sa.text("SELECT * FROM column_metadata WHERE table_id = :t AND column_name = :c"),
+                    {"t": table_id, "c": column_name},
+                )
+                .mappings()
+                .first()
+            )
         return dict(row) if row else None
 
     def list_for_table(self, table_id: str) -> List[Dict[str, Any]]:
         with self._engine.connect() as conn:
-            rows = conn.execute(
-                sa.text(
-                    "SELECT * FROM column_metadata WHERE table_id = :t ORDER BY column_name"
-                ),
-                {"t": table_id},
-            ).mappings().all()
+            rows = (
+                conn.execute(
+                    sa.text("SELECT * FROM column_metadata WHERE table_id = :t ORDER BY column_name"),
+                    {"t": table_id},
+                )
+                .mappings()
+                .all()
+            )
         return [dict(r) for r in rows]
 
     def list_all(self) -> List[Dict[str, Any]]:
         """Mirrors ``ColumnMetadataRepository.list_all`` — every row, across
         every table, for orphan detection (Block 5 of #1707)."""
         with self._engine.connect() as conn:
-            rows = conn.execute(
-                sa.text("SELECT * FROM column_metadata ORDER BY table_id, column_name")
-            ).mappings().all()
+            rows = (
+                conn.execute(sa.text("SELECT * FROM column_metadata ORDER BY table_id, column_name")).mappings().all()
+            )
         return [dict(r) for r in rows]
 
     def delete(self, table_id: str, column_name: str) -> bool:
         with self._engine.begin() as conn:
             row = conn.execute(
-                sa.text(
-                    "DELETE FROM column_metadata "
-                    "WHERE table_id = :t AND column_name = :c RETURNING 1"
-                ),
+                sa.text("DELETE FROM column_metadata WHERE table_id = :t AND column_name = :c RETURNING 1"),
                 {"t": table_id, "c": column_name},
             ).first()
         return row is not None

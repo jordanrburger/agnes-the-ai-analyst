@@ -207,9 +207,7 @@ def accept_doc_response(url: str, content_type: str) -> ValidationResult:
         return _OK
     if ct in DOC_GENERIC_CONTENT_TYPES and _ext(url) in DOC_EXTENSIONS:
         return _OK
-    return ValidationResult(
-        False, f"doc_content_type_rejected: {ct or '(empty)'}"
-    )
+    return ValidationResult(False, f"doc_content_type_rejected: {ct or '(empty)'}")
 
 
 def accept_image_response(url: str, content_type: str) -> ValidationResult:
@@ -223,9 +221,7 @@ def accept_image_response(url: str, content_type: str) -> ValidationResult:
     ct = _normalize_content_type(content_type)
     if ct in IMAGE_CONTENT_TYPES:
         return _OK
-    return ValidationResult(
-        False, f"image_content_type_rejected: {ct or '(empty)'}"
-    )
+    return ValidationResult(False, f"image_content_type_rejected: {ct or '(empty)'}")
 
 
 # ---------------------------------------------------------------------------
@@ -246,6 +242,7 @@ class DocLinkRef:
       ``internal`` and ``external`` — the mirror layer flips ``external`` to
       ``mirrored`` after a successful fetch.
     """
+
     name: str
     kind: str  # "internal" | "external" | "mirrored"
     path: str = ""
@@ -289,10 +286,7 @@ def parse_doc_link(entry: dict) -> Tuple[bool, DocLinkRef | str]:
         # contract: "any URL Agnes can't render as a real document is treated
         # as if it weren't there."
         if _ext(path) not in DOC_EXTENSIONS:
-            return False, (
-                f"doc_link_path_unsupported_extension: {_ext(path) or '(none)'} "
-                f"not in {DOC_EXTENSIONS}"
-            )
+            return False, (f"doc_link_path_unsupported_extension: {_ext(path) or '(none)'} not in {DOC_EXTENSIONS}")
         return True, DocLinkRef(name=name.strip(), kind="internal", path=path)
     url = entry["url"]
     if not isinstance(url, str) or not is_external_url(url):
@@ -304,9 +298,7 @@ def parse_doc_link(entry: dict) -> Tuple[bool, DocLinkRef | str]:
     # Content-Type check decides at fetch time.
     ext = _ext(url)
     if ext and ext not in DOC_EXTENSIONS:
-        return False, (
-            f"doc_link_url_unsupported_extension: {ext} not in {DOC_EXTENSIONS}"
-        )
+        return False, (f"doc_link_url_unsupported_extension: {ext} not in {DOC_EXTENSIONS}")
     return True, DocLinkRef(name=name.strip(), kind="external", url=url)
 
 

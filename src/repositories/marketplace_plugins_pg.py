@@ -360,10 +360,7 @@ class MarketplacePluginsPgRepository:
         """
         with self._engine.begin() as conn:
             result = conn.execute(
-                sa.text(
-                    "UPDATE marketplace_plugins SET admin_disabled = :d "
-                    "WHERE marketplace_id = :m AND name = :n"
-                ),
+                sa.text("UPDATE marketplace_plugins SET admin_disabled = :d WHERE marketplace_id = :m AND name = :n"),
                 {"d": bool(disabled), "m": marketplace_id, "n": plugin_name},
             )
         return result.rowcount > 0
@@ -405,9 +402,7 @@ class MarketplacePluginsPgRepository:
         and ships a release later.
         """
         with self._engine.begin() as conn:
-            result = conn.execute(
-                sa.text("UPDATE marketplace_plugins SET is_system = FALSE WHERE is_system = TRUE")
-            )
+            result = conn.execute(sa.text("UPDATE marketplace_plugins SET is_system = FALSE WHERE is_system = TRUE"))
         return int(result.rowcount or 0)
 
     def list_admin_disabled(self, marketplace_id: str) -> List[str]:
@@ -418,5 +413,3 @@ class MarketplacePluginsPgRepository:
                 {"m": marketplace_id},
             ).all()
         return [r[0] for r in rows]
-
-

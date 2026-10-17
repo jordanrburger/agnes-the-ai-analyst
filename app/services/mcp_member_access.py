@@ -272,7 +272,9 @@ def _assign_exposed_names(source_name: str, names: list[str], taken: set[str]) -
             assigned[name] = prefixed
             taken.add(prefixed)
         else:
-            logger.warning("mcp member access: no free exposed name for tool %r of source %r; skipped", name, source_name)
+            logger.warning(
+                "mcp member access: no free exposed name for tool %r of source %r; skipped", name, source_name
+            )
     return assigned
 
 
@@ -344,7 +346,9 @@ async def discover_tools(source_id: str, *, caller_user_id: str | None, actor_id
             if get_member_access(source_id) is None:
                 result.error = "member_access_cleared"
             else:
-                result.registered = register_discovered_tools(source_id, tools, source_name=src.get("name") or source_id)
+                result.registered = register_discovered_tools(
+                    source_id, tools, source_name=src.get("name") or source_id
+                )
                 sync_tool_grants(source_id, tool_ids=result.registered, only_missing=True)
     except TimeoutError:
         result.error = "timeout"

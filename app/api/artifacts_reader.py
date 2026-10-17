@@ -2525,9 +2525,7 @@ def review_frame(request: Request, v: int | None = None, vs: str = "", ctx: Read
     if ctx.artifact.get("form_responses"):
         forms_tail = (
             "\n"
-            + pages.live_data_script_tag(
-                str(ctx.artifact["share_id"]), "", form_responses=True, version=int(number)
-            )
+            + pages.live_data_script_tag(str(ctx.artifact["share_id"]), "", form_responses=True, version=int(number))
         ).encode("utf-8")
     return _document_response(
         stream,

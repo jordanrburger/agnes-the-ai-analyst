@@ -214,7 +214,9 @@ def _input_files(chunks_by_corpus: Dict[str, List[Dict[str, Any]]]) -> FrozenSet
 # ── prompt building ──────────────────────────────────────────────────────
 
 
-def _build_prompt(digest: Dict[str, Any], chunks_by_corpus: Dict[str, List[Dict[str, Any]]], feed_previous: bool) -> str:
+def _build_prompt(
+    digest: Dict[str, Any], chunks_by_corpus: Dict[str, List[Dict[str, Any]]], feed_previous: bool
+) -> str:
     """Standing instructions + previous output + capped source chunks.
 
     Security (llm-rag-resources-digest-rule-injection-1): the concatenated

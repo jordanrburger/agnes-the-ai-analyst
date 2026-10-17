@@ -649,9 +649,7 @@ class ChatTurnsPgRepository:
                 _confirm_run_flag(conn, chat_id, turn_id)
         return row is not None
 
-    def record_late_evidence(
-        self, chat_id: str, turn_id: str, *, evidence: str, evidence_source: str
-    ) -> bool:
+    def record_late_evidence(self, chat_id: str, turn_id: str, *, evidence: str, evidence_source: str) -> bool:
         level = EVIDENCE_VERIFIED if evidence == EVIDENCE_VERIFIED else EVIDENCE_UNVERIFIED
         with self._engine.begin() as conn:
             _bound(conn)

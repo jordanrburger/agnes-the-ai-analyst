@@ -23,9 +23,7 @@ class TelegramRepository:
         self.conn.execute("DELETE FROM telegram_links WHERE user_id = ?", [user_id])
 
     def get_link(self, user_id: str) -> Optional[Dict[str, Any]]:
-        result = self.conn.execute(
-            "SELECT * FROM telegram_links WHERE user_id = ?", [user_id]
-        ).fetchone()
+        result = self.conn.execute("SELECT * FROM telegram_links WHERE user_id = ?", [user_id]).fetchone()
         if not result:
             return None
         columns = [desc[0] for desc in self.conn.description]
@@ -51,9 +49,7 @@ class PendingCodeRepository:
         )
 
     def verify_code(self, code: str) -> Optional[Dict[str, Any]]:
-        result = self.conn.execute(
-            "SELECT * FROM pending_codes WHERE code = ?", [code]
-        ).fetchone()
+        result = self.conn.execute("SELECT * FROM pending_codes WHERE code = ?", [code]).fetchone()
         if not result:
             return None
         columns = [desc[0] for desc in self.conn.description]
@@ -67,8 +63,12 @@ class ScriptRepository:
         self.conn = conn
 
     def deploy(
-        self, id: str, name: str, owner: Optional[str] = None,
-        schedule: Optional[str] = None, source: str = "",
+        self,
+        id: str,
+        name: str,
+        owner: Optional[str] = None,
+        schedule: Optional[str] = None,
+        source: str = "",
     ) -> None:
         now = datetime.now(timezone.utc)
         self.conn.execute(
@@ -84,9 +84,7 @@ class ScriptRepository:
         self.conn.execute("DELETE FROM script_registry WHERE id = ?", [script_id])
 
     def get(self, script_id: str) -> Optional[Dict[str, Any]]:
-        result = self.conn.execute(
-            "SELECT * FROM script_registry WHERE id = ?", [script_id]
-        ).fetchone()
+        result = self.conn.execute("SELECT * FROM script_registry WHERE id = ?", [script_id]).fetchone()
         if not result:
             return None
         columns = [desc[0] for desc in self.conn.description]
@@ -132,10 +130,7 @@ class ScriptRepository:
         flag instead of clearing it, defeating the purpose of the call.
         """
         if status not in ("success", "failure"):
-            raise ValueError(
-                f"record_run_result: status must be 'success' or 'failure', "
-                f"got {status!r}"
-            )
+            raise ValueError(f"record_run_result: status must be 'success' or 'failure', got {status!r}")
         self.conn.execute(
             "UPDATE script_registry SET last_status = ? WHERE id = ?",
             [status, script_id],

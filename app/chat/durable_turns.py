@@ -249,9 +249,7 @@ class DurableTurns:
         try:
             return bool(
                 await asyncio.wait_for(
-                    asyncio.to_thread(
-                        self._repo().clear_session_refs, live.chat_id, _gateway(), live.owner_generation
-                    ),
+                    asyncio.to_thread(self._repo().clear_session_refs, live.chat_id, _gateway(), live.owner_generation),
                     timeout=OPERATION_TIMEOUT_SECONDS,
                 )
             )

@@ -20,6 +20,12 @@ RESULT_MAX_CHARS = 200_000
 LATEST_PROTOCOL_VERSION = "2025-06-18"
 SUPPORTED_PROTOCOL_VERSIONS = frozenset({"2025-06-18", "2025-03-26", "2024-11-05"})
 SERVER_NAME = "agnes-channel"
+READ_ONLY_ANNOTATIONS = {
+    "readOnlyHint": True,
+    "destructiveHint": False,
+    "idempotentHint": True,
+    "openWorldHint": False,
+}
 
 PARSE_ERROR = -32700
 INVALID_REQUEST = -32600
@@ -61,7 +67,11 @@ def _tool_text(text: str, *, is_error: bool) -> dict[str, Any]:
 
 def _initialize(message_id: Any, params: Any) -> dict[str, Any]:
     requested = params.get("protocolVersion") if isinstance(params, dict) else None
-    version = requested if requested in SUPPORTED_PROTOCOL_VERSIONS else LATEST_PROTOCOL_VERSION
+    version = (
+        requested
+        if isinstance(requested, str) and requested in SUPPORTED_PROTOCOL_VERSIONS
+        else LATEST_PROTOCOL_VERSION
+    )
     return _result(
         message_id,
         {
@@ -74,7 +84,13 @@ def _initialize(message_id: Any, params: Any) -> dict[str, Any]:
 
 def _tools_list(message_id: Any) -> dict[str, Any]:
     tools = [
-        {"name": tool.name, "description": tool.description, "inputSchema": tool.input_schema} for tool in CHANNEL_TOOLS
+        {
+            "name": tool.name,
+            "description": tool.description,
+            "inputSchema": tool.input_schema,
+            "annotations": READ_ONLY_ANNOTATIONS,
+        }
+        for tool in CHANNEL_TOOLS
     ]
     return _result(message_id, {"tools": tools})
 

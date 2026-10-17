@@ -204,7 +204,9 @@ def list_notes(status: str | None = None, user: dict = Depends(current_user)) ->
         raise _err(exc) from exc
     if agent is None:
         return {"data": [], "has_more": False, "next_cursor": None}
-    rows = readable_agent_memories([read_scope_for_request(user)], agent_memories_repo().list_for_agent(agent["id"], status))
+    rows = readable_agent_memories(
+        [read_scope_for_request(user)], agent_memories_repo().list_for_agent(agent["id"], status)
+    )
     in_budget = _in_budget_ids(agent["id"])
     return {
         "data": [MemoryRow(**_serialize_memory(r, in_budget)) for r in rows],

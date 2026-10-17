@@ -337,8 +337,7 @@ def _reject_disallowed_constructs(statement: exp.Select) -> None:
                 continue
             raise PolicyValidationError(
                 "policy_disallowed_construct",
-                f"construct not allowed in an access policy: {type(node).__name__} "
-                "outside a type declaration",
+                f"construct not allowed in an access policy: {type(node).__name__} outside a type declaration",
             )
         if not isinstance(node, _PERMITTED_NODE_TYPES):
             raise PolicyValidationError(

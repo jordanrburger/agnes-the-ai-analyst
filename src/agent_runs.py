@@ -233,7 +233,11 @@ def fix_for(row: Mapping[str, Any], agent_id: str | None = None) -> dict[str, An
             return {"kind": "conversation", "label": label, "href": f"/chat?session={quote(str(session), safe='')}"}
         return {"kind": kind, "label": label, "href": href}
     if session:
-        return {"kind": "conversation", "label": "Open the conversation", "href": f"/chat?session={quote(str(session), safe='')}"}
+        return {
+            "kind": "conversation",
+            "label": "Open the conversation",
+            "href": f"/chat?session={quote(str(session), safe='')}",
+        }
     return {"kind": "agent", "label": "Open the agent", "href": builder(None)}
 
 
@@ -360,7 +364,9 @@ def summarize_answer(answer: str | None) -> str | None:
 
 
 END_DETAIL_ENGINES = frozenset({"claude-code", "kai-agent"})
-END_DETAIL_LOCAL_CAUSES = frozenset({"human_input_timeout", "cancel_requested", "run_budget_exhausted", "turn_crashed", "turn_spend_fuse"})
+END_DETAIL_LOCAL_CAUSES = frozenset(
+    {"human_input_timeout", "cancel_requested", "run_budget_exhausted", "turn_crashed", "turn_spend_fuse"}
+)
 END_DETAIL_RESULT_SUBTYPES = frozenset(
     {
         "success",

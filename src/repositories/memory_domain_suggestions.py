@@ -29,7 +29,8 @@ class MemoryDomainSuggestionsRepository:
         self.conn = conn
 
     def create(
-        self, *,
+        self,
+        *,
         name: str,
         description: Optional[str] = None,
         rationale: Optional[str] = None,
@@ -52,7 +53,8 @@ class MemoryDomainSuggestionsRepository:
         return self._row_to_dict(row) if row else None
 
     def list(
-        self, *,
+        self,
+        *,
         status: Optional[str] = None,
         created_by: Optional[str] = None,
         limit: int = 200,
@@ -60,9 +62,11 @@ class MemoryDomainSuggestionsRepository:
         where = []
         params: List[Any] = []
         if status is not None:
-            where.append("status = ?"); params.append(status)
+            where.append("status = ?")
+            params.append(status)
         if created_by is not None:
-            where.append("created_by = ?"); params.append(created_by)
+            where.append("created_by = ?")
+            params.append(created_by)
         sql = f"SELECT {_COLS} FROM memory_domain_suggestions"
         if where:
             sql += " WHERE " + " AND ".join(where)
@@ -72,12 +76,14 @@ class MemoryDomainSuggestionsRepository:
         return [self._row_to_dict(r) for r in rows]
 
     def count_pending(self) -> int:
-        return self.conn.execute(
-            "SELECT COUNT(*) FROM memory_domain_suggestions WHERE status = 'pending'"
-        ).fetchone()[0]
+        return self.conn.execute("SELECT COUNT(*) FROM memory_domain_suggestions WHERE status = 'pending'").fetchone()[
+            0
+        ]
 
     def resolve(
-        self, sid: str, *,
+        self,
+        sid: str,
+        *,
         status: str,  # 'approved' or 'rejected'
         resolved_by: Optional[str],
         resolution_note: Optional[str] = None,
@@ -89,11 +95,13 @@ class MemoryDomainSuggestionsRepository:
         # statements regardless of whether any row matched, so we can't use
         # rowcount to detect the guard miss. Instead, pre-check that the row
         # is still ``pending`` inside the same statement window.
-        was_pending = self.conn.execute(
-            "SELECT 1 FROM memory_domain_suggestions "
-            "WHERE id = ? AND status = 'pending'",
-            [sid],
-        ).fetchone() is not None
+        was_pending = (
+            self.conn.execute(
+                "SELECT 1 FROM memory_domain_suggestions WHERE id = ? AND status = 'pending'",
+                [sid],
+            ).fetchone()
+            is not None
+        )
         self.conn.execute(
             "UPDATE memory_domain_suggestions "
             "SET status = ?, resolved_at = CURRENT_TIMESTAMP, "
@@ -106,9 +114,16 @@ class MemoryDomainSuggestionsRepository:
     @staticmethod
     def _row_to_dict(row) -> Dict[str, Any]:
         keys = (
-            "id", "name", "description", "rationale", "status",
-            "created_by", "created_at",
-            "resolved_at", "resolved_by", "resolution_note",
+            "id",
+            "name",
+            "description",
+            "rationale",
+            "status",
+            "created_by",
+            "created_at",
+            "resolved_at",
+            "resolved_by",
+            "resolution_note",
             "created_domain_id",
         )
         return dict(zip(keys, row))

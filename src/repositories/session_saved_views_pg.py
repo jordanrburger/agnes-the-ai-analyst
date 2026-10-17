@@ -42,9 +42,7 @@ class SessionSavedViewsPgRepository:
             "updated_at": r[5].isoformat() if r[5] else None,
         }
 
-    _SELECT = (
-        "SELECT id, user_id, name, query, created_at, updated_at FROM session_saved_views"
-    )
+    _SELECT = "SELECT id, user_id, name, query, created_at, updated_at FROM session_saved_views"
 
     def list_for_user(self, user_id: str) -> list[dict[str, Any]]:
         with self._engine.connect() as conn:
@@ -79,9 +77,7 @@ class SessionSavedViewsPgRepository:
         with self._engine.begin() as conn:
             # Held until this transaction ends. Keyed on the user, so two
             # people saving at once never wait for each other.
-            conn.execute(
-                sa.text("SELECT pg_advisory_xact_lock(hashtext(:u)::bigint)"), {"u": user_id}
-            )
+            conn.execute(sa.text("SELECT pg_advisory_xact_lock(hashtext(:u)::bigint)"), {"u": user_id})
             row = conn.execute(
                 sa.text(
                     "INSERT INTO session_saved_views (id, user_id, name, query) "
@@ -106,9 +102,7 @@ class SessionSavedViewsPgRepository:
     def delete(self, user_id: str, view_id: str) -> bool:
         with self._engine.begin() as conn:
             row = conn.execute(
-                sa.text(
-                    "DELETE FROM session_saved_views WHERE id = :id AND user_id = :u RETURNING 1"
-                ),
+                sa.text("DELETE FROM session_saved_views WHERE id = :id AND user_id = :u RETURNING 1"),
                 {"id": view_id, "u": user_id},
             ).first()
         return row is not None

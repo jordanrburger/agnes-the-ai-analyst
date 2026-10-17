@@ -493,7 +493,6 @@ class ResourceGrantsRepository:
         del resource_type
         raise RequiresPostgresBackend("resource_grants.scope")
 
-
     def reconcile_everyone_scope(self, *, dry_run: bool = False) -> dict:
         """Postgres-only, and not merely unimplemented here.
 

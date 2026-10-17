@@ -9,6 +9,7 @@ Usage:
     refresh(run_snowflake)  # pass your workspace-query callable
     rows = query("SELECT name, value FROM items WHERE value > 100")
 """
+
 from __future__ import annotations
 
 import threading
@@ -71,9 +72,7 @@ def refresh(run_snowflake: Callable[[str], Iterable[dict]], *, force: bool = Fal
         _con.execute("DELETE FROM items")
         if not df.empty:
             _con.register("incoming", df)
-            _con.execute(
-                "INSERT INTO items SELECT id, name, TRY_CAST(value AS DOUBLE) FROM incoming"
-            )
+            _con.execute("INSERT INTO items SELECT id, name, TRY_CAST(value AS DOUBLE) FROM incoming")
             _con.unregister("incoming")
         _con.execute("COMMIT")
 

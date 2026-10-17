@@ -129,7 +129,7 @@ def upgrade() -> None:
         "chat_sessions",
         ["channel_thread_id"],
         unique=True,
-        postgresql_where=sa.text("channel_thread_id IS NOT NULL"),
+        postgresql_where=sa.text("channel_thread_id IS NOT NULL AND archived = FALSE"),
     )
     op.add_column(
         "agents",

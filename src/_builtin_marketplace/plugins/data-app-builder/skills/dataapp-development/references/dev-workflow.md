@@ -71,8 +71,8 @@ With validated data, write code following these rules:
 - **Centralized data access** — all queries go through `utils/data_loader.py` (Streamlit) or `api/queries.js` (Node). Never inline a raw query in a page module.
 - **Initialize session state with defaults** before creating widgets:
   ```python
-  if 'filter_name' not in st.session_state:
-      st.session_state.filter_name = 'default_value'
+  if "filter_name" not in st.session_state:
+      st.session_state.filter_name = "default_value"
   ```
 - **No variable-name conflicts** — don't use the same name for a SQL filter clause and a UI widget value (one is a string, the other is a list). Rename one — e.g. `user_type_sql_filter` vs `user_type_multiselect`.
 - **Quote all identifiers in Snowflake SQL** — `"column_name"` not `column_name`. Unquoted may fail due to case sensitivity.

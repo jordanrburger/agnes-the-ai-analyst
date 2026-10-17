@@ -1279,11 +1279,7 @@ def render_shell(request: Request, user: dict | None, route: SpaRoute, routes: l
 
 def _make_handler(route: SpaRoute, routes: list[SpaRoute]) -> Callable[..., Any]:
     dependency = (
-        require_admin
-        if route.admin
-        else get_optional_user
-        if route.public or route.session_only
-        else get_current_user
+        require_admin if route.admin else get_optional_user if route.public or route.session_only else get_current_user
     )
     params = _PARAM_RE.findall(route.path)
     param = params[0] if params else None

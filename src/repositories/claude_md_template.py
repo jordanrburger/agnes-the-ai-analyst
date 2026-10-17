@@ -33,8 +33,7 @@ class ClaudeMdTemplateRepository:
         if row is None:
             # Defensive: re-seed if a previous admin manually deleted it.
             self.conn.execute(
-                "INSERT INTO instance_templates (key, content) VALUES (?, NULL) "
-                "ON CONFLICT (key) DO NOTHING",
+                "INSERT INTO instance_templates (key, content) VALUES (?, NULL) ON CONFLICT (key) DO NOTHING",
                 [_KEY],
             )
             return {"id": 1, "content": None, "updated_at": None, "updated_by": None}

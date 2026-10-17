@@ -364,19 +364,16 @@ class ImprovementProposalsPgRepository:
         self, *, source: str, thread_id: str, created_by: str, statement: str | None = None
     ) -> list[str]:
         proposals, evidence = self._proposals, self._evidence
-        candidates = (
-            sa.select(proposals.c.id)
-            .where(
-                proposals.c.created_by == created_by,
-                proposals.c.status.in_(OPEN_STATUSES),
-                proposals.c.id.in_(
-                    sa.select(evidence.c.proposal_id).where(
-                        evidence.c.evidence_kind == EVIDENCE_KIND_WITHDRAWAL,
-                        evidence.c.source == source,
-                        evidence.c.thread_id == thread_id,
-                    )
-                ),
-            )
+        candidates = sa.select(proposals.c.id).where(
+            proposals.c.created_by == created_by,
+            proposals.c.status.in_(OPEN_STATUSES),
+            proposals.c.id.in_(
+                sa.select(evidence.c.proposal_id).where(
+                    evidence.c.evidence_kind == EVIDENCE_KIND_WITHDRAWAL,
+                    evidence.c.source == source,
+                    evidence.c.thread_id == thread_id,
+                )
+            ),
         )
         stmt = (
             sa.select(evidence.c.proposal_id, evidence.c.source, evidence.c.thread_id, evidence.c.statement)

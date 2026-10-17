@@ -81,6 +81,7 @@ if "messages" not in st.session_state:
 if "chat_id" not in st.session_state:
     st.session_state.chat_id = KaiClient.new_chat_id()
 
+
 def run_async(coro):
     """Bridge from sync Streamlit to async KaiClient."""
     loop = asyncio.new_event_loop()
@@ -88,6 +89,7 @@ def run_async(coro):
         return loop.run_until_complete(coro)
     finally:
         loop.close()
+
 
 async def stream_response(chat_id, prompt):
     client = await KaiClient.from_storage_api(
@@ -130,9 +132,7 @@ if prompt := st.chat_input("Ask about your project data"):
     with st.chat_message("user"):
         st.markdown(prompt)
     with st.chat_message("assistant"):
-        full = st.write_stream(
-            run_async(stream_response(st.session_state.chat_id, prompt))
-        )
+        full = st.write_stream(run_async(stream_response(st.session_state.chat_id, prompt)))
     st.session_state.messages.append({"role": "assistant", "content": full})
 ```
 

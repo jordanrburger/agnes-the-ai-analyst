@@ -9,6 +9,7 @@ building usage-attribution rows without importing from the FastAPI app layer.
 The ``app.api.marketplace`` module re-imports and re-exports them so the
 existing call sites in the API layer keep working unchanged.
 """
+
 from __future__ import annotations
 
 from pathlib import Path

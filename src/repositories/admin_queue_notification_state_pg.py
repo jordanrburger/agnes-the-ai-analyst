@@ -37,9 +37,7 @@ class AdminQueueNotificationStatePgRepository:
 
     def cutoffs(self) -> dict[str, datetime]:
         with self._engine.connect() as conn:
-            rows = conn.execute(
-                sa.text("SELECT queue_key, per_item_since FROM admin_queue_notification_state")
-            ).all()
+            rows = conn.execute(sa.text("SELECT queue_key, per_item_since FROM admin_queue_notification_state")).all()
         return {str(key): since for key, since in rows if since is not None}
 
     def start_rollout(self, queue_key: str, backlog_ids: Sequence[str]) -> None:
@@ -75,9 +73,7 @@ class AdminQueueNotificationStatePgRepository:
             return
         with self._engine.begin() as conn:
             conn.execute(
-                sa.text(
-                    "DELETE FROM admin_queue_backlog WHERE queue_key = :k AND item_id = ANY(CAST(:ids AS text[]))"
-                ),
+                sa.text("DELETE FROM admin_queue_backlog WHERE queue_key = :k AND item_id = ANY(CAST(:ids AS text[]))"),
                 {"k": queue_key, "ids": list(item_ids)},
             )
 

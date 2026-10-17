@@ -36,7 +36,9 @@ class MemoryCheck(Base):
     proposal_id: Mapped[str | None] = mapped_column(
         String, ForeignKey("improvement_proposals.id", ondelete="SET NULL"), nullable=True
     )
-    item_id: Mapped[str | None] = mapped_column(String, ForeignKey("memory_items.id", ondelete="CASCADE"), nullable=True)
+    item_id: Mapped[str | None] = mapped_column(
+        String, ForeignKey("memory_items.id", ondelete="CASCADE"), nullable=True
+    )
     status: Mapped[str] = mapped_column(String, nullable=False, server_default="active")
     runs_per_check: Mapped[int] = mapped_column(Integer, nullable=False)
     created_by: Mapped[str | None] = mapped_column(String, nullable=True)
@@ -59,7 +61,9 @@ class MemoryCheckEvaluation(Base):
     proposal_id: Mapped[str | None] = mapped_column(
         String, ForeignKey("improvement_proposals.id", ondelete="CASCADE"), nullable=True
     )
-    item_id: Mapped[str | None] = mapped_column(String, ForeignKey("memory_items.id", ondelete="CASCADE"), nullable=True)
+    item_id: Mapped[str | None] = mapped_column(
+        String, ForeignKey("memory_items.id", ondelete="CASCADE"), nullable=True
+    )
     item_revision: Mapped[int | None] = mapped_column(Integer, nullable=True)
     trigger: Mapped[str] = mapped_column(String, nullable=False)
     status: Mapped[str] = mapped_column(String, nullable=False, server_default="running")

@@ -63,7 +63,9 @@ class VoiceCall(Base):
     started_at: Mapped[datetime] = _ts()
     connected_at: Mapped[datetime | None] = _opt_ts()
     ended_at: Mapped[datetime | None] = _opt_ts()
-    provider_usage: Mapped[dict[str, Any]] = mapped_column(JSONB, server_default=sql_text("'{}'::jsonb"), nullable=False)
+    provider_usage: Mapped[dict[str, Any]] = mapped_column(
+        JSONB, server_default=sql_text("'{}'::jsonb"), nullable=False
+    )
     estimated_cost_usd: Mapped[float | None] = mapped_column(Numeric(12, 6), nullable=True)
     reconciled_cost_usd: Mapped[float | None] = mapped_column(Numeric(12, 6), nullable=True)
     twilio_minutes: Mapped[int | None] = mapped_column(Integer, nullable=True)

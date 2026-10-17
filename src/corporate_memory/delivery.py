@@ -210,7 +210,9 @@ def select_items(
     from src.repositories import memory_items_repo
 
     rows = apply_overlay(memory_items_repo().list_active_for_delivery(), overlay)
-    return sharepoint_readable(audience, [item for item in rows if admits(audience, item, domain_id=domain_id)], overlay)
+    return sharepoint_readable(
+        audience, [item for item in rows if admits(audience, item, domain_id=domain_id)], overlay
+    )
 
 
 def _with_candidate_support(base: Mapping[str, int], overlay: CandidateOverlay | None) -> dict[str, int]:

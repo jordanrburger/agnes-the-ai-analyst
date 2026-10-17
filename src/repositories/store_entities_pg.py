@@ -605,8 +605,7 @@ class StoreEntitiesPgRepository:
                 granted_sql = f" OR (id IN ({keys}) AND visibility_status != 'archived')"
             if include_owner_id:
                 clauses.append(
-                    f"({vs_in} OR (owner_user_id = :include_owner_id AND visibility_status != 'archived')"
-                    f"{granted_sql})"
+                    f"({vs_in} OR (owner_user_id = :include_owner_id AND visibility_status != 'archived'){granted_sql})"
                 )
                 params["include_owner_id"] = include_owner_id
             else:

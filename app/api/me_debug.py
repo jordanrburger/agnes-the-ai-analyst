@@ -35,7 +35,9 @@ def is_debug_auth_enabled() -> bool:
     in their .env (provisioned via the agnes-vm Terraform module).
     """
     return os.environ.get("AGNES_DEBUG_AUTH", "").strip().lower() in (
-        "1", "true", "yes",
+        "1",
+        "true",
+        "yes",
     )
 
 

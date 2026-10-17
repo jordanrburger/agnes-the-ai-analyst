@@ -318,9 +318,7 @@ def pending_captures(
     return found
 
 
-def due_captures(
-    source: str, *, limit: int, repo_factory: Callable[[], Any] | None = None
-) -> list[dict[str, Any]]:
+def due_captures(source: str, *, limit: int, repo_factory: Callable[[], Any] | None = None) -> list[dict[str, Any]]:
     repo = _repo(repo_factory)
     if repo is None:
         return []

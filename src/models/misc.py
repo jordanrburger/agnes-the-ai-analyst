@@ -13,6 +13,7 @@ Mirrors:
   - ``setup_banner``             (legacy; same)
   - ``session_extraction_state`` (Claude Code session ingestion checkpoint)
 """
+
 from __future__ import annotations
 
 from datetime import datetime
@@ -86,15 +87,14 @@ class NewsTemplate(Base):
     admin browses all rows. Invariant: at most one row with
     ``published = FALSE`` at any time (the active draft).
     """
+
     __tablename__ = "news_template"
 
     id: Mapped[str] = mapped_column(String, primary_key=True)
     version: Mapped[int] = mapped_column(Integer, unique=True, nullable=False)
     intro: Mapped[str | None] = mapped_column(Text, nullable=True)
     content: Mapped[str | None] = mapped_column(Text, nullable=True)
-    published: Mapped[bool] = mapped_column(
-        Boolean, server_default=text("FALSE"), nullable=False
-    )
+    published: Mapped[bool] = mapped_column(Boolean, server_default=text("FALSE"), nullable=False)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         nullable=False,
@@ -109,9 +109,7 @@ class NewsTemplate(Base):
     published_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     published_by: Mapped[str | None] = mapped_column(String, nullable=True)
 
-    __table_args__ = (
-        Index("ix_news_template_pub_ver", "published", "version"),
-    )
+    __table_args__ = (Index("ix_news_template_pub_ver", "published", "version"),)
 
 
 # ----------------------------------------------------------------------------
@@ -124,8 +122,10 @@ class NewsTemplate(Base):
 # single table.
 # ----------------------------------------------------------------------------
 
+
 class ClaudeMdTemplate(Base):
     """Single-row table — ``id = 1`` always. Operator-edited CLAUDE.md."""
+
     __tablename__ = "claude_md_template"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=False)
@@ -140,6 +140,7 @@ class ClaudeMdTemplate(Base):
 
 class WelcomeTemplate(Base):
     """Single-row table — ``id = 1`` always. Welcome page content."""
+
     __tablename__ = "welcome_template"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=False)
@@ -154,6 +155,7 @@ class WelcomeTemplate(Base):
 
 class SetupBanner(Base):
     """Single-row table — ``id = 1`` always. Setup-banner content (admin)."""
+
     __tablename__ = "setup_banner"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=False)
@@ -170,6 +172,7 @@ class SessionExtractionState(Base):
     """Claude Code session ingestion checkpoint — keyed by session file path
     so the extractor can skip already-processed sessions on rerun.
     """
+
     __tablename__ = "session_extraction_state"
 
     session_file: Mapped[str] = mapped_column(String, primary_key=True)
@@ -182,6 +185,4 @@ class SessionExtractionState(Base):
     items_extracted: Mapped[int | None] = mapped_column(Integer, nullable=True)
     file_hash: Mapped[str | None] = mapped_column(String, nullable=True)
 
-    __table_args__ = (
-        Index("ix_session_extraction_state_username", "username"),
-    )
+    __table_args__ = (Index("ix_session_extraction_state_username", "username"),)

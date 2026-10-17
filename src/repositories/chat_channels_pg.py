@@ -316,6 +316,7 @@ class ChatChannelsPgRepository:
                 ).all()
             ]
             if seat_ids:
+                conn.execute(sa.text("DELETE FROM chat_broker_tickets WHERE session_id = ANY(:ids)"), {"ids": seat_ids})
                 conn.execute(
                     sa.text("DELETE FROM chat_message_feedback WHERE session_id = ANY(:ids)"), {"ids": seat_ids}
                 )
@@ -764,7 +765,7 @@ class ChatChannelsPgRepository:
                 conn.execute(
                     sa.text(
                         "SELECT t.* FROM chat_channel_turns t JOIN chat_sessions s ON s.channel_thread_id = t.thread_id "
-                        "WHERE s.id = :s AND t.status = 'running'"
+                        "WHERE s.id = :s AND s.archived = FALSE AND t.status = 'running'"
                     ),
                     {"s": session_id},
                 )
@@ -1029,7 +1030,8 @@ class ChatChannelsPgRepository:
     def seat_session_id(self, thread_id: str) -> str | None:
         with self._engine.connect() as conn:
             row = conn.execute(
-                sa.text("SELECT id FROM chat_sessions WHERE channel_thread_id = :t"), {"t": thread_id}
+                sa.text("SELECT id FROM chat_sessions WHERE channel_thread_id = :t AND archived = FALSE"),
+                {"t": thread_id},
             ).first()
         return row[0] if row else None
 
@@ -1059,7 +1061,8 @@ class ChatChannelsPgRepository:
             turn = self._turn_of(conn, turn_id)
             thread = self._lock_thread(conn, turn["thread_id"])
             current = conn.execute(
-                sa.text("SELECT id FROM chat_sessions WHERE channel_thread_id = :t"), {"t": thread["id"]}
+                sa.text("SELECT id FROM chat_sessions WHERE channel_thread_id = :t AND archived = FALSE"),
+                {"t": thread["id"]},
             ).first()
             retired: str | None = None
             if current is not None and not renew:
@@ -1067,15 +1070,14 @@ class ChatChannelsPgRepository:
             else:
                 if current is not None:
                     retired = current[0]
-                    conn.execute(sa.text("DELETE FROM chat_message_feedback WHERE session_id = :id"), {"id": retired})
+                    conn.execute(sa.text("DELETE FROM chat_broker_tickets WHERE session_id = :id"), {"id": retired})
                     conn.execute(
                         sa.text(
-                            "UPDATE llm_calls SET session_id = NULL, turn_id = NULL, user_id = NULL "
-                            "WHERE session_id = :id"
+                            "UPDATE chat_sessions SET archived = TRUE, sandbox_id = NULL, runner_pid = NULL, "
+                            "sandbox_paused_at = NULL WHERE id = :id"
                         ),
                         {"id": retired},
                     )
-                    conn.execute(sa.text("DELETE FROM chat_sessions WHERE id = :id"), {"id": retired})
                 conn.execute(
                     sa.text(
                         "INSERT INTO chat_sessions (id, user_email, surface, started_at, message_count, archived, "

@@ -806,6 +806,11 @@ def _admit_mention(manager: Any, thread_id: str, user: dict, channel: dict, mess
     engine = str(getattr(manager.config, "provider", "") or "")
     if engine not in CHANNEL_ENGINE_PROVIDERS:
         raise refuse(503, "channel_engine_unsupported", provider=engine)
+    if engine == "kai-agent":
+        from app.api.kai import _broker_mcp_enabled
+
+        if not _broker_mcp_enabled():
+            raise refuse(503, "channel_tools_unavailable", provider=engine)
     cap = _actor_cap_refusal(manager, user)
     if cap is not None:
         raise refuse(429, "concurrency_cap", **cap)

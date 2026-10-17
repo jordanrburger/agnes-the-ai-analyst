@@ -294,7 +294,9 @@ def _edited_values(current: dict, changes: dict[str, Any], now: datetime) -> dic
             raise MandateRefused("expires_in_the_past", 422)
         values["expires_at"] = expires
     amount = values.get("amount_atomic", current["amount_atomic"])
-    cap = values["per_purchase_cap_atomic"] if "per_purchase_cap_atomic" in values else current["per_purchase_cap_atomic"]
+    cap = (
+        values["per_purchase_cap_atomic"] if "per_purchase_cap_atomic" in values else current["per_purchase_cap_atomic"]
+    )
     if cap is not None and cap > amount:
         raise MandateRefused("invalid_amount", 422, "per_purchase_cap_usd exceeds amount_usd")
     return {k: v for k, v in values.items() if v != current[k]}
@@ -375,7 +377,9 @@ def update_mandate_for(
             now=now,
             widening=widening,
             spenders=resolved_spenders,
-            audit=ControlAudit(funding_user["id"], "wallet.mandate.updated", "mandate_terms", None, f"mandate:{mandate_id}"),
+            audit=ControlAudit(
+                funding_user["id"], "wallet.mandate.updated", "mandate_terms", None, f"mandate:{mandate_id}"
+            ),
         )
     except MandateNoChange:
         raise MandateRefused("no_changes", 422, "nothing in the request differs from the mandate") from None

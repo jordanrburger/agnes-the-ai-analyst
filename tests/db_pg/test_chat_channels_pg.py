@@ -27,6 +27,7 @@ def channels_on(monkeypatch):
         lambda name: True if name in ("agent_conversations", "chat_channels") else real(name),
     )
     monkeypatch.setenv("AGNES_CHAT_ENABLED", "true")
+    monkeypatch.setenv("KAI_BROKER_MCP_ENABLED", "true")
 
 
 @pytest.fixture
@@ -139,6 +140,7 @@ class FakeManager:
         self.sent: list[tuple[str, str, str | None, str | None]] = []
         self.killed: list[str] = []
         self.sinks: dict[str, object] = {}
+        self.seat_ids: list[str] = []
         self._repo = SimpleNamespace(session_total_tokens=lambda _seat: 0)
 
     def active_count_for_user(self, _email: str) -> int:
@@ -146,6 +148,9 @@ class FakeManager:
 
     def get_live(self, _chat_id):
         return None
+
+    def channel_seat_ids(self):
+        return list(self.seat_ids)
 
     async def attach(self, chat_id, sink, *, is_primary=True):
         self.sinks[chat_id] = sink
@@ -703,7 +708,7 @@ def test_the_prompt_always_carries_the_triggering_message_within_the_history_cap
 def test_a_failed_turn_leaves_no_context_behind_and_the_next_turn_gets_a_new_seat_with_the_questions(
     world, monkeypatch
 ):
-    from src.repositories import chat_channel_repo, chat_session_repo
+    from src.repositories import chat_channel_repo, chat_session_repo, table_registry_repo
 
     channel = _make_channel(world)
     thread = _thread(world, channel["id"])
@@ -722,10 +727,27 @@ def test_a_failed_turn_leaves_no_context_behind_and_the_next_turn_gets_a_new_sea
 
     new_seat = repo.seat_session_id(thread["id"])
     assert new_seat != failed_seat and failed_seat in manager.killed
-    assert chat_session_repo().get_session(failed_seat) is None
+    assert chat_session_repo().get_session(failed_seat).archived is True
     assert repo.get_turn(second)["seat_session_id"] == new_seat
     assert "Alice: @analyst one" in manager.sent[1][1] and "Alice: @analyst two" in manager.sent[1][1]
     assert repo.get_turn(second)["status"] == "done"
+
+    manager.answer = "third answer"
+    third = _mention(world, thread["id"], "alice", "@analyst three").json()["turn"]["id"]
+    _run_turn(manager, third)
+    assert repo.seat_session_id(thread["id"]) == new_seat
+    assert "second answer" not in manager.sent[2][1]
+
+    table_registry_repo().set_access_policy("t_sales", "user_email = $user_email", None, "admin1")
+    assert _call(world, "GET", f"/api/v1/chat-channels/{channel['id']}", "alice").json()["status"] == "sealed"
+    table_registry_repo().set_access_policy("t_sales", None, None, "admin1")
+    assert _call(world, "GET", f"/api/v1/chat-channels/{channel['id']}", "alice").json()["status"] == "open"
+    manager.answer = "fourth answer"
+    fourth = _mention(world, thread["id"], "alice", "@analyst explain your second option").json()["turn"]["id"]
+    _run_turn(manager, fourth)
+    assert repo.seat_session_id(thread["id"]) != new_seat
+    assert "You (your earlier answer): second answer" in manager.sent[3][1]
+    assert "You (your earlier answer): third answer" in manager.sent[3][1]
 
 
 def test_an_answer_whose_sink_closed_without_completing_is_never_published(world, monkeypatch):
@@ -888,6 +910,37 @@ def test_the_agent_losing_a_scope_item_starts_a_new_context_epoch(world):
     assert refreshed["context_epoch"] == epoch + 1 and refreshed["agent_gap"].startswith("agent_lost:")
 
 
+def test_erasing_a_channel_revokes_seat_tickets_and_the_gateway_sweep_kills_the_orphaned_seat(world, monkeypatch):
+    from app.chat.channel_turns import gate_broker_ticket, sweep_channel_turns
+    from src.repositories import ticket_repo
+
+    seat = _running_seat(world, monkeypatch)
+    ticket = ticket_repo().mint(seat.seat_id, "main")
+    assert gate_broker_ticket({"session_id": seat.seat_id, "scope": "main"}) is None
+
+    manager = FakeManager()
+    manager.seat_ids = [seat.seat_id]
+    _install_manager(monkeypatch, manager)
+    erased = _call(world, "DELETE", f"/api/v1/chat-channels/{seat.channel['id']}")
+    assert erased.status_code == 204
+
+    assert ticket_repo().resolve(ticket) is None
+    asyncio.run(sweep_channel_turns(manager))
+    assert manager.killed == [seat.seat_id]
+
+
+def test_a_kai_mention_is_refused_while_the_engine_tool_broker_is_off(world, monkeypatch):
+    channel = _make_channel(world)
+    thread = _thread(world, channel["id"])
+    _install_manager(monkeypatch, FakeManager())
+    monkeypatch.setenv("KAI_BROKER_MCP_ENABLED", "false")
+
+    refused = _mention(world, thread["id"])
+
+    assert refused.status_code == 503 and refused.json()["detail"]["code"] == "channel_tools_unavailable"
+    assert refused.json()["detail"]["message"]["body"].startswith("@analyst")
+
+
 def test_a_seat_on_the_kai_engine_is_served_only_the_channel_tools(world, monkeypatch):
     import gzip
     import io
@@ -910,6 +963,13 @@ def test_a_seat_on_the_kai_engine_is_served_only_the_channel_tools(world, monkey
 
     listed = rpc("tools/list").json()["result"]["tools"]
     assert {tool["name"] for tool in listed} == {tool.name for tool in CHANNEL_TOOLS}
+    assert all(tool["annotations"]["readOnlyHint"] is True for tool in listed)
+    odd = world.client.post(
+        "/api/kai/mcp",
+        headers=_auth(mcp_ticket),
+        json={"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": ["x"]}},
+    )
+    assert odd.status_code == 200 and odd.json()["result"]["protocolVersion"]
 
     unknown = rpc("tools/call", {"name": "remember", "arguments": {"text": "x"}}).json()
     assert unknown["error"]["code"] == -32602 and "result" not in unknown

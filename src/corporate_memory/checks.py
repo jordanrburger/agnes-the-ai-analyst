@@ -114,7 +114,9 @@ def request_item_rechecks(item_ids: Sequence[str]) -> dict:
     try:
         return _request_rechecks(ids)
     except Exception:
-        logger.warning("memory checks: a re-check request failed; the item is re-checked on its interval", exc_info=True)
+        logger.warning(
+            "memory checks: a re-check request failed; the item is re-checked on its interval", exc_info=True
+        )
         return {"status": "error", "reason": "internal_error", "item_ids": ids}
 
 

@@ -6,6 +6,7 @@ Python SDK. The SDK handles submit + poll + paginate against
 to `/v2/storage/.../workspaces/.../query` (that's the legacy Storage API
 workspace-query endpoint; it 404s on most Snowflake projects).
 """
+
 import json
 import os
 

@@ -138,7 +138,7 @@ class ChatSession(Base):
             "uq_chat_sessions_channel_thread",
             "channel_thread_id",
             unique=True,
-            postgresql_where=text("channel_thread_id IS NOT NULL"),
+            postgresql_where=text("channel_thread_id IS NOT NULL AND archived = FALSE"),
         ),
         Index(
             "idx_chat_sessions_agent_threads",

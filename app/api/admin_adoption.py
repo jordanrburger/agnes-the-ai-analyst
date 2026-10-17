@@ -177,7 +177,6 @@ class AdoptionUserTopToolsResponse(BaseModel):
     rows: list[AdoptionUserToolRow]
 
 
-
 def _cutoff(window: str) -> datetime:
     delta = _WINDOW_DELTAS.get(window) or _WINDOW_DELTAS["7d"]
     return datetime.now(timezone.utc) - delta

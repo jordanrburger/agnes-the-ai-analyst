@@ -2918,6 +2918,9 @@ class ChatManager:
         except Exception:
             logger.warning("channel turn sweep failed", exc_info=True)
 
+    def channel_seat_ids(self) -> list[str]:
+        return [chat_id for chat_id, live in list(self._live.items()) if getattr(live, "channel_seat", False)]
+
     async def _is_channel_seat_session(self, chat_id: str) -> bool:
         live = self._live.get(chat_id)
         if live is not None:

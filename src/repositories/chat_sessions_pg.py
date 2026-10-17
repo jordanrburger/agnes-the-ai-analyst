@@ -438,8 +438,7 @@ class ChatSessionPgRepository:
         with self._engine.begin() as conn:
             conn.execute(
                 sa.text(
-                    "UPDATE chat_sessions SET archived = TRUE, pinned_at = NULL "
-                    "WHERE id = :id AND agent_thread IS NULL"
+                    "UPDATE chat_sessions SET archived = TRUE, pinned_at = NULL WHERE id = :id AND agent_thread IS NULL"
                 ),
                 {"id": chat_id},
             )

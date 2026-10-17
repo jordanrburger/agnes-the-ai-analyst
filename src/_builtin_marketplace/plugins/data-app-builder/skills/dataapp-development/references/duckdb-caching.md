@@ -153,19 +153,21 @@ _row_count = 0
 _last_error = None
 _refreshing = False
 
-SNOWFLAKE_PULL_SQL = '''
+SNOWFLAKE_PULL_SQL = """
     SELECT "id" AS id, "name" AS name, "value" AS value
     FROM "in.c-bucket"."table"
-'''
+"""
+
 
 def init():
-    _con.execute('''
+    _con.execute("""
         CREATE TABLE IF NOT EXISTS items (
             id VARCHAR,
             name VARCHAR,
             value DOUBLE
         )
-    ''')
+    """)
+
 
 def refresh(run_snowflake, *, force=False):
     global _last_refresh, _row_count, _last_error, _refreshing
@@ -193,8 +195,10 @@ def refresh(run_snowflake, *, force=False):
         with _lock:
             _refreshing = False
 
+
 def query(sql):
     return _con.execute(sql).df()
+
 
 def status():
     return {

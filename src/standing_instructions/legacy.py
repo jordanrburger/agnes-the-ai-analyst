@@ -29,4 +29,3 @@ def sync_personal_agent_rules(agent_id: str, person_user_id: str) -> None:
         )
     except Exception:
         logger.warning("personal agent rules could not be synced into standing instructions", exc_info=True)
-

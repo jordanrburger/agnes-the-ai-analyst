@@ -18,10 +18,10 @@ Push computation to the database; never load raw data into the app. Show good vs
 ```python
 # BAD — load 2M rows, aggregate in Python
 df = execute_query("SELECT * FROM large_table")
-result = df.groupby('category').agg({'value': 'mean'})
+result = df.groupby("category").agg({"value": "mean"})
 
 # GOOD — aggregate in SQL, transfer only the summary
-query = f'''
+query = f"""
     SELECT
         "category",
         COUNT(*) as count,
@@ -30,7 +30,7 @@ query = f'''
     WHERE "date" >= CURRENT_DATE - INTERVAL '90 days'
         AND {get_filter_clause()}
     GROUP BY "category"
-'''
+"""
 result = execute_query(query)
 ```
 
@@ -55,16 +55,14 @@ Store filter selections somewhere stable so every page/view reads from the same 
 
 ```python
 # Initialize default
-if 'user_type_filter' not in st.session_state:
-    st.session_state.user_type_filter = 'External Users Only'
+if "user_type_filter" not in st.session_state:
+    st.session_state.user_type_filter = "External Users Only"
 
 # Create UI control
 option = st.sidebar.radio(
     "User type:",
-    options=['External Users Only', 'Keboola Users Only', 'All Users'],
-    index=['External Users Only', 'Keboola Users Only', 'All Users'].index(
-        st.session_state.user_type_filter
-    ),
+    options=["External Users Only", "Keboola Users Only", "All Users"],
+    index=["External Users Only", "Keboola Users Only", "All Users"].index(st.session_state.user_type_filter),
 )
 
 # Update + rerun on change
@@ -78,13 +76,13 @@ For multi-page apps, use a centralized filter-clause builder so every page modul
 ```python
 def get_user_type_filter_clause() -> str:
     """Return a SQL WHERE fragment for the current user-type filter, or empty string."""
-    if 'user_type_filter' not in st.session_state:
-        st.session_state.user_type_filter = 'External Users Only'
-    if st.session_state.user_type_filter == 'External Users Only':
-        return '"user_type" = \'External User\''
-    elif st.session_state.user_type_filter == 'Keboola Users Only':
-        return '"user_type" != \'External User\''
-    return ''  # All Users
+    if "user_type_filter" not in st.session_state:
+        st.session_state.user_type_filter = "External Users Only"
+    if st.session_state.user_type_filter == "External Users Only":
+        return "\"user_type\" = 'External User'"
+    elif st.session_state.user_type_filter == "Keboola Users Only":
+        return "\"user_type\" != 'External User'"
+    return ""  # All Users
 ```
 
 **Node.js + static frontend** — store filter selections in the URL search params: they survive reloads, work with browser back/forward, and are shareable. The frontend reads them and passes them as query params to `/api/*`; the backend reuses one filter-clause helper across every route.
@@ -157,17 +155,17 @@ utils/
 Global WHERE-clause-builder pattern — assemble per page:
 
 ```python
-where_parts = ['"status" = \'success\'', get_agent_filter_clause()]
+where_parts = ["\"status\" = 'success'", get_agent_filter_clause()]
 user_filter = get_user_type_filter_clause()
 if user_filter:
     where_parts.append(user_filter)
-where_clause = ' AND '.join(where_parts)
+where_clause = " AND ".join(where_parts)
 
-query = f'''
+query = f"""
     SELECT ...
     FROM {table_fqn}
     WHERE {where_clause}
-'''
+"""
 ```
 
 ### Node.js + static frontend
@@ -273,8 +271,10 @@ Streamlit:
 def format_currency(value: float) -> str:
     return f"${value:,.2f}"
 
+
 def format_percent(value: float) -> str:
     return f"{value * 100:.1f}%"
+
 
 def format_count(value: int) -> str:
     return f"{value:,}"

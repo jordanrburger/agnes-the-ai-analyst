@@ -250,9 +250,7 @@ class _Run:
         decided = proposal.get("decided_at")
         when = f" on {decided.date().isoformat()}" if decided else ""
         why = (
-            "suggested again on purpose"
-            if deliberate
-            else f"taught again by {new_users} other people in conversations"
+            "suggested again on purpose" if deliberate else f"taught again by {new_users} other people in conversations"
         )
         reason = f"Reopens rejected proposal {proposal_id}: {why} after it was rejected{when}."
         note = redact_contact_details(collapse(proposal.get("decision_note"), 300))
@@ -320,7 +318,9 @@ class _Run:
         self.stats["signals"] += 1
         if decision.statement_kind == STATEMENT_FINDING:
             self.stats["held_findings"] += 1
-        elif decision.action == "no_change" or (decision.action == "attach" and _target_kind(signal) != TARGET_KIND_MEMORY):
+        elif decision.action == "no_change" or (
+            decision.action == "attach" and _target_kind(signal) != TARGET_KIND_MEMORY
+        ):
             self.stats["no_change"] += 1
         elif decision.action == "attach" and decision.target_id:
             if not self._attach(decision.target_id, signal):
@@ -397,13 +397,18 @@ class _Run:
                     self._release(signals_repo, claimed[index:], refund=True)
                     raise
                 except Exception:
-                    logger.exception("memory-improvement: direct signal %s failed; it will be released at the end of the run", signal["id"])
+                    logger.exception(
+                        "memory-improvement: direct signal %s failed; it will be released at the end of the run",
+                        signal["id"],
+                    )
                     failed.append(signal)
                     continue
                 if not signals_repo.mark_direct_consumed(
                     signal["id"], claimed_until=signal["claimed_until"], proposal_id=proposal_id
                 ):
-                    logger.warning("memory-improvement: direct signal %s was claimed by another run; not counted", signal["id"])
+                    logger.warning(
+                        "memory-improvement: direct signal %s was claimed by another run; not counted", signal["id"]
+                    )
                     continue
                 self.stats["direct_signals"] += 1
                 budget -= 1

@@ -779,6 +779,7 @@ def filter_due_tables(
             )
     return out
 
+
 _DAY_NAMES = (
     "Sunday",
     "Monday",
@@ -862,10 +863,7 @@ def describe_schedule(schedule: str | None) -> str:
             return f"Weekends at {at} UTC"
         days = dow.split(",")
         if all(d.isdigit() and 0 <= int(d) <= 6 for d in days):
-            names = [
-                _DAY_NAMES[int(d)] + "s"
-                for d in sorted(set(days), key=lambda d: (int(d) + 6) % 7)
-            ]
+            names = [_DAY_NAMES[int(d)] + "s" for d in sorted(set(days), key=lambda d: (int(d) + 6) % 7)]
             return f"{_and_join(names)} at {at} UTC"
         return raw
     if dom.isdigit() and dow == "*":

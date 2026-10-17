@@ -223,8 +223,7 @@ class PersonalAgentDigestsPgRepository:
     def mark_delivered_on(self, conn: Connection, digest_id: str, now: datetime) -> None:
         conn.execute(
             sa.text(
-                "UPDATE personal_agent_digest_items SET state = 'delivered' "
-                "WHERE digest_id = :id AND state = 'claimed'"
+                "UPDATE personal_agent_digest_items SET state = 'delivered' WHERE digest_id = :id AND state = 'claimed'"
             ),
             {"id": digest_id},
         )

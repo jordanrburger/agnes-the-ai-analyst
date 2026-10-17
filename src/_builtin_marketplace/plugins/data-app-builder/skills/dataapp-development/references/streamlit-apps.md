@@ -142,9 +142,11 @@ Streamlit reruns the script top-to-bottom on every user interaction. If you cons
 import streamlit as st
 from storage import Storage  # the wrapper from storage-access.md §Wrap the SDK in a single module
 
+
 @st.cache_resource
 def get_storage() -> Storage:
     return Storage()
+
 
 storage = get_storage()
 # Snowflake quoting; on BigQuery use `out_c_data_app`.`mvc-crashes` — see storage-access.md
@@ -191,9 +193,9 @@ The key pattern for keeping prod and local in sync is **read config from env fir
 import os
 import streamlit as st
 
-kbc_token = os.environ.get('KBC_TOKEN') or st.secrets.get('KBC_TOKEN')
-kbc_url = os.environ.get('KBC_URL') or st.secrets.get('KBC_URL')
-workspace_id = os.environ.get('WORKSPACE_ID') or st.secrets.get('WORKSPACE_ID')
+kbc_token = os.environ.get("KBC_TOKEN") or st.secrets.get("KBC_TOKEN")
+kbc_url = os.environ.get("KBC_URL") or st.secrets.get("KBC_URL")
+workspace_id = os.environ.get("WORKSPACE_ID") or st.secrets.get("WORKSPACE_ID")
 ```
 
 In Keboola the env vars are populated from `dataApp.secrets` and the first lookup wins. Locally, env vars are typically unset, so the code falls through to `st.secrets`, which Streamlit loads from `.streamlit/secrets.toml`. Same module, both environments, no `if PRODUCTION:` branching.
@@ -234,6 +236,7 @@ def log_exceptions(func):
         except Exception as e:
             logger.error(f"Unhandled exception: {e}", exc_info=True)
             raise  # re-raise so Streamlit still shows it in the UI
+
     return wrapper
 
 

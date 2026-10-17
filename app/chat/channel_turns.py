@@ -260,6 +260,18 @@ async def _reconcile_local_tasks(manager: Any, repo: Any) -> None:
             await _teardown_turn(manager, current)
 
 
+async def _kill_orphaned_seats(manager: Any) -> None:
+    from src.repositories import chat_session_repo
+
+    for seat_id in manager.channel_seat_ids():
+        session = await asyncio.to_thread(chat_session_repo().get_session, seat_id)
+        if session is None or getattr(session, "archived", False):
+            try:
+                await manager.kill(seat_id, reason="channel_seat_gone")
+            except Exception:
+                logger.warning("channel seat teardown failed for %s", seat_id, exc_info=True)
+
+
 async def sweep_channel_turns(manager: Any) -> None:
     from src.chat_channels.rules import build_channel_principal, reconcile_channel
     from src.repositories import chat_channel_repo
@@ -269,6 +281,7 @@ async def sweep_channel_turns(manager: Any) -> None:
     if expired:
         await revoke_cancelled_turns(manager, expired)
     await _reconcile_local_tasks(manager, repo)
+    await _kill_orphaned_seats(manager)
     running = await asyncio.to_thread(repo.running_turns)
     for channel_id in dict.fromkeys(turn["channel_id"] for turn in running):
         try:
@@ -314,8 +327,12 @@ def _build_prompt(turn: dict) -> tuple[str, int]:
         turn["thread_id"], after_seq=fed, upto_seq=upto, limit=PROMPT_HISTORY_MAX_MESSAGES
     )
     fed_upto = max([fed, upto])
+    fresh_seat = fed == 0
     lines: list[str] = []
     for message in messages:
+        if message["author_kind"] == "agent" and fresh_seat:
+            lines.append(f"You (your earlier answer): {_clean_body(message['body'])}")
+            continue
         if message["author_kind"] != "person":
             continue
         author = names.get(message["author_user_id"]) or _display_name(
@@ -330,7 +347,11 @@ def _build_prompt(turn: dict) -> tuple[str, int]:
     parts = [f'[Team channel "{_display_name({"name": channel["name"]})}"] Members: {roster}.']
     if description:
         parts.append(f"About this channel: {description}")
-    parts.append("Messages in this thread since your last answer:")
+    parts.append(
+        "Messages in this thread so far, including your earlier answers:"
+        if fresh_seat
+        else "Messages in this thread since your last answer:"
+    )
     parts.append(history or "(none)")
     parts.append(f"{actor_name} mentioned you. Answer them, using only the data your tools show you.")
     return "\n\n".join(parts), fed_upto

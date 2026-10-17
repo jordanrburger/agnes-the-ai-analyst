@@ -7,6 +7,7 @@ Mirrors:
   - ``bq_metadata_cache``   (src/db.py:689-710)
   - ``user_sync_settings``  (src/db.py:116-124)
 """
+
 from __future__ import annotations
 
 from datetime import datetime
@@ -37,12 +38,8 @@ class ColumnMetadata(Base):
     column_name: Mapped[str] = mapped_column(String, nullable=False)
     basetype: Mapped[str | None] = mapped_column(String, nullable=True)
     description: Mapped[str | None] = mapped_column(String, nullable=True)
-    confidence: Mapped[str] = mapped_column(
-        String, server_default=text("'manual'"), nullable=False
-    )
-    source: Mapped[str] = mapped_column(
-        String, server_default=text("'manual'"), nullable=False
-    )
+    confidence: Mapped[str] = mapped_column(String, server_default=text("'manual'"), nullable=False)
+    source: Mapped[str] = mapped_column(String, server_default=text("'manual'"), nullable=False)
     # v125 (0085_column_meta_source_ref): per-connection provenance,
     # mirrors metric_definitions/glossary_terms.source_ref (v107).
     source_ref: Mapped[str | None] = mapped_column(String, nullable=True)
@@ -78,12 +75,8 @@ class UserSyncSettings(Base):
 
     user_id: Mapped[str] = mapped_column(String, nullable=False)
     dataset: Mapped[str] = mapped_column(String, nullable=False)
-    enabled: Mapped[bool] = mapped_column(
-        Boolean, server_default=text("FALSE"), nullable=False
-    )
-    table_mode: Mapped[str] = mapped_column(
-        String, server_default=text("'all'"), nullable=False
-    )
+    enabled: Mapped[bool] = mapped_column(Boolean, server_default=text("FALSE"), nullable=False)
+    table_mode: Mapped[str] = mapped_column(String, server_default=text("'all'"), nullable=False)
     tables: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
     updated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 

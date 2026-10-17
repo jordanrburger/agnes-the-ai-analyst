@@ -1,4 +1,5 @@
 """Minimal Python data app — Flask on internal port 5000."""
+
 import os
 from flask import Flask, jsonify
 

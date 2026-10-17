@@ -251,9 +251,7 @@ class S3ObjectStore:
         )
 
         if timeout_s is not None:
-            client_kwargs["config"] = client_kwargs["config"].merge(
-                _timeout_config(timeout_s)
-            )
+            client_kwargs["config"] = client_kwargs["config"].merge(_timeout_config(timeout_s))
 
         self._client = boto3.client("s3", **client_kwargs)
 
