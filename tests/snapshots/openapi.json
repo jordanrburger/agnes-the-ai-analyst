@@ -162422,7 +162422,7 @@
     },
     "/api/v1/chat-channel-threads/{thread_id}/state": {
       "get": {
-        "description": "The content-free state of a thread for a client that polls: its last message number, the caller's read position, whether it is closed, and the turn running in it, if any. It checks the switch, the credential and the caller's live membership on every call; whether the caller may read the channel's data right now is answered from a cache of at most a minute, so a change is seen by the next call to `messages`, which always checks. A client reads the messages only when this state moved.",
+        "description": "The content-free state of a thread for a client that polls: its last message number, the caller's read position, whether it is closed, and the turn running in it, if any. It checks the switch, the credential and the caller's live membership on every call; a grant to read the channel's data is remembered for at most a minute, so a change that takes it away is seen by the next call to `messages`, which always checks, while a refusal is never remembered and is lifted by the next call once access is back. A client reads the messages only when this state moved.",
         "operationId": "get_thread_state_api_v1_chat_channel_threads__thread_id__state_get",
         "parameters": [
           {

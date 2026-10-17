@@ -995,14 +995,15 @@ def _cached_readable_refusal(channel_id: str, user_id: str) -> str | None:
     if channel is None:
         return "channel_not_found"
     refusal = rules.readable_refusal(channel, user_id, repo.list_scope_items(channel_id))
-    code = refusal[0] if refusal is not None else None
-    _readable_refusals.put(key, code)
-    return code
+    if refusal is not None:
+        return refusal[0]
+    _readable_refusals.put(key, None)
+    return None
 
 
 @router.get("/chat-channel-threads/{thread_id}/state", response_model=ChatChannelThreadStateOut)
 def get_thread_state(thread_id: str, user: dict = Depends(_person)) -> dict:
-    """The content-free state of a thread for a client that polls: its last message number, the caller's read position, whether it is closed, and the turn running in it, if any. It checks the switch, the credential and the caller's live membership on every call; whether the caller may read the channel's data right now is answered from a cache of at most a minute, so a change is seen by the next call to `messages`, which always checks. A client reads the messages only when this state moved."""
+    """The content-free state of a thread for a client that polls: its last message number, the caller's read position, whether it is closed, and the turn running in it, if any. It checks the switch, the credential and the caller's live membership on every call; a grant to read the channel's data is remembered for at most a minute, so a change that takes it away is seen by the next call to `messages`, which always checks, while a refusal is never remembered and is lifted by the next call once access is back. A client reads the messages only when this state moved."""
     state = chat_channel_repo().thread_state(thread_id, user["id"])
     if state is None:
         raise _error(404, "thread_not_found")

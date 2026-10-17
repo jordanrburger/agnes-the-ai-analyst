@@ -1380,3 +1380,20 @@ def test_thread_state_is_content_free_and_goes_dark_for_anyone_who_is_not_a_live
     gone = _call(world, "GET", path, "bob")
     assert gone.status_code == 404 and gone.json() == outsider.json()
     assert "secret plan" not in gone.text
+
+
+def test_a_refused_thread_state_is_not_remembered_once_access_is_back(world):
+    from src.repositories import user_group_members_repo
+
+    channel = _make_channel(world)
+    channel_id = channel["id"]
+    _add_member(world, channel_id, "bob")
+    thread = _thread(world, channel_id)
+    path = f"/api/v1/chat-channel-threads/{thread['id']}/state"
+    user_group_members_repo().remove_member(world.people["bob"].id, world.data_group_id)
+
+    refused = _call(world, "GET", path, "bob")
+    assert refused.status_code == 409 and refused.json()["detail"]["code"] == "channel_scope_not_shared"
+
+    _grant_scope(world, "bob")
+    assert _call(world, "GET", path, "bob").status_code == 200
