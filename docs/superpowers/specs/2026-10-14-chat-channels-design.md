@@ -3,7 +3,9 @@
 Status: approved 2026-10-15. Jordan accepted all four rulings in §2 as
 recommended (R1 declared shared floor, R2 no per-person data and Ask Privately,
 R3 `chat_channel` memory scopes as the M10 amendment, R4 outside-readers mode).
-Building waits until after the 26 Oct Company Brain evidence review.
+Shared conversations with agents are built behind a feature flag, default off,
+as part of the agent conversations work
+([`2026-10-17-team-conversations-design.md`](2026-10-17-team-conversations-design.md)).
 
 Part of the Company Brain effort: Blueprint v5 §09 item 10 ("Channels"), from
 Jordan's 14 Oct whiteboard box "Multi-Agents + User(s) = 'Channel' → same
