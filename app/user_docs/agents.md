@@ -366,7 +366,11 @@ email arrives as before. If your agent is paused or its allowance for the month
 is used up at that moment, you get the usual notice and the agent leaves that
 mention or share alone, also after it resumes.
 
-To tell it what matters to you, chat with it and ask: "tell me when the pricing
+Where your administrator has turned on
+[standing instructions](/documentation/standing-instructions), your rules are
+standing instructions instead: the agent records what you ask at once and there
+is nothing to confirm. Otherwise, to tell it what matters to you, chat with it
+and ask: "tell me when the pricing
 artifact changes". It proposes the rule and you see the exact wording. The rule
 only takes effect when you confirm it yourself, outside the chat: run
 `agnes personal-agent rules` to list your rules and the proposals waiting for

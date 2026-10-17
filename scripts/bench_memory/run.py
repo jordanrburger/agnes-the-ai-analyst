@@ -18,6 +18,7 @@ from scripts.bench_memory import agnes, locomo, longmemeval, retrieval, scoring
 from scripts.bench_memory import answer as answerer
 from scripts.bench_memory.budget import Unlimited
 from scripts.bench_memory.items import Item, Question
+from scripts.bench_memory.refusal import ProviderRefused, map_until_refused, raise_if_refused
 
 NOTEBOOK_ARMS = ("b1", "b1i")
 CONTEXT_ARMS = ("a0", "a1", "a2", "b1", "b1i")
@@ -154,7 +155,8 @@ def _relay_with_retry(settings: Settings, user: agnes.BenchUser, prompt: str) ->
     for attempt, pause in enumerate(RELAY_BACKOFF_S):
         try:
             return agnes.relay(settings.base_url, user, prompt, timeout_s=settings.relay_timeout_s)
-        except Exception:
+        except Exception as exc:  # noqa: BLE001
+            raise_if_refused(exc)
             if attempt == len(RELAY_BACKOFF_S) - 1:
                 raise
             time.sleep(pause)
@@ -179,6 +181,8 @@ def _ingest_item(settings: Settings, admin: agnes.Admin, user: agnes.BenchUser, 
         try:
             result = _relay_with_retry(settings, user, item.relay(session, instructed=arm == "b1i"))
             status, error = "ok", None
+        except ProviderRefused:
+            raise
         except Exception as exc:  # noqa: BLE001
             result, status, error = {}, "error", str(exc)[:500]
         row: dict[str, Any] = {
@@ -223,6 +227,8 @@ def _e2e_item(settings: Settings, admin: agnes.Admin, user: agnes.BenchUser, ite
         try:
             result = _relay_with_retry(settings, user, f"On {question.today}: {question.question}")
             response, error = str(result.get("answer") or "").strip(), None
+        except ProviderRefused:
+            raise
         except Exception as exc:  # noqa: BLE001
             response, error = "", str(exc)[:300]
             ok = False
@@ -267,14 +273,21 @@ def _ingest_arms(settings: Settings, admin: agnes.Admin, pool: list[agnes.BenchU
         work: queue.Queue[Item] = queue.Queue()
         for item in items:
             work.put(item)
+        refused = threading.Event()
 
-        def worker(user: agnes.BenchUser, arm: str = arm, work: queue.Queue[Item] = work) -> None:
-            while True:
+        def worker(
+            user: agnes.BenchUser, arm: str = arm, work: queue.Queue[Item] = work, refused: threading.Event = refused
+        ) -> None:
+            while not refused.is_set():
                 try:
                     item = work.get_nowait()
                 except queue.Empty:
                     return
-                _ingest_item(settings, admin, user, arm, item)
+                try:
+                    _ingest_item(settings, admin, user, arm, item)
+                except ProviderRefused:
+                    refused.set()
+                    raise
 
         with ThreadPoolExecutor(max_workers=len(pool)) as executor:
             list(executor.map(worker, pool))
@@ -356,19 +369,23 @@ def answer(settings: Settings, items: list[Item], arm: str) -> None:
                 response = answerer.answer(extractor, context=text, today=question.today, question=question.question)
                 error = None
             except Exception as exc:  # noqa: BLE001
+                raise_if_refused(exc)
                 response, error = "", str(exc)[:300]
         settings.budget.settle("answer", estimate)
         return _answer_row(item, question, response, error, len(text)) | extra
 
-    with ThreadPoolExecutor(max_workers=settings.workers) as executor:
-        for row in executor.map(one, pending):
-            if row is not None:
-                append_jsonl(path, row)
+    for row in map_until_refused(settings.workers, one, pending):
+        if row is not None:
+            append_jsonl(path, row)
     print(f"{arm}: answered {len(pending)} questions", flush=True)
 
 
 def _judge_error(exc: Exception) -> dict:
     return {"correct": False, "label": "ERROR", "reasoning": str(exc)[:300]}
+
+
+def _unanswered(row: dict) -> dict:
+    return {"correct": False, "label": "ERROR", "reasoning": f"not judged, the answer errored: {row['error']}"[:300]}
 
 
 def _judge_row(extractor: Any, row: dict, reuse_j: dict | None = None) -> dict:
@@ -398,6 +415,7 @@ def locomo_verdicts(extractor: Any, row: dict, reuse_j: dict | None = None) -> d
     try:
         strict = scoring.strict_judge(extractor, question=row["question"], answer=row["gold"], response=row["response"])
     except Exception as exc:  # noqa: BLE001
+        raise_if_refused(exc)
         strict = _judge_error(exc)
     return {"j": verdict, "strict": strict}
 
@@ -445,18 +463,20 @@ def judge(settings: Settings, arm: str) -> None:
     extractor = _extractor(settings.judge_model)
 
     def one(row: dict) -> dict:
+        if row.get("error"):
+            return row | {"j": _unanswered(row), "f1": None, "judge_key": current_judge}
         estimate = settings.budget.reserve("judge")
         with llm_context(workload="memory_benchmark", purpose=f"judge:{arm}"):
             try:
                 judged = _judge_row(extractor, row, kept_j(row)) | {"judge_key": current_judge}
             except Exception as exc:  # noqa: BLE001
+                raise_if_refused(exc)
                 judged = row | {"j": _judge_error(exc), "f1": None}
         settings.budget.settle("judge", estimate)
         return judged
 
-    with ThreadPoolExecutor(max_workers=settings.workers) as executor:
-        for row in executor.map(one, pending):
-            append_jsonl(path, row)
+    for row in map_until_refused(settings.workers, one, pending):
+        append_jsonl(path, row)
     print(f"{arm}: judged {len(pending)} answers", flush=True)
 
 
@@ -490,6 +510,8 @@ def diagnose(settings: Settings, items: list[Item], arm: str) -> None:
         key = verdict_key(row)
         if row["j"]["correct"]:
             return {"question_id": row["question_id"], "outcome": "correct", "verdict_key": key}
+        if row["j"]["label"] == "ERROR":
+            return {"question_id": row["question_id"], "outcome": "not judged", "verdict_key": key}
         if row["abstention"]:
             return {"question_id": row["question_id"], "outcome": "abstention missed", "verdict_key": key}
         directory = _item_dir(settings, arm, by_id[row["item_id"]])
@@ -498,12 +520,12 @@ def diagnose(settings: Settings, items: list[Item], arm: str) -> None:
             try:
                 outcome = _classify(extractor, row, directory)
             except Exception as exc:  # noqa: BLE001
+                raise_if_refused(exc)
                 outcome = f"diagnosis error: {str(exc)[:120]}"
         settings.budget.settle("diagnose", estimate)
         return {"question_id": row["question_id"], "outcome": outcome, "verdict_key": key}
 
     pending = [row for row in judged if row["item_id"] in by_id and done.get(row["question_id"]) != verdict_key(row)]
-    with ThreadPoolExecutor(max_workers=settings.workers) as executor:
-        for result in executor.map(one, pending):
-            append_jsonl(path, result)
+    for result in map_until_refused(settings.workers, one, pending):
+        append_jsonl(path, result)
     print(f"{arm}: diagnosed {len(pending)} answers", flush=True)

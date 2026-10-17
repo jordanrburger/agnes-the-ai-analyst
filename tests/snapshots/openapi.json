@@ -16015,40 +16015,180 @@
         "title": "CancelResponse",
         "type": "object"
       },
+      "CaptureBody": {
+        "properties": {
+          "message_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Message Id"
+          }
+        },
+        "title": "CaptureBody",
+        "type": "object"
+      },
+      "CaptureChangeOut": {
+        "properties": {
+          "action": {
+            "title": "Action",
+            "type": "string"
+          },
+          "agent_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Agent Id"
+          },
+          "instruction_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Instruction Id"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "revision_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Revision Id"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "text": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Text"
+          }
+        },
+        "required": [
+          "status",
+          "action"
+        ],
+        "title": "CaptureChangeOut",
+        "type": "object"
+      },
       "CaptureHealthOut": {
         "properties": {
           "abandoned": {
+            "description": "References on captures abandoned after repeated failures.",
             "title": "Abandoned",
+            "type": "integer"
+          },
+          "abandoned_conversations": {
+            "description": "Conversations whose capture was abandoned.",
+            "title": "Abandoned Conversations",
             "type": "integer"
           },
           "dropped": {
             "additionalProperties": {
               "type": "integer"
             },
+            "description": "References the signal pass dropped, by reason.",
             "title": "Dropped",
             "type": "object"
           },
           "pending": {
+            "description": "References on captures waiting for a retry.",
             "title": "Pending",
             "type": "integer"
           },
+          "pending_conversations": {
+            "description": "Conversations whose capture is waiting for a retry.",
+            "title": "Pending Conversations",
+            "type": "integer"
+          },
+          "questions": {
+            "description": "Missing-knowledge references stored as Open Knowledge Questions.",
+            "title": "Questions",
+            "type": "integer"
+          },
           "refs": {
+            "description": "Knowledge-signal references found in conversations; the sum of every bucket below.",
             "title": "Refs",
             "type": "integer"
           },
           "stored": {
+            "description": "References stored as memory signals.",
             "title": "Stored",
+            "type": "integer"
+          },
+          "untracked": {
+            "description": "References on captures stored before per-reference outcomes were recorded.",
+            "title": "Untracked",
             "type": "integer"
           }
         },
         "required": [
           "refs",
           "stored",
+          "questions",
           "dropped",
           "pending",
-          "abandoned"
+          "abandoned",
+          "untracked",
+          "pending_conversations",
+          "abandoned_conversations"
         ],
         "title": "CaptureHealthOut",
+        "type": "object"
+      },
+      "CaptureOut": {
+        "properties": {
+          "changes": {
+            "items": {
+              "$ref": "#/components/schemas/CaptureChangeOut"
+            },
+            "title": "Changes",
+            "type": "array"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status",
+          "changes"
+        ],
+        "title": "CaptureOut",
         "type": "object"
       },
       "CatalogParentPackage": {
@@ -38373,6 +38513,21 @@
         "title": "InstructionArtifactResponse",
         "type": "object"
       },
+      "InstructionBody": {
+        "properties": {
+          "text": {
+            "maxLength": 4000,
+            "minLength": 1,
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "text"
+        ],
+        "title": "InstructionBody",
+        "type": "object"
+      },
       "InstructionEditor": {
         "description": "A person or group who can change the agent's behaviour by editing its instruction artifact.",
         "properties": {
@@ -38395,6 +38550,95 @@
           "name"
         ],
         "title": "InstructionEditor",
+        "type": "object"
+      },
+      "InstructionListOut": {
+        "properties": {
+          "data": {
+            "items": {
+              "$ref": "#/components/schemas/InstructionOut"
+            },
+            "title": "Data",
+            "type": "array"
+          },
+          "is_agent_owner": {
+            "title": "Is Agent Owner",
+            "type": "boolean"
+          },
+          "limits": {
+            "$ref": "#/components/schemas/LimitsOut"
+          },
+          "shared_with_you": {
+            "items": {
+              "$ref": "#/components/schemas/SharedWithYouOut"
+            },
+            "title": "Shared With You",
+            "type": "array"
+          },
+          "source": {
+            "const": "server",
+            "default": "server",
+            "title": "Source",
+            "type": "string"
+          }
+        },
+        "required": [
+          "data",
+          "shared_with_you",
+          "limits",
+          "is_agent_owner"
+        ],
+        "title": "InstructionListOut",
+        "type": "object"
+      },
+      "InstructionOut": {
+        "properties": {
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "revision_id": {
+            "title": "Revision Id",
+            "type": "string"
+          },
+          "shared": {
+            "title": "Shared",
+            "type": "boolean"
+          },
+          "shared_outdated": {
+            "title": "Shared Outdated",
+            "type": "boolean"
+          },
+          "source": {
+            "title": "Source",
+            "type": "string"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "text",
+          "revision_id",
+          "source",
+          "shared",
+          "shared_outdated",
+          "created_at",
+          "updated_at"
+        ],
+        "title": "InstructionOut",
         "type": "object"
       },
       "IntrospectedTool": {
@@ -40793,6 +41037,34 @@
           "items"
         ],
         "title": "LibraryPreviewSection",
+        "type": "object"
+      },
+      "LimitsOut": {
+        "properties": {
+          "chars": {
+            "title": "Chars",
+            "type": "integer"
+          },
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          },
+          "max_chars": {
+            "title": "Max Chars",
+            "type": "integer"
+          },
+          "max_count": {
+            "title": "Max Count",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "max_count",
+          "max_chars",
+          "count",
+          "chars"
+        ],
+        "title": "LimitsOut",
         "type": "object"
       },
       "LinkedProjectionSummary": {
@@ -52957,6 +53229,9 @@
             },
             "title": "Stages",
             "type": "array"
+          },
+          "unbacked_evidence": {
+            "$ref": "#/components/schemas/UnbackedEvidenceOut"
           }
         },
         "required": [
@@ -52969,7 +53244,8 @@
           "judgement",
           "embeddings",
           "kai",
-          "captures"
+          "captures",
+          "unbacked_evidence"
         ],
         "title": "PipelineOut",
         "type": "object"
@@ -57428,6 +57704,29 @@
           "content"
         ],
         "title": "RememberBody",
+        "type": "object"
+      },
+      "RemovedOut": {
+        "properties": {
+          "instruction_id": {
+            "title": "Instruction Id",
+            "type": "string"
+          },
+          "revision_id": {
+            "title": "Revision Id",
+            "type": "string"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "instruction_id",
+          "revision_id",
+          "text"
+        ],
+        "title": "RemovedOut",
         "type": "object"
       },
       "RenameSessionBody": {
@@ -67181,6 +67480,24 @@
         "title": "ShareUserOut",
         "type": "object"
       },
+      "SharedWithYouOut": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "text"
+        ],
+        "title": "SharedWithYouOut",
+        "type": "object"
+      },
       "SharingBody": {
         "properties": {
           "sharing": {
@@ -75259,6 +75576,85 @@
           "comments"
         ],
         "title": "UiPreviewSummary",
+        "type": "object"
+      },
+      "UnbackedEvidenceOut": {
+        "properties": {
+          "count": {
+            "description": "Open memory proposals with live signal evidence that no stored signal of its conversation backs.",
+            "title": "Count",
+            "type": "integer"
+          },
+          "proposals": {
+            "description": "The oldest of those proposals, at most 100.",
+            "items": {
+              "$ref": "#/components/schemas/UnbackedProposalOut"
+            },
+            "title": "Proposals",
+            "type": "array"
+          }
+        },
+        "required": [
+          "count",
+          "proposals"
+        ],
+        "title": "UnbackedEvidenceOut",
+        "type": "object"
+      },
+      "UnbackedProposalOut": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "subject": {
+            "title": "Subject",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "subject",
+          "status"
+        ],
+        "title": "UnbackedProposalOut",
+        "type": "object"
+      },
+      "UndoOut": {
+        "properties": {
+          "instruction_id": {
+            "title": "Instruction Id",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "active",
+              "removed"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "text": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Text"
+          }
+        },
+        "required": [
+          "instruction_id",
+          "status"
+        ],
+        "title": "UndoOut",
         "type": "object"
       },
       "UnfreezeBody": {
@@ -145406,7 +145802,7 @@
     },
     "/api/memory/pipeline": {
       "get": {
-        "description": "Corporate memory's loop health for the last `days` days: runs per stage, cost per purpose, signal volume, knowledge-signal references found against signals stored (with drop reasons, pending and abandoned captures), how reviewers judged each signal kind, and whether embeddings or the lexical fallback are in use. Admin only.",
+        "description": "Corporate memory's loop health for the last `days` days: runs per stage, cost per purpose, signal volume, knowledge-signal references found against signals stored, Open Knowledge Questions, drops by reason, pending, abandoned and pre-tracking references, which add up to the references found, open proposals whose signal evidence no stored signal backs, how reviewers judged each signal kind, and whether embeddings or the lexical fallback are in use. Admin only.",
         "operationId": "memory_pipeline_api_memory_pipeline_get",
         "parameters": [
           {
@@ -157833,6 +158229,513 @@
         ]
       }
     },
+    "/api/v1/agents/{agent_id}/standing-instruction-revisions/{revision_id}/undo": {
+      "post": {
+        "description": "Undo one change to the caller's standing instructions: an addition is removed, an edit is reverted, a removal is restored. `409 undo_superseded` when a later change exists and `409 already_undone` when it was undone before.",
+        "operationId": "undo_standing_instruction_api_v1_agents__agent_id__standing_instruction_revisions__revision_id__undo_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "revision_id",
+            "required": true,
+            "schema": {
+              "title": "Revision Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "agent_id",
+            "required": true,
+            "schema": {
+              "title": "Agent Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UndoOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Undo Standing Instruction",
+        "tags": [
+          "standing-instructions"
+        ]
+      }
+    },
+    "/api/v1/agents/{agent_id}/standing-instructions": {
+      "get": {
+        "description": "The caller's own standing instructions for this agent, with the limits they live under and, when the caller is not the agent's owner, the ones the owner shared with everyone who uses it. Another person's instructions are never listed.",
+        "operationId": "list_standing_instructions_api_v1_agents__agent_id__standing_instructions_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "agent_id",
+            "required": true,
+            "schema": {
+              "title": "Agent Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InstructionListOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Standing Instructions",
+        "tags": [
+          "standing-instructions"
+        ]
+      },
+      "post": {
+        "description": "Add a standing instruction for the caller on this agent, in the caller's own words. `409 too_many_instructions` and `409 instructions_too_long` when the limits are reached.",
+        "operationId": "add_standing_instruction_api_v1_agents__agent_id__standing_instructions_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "agent_id",
+            "required": true,
+            "schema": {
+              "title": "Agent Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/InstructionBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InstructionOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Add Standing Instruction",
+        "tags": [
+          "standing-instructions"
+        ]
+      }
+    },
+    "/api/v1/agents/{agent_id}/standing-instructions/{instruction_id}": {
+      "delete": {
+        "description": "Remove one of the caller's standing instructions. The answer names the revision to undo the removal with.",
+        "operationId": "remove_standing_instruction_api_v1_agents__agent_id__standing_instructions__instruction_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "instruction_id",
+            "required": true,
+            "schema": {
+              "title": "Instruction Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "agent_id",
+            "required": true,
+            "schema": {
+              "title": "Agent Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RemovedOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Remove Standing Instruction",
+        "tags": [
+          "standing-instructions"
+        ]
+      },
+      "patch": {
+        "description": "Replace the text of one of the caller's standing instructions; the earlier text stays in its history. `404 instruction_not_found` for an instruction that is not the caller's.",
+        "operationId": "edit_standing_instruction_api_v1_agents__agent_id__standing_instructions__instruction_id__patch",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "instruction_id",
+            "required": true,
+            "schema": {
+              "title": "Instruction Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "agent_id",
+            "required": true,
+            "schema": {
+              "title": "Agent Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/InstructionBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InstructionOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Edit Standing Instruction",
+        "tags": [
+          "standing-instructions"
+        ]
+      }
+    },
+    "/api/v1/agents/{agent_id}/standing-instructions/{instruction_id}/sharing": {
+      "delete": {
+        "description": "Stop sharing one of the agent owner's instructions.",
+        "operationId": "unshare_standing_instruction_api_v1_agents__agent_id__standing_instructions__instruction_id__sharing_delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "instruction_id",
+            "required": true,
+            "schema": {
+              "title": "Instruction Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "agent_id",
+            "required": true,
+            "schema": {
+              "title": "Agent Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Unshare Standing Instruction",
+        "tags": [
+          "standing-instructions"
+        ]
+      },
+      "put": {
+        "description": "Share the agent owner's own instruction, in its current wording, with everyone who uses the agent. A later edit is not shared until it is shared again. `403 only_the_agent_owner_shares` for anyone else.",
+        "operationId": "share_standing_instruction_api_v1_agents__agent_id__standing_instructions__instruction_id__sharing_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "instruction_id",
+            "required": true,
+            "schema": {
+              "title": "Instruction Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "agent_id",
+            "required": true,
+            "schema": {
+              "title": "Agent Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InstructionOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Share Standing Instruction",
+        "tags": [
+          "standing-instructions"
+        ]
+      }
+    },
     "/api/v1/agents/{agent_id}/threads": {
       "get": {
         "description": "One page of the caller's main conversation and topics with this agent, the main conversation first, then by creation, newest first: `{data, has_more, next_cursor}`. Closed topics only with `include_closed`, or only closed ones with `closed_only`. `limit` is 1 to 200 (default 50); carry `next_cursor` back verbatim as `cursor`.",
@@ -162977,6 +163880,72 @@
         "summary": "Answer Session Question",
         "tags": [
           "agent-sessions"
+        ]
+      }
+    },
+    "/api/v1/standing-instruction-captures": {
+      "post": {
+        "description": "Have the server record the standing instruction the person just gave in the turn the agent is answering. The server reads only the person's own message of that turn, never text the agent supplies, and stores the person's words as written. Works only inside a live chat the person is typing in themselves; schedules, triggers, Run now, delegation, API runs, shared chats and artifact companions are refused with `403 capture_not_allowed_here`. `message_id`, when given, must be that message.",
+        "operationId": "capture_standing_instruction_api_v1_standing_instruction_captures_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CaptureBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CaptureOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Capture Standing Instruction",
+        "tags": [
+          "standing-instructions"
         ]
       }
     },

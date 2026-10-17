@@ -436,6 +436,13 @@ body.chat-page-body main { margin: 0; padding: 0; }
   .cloud-chat-thread-action > span:not(.cloud-chat-files-badge) { display: none; }
 }
 .cloud-chat-thread-more { display: none; }
+.cloud-chat-thread-more.has-own-actions {
+  display: inline-flex;
+  width: 28px;
+  height: 28px;
+  opacity: 1;
+  color: var(--ds-text-secondary);
+}
 
 /* "Discussing: <title> (vN)" — which artifact an artifact-discuss
    conversation is about (chat.js _syncSubjectLine). One compact row: aligned
