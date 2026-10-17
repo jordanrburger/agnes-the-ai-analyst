@@ -58,6 +58,8 @@ on:
       - "app/api/agent_topics.py"
       - "app/api/agent_conversations.py"
       - "app/api/chat.py"
+      - "app/chat/session_status.py"
+      - "src/repositories/chat_messages_pg.py"
   schedule:
     - cron: "17 4 * * 1"
   workflow_dispatch:

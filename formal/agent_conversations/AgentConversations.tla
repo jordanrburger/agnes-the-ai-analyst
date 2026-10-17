@@ -6,27 +6,31 @@
 (* unseen-post cursor, unread sequence numbers, and personal-agent         *)
 (* delivery into the main conversation with the D5 fallback racing it.     *)
 (*                                                                         *)
-(* It checks the protocol PR #4731 intends after GPT Astra's review. The   *)
-(* review's races are switches, each with an EXPECT variant:               *)
-(*   Producer = "latest"   producer identity = newest persisted user turn  *)
-(*                         (agent_posting.py::execution_identity ->        *)
-(*                         latest_user_turn, as on the branch today);      *)
-(*                         "executing" = the turn that is running          *)
-(*   Admission = "split"   send checks "topic open" without the lock close *)
-(*                         takes, then persists later (as today);          *)
-(*                         "locked" = check and persist under the topic    *)
-(*                         row lock that close_topic holds                 *)
+(* The main cfgs check the code of PR #4731 after GPT Astra's review. The  *)
+(* review's races are switches whose old value is kept as EXPECT           *)
+(* documentation (the __pre_fix_ cfgs):                                    *)
+(*   Producer = "latest"   old: producer identity = newest persisted user  *)
+(*                         turn (latest_user_turn, removed); "executing" = *)
+(*                         the open agent_runs row or the executing turn   *)
+(*   Admission = "split"   old: send checked "topic open" without the lock *)
+(*                         close takes; "locked" = the user-message insert *)
+(*                         locks the topic row and re-checks closed        *)
 (*   CreateLock = FALSE    count-then-insert without the per-(person,      *)
-(*                         agent) advisory lock (the r1 design finding;    *)
-(*                         the branch already takes the lock)              *)
+(*                         agent) advisory lock (r1 design finding)        *)
+(*   MaxSkew > 0           old: a post's created_at came from the app      *)
+(*                         clock, so it could land before posts already    *)
+(*                         committed; now clock_timestamp() under the row  *)
+(*                         lock (MaxSkew = 0)                              *)
 (* Further switches: MainIndex = FALSE drops the partial unique index on   *)
 (* main conversations, Identity = "owner" posts a delegated child into the *)
 (* agent owner's conversation instead of the caller's, NoticeAtomic =      *)
-(* FALSE claims the D5 notice outside the delivery transaction, PAGate =   *)
-(* "in_tx" re-checks the personal agent's liveness inside the delivery     *)
-(* transaction (the code checks it just before), MaxSkew > 0 lets a post's *)
-(* created_at land before posts already committed (app clocks of two       *)
-(* processes disagree).                                                    *)
+(* FALSE claims the D5 notice outside the delivery transaction. Accepted   *)
+(* limits the code has, each an EXPECT variant: PAGate = "before_tx" (the  *)
+(* code; an in-transaction re-check was tried and reverted in #4731: it    *)
+(* deadlocked the pool and shares no lock with a revocation, so it does    *)
+(* not close the window), RunnerLag = TRUE (the runner starts a queued     *)
+(* turn before the gateway processed the previous turn's done frame, so    *)
+(* executing_turn_id briefly names the previous turn).                     *)
 (*                                                                         *)
 (* Abstractions. One person p talks to agents a (p's personal agent, the   *)
 (* agent topics are opened with) and b (owned by o, reached by a delegated *)
@@ -55,39 +59,54 @@
 (*   CreateCount /  agent_conversations_pg.py::create_topic: _lock_pair    *)
 (*   CreateInsert   (pg_advisory_xact_lock), _create_topic_on              *)
 (*                  (_count_open_topics, INSERT)                           *)
-(*   Close(t)       agent_topics.py::close_topic_for -> agent_conversations*)
-(*                  _pg.py::close_topic (FOR UPDATE, turn_in_flight from   *)
-(*                  app/api/chat.py::turn_status); archive of a topic in   *)
-(*                  app/api/chat.py delegates here                         *)
-(*   Reopen(t)      agent_topics.py::reopen_topic_for -> reopen_topic      *)
-(*                  (_lock_pair, FOR UPDATE, count excluding itself)       *)
-(*   Send / SendCheck / SendAdmit                                          *)
-(*                  app/chat/manager.py::send_user_message ->              *)
-(*                  refuse_revoked_main_conversation (topic_closed,        *)
-(*                  agent_conversations.py::main_conversation_runnable:    *)
-(*                  agent access, topics switch for a topic), persist of   *)
-(*                  the user message, _with_agent_posts_note               *)
+(*   Close(t)       agent_topics.py::update_agent_thread / close_topic_for *)
+(*                  -> update_topic_for -> agent_conversations_pg.py::     *)
+(*                  update_topic (FOR UPDATE on the topic row, then        *)
+(*                  turn_in_flight from app/api/chat.py::turn_status);     *)
+(*                  archive of a topic in app/api/chat.py delegates here   *)
+(*   Reopen(t)      the same update_topic with closed=False (_lock_pair,   *)
+(*                  FOR UPDATE, count excluding itself)                    *)
+(*   Send           app/chat/manager.py::send_user_message ->              *)
+(*                  refuse_revoked_main_conversation (agent_conversations  *)
+(*                  .py::main_conversation_runnable: agent access, topics  *)
+(*                  switch for a topic), then the user-message insert      *)
+(*                  src/repositories/chat_messages_pg.py::_insert_message  *)
+(*                  -> _refuse_closed_topic (FOR UPDATE on the topic row,  *)
+(*                  closed re-check, TopicClosedOnAdmission); the insert   *)
+(*                  serializes with update_topic, so close either sees the *)
+(*                  persisted message as a turn in flight or the insert    *)
+(*                  sees the topic closed. Then _with_agent_posts_note     *)
 (*                  (agent_conversations_pg.py::unseen_agent_posts, 10     *)
 (*                  posts) and _consume_agent_posts (consume_agent_posts,  *)
 (*                  monotonic (created_at, id) cursor); the forwarded path *)
-(*                  manager.py ~11642 shares refuse_revoked_main_          *)
-(*                  conversation                                           *)
-(*   TurnFinish     the turn's answer persisted (manager.py _pump_frames); *)
-(*                  away = no sink attached                                *)
+(*                  shares refuse_revoked_main_conversation and the insert *)
+(*   SendCheck /    the old protocol: the open check outside any lock,     *)
+(*   SendAdmit      the persist later with no re-check                     *)
+(*   RunnerDone     app/chat/runner.py main loop: _emit({"type": "done"})  *)
+(*                  then the next queued stdin frame starts the next turn  *)
+(*   TurnFinish     manager.py _pump_frames on done: turns_undone.popleft, *)
+(*                  app/chat/session_status.py::publish_executing_turn,    *)
+(*                  the answer persisted; away = no sink attached          *)
 (*   NoteAway       manager.py::_note_away_reply -> note_away_reply        *)
 (*                  (thread_agent_post_seq + 1, own transaction)           *)
 (*   Post           app/api/agent_topics.py::create_agent_post ->          *)
 (*                  require_posting_session -> app/chat/agent_posting.py:: *)
 (*                  post_to_agent_thread (topics switch, single driver,    *)
 (*                  session person = caller, main_conversation_runnable,   *)
-(*                  CHAT access, execution_identity) -> agent_conversations*)
-(*                  _pg.py::post_to_thread: _lock_pair, receipt lookup     *)
-(*                  (same fingerprint -> replay, else OperationKeyConflict)*)
-(*                  per-producer rate limit, destination (main via         *)
-(*                  _ensure_main_on, topic id FOR UPDATE, new topic via    *)
-(*                  _create_topic_on), OwnThread, append_agent_post (FOR   *)
-(*                  UPDATE, TopicClosed, insert, advance_agent_post_seq),  *)
-(*                  receipt insert                                         *)
+(*                  CHAT access, execution_identity: agent_runs_pg.py::    *)
+(*                  open_run_id_for_session, else manager.py::             *)
+(*                  executing_turn_id = turns_undone[0], or session_status *)
+(*                  .py::read_executing_turn on a process without the live *)
+(*                  session; a call without a key gets a fresh uuid key,   *)
+(*                  so only keyed calls are modelled) -> agent_            *)
+(*                  conversations_pg.py::post_to_thread: _lock_pair,       *)
+(*                  receipt lookup (same fingerprint -> the stored         *)
+(*                  response, else OperationKeyConflict), per-producer     *)
+(*                  rate limit, destination (main via _ensure_main_on,     *)
+(*                  topic id FOR UPDATE, new topic via _create_topic_on),  *)
+(*                  OwnThread, append_agent_post (FOR UPDATE, TopicClosed, *)
+(*                  created_at = clock_timestamp(), insert,                *)
+(*                  advance_agent_post_seq), receipt insert                *)
 (*   MarkRead       agent_topics.py::mark_agent_thread_read and agent_     *)
 (*                  conversations.py::mark_agent_conversation_read ->      *)
 (*                  mark_read (GREATEST(read, LEAST(seq, post_seq)))       *)
@@ -124,7 +143,7 @@ CONSTANTS
   MaxThreads, TopicLimit, MaxSends, MaxPostAttempts, MaxPerRun, InjectLimit,
   MaxEnv, MaxSkew, Keys, Vals, Ensurers, Creators, Deliverers,
   Producer, Admission, CreateLock, MainIndex, Identity, NoticeAtomic, PAGate,
-  AllowChild, AllowPA, AllowSwitch, AllowRevoke, AllowAway, AllowMarkRead, InitMain
+  AllowChild, AllowPA, AllowSwitch, AllowRevoke, AllowAway, AllowMarkRead, InitMain, RunnerLag
 
 Caller == "p"
 Owner == "o"
@@ -139,15 +158,15 @@ NoThread == [kind |-> "none", person |-> "none", agent |-> "none", closed |-> FA
 
 VARIABLES
   th, posts, undone, latest, turnCount, pendingSend, injected, awayPending,
-  awaySeqs, postLog, attempts, uid, skews, convOn, topicsOn, paOn, revoked, env,
+  awaySeqs, ran, postLog, attempts, uid, skews, convOn, topicsOn, paOn, revoked, env,
   epc, eSaw, cpc, inbox, ptarget, notice, dpc, dSaw, dDest, paLog, hist
 
 vars == << th, posts, undone, latest, turnCount, pendingSend, injected, awayPending,
-           awaySeqs, postLog, attempts, uid, skews, convOn, topicsOn, paOn, revoked, env,
+           awaySeqs, ran, postLog, attempts, uid, skews, convOn, topicsOn, paOn, revoked, env,
            epc, eSaw, cpc, inbox, ptarget, notice, dpc, dSaw, dDest, paLog, hist >>
 paVars == << inbox, ptarget, notice, dpc, dSaw, dDest, paLog >>
 envVars == << convOn, topicsOn, paOn, revoked, env >>
-turnVars == << undone, latest, turnCount, pendingSend, awayPending, awaySeqs >>
+turnVars == << undone, latest, turnCount, pendingSend, awayPending, awaySeqs, ran >>
 
 Used(t) == th[t].kind # "none"
 MainOf(pe, g) == {t \in Tids : th[t].kind = "main" /\ th[t].person = pe /\ th[t].agent = g}
@@ -180,6 +199,7 @@ Init ==
   /\ injected = [t \in Tids |-> {}]
   /\ awayPending = [t \in Tids |-> 0]
   /\ awaySeqs = [t \in Tids |-> {}]
+  /\ ran = [t \in Tids |-> 0]
   /\ postLog = {}
   /\ attempts = 0
   /\ uid = 0
@@ -293,7 +313,7 @@ Send(t) ==
   /\ turnCount < MaxSends
   /\ SendAllowed(t)
   /\ Admit(t)
-  /\ UNCHANGED << pendingSend, awayPending, awaySeqs >>
+  /\ UNCHANGED << pendingSend, awayPending, awaySeqs, ran >>
   /\ UNCHANGED << posts, postLog, attempts, uid, skews, epc, eSaw, cpc >>
   /\ UNCHANGED envVars /\ UNCHANGED paVars
 
@@ -304,7 +324,7 @@ SendCheck(t) ==
   /\ SendAllowed(t)
   /\ pendingSend' = [pendingSend EXCEPT ![t] = TRUE]
   /\ UNCHANGED << th, posts, injected, postLog, attempts, uid, skews, epc, eSaw, cpc, hist >>
-  /\ UNCHANGED << undone, latest, turnCount, awayPending, awaySeqs >>
+  /\ UNCHANGED << undone, latest, turnCount, awayPending, awaySeqs, ran >>
   /\ UNCHANGED envVars /\ UNCHANGED paVars
 
 SendAdmit(t) ==
@@ -312,14 +332,27 @@ SendAdmit(t) ==
   /\ turnCount < MaxSends
   /\ pendingSend' = [pendingSend EXCEPT ![t] = FALSE]
   /\ Admit(t)
-  /\ UNCHANGED << awayPending, awaySeqs >>
+  /\ UNCHANGED << awayPending, awaySeqs, ran >>
   /\ UNCHANGED << posts, postLog, attempts, uid, skews, epc, eSaw, cpc >>
+  /\ UNCHANGED envVars /\ UNCHANGED paVars
+
+(* With RunnerLag the runner emits the turn's done frame and starts the    *)
+(* next queued turn (RunnerDone) before the gateway's frame pump pops      *)
+(* turns_undone and publishes the executing turn (TurnFinish).             *)
+RunnerDone(t) ==
+  /\ RunnerLag
+  /\ ran[t] < Len(undone[t])
+  /\ ran' = [ran EXCEPT ![t] = @ + 1]
+  /\ UNCHANGED << th, posts, injected, postLog, attempts, uid, skews, epc, eSaw, cpc, hist >>
+  /\ UNCHANGED << undone, latest, turnCount, pendingSend, awayPending, awaySeqs >>
   /\ UNCHANGED envVars /\ UNCHANGED paVars
 
 TurnFinish(t, away) ==
   /\ undone[t] # << >>
+  /\ RunnerLag => ran[t] > 0
   /\ away => AllowAway
   /\ undone' = [undone EXCEPT ![t] = Tail(@)]
+  /\ ran' = [ran EXCEPT ![t] = IF RunnerLag THEN @ - 1 ELSE @]
   /\ awayPending' = [awayPending EXCEPT ![t] = @ + (IF away THEN 1 ELSE 0)]
   /\ hist' = hist \cup (IF th[t].closed THEN {"closed_append"} ELSE {})
   /\ UNCHANGED << th, posts, injected, postLog, attempts, uid, skews, epc, eSaw, cpc >>
@@ -332,7 +365,7 @@ NoteAway(t) ==
   /\ awaySeqs' = [awaySeqs EXCEPT ![t] = @ \cup {th[t].postSeq + 1}]
   /\ th' = [th EXCEPT ![t].postSeq = @ + 1]
   /\ UNCHANGED << posts, injected, postLog, attempts, uid, skews, epc, eSaw, cpc, hist >>
-  /\ UNCHANGED << undone, latest, turnCount, pendingSend >>
+  /\ UNCHANGED << undone, latest, turnCount, pendingSend, ran >>
   /\ UNCHANGED envVars /\ UNCHANGED paVars
 
 MarkRead(t, s) ==
@@ -346,13 +379,15 @@ MarkRead(t, s) ==
 (* The posting service. A producer session is a thread whose turn is        *)
 (* running, or the delegated child (agent b, run by the caller p).          *)
 Sessions ==
-  {t \in Tids : undone[t] # << >>} \cup (IF AllowChild THEN {Child} ELSE {})
+  {t \in Tids : Len(undone[t]) > ran[t]} \cup (IF AllowChild THEN {Child} ELSE {})
 SessPerson(s) == IF s = Child THEN (IF Identity = "caller" THEN Caller ELSE Owner) ELSE th[s].person
 TruePair(s) == IF s = Child THEN << Caller, Delegate >> ELSE << th[s].person, th[s].agent >>
 SessAgent(s) == IF s = Child THEN Delegate ELSE th[s].agent
-TrueProd(s) == IF s = Child THEN << "run", 0 >> ELSE << "turn", Head(undone[s]) >>
+TrueProd(s) == IF s = Child THEN << "run", 0 >> ELSE << "turn", undone[s][ran[s] + 1] >>
 ProdId(s) ==
-  IF s = Child \/ Producer = "executing" THEN TrueProd(s) ELSE << "turn", latest[s] >>
+  CASE s = Child -> << "run", 0 >>
+    [] Producer = "executing" -> << "turn", Head(undone[s]) >>
+    [] OTHER -> << "turn", latest[s] >>
 SessRunnable(s) ==
   /\ Runnable(SessAgent(s))
   /\ s # Child => (th[s].kind = "topic" => TopicsOn)
@@ -383,7 +418,12 @@ Post(s, k, v, g) ==
          d == Dest(s, g)
          ag == SessAgent(s)
          pe == SessPerson(s)
-     IN IF ~TopicsOn \/ ~SessRunnable(s) \/ receipt # {}
+     IN IF TopicsOn /\ SessRunnable(s) /\ receipt # {}
+        THEN /\ attempts' = attempts + 1
+             /\ hist' = hist \cup (IF \E m \in receipt : m.tprod # TrueProd(s) THEN {"swallowed"} ELSE {})
+             /\ UNCHANGED << th, posts, injected, postLog, uid, skews, epc, eSaw, cpc >>
+             /\ UNCHANGED turnVars /\ UNCHANGED envVars /\ UNCHANGED paVars
+        ELSE IF ~TopicsOn \/ ~SessRunnable(s)
              \/ Cardinality({m \in postLog : m.prod = pid}) >= MaxPerRun
              \/ d = 0 \/ d = s
         THEN Refuse
@@ -518,6 +558,7 @@ Next ==
   \/ \E c \in Creators : PersonCreate(c) \/ CreateCount(c) \/ CreateInsert(c)
   \/ \E t \in Tids :
        \/ Close(t) \/ Reopen(t) \/ Send(t) \/ SendCheck(t) \/ SendAdmit(t) \/ NoteAway(t)
+       \/ RunnerDone(t)
        \/ \E away \in BOOLEAN : TurnFinish(t, away)
        \/ \E s \in 0..(th[t].postSeq + 1) : MarkRead(t, s)
   \/ \E s \in Sessions, k \in Keys, v \in Vals, g \in Targets : Post(s, k, v, g)
@@ -548,6 +589,8 @@ AtMostOnePostPerOperation ==
 ChangedPayloadRefused ==
   \A m1, m2 \in postLog :
     (m1.prod = m2.prod /\ m1.key = m2.key) => (m1.val = m2.val /\ m1.target = m2.target)
+
+NoSwallowedPost == "swallowed" \notin hist
 
 RateLimitHeld ==
   \A m \in postLog : Cardinality({x \in postLog : x.tprod = m.tprod}) <= MaxPerRun
