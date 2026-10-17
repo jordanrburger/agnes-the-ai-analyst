@@ -209,6 +209,7 @@ class ChatSessionPgRepository:
         after: tuple | None = None,
         limit: int | None = None,
         include_profiled: bool = False,
+        hide_agent_threads: tuple[str, ...] = (),
     ) -> list[ChatSession]:
         """See ``app.chat.persistence.ChatRepository.list_sessions`` — same
         contract, same ordering, same keyset semantics (one page of work per
@@ -229,6 +230,9 @@ class ChatSessionPgRepository:
             # nowhere else and stays in the rail (Devin Review, #2736).
             sql += " AND (profile IS NULL OR profile_subject_id IS NULL OR profile <> ALL(:resumable))"
             params["resumable"] = list(RESUMABLE_PROFILES)
+        if hide_agent_threads:
+            sql += " AND (agent_thread IS NULL OR agent_thread <> ALL(:hidden_threads))"
+            params["hidden_threads"] = list(hide_agent_threads)
         if archived_only:
             sql += " AND archived = TRUE"
         elif not include_archived:

@@ -78,7 +78,7 @@ def build_chat_rows(app: Any, user: dict) -> list[dict]:
 
     email = user.get("email") or ""
     try:
-        own = repo.list_sessions(email, include_archived=True)
+        own = repo.list_sessions(email, include_archived=True, hide_agent_threads=("topic",))
     except Exception:
         logger.exception("/chats: listing own sessions failed")
         own = []

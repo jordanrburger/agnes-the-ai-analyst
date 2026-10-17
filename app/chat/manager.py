@@ -87,7 +87,14 @@ from app.chat.provider import SandboxCapacityError, SandboxHandle, SandboxProvid
 from app.chat.record_sources import attach_record_sources, declares_records
 from app.chat.replay import append_frame
 from app.chat.session_identity import content_principal
-from app.chat.session_status import build_status, derive_state, publish_session_status, session_counts_toward_cap
+from app.chat.session_status import (
+    build_status,
+    derive_state,
+    publish_executing_turn,
+    publish_session_status,
+    read_executing_turn,
+    session_counts_toward_cap,
+)
 from app.chat.sources import verdict as sources_verdict
 from app.chat.turn_context import TurnRecord, publish_turn, read_turn, turn_labels
 from app.chat.turn_usage import drain_turn_timing, drain_turn_usage
@@ -4624,6 +4631,12 @@ class ChatManager:
         task.add_done_callback(self._prewarm_tasks.discard)
         return True
 
+    def executing_turn_id(self, chat_id: str) -> str | None:
+        live = self._live.get(chat_id)
+        if live is not None:
+            return live.turns_undone[0] if live.turns_undone else None
+        return read_executing_turn(chat_id)
+
     def is_turn_in_flight(self, chat_id: str) -> bool:
         """Whether ``chat_id`` has a turn running right now.
 
@@ -6660,6 +6673,7 @@ class ChatManager:
                 if live.turns_undone:
                     live.turns_undone.popleft()
                     live.delegated_this_turn = False
+                publish_executing_turn(live.chat_id, live.turns_undone[0] if live.turns_undone else None)
                 self._flush_pending_tool_audits(live)
                 # Closes a turn that ended without an assistant frame (a
                 # cancelled or errored turn); a no-op after one.
@@ -7770,6 +7784,7 @@ class ChatManager:
                 if not live.turns_undone:
                     live.delegated_this_turn = False
                 live.turns_undone.append(queued_turn_id)
+                publish_executing_turn(live.chat_id, live.turns_undone[0])
                 await self._durable.reserve(live, queued_turn_id, sender_email)
                 stdin = live.handle.stdin
                 write_started = True
@@ -7821,6 +7836,7 @@ class ChatManager:
             # The runner never got it, so it owes no `done` for it either.
             if queued_turn_id is not None and queued_turn_id in live.turns_undone:
                 live.turns_undone.remove(queued_turn_id)
+                publish_executing_turn(live.chat_id, live.turns_undone[0] if live.turns_undone else None)
             if queued_turn_id is not None:
                 await self._durable.settle_failed_delivery(live, queued_turn_id, write_started)
             was_still_deferred = new_turn_id is not None and new_turn_id in live.deferred_turn_opens

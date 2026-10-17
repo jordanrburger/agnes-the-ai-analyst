@@ -327,6 +327,12 @@ def _get_manager(request: Request) -> ChatManager:
     return mgr
 
 
+def _hidden_agent_threads() -> tuple[str, ...]:
+    from app.chat.agent_conversations import conversations_enabled
+
+    return ("main", "topic") if conversations_enabled() else ("topic",)
+
+
 def _get_repo(request: Request) -> ChatRepository:
     return request.app.state.chat_repo
 
@@ -1090,7 +1096,10 @@ def list_sessions(
     paged = archived or all_ or limit is not None or cursor is not None
     if not paged:
         sessions = _without_private_under_view_as(
-            _without_hidden_agents(user["id"], repo.list_sessions(user["email"])), user
+            _without_hidden_agents(
+                user["id"], repo.list_sessions(user["email"], hide_agent_threads=_hidden_agent_threads())
+            ),
+            user,
         )
         subject_map = _resolve_session_subjects(sessions, user)
         return _project_sessions(user["id"], sessions, agent_label_cache, _subject_resolver(subject_map))
@@ -1124,6 +1133,7 @@ def list_sessions(
         archived_only=archived and not all_,
         after=after,
         limit=size + 1,
+        hide_agent_threads=_hidden_agent_threads(),
     )
     more = len(rows) > size
     window = rows[:size]
@@ -1556,6 +1566,14 @@ async def rename_session(
     s = repo.get_session(chat_id)
     if s is None or s.user_email != user["email"]:
         raise HTTPException(404)
+    if is_topic(s):
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "kind": "agent_topic",
+                "hint": "Rename a topic with PATCH /api/v1/agent-threads/{id} or `agnes chat topic rename`.",
+            },
+        )
     repo.set_title(chat_id, title)
     # Tell every sink of the live session about the new name — the caller's
     # own tab updates from this response, a co-driver's or a second tab's
