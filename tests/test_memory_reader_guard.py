@@ -38,7 +38,7 @@ WRITES = {
     "withdraw_external",
 }
 
-ERASURE = {"agent_notes_from_user"}
+ERASURE = {"agent_notes_from_user", "agents_with_signals_from_user"}
 
 
 def _public_methods(cls):

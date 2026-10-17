@@ -653,10 +653,11 @@ def test_list_checks_in_domains_keeps_checks_whose_every_source_is_in_one(stores
     _check(checks, proposal_id=data_proposal)
     _check(checks, item_id=data_item, origin="authored")
     _check(checks, proposal_id=unassigned_proposal)
-    _check(checks, question="Orphan?")
+    orphan = _check(checks, question="Orphan?")
     visible = {c["id"] for c in checks.list_checks(domain_ids=["md_finance"], reader=MemoryReader.organisation())}
     assert visible == {on_finance_proposal["id"], on_finance_item["id"]}
     both = {c["id"] for c in checks.list_checks(domain_ids=["md_finance", "md_data"], reader=MemoryReader.organisation())}
     assert on_data_proposal_and_finance_item["id"] in both
     assert checks.list_checks(domain_ids=[], reader=MemoryReader.organisation()) == []
-    assert len(checks.list_checks(domain_ids=None, reader=MemoryReader.organisation())) == 7
+    everything = {c["id"] for c in checks.list_checks(domain_ids=None, reader=MemoryReader.organisation())}
+    assert len(everything) == 6 and orphan["id"] not in everything
