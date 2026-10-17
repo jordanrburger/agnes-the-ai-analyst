@@ -22,6 +22,11 @@ gwAgentSessions -> gwAgentRuns "Opens and closes agent runs, dispatches durable 
 gwAgentSessions -> objectStore "Downloads a session's harvested artifacts" "S3"
 gwAgentSessions -> cliSharedContracts "Transcript-part caps" "in-process"
 
+gwChatChannels -> gwChatManager "Spawns a thread's seat and runs one turn through a buffering sink" "in-process"
+gwChatChannels -> appState "chat_channels, members, scope items, threads, messages, turns and the seat session rows" "SQL"
+gwChatChannels -> apiAccess "Chat access and the package-aware reach of every member" "in-process"
+gwChatChannels -> apiAgentAuthority "The channel agent's own resolved authority" "in-process"
+
 gwChatManager -> gwRouting "Claims, renews and releases chat:{id}" "in-process"
 gwChatManager -> gwReplay "Stamps a seq on every outbound frame" "in-process"
 gwChatManager -> gwProvider "Spawns, pauses, resumes and kills the session's sandbox" "in-process"
