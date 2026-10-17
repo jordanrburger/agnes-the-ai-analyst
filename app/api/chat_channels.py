@@ -876,13 +876,13 @@ def _actor_cap_inputs(manager: Any, user: dict) -> tuple[int, int]:
     repo = chat_channel_repo()
     email = str(user["email"])
     cap = concurrency_cap_for(manager.config, email)
-    channel_live = 0
-    for turn in repo.running_turns(actor_user_id=user["id"], alive_only=True):
-        seat_id = turn.get("seat_session_id")
-        live = manager.get_live(seat_id) if seat_id else None
-        if live is not None and str(live.user_email).lower() == email.lower():
-            channel_live += 1
-    return cap, max(manager.active_count_for_user(email) - channel_live, 0)
+    counted = manager.cap_counted_session_ids(email)
+    channel_live = sum(
+        1
+        for turn in repo.running_turns(actor_user_id=user["id"], alive_only=True)
+        if turn.get("seat_session_id") in counted
+    )
+    return cap, max(len(counted) - channel_live, 0)
 
 
 @router.get("/chat-channel-turns/{turn_id}", response_model=ChatChannelTurnOut)

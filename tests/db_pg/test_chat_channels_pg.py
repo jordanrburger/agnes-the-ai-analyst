@@ -146,6 +146,9 @@ class FakeManager:
     def active_count_for_user(self, _email: str) -> int:
         return 0
 
+    def cap_counted_session_ids(self, _email: str) -> set[str]:
+        return set()
+
     def get_live(self, _chat_id):
         return None
 

@@ -14,8 +14,7 @@ QUERY_ROWS_MAX = 1000
 SAMPLE_ROWS_MAX = 100
 SEARCH_RESULTS_MAX = 50
 FILE_LIST_LIMIT_MAX = 200
-PREVIEW_CHARS_MAX = 200_000
-OFFSET_MAX = 100_000_000
+PREVIEW_CHARS_MAX = 20_000
 
 
 class ToolArgumentError(ValueError):
@@ -75,7 +74,7 @@ def _offset(arguments: dict[str, Any], key: str) -> int | None:
         return None
     if isinstance(value, bool) or not isinstance(value, int) or value < 0:
         raise ToolArgumentError(f"{key} must be a non-negative integer")
-    return min(value, OFFSET_MAX)
+    return value
 
 
 def _optional_limit(arguments: dict[str, Any], key: str, maximum: int) -> int | None:

@@ -3393,6 +3393,10 @@ class ChatManager:
         active_ids = {chat_id for chat_id in open_ids if session_counts_toward_cap(chat_id, self._live.get(chat_id))}
         return active_ids | (self._resuming_chat_ids & open_ids)
 
+    def cap_counted_session_ids(self, user_email: str) -> set[str]:
+        open_ids, _ = self._open_session_ids(user_email)
+        return self._cap_counted_ids(open_ids)
+
     def active_count_for_user(self, user_email: str) -> int:
         """Public wrapper over the private cap predicate so callers
         (e.g. /agnes-status) report exactly what create_session enforces."""
