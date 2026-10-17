@@ -2361,6 +2361,10 @@ def run_catalog_query(
     dependency would have yielded.
     """
     _assert_sql_within_length_cap(sql)
+    from app.auth.session_principal import ChannelPrincipal
+
+    if isinstance(user, ChannelPrincipal) and find_internal_refs(sql):
+        raise HTTPException(status_code=403, detail="channel_internal_tables_not_available")
     _t0 = time.monotonic()
     allowed = get_accessible_tables(user, conn)
     try:

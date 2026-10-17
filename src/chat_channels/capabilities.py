@@ -9,6 +9,8 @@ CHANNEL_CAPABILITIES: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("GET", re.compile(r"^/api/v2/catalog$")),
     ("GET", re.compile(r"^/api/v2/schema/[^/]+$")),
     ("GET", re.compile(r"^/api/v2/sample/[^/]+$")),
+    ("GET", re.compile(r"^/api/metrics$")),
+    ("GET", re.compile(r"^/api/metrics/.+$")),
     ("GET", re.compile(r"^/api/documentation$")),
     ("GET", re.compile(r"^/api/documentation/api-reference$")),
     ("GET", re.compile(r"^/api/documentation/[^/]+$")),

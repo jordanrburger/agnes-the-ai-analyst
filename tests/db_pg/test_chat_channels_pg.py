@@ -439,6 +439,19 @@ def test_a_seat_credential_reaches_only_the_declared_scope_and_nothing_else(worl
     assert catalog.status_code == 200, catalog.text
     assert {t["id"] for t in catalog.json()["tables"]} == {"t_sales", "t_margin"}
 
+    assert world.client.get("/api/metrics", headers=bearer).status_code == 200
+
+    internal = world.client.post("/api/query", headers=bearer, json={"sql": "SELECT * FROM agnes_sessions"})
+    assert internal.status_code == 403 and internal.json()["detail"] == "channel_internal_tables_not_available"
+
+    from src.repositories import table_registry_repo
+
+    table_registry_repo().register(
+        id="t_hr", name="t_hr", source_type="local", query_mode="local", registered_by="admin1"
+    )
+    outside = world.client.post("/api/query", headers=bearer, json={"sql": "SELECT * FROM t_hr"})
+    assert outside.status_code == 403, outside.text
+
     hidden = world.client.get("/api/v2/schema/t_hr", headers=bearer)
     assert hidden.status_code in (403, 404)
 
