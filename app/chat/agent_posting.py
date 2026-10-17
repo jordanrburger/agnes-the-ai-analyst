@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import uuid
 from dataclasses import dataclass
 from urllib.parse import quote
 
@@ -51,21 +52,27 @@ def _error(status: int, code: str) -> HTTPException:
 
 
 def execution_identity(session_id: str) -> str:
-    from src.repositories import agent_conversation_repo, agent_runs_repo
+    from app.chat.manager import get_current_chat_manager
+    from src.repositories import agent_runs_repo
 
     run_id = agent_runs_repo().open_run_id_for_session(session_id)
     if run_id:
         return f"run:{run_id}"
-    turn = agent_conversation_repo().latest_user_turn(session_id)
-    if turn:
-        return f"turn:{turn}"
+    manager = get_current_chat_manager()
+    turn_id = manager.executing_turn_id(session_id) if manager is not None else None
+    if turn_id is None and manager is None:
+        from app.chat.session_status import read_executing_turn
+
+        turn_id = read_executing_turn(session_id)
+    if turn_id:
+        return f"turn:{turn_id}"
     raise _error(409, "post_requires_active_turn")
 
 
-def _operation_key(key: str | None, target: PostTarget, text: str) -> str:
+def _operation_key(key: str | None) -> str:
     if key:
         return hashlib.sha256(key.encode("utf-8")).hexdigest()
-    return hashlib.sha256(f"{target.label()}\n{text}".encode()).hexdigest()
+    return uuid.uuid4().hex
 
 
 def _fingerprint(target: PostTarget, text: str) -> str:
@@ -120,7 +127,7 @@ def post_to_agent_thread(
     try:
         result = agent_conversation_repo().post_to_thread(
             producer_id=producer_id,
-            operation_key=_operation_key(key, target, content),
+            operation_key=_operation_key(key),
             fingerprint=_fingerprint(target, content),
             from_session_id=session_id,
             user_email=session.user_email,
