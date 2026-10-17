@@ -16060,6 +16060,17 @@
             ],
             "title": "Instruction Id"
           },
+          "message_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Message Id"
+          },
           "reason": {
             "anyOf": [
               {
@@ -16096,6 +16107,17 @@
               }
             ],
             "title": "Text"
+          },
+          "turn_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Turn Id"
           }
         },
         "required": [
@@ -37681,6 +37703,57 @@
           "text"
         ],
         "title": "InstructionBody",
+        "type": "object"
+      },
+      "InstructionEditBody": {
+        "properties": {
+          "expected_revision_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The revision the edit was made against. `409 revision_superseded` when the instruction changed since.",
+            "title": "Expected Revision Id"
+          },
+          "source_message_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The message of that chat the instruction came from.",
+            "title": "Source Message Id"
+          },
+          "source_session_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The chat the edit was made from, with `source_message_id`.",
+            "title": "Source Session Id"
+          },
+          "text": {
+            "maxLength": 4000,
+            "minLength": 1,
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "text"
+        ],
+        "title": "InstructionEditBody",
         "type": "object"
       },
       "InstructionEditor": {
@@ -157569,7 +157642,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/InstructionBody"
+                "$ref": "#/components/schemas/InstructionEditBody"
               }
             }
           },

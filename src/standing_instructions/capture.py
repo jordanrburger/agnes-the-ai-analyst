@@ -276,11 +276,15 @@ def _extract(message: str, current: list[dict[str, Any]], context: CaptureContex
     return out
 
 
-def _applied(action: str, result: dict[str, Any], agent_id: str) -> dict[str, Any]:
+def _applied(
+    action: str, result: dict[str, Any], agent_id: str, message_id: str | None, turn_id: str | None
+) -> dict[str, Any]:
     return {
         "status": "applied",
         "action": action,
         "agent_id": agent_id,
+        "message_id": message_id,
+        "turn_id": turn_id,
         "instruction_id": result.get("id") or result.get("instruction_id"),
         "revision_id": result.get("revision_id"),
         "text": result.get("text"),
@@ -318,7 +322,7 @@ def _apply_one(
             result = service.remove(context.agent_id, context.person_user_id, instruction_id, source="chat", **source)
     except InstructionRefused as exc:
         return {"status": "refused", "action": action, "reason": exc.code}
-    return _applied(action, result, context.agent_id)
+    return _applied(action, result, context.agent_id, context.message_id, context.turn_id)
 
 
 def capture_from_turn(context: CaptureContext, session: Any) -> dict[str, Any]:
@@ -386,14 +390,14 @@ def apply_command(
             result = service.add(
                 agent_id, person, instruction, source="chat", span=(offset, offset + len(instruction)), **source
             )
-            changes = [_applied("add", result, agent_id)]
+            changes = [_applied("add", result, agent_id, message_id, turn_id)]
         else:
             items = service.list_for(agent_id, person)
             number = int(forget.group("number"))
             if number < 1 or number > len(items):
                 return [{"status": "refused", "action": "remove", "reason": "instruction_not_found"}]
             result = service.remove(agent_id, person, items[number - 1]["id"], source="chat", **source)
-            changes = [_applied("remove", result, agent_id)]
+            changes = [_applied("remove", result, agent_id, message_id, turn_id)]
     except InstructionRefused as exc:
         return [{"status": "refused", "action": "add" if remember else "remove", "reason": exc.code}]
     from src.audit_helpers import log_safe

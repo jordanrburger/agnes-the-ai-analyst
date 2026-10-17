@@ -407,6 +407,16 @@ def _acquire_claim_in_thread(state: _ClaimAcquireState, key: str, chat_id: str, 
     return accept
 
 
+def _current_tool_fingerprint() -> str | None:
+    try:
+        from app.api.mcp.foundation_tools import feature_tool_fingerprint
+
+        return feature_tool_fingerprint()
+    except Exception:
+        logger.warning("tool-set fingerprint unavailable", exc_info=True)
+        return None
+
+
 def _agent_uses_git_broker(agent_id: object) -> bool:
     """Whether a native sandbox for ``agent_id`` gets the git broker leg (§D).
 
@@ -903,6 +913,7 @@ class LiveSession:
     prompt_free_approvals: set = field(default_factory=set)
     artifact_states_told: dict = field(default_factory=dict)
     standing_instructions_version: str | None = None
+    tool_set_fingerprint: str | None = None
     artifact_ids_seen: list = field(default_factory=list)
     #: Question cards (AskUserQuestion round-trip) raised but not yet
     #: answered, keyed by request_id. Same lifecycle rules as
@@ -3197,7 +3208,16 @@ class ChatManager:
                     time_due = active_total > seconds_cap
                 if not time_due and (live is not None or session.sandbox_id is not None):
                     time_due = (datetime.now(UTC) - started).total_seconds() > seconds_cap
-            if not tokens_due and not time_due:
+            tools_due = False
+            if live is not None and live.tool_set_fingerprint is not None:
+                current_tools = _current_tool_fingerprint()
+                tools_due = (
+                    current_tools is not None
+                    and live.tool_set_fingerprint != current_tools
+                    and bool(live.sinks)
+                    and not live.turns_undone
+                )
+            if not tokens_due and not time_due and not tools_due:
                 return False
             sinks = list(live.sinks) if live is not None else []
             if live is not None:
@@ -3219,7 +3239,10 @@ class ChatManager:
             write_audit(
                 user_email=session.user_email,
                 action="chat.session_segment_renewed",
-                details={"session_id": chat_id, "reason": "tokens" if tokens_due else "active_time"},
+                details={
+                    "session_id": chat_id,
+                    "reason": "tokens" if tokens_due else "active_time" if time_due else "tool_set",
+                },
             )
             if sinks:
                 fresh = await asyncio.to_thread(self._repo.get_session, chat_id)
@@ -4406,6 +4429,7 @@ class ChatManager:
             from src.standing_instructions import delivery as standing_delivery
 
             standing_version = await asyncio.to_thread(standing_delivery.materialize, session, session_dir)
+        tool_fingerprint = _current_tool_fingerprint()
         handle = await self._spawn_runner(session, session_dir, refresh_standing=False)
         import time as _t
 
@@ -4444,6 +4468,7 @@ class ChatManager:
             # "never turned" — see _last_turn_marker's docstring.
             live.turn_id = self._last_turn_marker(chat_id)
             live.standing_instructions_version = standing_version
+            live.tool_set_fingerprint = tool_fingerprint
             await turn_record.on_spawn(live, session, materialized=True)
             await self._durable.adopt(live)
             self._live[chat_id] = live
@@ -5229,6 +5254,7 @@ class ChatManager:
         session_dir = await self._prepare_companion_respawn(session, live, stage="respawn")
         if session_dir is None:
             session_dir = live.session_dir or self._workdir_mgr.prepare_session_dir(session.user_email, live.chat_id)
+        tool_fingerprint = _current_tool_fingerprint()
         new_handle = await self._spawn_runner(session, session_dir)
         # Defense in depth (wave-2F final review F2): a kill() — or a
         # lost-ownership teardown — can race this spawn window from a call
@@ -5258,6 +5284,7 @@ class ChatManager:
                     logger.warning("destroy fallback for orphaned respawn sandbox %s failed", new_handle.sandbox_id)
             return
         await self._install_runner(live, new_handle)
+        live.tool_set_fingerprint = tool_fingerprint
         live.state = SessionState.ACTIVE
         live.active_since = _t.monotonic()
         self._repo.set_sandbox_ref(live.chat_id, sandbox_id=new_handle.sandbox_id, runner_pid=new_handle.pid)
@@ -7393,6 +7420,7 @@ class ChatManager:
             if await self._refuse_cancelled_respawn(live.chat_id, sandbox_id=session.sandbox_id, live=live):
                 return
             try:
+                tool_fingerprint = _current_tool_fingerprint()
                 new_handle = await self._spawn_runner(session, session_dir)
             except Exception:
                 # Same gap, other cause: the respawn raised, so nothing
@@ -7413,6 +7441,7 @@ class ChatManager:
                 self._close_turn(live, {"type": "done"}, reason="runner_gone")
                 raise
             await self._install_runner(live, new_handle)
+            live.tool_set_fingerprint = tool_fingerprint
             live.state = SessionState.ACTIVE
             # Refresh the persisted refs or a later pause/resume cycle would
             # try to reconnect the DEAD sandbox and lose the agent context.
@@ -7559,8 +7588,10 @@ class ChatManager:
                 await live.handle.kill()
             except Exception:
                 logger.exception("_respawn_native_runner_for_profile_change: kill old handle failed")
+        tool_fingerprint = _current_tool_fingerprint()
         new_handle = await self._spawn_runner(session, session_dir)
         await self._install_runner(live, new_handle)
+        live.tool_set_fingerprint = tool_fingerprint
         live.state = SessionState.ACTIVE
         self._repo.set_sandbox_ref(live.chat_id, sandbox_id=new_handle.sandbox_id, runner_pid=new_handle.pid)
         await self._push_ticket_frame(live)
@@ -9814,8 +9845,10 @@ class ChatManager:
                 await live.handle.kill()
             except Exception:
                 logger.exception("_respawn_co_runner: kill old handle failed")
+        tool_fingerprint = _current_tool_fingerprint()
         new_handle = await self._spawn_runner(session, session_dir)
         await self._install_runner(live, new_handle)
+        live.tool_set_fingerprint = tool_fingerprint
         live.state = SessionState.ACTIVE
         # Same stale-ref hazard as the crash-respawn path: persist the new
         # sandbox identity for later pause/resume.

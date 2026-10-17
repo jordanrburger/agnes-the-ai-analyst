@@ -13,18 +13,11 @@ asserting the exact `docker`/`curl` command lines the topology
 detection + rolling-recreate + defer logic produces. This wrapper just
 makes it part of the ``pytest tests/`` run so CI enforces it automatically
 instead of requiring a manual invocation.
-
-Like ``tests/test_db_backup_pg_canary.py``, this needs a bash >=4
-interpreter on PATH — not because ``agnes-auto-upgrade.sh`` itself uses a
-bash-4-only construct (it doesn't), but for consistency with the sibling
-host-script harnesses in this wave, which do (``${STAGE^^}`` in
-``agnes-db-backup.sh`` / ``agnes-watchdog.sh``). Skips rather than fails
-when no bash >=4 is discoverable, so an unpatched macOS toolchain doesn't
-block a local run; install one (e.g. ``brew install bash``) to exercise it.
 """
 
 from __future__ import annotations
 
+import os
 import shutil
 import subprocess
 from pathlib import Path
@@ -73,11 +66,14 @@ def test_role_split_rolling_recreate_and_data_refresh_defer():
             "by default."
         )
 
+    env = {**os.environ, "PATH": f"{Path(bash4).parent}{os.pathsep}{os.environ.get('PATH', '')}"}
     proc = subprocess.run(
         [bash4, str(HARNESS)],
         capture_output=True,
         text=True,
         timeout=120,
+        env=env,
+        check=False,
     )
     assert proc.returncode == 0, (
         f"role-split rolling-recreate harness failed (bash={bash4}):\n"
