@@ -112,7 +112,9 @@ SYSTEM = (
 )
 
 
-def system_prompt(rules: list[str]) -> str:
+def system_prompt(rules: list[str], standing: str | None = None) -> str:
+    if standing:
+        return f"{SYSTEM}\n\n{standing}"
     if not rules:
         return SYSTEM
     listed = "\n".join(f"- {rule}" for rule in rules)

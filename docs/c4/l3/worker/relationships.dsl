@@ -43,6 +43,7 @@ wkPersonalAgent -> apiArtifactsService "Reads the event feed and artifact text, 
 wkPersonalAgent -> apiNotify "In-app notification of a message the agent decided to send, or the standard mention or share notice when no agent message covered it" "in-process"
 wkPersonalAgent -> wkDeliveries "Slack and Telegram sends of high-importance messages" "in-process"
 wkPersonalAgent -> gwAgentRuns "Opens and closes the agent run of a wake" "in-process"
+wkPersonalAgent -> apiStandingInstructions "Reads the person's standing instructions for the wake's system prompt, copying the old rules in first" "in-process"
 wkPersonalAgent -> appState "personal_agents, batches, intents, outbox, digest items, digests, the disposition log, missed reports, notes, rules, the spend ledger and mention and share notices" "SQL"
 
 wkDeliveries -> webhookReceivers "HMAC-signed POST to an owner-registered URL, IP pinned after a public-address check" "HTTPS"
