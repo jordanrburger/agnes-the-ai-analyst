@@ -773,8 +773,12 @@ class ChatChannelsPgRepository:
             )
         return dict(row) if row else None
 
-    def running_turns(self, *, channel_id: str | None = None, actor_user_id: str | None = None) -> list[dict]:
+    def running_turns(
+        self, *, channel_id: str | None = None, actor_user_id: str | None = None, alive_only: bool = False
+    ) -> list[dict]:
         clauses = ["status = 'running'"]
+        if alive_only:
+            clauses.append("lease_expires_at > now()")
         params: dict[str, Any] = {}
         if channel_id is not None:
             clauses.append("channel_id = :c")
@@ -905,6 +909,7 @@ class ChatChannelsPgRepository:
         attempt: int,
         body: str,
         validate: Callable[[dict, dict, list[dict]], tuple[str, dict] | None],
+        fed_seq: int | None = None,
     ) -> tuple[dict, dict | None, str | None]:
         with self._engine.begin() as conn:
             turn_row = (
@@ -966,6 +971,13 @@ class ChatChannelsPgRepository:
                 sa.text("UPDATE chat_channel_turns SET status = 'done', ended_at = now() WHERE id = :id"),
                 {"id": turn_id},
             )
+            if fed_seq is not None:
+                conn.execute(
+                    sa.text(
+                        "UPDATE chat_channel_threads SET seat_fed_seq = GREATEST(seat_fed_seq, :seq) WHERE id = :t"
+                    ),
+                    {"seq": int(fed_seq), "t": thread["id"]},
+                )
             return self._turn_of(conn, turn_id), message, None
 
     @staticmethod
@@ -1087,13 +1099,6 @@ class ChatChannelsPgRepository:
                 {"s": seat_id, "id": turn_id},
             )
         return seat_id, retired
-
-    def mark_seat_fed(self, thread_id: str, fed_seq: int) -> None:
-        with self._engine.begin() as conn:
-            conn.execute(
-                sa.text("UPDATE chat_channel_threads SET seat_fed_seq = GREATEST(seat_fed_seq, :seq) WHERE id = :t"),
-                {"seq": int(fed_seq), "t": thread_id},
-            )
 
     def thread_ids_for_agent_turns(self, agent_id: str) -> list[dict]:
         with self._engine.connect() as conn:

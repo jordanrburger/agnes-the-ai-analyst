@@ -21,7 +21,8 @@ CHANNEL_CAPABILITIES: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("GET", re.compile(r"^/api/collections/[^/]+/files/[^/]+/preview$")),
 )
 
-CHANNEL_TICKET_SCOPES = frozenset({"main", "llm"})
+CHANNEL_TICKET_SCOPES = frozenset({"main", "llm", "kai_mcp", "kai_otlp"})
+CHANNEL_ENGINE_PROVIDERS = frozenset({"docker", "kai-agent"})
 
 
 def channel_capability_allowed(method: str, path: str) -> bool:

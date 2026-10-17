@@ -111,10 +111,28 @@ def assert_deliverable(session: Any, turn_id: str | None, sender_email: str | No
         raise ChannelSeatRefused(reason or "channel_turn_not_running")
 
 
+def revalidate_running_turn(session_id: str) -> tuple[dict | None, str | None]:
+    from src.chat_channels.rules import build_channel_principal
+    from src.repositories import chat_channel_repo
+
+    repo = chat_channel_repo()
+    turn = repo.running_turn_for_session(session_id)
+    if turn is None:
+        return None, "channel_turn_not_running"
+    principal, reason = build_channel_principal(session_id, turn["id"], int(turn["attempt"]))
+    if principal is not None:
+        return turn, None
+    code = reason or "channel_turn_not_running"
+    if code in REVOKING_REASONS:
+        cancelled = repo.end_turn(turn["id"], attempt=int(turn["attempt"]), status="cancelled", refusal_code=code)
+        if cancelled is not None:
+            schedule_revocation([cancelled])
+    return None, code
+
+
 def gate_broker_ticket(row: dict) -> str | None:
     from src.chat_channels.capabilities import CHANNEL_TICKET_SCOPES
-    from src.chat_channels.rules import build_channel_principal
-    from src.repositories import chat_channel_repo, chat_session_repo
+    from src.repositories import chat_session_repo
 
     session_id = row.get("session_id")
     if not session_id:
@@ -124,19 +142,20 @@ def gate_broker_ticket(row: dict) -> str | None:
         return None
     if row.get("scope") not in CHANNEL_TICKET_SCOPES:
         return "channel_ticket_scope_not_allowed"
-    repo = chat_channel_repo()
-    turn = repo.running_turn_for_session(session_id)
-    if turn is None:
-        return "channel_turn_not_running"
-    principal, reason = build_channel_principal(session_id, turn["id"], int(turn["attempt"]))
-    if principal is not None:
-        return None
-    code = reason or "channel_turn_not_running"
-    if code in REVOKING_REASONS:
-        cancelled = repo.end_turn(turn["id"], attempt=int(turn["attempt"]), status="cancelled", refusal_code=code)
-        if cancelled is not None:
-            schedule_revocation([cancelled])
+    _turn, code = revalidate_running_turn(session_id)
     return code
+
+
+def seat_credential_actor(session_id: str) -> tuple[dict | None, str | None]:
+    from src.repositories import users_repo
+
+    turn, code = revalidate_running_turn(session_id)
+    if turn is None:
+        return None, code
+    actor = users_repo().get_by_id(turn["actor_user_id"])
+    if actor is None:
+        return None, "channel_actor_mismatch"
+    return actor, None
 
 
 def running_turn_actor(session_id: str) -> dict | None:
@@ -188,6 +207,8 @@ def _audit_revoked(turn: dict) -> None:
 
 
 async def _teardown_turn(manager: Any, turn: dict) -> None:
+    from src.repositories import chat_channel_repo
+
     task = _RUNNING.get(turn["id"])
     if task is not None:
         task.cancel()
@@ -195,6 +216,9 @@ async def _teardown_turn(manager: Any, turn: dict) -> None:
     if not seat_id:
         return
     try:
+        newer = await asyncio.to_thread(chat_channel_repo().running_turn_for_thread, turn["thread_id"])
+        if newer is not None and newer["id"] != turn["id"] and newer.get("seat_session_id") == seat_id:
+            return
         await manager.kill(seat_id, reason="channel_revoked")
     except Exception:
         logger.warning("channel seat teardown failed for %s", seat_id, exc_info=True)
@@ -232,7 +256,8 @@ async def _reconcile_local_tasks(manager: Any, repo: Any) -> None:
             if task is not None:
                 task.cancel()
             continue
-        await _teardown_turn(manager, current)
+        if current["status"] != "done":
+            await _teardown_turn(manager, current)
 
 
 async def sweep_channel_turns(manager: Any) -> None:
@@ -441,14 +466,11 @@ async def run_channel_turn(manager: Any, turn_id: str) -> None:
         return turn_conditions(channel, members, actor_id, items)
 
     try:
-        _ended, _message, withheld = await asyncio.to_thread(
-            repo.publish_turn, turn_id, attempt=attempt, body=answer, validate=validate
+        await asyncio.to_thread(
+            repo.publish_turn, turn_id, attempt=attempt, body=answer, validate=validate, fed_seq=fed_upto
         )
     except TurnFenced:
         logger.info("channel turn %s was fenced before publication; answer dropped", turn_id)
-        return
-    if withheld is None:
-        await asyncio.to_thread(repo.mark_seat_fed, turn["thread_id"], fed_upto)
 
 
 def start_turn_task(manager: Any, turn_id: str) -> None:

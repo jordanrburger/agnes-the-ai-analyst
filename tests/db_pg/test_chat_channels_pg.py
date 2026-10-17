@@ -886,3 +886,57 @@ def test_the_agent_losing_a_scope_item_starts_a_new_context_epoch(world):
     assert view["status"] in ("blocked", "agent_unavailable")
     refreshed = repo.get_channel(channel["id"])
     assert refreshed["context_epoch"] == epoch + 1 and refreshed["agent_gap"].startswith("agent_lost:")
+
+
+def test_a_seat_on_the_kai_engine_is_served_only_the_channel_tools(world, monkeypatch):
+    import gzip
+    import io
+    import tarfile
+
+    from src.chat_channels.mcp_tools import CHANNEL_TOOLS
+    from src.repositories import ticket_repo
+
+    monkeypatch.setenv("KAI_HOST_JWT_SECRET", "k" * 40)
+    monkeypatch.setenv("KAI_BROKER_MCP_ENABLED", "true")
+    seat = _running_seat(world, monkeypatch)
+    mcp_ticket = ticket_repo().mint(seat.seat_id, "kai_mcp")
+    credential = ticket_repo().mint(seat.seat_id, "kai_session", ttl_seconds=3600)
+
+    def rpc(method: str, params: dict | None = None):
+        body: dict = {"jsonrpc": "2.0", "id": 1, "method": method}
+        if params is not None:
+            body["params"] = params
+        return world.client.post("/api/kai/mcp", headers=_auth(mcp_ticket), json=body)
+
+    listed = rpc("tools/list").json()["result"]["tools"]
+    assert {tool["name"] for tool in listed} == {tool.name for tool in CHANNEL_TOOLS}
+
+    unknown = rpc("tools/call", {"name": "remember", "arguments": {"text": "x"}}).json()
+    assert unknown["error"]["code"] == -32602 and "result" not in unknown
+
+    catalog = rpc("tools/call", {"name": "catalog", "arguments": {}}).json()["result"]
+    assert catalog["isError"] is False and "t_sales" in catalog["content"][0]["text"]
+
+    for name, arguments in (
+        ("query", {"sql": "SELECT * FROM agnes_sessions"}),
+        ("schema", {"table": "../../admin/users"}),
+        ("collection_get", {"collection_id": "a/../../admin"}),
+        ("query", {"sql": "SELECT 1", "extra": True}),
+    ):
+        refused = rpc("tools/call", {"name": name, "arguments": arguments}).json()["result"]
+        assert refused["isError"] is True, (name, arguments)
+
+    tickets = world.client.post("/api/kai/tickets", headers=_auth(credential))
+    assert tickets.status_code == 200 and set(tickets.json()) == {"llm", "mcp", "otlp"}
+
+    workspace = world.client.get("/api/kai/workspace", headers=_auth(credential))
+    assert workspace.status_code == 200
+    with tarfile.open(fileobj=io.BytesIO(gzip.decompress(workspace.content))) as archive:
+        assert archive.getnames() == ["CLAUDE.md"]
+        assert b"Team channel" in archive.extractfile("CLAUDE.md").read()
+
+    stopped = _call(world, "POST", f"/api/v1/chat-channel-turns/{seat.turn['id']}/stop")
+    assert stopped.status_code == 200
+    assert rpc("tools/list").status_code == 401
+    after = world.client.post("/api/kai/tickets", headers=_auth(credential))
+    assert after.status_code == 403 and after.json()["detail"] == "channel_turn_not_running"

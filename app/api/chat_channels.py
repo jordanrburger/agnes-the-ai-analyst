@@ -19,6 +19,7 @@ from app.resource_types import ResourceType
 from src.audit_helpers import log_safe
 from src.chat_channels import config as channel_config
 from src.chat_channels import rules
+from src.chat_channels.capabilities import CHANNEL_ENGINE_PROVIDERS
 from src.repositories import agents_repo, chat_channel_repo, users_repo
 from src.repositories import chat_channels_pg as pg
 
@@ -802,6 +803,9 @@ def _admit_mention(manager: Any, thread_id: str, user: dict, channel: dict, mess
     def refuse(status: int, code: str, **extra: Any) -> HTTPException:
         return _error(status, code, message=_jsonable(message), **extra)
 
+    engine = str(getattr(manager.config, "provider", "") or "")
+    if engine not in CHANNEL_ENGINE_PROVIDERS:
+        raise refuse(503, "channel_engine_unsupported", provider=engine)
     cap = _actor_cap_refusal(manager, user)
     if cap is not None:
         raise refuse(429, "concurrency_cap", **cap)
@@ -867,7 +871,7 @@ def _actor_cap_refusal(manager: Any, user: dict) -> dict | None:
     email = str(user["email"])
     cap = concurrency_cap_for(manager.config, email)
     counted_live = 0
-    for turn in repo.running_turns(actor_user_id=user["id"]):
+    for turn in repo.running_turns(actor_user_id=user["id"], alive_only=True):
         seat_id = turn.get("seat_session_id")
         live = manager.get_live(seat_id) if seat_id else None
         if live is None or str(live.user_email).lower() != email.lower():
