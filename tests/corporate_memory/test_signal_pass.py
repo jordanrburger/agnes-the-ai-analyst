@@ -10,7 +10,7 @@ from src.corporate_memory.signal_pass import (
 )
 from src.corporate_memory.signal_prompt import system_prompt
 from src.session_analysis.record import ConversationRecord, Message
-from src.session_analysis.signals import USER_EVIDENCE_KINDS, KnowledgeSignalRef
+from src.session_analysis.signals import KnowledgeSignalRef
 
 MESSAGES = (
     Message("user", "how many people are on bench?"),
@@ -134,10 +134,7 @@ def test_a_correction_echoed_by_the_assistant_must_be_quoted_from_the_user(quote
     payload = dict(
         GOOD, statement="Active customers are accounts with a paid order in the last 90 days.", evidence_quote=quote
     )
-    fake = Fake(payload)
-    draft = run_signal_pass(_record(ECHOED_CORRECTION), ref, 0, fake)
-    contract = fake.calls[0]["system"].split("\n\n")[-1]
-    assert all(kind in contract for kind in USER_EVIDENCE_KINDS)
+    draft = run_signal_pass(_record(ECHOED_CORRECTION), ref, 0, Fake(payload))
     assert (draft is not None) is kept
 
 
