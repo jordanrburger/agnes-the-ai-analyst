@@ -1342,7 +1342,45 @@ def _design_version_add(ctx: _Ctx) -> None:
 
 
 #: tool → (headline, describer). The headline follows "Approval required · ".
+def _domain_name(domain_id: str | None) -> str | None:
+    if not domain_id:
+        return None
+    try:
+        from src.repositories import memory_domains_repo
+
+        domain = memory_domains_repo().get(domain_id)
+    except Exception:  # noqa: BLE001
+        return "a domain that could not be looked up"
+    return str(domain["name"]) if domain else "a domain that does not exist"
+
+
+def _reading_labels(value: Any) -> list[str]:
+    if not isinstance(value, list):
+        return []
+    labels = [item.get("label") if isinstance(item, dict) else item for item in value]
+    return [" ".join(label.split()) for label in labels if isinstance(label, str) and label.strip()]
+
+
+def _decision_request_file(ctx: _Ctx) -> None:
+    ctx.strong("draft a request for a company decision")
+    question = _str(ctx.get("question"))
+    if question:
+        ctx.text(": ")
+        ctx.quoted(question)
+    else:
+        ctx.refuse("The request has no question.")
+    ctx.fact("Context", _str(ctx.get("context")))
+    ctx.fact("Domain", _domain_name(_str(ctx.get("domain_id"))) or "None chosen (admins route it)")
+    readings = _reading_labels(ctx.get("readings"))
+    ctx.fact("Competing answers", _names(readings) if readings else None)
+    ctx.note(
+        "It is saved as a draft that only you see. It reaches the people who decide only after you confirm it "
+        "on the Decision requests page or from your Inbox."
+    )
+
+
 ACTIONS: dict[str, tuple[str, Callable[[_Ctx], None]]] = {
+    "decision_request_file": ("Draft a decision request", _decision_request_file),
     "artifact_share": ("Share an artifact", _share),
     "artifact_unshare": ("Stop sharing an artifact", _unshare),
     "artifact_password": ("Set a link password", _password),

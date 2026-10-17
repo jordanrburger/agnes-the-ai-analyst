@@ -597,6 +597,18 @@ def _company_decision_readable(_: str, decision_id: str, user: dict[str, Any], q
     return True
 
 
+def _decision_request_readable(request_id: str, user: dict[str, Any]) -> bool:
+    from src.company_decisions import requests
+    from src.company_decisions.errors import DecisionError
+    from src.repositories import RequiresPostgresBackend
+
+    try:
+        requests.get_request(requests.caller_for(user, person_credential=True, via="web"), request_id)
+    except (DecisionError, RequiresPostgresBackend):
+        return False
+    return True
+
+
 def _semantic_object_exists(slug: str, object_id: str, user: dict[str, Any], query: Mapping[str, str]) -> bool:
     from contextlib import contextmanager
 
@@ -670,6 +682,7 @@ ENTITIES: dict[str, EntityLookup] = {
         not_found="decision_not_found",
         splat_exists=_company_decision_readable,
     ),
+    "decision_request": EntityLookup(exists=_decision_request_readable, not_found="request_not_found"),
     "data_app": EntityLookup(exists=_data_app_exists, not_found="data_app_not_found", denied=_data_app_denied),
     "doc_page": EntityLookup(exists=_doc_page_exists, not_found="Documentation page not found"),
     "agnes_features_page": EntityLookup(exists=_agnes_features_page_exists, not_found="Feature page not found"),
@@ -1177,11 +1190,22 @@ def build_bootstrap(
         bootstrap["artifacts"] = _artifact_settings()
     if route.path == "/me/personal-agent" and conversations_enabled():
         bootstrap["agent_conversations"] = True
+    if route.path == "/admin/improvement/questions" and _company_decisions_enabled():
+        bootstrap["company_decisions"] = True
     if route.path == "/me/personal-agent" and _standing_instructions_enabled():
         bootstrap["standing_instructions"] = True
     if route.guard == "password_change" and uid is not None:
         bootstrap["password"] = {"has_password": _has_password(str(uid))}
     return bootstrap
+
+
+def _company_decisions_enabled() -> bool:
+    from src.company_decisions.delivery import delivery_active
+
+    try:
+        return delivery_active()
+    except Exception:  # noqa: BLE001
+        return False
 
 
 def _standing_instructions_enabled() -> bool:

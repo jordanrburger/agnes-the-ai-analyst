@@ -23,7 +23,7 @@ import {
 import type { OpenQuestion } from '../../../features/improvement/types'
 
 const SUBTITLE =
-  'What people needed the organisation to have decided or written down, and it had not, gathered from every conversation that ran into it. An answer goes to review as a proposal.'
+  'What people needed the organisation to have decided or written down, and it had not, gathered from every conversation that ran into it. An answer goes to review as a proposal; a question that needs a decision can go to the people who decide.'
 
 function validateSearch(raw: Record<string, unknown>): { view?: QuestionView } & ListSearch {
   return { ...listSearch(raw), ...viewSearch(raw) }
@@ -137,14 +137,18 @@ function QuestionsRoute() {
         columns: QUESTION_COLUMNS,
         rowKey: (row) => row.question_id,
         rowActions: (row) =>
-          questionActions(row, {
-            answer: setAnswering,
-            dismiss: (q) => {
-              setNote('')
-              setDismissing(q)
+          questionActions(
+            row,
+            {
+              answer: setAnswering,
+              dismiss: (q) => {
+                setNote('')
+                setDismissing(q)
+              },
+              reopen: (q) => reopen.mutate(q.question_id),
             },
-            reopen: (q) => reopen.mutate(q.question_id),
-          }),
+            bootstrap.company_decisions === true,
+          ),
         messages: {
           loading: 'Loading open questions',
           empty: view === 'open' ? 'No open question right now.' : 'None yet.',
