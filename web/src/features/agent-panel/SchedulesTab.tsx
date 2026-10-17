@@ -1,7 +1,14 @@
 import { Button, Switch } from '@keboola/design'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useRef, useState } from 'react'
-import { SidePanelSection, StateView, Timestamp } from '../../patterns'
+import {
+  LongList,
+  matchesAllTerms,
+  QUICK_FILTER_THRESHOLD,
+  SidePanelSection,
+  StateView,
+  Timestamp,
+} from '../../patterns'
 import { toast } from '../../patterns/toast'
 import type { AgentSchedulesApi } from '../agent-schedules/api'
 import { nextRunState } from '../agent-schedules/nextRunState'
@@ -146,18 +153,31 @@ export function SchedulesTab({ api, agentId }: { api: AgentSchedulesApi; agentId
       />
     )
   return (
-    <div className="tw:flex tw:flex-col tw:gap-6">
-      {rows.map((s) => (
-        <ScheduleItem
-          key={s.id}
-          schedule={s}
-          runsAvailable={query.data.runs_available}
-          switching={switching.includes(s.id)}
-          running={running.includes(s.id)}
-          onToggle={(row) => toggle.mutate(row)}
-          onRunNow={(row) => runNow.mutate(row)}
-        />
-      ))}
-    </div>
+    <LongList
+      rows={rows}
+      noun={{ one: 'schedule', other: 'schedules' }}
+      searchFrom={QUICK_FILTER_THRESHOLD}
+      matches={(s, term) => matchesAllTerms([s.name, s.schedule_label ?? '', s.schedule], term)}
+    >
+      {(visible, state) =>
+        state === 'nothing_found' ? (
+          <StateView state="nothing_found" message="Nothing matches your search." />
+        ) : (
+          <div className="tw:flex tw:flex-col tw:gap-6">
+            {visible.map((s) => (
+              <ScheduleItem
+                key={s.id}
+                schedule={s}
+                runsAvailable={query.data.runs_available}
+                switching={switching.includes(s.id)}
+                running={running.includes(s.id)}
+                onToggle={(row) => toggle.mutate(row)}
+                onRunNow={(row) => runNow.mutate(row)}
+              />
+            ))}
+          </div>
+        )
+      }
+    </LongList>
   )
 }
