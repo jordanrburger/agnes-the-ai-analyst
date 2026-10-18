@@ -861,3 +861,47 @@ class TestAnUncommittedPickDoesNotOutliveItsLanding:
         )
         out = subprocess.run([node, "-e", script], capture_output=True, text=True, timeout=30, check=True)
         assert json.loads(out.stdout) == [None, None]
+
+
+class TestAnAgentConversationOpensItsPanelFromTheHeader:
+    """A main conversation or topic row is synthesized client-side (the
+    sessions list hides them) without `agent_name` / `agent_is_default`, so the
+    header painter read it as "nothing to say", hid the chip and left the
+    conversation with no way into its agent's panel."""
+
+    def test_a_synthesized_agent_row_enables_the_opener(self):
+        import json
+        import shutil
+        import subprocess
+        from pathlib import Path
+
+        node = shutil.which("node")
+        if not node:  # pragma: no cover - environment dependent
+            pytest.skip("node is not available")
+        js = Path("app/web/static/js/chat.js").read_text(encoding="utf-8")
+
+        def block(signature: str) -> str:
+            start = js.index(signature)
+            return js[start : js.index("\n}\n", start) + 3]
+
+        script = (
+            "let _pendingAgentPanel = null;\n"
+            "function _cancelPendingAgentPanel() {}\n"
+            "class CustomEvent { constructor(t, o) { this.type = t; this.detail = o && o.detail; } }\n"
+            "const document = { dispatchEvent() {} };\n"
+            "const window = { railAgents: { rowForSession: (id) => id === 'main-1' ? { agent_name: 'Channel tester' } : null } };\n"
+            "const _agentById = (id) => id === 'agt-1' ? { id, name: 'Channel tester', is_default: false } : null;\n"
+            f"{block('function _agentIdentityMeta(meta) {')}\n"
+            f"{block('function _paintAgentPanelOpener(badge, meta) {')}\n"
+            "const mk = () => ({ dataset: {}, setAttribute() {}, removeAttribute() {} });\n"
+            "const out = {};\n"
+            "const main = mk();\n"
+            "_paintAgentPanelOpener(main, _agentIdentityMeta({ id: 'main-1', agent_id: 'agt-1', agent_thread: 'main' }));\n"
+            "out.main = main.dataset.agentPanel || null;\n"
+            "const plain = mk();\n"
+            "_paintAgentPanelOpener(plain, _agentIdentityMeta({ id: 's', agent_id: 'dflt', agent_is_default: true }));\n"
+            "out.plain = plain.dataset.agentPanel || null;\n"
+            "console.log(JSON.stringify(out));"
+        )
+        out = subprocess.run([node, "-e", script], capture_output=True, text=True, timeout=30, check=True)
+        assert json.loads(out.stdout) == {"main": "agt-1", "plain": None}

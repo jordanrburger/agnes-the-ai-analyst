@@ -5418,6 +5418,9 @@ html[data-ui-layout="rail"] .cloud-chat-shell.has-thread .cloud-chat-main::after
 .cloud-chat-shell > [data-agnes-island="agent-panel"] { min-width: 0; min-height: 0; overflow: hidden; }
 .cloud-chat-thread-agent[role="button"] { cursor: pointer; }
 .cloud-chat-thread-agent[role="button"]:hover { background: var(--ds-state-hover); }
+.cloud-chat-thread-title[role="button"] { cursor: pointer; }
+.cloud-chat-thread-title[role="button"]:hover { text-decoration: underline; }
+.cloud-chat-thread-title[role="button"]:focus-visible { outline: var(--ds-focus-outline); outline-offset: var(--ds-focus-outline-offset); }
 .cloud-chat-thread-agent[role="button"]:focus-visible { outline: var(--ds-focus-outline); outline-offset: var(--ds-focus-outline-offset); }
 
 .cloud-chat-shell.has-preview-pane .cloud-chat-thread-header { flex-wrap: nowrap; }
