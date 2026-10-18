@@ -1052,32 +1052,39 @@ def _mentions(text: str, slug: str | None) -> bool:
     return person_mentions.agent_mentioned(text, slug)
 
 
-def _readable_mentions(
-    text: str, author_id: str, agent_slug: str | None, channel: dict, members: list[dict]
-) -> list[str]:
-    users = users_repo()
-    rows = [{"user_id": m["user_id"], "email": (users.get_by_id(m["user_id"]) or {}).get("email")} for m in members]
-    candidates = person_mentions.resolve_person_mentions(text, rows, author_user_id=author_id, agent_slug=agent_slug)
-    if not candidates:
-        return []
-    items = chat_channel_repo().list_scope_items(channel["id"])
-    return [uid for uid in candidates if rules.readable_refusal(channel, uid, items) is None]
+def _mention_resolver(text: str, author_id: str, agent_slug: str | None, channel: dict) -> Any:
+    emails: dict[str, str] = {}
+    readable: set[str] = set()
+    if "@" in text:
+        users = users_repo()
+        members = chat_channel_repo().list_members(channel["id"])
+        emails = {m["user_id"]: email for m in members if (email := (users.get_by_id(m["user_id"]) or {}).get("email"))}
+        rows = [{"user_id": uid, "email": email} for uid, email in emails.items()]
+        if person_mentions.resolve_person_mentions(text, rows, author_user_id=author_id, agent_slug=agent_slug):
+            items = chat_channel_repo().list_scope_items(channel["id"])
+            readable = {uid for uid in emails if rules.readable_refusal(channel, uid, items) is None}
+
+    def resolve(_locked_channel: dict, current: list[dict]) -> list[str]:
+        if not readable or any(m["user_id"] not in emails for m in current):
+            return []
+        rows = [{"user_id": m["user_id"], "email": emails[m["user_id"]]} for m in current]
+        found = person_mentions.resolve_person_mentions(text, rows, author_user_id=author_id, agent_slug=agent_slug)
+        return [uid for uid in found if uid in readable]
+
+    return resolve
 
 
-def _notify_mentioned(user: dict, channel: dict, thread: dict, stored: dict, text: str, recipients: list[str]) -> None:
+def _notify_mentioned(user: dict, channel: dict, thread: dict, stored: dict, recipients: list[str]) -> None:
     from app.notifications import clip_text, publish_notification
-    from src.notification_wording import row_body
 
     sender = user.get("name") or (user.get("email") or "").split("@", 1)[0] or "Someone"
-    excerpt = clip_text(" ".join(text.split()), 140)
     url = f"/chat?channel={channel['id']}&channel_thread={thread['id']}"
     for recipient in recipients:
         publish_notification(
             recipient,
             {
                 "kind": "channel_mention",
-                "title": clip_text(f"{channel['name']}: {thread['title']}", 200),
-                "body": row_body("Mentioned you", sender, excerpt),
+                "title": clip_text(f"{sender} mentioned you in a team channel", 200),
                 "url": url,
                 "event_key": f"channel_mention:{stored['id']}",
                 "target_type": "chat_channel_thread",
@@ -1091,8 +1098,7 @@ def _store_message(thread_id: str, user: dict, text: str, mention_flag: bool) ->
     agent = agents_repo().get_by_id(channel["agent_id"]) or {}
     mentions = mention_flag or _mentions(text, agent.get("slug"))
 
-    def resolve_mentions(locked_channel: dict, current: list[dict]) -> list[str]:
-        return _readable_mentions(text, user["id"], agent.get("slug"), locked_channel, current)
+    resolve_mentions = _mention_resolver(text, user["id"], agent.get("slug"), channel)
 
     def precheck(_channel: dict, _thread_row: dict, current: list[dict]) -> None:
         if all(m["user_id"] != user["id"] for m in current):
@@ -1126,7 +1132,7 @@ def _store_message(thread_id: str, user: dict, text: str, mention_flag: bool) ->
     )
     if stored["mentioned_user_ids"]:
         try:
-            _notify_mentioned(user, channel, thread, stored, text, list(stored["mentioned_user_ids"]))
+            _notify_mentioned(user, channel, thread, stored, list(stored["mentioned_user_ids"]))
         except Exception:
             logger.warning("channel mention notification failed for message %s", stored["id"], exc_info=True)
     return channel, _message_view(stored, names), mentions

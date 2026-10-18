@@ -7,6 +7,7 @@ MEMBERS = [
     {"user_id": "u2", "email": "ana@two.example"},
     {"user_id": "u3", "email": "bob@one.example"},
     {"user_id": "u4", "email": "analyst@one.example"},
+    {"user_id": "u5", "email": "O'Brien@one.example"},
 ]
 
 
@@ -25,4 +26,5 @@ def test_only_other_members_at_a_word_start_are_mentioned():
     assert resolve("@bob is me", author="u3") == []
     assert resolve("mail me at x@bob and foo@analyst@one.example") == []
     assert resolve("@nobody and @bob.", author="u1") == ["u3"]
+    assert resolve("@o'brien and @bob's", author="u1") == ["u5"]
     assert resolve("@bob@invalid and @bob.x and @bob-y and @bob+z", author="u1") == []

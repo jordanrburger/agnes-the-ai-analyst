@@ -1048,7 +1048,8 @@
     }
   }
 
-  const MENTION_TOKEN = /(^|\s)@([\p{L}\p{N}_.+@ -]{0,64})$/u;
+  const MENTION_TOKEN = /(^|\s)@([\p{L}\p{N}_.+@' -]{0,64})$/u;
+  const RESOLVABLE_HANDLE = /^(?:[\w.+-]|(?<=\w)'(?=\w))+(?:@[\w-]+(?:\.[\w-]+)+)?$/;
 
   function localPart(email) {
     return String(email || "").split("@", 1)[0].toLowerCase();
@@ -1088,7 +1089,8 @@
         const local = localPart(m.email);
         const handle = counts.get(local) > 1 || local === reserved ? String(m.email).toLowerCase() : local;
         return { kind: "member", handle, label: m.name || local, detail: m.email, disabled: false, reason: "" };
-      });
+      })
+      .filter((option) => RESOLVABLE_HANDLE.test(option.handle));
   }
 
   function agentOption() {

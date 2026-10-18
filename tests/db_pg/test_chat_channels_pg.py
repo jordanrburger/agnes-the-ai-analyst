@@ -1426,6 +1426,8 @@ def test_a_person_mention_notifies_a_current_member_once_and_marks_the_rail_unti
     bob_rows = mentions(world.people["bob"].id)
     assert len(bob_rows) == 1
     assert thread["id"] in bob_rows[0]["url"]
+    notice = json.dumps({k: bob_rows[0].get(k) for k in ("title", "body")})
+    assert "please look" not in notice and "Pricing" not in notice and thread["title"] not in notice
     assert mentions(world.people["carol"].id) == []
     assert mentions(world.people["alice"].id) == []
 

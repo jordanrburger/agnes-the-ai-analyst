@@ -3,11 +3,11 @@ from __future__ import annotations
 import re
 from collections.abc import Iterable
 
-MAX_TOKENS = 64
+MAX_RECIPIENTS = 50
 
-HANDLE_END = r"(?![\w@\uff20+-]|\.\w)"
+HANDLE_END = r"(?![\w@\uff20+-]|\.\w|'\w)"
 
-_TOKEN = re.compile(r"(?<![\w@.])@([\w.+-]{1,64}(?:@[\w-]{1,63}(?:\.[\w-]{1,63})+)?)" + HANDLE_END)
+_TOKEN = re.compile(r"(?<![\w@.])@((?:[\w.+-]|(?<=\w)'(?=\w)){1,64}(?:@[\w-]{1,63}(?:\.[\w-]{1,63})+)?)" + HANDLE_END)
 
 
 def agent_mentioned(text: str, slug: str | None) -> bool:
@@ -42,11 +42,11 @@ def resolve_person_mentions(
 ) -> list[str]:
     by_handle = {handle: uid for uid, handle in handles(members, reserved=agent_slug).items()}
     found: list[str] = []
-    for index, match in enumerate(_TOKEN.finditer(text)):
-        if index >= MAX_TOKENS:
-            break
+    for match in _TOKEN.finditer(text):
         token = match.group(1).rstrip(".").lower()
         uid = by_handle.get(token)
         if uid is not None and uid != author_user_id and uid not in found:
             found.append(uid)
+            if len(found) >= MAX_RECIPIENTS:
+                break
     return found
