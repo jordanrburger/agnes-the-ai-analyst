@@ -9,15 +9,24 @@ bundle_dir="$client_dir/dist/Agnes.app"
 universal=0
 short_version=""
 bundle_version=""
+build_id=""
+with_cli_runtime=1
 while (( $# > 0 )); do
   case "$1" in
     --universal) universal=1 ;;
     --version) short_version="${2:-}"; shift ;;
     --bundle-version) bundle_version="${2:-}"; shift ;;
-    *) echo "usage: build-app.sh [--universal] [--version X.Y.Z] [--bundle-version N[.N[.N]]]" >&2; exit 2 ;;
+    --build-id) build_id="${2:-}"; shift ;;
+    --no-cli-runtime) with_cli_runtime=0 ;;
+    *) echo "usage: build-app.sh [--universal] [--version X.Y.Z] [--bundle-version N[.N[.N]]] [--build-id YYYY.MM.RUN_ID | --no-cli-runtime]" >&2; exit 2 ;;
   esac
   shift
 done
+
+if (( with_cli_runtime )) && [[ -z "$build_id" ]]; then
+  echo "error: --build-id is required to bundle the CLI runtime; pass --no-cli-runtime for a fast build without it" >&2
+  exit 2
+fi
 
 version_pattern='^[0-9]+(\.[0-9]+){0,2}$'
 for value in "$short_version" "$bundle_version"; do
@@ -56,6 +65,12 @@ if [[ -n "$bundle_version" ]]; then
   plutil -replace CFBundleVersion -string "$bundle_version" "$bundle_dir/Contents/Info.plist"
 fi
 
+if (( with_cli_runtime )); then
+  runtime_app_version="$(plutil -extract CFBundleShortVersionString raw "$bundle_dir/Contents/Info.plist")"
+  "$script_dir/build-cli-runtime.sh" --out "$bundle_dir/Contents/Resources/cli" --app-version "$runtime_app_version" --build-id "$build_id"
+  plutil -insert AgnesBundledCLI -bool true "$bundle_dir/Contents/Info.plist"
+fi
+
 icon_master="$client_dir/App/AppIcon-1024.png"
 work_dir="$(mktemp -d)"
 trap 'rm -rf "$work_dir"' EXIT
@@ -68,7 +83,12 @@ for size in 16 32 128 256 512; do
 done
 iconutil --convert icns "$iconset" --output "$bundle_dir/Contents/Resources/AppIcon.icns"
 
-codesign --force --deep --sign - "$bundle_dir"
+macho_list="$work_dir/macho.list"
+python3 -I "$script_dir/list_macho.py" "$bundle_dir" > "$macho_list"
+while IFS= read -r -d '' macho; do
+  codesign --force --sign - "$macho"
+done < "$macho_list"
+codesign --force --sign - "$bundle_dir"
 codesign --verify --deep --strict "$bundle_dir"
 
 echo "Built app (ad-hoc signed, not Developer ID signed): $bundle_dir"

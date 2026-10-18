@@ -36,7 +36,7 @@ fi
 run_id="${build_id##*.}"
 bundle_version="$(( run_id / 1000000 )).$(( run_id % 1000000 ))"
 
-"$script_dir/build-app.sh" --universal --version "$version" --bundle-version "$bundle_version"
+"$script_dir/build-app.sh" --universal --version "$version" --bundle-version "$bundle_version" --build-id "$build_id"
 
 executable="$bundle_dir/Contents/MacOS/AgnesDesktop"
 lipo -info "$executable"
@@ -48,6 +48,8 @@ for required in arm64 x86_64; do
   fi
 done
 
+"$script_dir/smoke-cli.sh" "$bundle_dir"
+
 min_macos="$(plutil -extract LSMinimumSystemVersion raw "$bundle_dir/Contents/Info.plist")"
 
 mkdir -p "$out_dir"
@@ -57,6 +59,8 @@ ditto -c -k --keepParent "$bundle_dir" "$zip_path"
 
 sha256="$(shasum -a 256 "$zip_path" | cut -d' ' -f1)"
 size="$(stat -f %z "$zip_path")"
+unpacked_kib="$(du -sk "$bundle_dir" | cut -f1)"
+echo "Zip size: $size bytes; unpacked: $(( unpacked_kib * 1024 )) bytes"
 
 python3 -I -c '
 import json, sys

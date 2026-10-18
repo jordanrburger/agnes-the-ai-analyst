@@ -2061,9 +2061,9 @@
       "rationale": "The CLI-path card's label on Desktop settings; no web counterpart."
     },
     "desktop.cli_path_hint": {
-      "text": "Leave the path empty to search the standard shell locations automatically.",
+      "text": "Leave the path empty to use the Agnes CLI that comes with the app, or the one found in the standard shell locations.",
       "vars": [],
-      "rationale": "Explains the executable-path field's auto-detect behavior; no web counterpart."
+      "rationale": "Explains the executable-path field's default: the CLI bundled in the app, and for builds without one the standard shell locations; no web counterpart."
     },
     "desktop.cli_path_placeholder": {
       "text": "Auto-detect Agnes CLI",
@@ -4114,6 +4114,86 @@
       "text": "Discard draft",
       "vars": [],
       "rationale": "The desktop cannot tell whether a lost CLI answer stored the message; the web learns it from its own request, so it never needs this."
+    },
+    "desktop.cli_damaged": {
+      "text": "The Agnes CLI inside this app is missing or damaged. Download the Agnes app again from your Agnes instance.",
+      "vars": [],
+      "rationale": "The bundled CLI is part of the app bundle; the web has no counterpart."
+    },
+    "desktop.instance_address_label": {
+      "text": "Agnes address",
+      "vars": [],
+      "rationale": "Signing in from the desktop app; the web signs in through its own pages."
+    },
+    "desktop.instance_address_placeholder": {
+      "text": "agnes.example.com",
+      "vars": [],
+      "rationale": "Signing in from the desktop app; the web signs in through its own pages."
+    },
+    "desktop.instance_address_lede": {
+      "text": "Enter the address of your Agnes instance. Signing in opens your browser there.",
+      "vars": [],
+      "rationale": "Signing in from the desktop app; the web signs in through its own pages."
+    },
+    "desktop.instance_address_invalid": {
+      "text": "That is not an address the app can sign in to. Use the https address of your Agnes instance, for example agnes.example.com.",
+      "vars": [],
+      "rationale": "Signing in from the desktop app; the web signs in through its own pages."
+    },
+    "desktop.connect_new_title": {
+      "text": "Connect to {instance}?",
+      "vars": ["instance"],
+      "rationale": "Opening the app from the Open in the Agnes app link on the web; the web has no counterpart."
+    },
+    "desktop.connect_new_body": {
+      "text": "The app will open your browser so you can sign in to {instance}. Continue only if you started this from your own Agnes instance.",
+      "vars": ["instance"],
+      "rationale": "Opening the app from the Open in the Agnes app link on the web; the web has no counterpart."
+    },
+    "desktop.connect_signed_out_title": {
+      "text": "Sign in to {instance}?",
+      "vars": ["instance"],
+      "rationale": "Opening the app from the Open in the Agnes app link on the web; the web has no counterpart."
+    },
+    "desktop.connect_signed_out_body": {
+      "text": "You are signed out. The app will open your browser so you can sign in to {instance}.",
+      "vars": ["instance"],
+      "rationale": "Opening the app from the Open in the Agnes app link on the web; the web has no counterpart."
+    },
+    "desktop.connect_switch_title": {
+      "text": "Switch to {instance}?",
+      "vars": ["instance"],
+      "rationale": "Opening the app from the Open in the Agnes app link on the web; the web has no counterpart."
+    },
+    "desktop.connect_switch_body": {
+      "text": "The Agnes CLI profile {profile} is signed in as {account} on {current}. Signing in to {instance} switches the whole profile, so terminal commands that use it switch to {instance} too. If you cancel or the sign-in fails, nothing changes.",
+      "vars": ["profile", "account", "current", "instance"],
+      "rationale": "Opening the app from the Open in the Agnes app link on the web; the web has no counterpart."
+    },
+    "desktop.connect_switch_button": {
+      "text": "Sign in to {instance}",
+      "vars": ["instance"],
+      "rationale": "Opening the app from the Open in the Agnes app link on the web; the web has no counterpart."
+    },
+    "desktop.connect_changed": {
+      "text": "Your sign-in changed while this window was open. Check the details again.",
+      "vars": [],
+      "rationale": "Opening the app from the Open in the Agnes app link on the web; the web has no counterpart."
+    },
+    "desktop.connect_invalid": {
+      "text": "The app ignored a link it could not trust. An Agnes link must carry the https address of your instance.",
+      "vars": [],
+      "rationale": "Opening the app from the Open in the Agnes app link on the web; the web has no counterpart."
+    },
+    "desktop.connect_cli_too_old": {
+      "text": "This Agnes CLI cannot tell which instance it is signed in to. Update the Agnes CLI, then open the link again.",
+      "vars": [],
+      "rationale": "Opening the app from the Open in the Agnes app link on the web; the web has no counterpart."
+    },
+    "desktop.connect_waiting": {
+      "text": "Waiting for you to finish signing in in your browser.",
+      "vars": [],
+      "rationale": "Opening the app from the Open in the Agnes app link on the web; the web has no counterpart."
     }
   }
 }

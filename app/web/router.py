@@ -2029,6 +2029,7 @@ def how_it_works_page(
         session_telemetry_available=session_telemetry_available,
         cli_profile_name=profile_name_from_server(server_url) or "<name>",
         macos_app=_macos_app_for_page(),
+        macos_app_connect_url=_macos_app_connect_url(request),
     )
     return templates.TemplateResponse(request, "how_it_works.html", ctx)
 
@@ -2040,6 +2041,30 @@ def _macos_app_for_page():
         return None
     release = macos_app_release()
     return release if release.available else None
+
+
+def _macos_app_connect_url(request: Request) -> str | None:
+    from urllib.parse import quote, urlsplit
+
+    from app.instance_config import get_public_url
+
+    parts = urlsplit((get_public_url() or str(request.base_url)).strip())
+    scheme = parts.scheme.lower()
+    host = parts.hostname
+    if scheme not in ("http", "https") or not host:
+        return None
+    if parts.username or parts.password or parts.query or parts.fragment or parts.path not in ("", "/"):
+        return None
+    if scheme == "http" and host not in ("localhost", "127.0.0.1", "::1"):
+        return None
+    try:
+        port = parts.port
+    except ValueError:
+        return None
+    origin = f"{scheme}://[{host}]" if ":" in host else f"{scheme}://{host}"
+    if port and port != (443 if scheme == "https" else 80):
+        origin += f":{port}"
+    return "agnes://connect?server=" + quote(origin, safe="")
 
 
 @router.get("/me/ai-connector", response_class=HTMLResponse)

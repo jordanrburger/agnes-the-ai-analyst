@@ -285,6 +285,9 @@ final class ChatTestCLI: AgnesCLIProviding, @unchecked Sendable {
   // command-unavailable paths override this explicitly.
   private var _versionResult = "agnes, version \(CLIRequirements.step1Release.displayText)"
   private var _authLoginCallCount = 0
+  private var _authLoginTargets: [SignInTarget?] = []
+  private var _authLoginError: Error?
+  private var _authStatusResult: Result<AuthStatus, Error>?
   private var _authLogoutCallCount = 0
   private var _authLogoutError: Error?
   private var _searchResult: Result<SearchResponse, Error> = .success(SearchResponse())
@@ -420,6 +423,15 @@ final class ChatTestCLI: AgnesCLIProviding, @unchecked Sendable {
     set { lock.withLock { _versionResult = newValue } }
   }
   var authLoginCallCount: Int { lock.withLock { _authLoginCallCount } }
+  var authLoginTargets: [SignInTarget?] { lock.withLock { _authLoginTargets } }
+  var authLoginError: Error? {
+    get { lock.withLock { _authLoginError } }
+    set { lock.withLock { _authLoginError = newValue } }
+  }
+  var authStatusResult: Result<AuthStatus, Error>? {
+    get { lock.withLock { _authStatusResult } }
+    set { lock.withLock { _authStatusResult = newValue } }
+  }
   var authLogoutCallCount: Int { lock.withLock { _authLogoutCallCount } }
   var authLogoutError: Error? {
     get { lock.withLock { _authLogoutError } }
@@ -732,11 +744,18 @@ final class ChatTestCLI: AgnesCLIProviding, @unchecked Sendable {
     guard let statusResult else { throw AgnesCLIError.invalidJSON("not used") }
     return try statusResult.get()
   }
-  // `authStatus` is unused by any test today and comes from the shared
-  // default in `AgnesCLIProvidingTestDefaults.swift` (dropped rather than
-  // kept as scaffolding nothing exercises).
-  func authLogin(executable: URL) async throws {
-    lock.withLock { _authLoginCallCount += 1 }
+  func authLogin(executable: URL, target: SignInTarget?) async throws {
+    lock.withLock {
+      _authLoginCallCount += 1
+      _authLoginTargets.append(target)
+    }
+    if let error = lock.withLock({ _authLoginError }) { throw error }
+  }
+  func authStatus(executable: URL) async throws -> AuthStatus {
+    guard let result = lock.withLock({ _authStatusResult }) else {
+      throw AgnesCLIError.invalidJSON("not used")
+    }
+    return try result.get()
   }
   func authLogout(executable: URL) async throws -> AuthLogoutResult {
     lock.withLock { _authLogoutCallCount += 1 }
