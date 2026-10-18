@@ -1,14 +1,11 @@
 from __future__ import annotations
 
-import logging
 from collections.abc import Callable
 from typing import Any
 
 from sqlalchemy.engine import Connection
 
 from src.company_decisions import request_notify
-
-logger = logging.getLogger(__name__)
 
 Hook = Callable[[Connection, dict[str, Any]], None]
 
@@ -76,10 +73,25 @@ def announce_answered(decision: dict[str, Any], actor_id: str | None) -> None:
         request_notify.resolved(request, decision, actor_id)
 
 
-def follow_replacement(old_id: str, new_id: str | None) -> None:
-    try:
-        from src.repositories import memory_open_questions_repo
+def replacement_hook(old_id: str | None) -> Hook | None:
+    if old_id is None:
+        return None
+    from src.repositories import memory_open_questions_repo
 
-        memory_open_questions_repo().repoint_decision(old_id, new_id)
-    except Exception:
-        logger.exception("decided questions could not follow decision %s to %s", old_id, new_id)
+    def repoint(conn: Connection, row: dict[str, Any]) -> None:
+        new_id = None if row["id"] == old_id else row["id"]
+        memory_open_questions_repo().repoint_decision(old_id, new_id, conn=conn)
+
+    return repoint
+
+
+def chained(*hooks: Hook | None) -> Hook | None:
+    present = [hook for hook in hooks if hook is not None]
+    if not present:
+        return None
+
+    def run(conn: Connection, row: dict[str, Any]) -> None:
+        for hook in present:
+            hook(conn, row)
+
+    return run
