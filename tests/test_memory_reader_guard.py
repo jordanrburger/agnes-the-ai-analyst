@@ -7,6 +7,7 @@ from src.repositories.improvement_proposals_pg import ImprovementProposalsPgRepo
 from src.repositories.memory_checks_pg import MemoryChecksPgRepository
 from src.repositories.memory_item_usage_pg import MemoryItemUsagePgRepository
 from src.repositories.memory_items_pg import MemoryItemsPgRepository
+from src.repositories.memory_notes_pg import MemoryNotesPgRepository
 from src.repositories.memory_open_questions_pg import MemoryOpenQuestionsPgRepository
 from src.repositories.memory_signals_pg import MemorySignalsPgRepository
 
@@ -17,28 +18,29 @@ REPOSITORIES = (
     MemoryChecksPgRepository,
     MemoryItemUsagePgRepository,
     MemoryOpenQuestionsPgRepository,
+    MemoryNotesPgRepository,
 )
 
 WRITES = {
-    "abandon_running_attempts", "add_attempt", "add_evidence", "add_revision", "adopt_for_item",
+    "abandon_running_attempts", "add_attempt", "add_evidence", "add_revision", "adopt_for_item", "approve", "archive",
     "agent_routing_lock", "claim_direct", "claim_for_evaluation", "close_evaluation", "close_run", "create",
     "create_check", "create_item", "decide", "defer", "delete", "delete_agent_signal_for_note",
     "delete_agent_signals_from_user", "delete_agent_signals_of_agent", "delete_evidence_for_threads",
     "delete_personal_for_note", "delete_personal_for_owner", "delete_stale_agent_signals",
-    "delete_stale_personal_signals", "delete_threads", "dismiss", "ensure_run", "exclusive", "finish_attempt",
+    "delete_stale_personal_signals", "delete_threads", "dismiss", "erase", "erase_agent", "erase_user", "ensure_run", "exclusive", "finish_attempt",
     "finish_evaluation", "lease_evaluation", "lock", "lock_items", "mark_agent_routed", "mark_checked",
     "mark_consumed", "mark_decided", "mark_direct_consumed", "mark_materialised", "mark_personal_routed",
     "move_to_memory", "open_evaluation", "open_recheck", "personal_routing_lock", "record",
     "record_agent_decline", "record_agent_signals", "record_direct", "record_direct_capped",
     "record_incomplete", "record_personal_decline", "record_personal_signals", "record_recheck",
     "record_reteaching", "release_direct", "release_evaluation", "replace_for_conversation",
-    "request_recheck", "requeue_for_evaluation", "requeue_orphaned_evaluations", "restore",
-    "restore_evidence", "retire", "retire_checks", "set_regression_checks", "set_verification",
-    "suggest_note", "supersede_signal_evidence", "transaction", "upsert_external", "withdraw_evidence_rows",
+    "request_recheck", "requeue_for_evaluation", "requeue_orphaned_evaluations", "restore", "revert",
+    "restore_evidence", "retire", "retire_checks", "set_regression_checks", "set_shared", "set_verification",
+    "suggest_note", "supersede_signal_evidence", "transaction", "undo", "update_content", "upsert_external", "withdraw_evidence_rows",
     "withdraw_external",
 }
 
-ERASURE = {"agent_notes_from_user", "agents_with_signals_from_user"}
+ERASURE = {"agent_notes_from_user", "agents_with_signals_from_user", "summary_for_user"}
 
 
 def _public_methods(cls):

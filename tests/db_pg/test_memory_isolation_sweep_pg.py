@@ -221,6 +221,8 @@ def _argument(name, world, conn):
         "question_id": None,
         "k": "missing",
         "domain_id": None,
+        "id": "mi_personal",
+        "session_ids": ["t-secret"],
     }
     return values[name]
 
@@ -232,11 +234,13 @@ def test_no_memory_repository_read_returns_a_personal_or_agent_row_to_the_organi
         memory_checks_repo,
         memory_item_usage_repo,
         memory_items_repo,
+        memory_notes_repo,
         memory_open_questions_repo,
         memory_signals_repo,
     )
 
     instances = {
+        "MemoryNotesPgRepository": memory_notes_repo(),
         "MemoryItemsPgRepository": memory_items_repo(),
         "ImprovementProposalsPgRepository": improvement_proposals_repo(),
         "MemorySignalsPgRepository": memory_signals_repo(),
