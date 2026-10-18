@@ -366,3 +366,10 @@ class ProductEventsPgRepository:
                 .first()
             )
         return dict(row) if row else None
+
+    def prune_client_names(self, *, before: datetime) -> int:
+        with self._engine.begin() as conn:
+            result = conn.execute(
+                sa.text("DELETE FROM mcp_client_names WHERE last_seen_at < :before"), {"before": before}
+            )
+        return int(result.rowcount or 0)

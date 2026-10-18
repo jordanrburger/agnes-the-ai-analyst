@@ -29,7 +29,7 @@ DEFAULT_EXPORT_DAYS = 30
 EXPORT_CHUNK_CHARS = 1 << 16
 VAULT_KEY_HINT = "set AGNES_VAULT_KEY on the server before storing secrets"
 
-PATH_SEGMENT_RE = re.compile(r"[A-Za-z0-9._~-]{1,128}")
+PATH_SEGMENT_RE = re.compile(r"[A-Za-z0-9._~-]{8,128}")
 DOT_SEGMENTS = (".", "..")
 
 
@@ -162,6 +162,9 @@ def send_product_events_test(user: dict = Depends(require_admin), repo: Any = De
     return result
 
 
+FORMULA_PREFIXES = ("=", "+", "-", "@")
+
+
 def _csv_cell(column: str, value: Any) -> Any:
     if column == "attrs":
         return json.dumps(value, separators=(",", ":"))
@@ -169,6 +172,8 @@ def _csv_cell(column: str, value: Any) -> Any:
         return ""
     if isinstance(value, bool):
         return "true" if value else "false"
+    if isinstance(value, str) and value[:1] in FORMULA_PREFIXES:
+        return "'" + value
     return value
 
 

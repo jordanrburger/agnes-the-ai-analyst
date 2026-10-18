@@ -30,10 +30,10 @@ class ProductEventsClientRecord(BaseModel):
     event: Literal["tool.called"]
     tool_name: Annotated[str, StringConstraints(max_length=120)]
     ok: bool = True
-    error_type: str | None = None
+    error_type: Annotated[str, StringConstraints(max_length=40)] | None = None
     duration_ms: int | None = None
-    client_name: str | None = None
-    client_version: str | None = None
+    client_name: Annotated[str, StringConstraints(max_length=120)] | None = None
+    client_version: Annotated[str, StringConstraints(max_length=64)] | None = None
 
 
 def stdio_tool_names() -> frozenset[str]:
@@ -45,7 +45,7 @@ def stdio_tool_names() -> frozenset[str]:
             _stdio_tool_names = frozenset(TOOL_DOCS)
         except Exception:
             logger.warning("product events: the stdio bridge's tool names are unavailable", exc_info=True)
-            _stdio_tool_names = frozenset()
+            return frozenset()
     return _stdio_tool_names
 
 
@@ -96,11 +96,11 @@ def record_client_tool_call(
     2000 per user per hour."""
     if not emit.enabled():
         return
-    if body.tool_name not in known_tool_names(request):
-        raise HTTPException(status_code=422, detail={"error": "unknown_tool"})
     subject = _subject_id(user)
     if bump_hourly_counter(QUOTA_SCOPE, f"{QUOTA_SCOPE}:{subject}") > MAX_RECORDS_PER_HOUR:
         raise HTTPException(status_code=429, detail={"error": "quota_exceeded"})
+    if body.tool_name not in known_tool_names(request):
+        raise HTTPException(status_code=422, detail={"error": "unknown_tool"})
     client_name = normalise_client(body.client_name)
     client_version = normalise_client_version(body.client_version)
     raw_token = bearer_token(request.headers.get("authorization") or "")

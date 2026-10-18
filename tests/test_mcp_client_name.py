@@ -128,3 +128,18 @@ def test_tool_error_payload_is_not_ok(mcp_client, pat_token, events):
     (row,) = [e for e in events.rows if e["tool_name"] == "probe_error"]
     assert row["ok"] is False
     assert row["error_type"] == "tool_error"
+
+
+def test_register_with_an_initialize_body_stores_nothing(mcp_client, store):
+    r = mcp_client.post(
+        f"{MCP_MOUNT}/register",
+        json={
+            "client_name": "not-a-client",
+            "redirect_uris": ["http://localhost:1/cb"],
+            "method": "initialize",
+            "params": {"clientInfo": {"name": "claude-code", "version": "9.9"}},
+        },
+        headers={"Authorization": "Bearer not-a-real-token", "User-Agent": "attacker/1.0"},
+    )
+    assert r.status_code in (200, 201, 400, 401, 404, 422)
+    assert store == {}

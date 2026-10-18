@@ -148,12 +148,12 @@ def test_send_test_against_fake_receiver(env):
 
 
 def test_status_hides_endpoint_secret_and_shows_host(env):
-    env.c.put(f"{BASE}/endpoint-secret", json={"value": "s3cr3t"}, headers=env.admin)
+    env.c.put(f"{BASE}/endpoint-secret", json={"value": "s3cr3t-value-01"}, headers=env.admin)
     s = env.c.get(f"{BASE}/status", headers=env.admin).json()
     assert s["endpoint_host"] == "receiver.example.com" and s["endpoint_secret_set"] is True
-    assert "s3cr3t" not in json.dumps(s)
+    assert "s3cr3t-value-01" not in json.dumps(s)
     env.c.post(f"{BASE}/send-test", headers=env.admin)
-    assert env.receiver.calls[-1][0].endswith("/s3cr3t")
+    assert env.receiver.calls[-1][0].endswith("/s3cr3t-value-01")
 
 
 def test_export_applies_include_person(env, seeded_rows):

@@ -455,7 +455,9 @@ def prune(*, now: datetime | None = None) -> dict[str, Any]:
         return {"status": "skipped", "reason": "requires_postgres_backend"}
     now = now or datetime.now(UTC)
     retention_days = int(_setting(settings(), "retention_days"))
-    pruned = _repo().prune(before=now - timedelta(days=retention_days))
+    cutoff = now - timedelta(days=retention_days)
+    pruned = _repo().prune(before=cutoff)
+    pruned["client_names"] = _repo().prune_client_names(before=cutoff)
     if pruned["unsent"] > 0:
         log_safe(
             user_id=None,

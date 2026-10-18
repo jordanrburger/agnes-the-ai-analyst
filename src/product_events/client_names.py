@@ -56,9 +56,10 @@ def remember(
     user_agent: str | None,
 ) -> None:
     try:
-        from src.repositories import product_events_repo, use_pg
+        from src.product_events import emit
+        from src.repositories import product_events_repo
 
-        if not use_pg():
+        if not emit.enabled():
             return
         agent = (user_agent or "")[:MAX_ATTR_CHARS] or None
         product_events_repo().upsert_client_name(
@@ -74,9 +75,10 @@ def remember(
 
 def lookup(credential_key: str) -> dict[str, Any] | None:
     try:
-        from src.repositories import product_events_repo, use_pg
+        from src.product_events import emit
+        from src.repositories import product_events_repo
 
-        if not use_pg():
+        if not emit.enabled():
             return None
         return product_events_repo().client_name_for(credential_key)
     except Exception:
