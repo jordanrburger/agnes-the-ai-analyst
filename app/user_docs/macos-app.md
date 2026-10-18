@@ -45,7 +45,8 @@ report.
 
 If the block is missing from How it works, or the command says this instance
 has no app to download, your administrator has not turned the download on, or
-this server was built without the app. Ask them.
+this server's release was built without the app (a local build, or one whose
+macOS build failed). Ask them.
 
 ## Installing and opening it
 

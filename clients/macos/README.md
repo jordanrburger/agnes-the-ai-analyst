@@ -458,8 +458,12 @@ the Actions run id split into two integers (run id div 1,000,000 and mod
 1,000,000), so it grows with every build of every publishing workflow and
 each component stays small. The image build downloads both files into
 `desktop-dist/` at the repository root, the image's `COPY . .` places them at
-`/app/desktop-dist/`, and an official image is not published when the macOS
-build fails. A feature-branch image, a local `docker build` and an `image-rich.yml` build of a ref older than `scripts/package-app.sh` carry no app.
+`/app/desktop-dist/`. A failed, cancelled or timed-out macOS build (the job
+stops after 30 minutes) never blocks the image: it is published without the
+app, the metadata endpoint reports `available: false`, and the run carries a
+`::warning::` plus the job-summary line "Official image published WITHOUT the
+macOS app (macos-app: <result>)". `scripts/ci/check_desktop_dist.sh` makes that
+call, also dropping a zip that does not match its metadata. A feature-branch image, a local `docker build` and an `image-rich.yml` build of a ref older than `scripts/package-app.sh` carry no app.
 
 Downloading is off until an admin turns on the `desktop_app_download` switch
 in `/admin/server-config`. Then a signed-in person gets it from the

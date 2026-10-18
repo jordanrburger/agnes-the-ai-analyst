@@ -7405,7 +7405,7 @@ their own personal access token; every response, refusals included, carries
 |---|---|---|
 | no credential | 401 | 401 |
 | switch off | 404 `desktop_app_download_disabled` | 404 `desktop_app_download_disabled` |
-| switch on, the image carries no app (a local or source build) | 200 `available: false`, `reason: "not_bundled"` (`"invalid_metadata"` when the bundled metadata is unusable) | 404 `desktop_app_unavailable` |
+| switch on, the image carries no app (a local or source build, or a release whose macOS build failed) | 200 `available: false`, `reason: "not_bundled"` (`"invalid_metadata"` when the bundled metadata is unusable) | 404 `desktop_app_unavailable` |
 | switch on, app present | 200 `available: true` with `version`, `build_id`, `source_sha`, `sha256`, `size`, `architectures`, `min_macos`, `filename`, `download_path` | 200 `application/zip` attachment `Agnes-<version>-macOS.zip`; byte ranges supported |
 | a digest or file name of another build | — | 404 `desktop_app_build_not_found` |
 

@@ -187,20 +187,14 @@ jobs:
       image_tag: ${{ steps.meta.outputs.versioned_tag }}
       version: ${{ steps.meta.outputs.version }}
       channel: ${{ steps.meta.outputs.channel }}
+      macos_app_in_image: ${{ steps.desktop.outputs.in_image }}
     steps:
-      - name: Require the shared build identity and an official image's macOS app
+      - name: Require the shared build identity
         env:
           IDENTITY_RESULT: ${{ needs.identity.result }}
-          OFFICIAL: ${{ needs.identity.outputs.official }}
-          MACOS_APP_RESULT: ${{ needs.macos-app.result }}
-          MACOS_APP_AVAILABLE: ${{ needs.macos-app.outputs.available }}
         run: |
           if [ "$IDENTITY_RESULT" != "success" ]; then
             echo "::error::the identity job ended '$IDENTITY_RESULT'; no image is built without the shared build id"
-            exit 1
-          fi
-          if [ "$OFFICIAL" = "true" ] && { [ "$MACOS_APP_RESULT" != "success" ] || [ "$MACOS_APP_AVAILABLE" != "true" ]; }; then
-            echo "::error::the macOS app build ended '$MACOS_APP_RESULT' (packaged: '$MACOS_APP_AVAILABLE'); an official image is never published without it"
             exit 1
           fi
 
@@ -211,22 +205,19 @@ jobs:
 
       - name: Fetch the macOS app for the image
         if: needs.macos-app.outputs.available == 'true'
+        continue-on-error: true
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
         with:
           name: macos-app
           path: desktop-dist
 
-      - name: Check the macOS app against its metadata
-        if: needs.macos-app.outputs.available == 'true'
-        run: |
-          set -euo pipefail
-          expected=$(python3 -I -c 'import json, sys; print(json.load(open(sys.argv[1]))["sha256"])' desktop-dist/Agnes-macOS.json)
-          actual=$(sha256sum desktop-dist/Agnes-macOS.zip | cut -d' ' -f1)
-          if [ "$expected" != "$actual" ]; then
-            echo "::error::desktop-dist/Agnes-macOS.zip is $actual, its metadata says $expected"
-            exit 1
-          fi
-          cat desktop-dist/Agnes-macOS.json
+      - name: Decide whether the image carries the macOS app
+        id: desktop
+        env:
+          OFFICIAL: ${{ needs.identity.outputs.official }}
+          MACOS_APP_RESULT: ${{ needs.macos-app.result }}
+          MACOS_APP_AVAILABLE: ${{ needs.macos-app.outputs.available }}
+        run: scripts/ci/check_desktop_dist.sh
 
       - name: Claim version tag (with retry to avoid race conditions)
         id: meta
@@ -684,6 +675,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: The image carries the macOS app
+        if: needs.build-and-push.outputs.macos_app_in_image == 'true'
         run: |
           set -euo pipefail
           IMAGE="ghcr.io/${{ github.repository }}:${{ needs.build-and-push.outputs.image_tag }}"

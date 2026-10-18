@@ -16,8 +16,12 @@
 ### Internal
 - Official image builds (`release.yml` on `main`, version tags and manual
   runs; every `image-rich.yml` run) now build the universal macOS app on a
-  `macos-15` runner through the reusable `macos-app.yml` workflow and refuse
-  to publish when it fails; feature-branch images, local builds and a rich
-  image of a ref that predates the packaging script carry no app. The image build now uses the checked-out workspace as its Docker
+  `macos-15` runner (30-minute limit) through the reusable `macos-app.yml`
+  workflow. A failed, cancelled or timed-out macOS build never blocks the
+  image: it is published without the app, which then reports itself
+  unavailable, and the run carries a warning and a job-summary line
+  "Official image published WITHOUT the macOS app". Feature-branch images,
+  local builds and a rich image of a ref that predates the packaging script
+  carry no app. The image build now uses the checked-out workspace as its Docker
   context (`context: .`) instead of the Git context, which also makes
   `image-rich.yml` build the ref it was asked for.
