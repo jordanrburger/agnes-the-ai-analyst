@@ -105,6 +105,8 @@
     readSeq: 0,
     markedSeq: 0,
     newHighlightTimer: null,
+    newFrom: null,
+    newHighlight: false,
     marking: null,
     turn: null,
     threadClosed: false,
@@ -258,6 +260,8 @@
     S.markedSeq = 0;
     clearTimeout(S.newHighlightTimer);
     S.newHighlightTimer = null;
+    S.newFrom = null;
+    S.newHighlight = false;
     S.turn = null;
     S.threadClosed = false;
     S.pollFailures = 0;
@@ -616,27 +620,35 @@
   }
 
   function markNewMessages(fromSeq) {
+    if (fromSeq !== undefined) {
+      S.newFrom = fromSeq;
+      S.newHighlight = true;
+      clearTimeout(S.newHighlightTimer);
+      S.newHighlightTimer = setTimeout(() => {
+        S.newHighlight = false;
+        for (const node of el("cc-messages").querySelectorAll(".cc-msg.is-new")) node.classList.remove("is-new");
+      }, NEW_HIGHLIGHT_MS);
+    }
+    if (S.newFrom === null) return;
     const list = el("cc-messages");
     const mine = viewerId();
+    for (const old of list.querySelectorAll(".cc-new-divider")) old.remove();
     let first = null;
     for (const node of list.children) {
       const seq = Number(node.dataset.seq);
       const message = S.bySeq.get(seq);
-      if (!message || seq <= fromSeq || message.author_kind === "system") continue;
+      if (!message || seq <= S.newFrom || message.author_kind === "system") continue;
       if (message.author_user_id && message.author_user_id === mine) continue;
-      node.classList.add("is-new");
+      if (S.newHighlight) node.classList.add("is-new");
       if (!first) first = node;
     }
     if (!first) return;
     const divider = document.createElement("li");
     divider.className = "cc-new-divider";
     divider.setAttribute("role", "separator");
-    divider.textContent = "New";
-    list.insertBefore(divider, first);
-    clearTimeout(S.newHighlightTimer);
-    S.newHighlightTimer = setTimeout(() => {
-      for (const node of list.querySelectorAll(".cc-msg.is-new")) node.classList.remove("is-new");
-    }, NEW_HIGHLIGHT_MS);
+    const boundaryLoaded = S.firstSeq <= S.newFrom + 1;
+    divider.textContent = boundaryLoaded ? "New" : "New · more unread above";
+    list.insertBefore(divider, boundaryLoaded ? first : list.firstElementChild);
   }
 
   function addMessages(incoming) {
@@ -813,6 +825,7 @@
       );
       if (!fresh(tok)) return;
       addMessages(page.data || []);
+      markNewMessages();
       box.scrollTop += box.scrollHeight - previousHeight;
       maybeMarkRead();
     } catch (err) {

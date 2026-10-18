@@ -109,11 +109,12 @@ function PanelBody({
   const tab = tabs.find((t) => t === chosen) ?? tabs[0]
   const [editing, setEditing] = useState(false)
   const loaded = query.data
-  const settings = loaded?.builder_path
-    ? { href: loaded.builder_path, label: 'Settings' }
-    : loaded?.personal_settings_path
-      ? { href: loaded.personal_settings_path, label: 'Agent settings' }
+  const settings = loaded?.personal_settings_path
+    ? { href: loaded.personal_settings_path, label: 'Agent settings' }
+    : loaded?.builder_path
+      ? { href: loaded.builder_path, label: 'Settings' }
       : null
+  const builder = loaded?.personal_settings_path && loaded.builder_path ? loaded.builder_path : null
   const panel = (
     <SidePanel
       open
@@ -129,9 +130,16 @@ function PanelBody({
       }
       leadEnd={
         settings ? (
-          <Button asChild variant="secondary" size="small">
-            <a href={settings.href}>{settings.label}</a>
-          </Button>
+          <span className="tw:flex tw:items-center tw:gap-2">
+            <Button asChild variant="secondary" size="small">
+              <a href={settings.href}>{settings.label}</a>
+            </Button>
+            {builder ? (
+              <Button asChild variant="invisible" size="small">
+                <a href={builder}>Open in the agent builder</a>
+              </Button>
+            ) : null}
+          </span>
         ) : undefined
       }
       closeLabel="Close agent panel"

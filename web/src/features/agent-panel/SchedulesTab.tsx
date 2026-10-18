@@ -21,7 +21,7 @@ const SCHEDULES_KEY = ['agent-schedules'] as const
 const REFRESH_MS = 60_000
 const POLL_FIRST_MS = 1500
 const POLL_MS = 3000
-const POLL_MAX_TRIES = 200
+const POLL_MAX_TRIES = 60
 const ACTIVE_REFRESH_MS = 5000
 
 interface LiveRun {
@@ -45,29 +45,38 @@ const RUN_STATUS_LABEL: Record<string, string> = {
 const isActive = (status: string | undefined) => status === 'queued' || status === 'running'
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))
 
+function effectiveLive(s: ScheduleRow, live: LiveRun | undefined): LiveRun | undefined {
+  if (!live || TERMINAL_RUN_STATUSES.has(live.status)) return undefined
+  const server = s.last_run
+  if (!server) return live
+  if (server.id === live.runId) return isActive(server.status) ? live : undefined
+  const serverAt = server.started_at ?? ''
+  return live.at && serverAt > live.at ? undefined : live
+}
+
 function lastRunView(s: ScheduleRow, live: LiveRun | undefined) {
-  if (live)
-    return {
-      status: live.status,
-      sessionId: live.sessionId,
-      at: live.at,
-      hint: null as string | null,
-    }
+  if (live) return { status: live.status, sessionId: live.sessionId, at: live.at }
   if (s.last_run)
     return {
       status: s.last_run.status,
       sessionId: s.last_run.session_id ?? null,
       at: s.last_run.started_at ?? s.last_run_at ?? null,
-      hint: null,
     }
   if (s.last_dispatch_status === 'enqueued' || s.last_dispatch_status === 'backlogged')
-    return { status: 'queued', sessionId: null, at: s.last_run_at ?? null, hint: null }
+    return { status: null, sessionId: null, at: s.last_run_at ?? null }
   return null
 }
 
 function LastRunLine({ schedule, live }: { schedule: ScheduleRow; live: LiveRun | undefined }) {
   const view = lastRunView(schedule, live)
   if (!view) return <p className="tw:text-sm tw:text-muted-foreground">Hasn’t run yet.</p>
+  if (view.status === null)
+    return (
+      <p className="tw:flex tw:flex-wrap tw:items-center tw:gap-2 tw:text-sm">
+        <span>Started</span>
+        {view.at ? <Timestamp value={view.at} /> : null}
+      </p>
+    )
   return (
     <p className="tw:flex tw:flex-wrap tw:items-center tw:gap-2 tw:text-sm" aria-live="polite">
       <span>{isActive(view.status) ? 'Run' : 'Last run'}</span>
@@ -121,6 +130,8 @@ function ScheduleItem({
   onToggle: (s: ScheduleRow) => void
   onRunNow: (s: ScheduleRow) => void
 }) {
+  const current = effectiveLive(schedule, live)
+  const busy = isActive(current?.status) || isActive(schedule.last_run?.status)
   const next = nextRunWords(schedule)
   const cadence = schedule.schedule_label || schedule.schedule
   return (
@@ -145,17 +156,17 @@ function ScheduleItem({
         </span>
       }
     >
-      <LastRunLine schedule={schedule} live={live} />
+      <LastRunLine schedule={schedule} live={current} />
       {runsAvailable ? (
         <div>
           <Button
             type="button"
             variant="secondary"
             size="small"
-            disabled={running || isActive(live?.status)}
+            disabled={running || busy}
             onClick={() => onRunNow(schedule)}
           >
-            {running ? 'Starting…' : isActive(live?.status) ? 'Running…' : 'Run now'}
+            {running ? 'Starting…' : busy ? 'Running…' : 'Run now'}
           </Button>
         </div>
       ) : null}
@@ -251,6 +262,10 @@ export function SchedulesTab({
               return
             }
           }
+          if (alive.current)
+            setLiveRuns((now) =>
+              Object.fromEntries(Object.entries(now).filter(([id]) => id !== s.id)),
+            )
         })()
       }
       return invalidate()
