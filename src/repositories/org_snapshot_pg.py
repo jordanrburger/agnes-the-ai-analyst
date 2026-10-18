@@ -22,6 +22,7 @@ class OrgSnapshotPgRepository:
         generated_at: datetime,
         members: list[dict[str, Any]],
         row_count: int,
+        matched_count: int,
         unmatched_count: int,
         imported_by: str | None,
     ) -> dict[str, Any]:
@@ -44,7 +45,7 @@ class OrgSnapshotPgRepository:
                     "generated_at": generated_at,
                     "imported_by": imported_by,
                     "row_count": row_count,
-                    "matched_count": len(members),
+                    "matched_count": matched_count,
                     "unmatched_count": unmatched_count,
                 },
             )
@@ -73,7 +74,7 @@ class OrgSnapshotPgRepository:
                             "generated_at": generated_at,
                             **{field: m.get(field) for field in _MEMBER_FIELDS},
                         }
-                        for m in members
+                        for m in sorted(members, key=lambda m: m["user_id"])
                     ],
                 )
             row = (

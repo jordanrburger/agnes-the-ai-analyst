@@ -1,14 +1,4 @@
-"""``org_snapshots`` and ``org_snapshot_members`` — an imported org snapshot.
-
-An admin pushes the company's reporting structure (manager, tribe, team,
-STeam leader, title per person) from an outside directory through
-``POST /api/admin/org-snapshot``. Each import replaces the rows of its
-``source``; rows whose email matches no Agnes user are counted, not stored.
-The Activity center leaderboard groups people by these org units when a
-snapshot exists. Deleting a user deletes their row (``ON DELETE CASCADE``).
-
-PG-ONLY (A3 PG-first ratchet — ``CLAUDE.md`` -> "Dual-backend discipline"):
-no ``src/db.py`` step, no DuckDB repository sibling.
+"""``org_snapshots`` and ``org_snapshot_members``.
 
 Revision ID: 0354_org_snapshot
 Revises: 0353_channel_msg_mentions

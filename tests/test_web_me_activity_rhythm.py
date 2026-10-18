@@ -38,16 +38,21 @@ def test_team_label_keeps_identity_and_statistics(name, label, initials):
 
 
 def test_org_unit_is_the_team_else_the_tribe_else_the_empty_label():
+    snapshots = [
+        {"source": "brain", "imported_at": datetime(2026, 10, 18, tzinfo=UTC)},
+        {"source": "hris", "imported_at": datetime(2026, 10, 1, tzinfo=UTC)},
+    ]
     members = {
-        "a": {"team": "Data Platform", "tribe": "Engineering"},
-        "b": {"team": None, "tribe": "Engineering"},
-        "c": {"team": None, "tribe": None},
+        "a": {"team": "Data Platform", "tribe": "Engineering", "source": "brain"},
+        "b": {"team": None, "tribe": "Engineering", "source": "brain"},
+        "c": {"team": None, "tribe": None, "source": "hris"},
     }
     users = [{"id": uid} for uid in ("a", "b", "c", "d")]
-    assert act._org_unit_teams(members, users) == [
+    assert act._org_unit_teams(snapshots, members, users) == [
         ("Data Platform", ["a"]),
         ("Engineering", ["b"]),
-        (act.ORG_UNIT_EMPTY_LABEL, ["c", "d"]),
+        (act.org_unit_empty_label("hris"), ["c"]),
+        (act.org_unit_empty_label("brain"), ["d"]),
     ]
 
 

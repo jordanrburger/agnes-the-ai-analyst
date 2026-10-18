@@ -9,4 +9,5 @@
   org-snapshot status`) shows what is stored. While a snapshot exists, the
   opt-in leaderboard (switch `activity_leaderboard`) labels people and builds
   the Teams panel from their team, else their tribe, else
-  "Brain org team empty", instead of from groups. Postgres app-state only.
+  "<Source> org team empty" (for example "Brain org team empty" for source
+  `brain`), instead of from groups. Postgres app-state only.

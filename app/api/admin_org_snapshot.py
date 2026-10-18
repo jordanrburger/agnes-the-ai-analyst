@@ -87,7 +87,7 @@ def push_org_snapshot(
     user: dict = Depends(require_admin),
     _pg: None = Depends(_org_snapshot_pg_gate),
 ) -> OrgSnapshotPushResult:
-    """Replace the org snapshot of `source` with `rows`. Each row is matched to an Agnes user by email; rows that match nobody are counted and listed in `unmatched_emails`, never stored. When a person appears twice, the last row wins. A person holds one row across all sources: a push from another source takes them over, and the earlier source's counts stay as they were imported. While any snapshot is stored, the Activity center leaderboard groups people by team (or tribe when the team is empty) instead of by group."""
+    """Replace the org snapshot of `source` with `rows`. Each row is matched to an Agnes user by email; rows that match nobody are counted and listed in `unmatched_emails`, never stored. When a person appears twice, the last row wins and both rows count as matched. A person holds one row across all sources: a push from another source takes them over, and the earlier source's counts stay as they were imported. While any snapshot is stored, even one that matched nobody, the Activity center leaderboard groups people by team, else tribe, else `<Source> org team empty`, instead of by group."""
     by_email = _users_by_email()
     members: dict[str, dict] = {}
     unmatched: list[str] = []
@@ -112,6 +112,7 @@ def push_org_snapshot(
         generated_at=body.generated_at,
         members=list(members.values()),
         row_count=len(body.rows),
+        matched_count=len(body.rows) - len(unmatched),
         unmatched_count=len(unmatched),
         imported_by=user.get("id"),
     )

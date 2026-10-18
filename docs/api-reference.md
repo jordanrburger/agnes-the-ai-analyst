@@ -4153,7 +4153,8 @@ otherwise). CLI: `agnes admin org-snapshot push <file.json|file.csv> --source <n
 
 While any snapshot is stored, the Activity center leaderboard (switch `activity_leaderboard`)
 labels each person and builds the Teams panel from their org unit instead of their groups: the
-team, else the tribe, else `Brain org team empty`.
+team, else the tribe, else `<Source> org team empty` named after the snapshot's source (`Brain org
+team empty` for source `brain`). A snapshot that matched nobody still counts as stored.
 
 Agnes does not call any directory itself. Example with Brain as the source, where the export is
 extended with an `emailWork` column before the push (the CLI fills `manager_name` and

@@ -72,8 +72,6 @@ _TOOLS_SCAN_LIMIT = 200
 #: list can be slightly longer than this.
 _LEADERBOARD_TOP_N = 10
 
-ORG_UNIT_EMPTY_LABEL = "Brain org team empty"
-
 
 #: Re-exported: the one window boundary every ``days`` read shares — see
 #: ``app.services.usage_stats.period_start``. Imported here so this module's
@@ -392,22 +390,30 @@ def _team_stats(name: str, member_ids: list[str], activity_by_user: dict[str, di
     }
 
 
-def _org_snapshot_members() -> dict[str, dict]:
+def org_unit_empty_label(source: str) -> str:
+    return f"{source[:1].upper()}{source[1:]} org team empty"
+
+
+def _org_snapshot() -> tuple[list[dict], dict[str, dict]] | None:
     try:
-        return org_snapshot_repo().members_by_user()
+        repo = org_snapshot_repo()
     except RequiresPostgresBackend:
-        return {}
+        return None
+    snapshots = repo.list_snapshots()
+    if not snapshots:
+        return None
+    return snapshots, repo.members_by_user()
 
 
-def _org_unit(member: dict | None) -> str:
-    member = member or {}
-    return member.get("team") or member.get("tribe") or ORG_UNIT_EMPTY_LABEL
-
-
-def _org_unit_teams(org_members: dict[str, dict], all_users: list[dict]) -> list[tuple[str, list[str]]]:
+def _org_unit_teams(
+    snapshots: list[dict], org_members: dict[str, dict], all_users: list[dict]
+) -> list[tuple[str, list[str]]]:
+    latest_source = max(snapshots, key=lambda snap: snap["imported_at"])["source"]
     teams: dict[str, list[str]] = {}
     for u in all_users:
-        teams.setdefault(_org_unit(org_members.get(u["id"])), []).append(u["id"])
+        member = org_members.get(u["id"]) or {}
+        unit = member.get("team") or member.get("tribe") or org_unit_empty_label(member.get("source") or latest_source)
+        teams.setdefault(unit, []).append(u["id"])
     return list(teams.items())
 
 
@@ -435,12 +441,13 @@ def build_activity_leaderboard(current_user_id: str, period_days: int) -> dict |
     since = period_start(period_days)
     try:
         rows = usage_repo().summary_active_days_by_user(since)
-        groups = [g for g in user_groups_repo().list_all() if not g.get("is_system")]
-        members_by_group: dict[str, list[dict]] = {
-            g["id"]: user_group_members_repo().list_members_for_group(g["id"]) for g in groups
-        }
         all_users = users_repo().list_all()
-        org_members = _org_snapshot_members()
+        org_snapshot = _org_snapshot()
+        groups: list[dict] = []
+        members_by_group: dict[str, list[dict]] = {}
+        if org_snapshot is None:
+            groups = [g for g in user_groups_repo().list_all() if not g.get("is_system")]
+            members_by_group = {g["id"]: user_group_members_repo().list_members_for_group(g["id"]) for g in groups}
     except Exception:
         logger.warning("could not build the activity leaderboard", exc_info=True)
         return {"state": "unavailable", "rows": [], "teams": []}
@@ -452,7 +459,9 @@ def build_activity_leaderboard(current_user_id: str, period_days: int) -> dict |
     activity_by_user = {r["user_id"]: r for r in rows}
 
     teams = (
-        _org_unit_teams(org_members, all_users) if org_members else _group_teams(groups, members_by_group, all_users)
+        _org_unit_teams(*org_snapshot, all_users)
+        if org_snapshot is not None
+        else _group_teams(groups, members_by_group, all_users)
     )
     teams_for_user: dict[str, list[str]] = {}
     for name, member_ids in teams:
