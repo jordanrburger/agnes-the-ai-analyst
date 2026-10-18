@@ -3939,13 +3939,17 @@ async def library_file_detail(
     from app.resource_types import ResourceType
     from app.services.library_sharing import visibility_for
 
-    col, row, is_admin, _can_parent = _resolve_library_file(slug, file_id, user, conn)
+    col, row, is_admin, can_parent = _resolve_library_file(slug, file_id, user, conn)
+    url_scope = read_scope_for_request(user)
+    if not can_parent:
+        url_scope = url_scope.widened_by_file_grant(col["id"])
 
     size = row.get("size_bytes")
     # A file inside a source-managed collection is a mirror of something at the
     # source: deleting it here would be undone by the next crawl, so the page
     # says who manages it instead of offering a control that cannot stick.
     from app.api.collections import source_managing_connection
+    from src.source_links import source_urls_for_files
 
     # A GET page: choose controls, never refuse the page — the API keeps
     # the fail-closed default for the write itself.
@@ -3959,6 +3963,7 @@ async def library_file_detail(
         collection=col,
         file=row,
         file_size_display=_human_size(size) if size else None,
+        file_source_url=source_urls_for_files(url_scope, [file_id]).get(file_id),
         file_visibility=visibility_for(ResourceType.CORPUS_FILE.value, file_id),
         # An owner (or admin) may change this one file's sharing from here.
         can_share=is_admin or col.get("created_by") == user["id"],

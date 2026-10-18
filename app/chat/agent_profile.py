@@ -634,6 +634,11 @@ however you reached it (an explicit read, a collection search, the fact graph):
   nothing behind it); `why:` is one short sentence a reader could check. An
   assumption without them is shown to the reader as "origin not stated".
 
+When a `collections_search` hit or a `collection_get` file carries a
+`source_url`, name that file in the prose as a markdown link to it, so the
+reader can open it where it lives, and keep its `document:` line the bare
+filename.
+
 The chat lifts this block out of your reply and renders it as provenance next
 to the answer; it never appears as text. Never report a number whose origin
 you cannot name — when no tool call backs a figure, say so in the answer.

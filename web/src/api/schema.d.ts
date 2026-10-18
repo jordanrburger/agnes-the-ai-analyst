@@ -38821,6 +38821,8 @@ export interface components {
             sha256?: string | null;
             /** Size Bytes */
             size_bytes?: number | null;
+            /** Source Url */
+            source_url?: string | null;
         };
         /** CollectionListOut */
         CollectionListOut: {
