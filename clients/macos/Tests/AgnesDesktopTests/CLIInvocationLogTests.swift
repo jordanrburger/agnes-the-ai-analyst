@@ -60,6 +60,23 @@ final class CLIInvocationLogTests: XCTestCase {
     let artifactSearch = CLIRedaction.redact(
       arguments: ["artifact", "list", "--view", "all", "--envelope", "--json", "--", "board pack"])
     XCTAssertEqual(artifactSearch.arguments.last, "<redacted:10 chars>")
+
+    let post = CLIRedaction.redact(
+      arguments: ["channel", "post", "--json", "--ask", "--", "th_1", "Q3 board numbers"])
+    XCTAssertEqual(
+      post.arguments,
+      ["channel", "post", "--json", "--ask", "--", "th_1", "<redacted:16 chars>"])
+    XCTAssertFalse(CLIRedaction.isReadOperation("channel post", arguments: post.arguments))
+
+    let teamTopic = CLIRedaction.redact(
+      arguments: ["channel", "thread", "create", "--json", "--", "ch_1", "Layoffs"])
+    XCTAssertEqual(
+      teamTopic.arguments,
+      ["channel", "thread", "create", "--json", "--", "ch_1", "<redacted:7 chars>"])
+
+    let stop = ["channel", "turn", "--stop", "--json", "--", "turn_1"]
+    XCTAssertEqual(CLIRedaction.redact(arguments: stop).arguments, stop)
+    XCTAssertFalse(CLIRedaction.isReadOperation("channel turn", arguments: stop))
   }
 
   func testStandardErrorIsRedactedAndCappedBeforeItIsKept() throws {

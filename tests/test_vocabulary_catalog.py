@@ -412,6 +412,8 @@ def rendered(tmp_path, monkeypatch, seeded_app):
         "_personal_agent_nav_enabled",
         "_chat_user_memory_nav_enabled",
         "_wallet_nav_enabled",
+        "_agent_conversations_nav_enabled",
+        "_chat_channels_nav_enabled",
     ):
         monkeypatch.setattr(web_router, gate, lambda *a, **k: True)
     monkeypatch.setattr(web_router, "_artifacts_nav_enabled", lambda: True)

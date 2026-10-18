@@ -440,6 +440,45 @@ final class CLIArgumentTests: XCTestCase {
       ) {
         try await $0.undoStandingInstruction(executable: executable, agentSlug: "bot", revisionID: "r1")
       },
+      Case(name: "channelRail", expected: ["channel", "rail", "--json"]) {
+        _ = try await $0.channelRail(executable: executable)
+      },
+      Case(
+        name: "channelThreads",
+        expected: ["channel", "thread", "list", "--closed", "--json", "--", "ch_1"]
+      ) {
+        _ = try await $0.channelThreads(executable: executable, channelID: "ch_1", includeClosed: true)
+      },
+      Case(
+        name: "createChannelThread",
+        expected: ["channel", "thread", "create", "--json", "--", "ch_1", "-Q4 pricing"]
+      ) {
+        _ = try await $0.createChannelThread(executable: executable, channelID: "ch_1", title: "-Q4 pricing")
+      },
+      Case(
+        name: "channelMessages",
+        expected: ["channel", "messages", "th_1", "--after-seq", "40", "--limit", "200", "--json"]
+      ) {
+        _ = try await $0.channelMessages(executable: executable, threadID: "th_1", afterSeq: 40, limit: 200)
+      },
+      Case(
+        name: "postChannelMessage(ask: false)",
+        expected: ["channel", "post", "--json", "--", "th_1", "-see above"]
+      ) {
+        _ = try await $0.postChannelMessage(executable: executable, threadID: "th_1", text: "-see above", ask: false)
+      },
+      Case(
+        name: "postChannelMessage(ask: true)",
+        expected: ["channel", "post", "--json", "--ask", "--", "th_1", "Totals?"]
+      ) {
+        _ = try await $0.postChannelMessage(executable: executable, threadID: "th_1", text: "Totals?", ask: true)
+      },
+      Case(name: "markChannelThreadRead", expected: ["channel", "read", "th_1", "--seq", "7", "--json"]) {
+        _ = try await $0.markChannelThreadRead(executable: executable, threadID: "th_1", seq: 7)
+      },
+      Case(name: "channelTurn(stop)", expected: ["channel", "turn", "--stop", "--json", "--", "turn_1"]) {
+        _ = try await $0.channelTurn(executable: executable, turnID: "turn_1", stop: true)
+      },
     ]
 
     for testCase in cases {

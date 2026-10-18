@@ -25,7 +25,9 @@
     "my_reports": "/me/issues",
     "documentation": "/documentation",
     "whats_new": "/whats-new",
-    "features_whats_new": "/features/whats-new"
+    "features_whats_new": "/features/whats-new",
+    "channels": "/channels",
+    "channels_new": "/channels/new"
   },
   "keys": {
     "brand.default_name": {
@@ -1248,6 +1250,699 @@
       "vars": [],
       "web": {
         "file": "app/web/static/js/chat.js",
+        "selector": null,
+        "js": true
+      }
+    },
+    "rail.channels_heading": {
+      "text": "Channels",
+      "vars": [],
+      "web": {
+        "file": "app/web/templates/_app_rail.html",
+        "selector": "#rail-channels .rail-agentsec-label"
+      }
+    },
+    "rail.new_channel": {
+      "text": "New channel",
+      "vars": [],
+      "web": {
+        "file": "app/web/templates/_app_rail.html",
+        "selector": "#rail-channels .rail-history-all"
+      }
+    },
+    "rail.no_channels": {
+      "text": "No channels yet.",
+      "vars": [],
+      "web": {
+        "file": "app/web/static/js/rail_history.js",
+        "selector": null,
+        "js": true
+      }
+    },
+    "rail.channel_with_agent": {
+      "text": "with {agent}",
+      "vars": ["agent"],
+      "web": {
+        "file": "app/web/static/js/rail_history.js",
+        "selector": null,
+        "js": true
+      }
+    },
+    "rail.channel_paused": {
+      "text": "paused",
+      "vars": [],
+      "web": {
+        "file": "app/web/static/js/rail_history.js",
+        "selector": null,
+        "js": true
+      }
+    },
+    "rail.channel_hidden": {
+      "text": "hidden",
+      "vars": [],
+      "web": {
+        "file": "app/web/static/js/rail_history.js",
+        "selector": null,
+        "js": true
+      }
+    },
+    "rail.channel_agent_paused": {
+      "text": "agent paused",
+      "vars": [],
+      "web": {
+        "file": "app/web/static/js/rail_history.js",
+        "selector": null,
+        "js": true
+      }
+    },
+    "rail.channel_history_hidden": {
+      "text": "{name}, history hidden",
+      "vars": ["name"],
+      "web": {
+        "file": "app/web/static/js/rail_history.js",
+        "selector": null,
+        "js": true
+      }
+    },
+    "rail.channel_mentioned": {
+      "text": "you were mentioned",
+      "vars": [],
+      "web": {
+        "file": "app/web/static/js/rail_history.js",
+        "selector": null,
+        "js": true
+      }
+    },
+    "rail.channel_unread": {
+      "text": "unread messages",
+      "vars": [],
+      "web": {
+        "file": "app/web/static/js/rail_history.js",
+        "selector": null,
+        "js": true
+      }
+    },
+    "channels.view_label": {
+      "text": "Channel",
+      "vars": [],
+      "web": {
+        "file": "app/web/templates/chat.html",
+        "selector": "#channel-view"
+      }
+    },
+    "channels.with_agent": {
+      "text": "Channel with {agent}",
+      "vars": ["agent"],
+      "web": {
+        "file": "app/web/static/js/chat_channels.js",
+        "selector": null,
+        "js": true
+      }
+    },
+    "channels.team_topics": {
+      "text": "Team topics",
+      "vars": [],
+      "web": {
+        "file": "app/web/templates/chat.html",
+        "selector": ".cc-threads-title"
+      }
+    },
+    "channels.new_topic_placeholder": {
+      "text": "New team topic",
+      "vars": [],
+      "web": {
+        "file": "app/web/templates/chat.html",
+        "selector": "#cc-new-thread-title"
+      }
+    },
+    "channels.start": {
+      "text": "Start",
+      "vars": [],
+      "web": {
+        "file": "app/web/templates/chat.html",
+        "selector": "#cc-new-thread button"
+      }
+    },
+    "channels.done_topics": {
+      "text": "Done team topics",
+      "vars": [],
+      "web": {
+        "file": "app/web/templates/chat.html",
+        "selector": "#cc-closed-toggle"
+      }
+    },
+    "channels.no_done_topics": {
+      "text": "No done team topics.",
+      "vars": [],
+      "web": {
+        "file": "app/web/static/js/chat_channels.js",
+        "selector": null,
+        "js": true
+      }
+    },
+    "channels.no_topics": {
+      "text": "No team topics yet. Start one in the Team topics list to begin talking with your team.",
+      "vars": [],
+      "web": {
+        "file": "app/web/static/js/chat_channels.js",
+        "selector": null,
+        "js": true
+      }
+    },
+    "channels.mark_done": {
+      "text": "Mark done",
+      "vars": [],
+      "web": {
+        "file": "app/web/templates/chat.html",
+        "selector": "#cc-close-thread"
+      }
+    },
+    "channels.mark_done_title": {
+      "text": "Mark this team topic done?",
+      "vars": [],
+      "web": {
+        "file": "app/web/static/js/chat_channels.js",
+        "selector": null,
+        "js": true
+      }
+    },
+    "channels.mark_done_message": {
+      "text": "It is marked done for everyone in the channel. Anyone can reopen it later.",
+      "vars": [],
+      "web": {
+        "file": "app/web/static/js/chat_channels.js",
+        "selector": null,
+        "js": true
+      }
+    },
+    "channels.write_message": {
+      "text": "Write a message",
+      "vars": [],
+      "web": {
+        "file": "app/web/templates/chat.html",
+        "selector": "#cc-input"
+      }
+    },
+    "channels.topic_done_placeholder": {
+      "text": "This team topic is done. Reopen it to post.",
+      "vars": [],
+      "web": {
+        "file": "app/web/static/js/chat_channels.js",
+        "selector": null,
+        "js": true
+      }
+    },
+    "channels.archived_placeholder": {
+      "text": "This channel is archived.",
+      "vars": [],
+      "web": {
+        "file": "app/web/static/js/chat_channels.js",
+        "selector": null,
+        "js": true
+      }
+    },
+    "channels.ask_hint": {
+      "text": "Type @ to ask {agent} or to mention a teammate.",
+      "vars": ["agent"],
+      "web": {
+        "file": "app/web/static/js/chat_channels.js",
+        "selector": null,
+        "js": true
+      }
+    },
+    "channels.mention_hint": {
+      "text": "Type @ to mention a teammate.",
+      "vars": [],
+      "web": {
+        "file": "app/web/static/js/chat_channels.js",
+        "selector": null,
+        "js": true
+      }
+    },
+    "channels.working": {
+      "text": "{who} asked {agent}. It is working on an answer and will post it here when it is finished.",
+      "vars": ["who", "agent"],
+      "web": {
+        "file": "app/web/static/js/chat_channels.js",
+        "selector": null,
+        "js": true
+      }
+    },
+    "channels.you": {
+      "text": "You",
+      "vars": [],
+      "web": {
+        "file": "app/web/static/js/chat_channels.js",
+        "selector": null,
+        "js": true
+      }
+    },
+    "channels.someone": {
+      "text": "Someone",
+      "vars": [],
+      "web": {
+        "file": "app/web/static/js/chat_channels.js",
+        "selector": null,
+        "js": true
+      }
+    },
+    "channels.a_member": {
+      "text": "A member",
+      "vars": [],
+      "web": {
+        "file": "app/web/static/js/chat_channels.js",
+        "selector": null,
+        "js": true
+      }
+    },
+    "channels.posted_but": {
+      "text": "Your message was posted. {reason}",
+      "vars": ["reason"],
+      "web": {
+        "file": "app/web/static/js/chat_channels.js",
+        "selector": null,
+        "js": true
+      }
+    },
+    "channels.send_failed": {
+      "text": "The message could not be sent. Try again.",
+      "vars": [],
+      "web": {
+        "file": "app/web/static/js/chat_channels.js",
+        "selector": null,
+        "js": true
+      }
+    },
+    "channels.start_failed": {
+      "text": "Could not start the team topic. Try again.",
+      "vars": [],
+      "web": {
+        "file": "app/web/static/js/chat_channels.js",
+        "selector": null,
+        "js": true
+      }
+    },
+    "channels.change_failed": {
+      "text": "Could not change the team topic. Try again.",
+      "vars": [],
+      "web": {
+        "file": "app/web/static/js/chat_channels.js",
+        "selector": null,
+        "js": true
+      }
+    },
+    "channels.stop_failed": {
+      "text": "The agent could not be stopped. Try again.",
+      "vars": [],
+      "web": {
+        "file": "app/web/static/js/chat_channels.js",
+        "selector": null,
+        "js": true
+      }
+    },
+    "channels.earlier_failed": {
+      "text": "Could not load earlier messages. Try again.",
+      "vars": [],
+      "web": {
+        "file": "app/web/static/js/chat_channels.js",
+        "selector": null,
+        "js": true
+      }
+    },
+    "channels.done_topics_failed": {
+      "text": "Could not load done team topics. Try again.",
+      "vars": [],
+      "web": {
+        "file": "app/web/static/js/chat_channels.js",
+        "selector": null,
+        "js": true
+      }
+    },
+    "channels.ask_answering": {
+      "text": "The agent is answering in this team topic.",
+      "vars": [],
+      "web": {
+        "file": "app/web/static/js/chat_channels.js",
+        "selector": null,
+        "js": true
+      }
+    },
+    "channels.ask_topic_done": {
+      "text": "This team topic is done.",
+      "vars": [],
+      "web": {
+        "file": "app/web/static/js/chat_channels.js",
+        "selector": null,
+        "js": true
+      }
+    },
+    "channels.ask_paused_scope": {
+      "text": "The agent is paused: a member lost access to part of this channel's data.",
+      "vars": [],
+      "web": {
+        "file": "app/web/static/js/chat_channels.js",
+        "selector": null,
+        "js": true
+      }
+    },
+    "channels.ask_paused_sealed": {
+      "text": "The agent is paused: a restriction was added to the channel's data.",
+      "vars": [],
+      "web": {
+        "file": "app/web/static/js/chat_channels.js",
+        "selector": null,
+        "js": true
+      }
+    },
+    "channels.ask_unavailable": {
+      "text": "You cannot ask the agent right now.",
+      "vars": [],
+      "web": {
+        "file": "app/web/static/js/chat_channels.js",
+        "selector": null,
+        "js": true
+      }
+    },
+    "channels.status_sealed": {
+      "text": "A restriction was added to data this channel uses. Its history is hidden from everyone and the agent is paused.",
+      "vars": [],
+      "web": {
+        "file": "app/web/static/js/chat_channels.js",
+        "selector": null,
+        "js": true
+      }
+    },
+    "channels.status_blocked": {
+      "text": "A member lost access to part of this channel's data, so the agent is paused for everyone.",
+      "vars": [],
+      "web": {
+        "file": "app/web/static/js/chat_channels.js",
+        "selector": null,
+        "js": true
+      }
+    },
+    "channels.reason_channel_not_found": {
+      "text": "This channel does not exist, or you are not a member of it.",
+      "vars": [],
+      "web": {
+        "file": "app/web/static/js/chat_channels.js",
+        "selector": null,
+        "js": true
+      }
+    },
+    "channels.reason_thread_not_found": {
+      "text": "This team topic does not exist, or you can no longer open it.",
+      "vars": [],
+      "web": {
+        "file": "app/web/static/js/chat_channels.js",
+        "selector": null,
+        "js": true
+      }
+    },
+    "channels.reason_not_a_member": {
+      "text": "You are not a member of this channel.",
+      "vars": [],
+      "web": {
+        "file": "app/web/static/js/chat_channels.js",
+        "selector": null,
+        "js": true
+      }
+    },
+    "channels.reason_scope_not_shared": {
+      "text": "A member lost access to part of this channel's data, and so did you, so it is closed to you until that is fixed.",
+      "vars": [],
+      "web": {
+        "file": "app/web/static/js/chat_channels.js",
+        "selector": null,
+        "js": true
+      }
+    },
+    "channels.reason_sealed": {
+      "text": "A restriction was added to data this channel uses, so its history is hidden from everyone.",
+      "vars": [],
+      "web": {
+        "file": "app/web/static/js/chat_channels.js",
+        "selector": null,
+        "js": true
+      }
+    },
+    "channels.reason_chat_access_denied": {
+      "text": "You no longer have chat access.",
+      "vars": [],
+      "web": {
+        "file": "app/web/static/js/chat_channels.js",
+        "selector": null,
+        "js": true
+      }
+    },
+    "channels.reason_disabled": {
+      "text": "Channels are switched off on this instance.",
+      "vars": [],
+      "web": {
+        "file": "app/web/static/js/chat_channels.js",
+        "selector": null,
+        "js": true
+      }
+    },
+    "channels.reason_archived": {
+      "text": "This channel is archived and read-only.",
+      "vars": [],
+      "web": {
+        "file": "app/web/static/js/chat_channels.js",
+        "selector": null,
+        "js": true
+      }
+    },
+    "channels.reason_agent_unavailable": {
+      "text": "The agent of this channel is not available.",
+      "vars": [],
+      "web": {
+        "file": "app/web/static/js/chat_channels.js",
+        "selector": null,
+        "js": true
+      }
+    },
+    "channels.reason_agent_not_allowed": {
+      "text": "The agent's owner does not allow it in channels.",
+      "vars": [],
+      "web": {
+        "file": "app/web/static/js/chat_channels.js",
+        "selector": null,
+        "js": true
+      }
+    },
+    "channels.reason_mention_requires_access": {
+      "text": "Only people who may run this agent can ask it. Ask its owner for access.",
+      "vars": [],
+      "web": {
+        "file": "app/web/static/js/chat_channels.js",
+        "selector": null,
+        "js": true
+      }
+    },
+    "channels.reason_turn_running": {
+      "text": "The agent is answering in this team topic. Mark it done when it has finished.",
+      "vars": [],
+      "web": {
+        "file": "app/web/static/js/chat_channels.js",
+        "selector": null,
+        "js": true
+      }
+    },
+    "channels.reason_thread_limit": {
+      "text": "This channel already has the most open team topics allowed. Mark one done first.",
+      "vars": [],
+      "web": {
+        "file": "app/web/static/js/chat_channels.js",
+        "selector": null,
+        "js": true
+      }
+    },
+    "channels.reason_thread_busy": {
+      "text": "The agent is answering another question in this team topic. Ask again when it has finished.",
+      "vars": [],
+      "web": {
+        "file": "app/web/static/js/chat_channels.js",
+        "selector": null,
+        "js": true
+      }
+    },
+    "channels.reason_concurrency_cap": {
+      "text": "You have too many agent runs going at once. Try again when one finishes.",
+      "vars": [],
+      "web": {
+        "file": "app/web/static/js/chat_channels.js",
+        "selector": null,
+        "js": true
+      }
+    },
+    "channels.reason_chat_disabled": {
+      "text": "This server cannot run agents right now.",
+      "vars": [],
+      "web": {
+        "file": "app/web/static/js/chat_channels.js",
+        "selector": null,
+        "js": true
+      }
+    },
+    "channels.reason_message_too_long": {
+      "text": "That message is too long.",
+      "vars": [],
+      "web": {
+        "file": "app/web/static/js/chat_channels.js",
+        "selector": null,
+        "js": true
+      }
+    },
+    "channels.reason_generic": {
+      "text": "Something went wrong. Try again.",
+      "vars": [],
+      "web": {
+        "file": "app/web/static/js/chat_channels.js",
+        "selector": null,
+        "js": true
+      }
+    },
+    "channels.cause_scope_not_shared": {
+      "text": "a member lost access to part of the data",
+      "vars": [],
+      "web": {
+        "file": "app/web/static/js/chat_channels.js",
+        "selector": null,
+        "js": true
+      }
+    },
+    "channels.cause_sealed": {
+      "text": "a restriction was added to the data",
+      "vars": [],
+      "web": {
+        "file": "app/web/static/js/chat_channels.js",
+        "selector": null,
+        "js": true
+      }
+    },
+    "channels.cause_lease_expired": {
+      "text": "it took too long",
+      "vars": [],
+      "web": {
+        "file": "app/web/static/js/chat_channels.js",
+        "selector": null,
+        "js": true
+      }
+    },
+    "channels.cause_stopped": {
+      "text": "someone stopped it",
+      "vars": [],
+      "web": {
+        "file": "app/web/static/js/chat_channels.js",
+        "selector": null,
+        "js": true
+      }
+    },
+    "channels.cause_member_removed": {
+      "text": "the person who asked left the channel",
+      "vars": [],
+      "web": {
+        "file": "app/web/static/js/chat_channels.js",
+        "selector": null,
+        "js": true
+      }
+    },
+    "channels.cause_agent_not_allowed": {
+      "text": "the agent's owner withdrew permission",
+      "vars": [],
+      "web": {
+        "file": "app/web/static/js/chat_channels.js",
+        "selector": null,
+        "js": true
+      }
+    },
+    "channels.cause_archived": {
+      "text": "the channel was archived",
+      "vars": [],
+      "web": {
+        "file": "app/web/static/js/chat_channels.js",
+        "selector": null,
+        "js": true
+      }
+    },
+    "channels.cause_context_changed": {
+      "text": "the rules for the channel's data changed while it was working",
+      "vars": [],
+      "web": {
+        "file": "app/web/static/js/chat_channels.js",
+        "selector": null,
+        "js": true
+      }
+    },
+    "channels.cause_agent_unavailable": {
+      "text": "the agent became unavailable",
+      "vars": [],
+      "web": {
+        "file": "app/web/static/js/chat_channels.js",
+        "selector": null,
+        "js": true
+      }
+    },
+    "channels.note_withheld": {
+      "text": "The agent's answer was withheld",
+      "vars": [],
+      "web": {
+        "file": "app/web/static/js/chat_channels.js",
+        "selector": null,
+        "js": true
+      }
+    },
+    "channels.note_failed": {
+      "text": "The agent could not finish its answer",
+      "vars": [],
+      "web": {
+        "file": "app/web/static/js/chat_channels.js",
+        "selector": null,
+        "js": true
+      }
+    },
+    "channels.note_cancelled": {
+      "text": "The agent's answer was cancelled",
+      "vars": [],
+      "web": {
+        "file": "app/web/static/js/chat_channels.js",
+        "selector": null,
+        "js": true
+      }
+    },
+    "channels.note_refused": {
+      "text": "The agent's answer was not published",
+      "vars": [],
+      "web": {
+        "file": "app/web/static/js/chat_channels.js",
+        "selector": null,
+        "js": true
+      }
+    },
+    "channels.note_not_published": {
+      "text": "The agent's answer was not published.",
+      "vars": [],
+      "web": {
+        "file": "app/web/static/js/chat_channels.js",
+        "selector": null,
+        "js": true
+      }
+    },
+    "channels.note_with_cause": {
+      "text": "{lead}: {why}.",
+      "vars": ["lead", "why"],
+      "web": {
+        "file": "app/web/static/js/chat_channels.js",
+        "selector": null,
+        "js": true
+      }
+    },
+    "channels.note_lead": {
+      "text": "{lead}.",
+      "vars": ["lead"],
+      "web": {
+        "file": "app/web/static/js/chat_channels.js",
         "selector": null,
         "js": true
       }
@@ -3211,6 +3906,31 @@
       "text": "Your comment was posted, but the comments could not be reloaded.",
       "vars": [],
       "rationale": "The native artifact detail sheet; the web reads an artifact on its reader host, which has no catalogued string."
+    },
+    "channels.ask_toggle": {
+      "text": "Ask {agent}",
+      "vars": ["agent"],
+      "rationale": "The web asks the agent only through the @ menu in the message box; the desktop composer has no mention menu, so an explicit toggle states the same choice."
+    },
+    "channels.turn_status_lost": {
+      "text": "The agent's status could not be read. Open the team topic again later to see its answer.",
+      "vars": [],
+      "rationale": "The web polls the thread state endpoint, which the CLI does not expose; the desktop reads the turn through `agnes channel turn` and says so when that keeps failing instead of showing the working row forever."
+    },
+    "channels.refresh_failed": {
+      "text": "This team topic could not be refreshed. Agnes keeps trying.",
+      "vars": [],
+      "rationale": "The web retries its poll silently; the desktop names a refresh that keeps failing so stale messages are not mistaken for current ones."
+    },
+    "channels.cli_update": {
+      "text": "Update the Agnes CLI to open channels in the app.",
+      "vars": [],
+      "rationale": "Shown only by the desktop when the installed CLI predates `agnes channel`; the web has no CLI."
+    },
+    "rail.channels_error": {
+      "text": "Channels could not be loaded.",
+      "vars": [],
+      "rationale": "The web's rail drops a failed channel list silently; the desktop says so, like its Agents section."
     }
   }
 }
