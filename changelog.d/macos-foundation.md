@@ -1,0 +1,36 @@
+### Added
+- **The macOS app has a colourful app icon and an Appearance setting.** The
+  bundle built by `scripts/build-app.sh` now carries the Agnes orb as its Dock
+  and Finder icon, and Settings offers System, Light and Dark.
+- **Expert mode in the macOS app.** The switch formerly called "Show developer
+  tools" is now Expert mode (off by default). When on, the sidebar gains an
+  Expert section that opens Expert tools: a log of every Agnes CLI call
+  (redacted before anything is kept, cleared on sign-out), the environment the
+  app runs against with each capability shown as on, off or unknown, the chat
+  protocol inspector and the one-shot runner (labelled as a real, potentially
+  billable agent run), and a "Copy diagnostics" report that carries no
+  prompts, replies, file names or tokens. Expert mode never changes anything
+  on the server.
+
+### Changed
+- **The macOS app looks like the web app.** It uses the web's paper colours in
+  light mode and its navy palette in dark mode, the system font, and a sidebar
+  in the web's order: New chat, Inbox, Artifacts, Agents, Library, then Apps
+  and Wallet when your account has them, with your chats below. Inbox,
+  Artifacts, Apps and Wallet open in your browser for now and are marked so.
+  The account menu lists Profile, My connections, What Agnes remembers, My
+  watches, Your artifact agent, My reports, Activity, Documentation, What's
+  new, Settings and Sign out. Chat matches the web too: replies read as plain
+  text in a centred column, your messages sit in a bubble on the right, and
+  the composer is a rounded field with a round send button.
+- **The macOS app keeps working against older servers.** A capability the
+  server does not report yet is treated as unknown, never as off: a sidebar
+  entry that opens in the browser stays visible, and a native page falls back
+  to its web page.
+
+### Fixed
+- **Leaving a page in the macOS app while it loads no longer shows "Agnes CLI
+  exited with status 2".** Library, Agents, Chats, chat suggestions and search
+  now finish a load you started even when you navigate away, share one load
+  when the same list is requested twice, and ignore a cancelled load instead
+  of reporting it as an error.
