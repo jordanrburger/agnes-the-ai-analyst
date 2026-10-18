@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useCallback, useMemo, useState } from 'react'
 import { toast } from '../../../patterns/toast'
 import { ConfirmAction, IndexPage, SectionTabs, ViewTabs } from '../../../patterns'
+import { ApiError } from '../../../api/errors'
 import { decisionsApi } from '../../../features/decisions/api'
 import { improvementApi } from '../../../features/improvement/api'
 import { NoteField } from '../../../features/improvement/NoteField'
@@ -69,7 +70,10 @@ function QuestionsRoute() {
     queryFn: () =>
       decisions.decisionDomains().then(
         () => true,
-        () => false,
+        (error: unknown) => {
+          if (error instanceof ApiError && error.status === 404) return false
+          throw error
+        },
       ),
   })
   const refresh = () => queryClient.invalidateQueries({ queryKey })
