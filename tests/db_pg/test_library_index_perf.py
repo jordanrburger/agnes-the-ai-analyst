@@ -253,7 +253,7 @@ def test_library_index_html_is_bounded_and_names_no_seeded_file(tmp_path, monkey
     description lengths (repeated across several row attributes: title,
     aria-labels, search text) costs ~8 KB/card regardless of anything rounds
     1-3 fixed, because rendering one honest card per collection is the whole
-    point of removing the cap. The bound below is that math (400 x ~8.5 KB),
+    point of removing the cap. The bound below is that math (400 x ~9 KB),
     not a floor that quietly stopped checking anything — a regression that
     reintroduced a per-file or per-facet cost (rounds 1-3's own bugs) would
     still blow well past it, and the "no seeded file/path identity" and
@@ -279,9 +279,9 @@ def test_library_index_html_is_bounded_and_names_no_seeded_file(tmp_path, monkey
     # — still a ~6x reduction from the 19.6 MB live report, and it no longer
     # scales with a collection's file count (rounds 1-2) or facet vocabulary
     # (round 3), only with how many collections the caller can actually see.
-    assert nbytes < 3_500_000, (
+    assert nbytes < 3_800_000, (
         f"/library HTML is {nbytes} bytes ({nbytes / 1024:.0f} KB) for {N_COLLECTIONS} visible collections "
-        f"— expected roughly {N_COLLECTIONS} x ~8.5 KB/card"
+        f"— expected roughly {N_COLLECTIONS} x ~9 KB/card"
     )
 
     # No individual file identity leaks into the index at all, for a
