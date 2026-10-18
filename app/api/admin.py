@@ -66,7 +66,7 @@ from src.orchestrator_security import (
     is_config_secret_env_allowed,
     is_producer_key_env_allowed,
 )
-from src.registry_view_name import view_name_for_registry_row
+from src.registry_view_name import display_name_for_registry_row, view_name_for_registry_row
 from src.repositories import (
     RequiresPostgresBackend,
     access_policy_revisions_repo,
@@ -4954,6 +4954,63 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                     "hint": (
                         "Consecutive cold refits a Conversation Topic may go unmatched before it "
                         "is retired. Until then it is dormant and can come back. Clamped 1-100."
+                    ),
+                },
+                "model": {
+                    "kind": "string",
+                    "default": "",
+                    "hint": (
+                        "Model that names Conversation Topics and groups them into Conversation Categories "
+                        "and Themes. Blank uses session_analysis.model, then the ai: block's model. "
+                        "Read on every naming run."
+                    ),
+                },
+                "rename_check_below": {
+                    "kind": "float",
+                    "default": 0.92,
+                    "hint": (
+                        "When a named Conversation Topic's centroid has moved below this cosine from where it "
+                        "was named, the next naming run asks whether the name still fits. Clamped 0.5-1.0."
+                    ),
+                },
+                "max_naming_calls_per_run": {
+                    "kind": "int",
+                    "default": 200,
+                    "hint": (
+                        "Most LLM calls one naming run makes. Conversation Topics over the cap wait for the "
+                        "next run. 0 names nothing. Clamped 0-10000."
+                    ),
+                },
+                "max_new_categories_per_run": {
+                    "kind": "int",
+                    "default": 3,
+                    "hint": (
+                        "Most new Conversation Categories one naming run may add. A proposal over the cap goes "
+                        "to the closest existing Category. Clamped 0-100. Does not limit the first grouping."
+                    ),
+                },
+                "max_new_themes_per_run": {
+                    "kind": "int",
+                    "default": 1,
+                    "hint": (
+                        "Most new Conversation Themes one naming run may add. A proposal over the cap goes to "
+                        "the closest existing Theme. Clamped 0-50. Does not limit the first grouping."
+                    ),
+                },
+                "induction_max_topics": {
+                    "kind": "int",
+                    "default": 400,
+                    "hint": (
+                        "Most Conversation Topics sent in one grouping call. Above it, Topics are grouped in "
+                        "batches of similar Topics, then the batches' Categories are reconciled. Clamped 20-5000."
+                    ),
+                },
+                "naming_backfill_threshold": {
+                    "kind": "float",
+                    "default": 0.10,
+                    "hint": (
+                        "While more than this share of analysed conversations still lack a current embedding, "
+                        "naming waits and the previous names stay. Clamped 0.0-1.0."
                     ),
                 },
             },
@@ -10861,6 +10918,7 @@ def _read_registry():
         t["rows"] = state.get("rows") if state else None
         t["file_size_bytes"] = state.get("file_size_bytes") if state else None
 
+        t["display_name"] = display_name_for_registry_row(t)
         t["refresh_mode"] = refresh_mode_for_row(t)
         # The cadence the sweep actually applies — differs from the stored
         # string only for a materialized row with none (the hourly default).

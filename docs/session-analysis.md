@@ -1222,8 +1222,8 @@ touches the taxonomy. The link lives on the run's topic row:
   Splits and retirements happen only on cold refits.
 
 The first fit after the taxonomy exists has no nodes, so every cluster
-becomes a new Topic. Categories and Themes have their columns but are not
-filled yet. No LLM call is made at this stage.
+becomes a new Topic. Matching makes no LLM call; naming and placement, below,
+run as a separate job after it.
 
 `session_conversation_paths` is a view with one row per analysed
 conversation. It joins the active run's assignment to its cluster, Topic,
@@ -1231,6 +1231,74 @@ Category and Theme. `placement` is `placed`, `unplaced` (no Topic: the
 miscellaneous bucket, not yet assigned, or a retired Topic) or `probe`
 (never clustered). A Topic merged into another resolves to the survivor.
 `session_taxonomy_repo().placement_counts()` returns the three counts.
+
+### Naming and placement
+
+`session-taxonomy-name` runs after every completed fit (`run_fit` enqueues it
+once per run). It gives Conversation Topics their names and descriptions and
+places them under Conversation Categories and Conversation Themes. Design:
+[`superpowers/specs/2026-10-14-session-analysis-v2-taxonomy-design.md`](superpowers/specs/2026-10-14-session-analysis-v2-taxonomy-design.md) §1.5.
+
+- **What it names.** The Topics of the active run that an admin has not
+  pinned and that were never named, have no Category yet, or have drifted:
+  the cosine between their centroid and the centroid they were named at
+  (`named_centroid`) fell below `session_analysis.taxonomy.rename_check_below`
+  (default 0.92).
+- **One call per Topic.** The call sees up to 15 member conversations,
+  nearest the centroid first, each as its `task_label`, `task_summary` and
+  source, fenced as untrusted data, with every rule in the `system` channel.
+  It also sees every active Theme and Category with its description and up to
+  five Topic names under each. It returns a 3–6 word name, a description, and
+  an existing Category id or a new Category (with an existing or new Theme).
+  A drifted Topic is asked whether its name still fits, and keeps its
+  Category.
+- **Validation**, after the call:
+  - an id the call was not shown goes to the largest Category, flagged
+    `unshown_id`;
+  - a new Category or Theme whose normalized name matches an existing one,
+    or is within `SequenceMatcher` 0.85 of it, is coerced onto it;
+  - a Topic name made only of generic words, or equal to another active
+    Topic's name, gets one regenerate call, then falls back to the medoid's
+    `task_label` (`GENERIC_WORDS` in `src/session_analysis/naming.py`);
+  - at most `max_new_categories_per_run` (default 3) new Categories and
+    `max_new_themes_per_run` (default 1) new Themes per run. A proposal over
+    the cap goes to the closest existing node, and its `moved` event records
+    `placement_capped`.
+- **First fit.** With no Category yet, every Topic is named with no
+  Category in view. Then one grouping call receives every Topic's name,
+  description and size, and returns Categories and Themes with each Topic
+  assigned once. Topics it misses get a second call; any still missing
+  stay Unplaced, with no Category, and the next naming run places them one
+  by one with the new taxonomy in view. Above
+  `induction_max_topics` (default 400) Topics are ordered by centroid
+  similarity and grouped in batches, and a final call reconciles the
+  batches' Categories. The caps do not apply to this first grouping.
+- **Waits for embeddings.** While more than `naming_backfill_threshold`
+  (default 10%) of analysed conversations lack a current embedding, the job
+  returns `held` and names nothing; the previous names stay.
+- **Bounded.** At most `max_naming_calls_per_run` (default 200) calls per
+  run, regenerations included. `0` turns naming off.
+- **Finishes later.** When a run is held, hits the call cap, has a failed
+  call, leaves a Topic Unplaced, or its first grouping produces no Category,
+  the job schedules a
+  follow-up for the same run an hour later (keyed
+  `session-taxonomy-name:<run id>:<attempt>`, at most 24), so the work does
+  not wait for the next fit. A follow-up for a run that is no longer active
+  does nothing.
+- **Never writes into a newer run.** Each write locks the run's row and
+  checks that it is still active, and updates only Topics the run last
+  matched. A fit that becomes active mid-job stops the job.
+- **Recorded.** A name change writes a `renamed` event, a placement a
+  `moved` event, and a new Category or Theme a `created` event, all on
+  `session_taxonomy_events`.
+
+The model is `session_analysis.taxonomy.model`, else `session_analysis.model`,
+else the `ai:` block's. Calls go through `connectors/llm` and are recorded in
+`llm_calls` as `workload="session_analysis"`, `purpose="session_taxonomy"`.
+Claude 5 models think adaptively with no request switch to turn it off, so
+the response cap is bounded instead (2,400 tokens per naming call, 8,000 per
+grouping call). The topics page still shows each cluster's provisional name;
+the API and page that show the taxonomy come in later slices.
 
 ### Availability
 

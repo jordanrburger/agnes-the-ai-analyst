@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from src.corporate_memory.scope import MemoryReader
+
 import hashlib
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -67,15 +69,13 @@ def _question(row: dict[str, Any]) -> OpenQuestion:
 
 def list_open_questions(*, include_decided: bool, limit: int) -> list[OpenQuestion]:
     rows = memory_open_questions_repo().groups(
-        prompt_version=SIGNALS_PROMPT_VERSION, include_decided=include_decided, limit=limit
-    )
+        prompt_version=SIGNALS_PROMPT_VERSION, include_decided=include_decided, limit=limit, reader=MemoryReader.organisation())
     return [_question(row) for row in rows]
 
 
 def _find(question_id: str) -> OpenQuestion:
     rows = memory_open_questions_repo().groups(
-        prompt_version=SIGNALS_PROMPT_VERSION, include_decided=True, limit=1, question_id=question_id
-    )
+        prompt_version=SIGNALS_PROMPT_VERSION, include_decided=True, limit=1, question_id=question_id, reader=MemoryReader.organisation())
     if not rows:
         raise OpenQuestionError("question_not_found", 404)
     return _question(rows[0])
@@ -86,7 +86,7 @@ def find_open_question(question_id: str) -> OpenQuestion:
 
 
 def _threads(question: OpenQuestion) -> list[str]:
-    return memory_open_questions_repo().threads(question.question_key, prompt_version=SIGNALS_PROMPT_VERSION)
+    return memory_open_questions_repo().threads(question.question_key, prompt_version=SIGNALS_PROMPT_VERSION, reader=MemoryReader.organisation())
 
 
 def _decide(

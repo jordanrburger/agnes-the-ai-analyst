@@ -217,10 +217,10 @@ The /admin/improvement route family where admins and memory curators work the Im
 
 *Component · React*
 
-The caller's agent memories, issue reports (reused by /admin/issues), the notification inbox, agent schedules and runs, and the personal artifact agent page with its digests.
+The caller's agent memories, issue reports (reused by /admin/issues), the notification inbox, agent schedules and runs, the personal artifact agent page with its digests, and the agent-panel island the Jinja chat and agents pages mount, whose tabs the server decides per viewer.
 
 - Uses:
-  - → `apiAgentsApi` Agent profiles API — Agent memories and schedules [HTTPS]
+  - → `apiAgentsApi` Agent profiles API — Agent memories, schedules and the agent panel read model [HTTPS]
   - → `apiIssues` Issue reports and support mirror — Issue reports [HTTPS]
   - → `apiArtifacts` Artifacts API — Personal artifact agent status, settings, digests and missed-change reports [HTTPS]
   - → `apiOnboarding` Onboarding and self-service API — Notification inbox [HTTPS]
@@ -939,7 +939,7 @@ The one place that decides which corpus files, chunks, claims and aliases a call
 
 *Component · FastAPI*
 
-/api/v1/agents CRUD, scope grants and agent-PAT issuance, admin actions on others' agents, instructions, per-agent credentials, execution profile, unattended tool approvals, outbound webhooks, schedules, signed inbound triggers, voice settings and the remember tool, which with the owner's suggest action on a pending note stores explicit-capture memory signals and queues a direct improvement run. Management is owner-scoped and never accepts an agent PAT or a sandbox principal: creating, deleting and rescoping an agent and minting its PAT need an interactive session, while reads and some edits also accept the owner's user PAT. A memory write binds to the calling session, never the path id.
+/api/v1/agents CRUD, scope grants and agent-PAT issuance, admin actions on others' agents, instructions, per-agent credentials, execution profile, unattended tool approvals, outbound webhooks, schedules, signed inbound triggers, voice settings, the agent panel's read model (what an owner, a recipient or an admin may see of an agent) and the remember tool, which with the owner's suggest action on a pending note stores explicit-capture memory signals and queues a direct improvement run. Management is owner-scoped and never accepts an agent PAT or a sandbox principal: creating, deleting and rescoping an agent and minting its PAT need an interactive session, while reads and some edits also accept the owner's user PAT. A memory write binds to the calling session, never the path id.
 
 - Uses:
   - → `apiAgentAuthority` Agent authority and runs — Owner grants intersected with the declared scope; trigger verification [in-process]
@@ -954,7 +954,7 @@ The one place that decides which corpus files, chunks, claims and aliases a call
   - ← `apiChatClient` Chat browser client — Runnable agents and agent memories [HTTPS]
   - ← `cliAgents` Agents, chat and wallet commands — Agent profiles, triggers, memories and schedules [HTTPS]
   - ← `spaAdminData` Admin pages for data, sources, agents and tokens — Agent inventory, token revocation and deletion [HTTPS]
-  - ← `spaPersonal` Personal pages — Agent memories and schedules [HTTPS]
+  - ← `spaPersonal` Personal pages — Agent memories, schedules and the agent panel read model [HTTPS]
 
 ##### Standing instructions — `apiStandingInstructions`
 
@@ -1830,7 +1830,7 @@ Owns every live chat and agent session on its replica: create, spawn through a s
 
 *Component · FastAPI, Python*
 
-Team conversations with one shared agent, behind the chat_channels switch: channels, members, a fixed Channel Scope expanded once into concrete tables and collections, lasting threads and messages under /api/v1/chat-channels, and one buffered agent turn per thread. A turn runs the channel's agent in a per-thread seat, a chat session no person owns, through ChatManager under a ChannelPrincipal: the agent's own authority narrowed to the scope items every current member reaches, rebuilt from the database on every request and allowed only the read-only query, catalog and documentation routes. The answer is published once, in one transaction, after membership, reach, policy state and the turn's fence are checked again; a turn that stops qualifying is cancelled, its sandbox killed and its credential stops resolving. On the kai-agent engine a seat gets a narrow tool surface instead of the full MCP app: the host answers its tool calls itself with the read-only query, catalog, schema, sample, metrics, documentation and collection tools, each replayed through the same allowlisted routes, and a workspace of one CLAUDE.md. Seats are left out of exports, session analysis, run history and every per-person list.
+Team conversations with one shared agent, behind the chat_channels switch: channels, members, a fixed Channel Scope expanded once into concrete tables and collections, lasting threads and messages under /api/v1/chat-channels, and one buffered agent turn per thread. A turn runs the channel's agent in a per-thread seat, a chat session no person owns, through ChatManager under a ChannelPrincipal: the agent's own authority narrowed to the scope items every current member reaches, rebuilt from the database on every request and allowed only the read-only query, catalog and documentation routes. The answer is published once, in one transaction, after membership, reach, policy state and the turn's fence are checked again; a turn that stops qualifying is cancelled, its sandbox killed and its credential stops resolving. On the kai-agent engine a seat gets a narrow tool surface instead of the full MCP app: the host answers its tool calls itself with the read-only query, catalog, schema, sample, metrics, documentation and collection tools, each replayed through the same allowlisted routes, and a workspace of one CLAUDE.md. Seats are left out of exports, session analysis, run history and every per-person list. Each member has a read position per thread, set to every thread's last message when they join and moved by posting or by marking a thread read; unread counts follow the same visibility rule as reading, so nothing counts for a member who cannot open the thread. The same routes feed the web: the navigation rail groups a member's channels by agent, the chat page's channel view polls the thread's new messages together with the content-free state of the running turn, and the manage pages pick agents and scope from what the caller and the agent both reach.
 
 - Uses:
   - → `gwChatManager` ChatManager — Spawns a thread's seat and runs one turn through a buffering sink [in-process]
@@ -2086,7 +2086,7 @@ Durable jobs: lane slots claim with claim_next (FOR UPDATE SKIP LOCKED, a fresh 
   - → `wkProductJobs` Agent, support, voice and wallet jobs — agent_run, agent-job-sweep, support-sync, voice and wallet jobs [in-process]
   - → `wkDeliveries` Outbound deliveries — Webhook, artifact watch, mention, expiry and agent-job-deliveries jobs [in-process]
   - → `wkPersonalAgent` Personal artifact agent — personal-agent-provision, -sweep, -wake, -digest and -deliver jobs [in-process]
-  - → `wkSessionAnalysis` Session facet analysis — session-facets, session-topics, session-failure-issues, conversation-export and client-session projection [in-process]
+  - → `wkSessionAnalysis` Session facet analysis — session-facets, session-topics, session-taxonomy-name, session-failure-issues, conversation-export and client-session projection [in-process]
   - → `apiInstanceAdmin` Instance admin and operations — analytics-rebuild materializes the BigQuery extract [in-process]
   - → `apiCollectionsApi` Collections and fact graph API — collections-purge runs the derived-table purge [in-process]
   - → `apiCollectionsIngest` Collections ingestion — collections-purge re-ingests the file [in-process]
@@ -2475,7 +2475,7 @@ A provider-agnostic structured-extraction client built from the instance ai bloc
   - ← `wkConvert` Document conversion — Model tier and Vertex settings for scan OCR and vision [in-process]
   - ← `wkFacts` Fact extraction — Model tier and Vertex settings [in-process]
   - ← `wkMemoryCapture` Corporate memory capture — Signal extraction and improvement proposals [in-process]
-  - ← `wkSessionAnalysis` Session facet analysis — Facet extraction [in-process]
+  - ← `wkSessionAnalysis` Session facet analysis — Facet extraction and Conversation Topic naming [in-process]
   - ← `wkKnowledgePackaging` Knowledge packaging and digests — Digest regeneration [in-process]
   - ← `wkArtifactsJobs` Artifacts maintenance jobs — Summary and code-review prompts [in-process]
   - ← `cliAdminData` Admin commands for data, access and the instance — agnes admin autodoc generates table descriptions [in-process]
@@ -2521,10 +2521,10 @@ The corporate-memory-check job: drafts one or two questions, each with the claim
 
 *Component · Python, LLM*
 
-Conversation facet extraction (deterministic facets, one structured LLM call with the transcript fenced as untrusted, reconciliation where recorded fact overrides the model) and the Postgres-only jobs around it: session-facets, session-topics fit and assign, session-failure-issues, conversation-export and client-session projection. The export advances its watermark only after a 2xx. session-failure-issues files recurring tool failures and capability gaps as issue reports, one open report per tool or gap with later failing conversations added as comments, and never as memory or skill proposals.
+Conversation facet extraction (deterministic facets, one structured LLM call with the transcript fenced as untrusted, reconciliation where recorded fact overrides the model) and the Postgres-only jobs around it: session-facets, session-topics fit and assign, session-taxonomy-name (one structured LLM call per new or drifted Conversation Topic, with the sampled labels fenced as untrusted, plus one grouping call that induces Conversation Categories and Themes on a first fit), session-failure-issues, conversation-export and client-session projection. The export advances its watermark only after a 2xx. session-failure-issues files recurring tool failures and capability gaps as issue reports, one open report per tool or gap with later failing conversations added as comments, and never as memory or skill proposals.
 
 - Uses:
-  - → `wkLlmClient` LLM extraction client — Facet extraction [in-process]
+  - → `wkLlmClient` LLM extraction client — Facet extraction and Conversation Topic naming [in-process]
   - → `webhookReceivers` Webhook receivers — Conversation export as NDJSON batches to an allowlisted endpoint [HTTPS]
   - → `appState` App state — Chat sessions and messages, facets, topics and export watermarks [SQL]
   - → `apiSessionTelemetry` Session telemetry and search — Conversation export records, client-session projection and usage events [in-process]
@@ -2534,7 +2534,7 @@ Conversation facet extraction (deterministic facets, one structured LLM call wit
   - ← `apiUsage` Usage and sessions admin API — Queues session-facets and session-topics-fit [job queue]
   - ← `apiSessionTelemetry` Session telemetry and search — Queues client-session-projection [job queue]
   - ← `apiSessionPipeline` Session pipeline — Facet decisions shared with the chat driver [in-process]
-  - ← `wkRuntime` Job runtime — session-facets, session-topics, session-failure-issues, conversation-export and client-session projection [in-process]
+  - ← `wkRuntime` Job runtime — session-facets, session-topics, session-taxonomy-name, session-failure-issues, conversation-export and client-session projection [in-process]
   - ← `wkMemoryCapture` Corporate memory capture — Conversation records and knowledge-signal references [in-process]
 
 ##### Session collector — `wkSessionCollector`

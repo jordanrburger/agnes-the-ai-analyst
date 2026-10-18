@@ -9,7 +9,8 @@ from src.company_decisions.contradictions import propose_retirements, qualifying
 from src.company_decisions.errors import DecisionError
 from src.company_decisions.request_links import (
     announce_answered,
-    follow_replacement,
+    chained,
+    replacement_hook,
     request_closer,
     request_reopener,
 )
@@ -47,7 +48,9 @@ def can_see_row(user: Any, row: dict[str, Any], *, person_credential: bool) -> b
     return can_see(visibility(user, person_credential=person_credential), row)
 
 
-def visible_predecessors(user: Any, rows: list[dict[str, Any]], *, person_credential: bool) -> dict[str, dict[str, Any]]:
+def visible_predecessors(
+    user: Any, rows: list[dict[str, Any]], *, person_credential: bool
+) -> dict[str, dict[str, Any]]:
     view = visibility(user, person_credential=person_credential)
     predecessor_ids = {row["supersedes_id"] for row in rows if row.get("supersedes_id")}
     fetched = company_decisions_repo().get_many(predecessor_ids)
@@ -55,11 +58,7 @@ def visible_predecessors(user: Any, rows: list[dict[str, Any]], *, person_creden
         predecessor_id: predecessor if can_see(view, predecessor) else None
         for predecessor_id, predecessor in fetched.items()
     }
-    return {
-        row["id"]: found[row["supersedes_id"]]
-        for row in rows
-        if found.get(row.get("supersedes_id")) is not None
-    }
+    return {row["id"]: found[row["supersedes_id"]] for row in rows if found.get(row.get("supersedes_id")) is not None}
 
 
 def _person_row(user: Any, decision_id: str) -> dict[str, Any]:
@@ -162,13 +161,11 @@ def record(user: Any, payload: dict[str, Any], *, supersedes_id: str | None = No
     elif on_behalf:
         created = _state(repo.insert_pending_successor, row)
     else:
-        created, rejected = _state(repo.insert_superseding, row)
+        created, rejected = _state(repo.insert_superseding, row, then=replacement_hook(supersedes_id))
     if on_behalf:
         notify.confirmation_requested(created)
     else:
         propose_retirements(created, contradicted, actor)
-        if supersedes_id is not None:
-            follow_replacement(supersedes_id, created["id"])
     for r in rejected:
         notify.rejected(r, actor)
     return created, [r["id"] for r in rejected]
@@ -199,7 +196,9 @@ def confirm(user: Any, decision_id: str) -> dict[str, Any]:
         raise DecisionError(refusal, 403)
     repo = company_decisions_repo()
     try:
-        confirmed = repo.confirm(decision_id, then=request_closer(row))
+        confirmed = repo.confirm(
+            decision_id, then=chained(request_closer(row), replacement_hook(row.get("supersedes_id")))
+        )
     except DecisionStateError as exc:
         if exc.code != "predecessor_not_active":
             raise _translated(exc) from exc
@@ -208,8 +207,6 @@ def confirm(user: Any, decision_id: str) -> dict[str, Any]:
             notify.rejected(refused, actor)
         raise DecisionError(exc.code, 409, refused=refused) from exc
     notify.settled(confirmed, "Confirmed")
-    if confirmed.get("supersedes_id"):
-        follow_replacement(confirmed["supersedes_id"], confirmed["id"])
     announce_answered(confirmed, actor)
     return confirmed
 
@@ -219,9 +216,7 @@ def reject(user: Any, decision_id: str, note: str) -> dict[str, Any]:
     actor = person_id(user)
     if actor is None or actor not in (row["decided_by_user_id"], row["recorded_by"]):
         raise DecisionError("not_a_party", 403)
-    rejected = _state(
-        company_decisions_repo().reject, decision_id, actor_id=actor, note=note, then=request_reopener()
-    )
+    rejected = _state(company_decisions_repo().reject, decision_id, actor_id=actor, note=note, then=request_reopener())
     notify.rejected(rejected, actor, "Withdrawn" if actor == rejected["recorded_by"] else "Not confirmed")
     return rejected
 
@@ -229,8 +224,9 @@ def reject(user: Any, decision_id: str, note: str) -> dict[str, Any]:
 def retire(user: Any, decision_id: str, reason: str) -> tuple[dict[str, Any], list[str]]:
     _owner_row(user, decision_id)
     actor = person_id(user)
-    retired, rejected = _state(company_decisions_repo().retire, decision_id, actor_id=actor, reason=reason)
-    follow_replacement(decision_id, None)
+    retired, rejected = _state(
+        company_decisions_repo().retire, decision_id, actor_id=actor, reason=reason, then=replacement_hook(decision_id)
+    )
     notify.retired(retired, actor)
     for r in rejected:
         notify.rejected(r, actor)

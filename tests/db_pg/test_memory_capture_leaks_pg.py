@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import json
+
+from src.corporate_memory.scope import MemoryReader
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -302,7 +304,9 @@ def test_a_signal_the_pass_rejects_is_recorded_with_its_reason(stack, monkeypatc
             ],
         )
 
-    health = memory_signals_repo().capture_health(since=datetime.now(UTC) - timedelta(days=7))
+    health = memory_signals_repo().capture_health(
+        since=datetime.now(UTC) - timedelta(days=7), reader=MemoryReader.organisation()
+    )
     assert health == {
         "refs": 6,
         "stored": 0,

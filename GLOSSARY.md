@@ -454,8 +454,12 @@ The mark on a Memory Signal or Improvement Proposal whose knowledge an external 
 _Avoid_: Pre-approved
 
 **Memory Item**:
-One approved statement of organizational knowledge — a definition, a source of truth, a business rule — with an audience, domains, and immutable revisions that each trace back to the proposal that produced them. A person can dismiss an item they receive; it then stops reaching them, and only them.
+One approved statement of organizational knowledge — a definition, a source of truth, a business rule — with a Memory Scope, domains, and immutable revisions that each trace back to the proposal that produced them. A person can dismiss an item they receive; it then stops reaching them, and only them.
 _Avoid_: Knowledge item (the removed legacy store), memory (alone), fact
+
+**Memory Scope**:
+Who a memory item is kept for and delivered to: everyone (`all`) or one group (`group:<group id>`), and, once personal and agent memory move into the same store, one person or an agent. A group is named by its id, so renaming the group changes nothing. Domains are a separate axis: a scope says who, a domain says about what.
+_Avoid_: Audience (the field's old name), visibility, share
 
 **Improvement Proposal**:
 A proposed change to what shapes agent behavior, with its evidence and how many distinct users support it, waiting for a reviewer or an explicit policy. For memory it creates, updates or retires an item, or resolves a conflict between items. Nothing changes an item except an applied proposal or a reviewer retiring it.
@@ -739,15 +743,15 @@ _Avoid_: error (alone), outage, provider error (it is the provider's answer, not
 The Conversation Facet for how the person reacted to the answers, judged only from what they wrote after their first request: no reaction, positive, neutral, negative or frustrated. **No reaction** means they wrote nothing after the request, or nothing that shows how they took it; it is the default and is never counted as neutral. Sentiment is reported over conversations with more than one turn, and no reaction is one of the levels counted there.
 _Avoid_: Satisfaction, mood, tone
 
-**Conversation Topic** _(not built yet)_:
+**Conversation Topic**:
 A recurring kind of request on one instance, found by grouping similar conversations, with a short name and description. It keeps its identity and name from one regrouping to the next unless the conversations behind it really change. Each conversation keeps its own short label beneath its Topic.
 _Avoid_: Topic (alone; an Artifact Topic is a different thing), cluster, intent, task category
 
-**Conversation Category** _(not built yet)_:
+**Conversation Category**:
 A group of related Conversation Topics on one instance, named for the work they share.
 _Avoid_: Category (alone), task category, subtheme
 
-**Conversation Theme** _(not built yet)_:
+**Conversation Theme**:
 The broadest group on one instance: a set of related Conversation Categories. Themes, Categories and Topics differ from instance to instance and are never compared across instances.
 _Avoid_: Theme (alone; that is the Agnes UI's colour scheme), domain, area
 
@@ -943,6 +947,10 @@ _Avoid_: Thread on its own (a Channel Thread is the lasting conversation inside 
 One of several lasting conversations a person keeps with one agent next to their Agent Conversation, each with its own title, history and unread mark, for one matter such as a client or a project. The person opens it, or the agent opens it when it meets a new matter; it is private to that person. When the matter is resolved it is closed: hidden from the list, history kept, reopenable, and the agent never posts into it. Exists only where agent topics are turned on.
 _Avoid_: Thread on its own (a Channel Thread is the lasting conversation inside a Chat Channel), subject, case, folder, session (a session is one chat's runtime), topic on its own (what a conversation is about, and a session-analysis cluster)
 
+**Agent Panel**:
+The side panel that shows one agent: its role and description, what it can reach and who owns it, and for its owner links on to the agent builder and their team channels with it. It opens from the agent's name in a conversation and from an agent's card on the agents page, with or without a conversation, and what it shows depends on who is looking: the owner, someone the agent is shared with, or an admin inspecting it. Someone who only belongs to a Chat Channel with the agent gets no panel.
+_Avoid_: Agent details, agent drawer, agent profile (that is the agent's definition the owner edits in the builder), inspector
+
 **Chat Channel**:
 A conversation space that belongs to a team rather than to one person: its members, one shared agent, a fixed Channel Scope and its Channel Threads. The agent answers only when a member who may run it @mentions it, uses only data every member may read, and never data that differs per person; its answer appears once it is finished and has been checked against the current members. Exists only where Chat Channels are turned on.
 _Avoid_: Channel (on its own: a Slack channel, a delivery channel and a release channel are other things), room, group chat, shared chat, team chat, co-session (that is a temporary co-driven fork of one person's chat)
@@ -952,7 +960,7 @@ The data a Chat Channel's agent may use, declared once when the channel is creat
 _Avoid_: Channel grant, channel access, channel permissions
 
 **Channel Thread**:
-One lasting conversation inside a Chat Channel for one matter, with a title and its own history, open until its matter is done and reopenable. Every member reads every thread, people talk to each other freely in it, and the agent answers only when it is @mentioned.
+One lasting conversation inside a Chat Channel for one matter, with a title and its own history, open until its matter is done and reopenable. Every member reads every thread, people talk to each other freely in it, and the agent answers only when it is @mentioned. Each member has their own read position in it, and it counts as unread for them only while they can open it.
 _Avoid_: Topic (an Agent Topic is private to one person), room, post, session (a session is one chat's runtime)
 
 **Thread Footprint**:

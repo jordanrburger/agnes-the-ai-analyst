@@ -556,6 +556,18 @@ def _agent_topics_nav_enabled(user: dict | None) -> bool:
         return False
 
 
+def _chat_channels_nav_enabled(user: dict | None) -> bool:
+    from src.chat_channels.config import channels_enabled
+
+    if not _agent_conversations_nav_enabled(user):
+        return False
+    try:
+        return channels_enabled()
+    except Exception:
+        logger.warning("chat channels visibility could not be resolved", exc_info=True)
+        return False
+
+
 def _personal_agent_conversation_agent_id(user: dict | None) -> str | None:
     from src.repositories import personal_agents_repo
 
@@ -5017,6 +5029,7 @@ def _chrome_ctx(request: Request, user: dict | None) -> dict:
         "can_personal_agent": _personal_agent_nav_enabled(user),
         "can_agent_conversations": _agent_conversations_nav_enabled(user),
         "can_agent_topics": _agent_topics_nav_enabled(user),
+        "can_chat_channels": _chat_channels_nav_enabled(user),
         "personal_agent_conversation_agent_id": _personal_agent_conversation_agent_id(user),
         "can_wallet": _wallet_nav_enabled(user),
         # "Report a problem" rail/user-menu entry + dialog — issue reports

@@ -163,13 +163,17 @@ class CompanyDecisionsPgRepository:
                 raise DecisionStateError("successor_exists")
             return self._insert(conn, {**row, "status": PENDING})
 
-    def insert_superseding(self, row: dict[str, Any]) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+    def insert_superseding(
+        self, row: dict[str, Any], *, then: Callable[[Connection, dict[str, Any]], None] | None = None
+    ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
         with self._engine.begin() as conn:
             predecessor_id = row["supersedes_id"]
             self._require(conn, predecessor_id, ACTIVE)
             rejected = self._reject_pending_successors(conn, predecessor_id, "predecessor superseded")
             created = self._insert(conn, {**row, "status": ACTIVE})
             self._update(conn, predecessor_id, status=SUPERSEDED, superseded_at=sa.func.now())
+            if then is not None:
+                then(conn, created)
             return created, rejected
 
     def confirm(
@@ -221,13 +225,22 @@ class CompanyDecisionsPgRepository:
                 then(conn, rejected)
             return rejected
 
-    def retire(self, decision_id: str, *, actor_id: str, reason: str) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+    def retire(
+        self,
+        decision_id: str,
+        *,
+        actor_id: str,
+        reason: str,
+        then: Callable[[Connection, dict[str, Any]], None] | None = None,
+    ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
         with self._engine.begin() as conn:
             self._require(conn, decision_id, ACTIVE)
             rejected = self._reject_pending_successors(conn, decision_id, "predecessor retired")
             retired = self._update(
                 conn, decision_id, status=RETIRED, retired_at=sa.func.now(), retired_by=actor_id, retire_reason=reason
             )
+            if then is not None:
+                then(conn, retired)
             return retired, rejected
 
     def reaffirm(self, decision_id: str, *, actor_id: str, review_by: date | None) -> dict[str, Any]:

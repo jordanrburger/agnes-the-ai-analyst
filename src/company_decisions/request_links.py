@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import logging
 from collections.abc import Callable
 from typing import Any
 
@@ -8,22 +7,21 @@ from sqlalchemy.engine import Connection
 
 from src.company_decisions import request_notify
 
-logger = logging.getLogger(__name__)
-
 Hook = Callable[[Connection, dict[str, Any]], None]
 
 
 def question_upsert(question_key: str, decided_by: str | None) -> Callable[[Connection, str], None]:
+    from src.corporate_memory.scope import MemoryReader
     from src.repositories import memory_open_questions_repo
     from src.repositories.decision_requests_pg import question_id_for
     from src.repositories.memory_open_questions_pg import QUESTION_DECIDED
     from src.session_analysis.record import SIGNALS_PROMPT_VERSION
 
     questions = memory_open_questions_repo()
-    threads = questions.threads(question_key, prompt_version=SIGNALS_PROMPT_VERSION)
+    threads = questions.threads(question_key, prompt_version=SIGNALS_PROMPT_VERSION, reader=MemoryReader.organisation())
 
     def upsert(conn: Connection, decision_id: str) -> None:
-        existing = questions.get(question_key, conn=conn)
+        existing = questions.get(question_key, conn=conn, reader=MemoryReader.organisation())
         if existing is not None and existing["status"] != QUESTION_DECIDED:
             considered = set(existing.get("considered_threads") or [])
             if not set(threads) - considered:
@@ -75,10 +73,25 @@ def announce_answered(decision: dict[str, Any], actor_id: str | None) -> None:
         request_notify.resolved(request, decision, actor_id)
 
 
-def follow_replacement(old_id: str, new_id: str | None) -> None:
-    try:
-        from src.repositories import memory_open_questions_repo
+def replacement_hook(old_id: str | None) -> Hook | None:
+    if old_id is None:
+        return None
+    from src.repositories import memory_open_questions_repo
 
-        memory_open_questions_repo().repoint_decision(old_id, new_id)
-    except Exception:
-        logger.exception("decided questions could not follow decision %s to %s", old_id, new_id)
+    def repoint(conn: Connection, row: dict[str, Any]) -> None:
+        new_id = None if row["id"] == old_id else row["id"]
+        memory_open_questions_repo().repoint_decision(old_id, new_id, conn=conn)
+
+    return repoint
+
+
+def chained(*hooks: Hook | None) -> Hook | None:
+    present = [hook for hook in hooks if hook is not None]
+    if not present:
+        return None
+
+    def run(conn: Connection, row: dict[str, Any]) -> None:
+        for hook in present:
+            hook(conn, row)
+
+    return run

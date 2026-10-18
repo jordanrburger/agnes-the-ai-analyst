@@ -204,6 +204,9 @@ class DecisionRequestsPgRepository:
         q: str | None,
         limit: int,
         offset: int,
+        reach_domain_ids: Iterable[str] | None = None,
+        reach_domainless: bool = True,
+        requester_unrestricted: bool = True,
     ) -> list[dict[str, Any]]:
         t = self._t
         stmt = sa.select(t).where(t.c.status.in_(list(statuses)))
@@ -216,7 +219,14 @@ class DecisionRequestsPgRepository:
             if not user_id:
                 return []
             voted = sa.select(self._votes.c.request_id).where(self._votes.c.user_id == user_id)
-            stmt = stmt.where(sa.or_(t.c.requested_by == user_id, sa.and_(t.c.status != DRAFT, t.c.id.in_(voted))))
+            reach = self._reach(reach_domain_ids, reach_domainless)
+            own = t.c.requested_by == user_id
+            stmt = stmt.where(
+                sa.or_(
+                    own if requester_unrestricted else sa.and_(own, reach),
+                    sa.and_(t.c.status != DRAFT, t.c.id.in_(voted), reach),
+                )
+            )
         else:
             stmt = stmt.where(t.c.status != DRAFT)
             if scope == "routed" and owned_domain_ids is not None:
@@ -228,6 +238,13 @@ class DecisionRequestsPgRepository:
         stmt = stmt.order_by(t.c.requested_at.desc(), t.c.id).limit(limit).offset(offset)
         with self._engine.connect() as conn:
             return [dict(r) for r in conn.execute(stmt).mappings()]
+
+    def _reach(self, domain_ids: Iterable[str] | None, domainless: bool) -> sa.ColumnElement[bool]:
+        t = self._t
+        in_domain = sa.true() if domain_ids is None else t.c.domain_id.in_(sorted(domain_ids))
+        return sa.or_(
+            sa.and_(t.c.domain_id.is_(None), sa.literal(domainless)), sa.and_(t.c.domain_id.is_not(None), in_domain)
+        )
 
     def update_text(self, request_id: str, fields: dict[str, Any]) -> dict[str, Any]:
         values = {k: v for k, v in fields.items() if k in TEXT_FIELDS}

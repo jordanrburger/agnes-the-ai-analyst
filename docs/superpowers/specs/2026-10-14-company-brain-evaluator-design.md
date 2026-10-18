@@ -139,7 +139,7 @@ tier. The offline `proposal` tier is for skills and prompts, which have no on-in
   | Kind | Candidate | Applied as |
   |---|---|---|
   | `memory_item` | a memory item (statement, audience) | approved through the memory API by the scripted curator |
-  | `skill` | a skill directory | uploaded to the eval agent's stack through the store API |
+  | `skill` | a skill directory | uploaded to the store as a private entity, installed for the bench owner and scoped to a clone of the eval agent; uninstalled and archived afterwards |
   | `prompt` | an agent system prompt | set on a clone of the eval agent |
   | `graph` | `graph_mode: all` against `none` | the two arms are two agents differing only in `graph_mode` (Test B) |
   | `platform` | Agnes against plain Claude | the candidate arm is Agnes; the baseline arm is A3r, Claude given the seed context and every tool result of the matching Agnes run (Test A) |
@@ -166,8 +166,10 @@ tier. The offline `proposal` tier is for skills and prompts, which have no on-in
 
 ## 5. Tests A and B, as standing checks
 
-Both use the held-out regression set plus their own targets. Verdicts use the paired bootstrap over cases from
-`scripts/eval/verdict.py`, with the bars committed in the lock.
+Both use the held-out regression set plus their own targets: Test A's targets are the regression set itself, Test B's
+are `heldout/graph.yaml`. Verdicts use the paired bootstrap over the target cases from `scripts/eval/verdict.py`, with
+the bars committed in the lock (`thresholds.test_bars`), and are reported beside the comparison tier's three-part
+verdict as the result's `test` block.
 
 | Test | Check | Earns its place | Does not | Otherwise |
 |---|---|---|---|---|

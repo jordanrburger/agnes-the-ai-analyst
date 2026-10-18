@@ -460,6 +460,7 @@ POSTURE: dict[str, str] = {
     "PATCH /api/v1/chat-channel-threads/{thread_id}": "chat_channel.thread_update",
     "POST /api/v1/chat-channel-threads/{thread_id}/messages": "chat_channel.message_post",
     "POST /api/v1/chat-channel-turns/{turn_id}/stop": "chat_channel.turn_stop",
+    "POST /api/v1/chat-channel-threads/{thread_id}/read": "exempt:noise",
     "PUT /api/v1/agents/{agent_slug}/allow-in-channels": "agent.allow_in_channels",
     "POST /api/admin/chat-channels/{channel_id}/archive": "chat_channel.admin_archive",
     "DELETE /api/admin/chat-channels/{channel_id}": "chat_channel.admin_delete",
@@ -1587,12 +1588,16 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/v1/agents/{agent_id}/threads": "exempt:self",
     "GET /api/v1/agent-threads/{session_id}": "exempt:self",
     "GET /api/v1/chat-channels": "exempt:self",
+    "GET /api/v1/chat-channels/rail": "exempt:self",
+    "GET /api/v1/chat-channels/agent-options": "exempt:ui_support",
+    "GET /api/v1/chat-channels/agent-options/{agent_ref}/scope": "exempt:ui_support",
     "GET /api/v1/chat-channels/{channel_id}": "exempt:self",
     "GET /api/v1/chat-channels/{channel_id}/members": "exempt:self",
     "GET /api/v1/chat-channels/{channel_id}/scope": "exempt:self",
     "GET /api/v1/chat-channels/{channel_id}/threads": "exempt:self",
     "GET /api/v1/chat-channel-threads/{thread_id}": "exempt:self",
     "GET /api/v1/chat-channel-threads/{thread_id}/messages": "chat_channel.messages_read",
+    "GET /api/v1/chat-channel-threads/{thread_id}/state": "exempt:noise",
     "GET /api/v1/chat-channel-turns/{turn_id}": "exempt:self",
     "GET /api/v1/agents/{agent_slug}/allow-in-channels": "exempt:self",
     "GET /api/admin/chat-channels": "chat_channel.admin_list",
@@ -1606,6 +1611,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/v1/agents": "exempt:self",
     "GET /api/v1/agents/{agent_id}": "exempt:self",
     "GET /api/v1/agents/{agent_id}/reach": "exempt:self",
+    "GET /api/v1/agents/{agent_id}/panel": "exempt:self",
     "GET /api/v1/agents/{agent_id}/memories": "exempt:self",
     "GET /api/v1/agents/{agent_id}/tool-approvals": "exempt:self",
     "GET /api/v1/agents/{agent_id}/action-tools": "exempt:self",
@@ -2218,6 +2224,8 @@ READ_POSTURE: dict[str, str] = {
     # The second tab on /agents — an HTML page reading the caller's own
     # schedules and their outcomes. Same posture as the builder beside it.
     "GET /agents/schedules": "exempt:ui_support",
+    "GET /channels/new": "exempt:ui_support",
+    "GET /channels/{channel_id}/settings": "exempt:ui_support",
     "GET /apps": "exempt:ui_support",
     "GET /_legacy/apps": "exempt:ui_support",
     "GET /apps/detail/{slug}": "exempt:ui_support",
@@ -2567,6 +2575,7 @@ READ_POSTURE: dict[str, str] = {
 READ_SELF_AUDITING: frozenset[str] = frozenset(
     {
         "GET /api/source-credentials/callback",
+        "GET /api/v1/chat-channel-threads/{thread_id}/messages",
         "GET /api/artifacts/{artifact_id}/action-runs/{run_id}",
         "GET /api/admin/activity",
         "GET /api/admin/agents/{agent_id}/tools",
@@ -2797,6 +2806,7 @@ JOB_POSTURE: dict[str, str] = {
     # already writes is the only one.
     "session-topics-assign": "job.run",
     "session-topics-fit": "job.run",
+    "session-taxonomy-name": "job.run",
     "session-failure-issues": "session_analysis.failure_issue.filed",
     "corpus-chunks-embed": "job.run",
     "analytics-rebuild": "job.run",

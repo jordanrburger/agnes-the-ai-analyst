@@ -23,13 +23,14 @@ def qualifying_items(user: Any, domain_id: str | None, item_ids: Sequence[str]) 
     if len(wanted) > MAX_CONTRADICTED_ITEMS:
         raise DecisionError("too_many_contradicted_items", 422)
     from src.corporate_memory.delivery import audience_for, select_items
+    from src.corporate_memory.scope import MemoryReader
     from src.repositories import memory_items_repo
 
     reachable = {item["id"] for item in select_items(audience_for(user))}
     items = memory_items_repo()
     found: list[dict[str, Any]] = []
     for item_id in wanted:
-        item = items.get(item_id)
+        item = items.get(item_id, reader=MemoryReader.organisation())
         in_domain = item is not None and domain_id is not None and domain_id in (item.get("domain_ids") or [])
         if item is None or item.get("status") != "active" or not (item_id in reachable or in_domain):
             raise DecisionError("contradicted_item_not_found", 422)
@@ -41,6 +42,7 @@ def propose_retirements(decision: dict[str, Any], items: Sequence[dict[str, Any]
     if not items:
         return []
     try:
+        from src.corporate_memory.scope import MemoryReader
         from src.knowledge_directive_scan import scan_for_agent_directives
         from src.repositories import improvement_proposals_repo, memory_items_repo
 
@@ -49,7 +51,9 @@ def propose_retirements(decision: dict[str, Any], items: Sequence[dict[str, Any]
         with memory_items_repo().transaction() as conn:
             for item in items:
                 item_id = item["id"]
-                if proposals.has_open_for_target(target_id=item_id, action="retire", conn=conn):
+                if proposals.has_open_for_target(
+                    target_id=item_id, action="retire", conn=conn, reader=MemoryReader.organisation()
+                ):
                     continue
                 statement = str(item.get("statement") or "")
                 created.append(
@@ -62,7 +66,7 @@ def propose_retirements(decision: dict[str, Any], items: Sequence[dict[str, Any]
                             "reason": _reason(decision),
                             "domain_ids": list(item.get("domain_ids") or []),
                             "conflict_item_ids": [],
-                            "audience": item.get("audience") or "all",
+                            "scope": item.get("scope") or "all",
                             "decision_id": decision["id"],
                         },
                         target_id=item_id,

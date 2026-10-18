@@ -44,6 +44,8 @@ before it, and before any `principal.agent[...]` dereference.
 
 from __future__ import annotations
 
+from src.corporate_memory.scope import MemoryReader
+
 import logging
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -188,7 +190,7 @@ def _capture_unconfirmed(
 ) -> dict[str, Any]:
     signals = memory_signals_repo()
     since = datetime.now(UTC) - timedelta(hours=1)
-    recent = signals.count_direct_since(origin="explicit_capture", user_id=user_id, since=since)
+    recent = signals.count_direct_since(origin="explicit_capture", user_id=user_id, since=since, reader=MemoryReader.organisation())
     if recent >= cfg.agent_memory_writes_per_hour:
         raise refuse(429, "memory_rate_limited")
     prepared = prepare_statement(content)

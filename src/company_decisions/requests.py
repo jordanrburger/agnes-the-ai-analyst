@@ -137,9 +137,10 @@ def list_requests(
         q=q,
         limit=limit + 1,
         offset=offset,
+        reach_domain_ids=frozenset() if caller.audience is None else caller.audience.domain_ids,
+        reach_domainless=caller.audience is not None and not caller.audience.restricted,
+        requester_unrestricted=caller.person_credential,
     )
-    if scope == "mine":
-        rows = [r for r in rows if _own_request(caller, r) or (r["status"] != DRAFT and caller.reaches(r["domain_id"]))]
     return rows[:limit], len(rows) > limit
 
 
