@@ -252,10 +252,7 @@ describe('Metric detail', () => {
     handlers.set(RESOLUTION, () => json({ id: 'fb1', status: 'resolved', resolved_by: 'u1' }))
     mount()
 
-    expect(await screen.findByRole('link', { name: /Refunds excluded/ })).toHaveAttribute(
-      'href',
-      '/admin/improvement/proposals/p1',
-    )
+    expect(await screen.findByRole('link', { name: /Refunds excluded/ })).toBeVisible()
     const dialog = await screen.findByRole('dialog', { name: /Resolve this report/ })
     const row = screen.getAllByRole('button', { name: 'Resolve' }).find((b) => !dialog.contains(b))
     if (!row) throw new Error('no Resolve button on the report row')

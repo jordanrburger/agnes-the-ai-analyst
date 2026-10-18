@@ -111,7 +111,10 @@ export function WaitingSection({
         busyLabel="Resolving…"
         busy={resolve.isPending}
         tone="primary"
-        onCancel={() => setResolving(null)}
+        onCancel={() => {
+          setResolving(null)
+          setNote('')
+        }}
         onConfirm={() => resolving && resolve.mutate(resolving)}
       >
         <FormGroup>

@@ -2,7 +2,7 @@ import { createFileRoute, useRouterState } from '@tanstack/react-router'
 import { useMemo, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { toast } from '../../patterns/toast'
-import { DetailPage, StateView, type DetailSection } from '../../patterns'
+import { DetailPage, Note, StateView, type DetailSection } from '../../patterns'
 import {
   MetricReference,
   type MetricReferenceBlock,
@@ -47,6 +47,19 @@ function MetricDetailRoute() {
   const waitingCount = waiting.data ? waiting.data.findings.length + waiting.data.reports.length : 0
 
   const sections = (row: MetricRow): DetailSection[] => [
+    ...(waiting.isError
+      ? [
+          {
+            id: 'waiting',
+            title: 'Waiting on you',
+            body: (
+              <Note tone="neutral">
+                Could not load what waits on you for this metric. Reload the page to try again.
+              </Note>
+            ),
+          },
+        ]
+      : []),
     ...(waiting.data && waitingCount > 0
       ? [
           {

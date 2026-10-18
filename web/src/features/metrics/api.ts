@@ -46,7 +46,7 @@ export function metricsApi(api: ApiClient) {
           }),
         )
       } catch (error) {
-        if (error instanceof ApiError && error.status === 404) return null
+        if (error instanceof ApiError && (error.status === 404 || error.status === 501)) return null
         throw error
       }
     },
