@@ -1280,6 +1280,10 @@ _KEBOOLA_LOGIN_PROJECTS_REASON = (
 )
 
 _EXEMPT: dict[str, str] = {
+    "/api/desktop/macos/latest": (
+        "desktop installer discovery and download, CLI-reachable (`agnes desktop download`); a person installs an "
+        "app on their own computer, which no agent tool can do for them"
+    ),
     "/api/admin/users/{user_id}/memory": (
         "an admin erase of a person's memory is never an agent tool; it is reached by `agnes admin user memory erase`"
     ),

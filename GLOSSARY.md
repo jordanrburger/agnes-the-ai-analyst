@@ -1027,6 +1027,10 @@ The `agnes` command-line tool an analyst runs on their own computer.
 A named pairing of an Agnes instance and a sign-in that the `agnes` command-line tool keeps side by side with others; `default` is the one a single-instance user already has. A workspace stays bound to the profile it was set up with.
 _Avoid_: Context, connection, account, configuration, instance (as the name of the profile — an instance is the server)
 
+**macOS app**:
+The native Agnes app for a Mac, which works through the `agnes` command-line tool already signed in on that computer. Each instance hands out the build that ships with its own release, behind the `desktop_app_download` switch.
+_Avoid_: Desktop client, Mac client, Agnes Desktop (as the user-facing name), installer
+
 ## Background Jobs
 
 Work the server queues and runs later, outside a web request: data syncs, scheduled maintenance, background agent responses, document extraction.

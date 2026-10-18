@@ -7460,6 +7460,34 @@ declaration whose app row is gone. Caps (`tables_max_tables_per_app`,
 
 - /api/debug/throw
 
+### `/api/desktop/macos/latest` — The macOS app download (user-facing)
+
+The prebuilt Agnes app for macOS that ships inside this server's image (a
+universal Apple Silicon + Intel build, macOS 14 or later, not Developer ID
+signed or notarized). Off until the `desktop_app_download` switch is on
+(`features.desktop_app_download`). A signed-in person's browser session or
+their own personal access token; every response, refusals included, carries
+`Cache-Control: private, no-store`.
+
+| Condition | `GET /api/desktop/macos/latest` | `GET /desktop/macos/{sha256}/{filename}` |
+|---|---|---|
+| no credential | 401 | 401 |
+| switch off | 404 `desktop_app_download_disabled` | 404 `desktop_app_download_disabled` |
+| switch on, the image carries no app (a local or source build, or a release whose macOS build failed) | 200 `available: false`, `reason: "not_bundled"` (`"invalid_metadata"` when the bundled metadata is unusable) | 404 `desktop_app_unavailable` |
+| switch on, app present | 200 `available: true` with `version`, `build_id`, `source_sha`, `sha256`, `size`, `architectures`, `min_macos`, `filename`, `download_path` | 200 `application/zip` attachment `Agnes-<version>-macOS.zip`; byte ranges supported |
+| a digest or file name of another build | — | 404 `desktop_app_build_not_found` |
+
+- /api/desktop/macos/latest
+- /desktop/macos/{sha256}/{filename} — the `download_path` from the metadata;
+  only the digest this image carries is served, so a download started before
+  an upgrade can never receive a different build.
+
+CLI: `agnes desktop download [--to PATH] [--json]` downloads it, checks the
+SHA-256 and size, and only then moves it into place (an existing file is kept
+on failure); `--json` reports `instance`, `version`, `sha256`, `size` and
+`destination`. No MCP tool: installing an app on a person's own computer is
+not something an agent can do for them.
+
 ### `/api/documentation` — The user guide shipped with the instance (user-facing)
 
 The pages in `app/user_docs/` (the same ones `/documentation` renders), with
