@@ -306,9 +306,7 @@ public final class ChannelModel: ObservableObject {
   public func refreshListing() async {
     guard let channelID, let executable, lockedReason == nil, !needsReload else { return }
     let gen = generation
-    let epoch = membersEpoch
-    let cli = self.cli
-    async let membersLoad = try? cli.channelMembers(executable: executable, channelID: channelID)
+    loadMembers(channelID: channelID, executable: executable)
     do {
       let detail = try await cli.channelShow(executable: executable, channelID: channelID)
       guard gen == generation else { return }
@@ -319,11 +317,6 @@ public final class ChannelModel: ObservableObject {
       apply(threads: threads, includesDone: showsDoneThreads)
       hasLoadedThreads = true
       listingError = nil
-      if let fresh = await membersLoad, epoch == membersEpoch, self.channelID == channelID,
-        lockedReason == nil
-      {
-        members = fresh
-      }
     } catch is CancellationError {
       return
     } catch {

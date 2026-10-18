@@ -31,6 +31,7 @@ final class ChannelTestCLI: AgnesCLIProviding, @unchecked Sendable {
   private var _railError: AgnesCLIError?
   private var _members: [ChannelMember] = []
   private var _membersError: AgnesCLIError?
+  private var _membersHang = false
 
   private func locked<T>(_ body: () -> T) -> T { lock.withLock(body) }
 
@@ -98,6 +99,10 @@ final class ChannelTestCLI: AgnesCLIProviding, @unchecked Sendable {
     get { locked { _members } }
     set { locked { _members = newValue } }
   }
+  var membersHang: Bool {
+    get { locked { _membersHang } }
+    set { locked { _membersHang = newValue } }
+  }
   var membersError: AgnesCLIError? {
     get { locked { _membersError } }
     set { locked { _membersError = newValue } }
@@ -135,6 +140,7 @@ final class ChannelTestCLI: AgnesCLIProviding, @unchecked Sendable {
     return rows
   }
   func channelMembers(executable: URL, channelID: String) async throws -> [ChannelMember] {
+    if membersHang { try await Task.sleep(for: .seconds(3600)) }
     if let error = membersError { throw error }
     return members
   }
@@ -280,11 +286,20 @@ final class ChannelModelTests: XCTestCase {
 
     cli.members = [ChannelMember(userID: "u3", email: "jan@example.com", name: "Jan")]
     await model.refreshListing()
-    XCTAssertEqual(model.members.map(\.userID), ["u3"])
+    await waitUntil { model.members.map(\.userID) == ["u3"] }
 
     cli.membersError = .commandFailed(exitCode: 1, standardError: "unreachable")
     await model.refreshListing()
     XCTAssertEqual(model.members.map(\.userID), ["u3"])
+  }
+
+  func testASlowMemberLookupNeverHoldsUpTheChannelRefresh() async {
+    let cli = ChannelTestCLI()
+    let model = await openedModel(cli)
+    cli.membersHang = true
+    cli.threads = [ChannelThread(id: "th_9", title: "Fresh topic", messageCount: 1)]
+    await model.refreshListing()
+    XCTAssertEqual(model.openThreads.map(\.id), ["th_9"])
   }
 
   func testRailSectionsKeepTheirPlaceUntilASuccessfulLoadProvesThemEmpty() async {
