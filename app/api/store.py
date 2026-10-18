@@ -5126,21 +5126,13 @@ def _entity_review_blocked(entity_id: str) -> bool:
 
 
 def template_review_clear(entity_id: str) -> bool:
-    """Whether a shared agent template has passed review, so its groups may read it.
-
-    False while its latest submission waits for review (or was saved without
-    one while guardrails are on), after any rejection, and when the history
-    cannot be read.
-    """
     try:
         subs = store_submissions_repo().list_for_entity(entity_id)
     except Exception:
         logger.exception("store: could not read submissions for entity %s", entity_id)
         return False
-    if any((s.get("status") or "") in BLOCKING_SUBMISSION_STATUSES for s in subs):
-        return False
     latest = (subs[0].get("status") or "") if subs else ""
-    if latest in ("pending_inline", "pending_llm"):
+    if latest in BLOCKING_SUBMISSION_STATUSES or latest in ("pending_inline", "pending_llm"):
         return False
     return not (latest == UNPUBLISHED_SUBMISSION_STATUS and get_guardrails_enabled())
 

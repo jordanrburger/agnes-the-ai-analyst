@@ -488,5 +488,7 @@ def test_a_shared_template_reaches_its_group_only_after_review(seeded_app):
     viewer = _auth(seeded_app["viewer_token"])
     submit("pending_llm")
     assert seeded_app["client"].get(url, headers=viewer).status_code == 404
+    submit("blocked_llm")
+    assert seeded_app["client"].get(url, headers=viewer).status_code == 404
     submit("approved")
     assert seeded_app["client"].get(url, headers=viewer).status_code == 200
