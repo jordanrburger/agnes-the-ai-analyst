@@ -86,11 +86,11 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 
 from app.api.broker import _require_scope, require_broker_ticket
+from app.api.kai_channel import build_channel_workspace_archive, handle_channel_mcp, is_channel_seat
 from app.auth.access import can_access, require_chat_access
 from app.auth.dependencies import _get_db, reject_keboola_header_credential
 from app.auth.mcp_oauth import KAI_BROKER_CLIENT_ID, NATIVE_SANDBOX_BROKER_CLIENT_ID
 from app.auth.pat_resolver import ADMIN_GATE_CLOSED_CLAIM
-from app.api.kai_channel import build_channel_workspace_archive, handle_channel_mcp, is_channel_seat
 from app.chat import channel_turns, sandbox_uploads
 from app.chat.artifact_chat import is_artifact_bound
 from app.chat.artifact_chat import validate_bound_session as validate_companion_session
@@ -1519,9 +1519,7 @@ def _memory_rule_members(
         from src.memory_rules import DECISIONS_FILENAME
 
         record_session_memory_delivery(session, owner=owner)
-        record_session_decision_delivery(
-            session, principal or owner, owner, rendered=files.get(DECISIONS_FILENAME)
-        )
+        record_session_decision_delivery(session, principal or owner, owner, rendered=files.get(DECISIONS_FILENAME))
     return {f"{RULES_SUBDIR}/{name}": text.encode("utf-8") for name, text in (files or {}).items()}
 
 
@@ -1768,57 +1766,86 @@ _SESSION_OUTPUTS_MAX_FILES = 2000
 
 
 def _session_outputs_members(session: Any, *, budget_bytes: int) -> dict[str, Path]:
-    """``outputs/<rel>`` archive members from the host session dir, within
-    ``budget_bytes``. Empty for a co-session (no personal workspace), for a
-    conversation that never ran on the docker provider (no such directory),
-    and for anything hidden. Files are regular files only — a symlink a
-    sandbox left behind is not followed into the host filesystem."""
-    if session is None or getattr(session, "is_co_session", False) or budget_bytes <= 0:
+    if session is None:
         return {}
-    user_email = getattr(session, "user_email", None)
-    chat_id = getattr(session, "id", None)
-    if not user_email or not chat_id:
-        return {}
-    from app.chat.workdir import session_dir_for
+    from app.chat import runtime_handoff
+    from app.chat.runtime_workspace import workspace_dir
+    from app.chat.workdir import WORKSPACE_LINK_ENTRIES
 
-    try:
-        outputs = session_dir_for(user_email, chat_id) / "outputs"
-    except ValueError:
+    if not runtime_handoff.runtime_state(session.id) or not runtime_handoff.engine_seed_pending(session.id):
         return {}
-    if outputs.is_symlink() or not outputs.is_dir():
-        return {}
-    root = outputs.resolve()
-    candidates: list[tuple[float, int, str, Path]] = []
-    scanned = 0
-    for path in outputs.rglob("*"):
-        scanned += 1
-        if scanned > _SESSION_OUTPUTS_MAX_FILES:
-            logger.warning(
-                "kai workspace: outputs/ of %s exceeds %d entries; the rest is not packed",
-                chat_id,
-                _SESSION_OUTPUTS_MAX_FILES,
-            )
-            break
-        if any(part.startswith(".") for part in path.relative_to(outputs).parts):
-            continue
-        if path.is_symlink() or not path.is_file():
-            continue
-        try:
-            resolved = path.resolve()
-            if not resolved.is_relative_to(root):
-                continue
-            st = path.stat()
-        except OSError:
-            continue
-        candidates.append((st.st_mtime, st.st_size, path.relative_to(outputs).as_posix(), path))
-    members: dict[str, Path] = {}
+    root = workspace_dir(session)
+    if root.is_symlink() or not root.is_dir():
+        raise HTTPException(status_code=409, detail="runtime_workspace_missing")
+    excluded = set(WORKSPACE_LINK_ENTRIES) | {".claude", ".agnes", "CLAUDE.md", "CLAUDE.local.md"}
+    excluded.discard("outputs")
+    members = {}
     remaining = budget_bytes
-    for _mtime, size, rel, path in sorted(candidates, key=lambda c: c[0], reverse=True):
-        if size > remaining:
-            continue
-        remaining -= size
-        members[f"outputs/{rel}"] = path
+    for directory, dirs, names in os.walk(root, followlinks=False):
+        parent = Path(directory)
+        dirs[:] = [name for name in dirs if not (parent == root and name in excluded)]
+        if any((parent / name).is_symlink() for name in dirs):
+            raise HTTPException(status_code=409, detail="runtime_workspace_unsupported_link")
+        for name in sorted(dirs):
+            if len(members) >= _SESSION_OUTPUTS_MAX_FILES:
+                raise HTTPException(status_code=409, detail="runtime_workspace_too_large")
+            path = parent / name
+            members[path.relative_to(root).as_posix()] = path
+        for name in sorted(names):
+            path = parent / name
+            if parent == root and name in excluded:
+                continue
+            if path.is_symlink() or not path.is_file():
+                raise HTTPException(status_code=409, detail="runtime_workspace_unsupported_entry")
+            relative = path.relative_to(root).as_posix()
+            size = path.stat().st_size
+            if len(members) >= _SESSION_OUTPUTS_MAX_FILES or size > remaining:
+                raise HTTPException(status_code=409, detail="runtime_workspace_too_large")
+            remaining -= size
+            members[relative] = path
     return members
+
+
+def _build_channel_handoff_archive(session: Any, conn: Any = None) -> bytes:
+    members = _runtime_history_member(session, conn)
+    if not members:
+        return build_channel_workspace_archive(session)
+    from app.chat.channel_turns import channel_claude_md
+
+    members["CLAUDE.md"] = channel_claude_md(session).encode("utf-8")
+    budget = _MAX_WORKSPACE_ARCHIVE_BYTES - _WORKSPACE_ARCHIVE_HEADROOM_BYTES - sum(map(len, members.values()))
+    if budget < 0:
+        raise HTTPException(status_code=409, detail="runtime_workspace_too_large")
+    files = _session_outputs_members(session, budget_bytes=budget)
+    members.update({name: b"" if path.is_dir() else path.read_bytes() for name, path in files.items()})
+    buffer = io.BytesIO()
+    with gzip.GzipFile(fileobj=buffer, mode="wb", mtime=0) as gz, tarfile.open(fileobj=gz, mode="w|") as tar:
+        for name, data in sorted(members.items()):
+            info = tarfile.TarInfo(name=name)
+            info.size = len(data)
+            info.mode = files[name].stat().st_mode & 0o777 if name in files else 0o644
+            if name in files and files[name].is_dir():
+                info.type = tarfile.DIRTYPE
+            tar.addfile(info, io.BytesIO(data))
+    archive = buffer.getvalue()
+    if len(archive) > _MAX_WORKSPACE_ARCHIVE_BYTES:
+        raise HTTPException(status_code=409, detail="runtime_workspace_too_large")
+    return archive
+
+
+def _runtime_history_member(session: Any, conn: Any = None) -> dict[str, bytes]:
+    from types import SimpleNamespace
+
+    from app.chat import runtime_handoff
+    from src.repositories import chat_message_repo, chat_session_participants_repo
+
+    if session is None or not runtime_handoff.engine_seed_pending(session.id):
+        return {}
+    repo = SimpleNamespace(
+        list_messages=chat_message_repo().list_messages,
+        get_session_participants=chat_session_participants_repo().get_session_participants,
+    )
+    return {".agnes/history.md": runtime_handoff.history_archive(repo, session).encode("utf-8")}
 
 
 def _visible_upload_names_for(session: Any) -> dict[str, Path]:
@@ -2357,14 +2384,16 @@ def _build_workspace_archive_once(
     # they win any collision with a template or marketplace member spelled
     # `uploads/...`.
     paths.update({sandbox_uploads.archive_arcname(e): e.path for e in upload_entries})
+    synthesized.update(_runtime_history_member(session, conn))
     used = _workspace_member_bytes(paths, synthesized)
-    paths.update(
-        _session_outputs_members(
-            session, budget_bytes=_MAX_WORKSPACE_ARCHIVE_BYTES - _WORKSPACE_ARCHIVE_HEADROOM_BYTES - used
-        )
+    if used > _MAX_WORKSPACE_ARCHIVE_BYTES - _WORKSPACE_ARCHIVE_HEADROOM_BYTES:
+        raise HTTPException(status_code=409, detail="runtime_workspace_too_large")
+    runtime_files = _session_outputs_members(
+        session, budget_bytes=_MAX_WORKSPACE_ARCHIVE_BYTES - _WORKSPACE_ARCHIVE_HEADROOM_BYTES - used
     )
+    paths.update(runtime_files)
 
-    names = sorted(n for n in {*paths, *synthesized} if not _is_workspace_junk(n))
+    names = sorted(n for n in {*paths, *synthesized} if n in runtime_files or not _is_workspace_junk(n))
 
     buffer = io.BytesIO()
     members = 0
@@ -2392,7 +2421,7 @@ def _build_workspace_archive_once(
             else:
                 path = paths[arcname]
                 info = tar.gettarinfo(str(path), arcname=arcname)
-                body = path.open("rb")
+                body = io.BytesIO() if info.isdir() else path.open("rb")
             info.mtime = 0
             info.uid = info.gid = 0
             info.uname = info.gname = ""
@@ -2530,7 +2559,7 @@ async def kai_workspace(
     # One hop off the event loop for the whole payload: rendering the prompt is
     # a synchronous DB read and packing is filesystem work.
     if is_channel_seat(row["session"]):
-        seat_archive = await asyncio.to_thread(build_channel_workspace_archive, row["session"])
+        seat_archive = await asyncio.to_thread(_build_channel_handoff_archive, row["session"], conn)
         return Response(content=seat_archive, media_type="application/gzip")
     try:
         archive = await asyncio.to_thread(_build_workspace_archive, row["session"], conn=conn, owner=row.get("owner"))

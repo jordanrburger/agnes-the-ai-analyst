@@ -1301,7 +1301,7 @@ class WorkdirManager:
 
         _contained_session_dir(self._data_dir / "ephemeral_sessions", chat_id)
         root = self._data_dir / "ephemeral_sessions" / chat_id
-        if reuse:
+        if reuse and root.is_dir() and not root.is_symlink():
             from app.chat.session_context import refresh_ephemeral_session_context
 
             refresh_ephemeral_session_context(
@@ -1375,11 +1375,26 @@ class WorkdirManager:
         (root / "CLAUDE.md").write_text(claude_md, encoding="utf-8")
         return root
 
-    def prepare_channel_session_dir(self, chat_id: str, claude_md: str) -> Path:
+    def prepare_channel_session_dir(self, chat_id: str, claude_md: str, *, reuse: bool = False) -> Path:
         import shutil
 
         _contained_session_dir(self._data_dir / "channel_sessions", chat_id)
         root = self._data_dir / "channel_sessions" / chat_id
+        if reuse and root.is_dir() and not root.is_symlink():
+            parent_fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+            temporary = f".instructions-{uuid4().hex}"
+            try:
+                fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o644, dir_fd=parent_fd)
+                with os.fdopen(fd, "w") as stream:
+                    stream.write(claude_md)
+                os.replace(temporary, "CLAUDE.md", src_dir_fd=parent_fd, dst_dir_fd=parent_fd)
+            finally:
+                try:
+                    os.unlink(temporary, dir_fd=parent_fd)
+                except FileNotFoundError:
+                    pass
+                os.close(parent_fd)
+            return root
         if root.exists() or root.is_symlink():
             if root.is_symlink():
                 root.unlink()

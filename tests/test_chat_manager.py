@@ -2372,6 +2372,7 @@ def _make_pause_manager(tmp_path, linger_seconds=0):
         workdir_mgr=workdir_mgr,
         repo=repo,
         config=ChatConfig(
+            provider="docker",
             enabled=True,
             concurrency_per_user=5,
             on_detach="pause",
@@ -2393,6 +2394,7 @@ def _make_kill_manager(tmp_path):
         workdir_mgr=workdir_mgr,
         repo=repo,
         config=ChatConfig(
+            provider="docker",
             enabled=True,
             concurrency_per_user=5,
             on_detach="kill",
@@ -3267,8 +3269,8 @@ def test_resume_from_row_co_session_uses_ephemeral_dir(manager: ChatManager, mon
             assert (existing / "memory" / "note.md").read_text() == "shared note"
             manager._provider.resume.assert_awaited_once()
         else:
-            assert not eph.call_args.kwargs
-            assert not output.exists()
+            assert eph.call_args.kwargs == {"reuse": True}
+            assert output.read_text() == "value\n42\n"
             manager._provider.resume.assert_not_awaited()
         assert sorted(live.participant_emails) == ["owner@x", "peer@x"]
         await manager.kill(s.id, reason="test_done")
@@ -4878,6 +4880,9 @@ class TestRestoreContext:
             assert "owner question" in ctx
             assert "guest secret question" not in ctx, "departed participant's turn leaked into restored context"
             assert "shared answer" in ctx
+            archive = manager.engine_history_archive(s.id)
+            assert archive and "owner question" in archive and "shared answer" in archive
+            assert "guest secret question" not in archive
 
         asyncio.run(_run())
 
@@ -8118,21 +8123,19 @@ def test_resume_from_row_hands_an_engine_conversation_over_to_the_native_runtime
     asyncio.run(run())
 
 
-def test_engine_handoff_continues_when_the_old_engine_is_unreachable(tmp_path, monkeypatch):
-    """No engine URL / secret, or an engine that no longer answers: the
-    harvest is skipped, the conversation still continues on the current
-    runtime from its persisted transcript and already-harvested files."""
-
+def test_engine_handoff_requires_verified_local_files_and_preserves_original_ref(tmp_path, monkeypatch):
     async def run():
+        from app.chat.manager import SessionRuntimeUnavailable
+
+        monkeypatch.setenv("DATA_DIR", str(tmp_path / "data"))
         mgr = _make_pause_manager(tmp_path)
         session = await mgr.create_session(user_email="handoff@example.test", surface=Surface.WEB)
-        mgr._repo.set_sandbox_ref(session.id, sandbox_id=f"kai-engine:{session.id}", runner_pid=0)
-        monkeypatch.setenv("KAI_HOST_JWT_SECRET", "")
-
-        live = await mgr._resume_from_row(mgr._repo.get_session(session.id))
-        assert live is not None
-        assert mgr._repo.get_session(session.id).sandbox_id == live.handle.sandbox_id
-        await mgr.kill(session.id, reason="test_done")
+        ref = f"kai-engine:{session.id}"
+        mgr._repo.set_sandbox_ref(session.id, sandbox_id=ref, runner_pid=0)
+        with pytest.raises(SessionRuntimeUnavailable, match="verified workspace export"):
+            await mgr._resume_from_row(mgr._repo.get_session(session.id))
+        assert mgr._repo.get_session(session.id).sandbox_id == ref
+        assert not mgr._provider.spawned
 
     asyncio.run(run())
 
@@ -8220,7 +8223,9 @@ def test_a_channel_seat_moved_to_the_engine_releases_its_docker_sandbox_before_r
         monkeypatch.setattr(mgr, "_release_foreign_docker_sandbox", fake_release)
         monkeypatch.setattr(mgr, "_destroy_old_sandbox", fake_destroy)
         monkeypatch.setattr(
-            mgr, "_prepare_channel_session_dir", lambda sess: mgr._workdir_mgr.prepare_session_dir(sess.user_email, sess.id)
+            mgr,
+            "_prepare_channel_session_dir",
+            lambda sess: mgr._workdir_mgr.prepare_session_dir(sess.user_email, sess.id),
         )
         row = dataclasses.replace(mgr._repo.get_session(session.id), channel_thread_id="thread-1")
 
@@ -8251,6 +8256,9 @@ def test_harvested_outputs_are_restored_only_on_the_first_spawn_after_a_handoff(
         await mgr.kill(plain.id, reason="test_done")
 
         moved = mgr._repo.create_session(user_email="moved@example.test", surface=Surface.WEB)
+        from app.chat.runtime_workspace import revision, save_workspace
+
+        save_workspace(moved.id, {}, revision=revision(mgr._repo, moved))
         mgr._repo.set_sandbox_ref(moved.id, sandbox_id=f"kai-engine:{moved.id}", runner_pid=0)
         live = await mgr._resume_from_row(mgr._repo.get_session(moved.id))
         assert live is not None
@@ -8291,6 +8299,12 @@ def test_engine_history_seed_is_derived_from_durable_state_not_from_the_handoff(
         )
         mgr._repo.append_message(session_id=engine_born.id, role="assistant", content="engine's own")
         assert mgr.engine_history_seed(engine_born.id) is None
+        runtime_handoff.note_native_runtime_entry(engine_born.id)
+        assert "engine's own" in mgr.engine_history_seed(engine_born.id)
+        mgr._note_engine_answer(engine_born.id)
+        assert mgr.engine_history_seed(engine_born.id) is None
+        runtime_handoff.note_native_runtime_entry(engine_born.id)
+        assert "engine's own" in mgr.engine_history_seed(engine_born.id)
 
     asyncio.run(run())
 
@@ -8347,13 +8361,21 @@ def test_restore_excerpt_stops_at_the_first_overflow_instead_of_skipping_a_middl
         mgr = _make_pause_manager(tmp_path)
         session = await mgr.create_session(user_email="tail@example.test", surface=Surface.WEB)
         mgr._repo.append_message(session_id=session.id, role="user", content="OLD-QUESTION short")
-        for i in range(7):
-            mgr._repo.append_message(session_id=session.id, role="assistant", content=f"MIDDLE-{i} " + "m" * 5000)
+        for i in range(2100):
+            mgr._repo.append_message(session_id=session.id, role="assistant", content=f"MIDDLE-{i} " + "m" * 1200)
         mgr._repo.append_message(session_id=session.id, role="user", content="NEW-QUESTION short")
+        mgr._repo.append_message(
+            session_id=session.id,
+            role="assistant",
+            content="",
+            parts=[{"type": "tool", "result": "retained tool result"}],
+        )
         excerpt, full = mgr._build_restore_bundle(mgr._repo.get_session(session.id))
         assert excerpt and "NEW-QUESTION" in excerpt
         assert "OLD-QUESTION" not in excerpt
         assert full and "OLD-QUESTION" in full and "NEW-QUESTION" in full
+        assert "retained tool result" in full
+        assert len(full) > 2 * 1024 * 1024
 
     asyncio.run(run())
 
@@ -8403,5 +8425,111 @@ def test_a_failed_outputs_restore_is_retried_on_the_next_spawn(tmp_path, monkeyp
             await mgr.attach(engine_born.id, FakeWS())
             await mgr.kill(engine_born.id, reason=reason)
         assert attempts == [engine_born.id, engine_born.id]
+
+    asyncio.run(run())
+
+
+def test_repeated_handoff_restores_new_files_without_contacting_kai(tmp_path, monkeypatch):
+    async def run():
+        from app.chat import runtime_handoff
+        from app.chat.runtime_workspace import revision, save_workspace
+
+        monkeypatch.setenv("DATA_DIR", str(tmp_path / "data"))
+        mgr = _make_pause_manager(tmp_path)
+        session = mgr._repo.create_session(user_email="repeat@example.test", surface=Surface.WEB)
+        for index in (1, 2):
+            if index == 2:
+                runtime_handoff.note_engine_runtime_entry(session.id)
+                runtime_handoff.note_engine_answer(session.id)
+            mgr._repo.append_message(session_id=session.id, role="assistant", content=f"engine round {index}")
+            current = mgr._repo.get_session(session.id)
+            save_workspace(session.id, {"work/result.csv": str(index).encode()}, revision=revision(mgr._repo, current))
+            mgr._repo.set_sandbox_ref(session.id, sandbox_id=f"kai-engine:{session.id}", runner_pid=0)
+            live = await mgr._resume_from_row(mgr._repo.get_session(session.id))
+            assert (live.session_dir / "work/result.csv").read_text() == str(index)
+            assert f"engine round {index}" in mgr._build_restore_context(current)
+            assert runtime_handoff.runtime_state(session.id)["runtime"] == "docker"
+            await mgr.kill(session.id, reason="test_done")
+
+    asyncio.run(run())
+
+
+def test_shared_workspace_survives_fresh_preparation_across_runtimes(tmp_path, monkeypatch):
+    from app.chat import runtime_handoff
+
+    monkeypatch.setenv("DATA_DIR", str(tmp_path / "data"))
+    mgr = _make_pause_manager(tmp_path)
+    from dataclasses import replace
+
+    session = replace(mgr._repo.create_session(user_email="co@example.test", surface=Surface.WEB), is_co_session=True)
+    root = mgr._prepare_co_session_dir(session, [session.user_email], {})
+    (root / "work/result.csv").write_text("preserved")
+    runtime_handoff.note_native_runtime_entry(session.id)
+    mgr._provider.provides_own_credentials = True
+    assert mgr._prepare_co_session_dir(session, [session.user_email], {}) == root
+    assert (root / "work/result.csv").read_text() == "preserved"
+
+
+def test_channel_workspace_refresh_preserves_data_without_following_instruction_link(tmp_path):
+    mgr = _make_pause_manager(tmp_path)
+    workdirs = mgr._workdir_mgr
+    root = workdirs.prepare_channel_session_dir("chat_channeltest", "initial")
+    (root / "work/result.csv").write_bytes(b"42")
+    outside = tmp_path / "private.txt"
+    outside.write_text("untouched")
+    (root / "CLAUDE.md").unlink()
+    (root / "CLAUDE.md").symlink_to(outside)
+    workdirs.prepare_channel_session_dir("chat_channeltest", "updated", reuse=True)
+    assert outside.read_text() == "untouched"
+    assert (root / "CLAUDE.md").read_text() == "updated"
+    assert (root / "work/result.csv").read_bytes() == b"42"
+
+
+def test_failed_history_upload_stops_native_spawn(tmp_path):
+    async def run():
+        from app.chat.manager import SessionRuntimeUnavailable
+
+        mgr = _make_pause_manager(tmp_path)
+        session = await mgr.create_session(user_email="history@example.test", surface=Surface.WEB)
+        mgr._repo.append_message(session_id=session.id, role="assistant", content="retain this")
+        mgr._provider.stage_file = AsyncMock(side_effect=OSError("disk unavailable"))
+        with pytest.raises(SessionRuntimeUnavailable, match="history could not be restored"):
+            await mgr._spawn_live(session)
+        assert mgr._repo.list_messages(session.id)[0].content == "retain this"
+        assert session.id not in mgr._live
+
+    asyncio.run(run())
+
+
+def test_queued_first_message_can_resume_a_prepared_kai_chat_without_network(tmp_path, monkeypatch):
+    async def run():
+        import io
+        import tarfile
+
+        from app.chat import kai_engine_files
+        from app.chat.runtime_workspace import import_workspace_archive
+
+        monkeypatch.setenv("DATA_DIR", str(tmp_path / "data"))
+        mgr = _make_pause_manager(tmp_path)
+        session = mgr._repo.create_session(user_email="queued@example.test", surface=Surface.WEB)
+        mgr._repo.append_message(session_id=session.id, role="assistant", content="old answer")
+        archive = tmp_path / "source.tar"
+        with tarfile.open(archive, "w") as tar:
+            entry = tarfile.TarInfo("work/result.csv")
+            entry.size = 2
+            tar.addfile(entry, io.BytesIO(b"42"))
+        import_workspace_archive(session, mgr._repo, archive)
+        mgr._repo.set_sandbox_ref(session.id, sandbox_id=f"kai-engine:{session.id}", runner_pid=0)
+        mgr._repo.append_message(session_id=session.id, role="user", content="queued follow-up")
+        listing = AsyncMock(side_effect=AssertionError("native mode contacted Kai"))
+        download = AsyncMock(side_effect=AssertionError("native mode contacted Kai"))
+        monkeypatch.setattr(kai_engine_files, "fetch_engine_dir", listing)
+        monkeypatch.setattr(kai_engine_files, "fetch_engine_file_bytes", download)
+        live = await mgr._resume_from_row(mgr._repo.get_session(session.id))
+        assert (live.session_dir / "work/result.csv").read_bytes() == b"42"
+        assert [m.content for m in mgr._repo.list_messages(session.id)] == ["old answer", "queued follow-up"]
+        listing.assert_not_called()
+        download.assert_not_called()
+        await mgr.kill(session.id, reason="test_done")
 
     asyncio.run(run())

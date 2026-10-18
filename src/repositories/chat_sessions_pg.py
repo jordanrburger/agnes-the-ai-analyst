@@ -201,6 +201,11 @@ class ChatSessionPgRepository:
             )
         return _row_to_session(row) if row else None
 
+    def list_runtime_migration_sessions(self) -> list[ChatSession]:
+        with self._engine.connect() as conn:
+            rows = conn.execute(sa.text("SELECT * FROM chat_sessions ORDER BY id")).mappings().all()
+        return [_row_to_session(row) for row in rows]
+
     def list_sessions(
         self,
         user_email: str,
@@ -438,8 +443,7 @@ class ChatSessionPgRepository:
         with self._engine.begin() as conn:
             conn.execute(
                 sa.text(
-                    "UPDATE chat_sessions SET archived = TRUE, pinned_at = NULL "
-                    "WHERE id = :id AND agent_thread IS NULL"
+                    "UPDATE chat_sessions SET archived = TRUE, pinned_at = NULL WHERE id = :id AND agent_thread IS NULL"
                 ),
                 {"id": chat_id},
             )

@@ -1284,9 +1284,9 @@ Requirements and semantics:
 - **Session ids are UUIDs.** The engine stores the chat id in a uuid column,
   so engine-backed sessions are created with uuid ids (both the web path and
   the Slack producer path). A conversation created under the docker provider
-  (`chat_<hex>` id) cannot be resumed after switching the provider —
-  reopening it answers every message with a clear error card; users start a
-  new conversation.
+  (`chat_<hex>` id) reaches the engine through a generation-specific UUID
+  alias while Agnes retains its original ID. See the provider-switching
+  section for workspace preparation and compatibility limits.
 - **Tool approvals round-trip.** The engine raises approval-requiring tool
   calls as events; they render as the normal web approval card, and the
   decision is delivered to the engine's approval endpoint. Which calls ask is
@@ -1915,41 +1915,36 @@ co-drive with host data access, agent memory writes, Agnes-side token
 metering, operator-controlled egress — and are prepared to operate the
 daemon, sidecar and sandbox image yourself.
 
-## Switching the provider: conversations continue
+## Switching the provider: prepare existing workspaces first
 
-`chat.provider` is a restart-effect switch, and switching it does not strand
-existing conversations. A chat's sandbox ref (`kai-engine:<id>` for the
-engine, `agnes-chatsbx-…` for docker) is the only record of the runtime that
-last ran it; when the current provider meets a ref from the other one, the
-manager hands the conversation over instead of offering the ref to a
-`resume()` that cannot speak it (`app/chat/runtime_handoff.py`):
+`chat.provider` is a restart-effect switch. Handoff retains the Agnes chat ID,
+messages, uploads and artifact objects. Durable per-chat state tracks runtime
+generations even after a sandbox reference is cleared.
 
-- **kai-agent → docker.** While the engine still answers, `outputs/` of the
-  engine sandbox is harvested into the object store (the same harvest a turn
-  end runs). The ref is cleared, a container is spawned under the same chat
-  id, every harvested output of the conversation is restored into its
-  `/work/outputs` on that one spawn (never through a symlink the sandbox may
-  have planted), and the runner boots with the persisted transcript: the
-  bounded excerpt in its system prompt plus, when that excerpt had to cut or
-  drop turns, the complete transcript staged at `/tmp/agnes-history.md`.
-- **docker → kai-agent.** The container left behind is released through the
-  apps-runner sidecar if it is still reachable. The engine keys chats by uuid
-  and binds the session token to the chat it names, so a docker-born
-  `chat_<hex>` conversation reaches it under a stable uuid5 alias
-  (`engine_chat_key`) in every route, `body.id` and the token's `scope_id`;
-  the host keeps keying the session, tickets and files by the Agnes id. The
-  engine workspace tarball carries the host session dir's `outputs/`, and the
-  first engine turn is seeded with the persisted transcript.
+- **kai-agent → docker.** Before cutover, stop source writers and import a complete
+  workspace archive using the [workspace-transfer runbook](native-runtime-workspace-transfer.md).
+  Native mode performs no Kai recovery requests. A missing, stale or invalid
+  snapshot blocks the chat. Restoration verifies checksums, replaces user files
+  and keeps previous host files for recovery. The runner receives a bounded prompt
+  excerpt plus the full persisted transcript at `/tmp/agnes-history.md`, including
+  message parts and tool-call records.
+- **docker → kai-agent.** Handoff first stops the old native writer through
+  apps-runner; failure blocks the transition. The engine uses a generation-specific
+  UUID in routes, request bodies and token scope while Agnes retains its chat ID.
+  The first engine turn receives a history excerpt, the full transcript at
+  `.agnes/history.md` and supported user workspace files, including `outputs/`,
+  empty directories and Git metadata. The history seed remains pending until an
+  engine answer arrives. Shared and channel workspaces use the same preservation
+  rules. Unsupported user links, missing source directories or archive limits
+  block transfer instead of producing a partial workspace.
 
-Both directions keep the chat id, `chat_messages` and uploads untouched and
-are audited as `chat.runtime_handoff`. The limits: a file that only ever
-existed inside an engine sandbox and was never written to `outputs/` is gone
-once that sandbox is gone (the harvest at handoff is best-effort and needs the
-engine URL and `KAI_HOST_JWT_SECRET` still configured); tool-call details are
-not part of the transcript either runtime receives; and the engine's
-first-turn seed is consumed once, so a first turn that never reaches the
-engine loses it. Co-drive sessions follow the same path with their ephemeral
-workspace.
+Every subsequent Kai-to-native switch requires a fresh complete export. Kai's
+file-browser API omits hidden/internal files and refuses some downloads, so it
+cannot prove a complete export. An operator must obtain the archive through the
+sandbox provider's administrative export facility. Managed roots are preserved
+in the private source archive but regenerated in the active workspace; custom
+skills or changes to managed scripts require explicit migration. Fully automatic
+switching with complete functional parity is not supported by this release.
 
 ## LLM provider: Google Vertex AI
 

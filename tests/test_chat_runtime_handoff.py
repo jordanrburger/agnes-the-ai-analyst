@@ -93,16 +93,37 @@ def test_restore_survives_a_missing_object_and_a_failing_store(tmp_path: Path):
     assert not (tmp_path / "outputs" / "gone.csv").exists()
 
 
-def test_full_history_keeps_the_newest_turns_in_order_within_the_bound():
-    msgs = [
-        SimpleNamespace(role="user" if i % 2 == 0 else "assistant", content=f"turn {i} " + "x" * 100) for i in range(40)
-    ]
-    text = full_history_markdown(msgs, max_chars=1500)
-    assert len(text) <= 1500 + 200
-    assert "turn 39" in text
-    assert "turn 0" not in text
-    assert text.index("turn 38") < text.index("turn 39")
-    assert full_history_markdown([], max_chars=1500) == ""
+def test_full_history_preserves_large_transcripts_and_refuses_explicit_bounds():
+    import pytest
+
+    msgs = [SimpleNamespace(role="assistant", content=f"turn {i} " + "x" * 1200) for i in range(2100)]
+    text = full_history_markdown(msgs)
+    assert "turn 0 " in text
+    assert "turn 2099 " in text
+    assert len(text) > 2 * 1024 * 1024
+    with pytest.raises(ValueError):
+        full_history_markdown(msgs, max_chars=1500)
+    assert full_history_markdown([]) == ""
+
+
+def test_engine_generation_reseeds_every_native_visit(tmp_path, monkeypatch):
+    from app.chat import runtime_handoff
+
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    chat_id = "0b8a1c9e-7d2f-4e5a-9c3b-1f2e3d4c5b6a"
+    assert runtime_handoff.engine_chat_key(chat_id) == chat_id
+    runtime_handoff.note_native_runtime_entry(chat_id)
+    first = runtime_handoff.engine_chat_key(chat_id)
+    assert first != chat_id
+    runtime_handoff.note_native_runtime_entry(chat_id)
+    assert runtime_handoff.engine_chat_key(chat_id) == first
+    assert runtime_handoff.engine_seed_pending(chat_id)
+    runtime_handoff.note_engine_runtime_entry(chat_id)
+    runtime_handoff.note_engine_answer(chat_id)
+    assert not runtime_handoff.engine_seed_pending(chat_id)
+    runtime_handoff.note_native_runtime_entry(chat_id)
+    assert runtime_handoff.engine_chat_key(chat_id) != first
+    assert runtime_handoff.engine_seed_pending(chat_id)
 
 
 def test_engine_chat_key_passes_a_uuid_through_and_aliases_everything_else():

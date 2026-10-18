@@ -539,7 +539,7 @@ def test_kai_engine_session_never_respawns_for_a_profile_change(manager, monkeyp
     asyncio.run(_run())
 
 
-def test_a_paused_chat_resumes_with_its_refreshed_plugins(manager, marketplace_session, monkeypatch):  # noqa: F811
+def test_a_paused_chat_refuses_revoked_plugins_before_resuming(manager, marketplace_session, monkeypatch):  # noqa: F811
     state = marketplace_session
 
     async def run():
@@ -555,9 +555,24 @@ def test_a_paused_chat_resumes_with_its_refreshed_plugins(manager, marketplace_s
             await manager._pause_live(live)
             state.access["subscriptions"] = set()
 
-            await manager._resume_live(live)
-            await manager.send_user_message(session.id, "second turn after the grants changed")
-            assert any(b"second turn" in payload for payload in state.handle._stdin_buf)
+            snapshot = state.workdirs._data_dir / "native_runtime" / f"{session.id}.json"
+            launch_snapshot = snapshot.read_bytes()
+            messages = manager._repo.list_messages(session.id)
+            output = live.session_dir / "saved-output.txt"
+            output.write_text("keep me")
+            with pytest.raises(RuntimeError, match="start a new conversation") as caught:
+                await manager._resume_live(live)
+            assert caught.value.code == "session_plugins_changed"
+            manager._provider.resume.assert_not_awaited()
+            assert snapshot.read_bytes() == launch_snapshot
+            assert manager._repo.list_messages(session.id) == messages
+            assert output.read_text() == "keep me"
+            assert live.state.value == "PAUSED"
+            with pytest.raises(RuntimeError, match="start a new conversation") as restarted:
+                await manager._resume_from_row(manager._repo.get_session(session.id))
+            assert restarted.value.code == "session_plugins_changed"
+            manager._provider.resume.assert_not_awaited()
+            assert snapshot.read_bytes() == launch_snapshot
         finally:
             await manager.kill(session.id, reason="test_done")
             state.handle.emit_eof()

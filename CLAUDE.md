@@ -221,26 +221,23 @@ native runtime existed. Enabling `docker` on an instance is deployment work
 the sandbox image and `AGNES_INTERNAL_URL`); saving the switch alone on a
 default VM fails the boot gates loudly.
 
-**A conversation survives the switch** (`app/chat/runtime_handoff.py`). The
-sandbox ref's prefix (`kai-engine:` / `agnes-chatsbx-`) is the only durable
-record of the runtime that last ran a chat; on resume a ref from the OTHER
-runtime is never offered to the current provider's `resume`. The manager
-hands the conversation over — harvests the engine sandbox's `outputs/` while
-the engine still answers, releases a leftover container best-effort — clears
-the ref and spawns fresh on the current runtime with the same id. The
-persisted transcript seeds the new runtime (the engine on its first turn, the
-native runner through its restore context plus a staged full transcript when
-the excerpt truncates), harvested outputs are restored into the native
-workspace on that one spawn only (never through a symlink), and the engine
-workspace tarball carries the host `outputs/`. A docker-born `chat_<hex>` id
-reaches the engine under `engine_chat_key`'s uuid5 alias in every route,
-`body.id` and the token's `scope_id` (the engine binds the token to the chat
-it names); the host keeps keying the session, tickets and files by the Agnes
-id. The decisions are read from durable facts — the id shape and per-chat
-markers under `DATA_DIR/chat_runtime/` — never from per-process memory. The
-handoff never deletes a row or object; what it cannot recover is a file that
-only ever existed inside an engine sandbox. Operator notes:
-[`docs/cloud-chat.md`](docs/cloud-chat.md).
+**Provider handoff preserves the conversation ID and persisted transcript**
+(`app/chat/runtime_handoff.py`). Durable per-chat state tracks runtime generations;
+a new engine UUID prevents an earlier Kai process from resuming stale context after
+another native period. Full paginated history, including message parts and tool
+calls, accompanies a bounded prompt excerpt. Shared and channel workspaces retain
+user files during handoff. Native mode never contacts Kai to recover files.
+
+**Existing Kai workspaces require preparation before enabling native mode.** The
+operator must quiesce source writers and import a complete workspace archive using
+`scripts/ops/prepare_chat_runtime.py`. Missing, stale or invalid snapshots block
+the affected chat instead of silently starting empty. Kai's browser API is not a
+complete export protocol. Managed configuration is retained in the private recovery
+archive but regenerated in the active workspace, so custom skills and scripts in
+managed roots require explicit migration. Every later Kai-to-native switch needs
+a fresh export. See [`docs/native-runtime-workspace-transfer.md`](docs/native-runtime-workspace-transfer.md)
+for the supported file types, limits and recovery procedure; fully automatic
+zero-loss switching is not yet supported.
 
 ### Artifacts
 

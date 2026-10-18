@@ -350,7 +350,8 @@ def test_list_skips_symlink_planted_in_the_pool(
     assert "uploads/deck.pptx" not in _listed(client)
 
 
-def test_list_skips_uploads_when_nothing_is_visible(client: TestClient, session_dir: Path) -> None:
+def test_list_skips_uploads_when_nothing_is_visible(client: TestClient, session_dir: Path, monkeypatch) -> None:
+    _visible_uploads(monkeypatch)
     _pooled_uploads(session_dir, **{"deck.pptx": b"uploaded bytes"})
 
     assert not any(p.startswith("uploads/") for p in _listed(client))
@@ -1266,7 +1267,7 @@ def test_native_runtime_state_cannot_be_exposed_through_aliases(client: TestClie
 
 @pytest.mark.parametrize(
     ("provider", "sandbox_id", "expected"),
-    [("docker", "kai-engine:chat_filestest01", "engine"), ("kai-agent", "agnes-chatsbx-chat-123", "host")],
+    [("docker", "kai-engine:chat_filestest01", "host"), ("kai-agent", "agnes-chatsbx-chat-123", "host")],
 )
 def test_files_follow_the_existing_sandbox_after_an_instance_runtime_switch(
     data_dir, session_dir, monkeypatch, provider, sandbox_id, expected

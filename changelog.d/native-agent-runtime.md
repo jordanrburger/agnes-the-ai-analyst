@@ -1,16 +1,14 @@
 ### Added
-- Conversations survive a chat-provider switch. When an instance moves between
-  the `kai-agent` engine and the `docker` provider (`chat.provider`), an
-  existing conversation continues on the configured runtime with the same id,
-  its full history and its saved files: the manager harvests what the old
-  engine sandbox still exposes before letting it go, restores every harvested
-  output into the new workspace, and seeds the new runtime with the persisted
-  transcript (a transcript the bounded excerpt cannot carry is staged whole
-  beside it). In the other direction a docker-born conversation reaches the
-  engine under a stable alias of its id, and the engine workspace carries the
-  conversation's `outputs/`. Audited as `chat.runtime_handoff`. Files that only
-  ever existed inside an engine sandbox and were never written to `outputs/`
-  cannot be recovered once that sandbox is gone.
+- Per-instance native chat with durable runtime generations and complete
+  persisted transcript transfer, including tool/message parts, across repeated
+  provider switches. Native mode makes no Kai file-recovery calls. Existing
+  Kai workspaces require a complete operator-provided snapshot before cutover;
+  missing, stale or invalid snapshots block migration while retaining source
+  data. See the workspace-transfer runbook for supported files and recovery.
+- A workspace preparation CLI validates complete source archives, records
+  checksums, preserves the original archive and previous host files, and rolls
+  back failed restorations. Automatic full Kai export and active restoration
+  of custom managed configuration remain unsupported.
 
 ### Changed
 - `docker` provider only: personal memory and filtered data context are

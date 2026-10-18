@@ -6269,3 +6269,20 @@ def test_prepare_uses_the_engine_alias_for_a_docker_born_conversation():
         assert mint_calls == [("u@x", chat_id)]
 
     asyncio.run(_run())
+
+
+def test_prewarm_waits_for_foreign_runtime_handoff(tmp_path, monkeypatch):
+    async def run():
+        from app.chat.runtime_handoff import note_native_runtime_entry
+
+        monkeypatch.setenv("DATA_DIR", str(tmp_path / "data"))
+        mgr = _make_manager(tmp_path, ChatConfig(enabled=True, provider="kai-agent"))
+        mgr._provider.provides_own_credentials = True
+        mgr._provider.can_prepare = True
+        mgr._provider.prepare = AsyncMock()
+        session = mgr._repo.create_session(user_email="u@x", surface=Surface.WEB)
+        note_native_runtime_entry(session.id)
+        assert await mgr.prepare_session(session.id, session.user_email) is False
+        mgr._provider.prepare.assert_not_called()
+
+    asyncio.run(run())

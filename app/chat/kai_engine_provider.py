@@ -1768,6 +1768,10 @@ class KaiEngineHandle:
             seed = await asyncio.to_thread(seed_for, self._chat_id)
         except Exception:
             logger.warning("engine turn for %s: history handoff lookup failed", self._chat_id, exc_info=True)
+            from app.chat.runtime_handoff import engine_seed_pending
+
+            if engine_seed_pending(self._chat_id):
+                raise
             return text
         if not seed:
             return text

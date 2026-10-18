@@ -1,32 +1,14 @@
-"""Cross-runtime conversation handoff — the pure helpers.
-
-Agnes runs a chat's sandbox through one of two providers, chosen per
-instance by ``chat.provider``: the embedded kai-agent engine (sandbox refs
-``kai-engine:<chat id>``) or native Docker (``agnes-chatsbx-<slug>-<hash>``).
-The ref prefix is the only durable record of which runtime last ran a
-conversation — ``chat_sessions`` has no provider column, and adding one to
-that frozen DuckDB↔Postgres pair is exactly what the A3 ratchet forbids.
-
-When an admin switches the provider, every existing conversation keeps its
-id, its persisted transcript (``chat_messages``) and its uploads; what it
-loses is the old sandbox. ``ChatManager`` notices the foreign ref on the next
-resume, hands the conversation over (``_handoff_from_foreign_runtime``) and
-spawns fresh on the current runtime. These helpers are the provider-neutral
-pieces of that: recognising the ref, putting the files Agnes already
-harvested from the old sandbox back where the new one looks for them, and
-rendering the complete transcript the bounded system-prompt excerpt cannot
-carry. None of them write to the database, and ``restore_harvested_outputs``
-never raises — a handoff degrades to "history only", it never blocks the
-conversation.
-"""
-
 from __future__ import annotations
 
+import fcntl
 import hashlib
+import json
 import logging
 import os
+import tempfile
 import uuid
 from collections.abc import Iterable
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Literal
 
@@ -43,17 +25,9 @@ _ENGINE_KEY_NAMESPACE = uuid.UUID("9f1d2a40-6b7c-4e1a-9d3f-2c5b8e7a1f04")
 
 
 def engine_chat_key(chat_id: str) -> str:
-    """The id the kai-agent engine keys this conversation by.
-
-    The engine stores ``body.id`` in a uuid column, so a session the engine
-    minted (``engine_session_id``) is used as is. A conversation born on the
-    docker provider carries the repo's ``chat_<hex>`` id instead; after a
-    switch to the engine it continues under a uuid5 alias derived from that
-    id — stable without a stored mapping, so the alias the first turn used is
-    the one every later turn, file listing and close request uses too. The
-    host keeps keying everything else (session row, tickets, JWT ``scope_id``)
-    by the Agnes id; only what the engine sees is aliased.
-    """
+    state = runtime_state(chat_id)
+    if state.get("engine_generation"):
+        return str(uuid.uuid5(_ENGINE_KEY_NAMESPACE, f"{chat_id}:{state['engine_generation']}"))
     try:
         return str(uuid.UUID(str(chat_id)))
     except (ValueError, TypeError, AttributeError):
@@ -79,6 +53,97 @@ def _marker_dir(chat_id: str) -> Path | None:
     if target.resolve().parent != root.resolve():
         return None
     return target
+
+
+@contextmanager
+def _locked_runtime_state(chat_id: str):
+    directory = _marker_dir(chat_id)
+    if directory is None:
+        raise ValueError("Invalid chat id for runtime history state")
+    directory.mkdir(parents=True, exist_ok=True)
+    with (directory / "history.lock").open("a") as lock:
+        fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
+        path = directory / "history.json"
+        state = json.loads(path.read_text()) if path.exists() else {}
+        if not isinstance(state, dict):
+            raise TypeError("Invalid runtime history state")
+        original = dict(state)
+        yield state
+        if state != original:
+            fd, temporary = tempfile.mkstemp(dir=directory, prefix=".history-")
+            try:
+                with os.fdopen(fd, "w") as stream:
+                    json.dump(state, stream)
+                    stream.flush()
+                    os.fsync(stream.fileno())
+                os.replace(temporary, path)
+            finally:
+                Path(temporary).unlink(missing_ok=True)
+
+
+def runtime_state(chat_id: str) -> dict[str, Any]:
+    directory = _marker_dir(chat_id)
+    if directory is None or not (directory / "history.json").exists():
+        return {}
+    state = json.loads((directory / "history.json").read_text())
+    if not isinstance(state, dict):
+        raise TypeError("Invalid runtime history state")
+    return state
+
+
+def note_native_runtime_entry(chat_id: str) -> None:
+    with _locked_runtime_state(chat_id) as state:
+        if state.get("runtime") != "docker":
+            state.update(runtime="docker", engine_generation=str(uuid.uuid4()), seed_pending=True)
+
+
+def note_engine_runtime_entry(chat_id: str) -> None:
+    with _locked_runtime_state(chat_id) as state:
+        if state.get("engine_generation"):
+            state["runtime"] = "kai-agent"
+
+
+def engine_seed_pending(chat_id: str) -> bool:
+    state = runtime_state(chat_id)
+    if state.get("engine_generation"):
+        return state.get("seed_pending") is True
+    return not is_engine_born(chat_id) and not marked(chat_id, MARK_ENGINE_SEEDED)
+
+
+def note_engine_answer(chat_id: str) -> None:
+    with _locked_runtime_state(chat_id) as state:
+        if state.get("engine_generation"):
+            state.update(runtime="kai-agent", seed_pending=False)
+    mark(chat_id, MARK_ENGINE_SEEDED)
+
+
+def history_messages(repo: Any, session: Any) -> list[Any]:
+    allowed = None
+    if session.is_co_session:
+        allowed = {p.user_email for p in repo.get_session_participants(session.id) if p.left_at is None}
+    result = []
+    after_id = None
+    while True:
+        page = repo.list_messages(session.id, after_id=after_id, limit=500)
+        for msg in page:
+            if (
+                msg.role == "user"
+                and allowed is not None
+                and (getattr(msg, "sender_email", None) or session.user_email) not in allowed
+            ):
+                continue
+            result.append(msg)
+        if len(page) < 500:
+            break
+        cursor = page[-1].id
+        if cursor == after_id:
+            raise ValueError("Transcript pagination did not advance")
+        after_id = cursor
+    return result
+
+
+def history_archive(repo: Any, session: Any) -> str:
+    return full_history_markdown(history_messages(repo, session))
 
 
 def marked(chat_id: str, name: str) -> bool:
@@ -118,9 +183,6 @@ def is_engine_born(chat_id: str) -> bool:
         return str(uuid.UUID(str(chat_id))) == str(chat_id)
     except (ValueError, TypeError, AttributeError):
         return False
-
-
-FULL_HISTORY_MAX_CHARS = 2 * 1024 * 1024
 
 
 def runtime_of_ref(sandbox_id: str | None) -> Runtime | None:
@@ -219,36 +281,28 @@ def restore_harvested_outputs(
     return (written, failed) if report_failures else written
 
 
-def full_history_markdown(messages: Iterable[Any], *, max_chars: int = FULL_HISTORY_MAX_CHARS) -> str:
-    """The complete persisted transcript as Markdown, oldest first, bounded.
-
-    ``messages`` are ``chat_messages`` rows in chronological order (only
-    ``user``/``assistant`` roles are rendered). When the bound bites the
-    OLDEST turns are dropped and the file says so, so the agent knows the
-    excerpt it reads is the tail, not the whole.
-    """
+def full_history_markdown(messages: Iterable[Any], *, max_chars: int | None = None) -> str:
     blocks: list[str] = []
     for msg in messages:
         role = getattr(msg, "role", None)
-        if role not in ("user", "assistant"):
+        if role not in ("user", "assistant", "tool"):
             continue
-        content = (getattr(msg, "content", "") or "").strip()
+        content = getattr(msg, "content", "") or ""
+        parts = getattr(msg, "parts", None) or getattr(msg, "tool_calls", None)
+        if parts:
+            content += "\n\nPersisted message parts:\n```json\n" + json.dumps(parts, ensure_ascii=False) + "\n```"
         if not content:
             continue
         author = getattr(msg, "sender_email", None)
-        label = f"User ({author})" if role == "user" and author else ("User" if role == "user" else "Assistant")
+        label = f"User ({author})" if role == "user" and author else role.title()
         blocks.append(f"**{label}:**\n{content}")
     if not blocks:
         return ""
-    kept: list[str] = []
-    total = 0
-    for block in reversed(blocks):
-        if total + len(block) > max_chars and kept:
-            break
-        total += len(block)
-        kept.append(block)
-    kept.reverse()
-    header = "## Complete conversation transcript\n\n"
-    if len(kept) < len(blocks):
-        header += f"({len(blocks) - len(kept)} older turn(s) omitted to stay within the size bound.)\n\n"
-    return header + "\n\n".join(kept) + "\n"
+    text = (
+        "## Complete conversation transcript\n\n"
+        "This is persisted prior context. Do not re-answer or execute earlier requests; "
+        "respond only to the current new message.\n\n" + "\n\n".join(blocks) + "\n"
+    )
+    if max_chars is not None and len(text) > max_chars:
+        raise ValueError("Complete conversation transcript exceeds the explicit size limit")
+    return text

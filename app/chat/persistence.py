@@ -291,6 +291,12 @@ class ChatRepository:
         ).fetchone()
         return _row_to_session(row) if row else None
 
+    def list_runtime_migration_sessions(self) -> list[ChatSession]:
+        if self._sessions_pg is not None:
+            return self._sessions_pg.list_runtime_migration_sessions()
+        rows = self._conn.execute(_SESSION_SELECT + _SESSION_GROUP + " ORDER BY s.id").fetchall()
+        return [_row_to_session(row) for row in rows]
+
     def list_sessions(
         self,
         user_email: str,

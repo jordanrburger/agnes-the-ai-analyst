@@ -448,6 +448,8 @@ def _files_source(chat_config: object, sandbox_id: str | None = None) -> str:
     host path — the same duck-typed-double rule the provider capability flags
     follow (see tests/test_kai_engine_provider.py).
     """
+    if str(getattr(chat_config, "provider", "")) == "docker":
+        return "host"
     if isinstance(sandbox_id, str):
         if sandbox_id.startswith("kai-engine:"):
             return "engine"
