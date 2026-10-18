@@ -9,7 +9,7 @@ from typing import Any
 import pytest
 
 from app.auth.session_principal import PRINCIPAL_TYPES
-from src.product_events import emit
+from src.product_events import emit, sink
 from src.product_events.emit import event_id_for, person_id_for, record, resolve_actor
 from src.product_events.schema import normalise_client, normalise_client_version
 
@@ -58,13 +58,29 @@ def test_record_is_noop_without_postgres(fake_repo, monkeypatch):
 
 
 def test_wire_rows_without_person(fake_repo):
-    sink = pytest.importorskip("src.product_events.sink")
     record("chat.answer_ended", actor="ana@example.com", source_ref=("chat_turn", "t1"), attrs={"outcome": "completed"})
-    (row,) = fake_repo.rows
-    row = {**row, "recorded_at": datetime(2026, 10, 18, tzinfo=UTC), "sent_at": None, "attempts": 0}
-    wire = sink.wire_row(row, include_person=False)
+    record("user.created", actor=ANA, object_id="u-123", source_ref=("user", "u-123"), attrs={"source": "admin"})
+    record("tool.called", actor="ana@example.com", source_ref=("tool_call", "c1"), attrs={"driven_by": "agent"})
+    rows = [
+        {**row, "recorded_at": datetime(2026, 10, 18, tzinfo=UTC), "sent_at": None, "attempts": 0}
+        for row in fake_repo.rows
+    ]
+    chat, user, driven = rows
+    assert user["object_id"] == person_id_for("ana@example.com")
+    assert driven["attrs"] == {"driven_by": "agent"}
+
+    wire = sink.wire_row(chat, include_person=False)
     assert wire["person_id"] is None and wire["email_domain"] is None
     assert "sent_at" not in wire and wire["schema_version"] == 1
+    assert sink.wire_row(chat, include_person=True)["person_id"] == person_id_for("ana@example.com")
+
+    assert sink.wire_row(user, include_person=False)["object_id"] is None
+    assert sink.wire_row(user, include_person=True)["object_id"] == person_id_for("ana@example.com")
+
+    stripped = sink.wire_row(driven, include_person=False)
+    assert stripped["attrs"] == {"driven_by": None}
+    assert driven["attrs"] == {"driven_by": "agent"}
+    assert sink.wire_row(driven, include_person=True)["attrs"] == {"driven_by": "agent"}
 
 
 def test_event_id_is_deterministic():
