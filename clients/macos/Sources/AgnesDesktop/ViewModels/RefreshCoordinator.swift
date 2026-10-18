@@ -41,6 +41,8 @@ public final class RefreshCoordinator: ObservableObject {
   private let agentConversations: AgentConversationsModel?
   private let inbox: InboxModel?
   private let artifacts: ArtifactsModel?
+  private let channels: ChannelsModel?
+  private let channel: ChannelModel?
   /// The rail search's owner. Optional only so a test that does not care
   /// about search can leave it out; production always passes it.
   private let app: AppModel?
@@ -109,6 +111,8 @@ public final class RefreshCoordinator: ObservableObject {
     agentConversations: AgentConversationsModel? = nil,
     inbox: InboxModel? = nil,
     artifacts: ArtifactsModel? = nil,
+    channels: ChannelsModel? = nil,
+    channel: ChannelModel? = nil,
     processes: CLIProcessRegistry = .shared,
     scheduler: any RefreshScheduling = SystemRefreshScheduler(),
     log: CLIInvocationLog = .shared
@@ -125,6 +129,8 @@ public final class RefreshCoordinator: ObservableObject {
     self.agentConversations = agentConversations
     self.inbox = inbox
     self.artifacts = artifacts
+    self.channels = channels
+    self.channel = channel
     self.scheduler = scheduler
   }
 
@@ -214,6 +220,9 @@ public final class RefreshCoordinator: ObservableObject {
     agentConversations?.onRowsChanged = { [weak self] in
       self?.reconcileOpenConversation()
     }
+    channel?.onReadChanged = { [weak self] channelID, delta in
+      self?.channels?.markRead(channelID: channelID, threadUnreadDelta: delta)
+    }
   }
 
   private var currentExecutable: URL? { app?.executableURL ?? lastExecutable }
@@ -232,6 +241,17 @@ public final class RefreshCoordinator: ObservableObject {
       if app?.selectedDestination == .inbox, inbox.loadedSections.contains(inbox.section) {
         await inbox.load(inbox.section, executable: executable)
       }
+    }
+    await refreshChannels(executable: executable, respectingBackoff: respectingBackoff)
+  }
+
+  private func refreshChannels(executable: URL, respectingBackoff: Bool) async {
+    guard let channels else { return }
+    let state = account.identity?.features.state(.canChatChannels) ?? .unknown
+    await channels.refresh(
+      executable: executable, respectingBackoff: respectingBackoff, capability: state)
+    if app?.selectedDestination == .channel, let channel {
+      await channel.refreshListing()
     }
   }
 
@@ -314,6 +334,8 @@ public final class RefreshCoordinator: ObservableObject {
     agentConversations?.cancelLoads()
     inbox?.cancelLoads()
     artifacts?.cancelLoads()
+    channels?.cancelLoads()
+    channel?.setVisible(false)
   }
 
   /// Drops every cached list — the chat directory included, not just
@@ -327,6 +349,9 @@ public final class RefreshCoordinator: ObservableObject {
     agentConversations?.invalidate()
     inbox?.invalidate()
     artifacts?.invalidate()
+    channels?.invalidate()
+    channel?.invalidate()
+    if app?.selectedDestination == .channel { app?.selectedDestination = .chat }
     chat.invalidateWorkspace()
   }
 

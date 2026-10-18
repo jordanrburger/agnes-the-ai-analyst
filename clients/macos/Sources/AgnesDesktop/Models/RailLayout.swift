@@ -21,6 +21,7 @@ struct RailItem: Identifiable, Equatable {
 
 enum RailSection: String, Identifiable, Equatable {
   case agents
+  case channels
   case chats
 
   var id: String { rawValue }
@@ -142,10 +143,12 @@ enum RailLayout {
 
   static func sections(for identity: AccountIdentity?) -> [RailSection] {
     guard AppModel.Destination.chats.isVisible(for: identity) else { return [] }
-    guard let identity, identity.features.state(.canAgentConversations) != .off else {
-      return [.chats]
-    }
-    return [.agents, .chats]
+    guard let identity else { return [.chats] }
+    var sections: [RailSection] = []
+    if identity.features.state(.canAgentConversations) != .off { sections.append(.agents) }
+    if identity.features.state(.canChatChannels) != .off { sections.append(.channels) }
+    sections.append(.chats)
+    return sections
   }
 
   static func accountMenu(for identity: AccountIdentity?) -> [[AccountMenuItem]] {

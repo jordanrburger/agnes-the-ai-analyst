@@ -42,6 +42,8 @@ struct RailView: View {
   @ObservedObject var agentConversations: AgentConversationsModel
   @ObservedObject var inbox: InboxModel
   @ObservedObject var artifacts: ArtifactsModel
+  @ObservedObject var channels: ChannelsModel
+  @ObservedObject var channel: ChannelModel
   @Environment(\.openWindow) private var openWindow
 
   private var identity: AccountIdentity? { account.identity }
@@ -70,6 +72,10 @@ struct RailView: View {
                 AgentRailSection(
                   model: agentConversations, app: app, chat: chat, account: account,
                   topicsEnabled: identity?.features.state(.canAgentTopics) != .off)
+              }
+            case .channels:
+              if !isCollapsed {
+                ChannelRailSection(model: channels, channel: channel, app: app, account: account)
               }
             case .chats: chatsSection
             }
