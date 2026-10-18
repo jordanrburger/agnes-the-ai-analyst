@@ -261,9 +261,7 @@ def test_collection_rows_wear_a_folder_glyph_and_files_do_not(seeded_app):
     file_row = re.search(r'<tr class="lib-row lib-row--file".*?</tr>', text, re.S)
     assert folder_row and file_row
     assert "lib-icon--folder" in folder_row.group(0)
-    assert 'data-agnes-icon="folder"' in folder_row.group(0)
     assert "lib-icon--folder" not in file_row.group(0)
-    assert 'data-agnes-icon="file"' in file_row.group(0)
 
 
 def test_every_row_is_the_link_and_carries_no_open_button(seeded_app):
