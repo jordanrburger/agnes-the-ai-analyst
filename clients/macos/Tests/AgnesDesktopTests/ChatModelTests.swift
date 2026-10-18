@@ -235,6 +235,32 @@ final class ChatModelTests: XCTestCase {
       "a delta after a closed item opens a new one")
   }
 
+  func testTheWorkingRowAppearsOnSendAndGivesWayToTheFirstText() async throws {
+    await connect()
+    XCTAssertFalse(model.awaitsTurnOutput)
+    model.setDraft("ping")
+    await model.send()
+    XCTAssertTrue(model.awaitsTurnOutput)
+    XCTAssertNotNil(model.turnStartedAt)
+    let opID = try XCTUnwrap(model.turn.opID)
+
+    runner.emitLine(
+      #"{"type":"EVENT","op_id":"\#(opID)","sse_id":"s1:1","event":{"type":"RUN_STARTED"}}"#)
+    await waitForRecords(model.appliedRecordCount + 1)
+    XCTAssertTrue(model.awaitsTurnOutput)
+
+    runner.emitLine(
+      #"{"type":"EVENT","op_id":"\#(opID)","sse_id":"s1:2","event":{"type":"TEXT_MESSAGE_CONTENT","delta":"po"}}"#)
+    await waitForRecords(model.appliedRecordCount + 1)
+    XCTAssertFalse(model.awaitsTurnOutput)
+    XCTAssertEqual(agentText, "po")
+
+    runner.emitLine(turnEndLine(opID: opID))
+    await waitUntilTurnIsIdle()
+    XCTAssertNil(model.turnStartedAt)
+    XCTAssertFalse(model.awaitsTurnOutput)
+  }
+
   func testAnEmptyTextEndKeepsTheAccumulatedDeltas() async throws {
     await connect()
     try await startTurn()

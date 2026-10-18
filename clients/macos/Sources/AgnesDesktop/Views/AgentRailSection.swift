@@ -64,7 +64,7 @@ struct AgentRailSection: View {
   @State private var sheet: TopicSheet?
 
   var body: some View {
-    if model.isVisible {
+    if model.railPhase != .hidden {
       VStack(alignment: .leading, spacing: 2) {
         Text(Vocabulary.railAgents)
           .agnesSectionLabel()
@@ -81,22 +81,12 @@ struct AgentRailSection: View {
 
   @ViewBuilder
   private var content: some View {
-    if model.rows.isEmpty, let error = model.errorMessage {
-      note(Vocabulary.railAgentConversationsError).help(error)
-    } else if model.rows.isEmpty, model.hasLoaded {
-      Button {
-        openAgentsPage()
-      } label: {
-        Text(Vocabulary.railNoAgentConversations)
-          .font(AgnesTheme.metaFont)
-          .foregroundStyle(AgnesTheme.textMuted)
-          .multilineTextAlignment(.leading)
-          .frame(maxWidth: .infinity, alignment: .leading)
-          .padding(.horizontal, AgnesTheme.compactSpacing)
-          .contentShape(Rectangle())
-      }
-      .buttonStyle(.plain)
-    } else {
+    switch model.railPhase {
+    case .loading:
+      RailSkeletonRows()
+    case .failed:
+      note(Vocabulary.railAgentConversationsError).help(model.errorMessage ?? "")
+    case .rows, .hidden:
       ForEach(model.rows) { row in
         agentRow(row)
         if topicsEnabled, model.expandedAgentIDs.contains(row.agentID) {
@@ -258,14 +248,6 @@ struct AgentRailSection: View {
   private func close(_ topicID: String) {
     guard let executable = app.executableURL else { return }
     Task { _ = await model.setTopicClosed(topicID: topicID, closed: true, executable: executable) }
-  }
-
-  private func openAgentsPage() {
-    if AppModel.Destination.agents.isVisible(for: account.identity) {
-      app.selectedDestination = .agents
-    } else {
-      WebLinkOpener.open(webUrl: account.webUrl, path: Vocabulary.Path.agents)
-    }
   }
 
   @ViewBuilder

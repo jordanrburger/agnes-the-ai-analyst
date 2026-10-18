@@ -38,6 +38,7 @@ public final class ChannelModel: ObservableObject {
   @Published public var draft = ""
   @Published public var askAgent = false
   @Published public private(set) var possibleDuplicateText: String?
+  @Published public private(set) var members: [ChannelMember] = []
 
   public var onAuthenticationFailure: (@MainActor (Error) -> Void)?
   public var onReadChanged: (@MainActor (_ channelID: String, _ unreadDelta: Int) -> Void)?
@@ -61,6 +62,7 @@ public final class ChannelModel: ObservableObject {
   private var isAcknowledging = false
   private var isWindowKey = false
   private var isVisible = false
+  private var isAppActive = true
   private var isPolling = false
   private var pollRequested = false
   private var pollTask: Task<Void, Never>?
@@ -69,6 +71,8 @@ public final class ChannelModel: ObservableObject {
   private var needsReload = false
   private var resumeThreadID: String?
   private var reloadTask: Task<Void, Never>?
+  private var membersTask: Task<Void, Never>?
+  private var membersEpoch = 0
 
   private var selection = 0
 
@@ -215,6 +219,7 @@ public final class ChannelModel: ObservableObject {
     reloadTask?.cancel()
     reloadTask = nil
     if self.channelID == channelID, lockedReason == nil, channel != nil, hasLoadedThreads {
+      if members.isEmpty, let executable { loadMembers(channelID: channelID, executable: executable) }
       await refreshListing()
       return
     }
@@ -247,12 +252,16 @@ public final class ChannelModel: ObservableObject {
     isLoading = true
     defer { if gen == generation { isLoading = false } }
     guard let executable else { return }
+    loadMembers(channelID: channelID, executable: executable)
+    let cli = self.cli
+    async let detailLoad = cli.channelShow(executable: executable, channelID: channelID)
+    async let threadsLoad = cli.channelThreads(
+      executable: executable, channelID: channelID, includeClosed: false)
     do {
-      let detail = try await cli.channelShow(executable: executable, channelID: channelID)
+      let detail = try await detailLoad
       guard isCurrent() else { return }
       channel = detail
-      let threads = try await cli.channelThreads(
-        executable: executable, channelID: channelID, includeClosed: false)
+      let threads = try await threadsLoad
       guard isCurrent() else { return }
       openThreads = threads.filter { !$0.isClosed }
       hasLoadedThreads = true
@@ -264,6 +273,30 @@ public final class ChannelModel: ObservableObject {
       guard isCurrent() else { return }
       handleListingFailure(error)
     }
+  }
+
+  private func loadMembers(channelID: String, executable: URL) {
+    membersTask?.cancel()
+    let epoch = membersEpoch
+    let cli = self.cli
+    membersTask = Task { [weak self] in
+      let loaded = try? await cli.channelMembers(executable: executable, channelID: channelID)
+      guard let self, let loaded, !Task.isCancelled, epoch == self.membersEpoch,
+        self.channelID == channelID, self.lockedReason == nil
+      else { return }
+      self.members = loaded
+    }
+  }
+
+  private func clearMembers() {
+    membersTask?.cancel()
+    membersTask = nil
+    membersEpoch += 1
+    members = []
+  }
+
+  public var mentionOptions: [ChannelMentionOption] {
+    ChannelMention.options(channel: channel, members: members)
   }
 
   public func retryListing() async {
@@ -627,7 +660,7 @@ public final class ChannelModel: ObservableObject {
     isPolling = false
     guard pollRequested else { return }
     pollRequested = false
-    guard isVisible else { return }
+    guard canPoll else { return }
     immediatePollTask = Task { [weak self] in await self?.poll() }
   }
 
@@ -748,6 +781,25 @@ public final class ChannelModel: ObservableObject {
     evaluateReadAck()
   }
 
+  private var canPoll: Bool { isVisible && isAppActive }
+
+  public func setAppActive(_ active: Bool) {
+    guard isAppActive != active else { return }
+    isAppActive = active
+    guard isVisible, !needsReload else { return }
+    if active {
+      resumePolling()
+    } else {
+      stopPolling()
+    }
+  }
+
+  private func resumePolling() {
+    restartPolling()
+    guard canPoll else { return }
+    immediatePollTask = Task { [weak self] in await self?.poll() }
+  }
+
   public func setVisible(_ visible: Bool) {
     guard isVisible != visible else { return }
     isVisible = visible
@@ -756,8 +808,7 @@ public final class ChannelModel: ObservableObject {
         _ = scheduleReload(channelID: channelID)
         return
       }
-      restartPolling()
-      immediatePollTask = Task { [weak self] in await self?.poll() }
+      resumePolling()
     } else {
       visit += 1
       stopPolling()
@@ -772,6 +823,7 @@ public final class ChannelModel: ObservableObject {
     reloadTask = nil
     resumeThreadID = threadID
     resetThread()
+    clearMembers()
     channel = nil
     openThreads = []
     doneThreads = nil
@@ -833,13 +885,13 @@ public final class ChannelModel: ObservableObject {
 
   private func restartPolling() {
     stopPolling()
-    guard isVisible, threadID != nil, lockedReason == nil, executable != nil else { return }
+    guard canPoll, threadID != nil, lockedReason == nil, executable != nil else { return }
     let gen = generation
     pollTask = Task { [weak self] in
       while !Task.isCancelled {
         guard let delay = self?.nextPollDelay(), let scheduler = self?.scheduler else { return }
         await scheduler.sleep(delay)
-        guard !Task.isCancelled, let self, self.isVisible, gen == self.generation else { return }
+        guard !Task.isCancelled, let self, self.canPoll, gen == self.generation else { return }
         await self.poll()
       }
     }
@@ -858,6 +910,7 @@ public final class ChannelModel: ObservableObject {
     else { return false }
     lockedReason = ChannelText.reason(code)
     stopPolling()
+    clearMembers()
     messages = []
     answerBlocks = [:]
     runningTurn = nil
@@ -903,6 +956,7 @@ public final class ChannelModel: ObservableObject {
 
   private func resetChannel() {
     resetThread()
+    clearMembers()
     channelID = nil
     channel = nil
     openThreads = []

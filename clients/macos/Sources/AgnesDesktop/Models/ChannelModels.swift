@@ -93,6 +93,42 @@ public struct ChannelDetail: Equatable, Sendable {
   }
 }
 
+public struct ChannelMember: Identifiable, Equatable, Sendable {
+  public let userID: String
+  public var email: String?
+  public var name: String?
+  public var role: String?
+
+  public init(userID: String, email: String? = nil, name: String? = nil, role: String? = nil) {
+    self.userID = userID
+    self.email = email
+    self.name = name
+    self.role = role
+  }
+
+  public var id: String { userID }
+
+  var emailLocalPart: String? {
+    guard let email, let local = email.split(separator: "@", maxSplits: 1).first, !local.isEmpty
+    else { return nil }
+    return local.lowercased()
+  }
+
+  public var displayName: String {
+    if let name = name?.trimmingCharacters(in: .whitespacesAndNewlines), !name.isEmpty { return name }
+    return emailLocalPart ?? Vocabulary.channelsMemberFallback
+  }
+
+  static func decodeList(_ value: JSONValue) -> [ChannelMember] {
+    (value["data"]?.arrayValue ?? []).compactMap { row in
+      guard let id = row["user_id"]?.stringValue, !id.isEmpty else { return nil }
+      return ChannelMember(
+        userID: id, email: row["email"]?.stringValue, name: row["name"]?.stringValue,
+        role: row["role"]?.stringValue)
+    }
+  }
+}
+
 public enum ChannelTurnStatus: String, Equatable, Sendable {
   case running
   case done

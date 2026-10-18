@@ -233,18 +233,28 @@ public final class RefreshCoordinator: ObservableObject {
     guard !processes.isTerminating, account.state != .signedOut,
       let executable = currentExecutable
     else { return }
+    var loads: [Task<Void, Never>] = []
     let conversationsState = account.identity?.features.state(.canAgentConversations) ?? .unknown
-    if conversationsState != .off {
-      await agentConversations?.refresh(
-        executable: executable, respectingBackoff: respectingBackoff, capability: conversationsState)
+    if conversationsState != .off, let agentConversations {
+      loads.append(
+        Task {
+          await agentConversations.refresh(
+            executable: executable, respectingBackoff: respectingBackoff,
+            capability: conversationsState)
+        })
     }
     if account.identity?.features.state(.canNotifications) == .on, let inbox {
-      await inbox.refreshCounts(executable: executable, respectingBackoff: respectingBackoff)
-      if app?.selectedDestination == .inbox, inbox.loadedSections.contains(inbox.section) {
-        await inbox.load(inbox.section, executable: executable)
-      }
+      loads.append(
+        Task {
+          await inbox.refreshCounts(executable: executable, respectingBackoff: respectingBackoff)
+          if self.app?.selectedDestination == .inbox, inbox.loadedSections.contains(inbox.section) {
+            await inbox.load(inbox.section, executable: executable)
+          }
+        })
     }
-    await refreshChannels(executable: executable, respectingBackoff: respectingBackoff)
+    loads.append(
+      Task { await self.refreshChannels(executable: executable, respectingBackoff: respectingBackoff) })
+    for load in loads { await load.value }
   }
 
   private func refreshChannels(executable: URL, respectingBackoff: Bool) async {
@@ -453,9 +463,9 @@ public final class RefreshCoordinator: ObservableObject {
     if loadsAgents {
       loads.append(Task { await self.agents.refreshSharingInFlight(executable: executable) })
     }
+    loads.append(Task { await self.refreshAgentSurfaces(respectingBackoff: reason == .timer) })
+    loads.append(Task { await self.refreshArtifacts(executable: executable) })
     for load in loads { await load.value }
-    await refreshAgentSurfaces(respectingBackoff: reason == .timer)
-    await refreshArtifacts(executable: executable)
   }
 
   private func refreshArtifacts(executable: URL) async {

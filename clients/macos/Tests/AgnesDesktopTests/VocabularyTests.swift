@@ -161,6 +161,7 @@ final class VocabularyTests: XCTestCase {
         "desktop_only:library.load_more",
       ],
       ["desktop_only:artifacts.sort_title", "desktop_only:chats.column_title"],
+      ["channels.kind_agent", "desktop_only:chats.column_agent", "desktop_only:desktop.inspector_agent"],
       ["desktop_only:artifacts.comment_dismissed", "desktop_only:chat.question_dismissed"],
       ["desktop_only:artifacts.watch", "desktop_only:inbox.kind_watch"],
       // The Agents card's "Shared with you" lock badge and the Library

@@ -50,9 +50,13 @@ public final class AgentConversationsModel: ObservableObject {
     loads = OwnedLoad(clock: clock)
   }
 
-  public var isVisible: Bool {
-    !isDisabledOnServer && availability != .needsUpdate && (hasLoaded || errorMessage != nil)
+  var railPhase: RailSectionPhase {
+    .resolve(
+      hasRows: !rows.isEmpty, hasLoaded: hasLoaded, failed: errorMessage != nil,
+      unavailable: capability == .off || isDisabledOnServer || availability == .needsUpdate)
   }
+
+  public var isVisible: Bool { railPhase != .hidden }
 
   public func row(forSession sessionID: String) -> AgentConversationRow? {
     rows.first { $0.sessionID == sessionID || $0.topics.contains { $0.sessionID == sessionID } }

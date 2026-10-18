@@ -57,6 +57,20 @@ enum ToolSteps {
     return blocks
   }
 
+  static func awaitsOutput(_ items: [TranscriptItem], turnActive: Bool) -> Bool {
+    guard turnActive, let last = items.last else { return false }
+    switch last.kind {
+    case .user:
+      return true
+    case .agent:
+      return last.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    case .activity:
+      return last.role != callRole && last.role != resultRole
+    case .note, .card:
+      return false
+    }
+  }
+
   private static let mcpPrefix = try? NSRegularExpression(pattern: "^mcp__.+?__(.+)$")
 
   static func humanize(_ name: String) -> String {

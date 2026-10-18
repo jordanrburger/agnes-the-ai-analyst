@@ -28,6 +28,8 @@ final class ChannelTestCLI: AgnesCLIProviding, @unchecked Sendable {
   private var _railCalls = 0
   private var _railRows = [ChannelRailRow(id: "ch_1", name: "Costs", agentID: "a1", agentName: "Channel tester")]
   private var _messagesErrors: [AgnesCLIError] = []
+  private var _railError: AgnesCLIError?
+  private var _members: [ChannelMember] = []
 
   private func locked<T>(_ body: () -> T) -> T { lock.withLock(body) }
 
@@ -87,6 +89,14 @@ final class ChannelTestCLI: AgnesCLIProviding, @unchecked Sendable {
     get { locked { _messagesErrors } }
     set { locked { _messagesErrors = newValue } }
   }
+  var railError: AgnesCLIError? {
+    get { locked { _railError } }
+    set { locked { _railError = newValue } }
+  }
+  var members: [ChannelMember] {
+    get { locked { _members } }
+    set { locked { _members = newValue } }
+  }
 
   func version(executable: URL) async throws -> String { "agnes, version 1.6.0" }
   func agentUsage(executable: URL, agentSlug: String) async throws -> AgentUsage {
@@ -112,10 +122,15 @@ final class ChannelTestCLI: AgnesCLIProviding, @unchecked Sendable {
   func agentConversations(executable: URL) async throws -> [AgentConversationRow] { [] }
 
   func channelRail(executable: URL) async throws -> [ChannelRailRow] {
-    return locked {
+    let (rows, error) = locked { () -> ([ChannelRailRow], AgnesCLIError?) in
       _railCalls += 1
-      return _railRows
+      return (_railRows, _railError)
     }
+    if let error { throw error }
+    return rows
+  }
+  func channelMembers(executable: URL, channelID: String) async throws -> [ChannelMember] {
+    members
   }
   func channelShow(executable: URL, channelID: String) async throws -> ChannelDetail {
     if let error = showError { throw error }
@@ -223,6 +238,92 @@ final class ChannelModelTests: XCTestCase {
     XCTAssertEqual(model.lockedReason, Vocabulary.channelsReasonNotAMember)
     XCTAssertTrue(model.openThreads.isEmpty)
     XCTAssertNil(model.threadID)
+  }
+
+  func testDeactivatingTheAppKeepsTheTranscriptWhileLeavingTheChannelPurgesIt() async {
+    let cli = ChannelTestCLI()
+    cli.pages = [ChannelMessagePage(messages: [message(1), message(2)], lastSeq: 2)]
+    cli.members = [ChannelMember(userID: "u2", email: "ana@example.com", name: "Ana")]
+    let model = await openedModel(cli)
+    model.setVisible(true)
+    await waitUntil { !model.members.isEmpty }
+
+    model.setAppActive(false)
+    XCTAssertFalse(model.isPollLoopRunning)
+    XCTAssertEqual(model.messages.map(\.seq), [1, 2])
+    XCTAssertNotNil(model.channel)
+    XCTAssertEqual(model.openThreads.map(\.id), ["th_1"])
+
+    model.setAppActive(true)
+    XCTAssertTrue(model.isPollLoopRunning)
+    XCTAssertEqual(model.messages.map(\.seq), [1, 2])
+    XCTAssertEqual(model.threadID, "th_1")
+
+    model.setVisible(false)
+    XCTAssertTrue(model.messages.isEmpty)
+    XCTAssertNil(model.channel)
+    XCTAssertTrue(model.openThreads.isEmpty)
+    XCTAssertTrue(model.members.isEmpty)
+  }
+
+  func testRailSectionsKeepTheirPlaceUntilASuccessfulLoadProvesThemEmpty() async {
+    XCTAssertEqual(RailLayout.sections(for: nil, accountPending: true), [.agents, .channels, .chats])
+    let cli = ChannelTestCLI()
+    let channels = ChannelsModel(cli: cli, probe: CLIFeatureProbe())
+    XCTAssertEqual(channels.railPhase, .loading)
+
+    cli.railError = .commandFailed(exitCode: 1, standardError: "unreachable")
+    await channels.refresh(executable: executable, respectingBackoff: false, capability: .on)
+    XCTAssertEqual(channels.railPhase, .failed, "a failed load is shown, never hidden")
+
+    cli.railError = nil
+    cli.railRows = []
+    await channels.refresh(executable: executable, respectingBackoff: false, capability: .on)
+    XCTAssertEqual(channels.railPhase, .hidden)
+
+    cli.railRows = [ChannelRailRow(id: "ch_2", name: "Ops", agentID: "a1", agentName: "Ops bot")]
+    await channels.refresh(executable: executable, respectingBackoff: false, capability: .on)
+    XCTAssertEqual(channels.railPhase, .rows)
+
+    await channels.refresh(executable: executable, respectingBackoff: false, capability: .off)
+    XCTAssertEqual(channels.railPhase, .hidden)
+  }
+
+  func testMentionMenuFoldsCaseAndDiacriticsAndOffersTheServerHandle() {
+    let channel = ChannelDetail(
+      id: "ch_1", name: "Costs", agentSlug: "cost-bot", agentName: "Cost Bot", viewerUserID: "me",
+      canAskAgent: true)
+    let options = ChannelMention.options(
+      channel: channel,
+      members: [
+        ChannelMember(userID: "me", email: "me@example.com", name: "Me Myself"),
+        ChannelMember(userID: "u1", email: "Ana.Novakova@example.com", name: "Ana Nováková"),
+        ChannelMember(userID: "u2", email: "jan@example.com", name: "Jan Dvořák"),
+        ChannelMember(userID: "u3", email: "jan@other.example", name: "Jan Černý"),
+        ChannelMember(userID: "u4", email: "cost-bot@example.com", name: "Cost Person"),
+        ChannelMember(userID: "u5", email: nil, name: "No Email"),
+      ])
+    let cases: [(text: String, tokens: [String]?)] = [
+      ("@", ["@cost-bot", "@ana.novakova", "@jan@example.com", "@jan@other.example", "@cost-bot@example.com"]),
+      ("Hi @NOVÁK", ["@ana.novakova"]),
+      ("@dvorak", ["@jan@example.com"]),
+      ("@cerny", ["@jan@other.example"]),
+      ("@cost", ["@cost-bot", "@cost-bot@example.com"]),
+      ("@ana nov", ["@ana.novakova"]),
+      ("@ana xyz", nil),
+      ("@zzz", []),
+      ("@me", []),
+      ("mail@ana", nil),
+      ("first line\n@jan", ["@jan@example.com", "@jan@other.example"]),
+    ]
+    for (text, tokens) in cases {
+      XCTAssertEqual(ChannelMention.menuItems(options, text: text)?.map(\.token), tokens, text)
+    }
+    XCTAssertEqual(options.map(\.kind), [.agent, .person, .person, .person, .person])
+    XCTAssertEqual(ChannelMention.inserting(options[1], into: "Hi @nov"), "Hi @ana.novakova ")
+    var paused = channel
+    paused.canAskAgent = false
+    XCTAssertEqual(ChannelMention.options(channel: paused, members: []).first?.isDisabled, true)
   }
 
   func testAnOlderCLIWithoutChannelCommandsHidesTheSectionWithoutCallingIt() async {

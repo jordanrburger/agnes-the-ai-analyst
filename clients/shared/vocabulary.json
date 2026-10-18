@@ -1270,15 +1270,6 @@
         "selector": "#rail-channels .rail-history-all"
       }
     },
-    "rail.no_channels": {
-      "text": "No channels yet.",
-      "vars": [],
-      "web": {
-        "file": "app/web/static/js/rail_history.js",
-        "selector": null,
-        "js": true
-      }
-    },
     "rail.channel_with_agent": {
       "text": "with {agent}",
       "vars": ["agent"],
@@ -1941,6 +1932,87 @@
     "channels.note_lead": {
       "text": "{lead}.",
       "vars": ["lead"],
+      "web": {
+        "file": "app/web/static/js/chat_channels.js",
+        "selector": null,
+        "js": true
+      }
+    },
+    "channels.members_title": {
+      "text": "People in this channel",
+      "vars": [],
+      "web": {
+        "file": "app/web/static/js/chat_channels.js",
+        "selector": null,
+        "js": true
+      }
+    },
+    "channels.members_accessibility": {
+      "text": "People in this channel: {names}",
+      "vars": ["names"],
+      "web": {
+        "file": "app/web/static/js/chat_channels.js",
+        "selector": null,
+        "js": true
+      }
+    },
+    "channels.people_count": {
+      "text": "{count} people",
+      "vars": ["count"],
+      "web": {
+        "file": "app/web/static/js/chat_channels.js",
+        "selector": null,
+        "js": true
+      }
+    },
+    "channels.only_you": {
+      "text": "Only you so far",
+      "vars": [],
+      "web": {
+        "file": "app/web/static/js/chat_channels.js",
+        "selector": null,
+        "js": true
+      }
+    },
+    "channels.you_named": {
+      "text": "You ({name})",
+      "vars": ["name"],
+      "web": {
+        "file": "app/web/static/js/chat_channels.js",
+        "selector": null,
+        "js": true
+      }
+    },
+    "channels.member_fallback": {
+      "text": "Member",
+      "vars": [],
+      "web": {
+        "file": "app/web/static/js/chat_channels.js",
+        "selector": null,
+        "js": true
+      }
+    },
+    "channels.mention_nobody": {
+      "text": "Nobody here matches.",
+      "vars": [],
+      "web": {
+        "file": "app/web/static/js/chat_channels.js",
+        "selector": null,
+        "js": true
+      }
+    },
+    "channels.kind_agent": {
+      "text": "Agent",
+      "vars": [],
+      "web": {
+        "file": "app/web/static/js/chat_channels.js",
+        "selector": null,
+        "js": true
+      }
+    },
+    "channels.kind_person": {
+      "text": "Person",
+      "vars": [],
       "web": {
         "file": "app/web/static/js/chat_channels.js",
         "selector": null,
@@ -3556,11 +3628,6 @@
       "vars": ["agent"],
       "rationale": "The desktop rail's Agents section (agent conversations and topics); the web rail renders it from JS without a catalogued string."
     },
-    "rail.no_agent_conversations": {
-      "text": "No agent conversations yet. Find an agent to chat with on Agents.",
-      "vars": [],
-      "rationale": "The desktop rail's Agents section (agent conversations and topics); the web rail renders it from JS without a catalogued string."
-    },
     "rail.no_closed_topics": {
       "text": "No closed topics.",
       "vars": [],
@@ -3935,6 +4002,31 @@
       "text": "Reload",
       "vars": [],
       "rationale": "The native artifact detail sheet; the web reads an artifact on its reader host, which has no catalogued string."
+    },
+    "channels.members_overflow": {
+      "text": "+{count}",
+      "vars": ["count"],
+      "rationale": "The desktop channel header's avatar stack; the web builds its overflow count inside a nested template literal the catalog check cannot read."
+    },
+    "channels.filter_people": {
+      "text": "Filter people",
+      "vars": [],
+      "rationale": "The members popover's filter field; on the web the same words are a placeholder attribute of a template block shown only when channels are on, which the rendered check does not reach."
+    },
+    "channels.manage_members": {
+      "text": "Manage members",
+      "vars": [],
+      "rationale": "The desktop members popover links every member to the channel's settings page on the web, where the server decides who may change members; the web offers Add people only to a manager of a one-person channel."
+    },
+    "chat.turn_working": {
+      "text": "Working\u2026",
+      "vars": [],
+      "rationale": "The desktop's in-flight turn row shown between sending and the first step or text; the web's placeholder has no elapsed timer."
+    },
+    "chat.turn_working_elapsed": {
+      "text": "Working\u2026 \u00b7 {seconds}s",
+      "vars": ["seconds"],
+      "rationale": "The desktop's in-flight turn row with the seconds since the message was sent; the web's placeholder has no elapsed timer."
     },
     "channels.ask_toggle": {
       "text": "Ask {agent}",
