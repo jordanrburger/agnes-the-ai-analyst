@@ -99,6 +99,8 @@ def test_history_pages_back_to_the_oldest_message(world):
     assert [m["content"] for m in second["messages"]] == ["m1", "m2"]
     assert [m["content"] for m in last["messages"]] == ["m0"] and last["next_cursor"] is None
     assert [m["content"] for m in everything["messages"]] == ["m0", "m1", "m2", "m3", "m4"]
+    assert first["agent_post_seq"] == 0 and everything["agent_post_seq"] == 0
+    assert "agent_post_seq" not in second and "agent_post_seq" not in last
 
 
 def test_agent_post_with_the_same_key_is_stored_once(world):

@@ -310,7 +310,7 @@ previous record's value.
 `OP_RESULT.result` schemas:
 
 - `history`: `{state, agent_id, messages:[…], history_truncated}` (same item
-  shape and caps as `SESSION`), plus `agent_post_seq` when the server reports
+  shape and caps as `SESSION`), plus `agent_post_seq` when the snapshot includes the newest message and the server reports
   it, plus `has_more` (bool) and `before` (string or null) when the op asked
   for a page.
 - `upload`: the server's JSON body verbatim.
@@ -502,8 +502,12 @@ conversation, `agnes chat topic read <topic-id> --seq N` for a topic.
 Acknowledging the main conversation never clears a topic. A post can arrive
 between the counter and the messages; it then shows in `messages` while the
 counter still predates it, and it stays unread until a later snapshot is
-acknowledged. The field is absent when the server does not report it (an
-older server); it is `0` for a session that is not an agent conversation.
+acknowledged. The field is present only when the record includes the
+newest message of the conversation: the most recent page, or a whole history
+the server did not cut. An older page (`history` with `before`) and a history
+cut at the server's row limit carry none, because acknowledging the latest
+counter there could mark a post the record does not hold. It is also absent
+from an older server, and `0` for a session that is not an agent conversation.
 
 A long conversation is read backward one page at a time. A `SESSION` that
 opened an agent's main conversation carries its most recent messages and,

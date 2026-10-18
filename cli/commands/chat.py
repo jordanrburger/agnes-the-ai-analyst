@@ -3303,9 +3303,10 @@ def chat_transcript(
     (task-13 brief parked item): `_find_session_row`'s exhaustive lookup is
     real network work (up to `_SESSION_LOOKUP_PAGE_SIZE`-row pages until a
     match or exhaustion) spent purely on a field the JSON body doesn't carry.
-    `agent_post_seq` is the agent-post counter the server read before the
-    first page, the value to pass to `agnes chat conversation read` or
-    `agnes chat topic read`; `null` from a server that does not report it.
+    `agent_post_seq` is the agent-post counter to pass to `agnes chat
+    conversation read` or `agnes chat topic read`. It comes from the last
+    page, the only one the server stamps because it reaches the newest
+    message, and is `null` from a server that does not report it.
     """
     title = UNTITLED_CHAT_LABEL
     if not as_json:
@@ -3323,7 +3324,6 @@ def chat_transcript(
     messages: list[dict] = []
     cursor: str | None = None
     agent_post_seq: int | None = None
-    first_page = True
     while True:
         params: dict = {"limit": _TRANSCRIPT_PAGE_SIZE}
         if cursor:
@@ -3333,9 +3333,8 @@ def chat_transcript(
         except (V2ClientError, AuthError) as exc:
             _render_chat_error(exc, as_json=as_json)
             return
-        if first_page and isinstance(body, dict) and isinstance(body.get("agent_post_seq"), int):
+        if isinstance(body, dict) and isinstance(body.get("agent_post_seq"), int):
             agent_post_seq = body["agent_post_seq"]
-        first_page = False
         page, cursor = _paged_rows(body, "messages")
         messages.extend(page)
         if not cursor:

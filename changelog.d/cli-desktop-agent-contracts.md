@@ -13,7 +13,8 @@
   read up to the agent post you displayed. `--seq` is required; marking the
   main conversation read never marks a topic.
 - `GET /api/v1/sessions/{id}` and the paged `GET /api/chat/sessions/{id}/messages`
-  return `agent_post_seq`, the agent-post counter read before the messages, and
+  return `agent_post_seq`, the agent-post counter read before the messages,
+  on the response that includes the newest message (never on an older page), and
   `agnes chat transcript --json` and the `agnes chat --jsonl` `SESSION` record and
   `history` result carry it, so a client marks read exactly what it showed.
 - `agnes chat --jsonl` `history` takes `before` and `limit` to read a long

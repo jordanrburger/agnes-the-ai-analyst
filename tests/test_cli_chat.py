@@ -2382,7 +2382,6 @@ class TestTranscript:
             {
                 "messages": [{"role": "user", "content": "a", "created_at": "t"}],
                 "next_cursor": "c2",
-                "agent_post_seq": 3,
             },
             {
                 "messages": [{"role": "assistant", "content": "b", "created_at": "t"}],
@@ -2402,7 +2401,7 @@ class TestTranscript:
             result = runner.invoke(app, ["chat", "transcript", "c1", "--json"])
         assert result.exit_code == 0
         assert len(json.loads(result.stdout)["messages"]) == 2, "transcript is never capped (spec §5.3)"
-        assert json.loads(result.stdout)["agent_post_seq"] == 3
+        assert json.loads(result.stdout)["agent_post_seq"] == 4
         assert calls[0] == {"limit": chat_mod._TRANSCRIPT_PAGE_SIZE}
         assert calls[1] == {"limit": chat_mod._TRANSCRIPT_PAGE_SIZE, "cursor": "c2"}
 

@@ -1961,7 +1961,7 @@ def test_messages_limit_switches_to_the_paged_envelope(api_client: TestClient, l
         repo.append_message(session_id=c["id"], role="user", content=f"msg {i}", sender_email=None)
 
     body = api_client.get(f"/api/chat/sessions/{c['id']}/messages", params={"limit": 2}).json()
-    assert set(body) == {"messages", "next_cursor", "agent_post_seq"}
+    assert set(body) == {"messages", "next_cursor"}
     assert len(body["messages"]) == 2
     assert body["next_cursor"]
 
@@ -1970,6 +1970,7 @@ def test_messages_limit_switches_to_the_paged_envelope(api_client: TestClient, l
     ).json()
     assert len(body2["messages"]) == 1
     assert body2["next_cursor"] is None
+    assert body2["agent_post_seq"] == 0
     assert [m["content"] for m in body["messages"] + body2["messages"]] == ["msg 0", "msg 1", "msg 2"]
 
 
