@@ -432,7 +432,7 @@ def test_a_turn_whose_lease_ran_out_is_fenced_and_frees_the_thread(world):
     assert messages[-1]["body"] == "turn_failed:lease_expired"
 
 
-def _running_seat(world, monkeypatch, who: str = "alice"):
+def _running_seat(world, monkeypatch, who: str = "alice", *, session_id: str | None = None):
     from app.auth.access import mint_channel_session_jwt
     from src.repositories import chat_channel_repo
 
@@ -447,7 +447,7 @@ def _running_seat(world, monkeypatch, who: str = "alice"):
         turn_id=turn["id"],
         channel_id=channel["id"],
         agent_id=world.agent_id,
-        new_session_id=f"chat_{uuid.uuid4().hex[:12]}",
+        new_session_id=session_id or f"chat_{uuid.uuid4().hex[:12]}",
         renew=False,
         epoch=repo.get_channel(channel["id"])["context_epoch"],
     )
@@ -842,6 +842,7 @@ def test_a_seat_on_the_real_manager_streams_nothing_to_members_and_runs_as_the_a
     from tests.chat_fakes import FakeHandle, FakeWS, _wait_until
     import sqlalchemy as sa
 
+    monkeypatch.setenv("AGNES_CHAT_PROVIDER", "docker")
     channel = _make_channel(world)
     _add_member(world, channel["id"], "bob")
     thread = _thread(world, channel["id"])
@@ -1038,7 +1039,7 @@ def test_a_seat_on_the_kai_engine_is_served_only_the_channel_tools(world, monkey
 
     monkeypatch.setenv("KAI_HOST_JWT_SECRET", "k" * 40)
     monkeypatch.setenv("KAI_BROKER_MCP_ENABLED", "true")
-    seat = _running_seat(world, monkeypatch)
+    seat = _running_seat(world, monkeypatch, session_id=str(uuid.uuid4()))
     mcp_ticket = ticket_repo().mint(seat.seat_id, "kai_mcp")
     credential = ticket_repo().mint(seat.seat_id, "kai_session", ttl_seconds=3600)
 

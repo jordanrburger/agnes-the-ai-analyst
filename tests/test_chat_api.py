@@ -536,6 +536,7 @@ def _make_app_with_fake_provider() -> FastAPI:
 
     config = ChatConfig(
         enabled=True,
+        provider="docker",
         concurrency_per_user=3,
         on_detach="pause",
         detach_linger_seconds=0,
