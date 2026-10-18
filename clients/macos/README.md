@@ -50,6 +50,10 @@ for debugging, not for everyday use.
   views, search, status filter, sort and text cards, with a detail sheet for
   versions, comments and replies, Watch, a text view and Open in the browser;
   see [Artifacts](#artifacts).
+- **Channels** — a rail section below Agents with your team channels, and a
+  native channel view: team topics, the topic's messages, Mark done and
+  Reopen, a message box that asks the channel's agent only when you choose
+  to, and the agent's working state with Stop; see [Channels](#channels).
 - Account controls: the user menu shows who the CLI is signed in as (`agnes
   whoami`) and offers Sign out / Sign in, both run through the CLI. An
   expired or missing credential shows one "Sign in to Agnes" state everywhere
@@ -135,6 +139,15 @@ agnes artifact channel list --json
 agnes artifact watch add --channel <channel-id> --json -- <artifact-id>
 agnes artifact watch list --json -- <artifact-id>
 agnes artifact watch remove -- <artifact-id> <watch-id>
+agnes channel rail --json
+agnes channel show --json -- <channel-id>
+agnes channel thread list [--closed] --json -- <channel-id>
+agnes channel thread create --json -- <channel-id> <title>
+agnes channel thread close|reopen --json -- <thread-id>
+agnes channel messages <thread-id> --after-seq N --limit N --json
+agnes channel post --json [--ask] -- <thread-id> <text>
+agnes channel read <thread-id> --seq N --json
+agnes channel turn [--stop] --json -- <turn-id>
 agnes <command path> --help                          (once per CLI binary, see below)
 ```
 
@@ -256,7 +269,9 @@ usage instead). The app never sends a CLI a command it lacks: without
 updated CLI brings it into the app), and without `agent instructions` the
 Details sheet shows a one-line "Update the Agnes CLI" note in place of the
 instructions. Artifacts runs `agnes artifact list --help` and needs it to
-offer `--envelope`; without it the Artifacts row opens the web page.
+offer `--envelope`; without it the Artifacts row opens the web page. Channels
+runs `agnes channel rail --help`; without the command the Channels section is
+left out, with no error.
 
 ### Agent conversations
 
@@ -340,6 +355,59 @@ artifact's reader host or the instance's own host, and every link inside the
 text view and the comments goes through the same check, so author content
 cannot send the browser anywhere else.
 
+### Channels
+
+The Channels section shows when `can_chat_channels` is on or unknown and the
+CLI has `agnes channel rail`; off hides it, and against a server that does
+not report the key a refusal of `channel rail` hides it too. It refreshes
+with every `RefreshCoordinator` sweep (60 s while the app is active, and on
+focus regain), one request at a time, waiting 1, 2, 4… minutes (capped at 15)
+after a failure. A row reads `# name` with "with <agent>", a dot for unread
+messages, an @ when an unread message mentions you, and "paused" / "hidden"
+when the agent is paused or the history is sealed. New channel opens
+`/channels/new`, Settings opens `/channels/<id>/settings`.
+
+A channel view loads `channel show` and the open topics (`channel thread
+list`; Done team topics adds `--closed`). A topic loads its last 100 messages
+(`--after-seq` = message count − 100, pages of 200 until `has_more` is
+false); "Load earlier messages" reads the 100 before the first one shown.
+Messages are kept by `seq`, so a page that overlaps what is shown adds
+nothing twice. The agent's answers render through the native Markdown
+renderer; system notes (`turn_failed:<code>` and the like) show as one line.
+Links inside them open only on the instance's own host.
+
+While the view is on screen and the app is active, the topic is re-read with
+`channel messages --after-seq <newest>`: every 5 s while an agent turn runs
+or for 30 s after posting, every 20 s otherwise, doubling (up to 8×) after a
+failure; nothing is polled when the view is hidden or the app is in the
+background. After three failed refreshes the topic says so and stops showing
+another member's turn as running.
+
+Plain text is a message to the team. The post carries `--ask` only when the
+text names the agent as `@<agent-slug>` (the server's own mention rule) or
+"Ask <agent>" is ticked; the choice is disabled, with the reason, while the
+agent is answering, the topic is done or the agent is paused. The turn a
+post returns is followed with `channel turn <id>` on every poll: done clears
+it, failed / cancelled / refused shows that outcome (until the server's own
+note for that turn arrives), and three failed status reads or fifteen
+minutes of "running" show that the status could not be read, so the working
+row never spins forever. Stop (`channel turn --stop`) is offered to the
+person who asked and to owners and managers. A refusal that the server says
+still stored the message (busy, no agent access, paused, concurrency cap…)
+clears the draft and says "Your message was posted." with the reason.
+
+Read acknowledgements follow the same "never more than displayed" rule as
+agent conversations: `channel read <thread> --seq N` with N at most the
+newest message the view has actually shown while the window is key, and
+never across a gap of unread messages that is not loaded. A done topic or an
+archived channel is read-only; a channel you can no longer read (removed,
+sealed, data access lost) shows the reason instead of its topics. Renaming a
+topic is web-only (the CLI has no command for it), as are creating a channel
+and managing its members.
+
+The CLI log redacts the posted text and a new topic's title by position, and
+keeps the thread, channel and turn ids.
+
 ### Approval and question cards
 
 With a CLI whose `HELLO` lists `approve` and `answer`, every `send` carries
@@ -381,6 +449,10 @@ test suite).
 - Onboarding card: native as a card, but its individual steps open the
   browser (5.5 `journey`) — the rail's Getting started card
   (`Views/RailView.swift`, `Vocabulary.Path.howItWorks`).
+- Creating a channel and a channel's settings (members, scope, rename,
+  archive) — the Channels section's New channel and the channel view's
+  Settings (`/channels/new`, `/channels/<id>/settings`); renaming a team
+  topic, which the CLI cannot do.
 - Apps and Wallet — rail rows marked with an "opens in browser" glyph until
   their native pages land (`Models/RailLayout.swift`); Inbox too when the
   server does not report `can_notifications`, and Artifacts when the server
