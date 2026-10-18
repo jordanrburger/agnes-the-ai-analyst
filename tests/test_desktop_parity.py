@@ -86,6 +86,7 @@ def test_first_parent_range_recovers_a_fragment_the_release_cut_deleted(tmp_path
         "**Topics with an agent.** Keep several topics next to the main conversation.",
         "A topic can be renamed.",
     ]
+    assert all(c.user_facing for c in merged.candidates if c.kind == "changelog")
     assert merged.queues == [dp.NEEDS_REVIEW]
     assert merged.review_features == ["agents.topics"]
     assert cut.release == "1.1.0"
@@ -138,6 +139,11 @@ def test_classification_weighs_a_candidate_by_where_the_feature_stands():
         dp.Candidate("docs", "notifications", "changed", user_facing=True),
         dp.Candidate("route", "decisions", "added", user_facing=True),
     ) == [dp.NEEDS_REVIEW, dp.UNMAPPED]
+    added_bullet = dp.Candidate("changelog", "changelog.d/x.md", "added", "New page", user_facing=True, group="Added")
+    internal_bullet = dp.Candidate("changelog", "changelog.d/y.md", "added", "Refactor", group="Internal")
+    assert queues(added_bullet) == [dp.UNMAPPED]
+    assert queues(internal_bullet) == [dp.IGNORED]
+    assert queues(dp.Candidate("docs", "notifications", "changed", user_facing=True), added_bullet) == [dp.NEEDS_REVIEW]
 
 
 def test_a_single_head_page_is_tracked_through_its_route_file_and_feature_folder(tmp_path):
@@ -158,3 +164,56 @@ def test_a_single_head_page_is_tracked_through_its_route_file_and_feature_folder
     assert changed.features == ["inbox"]
     assert index.match(dp.Candidate("path", "web/src/patterns/Card.tsx", "M")) == []
     assert dp.classify([changed], index)[0] == [dp.NEEDS_REVIEW]
+
+
+RAIL_BEFORE = """
+{% if can_company_decisions %}
+<a class="rail-i" href="/decisions" id="nav-decisions"><span class="rail-i-label">Decisions</span></a>
+{% endif %}
+<a class="rail-i {% if _on_wallet %}on{% endif %}" href="/wallet" id="nav-wallet"><span>Wallet</span></a>
+"""
+
+
+def test_a_rail_row_changes_with_its_label_gate_or_destination():
+    renamed = RAIL_BEFORE.replace(">Decisions<", ">Company decisions<")
+    regated = RAIL_BEFORE.replace("can_company_decisions", "can_company_decisions and not named_browse_destinations")
+    moved = RAIL_BEFORE.replace('href="/wallet"', 'href="/wallet/purchases"')
+
+    def changed(after: str) -> list[tuple[str, str]]:
+        return [(c.ref, c.change) for c in dp.rail_changes(RAIL_BEFORE, after)]
+
+    assert changed(RAIL_BEFORE) == []
+    assert changed(renamed) == [("nav-decisions", "changed")]
+    assert changed(regated) == [("nav-decisions", "changed")]
+    assert ("nav-wallet", "changed") in changed(moved)
+
+
+def test_an_operation_id_rename_is_a_change_matched_by_either_id():
+    before = {"GET /api/v1/chat-channels/rail": {"operation_id": "rail_get", "digest": "d1"}}
+    after = {"GET /api/v1/chat-channels/rail": {"operation_id": "channel_rail_get", "digest": "d1"}}
+    feature = {"id": "rail.channels_section", "current": "native", "intent": "native", "evidence": "x"}
+    index = dp.FeatureIndex({"features": [{**feature, "sources": {"openapi": ["rail_get"]}}]}, {})
+
+    (renamed,) = dp.openapi_changes(before, after)
+
+    assert renamed.change == "changed"
+    assert renamed.extra == {"operation_id": "channel_rail_get", "previous_operation_id": "rail_get"}
+    assert index.match(renamed) == ["rail.channels_section"]
+    assert dp.openapi_changes(before, before) == []
+
+
+def test_a_group_callback_is_the_group_command_with_its_options():
+    main = "from cli.commands.search import search_app\napp = typer.Typer()\napp.add_typer(search_app, name='search')\n"
+    search = (
+        "search_app = typer.Typer()\n"
+        "@search_app.callback(invoke_without_command=True)\n"
+        "def run(limit: int = typer.Option(5, '--limit'), json: bool = typer.Option(False, '--json')):\n"
+        "    pass\n"
+        "@search_app.command('docs')\n"
+        "def docs(scope: str = typer.Option('auto', '--scope')):\n"
+        "    pass\n"
+    )
+    trees = {"cli/main.py": dp.parse_python(main), "cli/commands/search.py": dp.parse_python(search)}
+    summaries = {path: dp.summarize_module(tree) for path, tree in trees.items() if tree is not None}
+
+    assert dp.resolve_cli(summaries) == {"search": ("--json", "--limit"), "search docs": ("--scope",)}

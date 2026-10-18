@@ -92,6 +92,15 @@ SPA_IMPORT = re.compile(r"""(?:from|import)\s+['"](\.{1,2}/[^'"]+)['"]""")
 SPA_FEATURES_DIR = "web/src/features"
 RAIL_ID = re.compile(r'\bid="([A-Za-z][\w-]*)"')
 RAIL_HREF = re.compile(r'\bhref="(/[^"{}\s]*)"')
+RAIL_HREF_ANY = re.compile(r'\bhref="([^"]*)"')
+RAIL_TOKEN = re.compile(
+    r"\{%-?\s*(?P<statement>(?:if|elif|else|endif)\b.*?)-?%\}"
+    r"|<(?P<tag>a|button|section)\b(?P<attrs>(?:\{%.*?%\}|\{\{.*?\}\}|[^>])*)>",
+    re.DOTALL,
+)
+JINJA_BLOCK = re.compile(r"\{%.*?%\}|\{#.*?#\}", re.DOTALL)
+RAIL_TAG = re.compile(r"<[^>]*>")
+RAIL_LABEL_LIMIT = 120
 VERSION_LINE = re.compile(r'^version\s*=\s*"([^"]+)"', re.MULTILINE)
 FRAGMENT_HEADING = re.compile(r"^###\s+(\S.*?)\s*$")
 FRAGMENT_BULLET = re.compile(r"^[-*]\s+(.*)$")
@@ -607,6 +616,40 @@ def rail_anchors(text: str | None) -> set[str]:
     return set(RAIL_ID.findall(text)) | set(RAIL_HREF.findall(text))
 
 
+def plain_text(fragment: str) -> str:
+    text = RAIL_TAG.sub(" ", JINJA_BLOCK.sub(" ", fragment))
+    return " ".join(text.split())[:RAIL_LABEL_LIMIT]
+
+
+def rail_rows(text: str | None) -> dict[str, tuple[str, ...]]:
+    if not text:
+        return {}
+    gates: list[str] = []
+    rows: dict[str, set[str]] = {}
+    for token in RAIL_TOKEN.finditer(text):
+        statement = token.group("statement")
+        if statement is not None:
+            word, _, condition = statement.strip().partition(" ")
+            if word == "if":
+                gates.append(condition.strip())
+            elif word in ("elif", "else") and gates:
+                gates[-1] = f"not ({gates[-1]})" + (f" and {condition.strip()}" if word == "elif" else "")
+            elif word == "endif" and gates:
+                gates.pop()
+            continue
+        attributes = token.group("attrs")
+        ident = RAIL_ID.search(attributes)
+        href = RAIL_HREF_ANY.search(attributes)
+        anchor = ident.group(1) if ident else href.group(1) if href and href.group(1).startswith("/") else None
+        if anchor is None:
+            continue
+        close = text.find(f"</{token.group('tag')}>", token.end())
+        label = plain_text(text[token.end() : close if close != -1 else token.end()])
+        destination = href.group(1) if href else ""
+        rows.setdefault(anchor, set()).add(f"href={destination}; label={label}; gate={' and '.join(gates) or '-'}")
+    return {anchor: tuple(sorted(values)) for anchor, values in rows.items()}
+
+
 def strip_schema(node: Any, in_properties: bool = False) -> Any:
     if isinstance(node, dict):
         return {
@@ -1033,7 +1076,8 @@ class FeatureIndex:
         if kind == "cli":
             return any(ref == c or ref.startswith(c + " ") for c in (split_cli_ref(e)[0] for e in refs["cli"]))
         if kind == "openapi":
-            return any(openapi_entry_matches(e, ref, extra.get("operation_id", "")) for e in refs["openapi"])
+            ids = [extra.get("operation_id", ""), extra.get("previous_operation_id", "")]
+            return any(openapi_entry_matches(e, ref, op_id) for e in refs["openapi"] for op_id in ids)
         if kind == "switch":
             return ref in refs["switches"]
         if kind == "docs":
@@ -1108,7 +1152,8 @@ def collect_changelog(ctx: CommitContext) -> list[Candidate]:
         verb = "added" if change.status == "A" else "edited"
         for group, text in new:
             if (group, text) not in old:
-                found.append(Candidate("changelog", path, verb, text, user_facing=False, group=group))
+                user_facing = group != INTERNAL_GROUP
+                found.append(Candidate("changelog", path, verb, text, user_facing=user_facing, group=group))
     return found
 
 
@@ -1162,13 +1207,23 @@ def collect_routes(ctx: CommitContext) -> list[Candidate]:
     return found
 
 
+def rail_changes(before_text: str | None, after_text: str | None) -> list[Candidate]:
+    before, after = rail_anchors(before_text), rail_anchors(after_text)
+    found = [Candidate("rail", a, "added", user_facing="admin" not in a) for a in sorted(after - before)]
+    found += [Candidate("rail", a, "removed") for a in sorted(before - after)]
+    old_rows, new_rows = rail_rows(before_text), rail_rows(after_text)
+    for anchor in sorted((before & after) & (set(old_rows) | set(new_rows))):
+        old, new = old_rows.get(anchor, ()), new_rows.get(anchor, ())
+        if old != new:
+            detail = f"{' | '.join(old) or '(no row)'} -> {' | '.join(new) or '(no row)'}"
+            found.append(Candidate("rail", anchor, "changed", detail, user_facing="admin" not in anchor))
+    return found
+
+
 def collect_rail(ctx: CommitContext) -> list[Candidate]:
     if not ctx.touched(lambda p: p == RAIL_TEMPLATE):
         return []
-    before = rail_anchors(ctx.before.read(RAIL_TEMPLATE))
-    after = rail_anchors(ctx.after.read(RAIL_TEMPLATE))
-    added = [Candidate("rail", a, "added", user_facing="admin" not in a) for a in sorted(after - before)]
-    return added + [Candidate("rail", a, "removed") for a in sorted(before - after)]
+    return rail_changes(ctx.before.read(RAIL_TEMPLATE), ctx.after.read(RAIL_TEMPLATE))
 
 
 def collect_cli(ctx: CommitContext) -> list[Candidate]:
@@ -1199,14 +1254,21 @@ def collect_openapi(ctx: CommitContext) -> list[Candidate]:
     after = ctx.memo.get(
         "openapi", ctx.after.key(OPENAPI_SNAPSHOT), lambda: openapi_operations(ctx.after.read(OPENAPI_SNAPSHOT))
     )
+    return openapi_changes(before, after)
+
+
+def openapi_changes(before: dict[str, dict[str, str]], after: dict[str, dict[str, str]]) -> list[Candidate]:
     found: list[Candidate] = []
     for op in sorted(set(before) | set(after)):
         old, new = before.get(op), after.get(op)
-        if old and new and old["digest"] == new["digest"]:
+        if old and new and old == new:
             continue
         verb = "added" if old is None else "removed" if new is None else "changed"
-        operation_id = (new or old or {}).get("operation_id", "")
-        found.append(Candidate("openapi", op, verb, extra={"operation_id": operation_id}))
+        ids = {"operation_id": (new or old or {}).get("operation_id", "")}
+        if old and new and old["operation_id"] != new["operation_id"]:
+            ids["previous_operation_id"] = old["operation_id"]
+        detail = f"operationId {ids['previous_operation_id']} -> {ids['operation_id']}" if len(ids) > 1 else ""
+        found.append(Candidate("openapi", op, verb, detail, extra=ids))
     return found
 
 
@@ -1290,7 +1352,8 @@ def classify(candidates: list[Candidate], index: FeatureIndex) -> tuple[list[str
     features = sorted({f for c in candidates for f in c.features})
     review = sorted({f for c in candidates for f in c.features if relevant(c, index.features[f])})
     queues = [NEEDS_REVIEW] if review else []
-    if any(c.user_facing and not c.features for c in candidates):
+    unmatched = [c for c in candidates if c.user_facing and not c.features]
+    if any(c.kind != "changelog" or not features for c in unmatched):
         queues.append(UNMAPPED)
     return queues or [IGNORED], features, review
 
