@@ -7,9 +7,11 @@ import {
   type AgentPanelApi,
   type PanelTab,
 } from '../../features/agent-panel/api'
+import { InstructionsTab } from '../../features/agent-panel/InstructionsTab'
 import { SchedulesTab } from '../../features/agent-panel/SchedulesTab'
 import { TAB_LABEL } from '../../features/agent-panel/model'
 import type { AgentSchedulesApi } from '../../features/agent-schedules/api'
+import type { StandingApi } from '../../features/personal-agent/standing'
 import { AboutTab } from './AboutTab'
 import {
   CLOSE,
@@ -28,6 +30,7 @@ const FALLBACK_TABS: PanelTab[] = ['about']
 export interface PanelApis {
   panel: AgentPanelApi
   schedules: AgentSchedulesApi
+  standing: StandingApi
 }
 
 export function AgentPanelIsland({ mount, api }: { mount: HTMLElement; api: PanelApis }) {
@@ -102,10 +105,12 @@ function PanelBody({
   const tabs = query.data?.tabs ?? FALLBACK_TABS
   const [chosen, setChosen] = useState<string | undefined>(target.tab)
   const tab = tabs.find((t) => t === chosen) ?? tabs[0]
+  const [editing, setEditing] = useState(false)
   const panel = (
     <SidePanel
       open
       docked={docked}
+      lockEscape={editing}
       onOpenChange={(open) => {
         if (!open) onClose()
       }}
@@ -118,7 +123,13 @@ function PanelBody({
         items: tabs.map((t) => ({ value: t, label: TAB_LABEL[t] })),
       }}
     >
-      <Body query={query} tab={tab ?? 'about'} schedules={api.schedules} />
+      <Body
+        query={query}
+        tab={tab ?? 'about'}
+        schedules={api.schedules}
+        standing={api.standing}
+        onEditing={setEditing}
+      />
     </SidePanel>
   )
   return docked ? <div className="agent-panel-frame">{panel}</div> : panel
@@ -128,11 +139,19 @@ function Body({
   query,
   tab,
   schedules,
+  standing,
+  onEditing,
 }: {
   query: { data?: AgentPanel; isPending: boolean; error: Error | null }
   tab: PanelTab
   schedules: AgentSchedulesApi
+  standing: StandingApi
+  onEditing: (editing: boolean) => void
 }) {
+  const [visited, setVisited] = useState<readonly PanelTab[]>([tab])
+  useEffect(() => {
+    setVisited((now) => (now.includes(tab) ? now : [...now, tab]))
+  }, [tab])
   if (query.isPending) return <StateView state="loading" message="Loading the agent…" />
   if (query.error || !query.data) {
     const gone = query.error instanceof ApiError && query.error.status === 404
@@ -145,6 +164,26 @@ function Body({
       />
     )
   }
-  if (tab === 'schedules') return <SchedulesTab api={schedules} agentId={query.data.agent_id} />
-  return <AboutTab panel={query.data} />
+  const panel = query.data
+  const shown = visited.includes(tab) ? visited : [...visited, tab]
+  return (
+    <>
+      {shown.map((t) => (
+        <div key={t} hidden={t !== tab}>
+          {t === 'schedules' ? (
+            <SchedulesTab api={schedules} agentId={panel.agent_id} active={t === tab} />
+          ) : t === 'instructions' ? (
+            <InstructionsTab
+              api={standing}
+              panel={panel}
+              active={t === tab}
+              onEditing={onEditing}
+            />
+          ) : (
+            <AboutTab panel={panel} />
+          )}
+        </div>
+      ))}
+    </>
+  )
 }

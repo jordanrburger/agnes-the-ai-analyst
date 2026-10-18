@@ -4560,7 +4560,8 @@
             "items": {
               "enum": [
                 "about",
-                "schedules"
+                "schedules",
+                "instructions"
               ],
               "type": "string"
             },

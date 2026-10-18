@@ -66,6 +66,7 @@ Choose the agent's name in the conversation header to open the agent panel besid
 
 - If it is your agent, you also get a link to the agent builder and the names of the team channels you belong to with it; any other channels are only counted. For your artifact agent there is a link to its settings page too.
 - If it is your agent, a **Schedules** tab lists the agent's schedules with their cadence and next run. Switch a schedule on or off and choose **Run now** there; adding or editing a schedule stays in the agent builder and `agnes agent schedule`. Nobody an agent is shared with sees its schedules.
+- Where standing instructions are turned on, an **Instructions** tab holds your own instructions for this agent: add, edit and remove them, undo a change, and, for the agent's owner, share one with everyone who uses the agent or stop sharing it. A shared instruction shows when its shared wording is older than yours. They are not used in team channels.
 - If the agent was shared with you, you see its details and what it can reach, and nothing of the owner's schedules, notes or other people's activity.
 - If you only know the agent from a team channel, there is no panel: being in the channel does not give you the agent itself.
 - An admin sees what admins can already inspect, and nothing more.
