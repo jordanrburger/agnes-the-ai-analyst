@@ -6374,6 +6374,8 @@ function _cancelPendingAgentPanel() {
   _pendingAgentPanel = null;
 }
 
+document.addEventListener("agnes:agent-panel-close", _cancelPendingAgentPanel);
+
 function _openAgentPanel(agentId, fallbackHref) {
   if (!agentId) return;
   const send = () => document.dispatchEvent(new CustomEvent("agnes:agent-panel-open", { detail: { agentId } }));
