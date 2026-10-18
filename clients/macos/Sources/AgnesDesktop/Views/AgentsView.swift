@@ -317,15 +317,21 @@ private struct AgentCardView: View {
     Menu {
       Button(Vocabulary.agentsDetails, action: onDetails)
       if case .manageInBrowser(let path) = AgentsBrowseModel.trailingControl(for: card) {
-        Button(Vocabulary.agentsManage) {
+        Button {
           WebLinkOpener.open(webUrl: account.webUrl, path: path)
+        } label: {
+          Label(Vocabulary.agentsManage, systemImage: "arrow.up.forward.square")
         }
+        .help(Vocabulary.opensInYourBrowser)
       }
       if let deletePath = AgentsBrowseModel.deleteControl(for: card) {
         Divider()
-        Button(Vocabulary.agentsDelete, role: .destructive) {
+        Button(role: .destructive) {
           WebLinkOpener.open(webUrl: account.webUrl, path: deletePath)
+        } label: {
+          Label(Vocabulary.agentsDelete, systemImage: "arrow.up.forward.square")
         }
+        .help(Vocabulary.opensInYourBrowser)
       }
     } label: {
       Image(systemName: "ellipsis")
@@ -409,7 +415,8 @@ private struct AgentCardView: View {
         .font(.caption)
         .foregroundStyle(AgnesTheme.textMuted)
         .lineLimit(1)
-        .fixedSize()
+        .truncationMode(.tail)
+        .help(label)
     case .sharedLabel(let label):
       Label(label, systemImage: "person.2.fill")
         .font(.caption)
