@@ -1025,6 +1025,7 @@ TITLE_OVERRIDES: dict[str, str] = {
     "flag_semantic_issue": "Open Semantic Layer Issue Report",
     "certification_request_suggest": "Search Certified Answer Suggestions",
     "certification_request_file": "Open Certification Request",
+    "decision_request_file": "Open Decision Request Draft",
     "semantic_feedback_resolve": "Close Semantic Layer Issue Report",
     "apply_semantic_model": "Apply Semantic Model Document",
     "data_app_git_credential": "Get Data App Git Credential",

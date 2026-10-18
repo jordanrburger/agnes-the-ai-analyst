@@ -249,6 +249,7 @@ _PK_COLUMNS: dict[str, list[str]] = {
     "memory_item_dismissals": ["user_id", "item_id"],
     "memory_item_usage": ["source", "thread_id", "item_id", "revision", "kind"],
     "company_decision_usage": ["source", "thread_id", "decision_id", "kind", "user_id"],
+    "decision_request_votes": ["request_id", "user_id"],
     "memory_check_attempts": ["session_id"],
     "memory_open_questions": ["question_key"],
     "agent_job_bindings": ["job_id"],

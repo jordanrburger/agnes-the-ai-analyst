@@ -242,6 +242,10 @@ def decision_not_found_hint() -> str:
     return "No such decision, or you cannot see it. List the decisions you can see: agnes decision list"
 
 
+def decision_request_not_found_hint() -> str:
+    return "No such decision request, or you cannot see it. List yours: agnes decision-request list"
+
+
 def graph_not_found_hint(subject_id: str, *, surface: str = "cli") -> str:
     """Hint for a `404` from `agnes graph neighbors|claims` (or the
     `graph_neighbors`/`graph_claims` MCP tools).

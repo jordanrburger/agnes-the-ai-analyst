@@ -1,18 +1,20 @@
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
+from contextlib import contextmanager
 from typing import Any
 
 import sqlalchemy as sa
 from sqlalchemy.dialects.postgresql import insert as pg_insert
-from sqlalchemy.engine import Engine
+from sqlalchemy.engine import Connection, Engine
 
 from src.models.memory_signals import MemoryOpenQuestion
 from src.corporate_memory.scope import MemoryReader
 
 QUESTION_ANSWERED = "answered"
 QUESTION_DISMISSED = "dismissed"
-QUESTION_DECISIONS = (QUESTION_ANSWERED, QUESTION_DISMISSED)
+QUESTION_DECIDED = "decided"
+QUESTION_DECISIONS = (QUESTION_ANSWERED, QUESTION_DISMISSED, QUESTION_DECIDED)
 
 
 def question_key_sql(column: str) -> str:
@@ -45,6 +47,7 @@ _GROUPS = sa.text(
     "count(DISTINCT user_id) AS distinct_users, count(DISTINCT (source, thread_id)) AS conversations, "
     "min(created_at) AS first_seen_at, max(created_at) AS last_seen_at FROM s GROUP BY k), "
     "d AS (SELECT g.*, q.status AS decided_status, q.decided_by, q.decided_at, q.answer_signal_id, q.note, "
+    "q.decision_id, "
     f"q.question_key IS NOT NULL AND {_UNCONSIDERED} AS reopened "
     "FROM g LEFT JOIN memory_open_questions q ON q.question_key = g.k) "
     "SELECT d.*, (SELECT coalesce(jsonb_agg(x), '[]'::jsonb) FROM (SELECT s.source, s.thread_id, "
@@ -89,7 +92,12 @@ class MemoryOpenQuestionsPgRepository:
         self._table = MemoryOpenQuestion.__table__
 
     def groups(
-        self, *, prompt_version: int, include_decided: bool, limit: int, question_id: str | None = None,
+        self,
+        *,
+        prompt_version: int,
+        include_decided: bool,
+        limit: int,
+        question_id: str | None = None,
         reader: MemoryReader,
     ) -> list[dict[str, Any]]:
         reader.require_organisation()
@@ -145,6 +153,8 @@ class MemoryOpenQuestionsPgRepository:
         note: str | None,
         answer_signal_id: str | None,
         considered_threads: Sequence[str],
+        decision_id: str | None = None,
+        conn: Connection | None = None,
     ) -> dict[str, Any]:
         if status not in QUESTION_DECISIONS:
             raise ValueError(f"unknown_question_status:{status}")
@@ -156,6 +166,7 @@ class MemoryOpenQuestionsPgRepository:
             "note": note,
             "answer_signal_id": answer_signal_id,
             "considered_threads": sorted(set(considered_threads)),
+            "decision_id": decision_id,
         }
         stmt = (
             pg_insert(self._table)
@@ -163,8 +174,31 @@ class MemoryOpenQuestionsPgRepository:
             .on_conflict_do_update(index_elements=[self._table.c.question_key], set_=values)
             .returning(*self._table.c)
         )
-        with self._engine.begin() as conn:
-            return dict(conn.execute(stmt).one()._mapping)
+        with self._conn(conn) as c:
+            return dict(c.execute(stmt).one()._mapping)
+
+    def repoint_decision(self, old_id: str, new_id: str | None, *, conn: Connection | None = None) -> int:
+        t = self._table
+        decided = sa.and_(t.c.decision_id == old_id, t.c.status == QUESTION_DECIDED)
+        with self._conn(conn) as c:
+            if new_id is None:
+                return c.execute(sa.delete(t).where(decided)).rowcount or 0
+            return c.execute(sa.update(t).where(decided).values(decision_id=new_id)).rowcount or 0
+
+    def get(self, question_key: str, *, conn: Connection | None = None, reader: MemoryReader) -> dict[str, Any] | None:
+        reader.require_organisation()
+        stmt = sa.select(self._table).where(self._table.c.question_key == question_key)
+        with self._conn(conn) as c:
+            row = c.execute(stmt.with_for_update()).first()
+            return dict(row._mapping) if row else None
+
+    @contextmanager
+    def _conn(self, conn: Connection | None) -> Iterator[Connection]:
+        if conn is not None:
+            yield conn
+            return
+        with self._engine.begin() as own:
+            yield own
 
     def delete(self, question_key: str) -> bool:
         with self._engine.begin() as conn:

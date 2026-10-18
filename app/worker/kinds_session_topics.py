@@ -612,6 +612,9 @@ def run_fit(payload: dict[str, Any]) -> dict[str, Any]:
         topics.fail_run(run_id, error=str(exc), completed_at=datetime.now(UTC))
         raise
 
+    from app.worker.kinds_session_taxonomy import enqueue_naming
+
+    enqueue_naming(run_id)
     return {"status": "ok", "reason": None, "run_id": run_id, "k": k, "n": len(vectors), "fit_mode": fit_mode}
 
 
