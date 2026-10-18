@@ -486,7 +486,7 @@ def get_unauthenticated_client(server_url: str, timeout: float = 30.0) -> httpx.
         headers={"User-Agent": _USER_AGENT},
         timeout=timeout,
         follow_redirects=False,
-        event_hooks={"response": [_check_version_headers]},
+        event_hooks={"response": [_check_moved_server, _check_version_headers]},
     )
 
 

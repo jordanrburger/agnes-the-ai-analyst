@@ -363,9 +363,10 @@ class TestExchangeCliAuthCode:
         assert seen[0].url.host == "agnes.example.com"
         assert json.loads(seen[0].content)["code_verifier"] == "v" * 43
 
-    def test_exchange_does_not_follow_a_redirect(self, monkeypatch):
+    def test_exchange_does_not_follow_a_redirect_and_names_the_new_server(self, monkeypatch):
         import httpx
 
+        from cli.client import RedirectHardStop
         from cli.commands import auth as auth_mod
 
         hits = []
@@ -379,9 +380,9 @@ class TestExchangeCliAuthCode:
             "cli.client.httpx.Client", lambda **kw: real_client(transport=httpx.MockTransport(handler), **kw)
         )
         with patch("cli.commands.auth.save_token") as mock_save:
-            with pytest.raises(auth_mod.ExchangeCodeError) as exc_info:
+            with pytest.raises(RedirectHardStop) as exc_info:
                 auth_mod.exchange_cli_auth_code("c" * 43, server_url="https://agnes.example.com", token_name="n")
-        assert exc_info.value.status_code == 308
+        assert "other.example.com" in str(exc_info.value)
         assert hits == ["agnes.example.com"]
         mock_save.assert_not_called()
 
