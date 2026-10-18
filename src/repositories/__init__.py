@@ -197,7 +197,6 @@ __all__ = [
     "agent_webhooks_repo",
     "agent_artifacts_repo",
     # Agent memories (v102, agent-api V1c)
-    "agent_memories_repo",
     # Agent schedules (v119, agent schedules)
     "agent_schedules_repo",
     # Agent runs (0121_agent_runs) — Postgres-only
@@ -226,6 +225,8 @@ __all__ = [
     "memory_signals_repo",
     "semantic_annotations_repo",
     "memory_items_repo",
+    "memory_notes_repo",
+    "user_memory_settings_repo",
     "memory_item_usage_repo",
     "memory_checks_repo",
     "memory_open_questions_repo",
@@ -796,10 +797,6 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
         PG: ("src.repositories.agent_artifacts_pg", "AgentArtifactsPgRepository"),
     },
     # Agent memories (v102, agent-api V1c)
-    "agent_memories": {
-        DUCKDB: ("src.repositories.agent_memories", "AgentMemoriesRepository"),
-        PG: ("src.repositories.agent_memories_pg", "AgentMemoriesPgRepository"),
-    },
     # Agent schedules (v119, agent schedules)
     "agent_schedules": {
         DUCKDB: ("src.repositories.agent_schedules", "AgentSchedulesRepository"),
@@ -927,6 +924,12 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     },
     "memory_items": {
         PG: ("src.repositories.memory_items_pg", "MemoryItemsPgRepository"),
+    },
+    "memory_notes": {
+        PG: ("src.repositories.memory_notes_pg", "MemoryNotesPgRepository"),
+    },
+    "user_memory_settings": {
+        PG: ("src.repositories.user_memory_settings_pg", "UserMemorySettingsPgRepository"),
     },
     "memory_item_usage": {
         PG: ("src.repositories.memory_item_usage_pg", "MemoryItemUsagePgRepository"),
@@ -1718,9 +1721,6 @@ def agent_artifacts_repo() -> Any:
 
 
 # Agent memories (v102, agent-api V1c)
-def agent_memories_repo() -> Any:
-    return _build("agent_memories")
-
 
 # Agent schedules (v119, agent schedules)
 def agent_schedules_repo() -> Any:
@@ -1797,6 +1797,14 @@ def semantic_annotations_repo() -> Any:
 
 def memory_items_repo() -> Any:
     return _build("memory_items")
+
+
+def memory_notes_repo() -> Any:
+    return _build("memory_notes")
+
+
+def user_memory_settings_repo() -> Any:
+    return _build("user_memory_settings")
 
 
 def memory_item_usage_repo() -> Any:
