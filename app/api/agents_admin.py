@@ -409,6 +409,7 @@ def _serialize(
     sharepoint_collections_by_agent: dict[str, list[dict[str, str]]] | None = None,
     with_toolset: bool = True,
     personal_modes: dict[str, str] | None = None,
+    caller_is_admin: bool | None = None,
 ) -> dict[str, Any]:
     """Wire shape for one agent row.
 
@@ -435,6 +436,13 @@ def _serialize(
     builder's own `_agent_out`, which computed `mine` unconditionally.
     """
     from app.api.agents_builder_shared import _decode, _hydrate_builder_axes
+
+    admin_cache: list[bool] = [] if caller_is_admin is None else [caller_is_admin]
+
+    def caller_admin() -> bool:
+        if not admin_cache:
+            admin_cache.append(is_user_admin(uid))
+        return admin_cache[0]
 
     out = dict(row)
     for key in ("created_at", "updated_at", "deleted_at"):
@@ -506,7 +514,7 @@ def _serialize(
     # own runs bind the grantee's identity, so the owner's slice is of no
     # operational use to them either; they get an empty list, never a 404.
     owner_id_for_disclosure = row.get("owner_user_id")
-    disclose = uid is not None and (uid == owner_id_for_disclosure or is_user_admin(uid))
+    disclose = uid is not None and (uid == owner_id_for_disclosure or caller_admin())
     policied = _policied_tables_disclosure(knowledge, owner_id_for_disclosure) if disclose else []
     out["policied_tables"] = policied
     out["policied_tables_in_scope"] = [t["table_id"] for t in policied]
@@ -564,7 +572,7 @@ def _serialize(
             # substitution would break that management path for no runtime
             # benefit, since this row is never resolved through
             # `get_runnable_by_slug` in the first place.
-            if not may_manage_agent(row, uid=uid, is_admin=is_user_admin(uid)):
+            if not may_manage_agent(row, uid=uid, is_admin=caller_admin()):
                 out["owner_slug"] = row.get("slug")
                 out["slug"] = out["id"]
     if uid is not None and auth is not None:
@@ -581,7 +589,7 @@ def _serialize(
                 shared_via = shared_via_by_agent(uid)
             shared = shared_via.get(str(out["id"]))
         out["card"] = build_agent_card(out, auth, shared)
-    if uid is not None and not (uid == row.get("owner_user_id") or is_user_admin(uid)):
+    if uid is not None and not (uid == row.get("owner_user_id") or caller_admin()):
         # A recipient reads what the agent does through `/reach`, which names
         # only what they could see themselves. The raw attachment ids would
         # tell them what exists on the instance, so they are not sent. The
@@ -1009,7 +1017,8 @@ def list_agents(
     uid = user["id"]
     rows: list[dict[str, Any]] = list(repo.list_for_user(uid))
     seen = {r["id"] for r in rows}
-    for agent_id in _granted_agent_ids(uid):
+    granted_for_caller = _granted_agent_ids(uid)
+    for agent_id in granted_for_caller:
         if agent_id in seen:
             continue
         row = repo.get_by_id(agent_id)
@@ -1017,7 +1026,7 @@ def list_agents(
             rows.append(row)
             seen.add(agent_id)
     if runnable:
-        rows = [r for r in rows if repo.get_runnable_by_slug(uid, r["id"]) is not None]
+        rows = [r for r in rows if r.get("owner_user_id") == uid or r["id"] in granted_for_caller]
     # ONE scope read for the whole page — `_serialize` hydrates an empty
     # knowledge/plugins declaration from `agent_scope`, and per-agent reads
     # would turn this listing into an N+1 (mirrors the retired `/agents`
@@ -1068,6 +1077,7 @@ def list_agents(
             voice_enabled_ids=voice_enabled_ids,
             sharepoint_collections_by_agent=sharepoint_by_agent,
             with_toolset=False,
+            caller_is_admin=caller_is_admin,
         )
         for r in rows
     ]

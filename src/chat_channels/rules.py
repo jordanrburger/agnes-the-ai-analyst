@@ -184,14 +184,18 @@ def agent_gap_keys(agent_id: str, items: list[dict]) -> list[str]:
     return sorted(item_key(i) for i in items if i["resource_id"] not in authority.get(i["resource_type"], frozenset()))
 
 
-def reconcile_channel(channel_id: str) -> tuple[dict, list[dict]]:
+def reconcile_channel(
+    channel_id: str, *, channel: dict | None = None, items: list[dict] | None = None
+) -> tuple[dict, list[dict]]:
     from src.repositories import chat_channel_repo
 
     repo = chat_channel_repo()
-    channel = repo.get_channel(channel_id)
+    if channel is None:
+        channel = repo.get_channel(channel_id)
     if channel is None:
         raise LookupError(channel_id)
-    items = repo.list_scope_items(channel_id)
+    if items is None:
+        items = repo.list_scope_items(channel_id)
     sealed = sealed_item_keys(items)
     gap = agent_gap_keys(channel["agent_id"], items)
     sealed_reason = "policy_changed:" + ",".join(sealed) if sealed else None
@@ -206,6 +210,7 @@ def turn_conditions(
     members: list[dict],
     actor_user_id: str,
     items: list[dict],
+    problems: dict[str, dict] | None = None,
 ) -> tuple[str, dict] | None:
     from app.chat.agent_conversations import conversations_enabled
     from src.chat_channels.config import channels_enabled
@@ -225,7 +230,8 @@ def turn_conditions(
         return "not_a_member", {}
     if not user_may_run_agent(actor_user_id, channel["agent_id"]):
         return "mention_requires_agent_access", {}
-    problems = member_problems(member_ids, items)
+    if problems is None:
+        problems = member_problems(member_ids, items)
     if actor_user_id in problems:
         reason = problems[actor_user_id]["reason"]
         if reason == REASON_CHAT_LOST:

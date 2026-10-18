@@ -559,15 +559,25 @@
    *  real change the reader missed, and notifies exactly like a live frame. */
   async function hydrate() {
     let sessions;
-    try {
-      const r = await fetch("/api/chat/sessions", {
-        headers: { "Content-Type": "application/json" },
-        credentials: "same-origin",
-      });
-      if (!r.ok) return;
-      sessions = await r.json();
-    } catch (_) {
-      return;
+    const seen = window.agnesSessionsSeen;
+    if (seen && (seen.at === 0 || Date.now() - seen.at < 5000)) {
+      try {
+        sessions = await seen.promise;
+      } catch (_) {
+        sessions = undefined;
+      }
+    }
+    if (sessions === undefined) {
+      try {
+        const r = await fetch("/api/chat/sessions", {
+          headers: { "Content-Type": "application/json" },
+          credentials: "same-origin",
+        });
+        if (!r.ok) return;
+        sessions = await r.json();
+      } catch (_) {
+        return;
+      }
     }
     if (!Array.isArray(sessions)) return;
     for (const s of sessions) {

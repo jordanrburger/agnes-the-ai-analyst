@@ -513,9 +513,9 @@ def _channel_ctx(channel_id: str, user: dict, *, require_readable: bool) -> tupl
     member = repo.get_member(channel_id, user["id"]) if channel is not None else None
     if channel is None or member is None:
         raise _error(404, "channel_not_found")
-    channel, cancelled = rules.reconcile_channel(channel_id)
-    channel_turns.schedule_revocation(cancelled)
     items = repo.list_scope_items(channel_id)
+    channel, cancelled = rules.reconcile_channel(channel_id, channel=channel, items=items)
+    channel_turns.schedule_revocation(cancelled)
     if require_readable:
         refusal = rules.readable_refusal(channel, user["id"], items)
         if refusal is not None:
@@ -682,7 +682,13 @@ def get_channel(channel_id: str, user: dict = Depends(_person)) -> dict:
     repo = chat_channel_repo()
     members = repo.list_members(channel_id)
     state = rules.evaluate_channel(channel, members, items)
-    ask_refusal = rules.turn_conditions(channel, members, user["id"], items)
+    ask_refusal = rules.turn_conditions(
+        channel,
+        members,
+        user["id"],
+        items,
+        problems=None if state.status in (rules.STATUS_SEALED, rules.STATUS_ARCHIVED) else state.problems,
+    )
     extra: dict[str, Any] = {
         "status": state.status,
         "member_count": len(members),
