@@ -245,9 +245,9 @@ public final class RefreshCoordinator: ObservableObject {
   }
 
   private func reconcileOpenConversation() {
-    guard let agentConversations, let sessionID = chat.sessionInfo?.sessionID,
-      let railSeq = agentConversations.agentPostSeq(forSession: sessionID)
-    else { return }
+    guard let agentConversations, let sessionID = chat.sessionInfo?.sessionID else { return }
+    chat.evaluateReadAck()
+    guard let railSeq = agentConversations.agentPostSeq(forSession: sessionID) else { return }
     Task { await chat.reconcileWatermark(sessionID: sessionID, railSeq: railSeq) }
   }
 

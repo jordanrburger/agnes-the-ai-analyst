@@ -74,6 +74,14 @@ public final class AgentConversationsModel: ObservableObject {
     return nil
   }
 
+  func readSeq(forSession sessionID: String) -> Int? {
+    for row in rows {
+      if row.sessionID == sessionID { return row.readSeq }
+      if let topic = row.topics.first(where: { $0.sessionID == sessionID }) { return topic.readSeq }
+    }
+    return nil
+  }
+
   public func title(forSession sessionID: String) -> String? {
     for row in rows {
       if row.sessionID == sessionID { return row.displayName }
@@ -153,6 +161,7 @@ public final class AgentConversationsModel: ObservableObject {
 
   public func acknowledge(sessionID: String, seq: Int, executable: URL) async -> Bool {
     guard availability == .available, let target = target(forSession: sessionID) else { return false }
+    if let readSeq = readSeq(forSession: sessionID), readSeq >= seq { return true }
     let epoch = workspaceEpoch
     do {
       try await cli.markThreadRead(executable: executable, target: target, seq: seq)
