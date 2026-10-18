@@ -1613,10 +1613,28 @@ CATALOG: dict[str, AuditEvent] = {
     "agent.admin_delete": AuditEvent(
         "agent.admin_delete", "mutation", "An admin deleted another user's agent profile (/admin/agents)."
     ),
+    "agent.admin_transfer": AuditEvent(
+        "agent.admin_transfer", "mutation", "An admin moved another user's agent profile to a new owner."
+    ),
     "agent.admin_tokens_revoke": AuditEvent(
         "agent.admin_tokens_revoke", "mutation", "An admin revoked every live agent token of another user's agent."
     ),
     "agent.update": AuditEvent("agent.update", "mutation", "An agent profile's configuration was updated."),
+    "agent.save_template": AuditEvent(
+        "agent.save_template", "mutation", "An agent profile was saved as a reusable agent template."
+    ),
+    "agent.duplicate": AuditEvent(
+        "agent.duplicate", "mutation", "A user made their own copy of an agent profile they can use."
+    ),
+    "agent_template.edit": AuditEvent(
+        "agent_template.edit", "mutation", "An owner edited an agent template's name, description or content."
+    ),
+    "agent_template.update_from_agent": AuditEvent(
+        "agent_template.update_from_agent",
+        "mutation",
+        "An owner copied an agent's current behaviour into the template saved from it.",
+    ),
+    "agent_template.delete": AuditEvent("agent_template.delete", "mutation", "An owner deleted an agent template."),
     "agent.tool_approvals.update": AuditEvent(
         "agent.tool_approvals.update",
         "mutation",

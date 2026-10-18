@@ -121,18 +121,22 @@ def test_a_share_on_a_leavers_agent_is_shown_as_paused(world):
     assert "paused while" not in ada
 
 
-def test_a_leavers_default_agent_is_not_counted_as_a_leftover(world):
-    """The seeded default is the account's chat identity: it cannot be deleted
-    and dies with the account. Listing it under a deactivated owner is true;
-    counting it in the strip would invite action on a row that offers none —
-    unless it still holds a live token, which IS actionable."""
-    from src.repositories import agents_repo
+def test_default_agents_are_not_listed_unless_a_leaver_left_a_live_token_on_one(world):
+    from src.repositories import access_token_repo, agents_repo
 
-    default = agents_repo().get_or_create_default("bo")
+    bo_default = agents_repo().get_or_create_default("bo")
     body = world["client"].get("/_legacy/admin/agents", headers=_auth(world["admin_token"], html=True)).text
-    row = body.split(f'data-agent-id="{default["id"]}"', 1)[1].split("</tr>", 1)[0]
-    assert 'data-owner="Left"' in row and "stays with the account" in row
-    assert "1 agent belongs to people who have left" in body  # still only Ticket triage
+    assert f'data-agent-id="{world["default_id"]}"' not in body
+    assert f'data-agent-id="{bo_default["id"]}"' not in body
+    assert "1 agent belongs to people who have left" in body
+
+    access_token_repo().create(
+        id="tok-bo-default", user_id="bo", name="d", token_hash="hdd", prefix="pdd", agent_id=bo_default["id"]
+    )
+    body = world["client"].get("/_legacy/admin/agents", headers=_auth(world["admin_token"], html=True)).text
+    row = body.split(f'data-agent-id="{bo_default["id"]}"', 1)[1].split("</tr>", 1)[0]
+    assert 'data-owner="Left"' in row and 'data-leaver="on"' in row
+    assert f'data-agent-id="{world["default_id"]}"' not in body
 
 
 # ─── the actions ─────────────────────────────────────────────────────────────
@@ -298,6 +302,84 @@ def test_reach_modes_default_to_selected_when_unset():
     assert {reach[k] for k in ("tables_mode", "plugins_mode", "connections_mode", "memory_mode")} == {"selected"}
 
 
+def _reach_row(reach: dict, **row) -> dict:
+    base = {"kind": "narrowed", "knowledge": 0, "plugins": 0}
+    return {"owner_name": "Dana Smith", "owner_state": "active", **row, "reach": {**base, **reach}}
+
+
+@pytest.mark.parametrize(
+    "reach, row, text, extra, facet",
+    [
+        ({"kind": "all"}, {}, "Everything Dana can reach", None, "Everything the owner can reach"),
+        (
+            {"knowledge": 3, "plugins": 3, "packages": 2, "collections": 1, "skills": 2, "connections": 1},
+            {},
+            "Only what Dana attached: 3 data sources, 2 skills, 1 connection",
+            None,
+            "Only what was attached",
+        ),
+        ({}, {}, "Nothing attached yet", None, "Nothing attached yet"),
+        (
+            {"tables_mode": "all", "memory_mode": "all"},
+            {},
+            "Everything Dana can reach in data and memory, nothing else",
+            None,
+            "Everything in some areas",
+        ),
+        (
+            {"skills": 1, "plugins": 1, "tables_mode": "all"},
+            {},
+            "Only what Dana attached: 1 skill",
+            "Plus everything Dana can reach in data",
+            "Only what was attached",
+        ),
+        ({"knowledge": 2}, {}, "Only what Dana attached: 2 items", None, "Only what was attached"),
+        (
+            {"kind": "all"},
+            {"owner_name": "Memory Curator", "owner_state": "system"},
+            "Everything Memory Curator can reach",
+            None,
+            "Everything the owner can reach",
+        ),
+        (
+            {"kind": "all"},
+            {"owner_name": None},
+            "Everything the owner can reach",
+            None,
+            "Everything the owner can reach",
+        ),
+    ],
+)
+def test_reach_words_match_the_react_admin_list(reach, row, text, extra, facet):
+    from app.services.admin_agents_inventory import reach_words
+
+    assert reach_words(_reach_row(reach, **row)) == {"text": text, "extra": extra, "facet": facet}
+
+
+def test_the_page_says_reach_in_plain_words(world):
+    from src.repositories import agents_repo
+
+    closed = {"plugins_mode": "selected", "connections_mode": "selected", "memory_mode": "selected"}
+    agents_repo().create(
+        id="ada-empty", owner_user_id="ada", name="Empty", slug="empty", tables_mode="selected", **closed
+    )
+    agents_repo().create(id="ada-tables", owner_user_id="ada", name="Tables", slug="tables", **closed)
+    body = world["client"].get("/_legacy/admin/agents", headers=_auth(world["admin_token"], html=True)).text
+
+    def row(agent_id: str) -> str:
+        return body.split(f'data-agent-id="{agent_id}"', 1)[1].split("</tr>", 1)[0]
+
+    assert "<span>Everything Ada can reach</span>" in row("ada-analyst")
+    assert 'data-reach="Everything the owner can reach"' in row("ada-analyst")
+    assert "<span>Nothing attached yet</span>" in row("ada-empty")
+    assert 'data-reach="Nothing attached yet"' in row("ada-empty")
+    assert "<span>Everything Ada can reach in data, nothing else</span>" in row("ada-tables")
+    assert 'data-reach="Everything in some areas"' in row("ada-tables")
+    assert "Narrowed" not in body and "pinned scope" not in body
+    for facet in ("Everything the owner can reach", "Only what was attached", "Everything in some areas"):
+        assert f'value="{facet}"' in body
+
+
 def test_the_default_agent_cannot_be_deleted_even_by_an_admin(world):
     resp = world["client"].delete(f"/api/admin/agents/{world['default_id']}", headers=_auth(world["admin_token"]))
     assert resp.status_code == 400
@@ -345,10 +427,7 @@ def test_show_only_these_filters_on_the_same_verdict_the_strip_counted(world):
     def row_for(agent_id: str) -> str:
         return body.split(f'data-agent-id="{agent_id}"', 1)[1].split("</tr>", 1)[0]
 
-    # Bo's tokenless default: a leaver's agent, but not one the strip counts.
-    bo_default = row_for(default["id"])
-    assert 'data-owner="Left"' in bo_default
-    assert 'data-leaver=""' in bo_default, "the tokenless default must not be in the filtered set"
+    assert f'data-agent-id="{default["id"]}"' not in body
 
     # Bo's token-bearing agent: counted, and in the filtered set.
     assert 'data-leaver="on"' in row_for("bo-reviewer")

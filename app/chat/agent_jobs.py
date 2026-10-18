@@ -127,6 +127,15 @@ def _run_terms(job: Mapping[str, Any], status: str, *, result: dict | None, erro
     return terms if terms is not None else (None, None)
 
 
+def _without_run_report(result: dict | None) -> dict | None:
+    answer = result.get("answer") if result else None
+    if not isinstance(answer, str):
+        return result
+    from app.chat.sources import strip_run_report_block
+
+    return {**result, "answer": strip_run_report_block(answer)}
+
+
 def finalize_job(
     job: Mapping[str, Any],
     generation: int | None,
@@ -144,7 +153,7 @@ def finalize_job(
         job["id"],
         generation,
         status,
-        result=result,
+        result=_without_run_report(result),
         error=error,
         run_status=run_status,
         run_fields=run_fields,

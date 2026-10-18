@@ -148,6 +148,12 @@ def connection_state_by_source(user: Any) -> dict[str, str]:
     return states
 
 
+def connection_fix_href(source_id: str) -> str:
+    from urllib.parse import quote
+
+    return f"/me/connections?source={quote(source_id, safe='')}"
+
+
 def library_connection_href(source_id: str) -> str:
     from urllib.parse import quote
 

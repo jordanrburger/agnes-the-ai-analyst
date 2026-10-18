@@ -683,6 +683,7 @@ from app.api.chat_channels import agent_router as chat_channels_agent_router
 from app.api.chat_channels import router as chat_channels_router
 from app.api.standing_instructions import router as standing_instructions_router
 from app.api.agent_sessions import router as agent_sessions_router
+from app.api.agent_templates import router as agent_templates_router
 from app.api.agent_tool_approvals import router as agent_tool_approvals_router
 from app.api.agent_triggers import public_router as agent_triggers_public_router
 from app.api.agent_triggers import router as agent_triggers_router
@@ -3729,6 +3730,7 @@ def create_app() -> FastAPI:
     app.include_router(tokens_admin_router)
     app.include_router(admin_service_accounts_router)
     app.include_router(agents_admin_router)
+    app.include_router(agent_templates_router)
     app.include_router(agent_instructions_router)
     app.include_router(agent_voice_router)
     app.include_router(voice_browser_router)
