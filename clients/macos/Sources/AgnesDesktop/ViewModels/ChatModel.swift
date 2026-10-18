@@ -41,6 +41,8 @@ public final class ChatModel: ObservableObject {
     didSet { if oldValue != selectedConversationID { selectionTicket &+= 1 } }
   }
   public private(set) var selectionTicket: UInt64 = 0
+  private var newSessionFlagSupport: [URL: Bool] = [:]
+  private(set) var agentThreadIDs: Set<String> = []
   @Published public private(set) var states: [String: ConversationState] = [:]
 
   // Live-connection state.
@@ -408,6 +410,7 @@ public final class ChatModel: ObservableObject {
   /// — otherwise `mergedByID` would repopulate the just-emptied rail with
   /// workspace A's rows.
   public func invalidateWorkspace() {
+    agentThreadIDs = []
     // Everything below is synchronous. The old child's records already
     // queued behind this call (a late SESSION, an answer, CLI_EXIT) carry
     // the old `connectionGeneration` and are dropped by `apply`'s check; a
@@ -480,7 +483,8 @@ public final class ChatModel: ObservableObject {
   public func reconcileSelectedConversation(with rows: [ConversationRow], listedAt ticket: UInt64?) {
     guard let id = selectedConversationID, !id.hasPrefix("new:") else { return }
     guard let fresh = rows.first(where: { $0.id == id }) else {
-      guard ticket == selectionTicket, deletedElsewhereNotice == nil else { return }
+      guard ticket == selectionTicket, !agentThreadIDs.contains(id), deletedElsewhereNotice == nil
+      else { return }
       deletedElsewhereNotice = Vocabulary.chatDeletedOnTheWeb
       disconnectIfStillConnected(to: controller)
       return
@@ -924,7 +928,7 @@ public final class ChatModel: ObservableObject {
     deletedElsewhereNotice = nil
 
     let key: String
-    let arguments: [String]
+    var arguments: [String]
     switch request {
     case .none:
       // Nothing to launch: `detach()` (already run by `transition(_:)`
@@ -964,6 +968,11 @@ public final class ChatModel: ObservableObject {
       // otherwise survive forever (each retry mints a fresh UUID).
       pruneIfEmpty(key)
       return
+    }
+
+    if case .new = request, await supportsNewSessionFlag(executable) {
+      arguments.append("--new")
+      guard generation == connectionGeneration else { return }
     }
 
     let launch = ChatLaunch(
@@ -1035,7 +1044,18 @@ public final class ChatModel: ObservableObject {
     }
   }
 
+  private func supportsNewSessionFlag(_ executable: URL) async -> Bool {
+    if let known = newSessionFlagSupport[executable] { return known }
+    let help = (try? await cli.chatHelpText(executable: executable)) ?? ""
+    let supported = help.contains("--new")
+    newSessionFlagSupport[executable] = supported
+    return supported
+  }
+
   private func adopt(_ info: ChatSessionInfo, key: String) {
+    if info.resumed, key.hasPrefix("new:") {
+      agentThreadIDs.insert(info.sessionID)
+    }
     // A brand-new conversation is keyed locally until SESSION names it.
     if key != info.sessionID {
       let carried = states[key] ?? ConversationState()

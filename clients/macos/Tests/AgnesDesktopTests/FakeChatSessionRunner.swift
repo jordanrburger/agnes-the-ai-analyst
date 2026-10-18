@@ -795,6 +795,8 @@ final class ChatTestCLI: AgnesCLIProviding, @unchecked Sendable {
     }
     return try result.get()
   }
+  var chatHelp = ""
+  func chatHelpText(executable: URL) async throws -> String { chatHelp }
   func agentCards(executable: URL) async throws -> [AgentCard] {
     let (shouldBlock, result) = lock.withLock { () -> (Bool, Result<[AgentCard], Error>?) in
       let block = _blockNextAgentCards

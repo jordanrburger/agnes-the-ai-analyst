@@ -89,7 +89,8 @@ agnes chat sessions pin|unpin|rename|archive|unarchive|delete <id> --json
 agnes chat sessions files <id> --json
 agnes chat sessions files download <id> <file-id> --to <path>
 agnes chat transcript <id> [--json]
-agnes chat --agent <slug> --jsonl
+agnes chat --help                                   (once per CLI: does it offer --new?)
+agnes chat --agent <slug> --jsonl [--new]           (New chat always passes --new when offered)
 agnes chat --session <session-id> --jsonl
 agnes chat --agent <slug> --once <prompt> --json    (Expert mode only)
 ```

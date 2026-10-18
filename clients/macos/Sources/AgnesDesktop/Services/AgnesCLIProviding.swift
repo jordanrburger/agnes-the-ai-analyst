@@ -69,6 +69,7 @@ public protocol AgnesCLIProviding: Sendable {
 
   // Agents and search (spec 5.7, 5.9)
   func agentCards(executable: URL) async throws -> [AgentCard]
+  func chatHelpText(executable: URL) async throws -> String
   func search(executable: URL, term: String, limit: Int) async throws -> SearchResponse
 }
 
@@ -468,6 +469,10 @@ public final class AgnesCLIClient: AgnesCLIProviding, @unchecked Sendable {
     if permanent { arguments.append("--permanent") }
     arguments.append("--json")
     _ = try await run(executable: executable, arguments: arguments)
+  }
+
+  public func chatHelpText(executable: URL) async throws -> String {
+    try await run(executable: executable, arguments: ["chat", "--help"]).standardOutput
   }
 
   public func agentCards(executable: URL) async throws -> [AgentCard] {
