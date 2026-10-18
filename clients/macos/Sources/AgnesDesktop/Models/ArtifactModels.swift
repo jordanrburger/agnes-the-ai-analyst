@@ -314,7 +314,15 @@ public struct ArtifactText: Equatable, Sendable {
 
   static func decode(_ value: JSONValue) -> ArtifactText {
     ArtifactText(
-      content: value["content"]?.stringValue ?? "", version: value["version"]?.intValue,
+      content: withoutHTMLComments(value["content"]?.stringValue ?? ""),
+      version: value["version"]?.intValue,
       truncated: value["truncated"]?.boolValue ?? false)
+  }
+
+  static func withoutHTMLComments(_ text: String) -> String {
+    text
+      .replacingOccurrences(
+        of: #"(?m)^[ \t]*<!--[\s\S]*?-->[ \t]*\n"#, with: "", options: .regularExpression)
+      .replacingOccurrences(of: #"[ \t]*<!--[\s\S]*?-->"#, with: "", options: .regularExpression)
   }
 }
