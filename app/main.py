@@ -4644,6 +4644,7 @@ _PUBLIC_API_PATHS = frozenset(
         # (see app/api/agent_triggers.py). It can never answer 403.
         "/api/v1/triggers/{trigger_id}/fire",
         "/api/issue-file-links/{issue_id}/{upload_id}/{expires}/{signature}",
+        "/api/issue-screenshot-links/{issue_id}/{expires}/{signature}",
     }
 )
 

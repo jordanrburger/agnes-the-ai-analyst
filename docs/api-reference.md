@@ -4569,6 +4569,16 @@ expired link, a deleted upload and missing bytes all answer the same `404`.
 Always `application/octet-stream` with `Content-Disposition: attachment`,
 `nosniff`, a sandboxing CSP and `Cache-Control: private, no-store`; every
 download writes an `issue.file_link_download` audit row.
+`GET /api/issue-screenshot-links/{issue_id}/{expires}/{signature}`
+(**no authentication**) shows a report's screenshot through the link the
+Google Chat operator mirror put on the card's **Screenshot** button (see
+[`issue-reporting.md`](issue-reporting.md)). `expires` is a Unix time 30 days
+after the report was mirrored and `signature` an HMAC-SHA256 over the report
+and the expiry, under a key separate from the file links above; a bad
+signature, an expired link, a deleted report and a report with no screenshot
+all answer the same `404`. Always the stored PNG as `image/png`, inline, with
+`nosniff`, a sandboxing CSP and `Cache-Control: private, no-store`; every view
+writes an `issue.screenshot_link_view` audit row.
 `GET /api/issues/{issue_id}/uploads/{upload_id}` (reporter or admin) streams
 one back with the same allowlist, headers and 404 posture as the inbound
 attachment route above. **A separate route segment from `/attachments/` on

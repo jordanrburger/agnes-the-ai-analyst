@@ -140203,6 +140203,63 @@
         ]
       }
     },
+    "/api/issue-screenshot-links/{issue_id}/{expires}/{signature}": {
+      "get": {
+        "description": "Show a report's screenshot through the signed link its chat mirror carried.\n\n**No login, on purpose.** The operator mirror posts each report to a team\nchat channel, and the people reading it are not the report's owner and\nmostly not admins, so the login-gated screenshot route answers them with a\nwall. The link is what lets them see the picture with one click. The trade\nis that whoever holds a copied URL can see the screenshot until the link\nexpires, 30 days after the report was mirrored. These guards bound that:\n\n* the path carries an HMAC-SHA256 signature over this report and the expiry,\n  under a key derived only for these links from the server's signing\n  secret (a different key from the support file links), compared in\n  constant time and checked BEFORE anything is read from the database;\n* a bad signature, an expired link, a deleted report and a missing file all\n  answer the same 404, so the route is no oracle for which ids exist;\n* only the stored PNG is ever served, as ``image/png`` with ``nosniff``, a\n  sandboxing CSP and ``Cache-Control: private, no-store``;\n* no session is read or written, and every view is audit-logged.",
+        "operationId": "view_linked_screenshot_api_issue_screenshot_links__issue_id___expires___signature__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "issue_id",
+            "required": true,
+            "schema": {
+              "title": "Issue Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "expires",
+            "required": true,
+            "schema": {
+              "title": "Expires",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "signature",
+            "required": true,
+            "schema": {
+              "title": "Signature",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "image/png": {}
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "View Linked Screenshot",
+        "tags": [
+          "issues"
+        ]
+      }
+    },
     "/api/issues": {
       "post": {
         "description": "Report a problem (any signed-in caller). Stored in the instance; a text\nsummary is mirrored to ``issues.webhook_url`` in the background.",
