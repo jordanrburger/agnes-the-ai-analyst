@@ -19,15 +19,17 @@ from typing import Literal
 
 import duckdb
 from fastapi import APIRouter, Depends, HTTPException, Query
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from app.api.table_docs import TableGotcha, normalize_gotchas, normalize_platforms
 from app.auth.access import _allowed_ids_for_user, can_access, is_unrestricted_admin, is_user_admin
 from app.auth.dependencies import _get_db, get_current_user
+from app.auth.elevation import elevation_paused
 from app.instance_config import get_stack_auto_membership
 from app.resource_types import ResourceType
 from app.services.stack_resolver import UNDELIVERABLE_STATUSES, StackResolver
 from src.rbac import get_accessible_ids
+from src.registry_view_name import display_name_for_registry_row
 from src.repositories import (
     data_packages_repo,
     memory_domains_repo,
@@ -36,6 +38,7 @@ from src.repositories import (
     usage_repo,
     user_stack_subscriptions_repo,
 )
+from src.sharepoint_access import turn_marks
 from src.sync_state_key import sync_state_row_for_registry_row
 
 logger = logging.getLogger(__name__)
@@ -49,7 +52,8 @@ class MemoryDomainItemSummary(BaseModel):
     content: str | None = None
     status: str | None = None
     revision: int | None = None
-    audience: str | None = None
+    scope: str | None = None
+    audience: str | None = Field(None, description="Deprecated: the same value as scope; removed in the next release.")
 
 
 class MemoryDomainDetailResponse(BaseModel):
@@ -84,8 +88,6 @@ def _emit_view(
 
 
 def _require_access(user: dict, rt: ResourceType, resource_id: str, conn) -> None:
-    if is_user_admin(user["id"], conn):
-        return
     if not can_access(user["id"], rt.value, resource_id, conn):
         raise HTTPException(
             status_code=403,
@@ -177,6 +179,7 @@ async def view_data_package(
 class DataPackageDetailTable(BaseModel):
     id: str
     name: str
+    display_name: str | None = None
     description: str | None = None
     query_mode: str = "local"
     source_type: str | None = None
@@ -231,6 +234,7 @@ def _package_detail(pkg: dict, user: dict, conn) -> DataPackageDetail:
             {
                 "id": tr["id"],
                 "name": tr["name"],
+                "display_name": display_name_for_registry_row(full or tr),
                 "description": full.get("description"),
                 "query_mode": full.get("query_mode") or "local",
                 "source_type": full.get("source_type"),
@@ -245,6 +249,8 @@ def _package_detail(pkg: dict, user: dict, conn) -> DataPackageDetail:
                 "sample_questions": full.get("sample_questions") or [],
             }
         )
+
+    tables.sort(key=lambda t: t["display_name"])
 
     badges: list[str] = []
     created_at = pkg.get("created_at")
@@ -306,7 +312,11 @@ def domain_item_audience(user, conn=None):
     from src.sharepoint_access.scope import read_scope_for_request
 
     if not isinstance(user, PRINCIPAL_TYPES) and isinstance(user, dict) and user.get("id"):
-        if is_user_admin(user["id"], conn) and not read_scope_for_request(user, conn).sp_active:
+        if (
+            is_user_admin(user["id"], conn)
+            and not elevation_paused(user["id"])
+            and not read_scope_for_request(user, conn).sp_active
+        ):
             return None
     return audience_for(user)
 
@@ -339,13 +349,15 @@ def domain_detail_payload(domain_id: str, user, conn=None) -> dict | None:
             "content": item.get("statement"),
             "status": item.get("status"),
             "revision": item.get("revision"),
-            "audience": item.get("audience"),
+            "scope": item.get("scope"),
+            "audience": item.get("scope"),
         }
         for item in sorted(
             items_in_domain(domain_id, domain_item_audience(user, conn)),
             key=lambda item: ((item.get("title") or "").lower(), item["id"]),
         )
     ]
+    turn_marks.note_memory_items(items)
     requirement: Literal["available", "required"] = "available"
     in_stack = False
     if conn is not None and viewer_id:
@@ -420,7 +432,7 @@ def memory_overview_payload(user: dict, conn) -> dict:
         d["id"]: {"items_count": counts.get(d["id"], 0), "slug": d["slug"]} for d in domains_repo.list(limit=10000)
     }
 
-    is_admin_view = is_user_admin(user["id"], conn)
+    is_admin_view = is_user_admin(user["id"], conn) and not elevation_paused(user["id"])
     auto_membership = get_stack_auto_membership()
     if is_admin_view and not auto_membership:
         browse_entries = resolver.browse_admin(user["id"], ResourceType.MEMORY_DOMAIN)

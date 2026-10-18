@@ -11,7 +11,7 @@ The [Library](/library) is where you see everything your agents can draw on: dat
 
 Open [Library](/library). It has two tabs:
 
-- **Knowledge**: what {{ brand }} *knows*. That means data packages, recipes, your files and artifacts, memory domains and, if your instance has them turned on, hosted apps.
+- **Knowledge**: what {{ brand }} *knows*. That means data packages, recipes, your files and artifacts, memory domains and, if your instance has them turned on, hosted apps and the tables those apps collect.
 - **Capabilities**: what your agents can *do*. That means skills, plugins, agent templates and connections to other systems (see [Skills and plugins](/documentation/skills-and-plugins)).
 
 Use the search box to find something by name or description. Open the **Filter** menu to narrow the list by type or source. Every row opens a detail page.
@@ -57,6 +57,12 @@ A package marked **Coming soon** is not published yet, so it cannot be copied to
 
 This choice only matters if you work with {{ brand }} from the command line or Claude Code, and it only affects speed, not access. In the web chat, your data is queried on the server either way.
 
+## Tables your apps collect
+
+If your instance runs hosted apps and an app saves what people submit into its own tables, those tables are listed in the [Library](/library) as **App table** rows, next to the data packages. A row shows the table's name, the app it belongs to (select the app to open its page), its description, how many columns and rows it has and who owns it. Search matches the table name, the app name and the column names. `agnes library show data_app_table <table>` prints the columns and their types and an example `agnes query` for the table.
+
+Only the app's owner, its collaborators and admins can see these rows and query these tables. Sharing the app itself does not share its tables, and a person without access sees nothing about them. To give more people the data, ask a package manager to add the table to a data package. You cannot add or remove an App table from your agents' stack, so the row has no **Add to my agents** button.
+
 ## Table detail pages
 
 To open a table, open its data package in the Library and select the table's name. On a phone the package lists each table as a card; **Details** on a card shows the table's notes and example questions. A table page shows:
@@ -89,7 +95,7 @@ A query over {{ brand }}'s own usage tables (sessions, telemetry, audit) returns
 
 ## Bringing a SharePoint folder up to date
 
-A collection fed by SharePoint is kept in sync in the background. When you have just added, changed or deleted files in a SharePoint folder and need {{ brand }} to know now, you can reindex that one folder yourself. You do not need to be an admin: reading the collection is enough.
+A collection fed by SharePoint is kept in sync in the background. When you have just added, changed or deleted files in a SharePoint folder and need {{ brand }} to know now, you can reindex that one folder yourself. You do not need to be an admin: reading the collection is enough. When your admin has switched SharePoint to the Document read model, you must also be able to open the folder itself in SharePoint; being able to open one file in it is not enough.
 
 1. Open the collection in the [Library](/library).
 2. Show only the folder: type the folder's path into the collection's search box, for example `Projects/Aurora`, and search.
@@ -107,6 +113,8 @@ What to know:
 - The button appears for a folder the collection already shows. For a brand-new folder with nothing in {{ brand }} yet, paste a link to it instead: in SharePoint, copy the folder's address from the browser or use **Copy link**, paste it into the collection's search box and search. The page shows that folder with the **Reindex folder** button. A link to a folder outside this collection, or to a file, is refused.
 - A big folder takes longer. Above about 5,000 files the page asks you to confirm when you click **Reindex folder**, saying it may take several minutes, and above about 50,000 that it may take hours; reindexing a subfolder is faster.
 - New files are searchable as soon as the reindex finishes. Facts in the knowledge graph and changes to who may see a file follow with the regular background processing.
+- Under the Document read model, new and changed files wait for a permission check before anyone finds them, usually a few minutes. The status says **Waiting for a permission check** instead of reloading the page. Afterwards each person finds only the files they may open in SharePoint.
+- Under the Document read model, the counts in the status and in the notice include only files you may read, also when you joined someone else's reindex, and the status and the notice name no folder or file. A folder you cannot open gets the same answer as a folder that does not exist.
 - Collections whose file paths are hidden (anonymised sources) do not offer this button.
 - A folder that the collection gets only through a whole SharePoint site, rather than through a library or a folder chosen by the admin, does not offer this button yet.
 
@@ -124,7 +132,7 @@ Everything in this section comes from this file alone. When another document you
 
 If there is nothing to show, the section says so, and why when it can: the file has not been read yet, extraction will be retried, the file had no readable text, or extraction failed. A file that is an exact copy of another document says so, and its facts appear on that document instead. Files you upload yourself into an ordinary collection are usually not read into the graph; their page then has no such section.
 
-The file list of a collection also says, under a file, when processing did not cover all of it. A spreadsheet or CSV is loaded as a table rather than read as text, so collection search finds it by its name only and its contents are queried as a table; a workbook with several sheets becomes one table per sheet, and a sheet that could not be loaded is named. An e-mail lists the attachments it skipped. An image that is still waiting says whether image transcription is disabled, no vision model is configured, or its last call failed. A scanned PDF with no text layer says so, because reading it needs OCR.
+The file list of a collection also says, under a file, when processing did not cover all of it. A spreadsheet or CSV is loaded as a table rather than read as text, so collection search finds it by its name only and its contents are queried as a table; a workbook with several sheets becomes one table per sheet, and a sheet that could not be loaded is named. An e-mail lists the attachments it skipped. An image that is still waiting says whether image transcription is disabled, no vision model is configured, or its last call failed. A scanned PDF with no text layer says so, because reading it needs OCR. A table that was saved but cannot be queried says so too, and when a re-ingest failed the same way, it says that re-ingesting will not help and the operator of your instance has to look at it.
 
 The section shows only what you are allowed to see. If a file was shared with you on its own, you see what that file says, but nothing from the other files in its collection. Some rows may then read **Unnamed**, when the graph cannot tell which name this particular file used.
 
@@ -132,7 +140,7 @@ Some collections from a connected source keep their facts at several access leve
 
 ### Spreadsheets and CSV files as tables
 
-A spreadsheet or CSV file uploaded to a collection becomes a table you can query. Anyone the table is granted to, and the person who uploaded the file, can query it under the name the catalog shows for it, in the chat or with `agnes query`. Access policies apply to it like to any other table.
+A spreadsheet or CSV file uploaded to a collection becomes a table you can query. Anyone the table is granted to, and the person who uploaded the file, can query it under the name the catalog shows for it, in the chat or with `agnes query`. Access policies apply to it like to any other table. Upload it from **+ Add**, **Upload a file** in the [Library](/library). It starts private to you: share the collection, or ask an admin to add the table to a data package. On an instance that shares admin uploads automatically, an admin's upload starts shared with Everyone.
 
 ## When a table is missing
 

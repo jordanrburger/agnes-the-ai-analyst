@@ -181,6 +181,22 @@ def test_query_allowed_with_package_grants_own_rows_only(gated):
     assert _count(resp) == 2
 
 
+def test_a_dry_run_of_an_internal_table_reports_the_same_row_scope_as_a_real_run(gated):
+    conn = get_system_db()
+    try:
+        _grant_usage_package(conn, ANALYST_ID)
+    finally:
+        conn.close()
+    sql = "SELECT COUNT(*) FROM agnes_sessions"
+    headers = _auth(gated["analyst_token"])
+
+    real = gated["client"].post("/api/query", json={"sql": sql}, headers=headers)
+    dry = gated["client"].post("/api/query", json={"sql": sql, "dry_run": True}, headers=headers)
+
+    assert dry.status_code == 200, dry.text
+    assert dry.json()["row_scope"] == real.json()["row_scope"] is not None
+
+
 def test_package_grant_does_not_widen_row_scope(gated):
     """A grantee must not see a colleague's rows — there is no
     "grantee sees everyone" tier (spec §"Agreed semantics")."""

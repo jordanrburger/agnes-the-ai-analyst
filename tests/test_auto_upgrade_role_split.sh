@@ -150,11 +150,48 @@ else
             echo "${FAKE_TAG_ID:-sha256:newimage000}"
             exit 0
             ;;
+        ps)
+            [ "${FAKE_GC_PS_FAIL:-0}" = "1" ] && exit 1
+            [ -n "${FAKE_GC_IN_USE:-}" ] && printf 'gc-container\n'
+            exit 0
+            ;;
         inspect)
+            if [ "${2:-}" = "-f" ] && [ "${3:-}" = "{{.Image}}" ]; then
+                printf '%s\n' ${FAKE_GC_IN_USE:-}
+                exit 0
+            fi
             echo "${FAKE_RUNNING_IMAGE_ID:-sha256:oldimage000}"
             exit 0
             ;;
         image)
+            if [ -n "${FAKE_GC_IMAGES:-}" ]; then
+                last="${*: -1}"
+                case "${2:-} ${3:-} ${4:-}" in
+                    "inspect -f {{.Id}}")
+                        id=$(awk -v r="$last" '$1 == r {print $2}' "$FAKE_GC_IMAGES")
+                        [ -n "$id" ] || id=$(awk -v r="$last" '$2 == r {print $2; exit}' "$FAKE_GC_IMAGES")
+                        if [ -n "$id" ]; then echo "$id"; exit 0; fi
+                        echo "Error response from daemon: No such image: $last" >&2
+                        exit 1
+                        ;;
+                    "inspect -f {{len .RepoTags}}")
+                        awk -v i="$last" '$2 == i {n++} END {print n + 0}' "$FAKE_GC_IMAGES"
+                        exit 0
+                        ;;
+                    "ls -q --no-trunc")
+                        awk -v r="$last" '$1 == r {print $2}' "$FAKE_GC_IMAGES"
+                        exit 0
+                        ;;
+                    "ls --digests --no-trunc")
+                        exit 0
+                        ;;
+                    "ls --no-trunc --format")
+                        awk -v r="$last" '{ref=$1; sub(/:[^:\/]*$/, "", ref)} ref == r {print $1, $2}' "$FAKE_GC_IMAGES"
+                        exit 0
+                        ;;
+                esac
+                exit 0
+            fi
             if [ "${2:-}" = "inspect" ]; then
                 echo ""
             fi
@@ -297,6 +334,8 @@ write_env() {
     local dir=$1 token=$2 apps_base=${3:-}
     {
         echo "AGNES_TAG=test-tag"
+        mkdir -p "$dir/state"
+        echo "STATE_DIR=$dir/state"
         echo "COMPOSE_FILE=docker-compose.yml:docker-compose.prod.yml:docker-compose.host-mount.yml"
         if [ -n "$token" ]; then
             echo "SCHEDULER_API_TOKEN=$token"
@@ -633,7 +672,10 @@ grep -qF "# self-update fresh-from-image" "$tmp/usr-local-bin/agnes-auto-upgrade
     || fail "I: the self-update must install the script shipped in the image"
 grep -q "self-update: replaced" "$transcript" \
     || fail "I: the self-update replacement must be logged"
-echo "OK: I — config files + self-update extract from the pinned image, config drift alone recreates"
+expected_hash=$(bash -c '. "$1" && agnes_config_hash "$2"' _ "$host_artifacts/scripts/ops/agnes-compose-file.sh" "$host_artifacts")
+[ "$(cat "$tmp/opt/agnes/state/config-hash" 2>/dev/null)" = "$expected_hash" ] \
+    || fail "I: the published config-hash must equal the hash of the image's /opt/agnes-host release files"
+echo "OK: I — config files + self-update extract from the pinned image, config drift alone recreates, config hash published"
 rm -rf "$tmp"
 
 # =====================================================================
@@ -883,6 +925,76 @@ grep -qF "docker compose up -d" "$transcript" \
 [ -f "$marker" ] \
     && fail "O: a tick with no drift must clear the stale defer marker, or the next drift inherits this wait"
 echo "OK: O — a vanished drift clears the deferral clock, not just a successful recreate"
+rm -rf "$tmp"
+
+run_scenario P
+app=ghcr.io/keboola/agnes-the-ai-analyst
+kai=europe-west1-docker.pkg.dev/example/agnes-sidecars/kai-agent
+{
+    echo "KAI_AGENT_IMAGE=$kai:new"
+    echo "AGNES_EXTRACTION_WORKER_IMAGE=$app:worker-pin"
+    echo "AGNES_DATA_APPS_RUNTIME_IMAGE=example/data-app-runtime:1"
+} >> "$tmp/opt/agnes/.env"
+gc_images=$tmp/gc-images
+cat > "$gc_images" <<EOF
+$app:test-tag sha256:appcurrent
+$app:stable-old sha256:appstale
+$app:prev-running sha256:apprunning
+$app:worker-pin sha256:workerpin
+$app:alias-a sha256:multitag
+$app:alias-b sha256:multitag
+$kai:new sha256:kainew
+$kai:old sha256:kaiold
+example/data-app-runtime:1 sha256:runtime
+example/data-app-runtime:0 sha256:runtimeold
+EOF
+rc=0
+TRANSCRIPT="$transcript" CURL_CALLED="$curl_called_file" \
+    READYZ_STATE_DIR="$readyz_state_dir" \
+    FAKE_TOPOLOGY=single \
+    FAKE_GC_IMAGES="$gc_images" \
+    FAKE_GC_IN_USE="sha256:apprunning sha256:kainew" \
+    WEBHOOK_URL="" \
+    PATH="$fake_bin:$PATH" \
+    bash "$sandboxed" || rc=$?
+[ "$rc" -eq 0 ] || fail "P: the tick must exit 0 (got $rc)"
+grep -qxF "docker image rm sha256:appstale" "$transcript" \
+    || fail "P: the unused previous app tag must be removed"
+grep -qxF "docker image rm sha256:kaiold" "$transcript" \
+    || fail "P: the unused previous kai-agent tag must be removed"
+for kept in appcurrent apprunning workerpin multitag kainew runtime runtimeold; do
+    grep -qF "docker image rm sha256:$kept" "$transcript" \
+        && fail "P: sha256:$kept must never be removed"
+done
+[ "$(grep -c '^docker image rm ' "$transcript")" -eq 2 ] \
+    || fail "P: exactly the two superseded images may be removed"
+grep -qF "removed superseded image $app:stable-old" "$transcript" \
+    || fail "P: each removal must be logged with the tag it had"
+echo "OK: P — only unused, unconfigured single-tag images of the collected repositories are removed"
+rm -rf "$tmp"
+
+run_scenario Q
+echo "KAI_AGENT_IMAGE=europe-west1-docker.pkg.dev/example/agnes-sidecars/kai-agent:new" >> "$tmp/opt/agnes/.env"
+gc_images=$tmp/gc-images
+cat > "$gc_images" <<EOF
+ghcr.io/keboola/agnes-the-ai-analyst:test-tag sha256:appcurrent
+ghcr.io/keboola/agnes-the-ai-analyst:stable-old sha256:appstale
+EOF
+rc=0
+TRANSCRIPT="$transcript" CURL_CALLED="$curl_called_file" \
+    READYZ_STATE_DIR="$readyz_state_dir" \
+    FAKE_TOPOLOGY=single \
+    FAKE_GC_IMAGES="$gc_images" \
+    FAKE_GC_PS_FAIL=1 \
+    WEBHOOK_URL="" \
+    PATH="$fake_bin:$PATH" \
+    bash "$sandboxed" || rc=$?
+[ "$rc" -eq 0 ] || fail "Q: a failed inventory must not abort the tick (got $rc)"
+grep -qF "docker image rm" "$transcript" \
+    && fail "Q: without a container inventory nothing may be removed"
+grep -qF "docker compose up -d" "$transcript" \
+    || fail "Q: the upgrade must still proceed"
+echo "OK: Q — a failed container inventory removes nothing and the upgrade proceeds"
 rm -rf "$tmp"
 
 echo "OK"

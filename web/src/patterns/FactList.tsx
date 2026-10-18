@@ -3,14 +3,14 @@ import type { ReactNode } from 'react'
 export interface Fact {
   label: string
   value: ReactNode
-  tone?: 'warn'
+  tone?: 'warn' | 'danger'
   id?: string
   key?: string
 }
 
 export interface FactListProps {
   facts: Fact[]
-  layout?: 'rows' | 'grid'
+  layout?: 'rows' | 'grid' | 'columns'
 }
 
 function rowKeys(facts: Fact[]): string[] {

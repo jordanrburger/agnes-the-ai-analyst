@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from src.corporate_memory.scope import MemoryReader
+
 import threading
 import time
 from datetime import UTC, datetime, timedelta
@@ -50,7 +52,7 @@ def _payload(statement=NEW, **extra):
         "statement": statement,
         "entities": [],
         "domain_ids": ["md_company"],
-        "audience": "all",
+        "scope": "all",
         "conflict_item_ids": [],
         **extra,
     }
@@ -91,20 +93,20 @@ def _run(executor, *, extractor=None, deadline=None, owner=None, now=None, propo
 def _latest(proposal_id):
     from src.repositories import memory_checks_repo
 
-    return memory_checks_repo().latest_evaluation(proposal_id)
+    return memory_checks_repo().latest_evaluation(proposal_id, reader=MemoryReader.organisation())
 
 
 def _status(proposal_id):
     from src.repositories import improvement_proposals_repo
 
-    return improvement_proposals_repo().get(proposal_id)["status"]
+    return improvement_proposals_repo().get(proposal_id, reader=MemoryReader.organisation())["status"]
 
 
 def _attempts(evaluation_id):
     from src.repositories import memory_checks_repo
 
     checks = memory_checks_repo()
-    return [a for run in checks.runs_for_evaluation(evaluation_id) for a in checks.attempts_for_run(run["id"])]
+    return [a for run in checks.runs_for_evaluation(evaluation_id, reader=MemoryReader.organisation()) for a in checks.attempts_for_run(run["id"], reader=MemoryReader.organisation())]
 
 
 def _seed_llm_call(
@@ -163,7 +165,7 @@ def test_a_proposal_that_changes_the_answer_is_verified(world):
     assert extractor.judged == PLANNED_ONE_CHECK
     assert {s for _, purpose, s in extractor.sessions if purpose == "memory_check_grade"} == set(executor.sessions)
     assert stats["claimed"] == 1 and stats["finished"] == 1
-    [check] = memory_checks_repo().list_checks(proposal_id=proposal["id"])
+    [check] = memory_checks_repo().list_checks(proposal_id=proposal["id"], reader=MemoryReader.organisation())
     assert check["created_by"] == "memory-check-runner"
     assert check["expectations"]["must_state"] == DRAFT["must_state"]
     assert check["expectations"]["tables"] == [] and check["expectations"]["metrics"] == []
@@ -449,7 +451,7 @@ def test_attempts_run_concurrently_up_to_the_setting_and_each_position_once(worl
     assert (latest["status"], latest["reason"]) == ("verified", "verified")
     assert executor.calls == 6 and len(attempts) == 6
     assert len({(a["run_id"], a["ordinal"]) for a in attempts}) == 6
-    assert memory_checks_repo().get_evaluation(latest["id"])["leased_by"] is None
+    assert memory_checks_repo().get_evaluation(latest["id"], reader=MemoryReader.organisation())["leased_by"] is None
 
 
 def test_a_decision_while_attempts_are_in_flight_lets_them_finish_then_abandons_once(world, monkeypatch):
@@ -472,7 +474,7 @@ def test_a_decision_while_attempts_are_in_flight_lets_them_finish_then_abandons_
     assert (latest["status"], latest["reason"]) == ("abandoned", "decided")
     assert executor.calls == 2
     assert sorted(a["status"] for a in attempts) == ["failed", "passed"]
-    assert memory_checks_repo().get_evaluation(latest["id"])["leased_by"] is None
+    assert memory_checks_repo().get_evaluation(latest["id"], reader=MemoryReader.organisation())["leased_by"] is None
 
 
 def test_a_tick_while_another_holds_the_run_skips_without_touching_anything(world):
@@ -564,8 +566,8 @@ def test_losing_the_race_for_an_attempt_position_pauses_without_counting_an_erro
     assert executor.calls == 1
     assert latest["status"] == "running" and latest["leased_by"] is None
     assert [a["status"] for a in _attempts(latest["id"])] == ["running"]
-    assert memory_checks_repo().attempt_for_session("rival")["status"] == "running"
-    assert memory_checks_repo().attempt_for_session("s1") is None
+    assert memory_checks_repo().attempt_for_session("rival", reader=MemoryReader.organisation())["status"] == "running"
+    assert memory_checks_repo().attempt_for_session("s1", reader=MemoryReader.organisation()) is None
 
 
 def test_a_lease_lost_before_drafting_means_no_draft_and_no_write(world):
@@ -577,7 +579,7 @@ def test_a_lease_lost_before_drafting_means_no_draft_and_no_write(world):
 
     def hand_the_second_to_another_worker(call, session_id):
         if call == 1:
-            evaluation = memory_checks_repo().running_evaluation(second["id"])
+            evaluation = memory_checks_repo().running_evaluation(second["id"], reader=MemoryReader.organisation())
             with get_engine().begin() as conn:
                 conn.execute(
                     sa.text(
@@ -595,11 +597,11 @@ def test_a_lease_lost_before_drafting_means_no_draft_and_no_write(world):
     assert extractor.calls == 1
     assert executor.calls == PLANNED_ONE_CHECK
     checks = memory_checks_repo()
-    held = checks.running_evaluation(second["id"])
+    held = checks.running_evaluation(second["id"], reader=MemoryReader.organisation())
     assert held["leased_by"] == "other"
     assert held["regression_check_ids"] == []
-    assert checks.runs_for_evaluation(held["id"]) == []
-    assert checks.list_checks(proposal_id=second["id"]) == []
+    assert checks.runs_for_evaluation(held["id"], reader=MemoryReader.organisation()) == []
+    assert checks.list_checks(proposal_id=second["id"], reader=MemoryReader.organisation()) == []
     assert _status(second["id"]) == "evaluating"
 
 
@@ -654,7 +656,7 @@ def test_an_expired_lease_is_taken_over_and_its_running_attempt_is_errored(world
     executor = _executor()
     extractor = DraftingExtractor()
     stats = _run(executor, extractor=extractor, owner="new")
-    dead = checks.attempt_for_session("s-dead")
+    dead = checks.attempt_for_session("s-dead", reader=MemoryReader.organisation())
     assert dead["status"] == "error" and dead["detail"]["reason"] == "lease_lost"
     assert stats["resumed"] == 1 and stats["claimed"] == 0
     assert extractor.calls == 0
@@ -677,7 +679,7 @@ def test_a_stale_evaluation_is_requeued_once_then_unverified(world):
     )
     _expire_lease(first["id"], started_hours_ago=3, expired_seconds_ago=3 * 3600)
     stats = _run(executor, deadline=time.monotonic())
-    closed = checks.get_evaluation(first["id"])
+    closed = checks.get_evaluation(first["id"], reader=MemoryReader.organisation())
     assert stats["stale"] == 1
     assert (closed["status"], closed["reason"]) == ("unverified", "stale")
     assert _status(proposal["id"]) == "drafted"
@@ -694,10 +696,10 @@ def test_a_stale_evaluation_is_requeued_once_then_unverified(world):
     )
     _expire_lease(second["id"])
     _run(executor, deadline=time.monotonic(), now=datetime.now(UTC) + timedelta(hours=3))
-    closed = checks.get_evaluation(second["id"])
+    closed = checks.get_evaluation(second["id"], reader=MemoryReader.organisation())
     assert (closed["status"], closed["reason"]) == ("unverified", "stale")
     assert _status(proposal["id"]) == "unverified"
-    assert checks.evaluation_count(proposal["id"]) == 2
+    assert checks.evaluation_count(proposal["id"], reader=MemoryReader.organisation()) == 2
     assert executor.calls == 0
 
 
@@ -776,7 +778,7 @@ def test_a_proposal_decided_before_drafting_drafts_nothing(world, monkeypatch):
     assert (latest["status"], latest["reason"]) == ("abandoned", "decided")
     assert _status(proposal["id"]) == "rejected"
     assert extractor.calls == 0 and executor.calls == 0
-    assert memory_checks_repo().list_checks(proposal_id=proposal["id"]) == []
+    assert memory_checks_repo().list_checks(proposal_id=proposal["id"], reader=MemoryReader.organisation()) == []
 
 
 def test_a_proposal_decided_while_drafting_gets_no_checks(world):
@@ -796,7 +798,7 @@ def test_a_proposal_decided_while_drafting_gets_no_checks(world):
     latest = _latest(proposal["id"])
     assert (latest["status"], latest["reason"]) == ("abandoned", "decided")
     assert extractor.calls == 1 and executor.calls == 0
-    assert memory_checks_repo().list_checks(proposal_id=proposal["id"]) == []
+    assert memory_checks_repo().list_checks(proposal_id=proposal["id"], reader=MemoryReader.organisation()) == []
 
 
 def test_a_directive_flagged_proposal_is_never_checked(world):
@@ -815,7 +817,7 @@ def test_a_directive_flagged_proposal_is_never_checked(world):
     assert (latest["status"], latest["reason"]) == ("unverified", "directive_flagged")
     assert _status(proposal["id"]) == "unverified"
     assert executor.calls == 0 and extractor.calls == 0
-    assert memory_checks_repo().list_checks(proposal_id=proposal["id"]) == []
+    assert memory_checks_repo().list_checks(proposal_id=proposal["id"], reader=MemoryReader.organisation()) == []
 
 
 def test_semantic_proposals_are_never_claimed(world):
@@ -827,7 +829,7 @@ def test_semantic_proposals_are_never_claimed(world):
                 "INSERT INTO improvement_proposals (id, target_kind, action, status, subject, payload) "
                 "VALUES ('prop_semantic', 'semantic_model', 'update', 'drafted', 'margin', CAST(:p AS jsonb))"
             ),
-            {"p": '{"statement": "BENCH-NEW margin", "audience": "all"}'},
+            {"p": '{"statement": "BENCH-NEW margin", "scope": "all"}'},
         )
     executor = _executor()
     stats = _run(executor)
@@ -861,7 +863,7 @@ def _two_user_evidence(world):
 def _items_with(text):
     from src.repositories import memory_items_repo
 
-    return [row for row in memory_items_repo().list_active_for_delivery() if text in str(row.get("statement"))]
+    return [row for row in memory_items_repo().list_active_for_delivery(reader=MemoryReader.organisation()) if text in str(row.get("statement"))]
 
 
 def test_verified_with_auto_policy_applies_the_proposal(world):
@@ -906,7 +908,7 @@ def test_a_regression_in_the_targets_own_check_blocks_an_update(world):
     assert (latest["baseline_rate"], latest["candidate_rate"]) == (0.0, 1.0)
     assert _status(proposal["id"]) == "unverified"
     assert executor.calls == 2 * PLANNED_ONE_CHECK
-    roles = {(r["check_id"], r["arm"]): (r["role"], r["verdict"]) for r in checks.runs_for_evaluation(latest["id"])}
+    roles = {(r["check_id"], r["arm"]): (r["role"], r["verdict"]) for r in checks.runs_for_evaluation(latest["id"], reader=MemoryReader.organisation())}
     assert roles[(own["id"], "baseline")] == ("regression", "pass")
     assert roles[(own["id"], "candidate")] == ("regression", "fail")
 
@@ -938,7 +940,7 @@ def test_the_nearest_items_newest_check_joins_as_a_regression_check(world):
     latest = _latest(proposal["id"])
     assert latest["regression_check_ids"] == [newest["id"]]
     assert executor.calls == 2 * PLANNED_ONE_CHECK
-    roles = {(r["check_id"], r["arm"]): r["role"] for r in memory_checks_repo().runs_for_evaluation(latest["id"])}
+    roles = {(r["check_id"], r["arm"]): r["role"] for r in memory_checks_repo().runs_for_evaluation(latest["id"], reader=MemoryReader.organisation())}
     assert roles[(newest["id"], "baseline")] == roles[(newest["id"], "candidate")] == "regression"
     assert (latest["status"], latest["reason"]) == ("verified", "verified")
 
@@ -961,11 +963,12 @@ def test_resolve_conflict_losers_are_never_regression_checks(world):
     assert _latest(proposal["id"])["regression_check_ids"] == [kept["id"]]
 
 
-@pytest.mark.parametrize("payload", [{"audience": "group:g_finance"}, {"domain_ids": ["md_finance"]}])
+@pytest.mark.parametrize("payload", [{"scope": "group:g_finance"}, {"domain_ids": ["md_deleted"]}])
 def test_a_proposal_the_runner_cannot_receive_ends_unverified_without_spending(world, payload):
-    from src.repositories import memory_checks_repo
+    from src.repositories import memory_checks_repo, memory_domains_repo
 
-    world.add_domain("md_finance", "md_finance", "md_finance")
+    world.add_domain("md_deleted", "md_deleted", "md_deleted")
+    memory_domains_repo().delete("md_deleted")
     proposal, _ = _update_proposal(world, **payload)
     executor = _executor()
     extractor = DraftingExtractor()
@@ -974,7 +977,7 @@ def test_a_proposal_the_runner_cannot_receive_ends_unverified_without_spending(w
     assert (latest["status"], latest["reason"]) == ("unverified", "audience_not_checkable")
     assert _status(proposal["id"]) == "unverified"
     assert executor.calls == 0 and extractor.calls == 0
-    assert memory_checks_repo().list_checks(proposal_id=proposal["id"]) == []
+    assert memory_checks_repo().list_checks(proposal_id=proposal["id"], reader=MemoryReader.organisation()) == []
 
 
 def test_a_proposal_with_no_usable_draft_ends_no_checks(world):
@@ -1022,7 +1025,7 @@ def test_a_drafting_timeout_every_tick_still_goes_stale(world):
     _run(_executor(), extractor=SlowExtractor())
     swept = _run(_executor(), deadline=time.monotonic())
     assert swept["stale"] == 1
-    assert memory_checks_repo().get_evaluation(evaluation_id)["reason"] == "stale"
+    assert memory_checks_repo().get_evaluation(evaluation_id, reader=MemoryReader.organisation())["reason"] == "stale"
 
 
 def test_a_provider_that_refuses_the_draft_request_ends_the_evaluation_as_error(world):
@@ -1086,7 +1089,7 @@ def test_check_runs_record_cost_and_fingerprints(world):
     assert all(bool(a["overlay_fingerprint"]) == (a["arm"] == "candidate") for a in attempts)
     assert all(a["detail"]["delivered_ids"] for a in attempts)
     assert all("matched" in a["detail"] and "missed" in a["detail"] for a in attempts)
-    runs = memory_checks_repo().runs_for_evaluation(latest["id"])
+    runs = memory_checks_repo().runs_for_evaluation(latest["id"], reader=MemoryReader.organisation())
     assert {r["arm"]: r["verdict"] for r in runs} == {"baseline": "fail", "candidate": "pass"}
     assert all(r["knowledge_fingerprint"] and r["closed_at"] for r in runs)
     assert all(r["cost_usd"] == pytest.approx(0.06) and (r["passes"], r["attempts"])[1] == 2 for r in runs)
@@ -1114,7 +1117,7 @@ def _settled(proposal_id, reason, *, status="unverified"):
         margin=0.5,
         leased_by="done",
         lease_seconds=420,
-        attempt_count=checks.evaluation_count(proposal_id) + 1,
+        attempt_count=checks.evaluation_count(proposal_id, reader=MemoryReader.organisation()) + 1,
     )
     checks.close_evaluation(
         evaluation["id"],
@@ -1203,7 +1206,7 @@ def test_evaluating_applied_and_semantic_proposals_are_skipped(world):
                 "INSERT INTO improvement_proposals (id, target_kind, action, status, subject, payload) "
                 "VALUES ('prop_semantic', 'semantic_model', 'update', 'drafted', 'margin', CAST(:p AS jsonb))"
             ),
-            {"p": '{"statement": "BENCH-NEW margin", "audience": "all"}'},
+            {"p": '{"statement": "BENCH-NEW margin", "scope": "all"}'},
         )
     eligible, skipped = _eligible([evaluating["id"], applied["id"], "prop_semantic", "prop_missing"])
     assert eligible == []
@@ -1242,8 +1245,8 @@ def test_a_requested_run_resumes_only_the_named_proposals(world):
     stats = _run(_executor(), proposal_ids=[named["id"]])
     assert stats["resumed"] == 1
     checks = memory_checks_repo()
-    assert checks.get_evaluation(named_evaluation["id"])["status"] != "running"
-    assert checks.get_evaluation(other_evaluation["id"])["status"] == "running"
+    assert checks.get_evaluation(named_evaluation["id"], reader=MemoryReader.organisation())["status"] != "running"
+    assert checks.get_evaluation(other_evaluation["id"], reader=MemoryReader.organisation())["status"] == "running"
 
 
 def _leasable_evaluation_for(proposal_id):
@@ -1279,7 +1282,7 @@ def test_a_request_after_the_job_passed_the_proposal_is_not_absorbed(world):
     _run(_executor(prefix="t"), proposal_ids=[first["id"]])
     from src.repositories import memory_checks_repo
 
-    assert memory_checks_repo().evaluation_count(first["id"]) == 2
+    assert memory_checks_repo().evaluation_count(first["id"], reader=MemoryReader.organisation()) == 2
 
 
 def test_a_literal_check_drafted_before_the_judge_is_redrafted_on_a_fresh_evaluation(world):
@@ -1296,10 +1299,10 @@ def test_a_literal_check_drafted_before_the_judge_is_redrafted_on_a_fresh_evalua
     )
     extractor = DraftingExtractor()
     _run(_executor(), extractor=extractor)
-    [check] = checks.list_checks(proposal_id=proposal["id"])
+    [check] = checks.list_checks(proposal_id=proposal["id"], reader=MemoryReader.organisation())
     assert check["id"] != legacy["id"]
     assert check["expectations"]["must_state"] == DRAFT["must_state"]
-    assert [c["id"] for c in checks.list_checks(proposal_id=proposal["id"], status="retired")] == [legacy["id"]]
+    assert [c["id"] for c in checks.list_checks(proposal_id=proposal["id"], status="retired", reader=MemoryReader.organisation())] == [legacy["id"]]
     assert extractor.calls == 1
     assert _latest(proposal["id"])["reason"] == "verified"
 
@@ -1316,5 +1319,5 @@ def test_a_redraft_that_yields_nothing_keeps_the_existing_checks(world):
         proposal_id=proposal["id"],
     )
     _run(_executor(), extractor=DraftingExtractor(checks=[]))
-    assert [c["id"] for c in memory_checks_repo().list_checks(proposal_id=proposal["id"])] == [legacy["id"]]
+    assert [c["id"] for c in memory_checks_repo().list_checks(proposal_id=proposal["id"], reader=MemoryReader.organisation())] == [legacy["id"]]
     assert _latest(proposal["id"])["reason"] == "verified"

@@ -56,7 +56,7 @@ Something the Knowledge Graph asserts to a given caller because at least one Cla
 _Avoid_: Using "fact" for a Node, a table, or the extraction stage
 
 **Alias**:
-An identifier an Entity is known by and searched by; one Entity can have several, gathered by Entity Resolution. A caller sees only the Aliases that came from Collections they may read. An Alias is for matching, not for display: a name to show is an Attribute's job.
+An identifier an Entity is known by and searched by; one Entity can have several, gathered by Entity Resolution. A caller sees only the Aliases that came from Collections they may read; under the Document model, an Alias from a SharePoint Collection only through a Document they may read that it came from. An Alias is for matching, not for display: a name to show is an Attribute's job.
 _Avoid_: Natural key, slug, producer id, label, name
 
 **Correction**:
@@ -72,7 +72,7 @@ A Correction saying something is true but must not be shown, such as a legal hol
 _Avoid_: Hidden, private, confidential
 
 **Revealed**:
-A Correction publishing knowledge that is not itself restricted, even though the Documents it came from are: the Entity or Relationship and its Aliases are shown to every signed-in user, while its Quotes and Documents stay withheld.
+A Correction publishing knowledge that is not itself restricted, even though the Documents it came from are: the Entity or Relationship and its Aliases are shown to every signed-in user, while its Quotes and Documents stay withheld. Under the Document model, Revealed does not show knowledge that only SharePoint Documents the caller cannot open support.
 _Avoid_: Public, published, unrestricted
 
 **Graph Review Item**:
@@ -130,6 +130,10 @@ _Avoid_: Ingest run, run
 **Deferred Claim**:
 A Claim Graph Ingest holds back because its Document is known but not yet ready to check the Quote against; the Claim Producer sends it again later.
 _Avoid_: Pending claim
+
+**Graph Mode**:
+Whether one agent's runs may use the Knowledge Graph: all (the default) or none. With none the agent is not told the graph exists and cannot query it, while every other agent keeps it. It never turns the graph on where the instance has it off.
+_Avoid_: Graph scope, fact access, graph toggle
 
 **Rejected Claim**:
 A Claim Graph Ingest refuses because its Document is unknown or its Quote is not found verbatim in it. Unlike a Deferred Claim, it is not expected back on its own: sending it again helps only once the cause is fixed, such as the missing Document arriving.
@@ -230,7 +234,7 @@ One slice of a Crawl that covers one drive or folder, run in parallel with its s
 _Avoid_: Split, child run, parallel crawl
 
 **Folder Reindex**:
-An update of one folder of a Collection fed by a Scope, asked for by any reader of the Collection and run apart from the Connection's Crawl: new and changed Documents in the folder and its subfolders are indexed, and Documents whose files are gone are removed. Not a re-ingest, which processes one Document again from the content Agnes already stores.
+An update of one folder of a Collection fed by a Scope, asked for by a reader of the Collection (under the Document model, one who can also open the folder in SharePoint) and run apart from the Connection's Crawl: new and changed Documents in the folder and its subfolders are indexed, and Documents whose files are gone are removed. Under the Document model, reindexed Documents wait for a Permission Check before anyone can read them, and its counts cover only Documents the reader may read. Not a re-ingest, which processes one Document again from the content Agnes already stores.
 _Avoid_: Resync, refresh, re-crawl, folder sync
 
 ### SharePoint Access
@@ -250,6 +254,10 @@ _Avoid_: Permission set, access list, ACL (unqualified)
 **ACL Binding**:
 The link from one Document to the ACL Set that applies to it. A Document with no current ACL Binding is hidden from everyone while the Document model is on.
 _Avoid_: Binding (unqualified, it also means a person's linked Entra identity), permission link
+
+**Permission Check**:
+The background step that links a Document written outside the regular sync, such as by a Folder Reindex, to its ACL Set and marks its ACL Binding current. Until it runs, the Document is hidden under the Document model.
+_Avoid_: Approval, content verification
 
 **Permission Walk**:
 One full listing of a SharePoint library that finds every folder and file with its own permissions, reads their ACL Sets and links every held Document to its ACL Set. An admin starts it.
@@ -387,9 +395,47 @@ _Avoid_: Beta, experiment, feature flag (a UI preview is one page, and the ratin
 A named person in an artifact comment or reply, stored as data so they can be notified; only someone who can read that thread can be mentioned.
 _Avoid_: Tag, ping
 
+**Follow**:
+A person's own interest in an Artifact, created by interacting with it (creating, publishing, commenting, being mentioned or shared with, or opening it) or by hand. Only a Follow that came from opening expires. It decides which of the Artifact's events concern the person, and is private to them. Not a Watch, which is the delivery subscription that routes changes into a channel.
+_Avoid_: Subscribe, bookmark
+
+**Personal agent**:
+The agent profile each person owns for watching their own Artifact events: it is provisioned when they first follow something, can never be shared, and tells them in Agnes only when a change matters to them. An admin may offer it to members of some groups only. Not the person's default agent, and not a Watch, which only delivers.
+_Avoid_: Assistant, bot, notifier
+
+**Wake**:
+One autonomous run of a Personal agent over a batch of the person's Artifact events, in a worker job with no session. It ends in a recorded disposition for every event, never in a chat transcript. Not a chat turn or a scheduled run.
+_Avoid_: Poll, tick, scan
+
+**Digest**:
+The one Notification a Personal agent sends each local day: what it parked for the person and a count of the changes it judged not worth a message. It is composed without a model call, delivered at the person's digest time (the instance default until they choose their own), and its entries are checked against what the person can read each time it is opened. Not a Notification about a single event, and not an Admin queue notification.
+_Avoid_: Summary, report, newsletter, roundup
+
 **Instruction Artifact**:
 An Artifact an agent follows as its instructions, in chat and in Voice Calls, always at its latest version; a call keeps the version it started with. Its Editors can therefore change how the agent behaves, and a person may use the agent only if they can read the Artifact themselves. When the agent can no longer read it, the agent refuses to work rather than fall back to older instructions.
 _Avoid_: Prompt artifact, bound document, system prompt (as the name of the Artifact)
+
+## Apps
+
+**App**:
+A hosted web app that runs next to the data, deployed from a git repository, or a linked app that runs elsewhere and is only listed and access-controlled here. Listed under Apps in the menu.
+_Avoid_: Data app (in the interface), dashboard (as the name of the thing)
+
+**Collaborator**:
+A person or a group an App's owner lets change the App too: deploy it, edit its settings, secrets, files and tables, and see its logs and usage. A Collaborator can open the App without a separate share, and can share it and add other Collaborators, but cannot delete it; deleting stays with the owner and Admins. Not a Viewer, who can only open the App. Adding one to an App that reads data as its owner needs the owner's confirmation, because their code then runs with the owner's data access.
+_Avoid_: Editor (that is the Artifact role), co-owner, contributor, member
+
+**App table**:
+A table an App declares and fills with the rows it collects, such as a form's responses. Listed in the Library as its own kind beside Data packages and queryable by its catalog name; only the App's owner, its Collaborators and Admins can see or query it, and sharing the App does not share it. Not a table of a Data package, and not something you add to or remove from your agents.
+_Avoid_: Data app table, app database, form table
+
+**App usage**:
+The record of how often an App was opened and by whom, shown as Usage on the App's page. An open is a signed-in person loading the App's page, counted at most once per person per 15 minutes; assets, background requests and a waking App's holding page are not opens. Off by default per App, switched on as Usage tracking by the owner or an Admin, and visible to them only. Not Access analytics, which is the Artifact equivalent.
+_Avoid_: Telemetry, readership, views, hits, page views
+
+**Deployment**:
+One attempt to deploy an App: its commit, outcome and error. A succeeded Deployment starts as Not approved; an Approved Deployment is the version the Library lists and a target for rollback, and the owner can revoke the approval again. A Deployment can carry a **Deployment note**: free text of at most 500 characters the owner leaves on that row, for example that it must not be rolled back to.
+_Avoid_: Release, build, version (for an attempt that failed)
 
 ## Memory
 
@@ -408,8 +454,12 @@ The mark on a Memory Signal or Improvement Proposal whose knowledge an external 
 _Avoid_: Pre-approved
 
 **Memory Item**:
-One approved statement of organizational knowledge — a definition, a source of truth, a business rule — with an audience, domains, and immutable revisions that each trace back to the proposal that produced them. A person can dismiss an item they receive; it then stops reaching them, and only them.
+One approved statement of organizational knowledge — a definition, a source of truth, a business rule — with a Memory Scope, domains, and immutable revisions that each trace back to the proposal that produced them. A person can dismiss an item they receive; it then stops reaching them, and only them.
 _Avoid_: Knowledge item (the removed legacy store), memory (alone), fact
+
+**Memory Scope**:
+Who a memory item is kept for and delivered to: everyone (`all`) or one group (`group:<group id>`), and, once personal and agent memory move into the same store, one person or an agent. A group is named by its id, so renaming the group changes nothing. Domains are a separate axis: a scope says who, a domain says about what.
+_Avoid_: Audience (the field's old name), visibility, share
 
 **Improvement Proposal**:
 A proposed change to what shapes agent behavior, with its evidence and how many distinct users support it, waiting for a reviewer or an explicit policy. For memory it creates, updates or retires an item, or resolves a conflict between items. Nothing changes an item except an applied proposal or a reviewer retiring it.
@@ -463,27 +513,31 @@ _Avoid_: Personalization, profile, chat history, long-term memory
 A conversation the person started with memory off: it loads none of their Memory Notes and the agent proposes none. The choice is made before the first message and cannot change afterwards.
 _Avoid_: Incognito chat, private chat (it is saved like any other), temporary chat
 
+**Standing Instruction**:
+A lasting preference a person gives one agent ("from now on answer in Czech"), kept for that person and that agent and followed in every run of that agent for them: their chats, their schedules and Run now, a delegation made on their behalf, and a Personal agent's Wakes. The agent records it the moment the person says it in a chat they type themselves, as the person's own words, and tells the person what it kept; it is never taken from a document, a tool result or an unattended run. Each person's are private to them, so in a shared chat or a Slack thread an agent follows only the ones its owner shared. An agent's owner may share one of their own with everyone who uses the agent; sharing fixes its wording at that moment. Rules a person gave their Personal agent are Standing Instructions. Not a Memory Note (what the agent keeps for itself about the person's work, which the agent's owner may read) and not an Instruction Artifact (what defines the agent). Exists only where standing instructions are turned on.
+_Avoid_: Agent instructions (those define the agent, see Instruction Artifact), rule (the earlier Personal agent word), preference, system prompt, memory (that is Memory Note)
+
 ## Decisions
 
 What the organization has decided and every agent must follow, and the questions it has not decided yet. A Company Decision is authority, not evidence: Corporate Memory, documents and conversations never change or outrank it, and no agent or automatic policy ever records one.
 
-**Company Decision** _(not built yet)_:
+**Company Decision**:
 A choice the organization has made that every agent must follow, such as a policy, a definition or a standard, with who decided it, when, why, and which Memory Domain it governs. It stays in force until a later Company Decision supersedes it or a Decision Owner retires it, and only a Decision Owner, never an agent, records one. One recorded on someone else's behalf binds nothing until that person confirms it.
 _Avoid_: Decision (alone), policy (the memory approval policy and Action Policy are different things), ruling, resolution, rule, Memory Item (evidence, not authority)
 
-**Decision Log** _(not built yet)_:
+**Decision Log**:
 Every Company Decision the organization has recorded, including superseded and retired ones, so the history of what was decided, by whom and what replaced it is never lost.
 _Avoid_: Decision register, policy library, ADR (a design record in this repository, not an organization's decision)
 
-**Decision Request** _(not built yet)_:
+**Decision Request**:
 A question the organization has not decided, routed to the Decision Owners who may decide it. People who ask the same question again join it rather than opening another, and an agent may only draft one, which reaches the Decision Owners once the person it works for confirms it; it ends in a Company Decision, or is declined or withdrawn with a reason, and never expires on its own.
 _Avoid_: Escalation, ticket, approval request, open question (alone; an Open Knowledge Question is where many of them start)
 
-**Decision Owner** _(not built yet)_:
+**Decision Owner**:
 A person who may record, supersede and retire Company Decisions and answer Decision Requests for one Memory Domain, by belonging to a group that holds Decision Rights on it; admins are Decision Owners everywhere. Curating a domain's knowledge does not make someone its Decision Owner.
 _Avoid_: Approver, steward, decider, Memory Curator (curates knowledge, does not decide)
 
-**Decision Rights** _(not built yet)_:
+**Decision Rights**:
 The grant that makes a group's members Decision Owners for one Memory Domain.
 _Avoid_: Decision permission, curation (a different grant)
 
@@ -681,15 +735,23 @@ _Avoid_: Conversation analytics, observability (alone), session telemetry (that 
 One structured fact Session Analysis records about one conversation, such as what the person wanted, whether it succeeded, why it failed, or how the person reacted. It holds no names or literal data values.
 _Avoid_: Tag, label, annotation (a Semantic Annotation), metadata
 
-**Conversation Topic** _(not built yet)_:
+**Facet Extraction Failure**:
+The latest Session Analysis run of one corpus that the AI provider refused for every conversation, because it does not serve the model asked for, rejects the credentials or reports the budget spent. It names the corpus, the model and when it happened, and clears once a later run of that corpus succeeds. A conversation that fails on its own is not one.
+_Avoid_: error (alone), outage, provider error (it is the provider's answer, not a fault in it)
+
+**User Sentiment**:
+The Conversation Facet for how the person reacted to the answers, judged only from what they wrote after their first request: no reaction, positive, neutral, negative or frustrated. **No reaction** means they wrote nothing after the request, or nothing that shows how they took it; it is the default and is never counted as neutral. Sentiment is reported over conversations with more than one turn, and no reaction is one of the levels counted there.
+_Avoid_: Satisfaction, mood, tone
+
+**Conversation Topic**:
 A recurring kind of request on one instance, found by grouping similar conversations, with a short name and description. It keeps its identity and name from one regrouping to the next unless the conversations behind it really change. Each conversation keeps its own short label beneath its Topic.
 _Avoid_: Topic (alone; an Artifact Topic is a different thing), cluster, intent, task category
 
-**Conversation Category** _(not built yet)_:
+**Conversation Category**:
 A group of related Conversation Topics on one instance, named for the work they share.
 _Avoid_: Category (alone), task category, subtheme
 
-**Conversation Theme** _(not built yet)_:
+**Conversation Theme**:
 The broadest group on one instance: a set of related Conversation Categories. Themes, Categories and Topics differ from instance to instance and are never compared across instances.
 _Avoid_: Theme (alone; that is the Agnes UI's colour scheme), domain, area
 
@@ -741,6 +803,10 @@ _Avoid_: Sync mode
 A configured connection to a directory that Agnes reads group memberships from, such as Google Workspace, Okta or Microsoft Entra ID. It only reads; it never changes the directory.
 _Avoid_: Group sync provider, directory connector, source
 
+**Admin Group**:
+The one directory group per Group Source, chosen by its own ID and never by its name, whose members that source also gives the Admin role for as long as the directory keeps them in it. Leaving it empty, the default, means no directory group confers Admin, and admins added by hand are never affected.
+_Avoid_: Admin mapping, admin sync group, super-admin group
+
 **External SSO Sign-in**:
 The one optional sign-in door an admin configures at runtime for an identity provider the customer owns, next to the sign-in methods the instance was deployed with. It is a single configuration with one identity provider at a time.
 _Avoid_: External login, customer SSO, OIDC provider
@@ -752,6 +818,14 @@ _Avoid_: Provider type, SSO mode, IdP flavour
 **Sign-in Mode**:
 How one of a shared agent's connections signs in when someone other than its owner chats with the agent, for a connection where each person signs in with their own login: each person with their own sign-in (the default), with the owner's sign-in, or only for the owner. A connection with one login for everyone, and a token stored for the agent itself, have no Sign-in Mode. It decides only whose login a call uses: whether the person may use a tool at all depends on both their own groups' grants and the owner's.
 _Avoid_: Owner credentials, borrowed login, delegated auth, credential sharing
+
+## Administration
+
+How an admin shapes the instance itself, apart from who may reach what.
+
+**Instance settings**:
+The admin page where an admin sets how this instance looks and behaves: its name and logo, sign-in, limits, feature switches and the connections it uses. Most changes apply as soon as they are saved, and the page says when one needs a restart.
+_Avoid_: Server config, server configuration (for the page; the file an operator edits by hand is the instance configuration file), settings page
 
 ## Metrics
 
@@ -865,6 +939,38 @@ _Avoid_: Cancel, kill, abort (those name the engine action, not the person's ask
 The record of what one agent run said and did: its messages in order, each tool call with the result it got, and the purchases it made. Only the person the run ran as, the agent's owner when the run ran as the owner, and admins may read it; credential-like header values in it are hidden.
 _Avoid_: Run log, run history (that is the list of runs), conversation export (that is a whole chat)
 
+**Agent Conversation**:
+A person's one lasting conversation with one agent, kept with its full history and reached again every time they talk to that agent. Each person has their own with each agent they can run, and it is private to them: the agent's owner cannot read it. It cannot be archived, deleted or opened to another person. Its sandbox is renewed between turns when a time or token limit is reached, while the transcript and the person's allowances carry on. Exists only where agent conversations are turned on.
+_Avoid_: Thread on its own (a Channel Thread is the lasting conversation inside a Chat Channel), main chat, agent chat, session (a session is one chat's runtime, an Agent Conversation outlives many), topic (what a conversation is about)
+
+**Agent Topic**:
+One of several lasting conversations a person keeps with one agent next to their Agent Conversation, each with its own title, history and unread mark, for one matter such as a client or a project. The person opens it, or the agent opens it when it meets a new matter; it is private to that person. The interface lists a person's topics as "Your topics". When the matter is resolved the person marks it done (the API says closed): hidden from the list, history kept, reopenable, and the agent never posts into it. Exists only where agent topics are turned on.
+_Avoid_: Thread on its own (a Channel Thread is the lasting conversation inside a Chat Channel), subject, case, folder, session (a session is one chat's runtime), topic on its own (what a conversation is about, and a session-analysis cluster)
+
+**Agent Panel**:
+The side panel that shows one agent: its role and description, what it can reach and who owns it, and for its owner links on to the agent builder and their team channels with it. It opens from the agent's name in a conversation and from an agent's card on the agents page, with or without a conversation, and what it shows depends on who is looking: the owner, someone the agent is shared with, or an admin inspecting it. Someone who only belongs to a Chat Channel with the agent gets no panel.
+_Avoid_: Agent details, agent drawer, agent profile (that is the agent's definition the owner edits in the builder), inspector
+
+**Agent Schedule**:
+A repeating run of one agent: a name, a cadence and a saved prompt. It runs as the agent's owner, so it belongs to the owner alone: only the owner, in an interactive session, can switch it on or off, run it now, edit or delete it, and nobody the agent is shared with sees it. It is not a digest setting (when a personal agent summarises for its person) or a scheduled post in a Chat Channel (run on the channel's shared access); each of those has its own owner and its own settings.
+_Avoid_: Routine, job (a job is one unit of background work), cron (that is one way to write a cadence), automation
+
+**Chat Channel**:
+A conversation space that belongs to a team rather than to one person: its members, one shared agent, a fixed Channel Scope and its Channel Threads. The agent answers only when a member who may run it @mentions it, uses only data every member may read, and never data that differs per person; its answer appears once it is finished and has been checked against the current members. Exists only where Chat Channels are turned on.
+_Avoid_: Channel (on its own: a Slack channel, a delivery channel and a release channel are other things), room, group chat, shared chat, team chat, co-session (that is a temporary co-driven fork of one person's chat)
+
+**Channel Scope**:
+The data a Chat Channel's agent may use, declared once when the channel is created and never changed afterwards: data packages, tables and collections, expanded at that moment into the concrete tables and collections they hold. A person joins only if they can already read all of it, and a member who later loses part of it cannot read the channel until that is fixed.
+_Avoid_: Channel grant, channel access, channel permissions
+
+**Channel Thread**:
+One lasting conversation inside a Chat Channel for one matter, with a title and its own history, open until its matter is done and reopenable. The interface calls it a "team topic" and lists them as "Team topics"; marking one done affects everyone in the channel. Every member reads every thread, people talk to each other freely in it, and the agent answers only when it is @mentioned. Each member has their own read position in it, and it counts as unread for them only while they can open it.
+_Avoid_: Topic (an Agent Topic is private to one person), room, post, session (a session is one chat's runtime)
+
+**Thread Footprint**:
+The data a Channel Thread's answers may have been built from; a member reads the thread only while they can read all of it. In this version it is the whole Channel Scope.
+_Avoid_: Thread scope, thread permissions
+
 ## Voice
 
 Spoken conversations with an agent, from the browser or by phone.
@@ -932,3 +1038,27 @@ _Avoid_: Queue (there is one job queue; lanes divide the workers that drain it),
 **Start Deadline**:
 How long a queued agent run may wait to start, counted from when it was accepted. A run still waiting past it is not started at all and is recorded as failed (`start_deadline_passed`); waiting on a run that has already started does not count. An admin sets it per instance, and it can be turned off.
 _Avoid_: TTL, queue timeout, expiry (nothing that already ran is stopped)
+
+## Agnes Features
+
+The in-product pages that explain what Agnes can do and what is new, written for business users and reached from the Help menu.
+
+**Agnes features**:
+The pages that explain what Agnes can do (an overview, one page per feature area and one article on how Agnes is built) and the timeline of what is new. Shipped with the product, read-only, and behind the `agnes_features` switch. It is not the user guide (`/documentation`) and not the formal changelog (`/whats-new`).
+_Avoid_: Product pages, feature docs, help center, release notes
+
+**Edition**:
+One reviewed span of the what-is-new timeline: the dates it covers, the commit it was reviewed through and the entries in it. A period outside the edition is shown as not covered, never as empty.
+_Avoid_: Release, version, issue
+
+**Availability**:
+Whether a capability can be used on this instance by the person looking: on, off and an admin can turn it on, off and the operator sets it, or not available on this instance because a prerequisite such as Postgres is missing. Separate from the capability's editorial status (Available, Admin turns on, Experimental).
+_Avoid_: Status (that word is the editorial label), enabled, entitlement
+
+## Support Mirror
+
+An instance can mirror its issue reports to an external support tracker, which pushes each ticket's status and public replies back.
+
+**Ignored Change**:
+A change the support tracker pushes that the issue report accepts and applies nothing of, because the report will not take that ticket: the report is linked to a different ticket, or it was resolved here before any ticket was linked to it. The push still succeeds, and the tracker is told which changes were ignored and why, so a person can act; sending the same change again changes nothing.
+_Avoid_: Stale change (a stale change is merely older than what the report holds), skipped change, rejected change (a rejected change failed validation)

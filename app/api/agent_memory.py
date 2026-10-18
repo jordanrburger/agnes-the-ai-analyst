@@ -44,6 +44,8 @@ before it, and before any `principal.agent[...]` dereference.
 
 from __future__ import annotations
 
+from src.corporate_memory.scope import MemoryReader
+
 import logging
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -188,7 +190,7 @@ def _capture_unconfirmed(
 ) -> dict[str, Any]:
     signals = memory_signals_repo()
     since = datetime.now(UTC) - timedelta(hours=1)
-    recent = signals.count_direct_since(origin="explicit_capture", user_id=user_id, since=since)
+    recent = signals.count_direct_since(origin="explicit_capture", user_id=user_id, since=since, reader=MemoryReader.organisation())
     if recent >= cfg.agent_memory_writes_per_hour:
         raise refuse(429, "memory_rate_limited")
     prepared = prepare_statement(content)
@@ -231,6 +233,17 @@ def _capture_unconfirmed(
     }
 
 
+def record_note_dependencies(memory_id: str, session_id: str | None) -> None:
+    from src.sharepoint_access.dependencies import SubjectKind, record, session_files
+
+    if not session_id:
+        record(SubjectKind.AGENT_MEMORY, memory_id, [])
+        return
+    files = session_files([session_id])
+    if not files.unknown:
+        record(SubjectKind.AGENT_MEMORY, memory_id, files.files)
+
+
 def write_memory(
     *,
     user_id: str,
@@ -247,6 +260,7 @@ def write_memory(
     client: str | None = None,
     client_session_id: str | None = None,
     surface: str | None = None,
+    always_pending: bool = False,
 ) -> dict[str, Any]:
     audit_session_id = session_id or ""
     provenance: dict[str, Any] = {"client": client, "client_session_id": client_session_id} if client else {}
@@ -329,7 +343,7 @@ def write_memory(
     if repo.count_pending(agent["id"]) >= cfg.agent_memory_max_pending:
         raise refuse(429, "memory_pending_full")
 
-    status = "pending" if scope == ORGANIZATION_SCOPE or mode != "auto" else "active"
+    status = "pending" if always_pending or scope == ORGANIZATION_SCOPE or mode != "auto" else "active"
     memory_id = str(uuid4())
     write_started_at = datetime.now(UTC)
     turn = read_turn(session_id) if session_id else None
@@ -350,6 +364,7 @@ def write_memory(
         client=client,
         client_session_id=client_session_id,
     )
+    record_note_dependencies(memory_id, session_id)
     flags = note_flags(content)
     _audit(
         action="agent.memory.write",

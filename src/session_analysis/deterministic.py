@@ -71,6 +71,57 @@ _VERY_SHORT_TURNS = 2
 _VERY_LONG_TURNS = 20
 
 
+_PROBE_MAX_CHARS = 100
+_PROBE_ECHO_MAX_WORDS = 4
+_PROBE_GREETING = (
+    r"(?:hi|hello|hey|hiya|howdy|yo|greetings|good (?:morning|afternoon|evening|day)"
+    r"|ahoj|čau|cau|nazdar|dobrý den|dobry den|hallo|hola|bonjour|ciao)"
+)
+_PROBE_CONNECTIVITY = (
+    r"(?:(?:are|r) (?:you|u) (?:there|alive|awake|online|working|up|ok)"
+    r"|(?:you|u) there|any(?:one|body) (?:there|home)"
+    r"|(?:is|does) (?:this|it) (?:work|working|on)|can you (?:hear|see|read) me"
+    r"|(?:just )?(?:a )?test(?:ing)?(?: (?:test(?:ing)?|\d+))*|this is (?:just )?a test|ping)"
+)
+_PROBE_ECHO = (
+    r"(?:please )?(?:reply|respond)(?: back)? (?:with|by saying) (?:exactly|only|just)"
+    r"(?: the (?:word|words|text|string|number|phrase))?[: ]+(?P<payload>.+)"
+)
+_PROBE_RE = re.compile(
+    rf"(?:{_PROBE_GREETING}(?: [^\W\d_]+)?"
+    rf"|(?:{_PROBE_GREETING}[ ,]+)?{_PROBE_CONNECTIVITY}"
+    rf"|{_PROBE_ECHO})"
+)
+_PROBE_PUNCTUATION_RE = re.compile(r"[!?.…,;:]+$")
+
+
+def _normalise_probe_text(text: str) -> str:
+    collapsed = " ".join(text.split()).strip().strip("\"'`“”‘’").strip()
+    return _PROBE_PUNCTUATION_RE.sub("", collapsed.lower()).strip()
+
+
+def is_probe(record: ConversationRecord) -> bool:
+    if record.tool_call_count or record.tool_names:
+        return False
+    if record.has_error or record.explicit_feedback_rating is not None or record.external_outcome_rating is not None:
+        return False
+    if any(m.role not in ("user", "assistant") for m in record.messages):
+        return False
+    user_messages = [m for m in record.messages if m.role == "user"]
+    if len(user_messages) != 1:
+        return False
+    raw = user_messages[0].content
+    if len(raw.strip()) > _PROBE_MAX_CHARS:
+        return False
+    match = _PROBE_RE.fullmatch(_normalise_probe_text(raw))
+    if match is None:
+        return False
+    payload = match.group("payload")
+    if payload is None:
+        return True
+    return len(payload.split()) <= _PROBE_ECHO_MAX_WORDS and not any(c in payload for c in ":?")
+
+
 @dataclass(frozen=True)
 class DeterministicFacets:
     conversation_language: str
@@ -78,6 +129,7 @@ class DeterministicFacets:
     tools_used: tuple[str, ...]
     tool_count_by_name: dict[str, int]
     tool_error_count: int
+    tool_error_count_by_name: dict[str, int]
     last_message_role: str | None
     assistant_responded_after_last_tool: bool
     final_assistant_message_complete: bool
@@ -179,6 +231,7 @@ def compute_deterministic(record: ConversationRecord) -> DeterministicFacets:
         tools_used=tuple(sorted(counts)),
         tool_count_by_name=dict(counts),
         tool_error_count=record.tool_error_count,
+        tool_error_count_by_name=dict(record.tool_error_count_by_name or {}),
         last_message_role=last_role,
         assistant_responded_after_last_tool=responded_after_tool,
         final_assistant_message_complete=final_complete,

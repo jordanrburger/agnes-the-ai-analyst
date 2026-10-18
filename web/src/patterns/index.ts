@@ -15,12 +15,44 @@ export {
   type CollapsibleListItem,
   type CollapsibleListProps,
 } from './CollapsibleList'
+export {
+  ActivityList,
+  type ActivityFeedProps,
+  type ActivityItem,
+  type ActivityListProps,
+  type ActivityRowItem,
+  type FeedStatus,
+} from './ActivityList'
+export {
+  clock,
+  dateTime,
+  dayAndClock,
+  daysFrom,
+  groupByPeriod,
+  momentText,
+  periodLabel,
+  relativeAgo,
+  shortDate,
+  sinceWord,
+  toDate,
+  weekday,
+  type MomentInput,
+  type MomentOptions,
+  type Period,
+} from './moment'
+export { ActorHeader, type ActorHeaderProps } from './ActorHeader'
 export { AppLink } from './AppLink'
 export {
+  BuilderLink,
   BuilderShell,
   builderErrorText,
   useBuilderConversation,
+  type BuilderBlocked,
   type BuilderConversation,
+  type BuilderLinkOption,
+  type BuilderLinkProps,
+  type BuilderPreview,
+  type BuilderShellContent,
   type BuilderShellProps,
   type BuilderTurnReply,
   type BuilderTurnRequest,
@@ -76,6 +108,8 @@ export {
 } from './DisplayMenu'
 export { ViewTabs, type ViewPlace, type ViewTab, type ViewTabsProps } from './ViewTabs'
 export { ToolbarButton, type ToolbarButtonProps } from './ToolbarButton'
+export { IconButton, InfoTip, type IconButtonProps } from './IconButton'
+export { DialogShell, type DialogShellProps } from './DialogShell'
 export {
   PageSkeleton,
   SkeletonBlock,
@@ -129,7 +163,7 @@ export { ListSearch, LongList, type ListSearchProps, type LongListProps } from '
 export { LogoOrMonogram, type LogoOrMonogramProps } from './LogoOrMonogram'
 export { BulkBar, type BulkAction, type BulkBarProps } from './BulkBar'
 export { ChoiceList, type ChoiceListItem, type ChoiceListProps } from './ChoiceList'
-export { Note, type NoteProps } from './Note'
+export { Note, type NoteAction, type NoteItem, type NoteProps } from './Note'
 export { OverflowMenu, type OverflowMenuItem, type OverflowMenuProps } from './OverflowMenu'
 export {
   PageHeader,
@@ -146,15 +180,42 @@ export {
   type PanelStepsProps,
 } from './PanelSteps'
 export { chatHref, PromptList, type PromptListProps } from './PromptList'
+export { LoadMore, type LoadMoreProps } from './LoadMore'
 export { Pager, type PagerProps } from './Pager'
 export { ReadMore, type ReadMoreProps } from './ReadMore'
 export { RelatedList, type RelatedItem, type RelatedListProps } from './RelatedList'
+export {
+  ResourceChip,
+  ResourceGroup,
+  type ResourceChipLogo,
+  type ResourceChipMoreProps,
+  type ResourceChipProps,
+  type ResourceGroupProps,
+  type ResourceKind,
+  type ResourceState,
+} from './ResourceChip'
 export { ResultDialog, type ResultDialogProps } from './ResultDialog'
+export {
+  ListRow,
+  type ListRowButtonProps,
+  type ListRowLinkProps,
+  type ListRowProps,
+} from './ListRow'
 export { QUICK_FILTER_THRESHOLD, foldText, matchesAllTerms } from './quickFilter'
 export { RowActions, type RowAction, type RowActionsProps } from './RowActions'
 export { SectionTabs, type SectionTab } from './SectionTabs'
 export { UrlTabs, type UrlTab, type UrlTabsProps, type UrlTabsSource } from './UrlTabs'
-export { SidePanel, type SidePanelProps } from './SidePanel'
+export {
+  SidePanel,
+  SidePanelSection,
+  type SidePanelBar,
+  type SidePanelProps,
+  type SidePanelSectionProps,
+  type SidePanelTab,
+  type SidePanelTabs,
+} from './SidePanel'
+export { SourceCard, type SourceCardNextStep, type SourceCardProps } from './SourceCard'
+export { SplitView, type SplitViewProps } from './SplitView'
 export {
   SideNav,
   SideNavPage,
@@ -170,8 +231,17 @@ export {
   type DateRangeValue,
 } from './DateRangeFilter'
 export { TimeRange, type TimeRangeOption, type TimeRangeProps } from './TimeRange'
+export { StatusMark, type StatusMarkProps } from './StatusMark'
+export {
+  isMutedTone,
+  RUN_FILTER_WORDS,
+  runStatus,
+  STATUS_WORDS,
+  type ReportKind as RunReportKind,
+  type StatusTone,
+} from './statusWords'
 export { TitleCell, type TitleCellProps } from './TitleCell'
-export { useNarrow } from './useNarrow'
+export { SPLIT_QUERY, useNarrow } from './useNarrow'
 export { sharedSection, type SharedSection } from './sharedToolbar'
 export {
   flatList,
@@ -181,3 +251,12 @@ export {
   type FlatList,
   type FlatOrdering,
 } from './sharedFlat'
+export { Timestamp, type TimestampProps } from './Timestamp'
+export {
+  formatAbsolute,
+  formatExact,
+  formatRelative,
+  formatTimestamp,
+  parseTimestamp,
+  type TimestampInput,
+} from './timeFormat'

@@ -1,8 +1,8 @@
-import { Badge, Link } from '@keboola/design'
+import { Badge } from '@keboola/design'
 import type { MouseEvent } from 'react'
-import type { Column } from '../../patterns'
+import { AppLink, Timestamp, type Column } from '../../patterns'
 import { metricPath } from '../metrics/url'
-import { fmtTime, stateBadge } from './state'
+import { stateBadge } from './state'
 import type { CertifiedQuery } from './types'
 import { certifiedQueryPath } from './url'
 
@@ -25,7 +25,7 @@ export function queryColumns(onOpen: (row: CertifiedQuery) => void): Column<Cert
       id: 'title',
       header: 'Title',
       cell: (row) => (
-        <Link
+        <AppLink
           href={certifiedQueryPath(row.slug)}
           onClick={(event) => {
             if (!isPlainClick(event)) return
@@ -34,7 +34,7 @@ export function queryColumns(onOpen: (row: CertifiedQuery) => void): Column<Cert
           }}
         >
           {row.title}
-        </Link>
+        </AppLink>
       ),
     },
     { id: 'slug', header: 'Slug', cell: (row) => <code>{row.slug}</code> },
@@ -42,7 +42,7 @@ export function queryColumns(onOpen: (row: CertifiedQuery) => void): Column<Cert
       id: 'metric',
       header: 'Metric',
       cell: (row) =>
-        row.metric_id ? <Link href={metricPath(row.metric_id)}>{row.metric_id}</Link> : '',
+        row.metric_id ? <AppLink href={metricPath(row.metric_id)}>{row.metric_id}</AppLink> : '',
     },
     {
       id: 'owner',
@@ -57,7 +57,7 @@ export function queryColumns(onOpen: (row: CertifiedQuery) => void): Column<Cert
     {
       id: 'certified',
       header: 'Certified at',
-      cell: (row) => fmtTime(row.certification.certified_at),
+      cell: (row) => <Timestamp value={row.certification.certified_at} />,
     },
   ]
 }

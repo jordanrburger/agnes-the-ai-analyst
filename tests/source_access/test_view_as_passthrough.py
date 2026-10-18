@@ -86,7 +86,8 @@ def test_cached_viewer_rows_of_passthrough_data_are_not_served_under_view_as(mon
 
 def test_view_as_over_service_data_is_not_refused_here(monkeypatch):
     live = _live(monkeypatch, passthrough=False)
-    live.refuse_view_as_passthrough(ARTIFACT, with_read_actor(TARGET, actor_user_id="u_admin", via="view_as_ticket"))
+    viewer = with_read_actor(TARGET, actor_user_id="u_admin", via="view_as_ticket")
+    assert live.refuse_view_as_passthrough(ARTIFACT, viewer) is None
 
 
 def test_no_viewer_token_is_minted_for_a_view_as_reader(monkeypatch):

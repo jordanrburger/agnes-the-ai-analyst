@@ -16,6 +16,7 @@ import hashlib
 import json
 import subprocess
 import uuid
+from datetime import UTC
 
 import pytest
 import yaml
@@ -33,11 +34,11 @@ def api_env(e2e_env, monkeypatch, shared_app):
     """Real user/token/group rows + TestClient(app), data_apps enabled."""
     from app.auth.jwt import create_access_token
     from src.db import get_system_db
-    from src.repositories.users import UserRepository
     from src.repositories.access_tokens import AccessTokenRepository
-    from src.repositories.user_groups import UserGroupsRepository
-    from src.repositories.user_group_members import UserGroupMembersRepository
     from src.repositories.resource_grants import ResourceGrantsRepository
+    from src.repositories.user_group_members import UserGroupMembersRepository
+    from src.repositories.user_groups import UserGroupsRepository
+    from src.repositories.users import UserRepository
 
     data_dir = e2e_env["data_dir"]
     monkeypatch.setenv("AGNES_VAULT_KEY", Fernet.generate_key().decode())
@@ -45,7 +46,7 @@ def api_env(e2e_env, monkeypatch, shared_app):
     state = data_dir / "state"
     state.mkdir(parents=True, exist_ok=True)
     (state / "instance.yaml").write_text(yaml.dump({"data_apps": {"enabled": True}}))
-    import app.instance_config as instance_config
+    from app import instance_config
 
     instance_config._instance_config = None
 
@@ -127,6 +128,10 @@ def client_as_user(api_env):
         def put(self, url, **kw):
             kw.setdefault("headers", headers)
             return c.put(url, **kw)
+
+        def patch(self, url, **kw):
+            kw.setdefault("headers", headers)
+            return c.patch(url, **kw)
 
         def delete(self, url, **kw):
             kw.setdefault("headers", headers)
@@ -393,10 +398,10 @@ def running_idle_app_with_token(api_env):
     """Like `running_idle_app`, but with a real service token attached —
     proves reap-idle's SLEEP transition must NOT revoke it (unlike explicit
     stop/delete): a sleeping app needs its token to wake later."""
+    from app.auth.jwt import create_access_token
     from src.db import get_system_db
     from src.repositories.access_tokens import AccessTokenRepository
     from src.repositories.data_apps import DataAppsRepository
-    from app.auth.jwt import create_access_token
 
     conn = get_system_db()
     try:
@@ -526,6 +531,40 @@ class TestCrud:
         r = client_as_user.post("/api/data-apps", json={"slug": "Bad_Slug", "name": "x"})
         assert r.status_code == 400
 
+    @pytest.mark.parametrize(
+        ("payload", "error"),
+        [
+            ({"name": ""}, "invalid_name"),
+            ({"name": "   "}, "invalid_name"),
+            ({"name": "x" * 101}, "invalid_name"),
+            ({"name": "ok", "description": "d" * 501}, "invalid_description"),
+        ],
+    )
+    def test_create_refuses_bad_name_and_description(self, client_as_user, payload, error):
+        r = client_as_user.post("/api/data-apps", json={"slug": "valid1", **payload})
+        assert r.status_code == 422
+        assert r.json()["detail"]["error"] == error
+        r = client_as_user.post(
+            "/api/data-apps",
+            json={
+                "slug": "valid2",
+                "repo_mode": "linked",
+                "external_url": "https://example.com/",
+                **payload,
+            },
+        )
+        assert r.status_code == 422
+        assert r.json()["detail"]["error"] == error
+
+    def test_create_accepts_name_and_description_at_the_limit(self, client_as_user):
+        r = client_as_user.post(
+            "/api/data-apps", json={"slug": "edge1", "name": f"  {'n' * 100}  ", "description": "d" * 500}
+        )
+        assert r.status_code == 201, r.text
+        assert client_as_user.get("/api/data-apps/edge1").json()["name"] == "n" * 100
+        assert client_as_user.patch("/api/data-apps/edge1", json={"description": "e" * 501}).status_code == 422
+        assert client_as_user.patch("/api/data-apps/edge1", json={"description": "e" * 500}).status_code == 200
+
     def test_reserved_slug_rejected(self, client_as_user):
         """ "detail" is a literal path segment the web UI's
         `GET /apps/detail/{slug}` route owns (app/web/router.py's
@@ -579,7 +618,7 @@ class TestCrud:
         assert row["url"] == "/apps/sh/"
 
     def test_feature_disabled_404s(self, api_env, monkeypatch):
-        import app.instance_config as instance_config
+        from app import instance_config
 
         original = instance_config._instance_config
         instance_config._instance_config = {**(original or {}), "data_apps": {"enabled": False}}
@@ -612,9 +651,9 @@ class TestDetailRbac:
         client_as_user.post("/api/data-apps", json={"slug": "rbac4", "name": "R"})
 
         from src.db import get_system_db
-        from src.repositories.user_groups import UserGroupsRepository
-        from src.repositories.user_group_members import UserGroupMembersRepository
         from src.repositories.resource_grants import ResourceGrantsRepository
+        from src.repositories.user_group_members import UserGroupMembersRepository
+        from src.repositories.user_groups import UserGroupsRepository
 
         conn = get_system_db()
         try:
@@ -636,9 +675,9 @@ class TestDetailRbac:
         client_as_user.post("/api/data-apps/sapp/drafts", json={"branch": "init"})
 
         from src.db import get_system_db
-        from src.repositories.user_groups import UserGroupsRepository
-        from src.repositories.user_group_members import UserGroupMembersRepository
         from src.repositories.resource_grants import ResourceGrantsRepository
+        from src.repositories.user_group_members import UserGroupMembersRepository
+        from src.repositories.user_groups import UserGroupsRepository
 
         conn = get_system_db()
         try:
@@ -877,7 +916,7 @@ class TestDeploy:
 
     def test_deploy_external_repo_with_sha_rejected(self, client_as_user, fake_runner, api_env):
         _seed_external_app(slug="eapp2", owner_id="owner1")
-        r = client_as_user.post("/api/data-apps/eapp2/deploy", json={"sha": "abc"})
+        r = client_as_user.post("/api/data-apps/eapp2/deploy", json={"sha": "abcdef0"})
         assert r.status_code == 400
         assert r.json()["detail"] == "external_repo_sha_unsupported"
         assert not fake_runner.up_calls
@@ -1027,7 +1066,7 @@ def _set_deploy_check_mode(mode):
     """Overrides `data_apps.deploy_checks` in-process the same way
     `test_feature_disabled_404s` overrides `enabled` — returns the ORIGINAL
     `_instance_config` for the caller to restore in a `finally`."""
-    import app.instance_config as instance_config
+    from app import instance_config
 
     original = instance_config._instance_config
     instance_config._instance_config = {**(original or {}), "data_apps": {"enabled": True, "deploy_checks": mode}}
@@ -1061,7 +1100,7 @@ class TestDeployCheck:
             assert not fake_runner.up_calls
             assert resolve_ref("badapp2", "agnes-live") == before
         finally:
-            import app.instance_config as instance_config
+            from app import instance_config
 
             instance_config._instance_config = original
 
@@ -1086,7 +1125,7 @@ class TestDeployCheck:
             assert r.json()["detail"]["error"] == "deploy_check_unavailable_external_repo"
             assert not fake_runner.up_calls
         finally:
-            import app.instance_config as instance_config
+            from app import instance_config
 
             instance_config._instance_config = original
 
@@ -1098,7 +1137,7 @@ class TestDeployCheck:
             assert r.status_code == 200, r.text
             assert "deploy_check" not in r.json()
         finally:
-            import app.instance_config as instance_config
+            from app import instance_config
 
             instance_config._instance_config = original
 
@@ -1355,9 +1394,9 @@ class TestSecrets:
         r = client_as_user.put("/api/data-apps/sec1/secrets", json={"secrets": {"API_KEY": "xyz"}})
         assert r.status_code == 200
 
+        from app.secrets_vault import decrypt_secret
         from src.db import get_system_db
         from src.repositories.data_apps import DataAppsRepository
-        from app.secrets_vault import decrypt_secret
 
         conn = get_system_db()
         try:
@@ -1366,6 +1405,7 @@ class TestSecrets:
             conn.close()
         assert row["secrets_enc"]
         decrypted = json.loads(decrypt_secret(row["secrets_enc"].encode("ascii")))
+        decrypted.pop("@meta", None)
         assert decrypted == {"API_KEY": "xyz"}
 
     def test_put_secrets_forbidden_for_stranger(self, client_as_user, client_as_other_user):
@@ -1399,9 +1439,9 @@ class TestReadiness:
         client_as_user.post("/api/data-apps/sapp/deploy", json={})
 
         from src.db import get_system_db
-        from src.repositories.user_groups import UserGroupsRepository
-        from src.repositories.user_group_members import UserGroupMembersRepository
         from src.repositories.resource_grants import ResourceGrantsRepository
+        from src.repositories.user_group_members import UserGroupMembersRepository
+        from src.repositories.user_groups import UserGroupsRepository
 
         conn = get_system_db()
         try:
@@ -1899,7 +1939,7 @@ class TestGitCredential:
         assert client_as_other_user.post("/api/data-apps/sapp/git-credential").status_code == 403
 
     def test_git_credential_feature_disabled_404s(self, api_env):
-        import app.instance_config as instance_config
+        from app import instance_config
 
         original = instance_config._instance_config
         instance_config._instance_config = {**(original or {}), "data_apps": {"enabled": False}}
@@ -1919,7 +1959,7 @@ class TestGitCredential:
         r = client_as_user.post("/api/data-apps/sapp/git-credential")
         assert r.status_code == 200, r.text
 
-        from datetime import datetime, timedelta, timezone
+        from datetime import datetime, timedelta
 
         from src.db import get_system_db
         from src.repositories.access_tokens import AccessTokenRepository
@@ -1934,9 +1974,9 @@ class TestGitCredential:
         expires_at = row["expires_at"]
         assert expires_at is not None
         if expires_at.tzinfo is None:
-            expires_at = expires_at.replace(tzinfo=timezone.utc)
+            expires_at = expires_at.replace(tzinfo=UTC)
 
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         assert now < expires_at <= now + timedelta(hours=24, minutes=1)
 
     def test_git_credential_uses_public_url_when_configured(self, client_as_user, seeded_repo_with_commit, monkeypatch):
@@ -2102,6 +2142,7 @@ class TestDrafts:
         d = client_as_user.post("/api/data-apps/sapp/drafts", json={"branch": "init"}).json()
         detail = client_as_user.get(f"/api/data-apps/{d['slug']}").json()
         assert "drafts" not in detail
+        assert detail["parent_slug"] == "sapp"
 
     def test_list_hides_drafts(self, client_as_user, seeded_repo_with_commit):
         d = client_as_user.post("/api/data-apps/sapp/drafts", json={"branch": "init"}).json()
@@ -2646,6 +2687,8 @@ class TestDeployWaitsForReadiness:
 
         r = client_as_user.post("/api/data-apps/sapp/deploy", json={})
         assert r.status_code == 200, r.text
+        assert r.json()["state"] == "running"
+        assert r.json()["ready"] is True
 
     def test_dead_for_longer_than_the_grace_fails_the_deploy(
         self, client_as_user, fake_runner, seeded_repo_with_commit, monkeypatch
@@ -2830,6 +2873,41 @@ class TestChatSessionGetsRelayUrlNotCredential:
         assert g.json()["git_clone_url"].startswith("http://agnes:")
 
 
+class TestMcpConnectorGetsPlainGitUrl:
+    @pytest.mark.parametrize(
+        ("endpoint", "payload", "expected_status"),
+        [("git-credential", None, 200), ("drafts", {"branch": "init"}, 201)],
+    )
+    def test_connector_mints_nothing(self, api_env, seeded_repo_with_commit, endpoint, payload, expected_status):
+        from src.repositories import access_token_repo
+
+        tokens = access_token_repo()
+        before = tokens.list_for_user("owner1")
+        response = api_env["client"].post(
+            f"/api/data-apps/sapp/{endpoint}",
+            json=payload,
+            headers=_chat_headers({"scope": "mcp-oauth"}, typ="session"),
+        )
+        assert response.status_code == expected_status, response.text
+        url = response.json()["git_clone_url"]
+        assert "@" not in url
+        assert url.endswith("/data-apps.git/sapp")
+        assert url.startswith(("http://", "https://"))
+        assert tokens.list_for_user("owner1") == before
+        assert not any(token["name"] == "data-app-git:sapp" for token in tokens.list_for_user("owner1"))
+
+    def test_connector_admin_still_requires_owner_authoring(self, api_env, seeded_repo_with_commit):
+        from app.auth.jwt import create_access_token
+
+        _withdraw_authoring_grant()
+        token = create_access_token("admin1", "admin@test.local", typ="session", extra_claims={"scope": "mcp-oauth"})
+        response = api_env["client"].post(
+            "/api/data-apps/sapp/git-credential", headers={"Authorization": f"Bearer {token}"}
+        )
+        assert response.status_code == 409, response.text
+        assert response.json()["detail"] == "owner_cannot_author"
+
+
 def _request_with(headers=None, cookies=None):
     from starlette.requests import Request
 
@@ -2883,3 +2961,295 @@ class TestIsChatSessionCredential:
         token = create_access_token("owner1", "owner@test.local", typ="session")
         assert is_chat_session_credential(_request_with({"Authorization": f"Bearer {token}"})) is False
         assert is_chat_session_credential(_request_with()) is False
+
+
+def _clock_at(instant):
+    from datetime import datetime
+
+    class _Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return instant if tz is None else instant.astimezone(tz)
+
+    return _Clock
+
+
+def test_credential_rotation_isolates_failures_honors_leases_and_audits(
+    api_env, admin_client, fake_runner, monkeypatch
+):
+    from datetime import UTC, datetime, timedelta
+
+    from app.api.data_apps import _mint_container_git_token, _mint_service_token, release_op_lease, try_acquire_op_lease
+    from src.repositories import access_token_repo, audit_repo, data_apps_repo
+
+    repo = data_apps_repo()
+    owner = {"id": "owner1", "email": "owner@test.local"}
+    ids = {}
+    credentials = {}
+    for slug, mode in (
+        ("renew", "internal"),
+        ("bad", "internal"),
+        ("busy", "internal"),
+        ("moved", "internal"),
+        ("external", "external"),
+        ("linked", "linked"),
+    ):
+        ids[slug] = repo.create(slug=slug, name=slug, owner_user_id="owner1", repo_mode=mode)
+    ids["draft"] = repo.create_draft(parent_app_id=ids["renew"], slug="draft", branch="draft", owner_user_id="owner1")
+    for slug, app_id in ids.items():
+        repo.set_state(app_id, "linked" if slug == "linked" else "running")
+        if slug == "linked":
+            continue
+        service_id, _ = _mint_service_token(slug, owner)
+        git_id, _ = _mint_container_git_token("renew" if slug == "draft" else slug, slug, owner)
+        repo.update(app_id, service_token_id=service_id)
+        credentials[slug] = (service_id, git_id)
+    for slug in ("renew", "bad", "busy"):
+        repo.record_deploy(ids[slug], "pinned-sha")
+    repo.record_deploy(ids["moved"], "pushed-but-undeployed")
+    monkeypatch.setattr("app.api.data_apps.resolve_ref", lambda slug, ref="HEAD": "pinned-sha")
+    monkeypatch.setattr("app.api.data_apps.datetime", _clock_at(datetime.now(UTC) + timedelta(days=362)))
+    up = fake_runner.up
+
+    def fail_one(slug, spec, config_json):
+        if slug == "bad":
+            raise RunnerUnavailable("unavailable")
+        return up(slug, spec, config_json)
+
+    monkeypatch.setattr(fake_runner, "up", fail_one)
+    status = fake_runner.status
+
+    def status_unknown_for_bad(slug):
+        if slug == "bad":
+            raise RunnerUnavailable("unavailable")
+        return status(slug)
+
+    monkeypatch.setattr(fake_runner, "status", status_unknown_for_bad)
+    acquired, holder = try_acquire_op_lease("busy")
+    assert acquired
+    try:
+        response = admin_client.post("/api/data-apps/rotate-credentials")
+        assert response.status_code == 200, response.text
+        assert response.json() == {"rotated": 1, "skipped_ineligible": 3, "skipped_busy": 1, "failed": 1, "warned": 10}
+    finally:
+        release_op_lease("busy", holder)
+    renewed = repo.get(ids["renew"])
+    assert renewed["state"] == "running"
+    assert renewed["deployed_sha"] == "pinned-sha"
+    assert [call[0] for call in fake_runner.up_calls] == ["renew"]
+    for token_id in credentials["renew"]:
+        assert access_token_repo().get_by_id(token_id)["revoked_at"] is not None
+    assert repo.get(ids["bad"])["state"] == "running"
+    assert repo.get(ids["moved"])["deployed_sha"] == "pushed-but-undeployed"
+    for slug in ("bad", "draft", "external", "busy", "moved"):
+        for token_id in credentials[slug]:
+            assert access_token_repo().get_by_id(token_id)["revoked_at"] is None
+    events, _ = audit_repo().query(action="data_app.credential_expiring")
+    params = [json.loads(event["params"]) if isinstance(event["params"], str) else event["params"] for event in events]
+    assert {(p["slug"], p["kind"], p["reason"]) for p in params} == {
+        (slug, kind, reason)
+        for slug, reason in (
+            ("draft", "ineligible"),
+            ("external", "ineligible"),
+            ("moved", "ineligible"),
+            ("busy", "busy"),
+            ("bad", "rotation_failed"),
+        )
+        for kind in ("service", "container_git")
+    }
+    events, _ = audit_repo().query(action="data_app.credentials_rotate")
+    assert [event["resource"] for event in events] == ["data_app:renew"]
+    acquired, holder = try_acquire_op_lease("bad")
+    assert acquired
+    release_op_lease("bad", holder)
+
+
+def test_credential_rotation_requires_admin(client_as_user):
+    response = client_as_user.post("/api/data-apps/rotate-credentials")
+    assert response.status_code == 403
+
+
+@pytest.mark.parametrize(
+    ("wait_seconds", "status", "expected_state", "rotated", "failed"),
+    [
+        (5, {"container": "running", "ready": True}, "running", 1, 0),
+        (0, {"container": "running", "ready": False}, "deploying", 1, 0),
+        (0.2, {"container": "stopped", "ready": False}, "error", 0, 1),
+    ],
+)
+def test_credential_rotation_follows_deploy_readiness(
+    api_env, admin_client, fake_runner, monkeypatch, wait_seconds, status, expected_state, rotated, failed
+):
+    from app import instance_config
+    from src.repositories import data_apps_repo
+
+    (api_env["data_dir"] / "state" / "instance.yaml").write_text(
+        yaml.dump({"data_apps": {"enabled": True, "deploy_wait_seconds": wait_seconds}})
+    )
+    instance_config._instance_config = None
+    repo = data_apps_repo()
+    app_id = repo.create(slug="readiness", name="Readiness", owner_user_id="owner1")
+    repo.set_state(app_id, "running")
+    repo.record_deploy(app_id, "live-sha")
+    monkeypatch.setattr("app.api.data_apps.resolve_ref", lambda slug, ref="HEAD": "live-sha")
+    fake_runner._status = status
+    response = admin_client.post("/api/data-apps/rotate-credentials")
+    assert response.status_code == 200, response.text
+    assert response.json() == {
+        "rotated": rotated,
+        "failed": failed,
+        "skipped_ineligible": 0,
+        "skipped_busy": 0,
+        "warned": 0,
+    }
+    assert repo.get(app_id)["state"] == expected_state
+
+
+class TestIsMcpConnectorCredential:
+    @pytest.mark.parametrize("transport", ["bearer", "cookie"])
+    @pytest.mark.parametrize(
+        ("typ", "claims", "expected"),
+        [
+            ("session", {"scope": "mcp-oauth"}, True),
+            ("session", {"scope": "mcp-oauth", "chat_session_id": "s1"}, False),
+            ("session", {"scope": "mcp-oauth", "chat_session_id": None}, False),
+            ("session", {"scope": "chat"}, False),
+            ("session", {}, False),
+            ("pat", {"scope": "mcp-oauth"}, False),
+            ("co_session", {"scope": "mcp-oauth"}, False),
+            ("agent_session", {"scope": "mcp-oauth"}, False),
+        ],
+    )
+    def test_classification(self, e2e_env, transport, typ, claims, expected):
+        from app.auth.dependencies import is_mcp_connector_credential
+        from app.auth.jwt import create_access_token
+
+        token = create_access_token("owner1", "owner@test.local", typ=typ, extra_claims=claims)
+        request = (
+            _request_with({"Authorization": f"Bearer {token}"})
+            if transport == "bearer"
+            else _request_with(cookies={"access_token": token})
+        )
+        assert is_mcp_connector_credential(request) is expected
+
+    def test_missing_or_invalid_token(self, e2e_env):
+        from app.auth.dependencies import is_mcp_connector_credential
+
+        assert is_mcp_connector_credential(_request_with()) is False
+        assert is_mcp_connector_credential(_request_with({"Authorization": "Bearer invalid"})) is False
+
+    def test_token_expiring_after_authentication_keeps_its_connector_identity(self, e2e_env):
+        from datetime import timedelta
+
+        from app.auth.dependencies import is_mcp_connector_credential
+        from app.auth.jwt import create_access_token
+
+        claims = {"scope": "mcp-oauth"}
+        expired = create_access_token(
+            "owner1", "owner@test.local", typ="session", extra_claims=claims, expires_delta=timedelta(seconds=-1)
+        )
+        assert is_mcp_connector_credential(_request_with({"Authorization": f"Bearer {expired}"})) is True
+
+    def test_a_synthetic_authenticated_payload_does_not_override_the_presented_token(self, e2e_env):
+        from app.auth.dependencies import is_mcp_connector_credential
+        from app.auth.jwt import create_access_token
+
+        token = create_access_token("owner1", "owner@test.local", typ="session", extra_claims={"scope": "mcp-oauth"})
+        request = _request_with({"Authorization": f"Bearer {token}"})
+        request.state.token_payload = {"typ": "session"}
+        assert is_mcp_connector_credential(request) is True
+
+    def test_invalid_bearer_does_not_fall_back_to_connector_cookie(self, e2e_env):
+        from app.auth.dependencies import is_mcp_connector_credential
+        from app.auth.jwt import create_access_token
+
+        token = create_access_token("owner1", "owner@test.local", typ="session", extra_claims={"scope": "mcp-oauth"})
+        request = _request_with({"Authorization": "Bearer invalid"}, cookies={"access_token": token})
+        assert is_mcp_connector_credential(request) is False
+
+
+class TestBlackBoxHardening:
+    """Replays of the failures found by black-box testing the data apps API (bug replays)."""
+
+    @pytest.mark.parametrize("method", ["create", "patch"])
+    def test_unknown_sleep_mode_is_a_typed_422(self, client_as_user, seeded_repo_with_commit, method):
+        if method == "create":
+            r = client_as_user.post("/api/data-apps", json={"slug": "sleepy", "name": "Sleepy", "sleep_mode": "nap"})
+        else:
+            r = client_as_user.patch("/api/data-apps/sapp", json={"sleep_mode": "nap"})
+        assert r.status_code == 422
+        assert r.json()["detail"] == {"error": "invalid_sleep_mode", "valid": ["recreate", "pause"]}
+
+    @pytest.mark.parametrize(
+        "body,status,error",
+        [
+            ({"mode": "staging"}, 422, "invalid_deploy_mode"),
+            ({"sha": "zzzz"}, 400, "invalid_sha"),
+            ({"sha": "ab"}, 400, "invalid_sha"),
+            ({"sha": "a" * 65}, 400, "invalid_sha"),
+            ({"sha": "<html>" + "x" * 5000}, 400, "invalid_sha"),
+        ],
+    )
+    def test_deploy_rejects_bad_mode_and_sha_before_doing_anything(
+        self, client_as_user, fake_runner, seeded_repo_with_commit, body, status, error
+    ):
+        r = client_as_user.post("/api/data-apps/sapp/deploy", json=body)
+        assert r.status_code == status
+        assert r.json()["detail"]["error"] == error
+        assert fake_runner.up_calls == []
+
+    def test_runner_html_error_is_one_short_plain_line(self, client_as_user, monkeypatch, seeded_repo_with_commit):
+        import app.api.data_apps as data_apps_api
+
+        page = "<html><head><style>p{color:red}</style></head><body><h1>502 Bad Gateway</h1>" + "<p>x</p>" * 500
+        page += "</body></html>"
+
+        class _HtmlRunner:
+            def up(self, slug, spec, config_json):
+                raise RunnerError(502, page)
+
+        monkeypatch.setattr(data_apps_api, "_runner", lambda: _HtmlRunner())
+        r = client_as_user.post("/api/data-apps/sapp/deploy", json={})
+        assert r.status_code == 502
+        detail = r.json()["detail"]
+        assert detail.startswith("runner_error: 502 Bad Gateway")
+        assert "<" not in detail and "\n" not in detail
+        assert len(detail) <= len("runner_error: ") + 300
+        state_detail = client_as_user.get("/api/data-apps/sapp").json()["state_detail"]
+        assert "<" not in state_detail and len(state_detail) <= 300
+
+    def test_stop_of_a_never_deployed_app_does_not_touch_the_runner(self, client_as_user, fake_runner):
+        assert client_as_user.post("/api/data-apps", json={"slug": "fresh", "name": "Fresh"}).status_code == 201
+        r = client_as_user.post("/api/data-apps/fresh/stop")
+        assert r.status_code == 200 and r.json() == {"state": "created"}
+        assert fake_runner.stop_calls == []
+        assert client_as_user.get("/api/data-apps/fresh").json()["state"] == "created"
+
+    def test_env_set_and_unset_of_the_same_name_conflict(self, client_as_user, seeded_repo_with_commit):
+        r = client_as_user.patch("/api/data-apps/sapp", json={"env": {"A": "1", "B": "2"}, "unset_env": ["B", "A"]})
+        assert r.status_code == 422
+        assert r.json()["detail"] == {"error": "env_unset_conflict", "names": ["A", "B"]}
+
+    @pytest.mark.parametrize("name", ["HTTP_PROXY", "no_proxy"])
+    def test_proxy_env_names_are_reserved(self, client_as_user, seeded_repo_with_commit, name):
+        r = client_as_user.patch("/api/data-apps/sapp", json={"env": {name: "x"}})
+        assert r.status_code == 422 and r.json()["detail"] == "reserved_env_name"
+
+    @pytest.mark.parametrize(
+        "url", ["https://user:pw@bi.example.com/", "https://user@bi.example.com/", "https://bi.example.com/a b"]
+    )
+    def test_linked_url_with_credentials_or_whitespace_is_refused(self, client_as_user, url):
+        r = client_as_user.post(
+            "/api/data-apps", json={"slug": "lnk", "name": "Lnk", "repo_mode": "linked", "external_url": url}
+        )
+        assert r.status_code == 400 and r.json()["detail"] == "invalid_external_url"
+
+    def test_whole_set_secrets_put_stamps_updated_at(self, client_as_user, seeded_repo_with_commit):
+        assert client_as_user.put("/api/data-apps/sapp/secrets", json={"secrets": {"K1": "a"}}).status_code == 200
+        first = client_as_user.get("/api/data-apps/sapp/secrets").json()["secrets"]
+        assert first[0]["name"] == "K1" and first[0]["updated_at"]
+        client_as_user.put("/api/data-apps/sapp/secrets", json={"secrets": {"K1": "a", "K2": "b"}})
+        second = {
+            s["name"]: s["updated_at"] for s in client_as_user.get("/api/data-apps/sapp/secrets").json()["secrets"]
+        }
+        assert second["K1"] == first[0]["updated_at"] and second["K2"]

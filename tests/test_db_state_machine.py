@@ -91,6 +91,8 @@ def test_lock_acquire_release(tmp_path, monkeypatch):
     with MigrationLock() as lock:
         assert lock.held
     assert lock_path.exists()  # file remains; lock released
+    with MigrationLock() as again:
+        assert again.held
 
 
 def test_second_acquire_raises(tmp_path, monkeypatch):
@@ -295,3 +297,15 @@ def test_write_backend_state_sets_0600(tmp_path, monkeypatch):
     write_backend_state(BackendState.SIDE_CAR, url="postgresql+psycopg://agnes:pw@host/agnes")
     mode = stat.S_IMODE(os.stat(overlay).st_mode)
     assert mode == 0o600, f"expected 0600, got {oct(mode)}"
+
+
+def test_the_overlay_follows_data_dir_without_reimport(tmp_path, monkeypatch):
+    monkeypatch.setenv("DATA_DIR", str(tmp_path / "a"))
+    write_backend_state(BackendState.SIDE_CAR, url="postgresql+psycopg://agnes:pw@postgres:5432/agnes")
+    assert read_backend_state() == (BackendState.SIDE_CAR, "postgresql+psycopg://agnes:pw@postgres:5432/agnes")
+    assert (tmp_path / "a" / "state" / "instance.yaml").exists()
+
+    monkeypatch.setenv("DATA_DIR", str(tmp_path / "b"))
+    assert read_backend_state() == (BackendState.DUCKDB, None)
+    with MigrationLock():
+        assert (tmp_path / "b" / "state" / "db-migration.lock").exists()

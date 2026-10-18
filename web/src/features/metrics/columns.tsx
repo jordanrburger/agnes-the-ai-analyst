@@ -1,7 +1,7 @@
-import { Badge, Link } from '@keboola/design'
+import { Badge } from '@keboola/design'
 import type { MouseEvent } from 'react'
-import type { Column } from '../../patterns'
-import { approverLabel, attentionLabel, fmtTime, stateBadge } from './state'
+import { AppLink, Timestamp, type Column } from '../../patterns'
+import { approverLabel, attentionLabel, stateBadge } from './state'
 import type { MetricRow } from './types'
 import { metricPath } from './url'
 
@@ -33,7 +33,7 @@ export function metricColumns(
       id: 'metric',
       header: 'Metric',
       cell: (row) => (
-        <Link
+        <AppLink
           href={metricPath(row.id) + (fromChat ? `?from_chat=${encodeURIComponent(fromChat)}` : '')}
           onClick={(event) => {
             if (!isPlainClick(event)) return
@@ -42,7 +42,7 @@ export function metricColumns(
           }}
         >
           {metricTitle(row)}
-        </Link>
+        </AppLink>
       ),
     },
     {
@@ -95,9 +95,13 @@ export function metricColumns(
       id: 'approved',
       header: 'Approved by / at',
       cell: (row) =>
-        row.approval?.approved_at
-          ? `${approverLabel(row.approval)} · ${fmtTime(row.approval.approved_at)}`
-          : '',
+        row.approval?.approved_at ? (
+          <>
+            {approverLabel(row.approval)} · <Timestamp value={row.approval.approved_at} />
+          </>
+        ) : (
+          ''
+        ),
     },
   ]
 }

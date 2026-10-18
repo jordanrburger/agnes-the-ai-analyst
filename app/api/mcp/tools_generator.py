@@ -43,6 +43,13 @@ from connectors.mcp.client import (
     call_tool_async,
     exc_summary,
 )
+from src.artifacts.action_dispatch import (
+    DispatchGuard,
+    DispatchRefused,
+    action_recheck,
+    forward_guarded,
+    prepare_guard,
+)
 from src.mcp_tool_shape import passthrough_schema_problem
 from src.mcp_tooling import passthrough_tool_result
 from src.repositories import mcp_sources_repo, tool_registry_repo
@@ -97,6 +104,7 @@ class _AuthorizedCall:
     caller_is_admin: bool
     pii_fields: Optional[List[str]]
     reader_credential_only: bool = False
+    dispatch_guard: Optional[DispatchGuard] = None
 
 
 _IDENTITY_FIELDS = ("source_id", "original_name", "exposed_name", "input_schema")
@@ -210,16 +218,21 @@ def _authorize_call(
         enforce_agent_tool_arguments(fresh, authority, arguments)
     except GrantDenied as exc:
         raise PassthroughRefusal(str(exc)) from exc
+    try:
+        guard = prepare_guard(authority, fresh, live_source, arguments, action_recheck(authority))
+    except DispatchRefused as exc:
+        raise PassthroughRefusal(exc.message) from exc
     pii = fresh.get("pii_fields")
     return _AuthorizedCall(
         source=live_source,
         original_name=fresh["original_name"],
-        arguments=arguments,
+        arguments=guard.arguments if guard is not None else arguments,
         caller_agent_id=forwarded_agent_id,
         forward_user_id=forward_user_id,
         caller_is_admin=authority.is_admin,
         pii_fields=pii if isinstance(pii, list) else None,
         reader_credential_only=authority.action_mode,
+        dispatch_guard=guard,
     )
 
 
@@ -264,14 +277,20 @@ async def _forward_with_gates(
         headers=headers,
     )
     try:
-        result = await call_tool_async(
-            call.source,
-            call.original_name,
-            arguments=call.arguments,
-            caller_user_id=call.forward_user_id,
-            caller_agent_id=call.caller_agent_id,
-            **({"reader_credential_only": True} if call.reader_credential_only else {}),
+        result = await forward_guarded(
+            call.dispatch_guard,
+            lambda before_call: call_tool_async(
+                call.source,
+                call.original_name,
+                arguments=call.arguments,
+                caller_user_id=call.forward_user_id,
+                caller_agent_id=call.caller_agent_id,
+                **({"before_call": before_call} if before_call is not None else {}),
+                **({"reader_credential_only": True} if call.reader_credential_only else {}),
+            ),
         )
+    except DispatchRefused as exc:
+        raise PassthroughRefusal(exc.message) from exc
     except SourceUrlRefused as exc:
         raise _source_url_refused(exc, call.source) from exc
     except PerUserCredentialUnavailable as exc:
@@ -486,6 +505,19 @@ def _delegation_hidden_tool_names(in_artifact_conversation_fn: Optional[Callable
     return set(AGENT_DELEGATION_TOOL_NAMES)
 
 
+def _graph_hidden_tool_names(graph_disabled_fn: Optional[Callable[[], bool]]) -> set[str]:
+    from app.api.mcp.foundation_tools import GRAPH_TOOL_NAMES
+
+    if graph_disabled_fn is None:
+        return set()
+    try:
+        if not graph_disabled_fn():
+            return set()
+    except Exception:
+        logger.exception("graph tools/list filtering failed; hiding the graph tools")
+    return set(GRAPH_TOOL_NAMES)
+
+
 def current_admin_hidden_tool_names() -> set[str]:
     try:
         from app.api.mcp_streamable import _admin_gate_closed, _current_caller_id
@@ -549,6 +581,7 @@ def _foundation_visible(
     caller_may_remember_fn: Optional[Callable[[], bool]],
     admin_closed_fn: Optional[Callable[[], bool]],
     caller_in_artifact_chat_fn: Optional[Callable[[], bool]] = None,
+    caller_graph_disabled_fn: Optional[Callable[[], bool]] = None,
 ) -> list[Any]:
     try:
         caller_user_id = caller_id_fn() if caller_id_fn else None
@@ -567,6 +600,7 @@ def _foundation_visible(
         hidden |= _admin_hidden_tool_names(None)
     hidden |= _chat_session_hidden_tool_names(caller_may_remember_fn)
     hidden |= _delegation_hidden_tool_names(caller_in_artifact_chat_fn)
+    hidden |= _graph_hidden_tool_names(caller_graph_disabled_fn)
     if hidden:
         return [tool for tool in all_tools if tool.name not in hidden]
     return all_tools
@@ -580,6 +614,7 @@ def install_passthrough(
     caller_in_artifact_chat_fn: Optional[Callable[[], bool]] = None,
     admin_closed_fn: Optional[Callable[[], bool]] = None,
     passthrough_caller_fn: Optional[Callable[[], Any]] = None,
+    caller_graph_disabled_fn: Optional[Callable[[], bool]] = None,
 ) -> Callable[[], Any]:
     sdk_list_tools = mcp_instance.__dict__.setdefault(_SDK_LIST_TOOLS_ATTR, mcp_instance.list_tools)
     sdk_call_tool = mcp_instance.__dict__.setdefault(
@@ -609,7 +644,12 @@ def install_passthrough(
 
     def _list(all_tools: list[Any]) -> list[Any]:
         return _foundation_visible(
-            all_tools, caller_id_fn, caller_may_remember_fn, admin_closed_fn, caller_in_artifact_chat_fn
+            all_tools,
+            caller_id_fn,
+            caller_may_remember_fn,
+            admin_closed_fn,
+            caller_in_artifact_chat_fn,
+            caller_graph_disabled_fn,
         ) + (
             _passthrough_tools()
         )
@@ -659,7 +699,12 @@ def install_passthrough(
 
         def _hide(tools: list[Any]) -> list[Any]:
             return _foundation_visible(
-                tools, caller_id_fn, caller_may_remember_fn, admin_closed_fn, caller_in_artifact_chat_fn
+                tools,
+                caller_id_fn,
+                caller_may_remember_fn,
+                admin_closed_fn,
+                caller_in_artifact_chat_fn,
+                caller_graph_disabled_fn,
             )
 
         if isinstance(result, ListToolsResult):

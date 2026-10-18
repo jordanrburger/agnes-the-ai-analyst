@@ -4609,7 +4609,7 @@ Expected: all pass.
 
 - [ ] **Step 6: Look at it in a browser**
 
-Start the app with the `local-chat-ui` skill's recipe, open `/admin/server-config`, and check in both the default theme and with `AGNES_INSTANCE_THEME=blue`: the panel renders, Save shows a validation error for `https://acme.okta.com`, Generate key enables Copy request for IT, and the copied text contains the four steps and the public key. On a DuckDB-backed local run the panel must show the Postgres notice with every control disabled. Attach both screenshots to the PR.
+Start the app with the `verify-agnes-app` skill's recipe, open `/admin/server-config`, and check in both the default theme and with `AGNES_INSTANCE_THEME=blue`: the panel renders, Save shows a validation error for `https://acme.okta.com`, Generate key enables Copy request for IT, and the copied text contains the four steps and the public key. On a DuckDB-backed local run the panel must show the Postgres notice with every control disabled. Attach both screenshots to the PR.
 
 - [ ] **Step 7: Update the visual gate baseline**
 

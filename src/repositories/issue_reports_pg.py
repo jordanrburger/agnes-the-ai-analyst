@@ -310,13 +310,6 @@ class IssueReportsPgRepository:
         (``src/models/issue_reports.py``): here, in ``_deliver_report``, and
         in :meth:`list_pending_reports`. The first two are the pair this
         method's question belongs to and the test above pins them together.
-        :meth:`list_pending_reports` shares the triple but answers a
-        different question — whether a report should go NOW, so it adds the
-        backoff and the screenshot wait and reads an absent cutover as "send
-        nothing". Left alone deliberately: it is the delivery queue, and
-        folding the shared clause out of it to remove a duplication that is
-        not currently wrong would put a refactor through the one query whose
-        failure loses reports.
 
         "Any report at all" was the wrong question and said so on screen: an
         instance that mirrored for months and then retired its tracker has
@@ -644,8 +637,6 @@ class IssueReportsPgRepository:
     ) -> dict[str, Any]:
         """Apply one inbound snapshot from the external tracker, atomically.
 
-        ``reason`` is ``"applied"``, ``"stale"`` or ``"unknown_issue"``.
-
         **Removals apply whatever the fence decides**, and last, after this
         snapshot's own comments are in. A removal is monotonic — the tracker
         never gives a deleted id back — so there is no ordering for the fence
@@ -675,15 +666,13 @@ class IssueReportsPgRepository:
         column's note in ``src/models/issue_reports.py``.
         """
         with self._engine.begin() as conn:
-            # The ticket the report points at BEFORE this snapshot, which the
-            # UPDATE below may overwrite: what a removal is checked against.
             # Locked, so no unlink or refile can land between this read and
             # the removals; the report first, the order every writer of these
             # rows takes (`clear_external_link`, `mark_upload_external`).
             prior = (
                 conn.execute(
                     sa.text(
-                        "SELECT external_key, status, external_replies_closed FROM issue_reports "
+                        "SELECT external_key, status, external_replies_closed, resolved_by FROM issue_reports "
                         "WHERE id = :id FOR UPDATE"
                     ),
                     {"id": issue_id},
@@ -692,6 +681,21 @@ class IssueReportsPgRepository:
                 .first()
             )
             prior_key = prior["external_key"] if prior else None
+            if prior and prior_key is None and prior["status"] == "resolved" and prior["resolved_by"] is not None:
+                logger.warning(
+                    "support change for %s (ticket %s) ignored: the report was resolved here while it had no key",
+                    issue_id,
+                    external_key or "unnamed",
+                )
+                return self._not_applied("resolved_unlinked")
+            if prior_key is not None and external_key is not None and external_key != prior_key:
+                logger.warning(
+                    "support change for %s from %s ignored: the report is linked to %s",
+                    issue_id,
+                    external_key,
+                    prior_key,
+                )
+                return self._not_applied("other_ticket", linked_key=prior_key)
             previous = (
                 {"status": prior["status"], "replies_closed": prior["external_replies_closed"]} if prior else None
             )
@@ -762,27 +766,30 @@ class IssueReportsPgRepository:
                 },
             ).rowcount
             if not applied:
-                exists = conn.execute(sa.text("SELECT 1 FROM issue_reports WHERE id = :id"), {"id": issue_id}).scalar()
-                outcome: dict[str, Any] = {
-                    "applied": False,
-                    "reason": "stale" if exists else "unknown_issue",
-                    "comments_added": 0,
-                    "attachments_added": 0,
-                    "last_new_support_comment_id": None,
-                }
+                outcome: dict[str, Any] = self._not_applied("stale" if prior else "unknown_issue")
             else:
                 outcome = {
                     **self._apply_snapshot_comments(conn, issue_id, comments),
                     "previous": previous,
                     "current": current,
                 }
-            outcome["attachments_removed"], files = self._apply_removals(
-                conn, issue_id, removed_attachments, external_key, prior_key
-            )
+            outcome["attachments_removed"], files = self._apply_removals(conn, issue_id, removed_attachments)
         # After the commit, never inside it: a rollback would otherwise leave
         # a row that still says the bytes are here with the bytes gone.
         unlink_removed_files(issue_id, files)
         return outcome
+
+    @staticmethod
+    def _not_applied(reason: str, *, linked_key: str | None = None) -> dict[str, Any]:
+        return {
+            "applied": False,
+            "reason": reason,
+            "linked_key": linked_key,
+            "comments_added": 0,
+            "attachments_added": 0,
+            "last_new_support_comment_id": None,
+            "attachments_removed": 0,
+        }
 
     @staticmethod
     def _apply_snapshot_comments(conn: Any, issue_id: str, comments: list[dict[str, Any]]) -> dict[str, Any]:
@@ -793,13 +800,6 @@ class IssueReportsPgRepository:
         # also covers echo: a comment Agnes sent carries the id the
         # tracker gave it, and authorship cannot do the job because both
         # reply channels produce reporter-authored comments.
-        #
-        # This read and the INSERT below are two steps, so a concurrent
-        # push can slip a row in between them. The partial unique index
-        # is what stops that becoming a duplicate: the loser's INSERT
-        # raises and this whole transaction rolls back. The caller
-        # (`app/api/support.py`) catches that and answers 409, so the
-        # sender re-pushes into a state this read can see.
         seen = {
             row[0]
             for row in conn.execute(
@@ -910,9 +910,7 @@ class IssueReportsPgRepository:
         }
 
     @staticmethod
-    def _apply_removals(
-        conn: Any, issue_id: str, external_ids: Sequence[str], external_key: str | None, current_key: str | None
-    ) -> tuple[int, list[tuple[str, str]]]:
+    def _apply_removals(conn: Any, issue_id: str, external_ids: Sequence[str]) -> tuple[int, list[tuple[str, str]]]:
         """Tombstone every file support removed, on THIS report only.
 
         Returns how many rows were newly removed, and EVERY removed row the
@@ -932,12 +930,6 @@ class IssueReportsPgRepository:
         file, and must not lose it to this push.
         """
         if not external_ids:
-            return 0, []
-        # **Only from the ticket the report points at now.** A tracker id is
-        # that ticket's; after an unlink and a refile, a late push from the
-        # old ticket must not tombstone (or teach the report) ids the new one
-        # may reuse. A push naming no key is taken as the current ticket's.
-        if external_key is not None and current_key is not None and external_key != current_key:
             return 0, []
         params = {"issue": issue_id, "ids": list(external_ids)}
         # Remembered on the report, for an upload whose tracker id is not
@@ -1115,11 +1107,15 @@ class IssueReportsPgRepository:
             ).first()
         return (int(row[0]), int(row[1])) if row else (0, 0)
 
-    def mark_attachment_error(self, attachment_id: str, *, error: str | None) -> None:
+    def mark_attachment_error(self, attachment_id: str, *, error: str | None) -> bool:
         with self._engine.begin() as conn:
-            conn.execute(
-                sa.text("UPDATE issue_comment_attachments SET fetch_error = :err WHERE id = :id"),
-                {"id": attachment_id, "err": error},
+            return bool(
+                conn.execute(
+                    sa.text(
+                        "UPDATE issue_comment_attachments SET fetch_error = :err WHERE id = :id AND stored_path IS NULL"
+                    ),
+                    {"id": attachment_id, "err": error},
+                ).rowcount
             )
 
     # -- uploads: the files a reporter attached to their OWN comment ----
@@ -1751,8 +1747,9 @@ class IssueReportsPgRepository:
                         "UPDATE issue_reports "
                         "   SET external_key = :key, external_filed_at = current_timestamp, "
                         "       updated_at = current_timestamp "
-                        " WHERE id = :id AND status <> 'resolved' "
-                        "   AND external_key IS NULL AND external_error IS NULL"
+                        " WHERE id = :id AND external_error IS NULL "
+                        "   AND ((external_key IS NULL AND status <> 'resolved') "
+                        "        OR (external_key = :key AND external_filed_at IS NULL))"
                     ),
                     {"id": issue_id, "key": key},
                 ).rowcount
@@ -1901,6 +1898,7 @@ class IssueReportsPgRepository:
         cutover_at: datetime | None,
         limit: int = 50,
         screenshot_deadline: datetime | None = None,
+        min_age_seconds: int = 0,
     ) -> list[dict[str, Any]]:
         """Reports filed at or after ``cutover_at`` that have not been sent.
 
@@ -1922,17 +1920,6 @@ class IssueReportsPgRepository:
 
         The comparison is ``>=`` so a report filed in the same instant the
         operator named is mirrored. ``limit`` is what bounds one tick.
-
-        **Ordered by ``next_attempt_at``, which is oldest-first until
-        something fails.** A new report is eligible immediately, so on a
-        healthy instance this is exactly the filing order. What it adds is
-        fairness under failure: the window is ordered with a ``LIMIT``, and a
-        transient failure deliberately writes no marker, so ordering by
-        ``created_at`` let a report the tracker keeps refusing sit at the head
-        of the queue for ever. Fifty of those filled every future batch and
-        report fifty-one was never attempted — outbound support stopped
-        entirely, for the newest reports, silently. A failed attempt now pushes
-        the row into the future and it yields its slot.
 
         **A report still waiting for its screenshot is held back**, until
         ``screenshot_deadline``. The attachment rides the file operation and
@@ -1962,6 +1949,7 @@ class IssueReportsPgRepository:
                                 AND r.status <> 'resolved'
                                 AND r.created_at >= :cutover
                                 AND r.next_attempt_at <= current_timestamp
+                                AND r.created_at <= current_timestamp - make_interval(secs => :min_age)
                                 AND (
                                      NOT r.screenshot_expected
                                      OR r.screenshot_path IS NOT NULL
@@ -1975,6 +1963,7 @@ class IssueReportsPgRepository:
                         "cutover": cutover_at,
                         "limit": max(1, min(int(limit), 500)),
                         "shot_deadline": screenshot_deadline,
+                        "min_age": min_age_seconds,
                     },
                 )
                 .mappings()

@@ -78,7 +78,7 @@ def build_chat_rows(app: Any, user: dict) -> list[dict]:
 
     email = user.get("email") or ""
     try:
-        own = repo.list_sessions(email, include_archived=True)
+        own = repo.list_sessions(email, include_archived=True, hide_agent_threads=("topic",))
     except Exception:
         logger.exception("/chats: listing own sessions failed")
         own = []
@@ -102,6 +102,11 @@ def build_chat_rows(app: Any, user: dict) -> list[dict]:
     if hidden:
         own = [s for s in own if s.agent_id not in hidden]
         shared_with_me = [s for s in shared_with_me if s.agent_id not in hidden]
+    from app.chat.agent_conversations import conversations_enabled, is_main_conversation, is_topic
+
+    own = [s for s in own if not is_topic(s)]
+    if conversations_enabled():
+        own = [s for s in own if not is_main_conversation(s)]
     own = [s for s in own if not session_audience.hidden_under_view_as(s, user)]
     shared_with_me = [s for s in shared_with_me if not session_audience.hidden_under_view_as(s, user)]
 

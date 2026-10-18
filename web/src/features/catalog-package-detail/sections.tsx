@@ -8,6 +8,7 @@ import {
   KindTile,
   ListSearch,
   LongList,
+  matchesAllTerms,
   Note,
   PromptList,
   ReadMore,
@@ -17,18 +18,15 @@ import {
   type PageHeaderStatus,
   type DetailSection,
   useNarrow,
+  Timestamp,
+  formatExact,
+  formatTimestamp,
 } from '../../patterns'
 import { ProseBlock } from '../../patterns/ProseView'
 import { StateView } from '../../patterns/StateView'
-import {
-  exactDate,
-  formatBytes,
-  formatRows,
-  relativeDay,
-  updatedPhrase,
-} from '../catalog-common/format'
+import { formatBytes, formatRows } from '../catalog-common/format'
 import { TableDocs } from '../catalog-common/TableDocs'
-import { latestSync, queryModes } from './format'
+import { latestSync, queryModes, tableLabel } from './format'
 import type { DataPackageDetail, DataPackageDetailTable } from './types'
 
 function keyGotchas(t: DataPackageDetailTable): string[] {
@@ -74,7 +72,7 @@ function TableName({ table }: { table: DataPackageDetailTable }) {
           className="tw:min-w-0 tw:font-semibold tw:break-words tw:text-foreground tw:no-underline tw:hover:underline"
           href={`/catalog/t/${encodeURIComponent(table.id)}`}
         >
-          {table.name}
+          {tableLabel(table)}
         </a>
         {modeBadge(table)}
         {gotchaBadge(table)}
@@ -92,11 +90,9 @@ function Updated({ table }: { table: DataPackageDetailTable }) {
   if (!table.last_sync)
     return <span className="tw:whitespace-nowrap tw:text-muted-foreground">Not synced</span>
   return (
-    <Tooltip tooltip={exactDate(table.last_sync)} placement="top">
-      <span tabIndex={0} className="tw:whitespace-nowrap" data-row-activate-ignore>
-        {relativeDay(table.last_sync)}
-      </span>
-    </Tooltip>
+    <span className="tw:whitespace-nowrap" data-row-activate-ignore>
+      <Timestamp value={table.last_sync} />
+    </span>
   )
 }
 
@@ -106,14 +102,14 @@ function cardMeta(table: DataPackageDetailTable): string {
   const parts = [
     rows && `${rows} rows`,
     formatBytes(table.size_bytes),
-    `Updated ${updatedPhrase(table.last_sync)}`,
+    `Updated ${formatTimestamp(table.last_sync)}`,
   ]
   return parts.filter(Boolean).join(' · ')
 }
 
 function OpenDetails({ table, onOpen }: { table: DataPackageDetailTable; onOpen: () => void }) {
   return (
-    <ButtonInline color="muted" onClick={onOpen} aria-label={`Details for ${table.name}`}>
+    <ButtonInline color="muted" onClick={onOpen} aria-label={`Details for ${tableLabel(table)}`}>
       <ChevronRightIcon className="tw:size-4" aria-hidden="true" />
     </ButtonInline>
   )
@@ -169,10 +165,7 @@ function PackageTables({
         rows={tables}
         term={term}
         noun={{ one: 'table', other: 'tables' }}
-        matches={(t, term) => {
-          const q = term.toLowerCase()
-          return t.name.toLowerCase().includes(q) || (t.description ?? '').toLowerCase().includes(q)
-        }}
+        matches={(t, term) => matchesAllTerms([tableLabel(t), t.name, t.description ?? ''], term)}
       >
         {(visible, state) => (
           <IndexBody<DataPackageDetailTable>
@@ -203,7 +196,7 @@ function PackageTables({
       <SidePanel
         open={open !== null}
         onOpenChange={(next) => !next && setOpenId(null)}
-        title={open?.name ?? ''}
+        title={open ? tableLabel(open) : ''}
         subtitle={open?.description ?? undefined}
         lead={<KindTile kind="table" size={40} />}
         footer={
@@ -236,7 +229,7 @@ export function WatchOut({ pkg }: { pkg: DataPackageDetail }) {
           id: String(i),
           summary: (
             <>
-              <a href={`/catalog/t/${encodeURIComponent(table.id)}`}>{table.name}</a>: {body}
+              <a href={`/catalog/t/${encodeURIComponent(table.id)}`}>{tableLabel(table)}</a>: {body}
             </>
           ),
         }))}
@@ -375,8 +368,8 @@ export function headerFacts(pkg: DataPackageDetail): PageHeaderFact[] {
       ? [
           {
             label: 'Updated',
-            value: relativeDay(lastUpdated) ?? '',
-            hint: exactDate(lastUpdated) ?? undefined,
+            value: formatTimestamp(lastUpdated),
+            hint: formatExact(lastUpdated),
           },
         ]
       : []),

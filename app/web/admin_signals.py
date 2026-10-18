@@ -230,6 +230,59 @@ def _resolve_issue_reports() -> Optional[Signal]:
     )
 
 
+def _waiting_count(queue_key: str) -> int:
+    from src.repositories import admin_queue_items_repo
+
+    return len(admin_queue_items_repo().waiting_ids(queue_key))
+
+
+def _resolve_semantic_findings() -> Optional[Signal]:
+    from src.corporate_memory.delivery import delivery_enabled
+    from src.semantic.effective import annotations_enabled
+
+    if not delivery_enabled() or not annotations_enabled():
+        return None
+    total = _waiting_count("semantic_findings")
+    if not total:
+        return None
+    return Signal(
+        count=total,
+        href="/admin/improvement/source-gaps",
+        blurb=f"proposed {_plural(total, 'change waits', 'changes wait')} for a decision.",
+    )
+
+
+def _resolve_semantic_reports() -> Optional[Signal]:
+    from src.repositories import use_pg
+
+    if not use_pg():
+        return None
+    total = _waiting_count("semantic_reports")
+    if not total:
+        return None
+    return Signal(
+        count=total,
+        href="/admin/semantic-layer?tab=feedback",
+        blurb=f"{_plural(total, 'answer was', 'answers were')} reported as wrong.",
+    )
+
+
+def _resolve_certification_requests() -> Optional[Signal]:
+    from app.instance_config import get_metric_governance_enabled
+    from src.repositories import use_pg
+
+    if not use_pg() or not get_metric_governance_enabled():
+        return None
+    total = _waiting_count("certification_requests")
+    if not total:
+        return None
+    return Signal(
+        count=total,
+        href="/metric-catalog/requests",
+        blurb=f"{_plural(total, 'person wants', 'people want')} a certified number.",
+    )
+
+
 def _resolve_ungranted_plugins() -> Optional[Signal]:
     """Plugins ingested but granted to no group — "indexed but invisible".
 
@@ -522,6 +575,27 @@ ADMIN_SIGNALS: list[SignalSpec] = [
         zone=ZONE_NEEDS_YOU,
         severity="action",
         resolve=_resolve_issue_reports,
+    ),
+    SignalSpec(
+        key="semantic_findings",
+        title="Semantic findings",
+        zone=ZONE_NEEDS_YOU,
+        severity="action",
+        resolve=_resolve_semantic_findings,
+    ),
+    SignalSpec(
+        key="semantic_reports",
+        title="Wrong-answer reports",
+        zone=ZONE_NEEDS_YOU,
+        severity="action",
+        resolve=_resolve_semantic_reports,
+    ),
+    SignalSpec(
+        key="certification_requests",
+        title="Certification requests",
+        zone=ZONE_NEEDS_YOU,
+        severity="action",
+        resolve=_resolve_certification_requests,
     ),
     SignalSpec(
         key="ungranted_plugins",

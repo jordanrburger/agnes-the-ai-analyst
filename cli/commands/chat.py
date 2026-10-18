@@ -66,7 +66,15 @@ from cli.error_render import agent_not_found_access_hint, render_error
 from cli.lib.upload_name import safe_upload_name
 from cli.query_hints import chat_session_not_found_hint
 from cli.session_handoff import announce_session
-from cli.v2_client import V2ClientError, api_delete, api_get_json, api_get_stream, api_put_json
+from cli.v2_client import (
+    V2ClientError,
+    api_delete,
+    api_get_json,
+    api_get_stream,
+    api_patch_json,
+    api_post_json,
+    api_put_json,
+)
 from src.transcript_parts import fixed_interruption_notice as _fixed_interruption_notice
 
 try:
@@ -147,6 +155,9 @@ chat_app = typer.Typer(
         "paused-sandbox TTL (operator-configured, default 7 days) gets the "
         "idle sandbox reclaimed in the background; the next message still "
         "works but loses any in-sandbox state.\n\n"
+        "Where the instance has agent conversations on, agnes chat <slug> resumes "
+        "your main conversation with that agent; --new opens a fresh session "
+        "instead.\n\n"
         "agnes chat --session <id> resumes an existing session instead of "
         'opening a new one; with --once "<prompt>" it sends that one message '
         "to the session and exits, keeping the session. agnes chat sessions "
@@ -1406,7 +1417,62 @@ def _open_session(slug: str) -> tuple[str, None] | tuple[None, tuple[int, Any, s
     return None, (resp.status_code, body, _render_session_error(resp.status_code, body))
 
 
-def _resume_session(session_id: str) -> tuple[dict, None] | tuple[None, tuple[int, Any, str]]:
+def _post_conversation(slug: str) -> Any:
+    return api_post(f"/api/v1/agents/{encode_segment(slug)}/conversation", json={})
+
+
+def _open_agent_session(slug: str, *, new: bool) -> tuple[str, bool, None] | tuple[None, bool, tuple[int, Any, str]]:
+    if not new:
+        resp = _post_conversation(slug)
+        if 200 <= resp.status_code < 300:
+            try:
+                payload = resp.json()
+            except ValueError:
+                payload = None
+            if isinstance(payload, dict) and payload.get("session_id"):
+                return payload["session_id"], False, None
+            message = (
+                "The server answered the conversation request without a conversation; not opening a throwaway session."
+            )
+            return None, False, (resp.status_code, payload, message)
+        if not _is_conversation_capability_miss(resp):
+            try:
+                body = resp.json()
+            except Exception:
+                body = resp.text
+            return None, False, (resp.status_code, body, _render_session_error(resp.status_code, body))
+    session_id, err = _open_session(slug)
+    if err is not None:
+        return None, True, err
+    assert session_id is not None
+    return session_id, True, None
+
+
+_RECENT_HISTORY_LIMIT = 50
+
+
+def _is_conversation_capability_miss(resp: Any) -> bool:
+    if resp.status_code == 501:
+        try:
+            return resp.json().get("error") == "requires_postgres_backend"
+        except Exception:
+            return False
+    if resp.status_code in (404, 405):
+        try:
+            detail = resp.json().get("detail")
+        except Exception:
+            return True
+        return not (isinstance(detail, dict) and detail.get("code") == "agent_not_found")
+    if resp.status_code == 409:
+        try:
+            detail = resp.json().get("detail")
+        except Exception:
+            return False
+        return isinstance(detail, dict) and detail.get("code") == "agent_conversations_disabled"
+    return False
+
+
+def _resume_session(session_id: str, *, recent: bool = False) -> tuple[dict, None] | tuple[None, tuple[int, Any, str]]:
     """`GET /api/v1/sessions/{id}` — resume an existing session.
 
     Returns ``(body, None)`` on 200, else ``(None, (status, body,
@@ -1414,7 +1480,8 @@ def _resume_session(session_id: str) -> tuple[dict, None] | tuple[None, tuple[in
     it explains the several reasons a resume can fail (not yours, agent
     deleted, ...) and points at `agnes chat sessions`.
     """
-    resp = api_get(f"/api/v1/sessions/{encode_segment(session_id)}")
+    params = {"direction": "backward", "limit": _RECENT_HISTORY_LIMIT} if recent else None
+    resp = api_get(f"/api/v1/sessions/{encode_segment(session_id)}", params=params)
     if resp.status_code == 200:
         return resp.json(), None
     try:
@@ -2121,9 +2188,25 @@ def _repl(
         "--protocol",
         help="With --jsonl: the protocol major the client expects; a mismatch is refused before any network call.",
     ),
+    new: bool = typer.Option(
+        False,
+        "--new",
+        help="Open a fresh session instead of resuming your main conversation with the agent.",
+    ),
+    topic: str | None = typer.Option(
+        None,
+        "--topic",
+        help="Continue one of your topics with the agent by its id (see `agnes chat topics <agent>`).",
+    ),
 ) -> None:
     """Interactive terminal chat with a composed agent, streamed live over
     the agent-as-API session endpoints.
+
+    Where the instance has agent conversations on, `agnes chat <slug>`
+    resumes your one main conversation with the agent and shows its recent
+    history; it is never deleted on exit, in any mode. `--new` opens a fresh
+    session instead, which is deleted on exit as before. Elsewhere every run
+    opens a fresh session.
 
     KNOWN LIMITATION (idle/paused sandbox): every `POST /messages` resets
     both the session's idle-activity clock and — if the sandbox had
@@ -2145,6 +2228,12 @@ def _repl(
     turn's completion could not be confirmed (connection lost, stream cut):
     the session is kept so `agnes chat transcript <id>` can show what it saved.
     """
+    if topic is not None:
+        if slug is None or session is not None or new:
+            typer.echo("Error: --topic needs an agent slug and cannot be combined with --session or --new.", err=True)
+            raise typer.Exit(2)
+        session = _resolve_topic_session(slug, topic)
+        slug = None
     if (slug is None) == (session is None):
         typer.echo("Error: give exactly one of an agent slug or --session <id>.", err=True)
         raise typer.Exit(2)
@@ -2157,18 +2246,21 @@ def _repl(
     if as_json and once is None:
         typer.echo("Error: --json only applies together with --once.", err=True)
         raise typer.Exit(2)
+    if new and session is not None:
+        typer.echo("Error: --new only applies to an agent slug, not to --session.", err=True)
+        raise typer.Exit(2)
 
     if jsonl:
         from cli.commands.chat_jsonl import (
             run_jsonl,  # local import: the module pulls in threading machinery the REPL never needs
         )
 
-        raise typer.Exit(run_jsonl(slug=slug, session_id=session, expected_protocol=protocol))
+        raise typer.Exit(run_jsonl(slug=slug, session_id=session, expected_protocol=protocol, new=new))
 
     piped = once is None and _stdin_is_piped()
 
     if session is not None:
-        body, err = _resume_session(session)
+        body, err = _resume_session(session, recent=topic is not None)
         if err is not None:
             typer.echo(err[2], err=True)
             raise typer.Exit(1)
@@ -2183,7 +2275,7 @@ def _repl(
         return
 
     assert slug is not None
-    session_id, err = _open_session(slug)
+    session_id, owned, err = _open_agent_session(slug, new=new)
     if err is not None:
         typer.echo(err[2], err=True)
         hint = agent_not_found_access_hint(err[0], err[1])
@@ -2193,14 +2285,39 @@ def _repl(
     assert session_id is not None
 
     if piped:
-        _send_piped(session_id, owned=True)
+        _send_piped(session_id, owned=owned)
         return
 
     if once is None:
-        _run_interactive(session_id, slug, owned=True)
+        history = None
+        if not owned:
+            body, _ = _resume_session(session_id, recent=True)
+            history = body["messages"] if body is not None else None
+        _run_interactive(session_id, slug, owned=owned, history=history)
         return
 
-    _send_once(session_id, once, as_json=as_json, owned=True)
+    _send_once(session_id, once, as_json=as_json, owned=owned)
+
+
+def _resolve_topic_session(slug: str, topic_id: str) -> str:
+    try:
+        match = api_get_json(f"/api/v1/agent-threads/{encode_segment(topic_id)}")
+    except V2ClientError as exc:
+        if exc.status_code == 404:
+            typer.echo(f"Error: no topic {topic_id}. See: agnes chat topics {slug}", err=True)
+            raise typer.Exit(1) from exc
+        _render_chat_error(exc, as_json=False)
+        raise
+    except AuthError as exc:
+        _render_chat_error(exc, as_json=False)
+        raise
+    if match.get("kind") != "topic" or slug not in (match.get("agent_slug"), match.get("agent_id")):
+        typer.echo(f"Error: no topic {topic_id} with {slug}. See: agnes chat topics {slug}", err=True)
+        raise typer.Exit(1)
+    if match.get("closed_at"):
+        typer.echo(f"Error: topic {topic_id} is closed. Reopen it first: agnes chat topic reopen {topic_id}", err=True)
+        raise typer.Exit(1)
+    return topic_id
 
 
 def _send_once(session_id: str, text: str, *, as_json: bool, owned: bool) -> None:
@@ -2313,6 +2430,8 @@ def _unwrap_chat_error(exc: V2ClientError) -> tuple[str, str, str | None]:
         return body.get("error") or "request_failed", body.get("message") or str(exc), body.get("reason")
     if "kind" in body:
         return body.get("kind") or "request_failed", body.get("hint") or str(exc), None
+    if "code" in body:
+        return body.get("code") or "request_failed", body.get("message") or body.get("code") or str(exc), None
     if exc.status_code == 404:
         message = detail if isinstance(detail, str) and detail else chat_session_not_found_hint()
         return "not_found", message, None
@@ -2365,6 +2484,112 @@ sessions_app = typer.Typer(
     ),
 )
 chat_app.add_typer(sessions_app, name="sessions")
+
+
+topic_app = typer.Typer(
+    help=(
+        "Your topics with an agent — open one, rename it, close it when it is resolved, reopen it. "
+        "Server-only: topics are server app-state. Where agent topics are off the server answers "
+        "`agent_topics_disabled`."
+    ),
+)
+chat_app.add_typer(topic_app, name="topic")
+
+
+def _thread_line(row: dict) -> str:
+    kind = "main" if row.get("kind") == "main" else "topic"
+    mark = "*" if row.get("unread") else " "
+    state = " (closed)" if row.get("closed_at") else ""
+    title = row.get("title") or ("Main conversation" if kind == "main" else "Untitled topic")
+    return f"{mark} {row.get('session_id', '')}  {kind:<5}  {title}{state}"
+
+
+@chat_app.command("topics")
+def chat_topics(
+    slug: str = typer.Argument(..., help="Agent slug"),
+    closed: bool = typer.Option(False, "--closed", help="List only your closed topics"),
+    limit: int | None = typer.Option(None, "--limit", help="Rows per page (server default when omitted)"),
+    cursor: str | None = typer.Option(None, "--cursor", help="Continue from a previous page's next_cursor"),
+    as_json: bool = typer.Option(False, "--json", help="Emit the server body verbatim: {data, has_more, next_cursor}"),
+) -> None:
+    """Your main conversation and open topics with an agent (`*` marks unread); `--closed` lists the closed ones."""
+    params: dict = {"closed_only": "true"} if closed else {}
+    if limit is not None:
+        params["limit"] = limit
+    if cursor:
+        params["cursor"] = cursor
+    try:
+        body = api_get_json(f"/api/v1/agents/{encode_segment(slug)}/threads", **params)
+    except (V2ClientError, AuthError) as exc:
+        _render_chat_error(exc, as_json=as_json)
+        return
+    if as_json:
+        typer.echo(json.dumps(body, indent=2, default=str))
+        return
+    rows = body.get("data") or []
+    if not rows:
+        typer.echo(f"No {'closed ' if closed else ''}topics with {slug}. Open one: agnes chat topic new {slug} <title>")
+        return
+    for row in rows:
+        typer.echo(_thread_line(row))
+    typer.echo("source: server")
+    if body.get("has_more") and body.get("next_cursor"):
+        flags = (" --closed" if closed else "") + (f" --limit {limit}" if limit is not None else "")
+        typer.echo(f"More: agnes chat topics {slug}{flags} --cursor {body['next_cursor']}")
+
+
+@topic_app.command("new")
+def chat_topic_new(
+    slug: str = typer.Argument(..., help="Agent slug"),
+    title: str = typer.Argument(..., help="Topic title"),
+    as_json: bool = typer.Option(False, "--json"),
+) -> None:
+    """Open a topic with an agent; continue it with `agnes chat <agent> --topic <id>`."""
+    _mutate(
+        as_json,
+        lambda: api_post_json(f"/api/v1/agents/{encode_segment(slug)}/topics", {"title": title}),
+        lambda body: f"Opened topic {body.get('session_id')}: {body.get('title')}",
+    )
+
+
+@topic_app.command("rename")
+def chat_topic_rename(
+    topic_id: str = typer.Argument(..., help="Topic id"),
+    title: str = typer.Argument(..., help="New title"),
+    as_json: bool = typer.Option(False, "--json"),
+) -> None:
+    """Rename a topic."""
+    _mutate(
+        as_json,
+        lambda: api_patch_json(f"/api/v1/agent-threads/{encode_segment(topic_id)}", {"title": title}),
+        lambda body: f'Renamed {topic_id} to "{body.get("title", title)}".',
+    )
+
+
+@topic_app.command("close")
+def chat_topic_close(
+    topic_id: str = typer.Argument(..., help="Topic id"),
+    as_json: bool = typer.Option(False, "--json"),
+) -> None:
+    """Close a resolved topic — it leaves your list and the agent no longer posts into it; the history is kept."""
+    _mutate(
+        as_json,
+        lambda: api_patch_json(f"/api/v1/agent-threads/{encode_segment(topic_id)}", {"closed": True}),
+        lambda body: f"Closed {topic_id}.",
+    )
+
+
+@topic_app.command("reopen")
+def chat_topic_reopen(
+    topic_id: str = typer.Argument(..., help="Topic id"),
+    as_json: bool = typer.Option(False, "--json"),
+) -> None:
+    """Reopen a closed topic."""
+    _mutate(
+        as_json,
+        lambda: api_patch_json(f"/api/v1/agent-threads/{encode_segment(topic_id)}", {"closed": False}),
+        lambda body: f"Reopened {topic_id}.",
+    )
 
 
 def _paged_rows(body: object, key: str) -> tuple[list[dict], str | None]:

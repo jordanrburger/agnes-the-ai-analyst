@@ -130,7 +130,7 @@ the written one separately.
 Failures write `web/gates/output/diffs/<mode>-<page>.{a,b,diff}.png` and an
 HTML report under `web/gates/output/report/` (`pnpm --dir web exec playwright
 show-report gates/output/report`). CI uploads the same files as the
-`frontend-gates-output` artifact.
+`frontend-gates-output-<shard>` artifacts (CI runs two shards, `1` and `2`).
 
 ## Every page must land on itself
 
@@ -352,8 +352,9 @@ Most manifest entries carry the full gate. A templated entry such as
 `/admin/data-packages/{package_id}` is gated through its seed; like every
 page not yet flipped, it runs the pixel selftest and the axe audit, and the
 structure gate and the `/_legacy` comparison start when its `route` record
-flips. `/documentation/api` carries the axe audit alone (`skipParity`),
-and every entry with a `skip` says why it renders nothing to compare. The
+flips. Every entry with a `skip` says why it is not gated — most render
+nothing to compare, while `/documentation/api` renders but is too tall for
+any per-page gate to finish or stabilise. The
 totals move as pages are added and skips are repaired, so this page does not
 state them; count them from the manifest:
 
@@ -509,7 +510,7 @@ saves the diff triplet, and annotates the test plus a line in
 per-page value measured on the first run and committed with a `reason`
 naming what differs — sub-pixel table rounding, say), but never fails the
 build. CI uploads the report and the diff images as the
-`frontend-gates-pixel-report` artifact on every run, green ones included. A deliberate visual rewrite is *expected* to diff in pixels; it was
+`frontend-gates-pixel-report-<shard>` artifacts on every run (each shard reports the pages it ran), green ones included. A deliberate visual rewrite is *expected* to diff in pixels; it was
 never the right signal to block a flip on, only something worth a reviewer's
 look before it ships. The same page's **selftest** (two renders of the same
 page, compared exact) stays blocking — that catches nondeterminism, not a

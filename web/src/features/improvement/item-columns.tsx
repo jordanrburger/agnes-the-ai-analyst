@@ -1,5 +1,5 @@
-import { TitleCell, type Column, type Facet } from '../../patterns'
-import { formatDay, ITEM_VERIFICATION_LABELS, label, SharedWithCell } from './format'
+import { TitleCell, Timestamp, type Column, type Facet } from '../../patterns'
+import { ITEM_VERIFICATION_LABELS, label, SharedWithCell } from './format'
 import { itemPath } from './paths'
 import type { Domain, Item } from './types'
 
@@ -9,10 +9,6 @@ export const ITEM_VIEWS: readonly { id: ItemView; label: string }[] = [
   { id: 'active', label: 'Active' },
   { id: 'retired', label: 'Retired' },
 ]
-
-export function audienceLabel(audience: string): string {
-  return audience === 'all' ? 'Everyone' : audience
-}
 
 export function domainNames(domains: Domain[], ids: readonly string[]): string {
   const names = new Map(domains.map((d) => [d.id, d.name]))
@@ -66,6 +62,6 @@ export function itemColumns(domains: Domain[]): Column<Item>[] {
       header: 'Verification',
       cell: (row) => label(ITEM_VERIFICATION_LABELS, row.verification),
     },
-    { id: 'updated', header: 'Updated', cell: (row) => formatDay(row.updated_at) },
+    { id: 'updated', header: 'Updated', cell: (row) => <Timestamp value={row.updated_at} /> },
   ]
 }

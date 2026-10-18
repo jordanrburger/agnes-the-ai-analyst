@@ -1,7 +1,7 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { createFileRoute } from '@tanstack/react-router'
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { errorDetail } from '../../api/errors'
+import { ApiError, errorDetail } from '../../api/errors'
 import {
   sessionAnalysisApi,
   type FacetRow,
@@ -33,6 +33,10 @@ import { TopicPanel, useTopics } from '../../features/admin-session-analysis/top
 import { DetailPage, StateView } from '../../patterns'
 import { toast } from '../../patterns/toast'
 
+function needsPostgres(error: unknown): boolean {
+  return error instanceof ApiError && error.status === 501
+}
+
 export const Route = createFileRoute('/admin/session-analysis')({
   validateSearch,
   component: SessionAnalysisRoute,
@@ -55,6 +59,7 @@ function SessionAnalysisRoute() {
     queryKey: ['admin-session-analysis', 'summary', resolved.days, resolved.corpus],
     queryFn: () => client.summary(resolved.days, resolved.corpus),
     placeholderData: keepPreviousData,
+    retry: (failures, error) => !needsPostgres(error) && failures < 1,
   })
   const status = useQuery({
     queryKey: ['admin-session-analysis', 'status'],
@@ -129,11 +134,20 @@ function SessionAnalysisRoute() {
     <DetailPage<Summary>
       query={summary}
       header={() => sessionAnalysisHeader(ctx)}
-      notes={sessionAnalysisNotes}
+      notes={(data) => sessionAnalysisNotes(data, status.data)}
       sections={(data) => sessionAnalysisSections(data, ctx)}
       wide
       loading="Loading session analysis…"
-      failed={<StateView state="failed" message="Failed to load session analysis." />}
+      failed={
+        <StateView
+          state="failed"
+          message={
+            needsPostgres(summary.error)
+              ? 'Session analysis needs the Postgres app-state backend; this instance runs on DuckDB.'
+              : 'Failed to load session analysis.'
+          }
+        />
+      }
       notFound={<StateView state="not_found" message="Session analysis is not available." />}
     >
       <ConversationPanel

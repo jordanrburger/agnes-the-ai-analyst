@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from src.corporate_memory.scope import MemoryReader
+
 import logging
 from collections.abc import Mapping, Sequence
 from typing import Any
@@ -29,7 +31,7 @@ def _rerun_allowed(proposal_id: str, latest: Mapping | None, config: Mapping, ch
     if reason == BUDGET_REASON:
         return budget_left(config) > 0
     if reason in RETRY_REASONS:
-        return checks.evaluation_count(proposal_id) < MAX_EVALUATIONS_PER_PROPOSAL
+        return checks.evaluation_count(proposal_id, reader=MemoryReader.organisation()) < MAX_EVALUATIONS_PER_PROPOSAL
     return False
 
 
@@ -40,7 +42,7 @@ def _eligible(proposal_ids: Sequence[str], config: Mapping) -> tuple[list[dict],
     eligible: list[dict] = []
     skipped: list[str] = []
     for proposal_id in dict.fromkeys(proposal_ids):
-        proposal = proposals.get(proposal_id)
+        proposal = proposals.get(proposal_id, reader=MemoryReader.organisation())
         status = (proposal or {}).get("status")
         if proposal is None or (proposal.get("target_kind") or "memory") != "memory":
             skipped.append(proposal_id)
@@ -48,10 +50,10 @@ def _eligible(proposal_ids: Sequence[str], config: Mapping) -> tuple[list[dict],
             eligible.append(proposal)
         elif (
             status in ("unverified", "verified")
-            and _rerun_allowed(proposal_id, checks.latest_evaluation(proposal_id), config, checks)
+            and _rerun_allowed(proposal_id, checks.latest_evaluation(proposal_id, reader=MemoryReader.organisation()), config, checks)
             and proposals.requeue_for_evaluation(proposal_id, statuses=("unverified", "verified"))
         ):
-            eligible.append(proposals.get(proposal_id))
+            eligible.append(proposals.get(proposal_id, reader=MemoryReader.organisation()))
         else:
             skipped.append(proposal_id)
     return sorted(eligible, key=lambda p: p["id"]), skipped

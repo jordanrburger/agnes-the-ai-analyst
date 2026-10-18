@@ -91,6 +91,28 @@ def _code(main: TestClient, number: int = 1) -> str:
     return response.json()["codes"][str(number)]
 
 
+def _session_issued_seconds_ago(token: str, seconds: int) -> str:
+    from datetime import datetime, timedelta
+
+    import app.auth.jwt as jwt_module
+
+    claims = jwt_module.verify_token(token)
+
+    class _Earlier(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return datetime.now(tz) - timedelta(seconds=seconds)
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(jwt_module, "datetime", _Earlier)
+        return jwt_module.create_access_token(claims["sub"], claims["email"])
+
+
+def _sign_in_with_an_older_session(main: TestClient) -> None:
+    token = main.headers["Authorization"].removeprefix("Bearer ")
+    main.headers["Authorization"] = f"Bearer {_session_issued_seconds_ago(token, 2)}"
+
+
 def _is_gate(response) -> bool:
     return response.status_code == 401 and 'src="/_static/embed-gate.js"' in response.text
 
@@ -245,12 +267,11 @@ def test_code_does_not_count_as_a_read(hosts, reader_state, monkeypatch):
 
 
 def test_code_minted_before_a_session_revocation_opens_nothing(hosts, monkeypatch):
-    import time
     from datetime import UTC, datetime
 
     from src.repositories import users_repo
 
-    time.sleep(1.05)  # the main session JWT's whole-second iat is now < the floor
+    _sign_in_with_an_older_session(hosts["main"])
     code = _code(hosts["main"])
     real = users_repo()
     floor = datetime.now(UTC)
@@ -270,12 +291,9 @@ def test_code_minted_before_a_session_revocation_opens_nothing(hosts, monkeypatc
 
 
 def test_code_minted_before_a_view_as_change_opens_nothing(hosts):
-    import time
-
     from app.artifacts.reader_auth import note_view_as_change
 
     code = _code(hosts["main"])
-    time.sleep(0.002)
     note_view_as_change(OWNER)
     assert _is_gate(hosts["reader"].get(f"/p/{SHARE}/v/1/embed?c={code}", headers=HTML))
 
@@ -560,12 +578,9 @@ def test_ask_mode_data_token_reads(hosts, live_artifact):
 
 
 def test_ask_mode_data_token_dies_with_a_view_as_change(hosts, live_artifact):
-    import time
-
     from app.artifacts.reader_auth import note_view_as_change
 
     token = _data_token(_ask(hosts["reader"], _ask_code(hosts["main"])).content)
-    time.sleep(0.002)
     note_view_as_change(OWNER)
     fresh = TestClient(hosts["reader"].app, base_url=BASE_URL)
     response = fresh.get(f"/p/{SHARE}/data", headers={"Authorization": f"Bearer {token}"})
@@ -574,12 +589,11 @@ def test_ask_mode_data_token_dies_with_a_view_as_change(hosts, live_artifact):
 
 
 def test_ask_mode_data_token_dies_with_a_session_revocation(hosts, live_artifact, monkeypatch):
-    import time
     from datetime import UTC, datetime
 
     from src.repositories import users_repo
 
-    time.sleep(1.05)
+    _sign_in_with_an_older_session(hosts["main"])
     token = _data_token(_ask(hosts["reader"], _ask_code(hosts["main"])).content)
     real = users_repo()
     floor = datetime.now(UTC)

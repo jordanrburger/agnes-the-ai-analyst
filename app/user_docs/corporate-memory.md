@@ -18,7 +18,7 @@ Knowledge in {{ brand }} comes in several forms, and your agent can draw on all 
 | **Files and documents** | Documents you or your organization have uploaded, which the agent can search. | [Library](/library), under **Knowledge** |
 | **Table descriptions** | Notes, gotchas and example questions attached to data packages and tables. | The package and table pages, see [Finding and adding data](/documentation/finding-data) |
 
-Like everything else, you only see memory domains that are granted to one of your groups.
+Like everything else, you only see memory domains that are granted to one of your groups. An admin who pauses admin mode on their profile is treated the same way on the memory pages in that browser: they list only the memory the admin's groups grant, which is how to check what everyone else receives. The pause belongs to the browser, so `agnes pull` and other commands that sign in with a token still run as an admin.
 
 Corporate memory is off unless your admin has turned it on. While it is off, no memory items reach your agent, and memory domains stay empty.
 
@@ -28,7 +28,7 @@ Corporate memory is off unless your admin has turned it on. While it is off, no 
 
 ## Browsing a memory domain
 
-Open [Memory](/memory) and choose a domain. The domain page lists the memory items in that domain that reach you, leaving out any you dismissed (an admin sees all of them), each with its title, its text and its revision number. It also has an **Ask {{ brand }}** button that opens a chat about the domain.
+Open [Memory](/memory) and choose a domain. The domain page lists the memory items in that domain that reach you, leaving out any you dismissed (an admin sees all of them, unless they paused admin mode on their profile), each with its title, its text and its revision number. It also has an **Ask {{ brand }}** button that opens a chat about the domain.
 
 ## What the agent is given
 
@@ -61,7 +61,7 @@ Each of these lessons goes to the improvement agent. For every lesson it looks a
 
 Some lessons are not something a person taught but a **source gap**: a documented table, column or definition turned out to be wrong or silent. A source gap never enters Review as a memory proposal. When it implies a rule a later answer must follow, the improvement agent records it on the [Source gaps](/admin/improvement/source-gaps) tab under **Found in conversations**, where an admin can open it, read the conversations behind it, dismiss it, or **Promote** it: into a memory proposal in Review, keeping its evidence and the rule it implies (only admins see and decide it, since its evidence may quote conversations about data a domain's curators cannot read), or into a semantic-layer proposal when a model covers the dataset. Review holds only what people taught or corrected, the facts they suggested with **Suggest for everyone**, and Kai notes.
 
-A proposal becomes a memory item only after an admin, or a curator of its memory domain, reviews and approves it. Nothing is applied without review unless your organization has chosen to approve some proposals automatically. Reviewers can edit the wording, the domains and who it is shared with before they approve, and they can retire an item that is no longer true. Review happens on [Improvement](/admin/improvement), from the command line or the API.
+A proposal becomes a memory item only after an admin, or a curator of its memory domain, reviews and approves it. Nothing is applied without review unless your organization has chosen to approve some proposals automatically. Reviewers can edit the wording, the domains and who it is shared with before they approve, and they can retire an item that is no longer true. Review happens on [Improvement](/admin/improvement), from the command line or the API. A proposal's page shows each piece of evidence with the person it came from and the kind of source (a chat, an analyst session, a Kai note or an item report), who decided the proposal, and its checks with what each check expects.
 
 A rejected lesson stays rejected. When a conversation teaches it again, even in other words, no new proposal is made: the conversation is added to the rejected proposal as evidence, so a reviewer can see that it came back. The lesson is proposed again only once two people who did not support it before teach it in conversations held after the rejection. A fact you suggest yourself with **Suggest for everyone** still reaches a reviewer. In both cases the new proposal says which proposal it reopens and repeats the reviewer's rejection note.
 
@@ -69,13 +69,13 @@ To get a fact into corporate memory, state it in a chat conversation. That is ho
 
 If you want a fact shared, you can suggest it yourself while you chat: when the line under an answer reads **Remember for everyone**, press **Suggest for everyone**. The fact goes to your organization's reviewers as a proposal, usually within minutes, and nobody receives it until a reviewer approves it. See [What the chat remembers about you](/documentation/chat-memory).
 
-Memory items are checked again over time. Each item's checks are re-run every couple of weeks, and sooner after a reviewer reworded it or a note supporting it was withdrawn. When an item's check stops passing, or nobody has used an item for a long time, reviewers receive a proposal to update or retire it. Nothing changes until a reviewer decides.
+Memory items are checked again over time. Each item's checks are re-run every couple of weeks, and sooner after a reviewer reworded it or a note supporting it was withdrawn. When an item's check stops passing, or nobody has used an item for a long time, reviewers receive a proposal to update or retire it. When {{ brand }} reads past conversations again with an improved reading, a lesson it no longer finds in a conversation stops counting as support for its proposal, and if that lesson was all that supported an item, reviewers receive a proposal to retire it. Nothing changes until a reviewer decides.
 
 If your organization also uses Kai with the same Keboola project, the notes a Kai admin approved arrive in {{ brand }} as proposals for review. Nobody receives one until a reviewer approves it, unless an administrator has chosen to trust notes Kai already approved, which takes effect only once {{ brand }} can check them. If a note is deleted or edited in Kai, {{ brand }} proposes retiring the knowledge it supported, or reverting it to its earlier wording, and only when nothing else supports it. A reviewer decides.
 
 ## What you can't do
 
-There are no votes on memory items and no items everyone is required to receive. An item reaches you because a reviewer approved it for an audience that includes you, in a domain you are granted, and it stops reaching you when you dismiss it or a reviewer retires it.
+There are no votes on memory items and no items everyone is required to receive. An item reaches you because a reviewer approved it for everyone, or for a group you are in, in a domain you are granted, and it stops reaching you when you dismiss it or a reviewer retires it.
 
 ## Keeping a session out of it
 
@@ -101,7 +101,7 @@ If you work with the {{ brand }} CLI (see [The {{ brand }} CLI and Claude Code](
 - `agnes search "<words>"` searches documents, knowledge, metrics, glossary terms and tables in one go.
 - {{ brand }} counts which memory items your Claude Code sessions used, so reviewers can see whether an item helps. `agnes pull` remembers which items it wrote, and `agnes push` sends that list with each session it uploads. A knowledge search inside a Claude Code session, through `agnes search` or the agent's `knowledge_search` tool, also records the items it found for that session. Only item ids are recorded, never your messages, and only items you can still receive count.
 - `agnes memory items list` shows the memory items you receive. `agnes memory items dismiss <id>` and `restore <id>` change what reaches you, and `agnes memory items report <id> --note "<what is wrong>"` reports a problem to a reviewer.
-- Type `/agnes-private` in a Claude Code session to keep that session's transcript from being uploaded. It also removes any copy of that session that was already uploaded.
+- Type `/agnes-private` in a Claude Code session to keep that session's transcript from being uploaded. It also removes any copy of that session that was already uploaded, and erases its content from live session telemetry.
 
 ### For admins and curators
 

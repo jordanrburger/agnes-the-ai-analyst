@@ -96,6 +96,7 @@ from sqlalchemy.exc import IntegrityError
 from app import support_config
 from src.models.issue_reports import (
     ATTACHMENT_ID_RE,
+    IGNORED_CHANGE_REASONS,
     ISSUE_STATUSES,
     TRACKER_ATTACHMENT_ID_RE,
     WIRE_AUTHOR_KINDS,
@@ -155,11 +156,6 @@ _MAX_ATTACHMENT_SIZE = 1024 * 1024 * 1024
 #: a worker tick.
 _REQUEST_FETCH_BUDGET_SECONDS = 60.0
 
-#: The one constraint whose violation means "a concurrent push won the race",
-#: which is retryable. Matched by name against the driver's error text so any
-#: OTHER integrity failure stays a 500 rather than being mislabelled as a
-#: conflict the sender should retry for ever. Defined in migration
-#: ``0124_issue_reports_external``.
 _DEDUP_INDEX = "uq_issue_comments_external_id"
 
 
@@ -455,7 +451,7 @@ def _rejection(index: int, raw: Any, exc: _Invalid) -> dict[str, Any]:
     }
 
 
-def _parse(body: bytes) -> tuple[list[dict[str, Any]], list[dict[str, Any]], bool]:
+def _parse(body: bytes) -> tuple[list[tuple[int, dict[str, Any]]], list[dict[str, Any]], bool]:
     try:
         payload = json.loads(body)
     except (ValueError, UnicodeDecodeError) as exc:
@@ -476,11 +472,11 @@ def _parse(body: bytes) -> tuple[list[dict[str, Any]], list[dict[str, Any]], boo
     per_change = payload.get("per_change_results", False)
     if not isinstance(per_change, bool):
         raise _Invalid("per_change_results must be a boolean")
-    valid: list[dict[str, Any]] = []
+    valid: list[tuple[int, dict[str, Any]]] = []
     rejected: list[dict[str, Any]] = []
     for index, raw in enumerate(changes):
         try:
-            valid.append(_change(raw))
+            valid.append((index, _change(raw)))
         except _Invalid as exc:
             if not per_change:
                 raise
@@ -525,7 +521,8 @@ async def receive_support_changes(request: Request, background: BackgroundTasks)
     repo = issue_reports_repo()
     applied = stale = unknown = conflicts = comments_added = attachments_added = attachments_removed = 0
     report_updates: dict[str, dict[str, Any]] = {}
-    for change in changes:
+    ignored: list[dict[str, Any]] = []
+    for index, change in changes:
         try:
             result = repo.apply_external_change(**change)
         except IntegrityError as exc:
@@ -537,11 +534,6 @@ async def receive_support_changes(request: Request, background: BackgroundTasks)
             # surfaces as a real 500 with a stack trace somebody can read.
             if _DEDUP_INDEX not in str(getattr(exc, "orig", exc)):
                 raise
-            # The partial unique index on (issue_id, external_comment_id)
-            # fired, which means a CONCURRENT push inserted one of these
-            # comments between this call's deduplication read and its
-            # insert. That change's transaction is already rolled back.
-            #
             # Caught per change rather than left to propagate, for three
             # reasons: an unhandled error would answer a bare 500 that is
             # indistinguishable from a crash, it would abandon every later
@@ -552,8 +544,6 @@ async def receive_support_changes(request: Request, background: BackgroundTasks)
             logger.warning("support change for %s lost a concurrent insert; will be re-pushed", change["issue_id"])
             conflicts += 1
             continue
-        # Counted whatever the snapshot's fate: a removal applies even to a
-        # stale one (see `apply_external_change`).
         attachments_removed += result["attachments_removed"]
         if result["applied"]:
             applied += 1
@@ -564,6 +554,16 @@ async def receive_support_changes(request: Request, background: BackgroundTasks)
             unknown += 1
         else:
             stale += 1
+            if result["reason"] in IGNORED_CHANGE_REASONS:
+                ignored.append(
+                    {
+                        "index": index,
+                        "issue_id": change["issue_id"],
+                        "issue_key": change["external_key"],
+                        "reason": result["reason"],
+                        "linked_key": result["linked_key"],
+                    }
+                )
 
     if rejected:
         logger.warning(
@@ -592,6 +592,7 @@ async def receive_support_changes(request: Request, background: BackgroundTasks)
             "attachments_added": attachments_added,
             "attachments_removed": attachments_removed,
             "rejected": len(rejected),
+            "ignored": len(ignored),
         },
     )
 
@@ -641,6 +642,7 @@ async def receive_support_changes(request: Request, background: BackgroundTasks)
     if per_change:
         summary["rejected"] = len(rejected)
         summary["rejected_changes"] = rejected
+        summary["ignored_changes"] = ignored
     if conflicts:
         # Non-2xx on purpose, and the counts still ride along so an operator
         # reading the sender's log can see what DID land. A 200 here would

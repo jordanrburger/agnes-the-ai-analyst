@@ -62,10 +62,18 @@ BUILTIN_COPY = Path("src/_builtin_marketplace/plugins/agnes-analyst/skills/agnes
 #: Paths the guide may mention that are neither user-facing template routes
 #: nor admin-nav entries. Each needs a reason; an entry without one is drift.
 ALLOWED_EXTRA_PATHS: dict[str, str] = {
+    "/store/new": (
+        "live SPA page (web/pages route record, flipped) whose Jinja twin moved to "
+        "/_legacy/store/new in app/web/router.py; the upload form linked from the Flea Market"
+    ),
     "/auth/password/change": (
         "live page registered by the password auth provider "
         "(app/auth/providers/password.py), outside app/web/router.py's "
         "sweep; linked from the rail's user menu as 'Change password'"
+    ),
+    "/apps": (
+        "live SPA page with a Jinja twin registered on apps_web_router in "
+        "app/web/router.py, outside the @router sweep; linked from the rail's Apps entry"
     ),
     "/artifacts": (
         "live SPA page (web/pages route record, legacy: false) that replaced the Jinja list in "
@@ -82,6 +90,10 @@ ALLOWED_EXTRA_PATHS: dict[str, str] = {
     "/me/memories": (
         "live SPA page (web/pages route record, legacy: false) with no Jinja route in "
         "app/web/router.py; linked from the rail's account menu as 'What Agnes remembers'"
+    ),
+    "/me/personal-agent": (
+        "live SPA page (web/pages route record, legacy: false) with no Jinja route in "
+        "app/web/router.py; linked from the account menu as 'Your artifact agent'"
     ),
     "/marketplace/guide/curated": (
         "live SPA page (web/pages route record, legacy: false) with no Jinja route in "
@@ -114,6 +126,14 @@ ALLOWED_EXTRA_PATHS: dict[str, str] = {
     "/documentation": (
         "live SPA page (web/pages route record, legacy: false) with no Jinja route in "
         "app/web/router.py; the user guide index linked from the rail's account menu"
+    ),
+    "/features": (
+        "live SPA page (web/pages route record, legacy: false) with no Jinja route in "
+        "app/web/router.py; Agnes features overview reached from the Help menu"
+    ),
+    "/features/whats-new": (
+        "live SPA page (web/pages route record, legacy: false) with no Jinja route in "
+        "app/web/router.py; the what-is-new timeline reached from the Help menu"
     ),
     "/store/examples": (
         "live SPA page (web/pages route record, legacy: false) with no Jinja route in "

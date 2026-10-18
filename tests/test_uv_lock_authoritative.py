@@ -15,7 +15,9 @@ import os
 import re
 import shutil
 import subprocess
+from datetime import datetime
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 import pytest
 
@@ -38,7 +40,7 @@ class TestOneInstallPath:
         assert "uv export --frozen --no-emit-project" in s, (
             "--frozen: never rewrite the lock; --no-emit-project: the project goes on top"
         )
-        assert 'uv_pip_install --no-cache -r "$REQ"' in s
+        assert 'uv_pip_install --no-cache --no-deps -r "$REQ"' in s
         assert "uv_pip_install --no-cache --no-deps ." in s, (
             "the project itself, with its deps already pinned-installed"
         )
@@ -105,6 +107,9 @@ class TestTheLockCannotFallBehind:
         (tmp_path / "changelog.d").mkdir()
         (tmp_path / "changelog.d" / "probe.md").write_text("### Internal\n- A probe entry.\n", encoding="utf-8")
         before = {name: _read(tmp_path / name) for name in ("CHANGELOG.md", "pyproject.toml", "uv.lock")}
+        year, week, _ = datetime.now(ZoneInfo("Europe/Prague")).date().isocalendar()
+        current = [int(part) for part in read_pyproject_version(before["pyproject.toml"]).split(".")]
+        cut = current[2] + 1 if current[:2] == [year, week] else 0
 
         rc = main(
             [
@@ -113,6 +118,8 @@ class TestTheLockCannotFallBehind:
                 "--pyproject",
                 str(tmp_path / "pyproject.toml"),
                 "--no-server-json",
+                "--version",
+                f"{year}.{week}.{cut}",
                 "--date",
                 "2026-01-01",
             ]

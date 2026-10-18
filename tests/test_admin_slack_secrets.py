@@ -45,8 +45,7 @@ def test_set_rejects_empty(seeded_app):
     assert r.status_code == 400
 
 
-def test_set_then_status_reports_vault(seeded_app, monkeypatch):
-    monkeypatch.delenv("SLACK_BOT_TOKEN", raising=False)
+def test_set_then_status_reports_vault(seeded_app):
     client = seeded_app["client"]
     admin = {"Authorization": f"Bearer {seeded_app['admin_token']}"}
 
@@ -64,33 +63,43 @@ def test_set_then_status_reports_vault(seeded_app, monkeypatch):
     assert "value" not in by_name["SLACK_BOT_TOKEN"]
 
 
-def test_env_shadows_vault_in_status(seeded_app, monkeypatch):
-    # Populate the vault first, THEN set env — proves env wins over a
-    # populated vault (the actual env > vault precedence), not just
-    # "env-set reports env".
-    monkeypatch.delenv("SLACK_APP_TOKEN", raising=False)
+def test_environment_is_not_a_source_in_status(seeded_app, monkeypatch):
+    monkeypatch.setenv("SLACK_APP_TOKEN", "xapp-env")
     client = seeded_app["client"]
     admin = {"Authorization": f"Bearer {seeded_app['admin_token']}"}
+    client.delete("/api/admin/slack-secrets/SLACK_APP_TOKEN", headers=admin)
+
+    r = client.get("/api/admin/slack-secrets", headers=admin)
+    by_name = {s["name"]: s for s in r.json()["secrets"]}
+    assert (by_name["SLACK_APP_TOKEN"]["source"], by_name["SLACK_APP_TOKEN"]["has_value"]) == ("unset", False)
+
     client.put(
         "/api/admin/slack-secrets/SLACK_APP_TOKEN", headers=admin,
         json={"value": "xapp-vault"},
     )
-    monkeypatch.setenv("SLACK_APP_TOKEN", "xapp-env")
     r = client.get("/api/admin/slack-secrets", headers=admin)
     by_name = {s["name"]: s for s in r.json()["secrets"]}
-    assert by_name["SLACK_APP_TOKEN"]["source"] == "env"
+    assert by_name["SLACK_APP_TOKEN"]["source"] == "vault"
 
 
-def test_delete_clears(seeded_app, monkeypatch):
-    monkeypatch.delenv("SLACK_SIGNING_SECRET", raising=False)
+def test_delete_clears(seeded_app):
+    from app.coordination.factory import coordination
+    from services.slack_bot.secrets import SLACK_SECRETS_CHANGED_CHANNEL
+
+    announced: list[str] = []
+    unsubscribe = coordination().subscribe(SLACK_SECRETS_CHANGED_CHANNEL, announced.append)
     client = seeded_app["client"]
     admin = {"Authorization": f"Bearer {seeded_app['admin_token']}"}
-    client.put(
-        "/api/admin/slack-secrets/SLACK_SIGNING_SECRET", headers=admin,
-        json={"value": "shh"},
-    )
-    r = client.delete("/api/admin/slack-secrets/SLACK_SIGNING_SECRET", headers=admin)
+    try:
+        client.put(
+            "/api/admin/slack-secrets/SLACK_SIGNING_SECRET", headers=admin,
+            json={"value": "shh"},
+        )
+        r = client.delete("/api/admin/slack-secrets/SLACK_SIGNING_SECRET", headers=admin)
+    finally:
+        unsubscribe()
     assert r.status_code == 204
+    assert len(announced) == 2
     r = client.get("/api/admin/slack-secrets", headers=admin)
     by_name = {s["name"]: s for s in r.json()["secrets"]}
     assert by_name["SLACK_SIGNING_SECRET"]["source"] == "unset"

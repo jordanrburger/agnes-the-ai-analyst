@@ -153,6 +153,7 @@ from src.repositories import (
 from src.repositories.agent_job_protocol_pg import UNKNOWN_OUTCOME_ERROR
 from src.repositories.agent_runs_pg import MAX_LIMIT as MAX_RUN_LIMIT
 from src.repositories.agent_runs_pg import RUN_CANCELLED, RunDispatchRefused
+from src.sharepoint_access import turn_marks
 from src.source_access import session_audience
 from src.source_access.session_origin import origin_for_request
 from src.wallet.mandates import MandateRefused, MandateSpec, check_mandate_request
@@ -2784,6 +2785,7 @@ async def _list_session_files(
 async def _serve_session_file(
     request: Request, user: dict, chat_id: str, rel: str, within_outputs: bool = False
 ) -> Response:
+    turn_marks.note_session_outputs(chat_id)
     upload = await asyncio.to_thread(_chat_upload_file, user["email"], chat_id, rel)
     if upload is not None:
         return DisconnectAwareFileResponse(

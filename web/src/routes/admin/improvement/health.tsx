@@ -1,9 +1,10 @@
 import { createFileRoute } from '@tanstack/react-router'
 import { useQuery } from '@tanstack/react-query'
-import { useMemo } from 'react'
+import { useMemo, useState } from 'react'
 import { FactStrip, IndexPage, IndexSection, SectionTabs, ViewTabs } from '../../../patterns'
 import { improvementApi } from '../../../features/improvement/api'
 import {
+  captureCounts,
   COST_COLUMNS,
   COUNT_COLUMNS,
   counts,
@@ -11,6 +12,7 @@ import {
   money,
   slice,
   STAGE_COLUMNS,
+  UNBACKED_COLUMNS,
   windowSearch,
   windowTabs,
 } from '../../../features/improvement/loop-columns'
@@ -18,7 +20,7 @@ import { HEALTH_PATH, improvementTabs } from '../../../features/improvement/path
 
 const DEFAULT_DAYS = 7
 const SUBTITLE =
-  'Whether the improvement loop is running: each job’s last run, what memory costs, the signals arriving, and how reviewers judged each kind of signal.'
+  'Whether the improvement loop is running: each job’s last run, what memory costs, the signals arriving, how many memory signals found in conversations were stored or dropped, open proposals whose evidence no stored signal backs, and how reviewers judged each kind of signal.'
 
 export const Route = createFileRoute('/admin/improvement/health')({
   validateSearch: (raw: Record<string, unknown>) => windowSearch(raw),
@@ -30,6 +32,7 @@ function HealthRoute() {
   const client = useMemo(() => improvementApi(api), [api])
   const navigate = Route.useNavigate()
   const days = Route.useSearch().days ?? DEFAULT_DAYS
+  const [unbackedSearch, setUnbackedSearch] = useState('')
   const pipeline = useQuery({
     queryKey: ['improvement', 'pipeline', days],
     queryFn: () => client.pipeline(days),
@@ -63,7 +66,15 @@ function HealthRoute() {
             label="Loop health"
             facts={[
               { label: `Signals, last ${days} days`, value: signalsTotal ?? 0 },
+              {
+                label: 'Memory signals stored',
+                value: `${data.captures.stored} of ${data.captures.refs}`,
+              },
               { label: 'Proposals opened and still open', value: openTotal ?? 0 },
+              {
+                label: 'Open proposals to review before auto-approval',
+                value: data.unbacked_evidence.count,
+              },
               {
                 label: 'Memory checks today',
                 value: `${money(data.check_spent_today_usd)} of ${money(data.check_budget_usd)}`,
@@ -103,6 +114,49 @@ function HealthRoute() {
               columns: COUNT_COLUMNS,
               rowKey: (row) => row.name,
               messages: { loading: 'Loading signals', empty: 'No signal in this window.', failed },
+            }}
+          />
+          <IndexSection
+            title="Memory signals from conversations"
+            query={slice(pipeline, (d) => captureCounts(d.captures))}
+            body={{
+              columns: COUNT_COLUMNS,
+              rowKey: (row) => row.name,
+              messages: {
+                loading: 'Loading memory signals from conversations',
+                empty: 'No conversation was captured in this window.',
+                failed,
+              },
+            }}
+          />
+          <IndexSection
+            title="Open memory proposals whose evidence no stored signal backs"
+            meta={
+              data && data.unbacked_evidence.count > data.unbacked_evidence.proposals.length
+                ? `oldest ${data.unbacked_evidence.proposals.length} of ${data.unbacked_evidence.count}`
+                : undefined
+            }
+            query={slice(pipeline, (d) => d.unbacked_evidence.proposals)}
+            nothingFound={
+              data && data.unbacked_evidence.count > data.unbacked_evidence.proposals.length
+                ? `No match among the oldest ${data.unbacked_evidence.proposals.length} listed. ${data.unbacked_evidence.count} proposals need review in all; the rest appear as these are decided.`
+                : undefined
+            }
+            search={{
+              label: 'Search proposals',
+              value: unbackedSearch,
+              onChange: setUnbackedSearch,
+              searchText: (row) => row.subject,
+            }}
+            body={{
+              columns: UNBACKED_COLUMNS,
+              rowKey: (row) => row.id,
+              messages: {
+                loading: 'Loading proposals whose evidence no stored signal backs',
+                empty:
+                  'Every open proposal’s conversation evidence is backed by a stored signal. Review any proposal listed here before switching the approval policy to auto.',
+                failed,
+              },
             }}
           />
           <IndexSection

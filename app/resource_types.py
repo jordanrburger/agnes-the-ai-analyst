@@ -53,6 +53,7 @@ class ResourceType(StrEnum):
     MEMORY_DOMAIN = "memory_domain"
     MEMORY_ITEM = "memory_item"
     MEMORY_DOMAIN_CURATION = "memory_domain_curation"
+    DECISION_DOMAIN = "decision_domain"
     RECIPE = "recipe"
     CHAT = "chat"
     SLACK_CHANNEL = "slack_channel"
@@ -499,6 +500,30 @@ def _memory_domain_curation_blocks() -> list[Block]:
     ]
 
 
+def _decision_domain_blocks() -> list[Block]:
+    from src.repositories import memory_domains_repo
+
+    rows = memory_domains_repo().list(limit=_GRANT_PROJECTION_LIMIT)
+    if not rows:
+        return []
+    return [
+        {
+            "id": "decision_domain",
+            "name": "Decision rights",
+            "items": [
+                {
+                    "resource_id": r["id"],
+                    "name": f"Decide for {r['name']}",
+                    "category": "decision_domain",
+                    "description": "Record, confirm, supersede and retire company decisions in this domain.",
+                    "slug": r.get("slug"),
+                }
+                for r in rows
+            ],
+        }
+    ]
+
+
 # ---------------------------------------------------------------------------
 # Memory item projection — per-group item-level Required override (v49)
 # ---------------------------------------------------------------------------
@@ -509,8 +534,9 @@ def _memory_item_blocks() -> list[Block]:
     a per-group grant on a single memory item. Empty while corporate memory
     is off or on the DuckDB backend."""
     from src.corporate_memory.domain_items import active_items
+    from src.corporate_memory.scope import MemoryReader
 
-    rows = active_items()
+    rows = active_items(MemoryReader.organisation())
     if not rows:
         return []
     rows = sorted(rows, key=lambda r: r.get("title") or r["id"])
@@ -1309,6 +1335,17 @@ RESOURCE_TYPES: dict[ResourceType, ResourceTypeSpec] = {
         ),
         id_format="<memory_domain_id>",
         list_blocks=_memory_domain_curation_blocks,
+    ),
+    ResourceType.DECISION_DOMAIN: ResourceTypeSpec(
+        key=ResourceType.DECISION_DOMAIN,
+        family=ResourceFamily.KNOWLEDGE,
+        display_name="Decision rights",
+        description=(
+            "Who may record, supersede and retire company decisions for a memory domain. Curating a "
+            "domain's knowledge does not grant this. With no grant only admins decide."
+        ),
+        id_format="<memory_domain_id>",
+        list_blocks=_decision_domain_blocks,
     ),
     ResourceType.RECIPE: ResourceTypeSpec(
         key=ResourceType.RECIPE,

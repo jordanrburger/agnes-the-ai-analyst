@@ -30,6 +30,18 @@ const PIPELINE = {
   ],
   embeddings: { available: false, fallback: 'lexical' },
   kai: { active: 1, withdrawn: 0 },
+  captures: {
+    refs: 3,
+    stored: 2,
+    questions: 0,
+    dropped: { quote_not_in_user_turn: 1 },
+    pending: 0,
+    abandoned: 0,
+    untracked: 0,
+    pending_conversations: 0,
+    abandoned_conversations: 0,
+  },
+  unbacked_evidence: { count: 0, proposals: [] },
 }
 
 describe('/admin/improvement/health', () => {

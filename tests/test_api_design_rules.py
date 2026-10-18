@@ -102,6 +102,7 @@ _VERB_PATH_ALLOWLIST = frozenset(
         # state-machine (approve also replays the payload into the real resource).
         "/api/admin/authoring-suggestions/{sid}/approve",
         "/api/admin/authoring-suggestions/{sid}/reject",
+        "/api/data-apps/{slug}/deployments/{deployment_id}/approve",
         # NOTE: share-request lifecycle (C6) deliberately does NOT join the
         # three entries above. It was allowlisted here for one round, then
         # reworked instead to PATCH /api/admin/share-requests/{id} with
@@ -166,6 +167,7 @@ _VERB_PATH_ALLOWLIST = frozenset(
         # registry rebuild directly above; "rebuild" isn't a state change on
         # a single addressable resource.
         "/api/admin/graph/stats/rebuild",
+        "/api/admin/graph/alias-provenance/rebuild",
         # Store submission rescan — re-runs guardrail scan on an existing submission
         "/api/admin/store/submissions/{submission_id}/rescan",
         # Telemetry export — GET because it streams a report, not a resource collection
@@ -225,7 +227,9 @@ def test_no_new_verbs_in_path(spec):
 
 _DELETE_200_WITH_BODY_ALLOWLIST = frozenset(
     {
+        "/api/data-apps/{slug}/secrets/{name}",
         "/api/notifications",
+        "/api/v1/agents/{agent_id}/standing-instructions/{instruction_id}",
         # Symmetric with the linking POST at the same path: both return the
         # model's current `package_ids` so the CLI/UI can redraw without a
         # follow-up GET. response_model=SemanticModelPackageIds.
@@ -417,13 +421,12 @@ _PUBLIC_ADMIN_MUTATING: frozenset[str] = frozenset(
 )
 
 
-def test_admin_endpoints_all_require_admin():
+def test_admin_endpoints_all_require_admin(shared_app):
     from fastapi.routing import APIRoute
 
     from app.auth.access import require_admin, require_admin_all_surface
-    from app.main import create_app
 
-    app = create_app()
+    app = shared_app
 
     # `require_admin_all_surface` is the STRICTER sibling (admin AND a
     # full-surface credential -- a `surface='stack'` admin PAT is refused);

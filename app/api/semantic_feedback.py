@@ -27,13 +27,15 @@ answers 422 on an instance whose real answer is "this needs Postgres".
 from __future__ import annotations
 
 import logging
-from typing import Any, Optional
+from datetime import datetime
+from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from app.auth.access import require_admin
 from app.auth.dependencies import get_current_user
+from app.services.admin_queue_notify import refreshes_admin_queue
 from src.models.semantic_feedback import FEEDBACK_STATUSES
 
 logger = logging.getLogger(__name__)
@@ -63,17 +65,17 @@ class FeedbackCreate(BaseModel):
     """
 
     question: str = Field(max_length=4000)
-    sql: Optional[str] = Field(default=None, max_length=20000)
-    metric_id: Optional[str] = Field(default=None, max_length=200)
-    model_content_hash: Optional[str] = Field(default=None, max_length=128)
-    comment: Optional[str] = Field(default=None, max_length=4000)
+    sql: str | None = Field(default=None, max_length=20000)
+    metric_id: str | None = Field(default=None, max_length=200)
+    model_content_hash: str | None = Field(default=None, max_length=128)
+    comment: str | None = Field(default=None, max_length=4000)
 
 
 class FeedbackResolve(BaseModel):
-    resolution_note: Optional[str] = Field(default=None, max_length=4000)
+    resolution_note: str | None = Field(default=None, max_length=4000)
 
 
-def _clean(value: Optional[str]) -> Optional[str]:
+def _clean(value: str | None) -> str | None:
     """Trim; treat whitespace-only as absent — a present-but-blank ``sql`` in
     the queue reads as "there was a query" when there was not."""
     if value is None:
@@ -83,6 +85,7 @@ def _clean(value: Optional[str]) -> Optional[str]:
 
 
 @router.post("/api/semantic-feedback", status_code=201)
+@refreshes_admin_queue
 async def submit_semantic_feedback(
     body: FeedbackCreate,
     user: dict = Depends(get_current_user),
@@ -125,14 +128,31 @@ async def submit_semantic_feedback(
     return row
 
 
+class SemanticFeedbackItem(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+    id: str
+    question: str | None = None
+    sql: str | None = None
+    metric_id: str | None = None
+    comment: str | None = None
+    status: str
+    kind: str | None = None
+    created_by: str | None = None
+    created_at: datetime | None = None
+    resolved_at: datetime | None = None
+    resolved_by: str | None = None
+    resolution_note: str | None = None
+
+
 class SemanticFeedbackListResponse(BaseModel):
-    items: list[dict[str, Any]]
+    items: list[SemanticFeedbackItem]
     count: int
 
 
 @router.get("/api/admin/semantic-feedback", response_model=SemanticFeedbackListResponse)
 async def list_semantic_feedback(
-    status: Optional[str] = None,
+    status: str | None = None,
     _admin: dict = Depends(require_admin),
     repo: Any = Depends(_feedback_repo),
 ):
@@ -154,7 +174,8 @@ async def list_semantic_feedback(
     return {"items": items, "count": len(items)}
 
 
-@router.post("/api/admin/semantic-feedback/{feedback_id}/resolve")
+@router.post("/api/admin/semantic-feedback/{feedback_id}/resolve", response_model=SemanticFeedbackItem)
+@refreshes_admin_queue
 async def resolve_semantic_feedback(
     feedback_id: str,
     body: FeedbackResolve,

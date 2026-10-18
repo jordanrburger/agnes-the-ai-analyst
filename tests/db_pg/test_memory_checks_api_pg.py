@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from src.corporate_memory.scope import MemoryReader
+
 import json
 
 import pytest
@@ -20,8 +22,6 @@ def client_duckdb(state_backend, seeded_app_both):
 
 @pytest.fixture
 def client(state_backend, seeded_app_both):
-    if state_backend != "pg":
-        pytest.skip("memory checks are Postgres-only")
     from src.repositories import memory_domains_repo, resource_grants_repo, user_group_members_repo, user_groups_repo
 
     memory_domains_repo().ensure_seed(domain_id="md_finance", slug="finance", name="Finance")
@@ -61,7 +61,7 @@ def _propose(domains=("md_finance",), statement="Bench means the is_bench flag."
             "title": "definition of bench",
             "statement": statement,
             "entities": [],
-            "audience": "all",
+            "scope": "all",
             "domain_ids": list(domains),
             "conflict_item_ids": [],
         },
@@ -97,7 +97,7 @@ def _to_status(proposal_id, status):
     assert proposal_id in claimed
     if status != "evaluating":
         assert proposals.finish_evaluation(proposal_id, status=status) is True
-    return proposals.get(proposal_id)
+    return proposals.get(proposal_id, reader=MemoryReader.organisation())
 
 
 def _evaluate(proposal_id, check_id):
@@ -184,6 +184,7 @@ def evaluating_proposal(client):
     return _to_status(proposal["id"], "evaluating")
 
 
+@pytest.mark.pg_only
 def test_an_admin_lists_a_proposals_checks(client, admin_headers, proposal_with_checks):
     proposal_id = proposal_with_checks["proposal"]["id"]
     listed = client.get("/api/memory/checks", params={"proposal_id": proposal_id}, headers=admin_headers)
@@ -220,6 +221,7 @@ def test_an_admin_lists_a_proposals_checks(client, admin_headers, proposal_with_
     assert client.get("/api/memory/checks", params={"status": "bogus"}, headers=admin_headers).status_code == 422
 
 
+@pytest.mark.pg_only
 def test_a_curator_sees_only_their_domains_checks(client, curator_headers, two_domain_world):
     world = two_domain_world
     listed = client.get("/api/memory/checks", headers=curator_headers)
@@ -239,6 +241,7 @@ def test_a_curator_sees_only_their_domains_checks(client, curator_headers, two_d
     assert requeue.json()["detail"] == {"error": "not_a_curator"}
 
 
+@pytest.mark.pg_only
 def test_check_detail_shows_runs_per_arm(client, admin_headers, evaluated_proposal):
     detail = client.get(f"/api/memory/checks/{evaluated_proposal['check_id']}", headers=admin_headers)
     assert detail.status_code == 200, detail.text
@@ -261,6 +264,7 @@ def test_check_detail_shows_runs_per_arm(client, admin_headers, evaluated_propos
     assert missing.json()["detail"] == {"error": "check_not_found"}
 
 
+@pytest.mark.pg_only
 def test_requesting_a_reevaluation_requeues_the_proposal_and_audits_it(client, admin_headers, unverified_proposal):
     from src.repositories import audit_repo, improvement_proposals_repo
 
@@ -268,7 +272,7 @@ def test_requesting_a_reevaluation_requeues_the_proposal_and_audits_it(client, a
     queued = client.post(f"/api/memory/proposals/{proposal_id}/evaluations", headers=admin_headers)
     assert queued.status_code == 202, queued.text
     assert queued.json() == {"proposal_id": proposal_id, "status": "drafted"}
-    assert improvement_proposals_repo().get(proposal_id)["status"] == "drafted"
+    assert improvement_proposals_repo().get(proposal_id, reader=MemoryReader.organisation())["status"] == "drafted"
     rows, _ = audit_repo().query(action="memory_check.evaluation_requested", limit=10)
     assert len(rows) == 1
     assert rows[0]["user_id"] == "admin1"
@@ -281,6 +285,7 @@ def test_requesting_a_reevaluation_requeues_the_proposal_and_audits_it(client, a
     assert again.json()["detail"] == {"error": "proposal_not_reevaluable"}
 
 
+@pytest.mark.pg_only
 def test_an_evaluating_or_applied_proposal_cannot_be_requeued(client, admin_headers, evaluating_proposal):
     from src.corporate_memory.review import decide
     from src.repositories import improvement_proposals_repo
@@ -288,7 +293,7 @@ def test_an_evaluating_or_applied_proposal_cannot_be_requeued(client, admin_head
     refused = client.post(f"/api/memory/proposals/{evaluating_proposal['id']}/evaluations", headers=admin_headers)
     assert refused.status_code == 409
     assert refused.json()["detail"] == {"error": "proposal_not_reevaluable"}
-    assert improvement_proposals_repo().get(evaluating_proposal["id"])["status"] == "evaluating"
+    assert improvement_proposals_repo().get(evaluating_proposal["id"], reader=MemoryReader.organisation())["status"] == "evaluating"
     applied = _propose(statement="Applied one.")
     decide(applied["id"], decision="approve", actor_id="admin1")
     refused = client.post(f"/api/memory/proposals/{applied['id']}/evaluations", headers=admin_headers)
@@ -299,6 +304,7 @@ def test_an_evaluating_or_applied_proposal_cannot_be_requeued(client, admin_head
     assert missing.json()["detail"] == {"error": "proposal_not_found"}
 
 
+@pytest.mark.pg_only
 def test_a_person_without_review_rights_gets_403(client, analyst_headers, unverified_proposal):
     from src.repositories import improvement_proposals_repo
 
@@ -309,9 +315,10 @@ def test_a_person_without_review_rights_gets_403(client, analyst_headers, unveri
     ]
     assert [r.status_code for r in responses] == [403, 403, 403]
     assert {json.dumps(r.json()["detail"]) for r in responses} == {json.dumps({"error": "not_a_curator"})}
-    assert improvement_proposals_repo().get(unverified_proposal["id"])["status"] == "unverified"
+    assert improvement_proposals_repo().get(unverified_proposal["id"], reader=MemoryReader.organisation())["status"] == "unverified"
 
 
+@pytest.mark.pg_only
 def test_the_proposal_shows_its_latest_verification(client, admin_headers, evaluated_proposal):
     detail = client.get(f"/api/memory/proposals/{evaluated_proposal['proposal_id']}", headers=admin_headers)
     assert detail.status_code == 200, detail.text

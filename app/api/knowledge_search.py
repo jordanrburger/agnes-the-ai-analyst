@@ -44,6 +44,7 @@ from src.repositories import (
     table_registry_repo,
 )
 from src.search.unified import unified_search
+from src.sharepoint_access import turn_marks
 from src.sharepoint_access.scope import ReadScope
 
 #: The chunk leg's note for a genuine OUTAGE (#2151). Per-leg-only, unlike
@@ -63,6 +64,11 @@ _CHUNK_LEG_DEGRADED_NOTE = (
 
 _MEMORY_LEG_DEGRADED_NOTE = (
     "Corporate Memory search is temporarily unavailable for this query; other results below "
+    "are unaffected. Retry shortly."
+)
+
+_DECISION_LEG_DEGRADED_NOTE = (
+    "Company decision search is temporarily unavailable for this query; other results below "
     "are unaffected. Retry shortly."
 )
 
@@ -125,6 +131,8 @@ def _result_web_path(result: dict, corpus_slugs: dict[str, str] | None = None) -
         return "/semantic-layer?tab=all_glossary"
     if result_type == "knowledge":
         return "/corporate-memory"
+    if result_type == "decision":
+        return f"/decisions/{quote(str(result.get('id') or ''), safe='')}"
     if result_type == "chunk":
         # A document passage's own Library file page (spec §5.9 example),
         # via the ONE shared path builder (`app.library_model`) — never a
@@ -292,7 +300,8 @@ async def knowledge_search(
 ):
     """One query across documents, the knowledge base, and the table catalog.
 
-    Results are typed (``chunk | knowledge | table | metric | glossary | plugin``); table hits carry a
+    Results are typed (``chunk | knowledge | decision | table | metric | glossary | plugin``); a ``decision`` hit is a
+    binding company decision, and the full record is read with ``GET /api/decisions/{id}``. Table hits carry a
     pivot hint (query via SQL) instead of rows. Everything is filtered to the
     caller's grants, fail-closed per source.
 
@@ -435,6 +444,20 @@ async def knowledge_search(
             memory_hits = []
             memory_degraded = True
 
+    decision_hits: list[dict[str, Any]] | None = None
+    decision_degraded = False
+    if not check_runner:
+        from src.company_decisions.delivery import delivery_active
+        from src.company_decisions.search import search_decisions
+
+        if delivery_active():
+            try:
+                decision_hits = await asyncio.to_thread(search_decisions, user, q, k=k)
+            except Exception:
+                logger.exception("knowledge search: decision leg unavailable, degrading to empty")
+                decision_hits = []
+                decision_degraded = True
+
     results = unified_search(
         q,
         scope=scope,
@@ -444,6 +467,7 @@ async def knowledge_search(
         chunk_hits=chunk_hits,
         glossary_visible=glossary_term_filter(user),
         knowledge_hits=memory_hits,
+        decision_hits=decision_hits,
         k=k,
     )
     bearer = request.headers.get("authorization", "").lower().startswith("bearer ")
@@ -456,6 +480,21 @@ async def knowledge_search(
         caller_id, _email = identity_for_audit(user)
         source, thread_id = usage_thread
         await asyncio.to_thread(record_retrieved, thread_id, list(results), user_id=caller_id, source=source)
+    decision_ids = [hit["id"] for hit in results if hit.get("type") == "decision"]
+    if decision_ids:
+        from src.audit_helpers import identity_for_audit
+        from src.company_decisions.usage import record_retrieved as record_decisions_retrieved
+        from src.repositories.company_decision_usage_pg import SOURCE_API
+
+        decision_user_id, _decision_email = identity_for_audit(user)
+        decision_source, decision_thread = usage_thread if usage_thread[1] else (SOURCE_API, "")
+        await asyncio.to_thread(
+            record_decisions_retrieved,
+            decision_ids,
+            user_id=decision_user_id,
+            source=decision_source,
+            thread_id=decision_thread,
+        )
     # §5.9: every hit carries `open`, whether it opens natively (desktop) or
     # in the browser. A chunk hit's browser path needs its corpus's slug —
     # resolved ONCE per response (never per hit) over `corpus_ids`, which is
@@ -469,6 +508,7 @@ async def knowledge_search(
     corpus_slugs = file_corpora_repo().slugs_for_ids(corpus_ids) if corpus_ids else {}
     for hit in results:
         hit["open"] = _open_route(hit, corpus_slugs)
+    turn_marks.note_search_hits(results)
     payload: dict = {"query": q, "results": results, "retrieval": retrieval_mode()}
     # P0 OOM fix, 2026-09: the chunk leg's candidate scan is bounded
     # (`min(knowledge.retrieval.max_candidate_chunks, collections.
@@ -486,6 +526,9 @@ async def knowledge_search(
     if memory_degraded:
         degraded["memory"] = "search_unavailable"
         degraded_notes.append(_MEMORY_LEG_DEGRADED_NOTE)
+    if decision_degraded:
+        degraded["decision"] = "search_unavailable"
+        degraded_notes.append(_DECISION_LEG_DEGRADED_NOTE)
     if degraded:
         payload["degraded"] = degraded
         payload["degraded_note"] = " ".join(degraded_notes)
@@ -508,7 +551,7 @@ async def download_knowledge_artifact(
     collection grants or ownership via ``require_collection_access``. ETag mirrors
     ``/api/data/{table_id}/download``.
     """
-    from src.knowledge_packaging import artifacts_dir
+    from src.knowledge_packaging import artifact_path, load_state, servable, sharepoint_excluded_now
     from src.repositories import file_corpora_repo
 
     # Grants are not revoked when a collection is soft-deleted (a Library
@@ -519,9 +562,18 @@ async def download_knowledge_artifact(
     if file_corpora_repo().get(corpus_id) is None:
         raise HTTPException(status_code=404, detail="collection_not_found")
 
-    path = artifacts_dir() / f"{corpus_id}.duckdb"
-    if not path.exists():
+    excluded = sharepoint_excluded_now()
+    path = artifact_path(corpus_id, excluded)
+    if not excluded and not path.exists():
         raise HTTPException(status_code=404, detail="Artifact not built yet")
+    if excluded and not (path.exists() and servable(load_state().get(corpus_id) or {})):
+        raise HTTPException(
+            status_code=403,
+            detail={
+                "error": "sharepoint_package_withdrawn",
+                "message": "This package was built with SharePoint content and is withdrawn; run agnes pull again later.",
+            },
+        )
 
     stat = path.stat()
     etag = f'"{stat.st_mtime_ns}"'
@@ -661,6 +713,7 @@ async def get_knowledge_digest_content(
     except Exception:
         logger.exception("audit_log write failed for knowledge.digest_download; continuing")
 
+    turn_marks.note_digests([d])
     generated_at = d.get("generated_at")
     return {
         "id": d["id"],

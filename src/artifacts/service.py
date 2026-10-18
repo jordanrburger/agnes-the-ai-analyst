@@ -51,12 +51,14 @@ import json
 import logging
 import re
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any, Literal
 from uuid import uuid4
+
+from sqlalchemy.engine import Connection
 
 from src.artifacts import covers, ids, usage_telemetry
 from src.artifacts.access_requests import ARTIFACT_BINNED, ARTIFACT_DELETED
@@ -88,6 +90,7 @@ from src.artifacts.errors import (
     WritingStyleUnavailable,
 )
 from src.artifacts.export_markdown import head_source
+from src.artifacts.follows import follow_acting_user, follow_participants
 from src.artifacts.ids import prefixed
 from src.artifacts.links import enqueue_index
 from src.artifacts.mentions import mentionable_people, validate_mentions
@@ -406,7 +409,9 @@ def reader_urls_for(artifact: dict, config: dict) -> dict:
     host = (config.get("host") or "").strip()
     if not host or not artifact.get("share_id"):
         return {}
-    base = f"https://{host}/p/{artifact['share_id']}"
+    from app.instance_config import artifacts_origin
+
+    base = f"{artifacts_origin(host)}/p/{artifact['share_id']}"
     return {
         "url": base,
         "raw_url": f"{base}/raw",
@@ -870,21 +875,100 @@ class ArtifactsService:
                     conn, artifact_id, number, actions=actions, actions_hash=actions_hash(actions)
                 )
             if state == "live":
+                previous_head = (self.repo.get_in(conn, artifact_id, for_update=True) or {}).get("head_version")
                 head = self.repo.recompute_head(conn, artifact_id)
                 # Only when this version became the head: an older upload
                 # finalising after a newer one (or a pin elsewhere) must not
                 # relabel the document readers are actually served.
                 if rename_to is not None and head == number:
                     self.repo.update_settings_in(conn, artifact_id, title=rename_to)
+                self._record_version_event(conn, artifact_id, actor, number, previous_head, head)
+                follow_acting_user(
+                    conn, artifact_id=artifact_id, actor=actor, source="created" if number == 1 else "published"
+                )
         if not summary:
             self._enqueue_summary(artifact_id, number)
         if state == "live":
+            self._events_committed()
             enqueue_index(artifact_id)
             self._request_code_review(artifact_id)
             if queries is not None:
                 self._enqueue_first_certified_checks(queries)
             self._shared_data_became_stale(artifact_id, actor)
         return self.repo.get_version(artifact_id, number)  # type: ignore[return-value]
+
+    @staticmethod
+    def _record_head_event(
+        conn: Connection, artifact_id: str, actor: Any, previous_head: int | None, head: int | None
+    ) -> None:
+        if previous_head == head:
+            return
+        from src.artifacts.events import record_event
+
+        record_event(
+            conn,
+            artifact_id=artifact_id,
+            kind="version",
+            audience="followers",
+            actor=actor,
+            detail={"from_version": previous_head, "to_version": head},
+        )
+
+    @staticmethod
+    def _record_version_event(
+        conn: Connection, artifact_id: str, actor: Any, number: int, previous_head: int | None, head: int | None
+    ) -> None:
+        from src.artifacts.events import record_event
+
+        moved = previous_head != head
+        detail: dict[str, Any] = {"version": number, "head_moved": moved}
+        if moved:
+            detail.update(from_version=previous_head, to_version=head)
+        record_event(conn, artifact_id=artifact_id, kind="version", audience="followers", actor=actor, detail=detail)
+
+    @staticmethod
+    def _follow_participants_hook(
+        artifact_id: str, actor: Any, author_id: str, mention_ids: list[str], author_source: str
+    ) -> Callable[[Connection], None]:
+        def hook(conn: Connection) -> None:
+            follow_participants(
+                conn,
+                artifact_id=artifact_id,
+                actor=actor,
+                author_id=author_id,
+                mention_ids=mention_ids,
+                author_source=author_source,
+            )
+
+        return hook
+
+    @staticmethod
+    def _events_committed() -> None:
+        from src.artifacts.events import enqueue_sequencer
+
+        enqueue_sequencer()
+
+    @staticmethod
+    def _comment_events(
+        artifact_id: str, actor: Any, action: str, mention_ids: list[str] | None = None, **detail: Any
+    ) -> list[dict] | None:
+        from src.artifacts.events import build_event
+
+        events = [
+            build_event(
+                artifact_id=artifact_id,
+                kind="comment",
+                audience="followers",
+                actor=actor,
+                detail={"comment_action": action, **detail},
+            )
+        ]
+        if mention_ids:
+            events.append(
+                build_event(artifact_id=artifact_id, kind="mention", audience="recipient", actor=actor, detail={})
+            )
+        built = [event for event in events if event is not None]
+        return built or None
 
     def _shared_data_became_stale(self, artifact_id: str, actor: Any) -> None:
         try:
@@ -1399,7 +1483,9 @@ class ArtifactsService:
                 self.repo.update_settings_in(
                     conn, artifact_id, head_mode=mode, head_version=number if mode == "pinned" else None
                 )
-                self.repo.recompute_head(conn, artifact_id)
+                new_head = self.repo.recompute_head(conn, artifact_id)
+                self._record_head_event(conn, artifact_id, actor, current.get("head_version"), new_head)
+        self._events_committed()
         self.notify_changed(artifact_id, "version")
         enqueue_index(artifact_id)
         self._request_code_review(artifact_id)
@@ -1726,6 +1812,21 @@ class ArtifactsService:
                     self.repo.bump_expiry_revision(conn, artifact_id)
                 if bump:
                     self.repo.bump_share_generation(conn, artifact_id)
+                if (
+                    "status" in patch
+                    and current.get("status") != resulting_status
+                    and {current.get("status"), resulting_status} == {"draft", "final"}
+                ):
+                    from src.artifacts.events import record_event
+
+                    record_event(
+                        conn,
+                        artifact_id=artifact_id,
+                        kind="status",
+                        audience="followers",
+                        actor=actor,
+                        detail={"from_status": current.get("status"), "to_status": resulting_status},
+                    )
                 action = _lifecycle_action(current, patch)
                 if action is not None:
                     usage_telemetry.emit(
@@ -1735,6 +1836,7 @@ class ArtifactsService:
                         attributes={"agnes.lifecycle.action": action},
                         conn=conn,
                     )
+            self._events_committed()
             if revision_bump:
                 _resolve_expiry_notices(artifact_id, _expiry_outcome(resulting_status, patch))
             if resulting_status == "trashed":
@@ -2365,7 +2467,10 @@ class ArtifactsService:
             author_user_id=user_id,
             mention_user_ids=mention_ids,
             origin=origin,
+            events=self._comment_events(artifact_id, actor, "created", mention_ids),
+            in_transaction=self._follow_participants_hook(artifact_id, actor, user_id, mention_ids, "comment"),
         )
+        self._events_committed()
         self._enqueue_mentions(thread.get("mentions") or [])
         self.notify_changed(artifact_id, "comment", comment_author=user_id)
         usage_telemetry.emit(
@@ -2463,7 +2568,15 @@ class ArtifactsService:
         if self.comments.thread_bytes(thread_id) + len(body.encode("utf-8")) > MAX_THREAD_BYTES:
             raise TooLarge(f"this thread would exceed {MAX_THREAD_BYTES} bytes")
         self._charge_comment(artifact_id, actor)
-        added = self.comments.add_reply(thread_id, body=body, author_user_id=user_id, mention_user_ids=mention_ids)
+        added = self.comments.add_reply(
+            thread_id,
+            body=body,
+            author_user_id=user_id,
+            mention_user_ids=mention_ids,
+            events=self._comment_events(artifact_id, actor, "replied", mention_ids),
+            in_transaction=self._follow_participants_hook(artifact_id, actor, user_id, mention_ids, "reply"),
+        )
+        self._events_committed()
         self._enqueue_mentions(added.get("mentions") or [])
         self.notify_changed(artifact_id, "comment", comment_author=thread.get("author_user_id"))
         usage_telemetry.emit(
@@ -2562,9 +2675,11 @@ class ArtifactsService:
             status_note=note if status != "open" else None,
             by=user_id,
             expected_status=expected,
+            events=self._comment_events(artifact_id, actor, "status", status=status),
         )
         if updated is None:
             raise InvalidState("this comment changed meanwhile", hint="reload it and try again")
+        self._events_committed()
         self.notify_changed(artifact_id, "comment", comment_author=thread.get("author_user_id"))
         usage_telemetry.emit(
             usage_telemetry.EVENT_COMMENT,
@@ -2588,7 +2703,8 @@ class ArtifactsService:
             or (bool(own_id) and thread.get("author_user_id") == own_id)
         ):
             raise InsufficientLevel("only the comment's author or an Editor may delete it")
-        self.comments.delete_thread(thread_id)
+        self.comments.delete_thread(thread_id, events=self._comment_events(artifact_id, actor, "deleted"))
+        self._events_committed()
         self.notify_changed(artifact_id, "comment", comment_author=thread.get("author_user_id"))
 
     @staticmethod

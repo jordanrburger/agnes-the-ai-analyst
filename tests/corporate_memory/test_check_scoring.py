@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import pytest
 
-from src.corporate_memory.check_scoring import REASONS, ArmResult, run_verdict, score_evaluation, score_recheck
+from src.corporate_memory.check_scoring import ArmResult, run_verdict, score_evaluation, score_recheck
 
 
 def _pair(check, base, cand, *, role="proposal", k=3, base_err=0, cand_err=0):
@@ -74,10 +74,6 @@ def test_only_regression_checks_is_no_checks():
 def test_an_errored_regression_check_blocks_verification():
     results = _pair("c1", 0, 3) + _pair("c_other", 3, 3, role="regression", base_err=1)
     assert score_evaluation(results, margin=0.5).reason == "error"
-
-
-def test_the_runner_only_reasons_are_part_of_the_vocabulary():
-    assert {"budget_exhausted", "decided", "stale", "audience_not_checkable", "directive_flagged"} <= set(REASONS)
 
 
 @pytest.mark.parametrize(

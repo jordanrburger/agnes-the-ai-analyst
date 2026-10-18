@@ -50,6 +50,20 @@ def collapse_small_topics(labels: list[int], *, min_topic_size: int) -> list[int
     return [remap.get(label, MISC_TOPIC_ID) for label in labels]
 
 
+def carry_topic_ids(labels: list[int], previous_ids: list[int], *, min_topic_size: int) -> list[int]:
+    counts = Counter(labels)
+    survivors = sorted(label for label, count in counts.items() if count >= min_topic_size)
+    next_id = max(previous_ids, default=MISC_TOPIC_ID) + 1
+    remap: dict[int, int] = {}
+    for label in survivors:
+        if label < len(previous_ids):
+            remap[label] = previous_ids[label]
+        else:
+            remap[label] = next_id
+            next_id += 1
+    return [remap.get(label, MISC_TOPIC_ID) for label in labels]
+
+
 @dataclass(frozen=True)
 class TopicSummary:
     topic_id: int

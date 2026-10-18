@@ -300,6 +300,7 @@ class ChatRepository:
         after: tuple | None = None,
         limit: int | None = None,
         include_profiled: bool = False,
+        hide_agent_threads: tuple[str, ...] = (),
     ) -> list[ChatSession]:
         """The caller's conversations, pinned first then by last message.
 
@@ -331,6 +332,7 @@ class ChatRepository:
             return self._sessions_pg.list_sessions(
                 user_email,
                 include_profiled=include_profiled,
+                hide_agent_threads=hide_agent_threads,
                 include_archived=include_archived,
                 archived_only=archived_only,
                 after=after,
@@ -1121,7 +1123,7 @@ class ChatRepository:
             return self._messages_pg.latest_turn_id(session_id, since=since, until=until, among=among)
         return None
 
-    def has_message(self, session_id: str, message_id: str) -> bool:
+    def has_message(self, session_id: str, message_id: str, *, sender_email: str | None = None) -> bool:
         """Whether ``message_id`` is a message of ``session_id``.
 
         The paged messages route's cursor check: a cursor naming a message
@@ -1132,13 +1134,15 @@ class ChatRepository:
         ``session_id`` are columns the frozen DuckDB schema has too.
         """
         if self._messages_pg is not None:
-            return self._messages_pg.has_message(session_id, message_id)
+            return self._messages_pg.has_message(session_id, message_id, sender_email=sender_email)
         if not session_id or not message_id:
             return False
-        row = self._conn.execute(
-            "SELECT 1 FROM chat_messages WHERE id = ? AND session_id = ?",
-            [message_id, session_id],
-        ).fetchone()
+        sql = "SELECT 1 FROM chat_messages WHERE id = ? AND session_id = ?"
+        params = [message_id, session_id]
+        if sender_email is not None:
+            sql += " AND lower(sender_email) = lower(?)"
+            params.append(sender_email)
+        row = self._conn.execute(sql, params).fetchone()
         return row is not None
 
     def assistant_message_for_turn(self, session_id: str, turn_id: str) -> ChatMessage | None:
@@ -1370,6 +1374,17 @@ class ChatRepository:
                 artifact_bound=artifact_bound,
             )
         return None
+
+    def recently_active_session_ids(self, user_email: str, since: datetime) -> list[tuple[str, str | None, bool]]:
+        if self._sessions_pg is not None:
+            return self._sessions_pg.recently_active_session_ids(user_email, since)
+        rows = self._conn.execute(
+            "SELECT s.id, s.agent_id, s.is_co_session FROM chat_sessions s WHERE s.user_email = ? "
+            "AND (s.started_at >= ? OR EXISTS (SELECT 1 FROM chat_messages m "
+            "WHERE m.session_id = s.id AND m.created_at >= ?))",
+            [user_email, since.replace(tzinfo=None), since.replace(tzinfo=None)],
+        ).fetchall()
+        return [(r[0], r[1], bool(r[2])) for r in rows]
 
     def list_delegated_children(self, parent_id: str, user_email: str, *, limit: int = 20) -> list[ChatSession]:
         if self._sessions_pg is not None:

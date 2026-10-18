@@ -88,7 +88,8 @@ from app.auth.access import can_access, require_chat_access
 from app.auth.dependencies import _get_db, reject_keboola_header_credential
 from app.auth.mcp_oauth import KAI_BROKER_CLIENT_ID, NATIVE_SANDBOX_BROKER_CLIENT_ID
 from app.auth.pat_resolver import ADMIN_GATE_CLOSED_CLAIM
-from app.chat import sandbox_uploads
+from app.api.kai_channel import build_channel_workspace_archive, handle_channel_mcp, is_channel_seat
+from app.chat import channel_turns, sandbox_uploads
 from app.chat.artifact_chat import is_artifact_bound
 from app.chat.artifact_chat import validate_bound_session as validate_companion_session
 from app.chat.artifact_companion import CompanionRefused
@@ -413,6 +414,8 @@ def _sandbox_profile_claim(session_id: str) -> dict[str, Any] | None:
     if not agent_id:
         return None
     claim = exec_policy.engine_claim(exec_policy.load_effective_profile(agent_id))
+    if is_channel_seat(session):
+        return {**(claim or {}), "allow_out": []}
     # Git broker (§D/§F): the engine enables its `insteadOf` rewrite only on
     # `sandbox_profile.git is true`, so the flag rides here under the same
     # condition `/api/kai/tickets` mints the `git` ticket on — and is emitted
@@ -529,6 +532,16 @@ def _require_session_credential(request: Request) -> dict[str, Any]:
     session = chat_session_repo().get_session(row["session_id"])
     if session is None:
         raise HTTPException(status_code=401, detail="kai_session_gone")
+    if is_channel_seat(session):
+        if row.get("scope") != _CREDENTIAL_SCOPE:
+            raise HTTPException(status_code=401, detail="kai_credential_scope_mismatch")
+        actor, refusal = channel_turns.seat_credential_actor(session.id)
+        if actor is None:
+            raise HTTPException(status_code=403, detail=refusal or "channel_turn_not_running")
+        row["session"] = session
+        row["owner"] = None
+        row["channel_actor"] = actor
+        return row
     # The chat grant is standing authority, not a one-time admission ticket.
     # Gating session creation alone only bounds who may *start*: an admin who
     # then revokes a user's chat access stops native chat at once (the 13 gated
@@ -640,7 +653,7 @@ async def issue_kai_tickets(
     # engine's `sandbox_profile` claim, so the engine never enables its
     # `insteadOf` rewrite without a ticket to carry it, or the reverse.
     agent_id = getattr(row.get("session"), "agent_id", None)
-    if await asyncio.to_thread(agent_has_git_credential, agent_id):
+    if not is_channel_seat(row.get("session")) and await asyncio.to_thread(agent_has_git_credential, agent_id):
         scopes["git"] = _GIT_BROKER_SCOPE
     response.headers.update(_NO_STORE)
     return await asyncio.to_thread(_rotate_egress_tickets, row["session_id"], scopes)
@@ -998,6 +1011,9 @@ async def kai_mcp(
     # Availability (kill switch + tool switch) is decided by
     # `_require_mcp_surface`, declared ahead of the ticket dependency.
     _require_scope(row, "kai_mcp")
+    seat_session = await asyncio.to_thread(chat_session_repo().get_session, row["session_id"])
+    if is_channel_seat(seat_session):
+        return await handle_channel_mcp(request, row)
     token = await asyncio.to_thread(_mint_mcp_access_token, row["session_id"])
     return await _forward_mcp_request(request, token)
 
@@ -1173,7 +1189,8 @@ def _workspace_source() -> tuple[Path, bool]:
 #: is what the Claude Agent SDK reads as the project's instructions.
 _WORKSPACE_PROMPT_ARCNAME = "CLAUDE.md"
 #: Where an agent's active memories land — kept for a profiled session too.
-_AGENT_MEMORY_ARCNAME = ".claude/agent-memory.md"
+_AGENT_MEMORY_ARCNAME = f"{RULES_SUBDIR}/agent_memory.md"
+_STANDING_INSTRUCTIONS_ARCNAME = f"{RULES_SUBDIR}/standing_instructions.md"
 
 
 def _editor_prompt_overrides_a_git_template() -> bool:
@@ -1247,6 +1264,7 @@ def _workspace_prompt_for(session: Any, *, override_active: bool = False, data_o
     if getattr(session, "is_co_session", False):
         return None
     agent_id = getattr(session, "agent_id", None)
+    agent = None
     if agent_id:
         from src.repositories import agents_repo
 
@@ -1254,6 +1272,7 @@ def _workspace_prompt_for(session: Any, *, override_active: bool = False, data_o
         if agent is None or agent.get("deleted_at") is not None:
             return None
 
+    from app.chat.agent_profile import graph_enabled_for
     from app.chat.workspace_prompt import render_sandbox_workspace_prompt
 
     # The clock is PINNED to the session's start, and that is what keeps this
@@ -1278,6 +1297,7 @@ def _workspace_prompt_for(session: Any, *, override_active: bool = False, data_o
         has_cli=False,
         now=getattr(session, "started_at", None),
         data_overview=data_overview,
+        graph_enabled=agent is None or graph_enabled_for(agent),
     )
     # Same emptiness guard as `WorkdirManager`: a prompt that renders blank
     # must not blank out the template's own instructions.
@@ -1306,9 +1326,8 @@ def _agent_workspace_members(session: Any) -> dict[str, bytes]:
       channel to the remember endpoint (no ``agnes-api`` broker scope, no
       ``$AGNES_SERVER`` env), so the curl recipe the native skill carries
       would only ever fail there.
-    - ``.claude/agent-memory.md`` — the in-budget active memories, rendered
-      by the same helper the native seam writes through
-      (``agent_profile.render_memories``), persona or not.
+    - the in-budget active memories, rendered by the same helper the native
+      seam writes through (``agent_profile.render_memories``), persona or not.
 
     Deterministic for a given agent row + memory set, preserving the
     archive's byte-stability contract: a persona or memory edit is a
@@ -1347,13 +1366,26 @@ def _agent_workspace_members(session: Any) -> dict[str, bytes]:
         if profile is not None:
             members[_WORKSPACE_PROMPT_ARCNAME] = profile.claude_md.encode("utf-8")
             members[f".claude/skills/{profile.skill_name}/SKILL.md"] = profile.skill_body.encode("utf-8")
-        memories = agent_profile.render_memories(agent, agent_profile.memory_reader_ids(session))
+        memories = agent_profile.render_memories(
+            agent,
+            agent_profile.memory_reader_ids(session),
+            shared_only=agent_profile.memory_audience_is_public(session),
+        )
         if memories:
             members[_AGENT_MEMORY_ARCNAME] = memories.encode("utf-8")
         return members
     except Exception:
         logger.warning("kai workspace: agent overlay unavailable, shipping without it", exc_info=True)
         return {}
+
+
+def _standing_instruction_members(session: Any) -> dict[str, bytes]:
+    from src.standing_instructions import resolver
+
+    snapshot = resolver.for_session(session)
+    if snapshot is None or snapshot.text is None:
+        return {}
+    return {_STANDING_INSTRUCTIONS_ARCNAME: snapshot.text.encode("utf-8")}
 
 
 def _profile_workspace_members(session: Any, owner: dict[str, Any] | None = None) -> dict[str, bytes]:
@@ -1479,9 +1511,13 @@ def _memory_rule_members(
         now=getattr(session, "started_at", None),
     )
     if files:
-        from app.chat.memory_rules import record_session_memory_delivery
+        from app.chat.memory_rules import record_session_decision_delivery, record_session_memory_delivery
+        from src.memory_rules import DECISIONS_FILENAME
 
         record_session_memory_delivery(session, owner=owner)
+        record_session_decision_delivery(
+            session, principal or owner, owner, rendered=files.get(DECISIONS_FILENAME)
+        )
     return {f"{RULES_SUBDIR}/{name}": text.encode("utf-8") for name, text in (files or {}).items()}
 
 
@@ -1622,7 +1658,7 @@ def _as_utc(moment: datetime) -> datetime:
 def _active_notes_in_budget(agent: dict[str, Any], session: Any) -> list[dict[str, Any]]:
     from app.chat.agent_profile import _MEMORY_BUDGET_CHARS, memory_reader_ids, memory_visible_to, select_in_budget
     from src.repositories import agent_memories_repo
-    from src.sharepoint_access.manifest import readable_agent_memories
+    from src.sharepoint_access.manifest import readable_agent_memories, reader_scopes
 
     readers = memory_reader_ids(session)
     notes = [
@@ -1630,7 +1666,7 @@ def _active_notes_in_budget(agent: dict[str, Any], session: Any) -> list[dict[st
         for note in agent_memories_repo().list_active(agent["id"])
         if memory_visible_to(note, agent.get("owner_user_id"), readers)
     ]
-    notes = readable_agent_memories(readers, notes)
+    notes = readable_agent_memories(reader_scopes(readers), notes)
     as_of = getattr(session, "started_at", None)
     if as_of is not None:
         cutoff = _as_utc(as_of)
@@ -1662,6 +1698,9 @@ def _user_memory_members(session: Any, agent: dict[str, Any]) -> dict[str, bytes
 
     if not memory_on_for(session, agent):
         return {}
+    from app.services.memory_auto_default_notify import notify_memory_auto_default
+
+    notify_memory_auto_default(agent)
     try:
         from app.chat.user_memory_rules import render_user_memory_rules
 
@@ -1994,7 +2033,7 @@ def _build_workspace_archive_once(
     (:func:`_agent_workspace_members`): the persona ``CLAUDE.md`` (which then
     wins over the rendered prompt, override mode included — native parity
     with ``_materialize_profile``), the identity skill, and the agent's
-    active memories at ``.claude/agent-memory.md``.
+    active memories.
 
     Every solo session also gets the caller's corporate memory as
     ``.claude/rules/km_*.md`` (:func:`_memory_rule_members`) — the same files
@@ -2051,6 +2090,10 @@ def _build_workspace_archive_once(
     # CLAUDE.md over whatever the workspace carries, override mode included),
     # so the render is skipped outright rather than computed and discarded.
     agent_members = {} if session is None else _agent_workspace_members(session)
+    if session is not None:
+        from app.chat.turn_record import record_delivery
+
+        record_delivery(session)
     # A static chat profile (Discuss in Agnes, the agent/data-package
     # builders, the Studio authors) outranks both: it REPLACES the agent's
     # persona and identity skill — memories stay, as they do natively — and
@@ -2149,7 +2192,11 @@ def _build_workspace_archive_once(
     # than shipped alongside: the native surface prunes that namespace on every
     # convergence, and "server-managed" has to mean the same thing here.
     paths = {k: v for k, v in paths.items() if not k.startswith(f"{RULES_SUBDIR}/km_")}
+    paths.pop(_AGENT_MEMORY_ARCNAME, None)
+    paths.pop(_STANDING_INSTRUCTIONS_ARCNAME, None)
     synthesized.update(_memory_rule_members(session, conn, owner))
+    if not companion and not profile_members:
+        synthesized.update(_standing_instruction_members(session))
     paths.pop(_data_overview_arcname(), None)
     paths = _paths_without_replaced_semantic(paths, overview_members)
     synthesized.update(overview_members)
@@ -2415,6 +2462,9 @@ async def kai_workspace(
 
     # One hop off the event loop for the whole payload: rendering the prompt is
     # a synchronous DB read and packing is filesystem work.
+    if is_channel_seat(row["session"]):
+        seat_archive = await asyncio.to_thread(build_channel_workspace_archive, row["session"])
+        return Response(content=seat_archive, media_type="application/gzip")
     try:
         archive = await asyncio.to_thread(_build_workspace_archive, row["session"], conn=conn, owner=row.get("owner"))
     except CompanionRefused as refused:

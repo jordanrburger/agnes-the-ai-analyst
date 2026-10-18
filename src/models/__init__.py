@@ -38,7 +38,9 @@ from src.models.artifacts import (
     ArtifactCounter,
     ArtifactDataSnapshot,
     ArtifactDecision,
+    ArtifactEvent,
     ArtifactExpiryNotice,
+    ArtifactFollow,
     ArtifactGrant,
     ArtifactLink,
     ArtifactMetricUsage,
@@ -52,18 +54,33 @@ from src.models.artifacts import (
     ArtifactWatch,
     ArtifactWatchChannel,
     ArtifactWebhook,
+    PersonalAgentSetting,
 )
 from src.models.audit import AuditLog
 from src.models.chat import ChatMessage, ChatSession, UserWorkdir
+from src.models.chat_channels import (
+    ChatChannel,
+    ChatChannelMember,
+    ChatChannelMessage,
+    ChatChannelReadMark,
+    ChatChannelScopeItem,
+    ChatChannelThread,
+    ChatChannelTurn,
+)
 from src.models.chat_broker_tickets import ChatBrokerTicket
 from src.models.chat_turns import ChatOwner, ChatTurn
 from src.models.chat_upload_conversions import ChatUploadConversion
 from src.models.chat_uploads import ChatUpload
 from src.models.client_sessions import ClientIdentity, ClientSession, ClientSessionEvent, TelemetryBatch
 from src.models.collections import CorpusChunk, CorpusFile, CorpusFileEvent, CorpusFileSource, FileCorpus
+from src.models.company_decisions import CompanyDecision
 from src.models.config import GlossaryTerm, InstanceTemplate, MetricDefinition, PersonalAccessToken
 from src.models.connections import ConnectionSecret, SourceConnection
+from src.models.data_app_collaborators import DataAppCollaborator
+from src.models.data_app_deployments import DataAppDeployment
+from src.models.data_app_files import DataAppFile
 from src.models.data_app_tables import DataAppTable
+from src.models.data_app_usage_days import DataAppUsageDay
 from src.models.data_apps import DataApp
 from src.models.data_packages import DataPackage, DataPackageTable, DataPackageTool
 from src.models.agent_action_policy import AgentActionTool
@@ -79,7 +96,7 @@ from src.models.graph_collection_stats import (
     GraphCollectionStats,
     NodeCollectionTypeCounts,
 )
-from src.models.graph import Claim, Correction, Edge, Node, NodeAlias, NodeAliasSource, IngestRun
+from src.models.graph import Claim, Correction, Edge, Node, NodeAlias, NodeAliasFileSource, NodeAliasSource, IngestRun
 from src.models.facts_llm_cache import FactsLlmCache
 from src.models.google_group_sync_state import GoogleGroupSyncState
 from src.models.source_access import (
@@ -145,7 +162,22 @@ from src.models.notifications import Notification, NotificationInboxSeen
 from src.models.oauth import OAuthAccessToken, OAuthAuthCode, OAuthClient, OAuthRefreshToken
 from src.models.ontology_drafts import OntologyDraft
 from src.models.ops import SyncHistory, SyncState, TableRegistry
+from src.models.personal_agent import (
+    PersonalAgent,
+    PersonalAgentBatch,
+    PersonalAgentDigest,
+    PersonalAgentDigestItem,
+    PersonalAgentDisposition,
+    PersonalAgentIntent,
+    PersonalAgentMissedReport,
+    PersonalAgentNote,
+    PersonalAgentNotice,
+    PersonalAgentOutbox,
+    PersonalAgentRule,
+    PersonalAgentSpend,
+)
 from src.models.process_restart import ProcessRestartRequest
+from src.models.standing_instructions import StandingInstruction, StandingInstructionRevision
 from src.models.rbac import (
     ResourceGrant,
     User,
@@ -160,7 +192,9 @@ from src.models.semantic_feedback import SemanticFeedback, SemanticFeedbackOccur
 from src.models.semantic_health_mutes import SemanticHealthMute
 from src.models.session_annotations import SessionAnnotation
 from src.models.session_facets import SessionFacet
+from src.models.session_failure_issues import SessionFailureIssue
 from src.models.session_saved_views import SessionSavedView
+from src.models.session_taxonomy import SessionTaxonomyEvent, SessionTaxonomyNode
 from src.models.session_topics import (
     SessionFacetEmbedding,
     SessionTopic,
@@ -276,6 +310,9 @@ __all__ = [
     "ArtifactWatch",
     "ArtifactWatchChannel",
     "ArtifactWebhook",
+    "ArtifactEvent",
+    "ArtifactFollow",
+    "PersonalAgentSetting",
     "AuditLog",
     "BqMetadataCache",
     "ChatBrokerTicket",
@@ -284,6 +321,13 @@ __all__ = [
     "ChatSession",
     "ChatOwner",
     "ChatTurn",
+    "ChatChannel",
+    "ChatChannelMember",
+    "ChatChannelMessage",
+    "ChatChannelReadMark",
+    "ChatChannelScopeItem",
+    "ChatChannelThread",
+    "ChatChannelTurn",
     "ChatUpload",
     "ChatUploadConversion",
     "Claim",
@@ -291,6 +335,7 @@ __all__ = [
     "ClientSession",
     "ClientSessionEvent",
     "ColumnMetadata",
+    "CompanyDecision",
     "ConnectionSecret",
     "CorpusChunk",
     "CorpusFile",
@@ -298,7 +343,11 @@ __all__ = [
     "CorpusFileSource",
     "Correction",
     "DataApp",
+    "DataAppCollaborator",
+    "DataAppDeployment",
+    "DataAppFile",
     "DataAppTable",
+    "DataAppUsageDay",
     "DataPackage",
     "DataPackageSemanticModel",
     "DataPackageTable",
@@ -313,6 +362,7 @@ __all__ = [
     "ExtractionRun",
     "Node",
     "NodeAlias",
+    "NodeAliasFileSource",
     "NodeAliasSource",
     "NodeCollectionMembership",
     "GraphCollectionStats",
@@ -374,6 +424,20 @@ __all__ = [
     "OAuthRefreshToken",
     "OntologyDraft",
     "PendingCode",
+    "PersonalAgent",
+    "PersonalAgentBatch",
+    "PersonalAgentDigest",
+    "PersonalAgentDigestItem",
+    "PersonalAgentDisposition",
+    "PersonalAgentIntent",
+    "PersonalAgentMissedReport",
+    "PersonalAgentNote",
+    "PersonalAgentNotice",
+    "PersonalAgentOutbox",
+    "PersonalAgentRule",
+    "StandingInstruction",
+    "StandingInstructionRevision",
+    "PersonalAgentSpend",
     "PersonalAccessToken",
     "ProcessRestartRequest",
     "Recipe",
@@ -397,10 +461,13 @@ __all__ = [
     "SemanticSource",
     "SessionAnnotation",
     "SessionFacet",
+    "SessionFailureIssue",
     "SessionFacetEmbedding",
     "SessionProcessorState",
     "SessionSavedView",
     "UiPreviewFeedback",
+    "SessionTaxonomyEvent",
+    "SessionTaxonomyNode",
     "SessionTopic",
     "SessionTopicAssignment",
     "SessionTopicRun",

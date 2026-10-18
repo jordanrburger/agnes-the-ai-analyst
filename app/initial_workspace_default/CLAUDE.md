@@ -224,6 +224,16 @@ LAST thing in the reply, after the `next_actions` block:
   read rather than queried — a question answered entirely out of documents
   declares `document:` lines and no `table:` at all, which is a complete
   answer to "where did this come from", not a gap.
+- `memory:` — every corporate-memory item the answer relied on, by its id
+  (`memory: mem_85f9ff4d62df8f27`), however the item reached you: one of your
+  `.claude/rules/km_*.md` files (the id is on the line under the item's
+  heading) or a `knowledge_search` result. An item is evidence, like a file:
+  cite it here even when you answered from it without searching, and never
+  as an `assumption:`.
+- `decision:` — every company decision the answer relied on, by its id
+  (`decision: dec_…`), however it reached you: `.claude/rules/km_decisions.md`
+  (the id is on the line under the decision's heading), a `knowledge_search`
+  result or `decision_get`. Cite it here, never as an `assumption:`.
 - `assumption:` — anything the number depends on that you chose rather than
   read: a date range, a filter, a proxy column, a classification, a
   de-duplication rule. **Never a source.** A file you read is a `document:`

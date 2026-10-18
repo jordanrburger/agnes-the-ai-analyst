@@ -44,6 +44,8 @@ from src.agent_tool_preflight import run_start_toolset, tools_unavailable_to_cal
 from src.corporate_memory.explicit_capture import SuggestRefused, suggest_memory_note
 from src.memory_note_flags import note_flags
 from src.object_store import object_store
+from src.sharepoint_access.manifest import readable_agent_memories, reader_scopes
+from src.sharepoint_access.scope import read_scope_for_request
 from src.repositories import (
     RequiresPostgresBackend,
     access_token_repo,
@@ -59,10 +61,13 @@ from src.repositories import (
     agent_webhooks_repo,
     agents_repo,
     audit_repo,
+    mcp_sources_repo,
+    memory_signals_repo,
     resource_grants_repo,
     use_pg,
     users_repo,
 )
+from src.sharepoint_access.disclosure import agent_sharepoint_collections, agent_sharepoint_collections_for
 
 logger = logging.getLogger(__name__)
 
@@ -97,6 +102,7 @@ _ITEM_TYPES = frozenset(
 
 _SCOPE_MODE_VALUES = frozenset({"all", "selected"})
 _MEMORY_WRITE_MODE_VALUES = frozenset({"off", "propose", "auto"})
+_GRAPH_MODE_VALUES = frozenset({"all", "none"})
 
 # Mirrors `src.repositories.agents._UPDATABLE` minus `slug` (immutable via
 # this API — see `update_agent`; the draft-slug-follow rule still writes it
@@ -113,6 +119,7 @@ _UPDATABLE_FIELDS = frozenset(
         "tables_mode",
         "memory_mode",
         "memory_write_mode",
+        "graph_mode",
         # Builder-shape projections (Task C1.1) — the same superset columns
         # the retired `/agents` builder router (`app/api/agents.py`, deleted
         # in Task C1.2) used to write.
@@ -160,6 +167,7 @@ class CreateAgentRequest(BaseModel):
     template_entity_id: str | None = None
     sign_in_modes: dict[str, str] | None = None
     action_policy: dict[str, dict[str, Any]] | None = None
+    graph_mode: str | None = None
 
 
 class UpdateAgentRequest(BaseModel):
@@ -176,6 +184,7 @@ class UpdateAgentRequest(BaseModel):
     tables_mode: str | None = None
     memory_mode: str | None = None
     memory_write_mode: str | None = None
+    graph_mode: str | None = None
     sign_in_modes: dict[str, str] | None = None
     action_policy: dict[str, dict[str, Any]] | None = None
     # --- Builder-shape projections (Task C1.1), see CreateAgentRequest.
@@ -395,6 +404,7 @@ def _serialize(
     action_policies: dict[str, dict[str, dict[str, Any]]] | None = None,
     shared_via: dict[str, dict[str, Any]] | None = None,
     voice_enabled_ids: set[str] | None = None,
+    sharepoint_collections_by_agent: dict[str, list[dict[str, str]]] | None = None,
     with_toolset: bool = True,
 ) -> dict[str, Any]:
     """Wire shape for one agent row.
@@ -428,6 +438,8 @@ def _serialize(
         if out.get(key) is not None:
             out[key] = str(out[key])
     out["instructions"] = out.get("system_prompt") or ""
+    out["graph_mode"] = out.get("graph_mode") or "all"
+    out.pop("memory_auto_notice_at", None)
     if voice_enabled_ids is not None:
         out["voice_enabled"] = str(out.get("id") or "") in voice_enabled_ids
     else:
@@ -489,6 +501,14 @@ def _serialize(
     policied = _policied_tables_disclosure(knowledge, owner_id_for_disclosure) if disclose else []
     out["policied_tables"] = policied
     out["policied_tables_in_scope"] = [t["table_id"] for t in policied]
+    if not disclose:
+        sharepoint_collections = []
+    elif sharepoint_collections_by_agent is not None:
+        sharepoint_collections = sharepoint_collections_by_agent.get(row["id"], [])
+    else:
+        sharepoint_collections = agent_sharepoint_collections(row["id"])
+    if sharepoint_collections:
+        out["sharepoint_collections_in_scope"] = sharepoint_collections
     out["instructions_artifact"] = None
     if disclose and uid is not None:
         if artifact_bindings is None:
@@ -618,6 +638,13 @@ def _validate_mode_values(updates: dict[str, Any]) -> None:
             "invalid_mode",
             f"memory_write_mode must be one of {sorted(_MEMORY_WRITE_MODE_VALUES)}, got '{memory_write_mode}'",
         )
+    graph_mode = updates.get("graph_mode")
+    if graph_mode is not None and graph_mode not in _GRAPH_MODE_VALUES:
+        raise _err(
+            400,
+            "invalid_mode",
+            f"graph_mode must be one of {sorted(_GRAPH_MODE_VALUES)}, got '{graph_mode}'",
+        )
 
 
 def _validate_status(value: str | None) -> None:
@@ -661,7 +688,7 @@ def _validated_action_policy(
 ) -> dict[str, Any] | None:
     if requested is None:
         return None
-    from src.agent_action_policy import InvalidActionPolicy, validate_policy
+    from src.agent_action_policy import InvalidActionPolicy, schema_mismatch, validate_policy
 
     try:
         policy = validate_policy(requested)
@@ -686,6 +713,20 @@ def _validated_action_policy(
             tools[tool_id] = tool
     if unknown:
         raise _err(400, "unknown_action_tool", f"not an enabled passthrough tool: {sorted(unknown)}")
+    from app.api.mcp_policy import uses_personal_login
+
+    shared_login = sorted(
+        tool_id
+        for tool_id, tool in tools.items()
+        if not uses_personal_login(mcp_sources_repo().get(tool.get("source_id")) or {})
+    )
+    if shared_login:
+        raise _err(
+            422,
+            "action_tool_needs_personal_sign_in",
+            f"an action runs with the reader's own sign-in, but these tools belong to connections with a shared "
+            f"login: {shared_login}",
+        )
     for tool_id, constraints in policy.items():
         schema = tools[tool_id].get("input_schema")
         properties = schema.get("properties") if isinstance(schema, dict) else None
@@ -700,6 +741,10 @@ def _validated_action_policy(
                 "unknown_action_argument",
                 f"{tool_id} has no argument(s) {bad}; valid arguments: {sorted(properties)}",
             )
+        for name, rule in constraints.items():
+            mismatch = schema_mismatch(name, properties[name], rule)
+            if mismatch:
+                raise _err(422, "action_argument_type_mismatch", f"{tool_id}: {mismatch}")
     return policy
 
 
@@ -843,6 +888,8 @@ async def create_agent(
     _validated_connections(payload.connections, user["id"])
     sign_in_modes = _validated_sign_in_modes(payload.sign_in_modes)
     action_policy = _validated_action_policy(payload.action_policy)
+    graph_mode = payload.graph_mode or "all"
+    _validate_mode_values({"graph_mode": graph_mode})
 
     agent_id = str(uuid.uuid4())
     try:
@@ -862,6 +909,7 @@ async def create_agent(
             connections_mode="selected",
             tables_mode="selected",
             memory_mode="selected",
+            graph_mode=graph_mode,
             status=status,
             # Builder-shape projections (Task C1.1) — same columns, same
             # opaque JSON-text encoding the retired `/agents` builder router
@@ -980,6 +1028,10 @@ def list_agents(
     policies_by_agent = _action_policies_by_agent([r["id"] for r in rows])
     # ONE grant resolution for every shared card's "via <group>" line.
     shared_via = shared_via_by_agent(uid) if any(r.get("owner_user_id") != uid for r in rows) else {}
+    caller_is_admin = is_user_admin(uid)
+    sharepoint_by_agent = agent_sharepoint_collections_for(
+        [r for r in rows if caller_is_admin or r.get("owner_user_id") == uid], scope_by_agent
+    )
     data = [
         _serialize(
             r,
@@ -994,6 +1046,7 @@ def list_agents(
             action_policies=policies_by_agent,
             shared_via=shared_via,
             voice_enabled_ids=voice_enabled_ids,
+            sharepoint_collections_by_agent=sharepoint_by_agent,
             with_toolset=False,
         )
         for r in rows
@@ -1085,6 +1138,62 @@ async def get_agent_reach(
 
     row = _load_agent(agent_id, user, conn, require_owner=False)
     return build_recipient_reach(row, caller_id=user["id"], caller_is_admin=is_user_admin(user["id"], conn))
+
+
+class ActionToolOut(BaseModel):
+    tool_id: str
+    source_id: str
+    source_name: str
+    name: str
+    description: str | None = None
+    input_schema: dict[str, Any] | None = None
+    mutating: bool = False
+    usable_in_action_mode: bool = True
+
+
+class ActionToolsResponse(BaseModel):
+    tools: list[ActionToolOut]
+
+
+@router.get("/{agent_id}/action-tools", response_model=ActionToolsResponse)
+def list_agent_action_tools(
+    agent_id: str,
+    user: Annotated[dict, Depends(require_session_or_user_pat())],
+    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
+):
+    """MCP tools this agent can reach, with their input schemas, for building
+    its action policy. Whoever may edit the agent; the list is the agent's own
+    reach (its owner's grants narrowed to its connections), never wider."""
+    if not use_pg():
+        raise RequiresPostgresBackend("agent action policies")
+    agent = _load_agent(agent_id, user, conn, require_owner=True)
+    from app.api.agent_tool_approvals import _reachable_passthrough_tools
+    from src.wallet.access_classify import without_purchased
+
+    from app.api.mcp_policy import uses_personal_login
+
+    sources = {s["id"]: s for s in without_purchased(mcp_sources_repo().list_all(enabled_only=True))}
+    tools = []
+    for tool in _reachable_passthrough_tools(agent, ignore_action_policy=True):
+        source = sources.get(tool.get("source_id"))
+        if source is None:
+            continue
+        source_name = source.get("name") or source["id"]
+        schema = tool.get("input_schema")
+        tools.append(
+            {
+                "tool_id": tool["tool_id"],
+                "source_id": tool["source_id"],
+                "source_name": source_name,
+                "name": tool.get("exposed_name") or tool["tool_id"],
+                "description": tool.get("description"),
+                "input_schema": schema if isinstance(schema, dict) else None,
+                "mutating": bool(tool.get("mutating")),
+                "usable_in_action_mode": uses_personal_login(source),
+            }
+        )
+    tools.sort(key=lambda t: (t["source_name"], t["name"]))
+    return {"tools": tools}
 
 
 @router.put("/{agent_id}")
@@ -1430,6 +1539,7 @@ def _cascade_delete_agent_resources(agent_id: str) -> None:
     memory_count = len(agent_memories_repo().list_for_agent(agent_id))
     if memory_count:
         agent_memories_repo().delete_for_agent(agent_id)
+    _erase_agent_lessons(agent_id)
 
     # Schedules die with the agent (agent-schedules design, v119) — without
     # this the rows sit orphaned forever, invisibly: the run-due sweep skips
@@ -1719,7 +1829,7 @@ async def create_agent_token(
 # Memory management — inspect/approve/archive/delete (agent-api V1c Task 5)
 # ---------------------------------------------------------------------------
 
-_MEMORY_ACTIONS = frozenset({"approve", "archive", "revert", "edit", "restore", "suggest", "share", "unshare"})
+_MEMORY_ACTIONS = frozenset({"approve", "archive", "revert", "undo", "edit", "restore", "suggest", "share", "unshare"})
 
 _SUGGEST_REFUSALS = {
     "memory_not_pending": "Only a note waiting for your decision can be suggested for everyone",
@@ -1791,6 +1901,8 @@ def _in_budget_ids(agent_id: str) -> set:
     from app.chat.agent_profile import _MEMORY_BUDGET_CHARS, select_in_budget
 
     active_rows = agent_memories_repo().list_active(agent_id)
+    owners = sorted({str(r["owner_user_id"]) for r in active_rows if r.get("owner_user_id")})
+    active_rows = readable_agent_memories(reader_scopes(owners), active_rows)
     in_budget, _shadowed = select_in_budget(active_rows, _MEMORY_BUDGET_CHARS)
     return {m["id"] for m in in_budget}
 
@@ -1822,6 +1934,38 @@ def _serialize_memory(row: dict[str, Any], in_budget_ids: set) -> dict[str, Any]
     return out
 
 
+def _erase_agent_lessons(agent_id: str) -> None:
+    from src.corporate_memory.agent_capture import erase_lessons_of_agent
+
+    try:
+        erase_lessons_of_agent(agent_id)
+    except RequiresPostgresBackend:
+        return
+    except Exception:
+        logger.exception("agent memory: captured lessons not erased for deleted agent %s", agent_id)
+
+
+def _record_personal_decline(agent_id: str, note: dict) -> None:
+    from src.corporate_memory.personal_capture import content_hash
+
+    agent = agents_repo().get_by_id(agent_id)
+    if not agent:
+        return
+    digest = content_hash(str(note.get("content") or ""))
+    try:
+        signals = memory_signals_repo()
+        if agent.get("is_default"):
+            signals.record_personal_decline(owner_user_id=str(agent["owner_user_id"]), content_hash=digest)
+            signals.delete_personal_for_note(str(note.get("id") or ""))
+        else:
+            signals.record_agent_decline(agent_id=agent_id, content_hash=digest)
+            signals.delete_agent_signal_for_note(str(note.get("id") or ""))
+    except RequiresPostgresBackend:
+        return
+    except Exception:
+        logger.exception("agent memory: personal decline not recorded for %s", agent_id)
+
+
 def _load_agent_memory(agent_id: str, memory_id: str) -> dict[str, Any]:
     row = agent_memories_repo().get(memory_id)
     if row is None or row["agent_id"] != agent_id:
@@ -1844,7 +1988,9 @@ async def list_agent_memories(
     # the mutation routes below (existence-hiding); require_owner stays
     # False so admin god-mode can still inspect, same as get_agent.
     _load_agent(agent_id, user, conn, require_owner=False, allow_grantee=False)
-    rows = agent_memories_repo().list_for_agent(agent_id, status=status)
+    rows = readable_agent_memories(
+        [read_scope_for_request(user)], agent_memories_repo().list_for_agent(agent_id, status=status)
+    )
     in_budget_ids = _in_budget_ids(agent_id)
     return {
         "data": [_serialize_memory(r, in_budget_ids) for r in rows],
@@ -1874,6 +2020,9 @@ async def create_agent_memory(
         origin="stated",
         written_by_user_id=user["id"],
     )
+    from src.sharepoint_access.dependencies import SubjectKind, record
+
+    record(SubjectKind.AGENT_MEMORY, memory_id, [])
     _audit(user["id"], "agent.memory.create", memory_id, {"agent_id": agent_id, "content_length": len(payload.content)})
     row = agent_memories_repo().get(memory_id)
     return _serialize_memory(row, _in_budget_ids(agent_id))
@@ -1920,11 +2069,18 @@ async def update_agent_memory(
 
     if payload.action == "revert" and target["status"] != "active":
         raise _err(409, "memory_not_active", "Only an active note can be returned to a proposal")
+    if payload.action == "undo" and target["status"] != "active":
+        raise _err(409, "memory_not_active", "Only an active note can be undone")
 
     repo = agent_memories_repo()
     audit_params: dict[str, Any] = {"agent_id": agent_id}
     if payload.action == "revert":
         repo.revert(memory_id)
+        if target.get("replaces_id"):
+            audit_params["replaces_id"] = target["replaces_id"]
+    elif payload.action == "undo":
+        if not repo.undo(memory_id):
+            raise _err(409, "memory_not_active", "Only an active note can be undone")
         if target.get("replaces_id"):
             audit_params["replaces_id"] = target["replaces_id"]
     elif payload.action == "approve":
@@ -1958,6 +2114,7 @@ async def update_agent_memory(
             audit_params["content_length"] = len(payload.content)
     else:
         repo.archive(memory_id)
+        _record_personal_decline(agent_id, target)
     _audit(user["id"], f"agent.memory.{payload.action}", memory_id, audit_params)
 
     updated = repo.get(memory_id)
@@ -1973,7 +2130,8 @@ async def delete_agent_memory(
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
     _load_agent(agent_id, user, conn, require_owner=True)
-    _load_agent_memory(agent_id, memory_id)
+    note = _load_agent_memory(agent_id, memory_id)
 
     agent_memories_repo().delete(memory_id)
+    _record_personal_decline(agent_id, note)
     _audit(user["id"], "agent.memory.delete", memory_id, {"agent_id": agent_id})

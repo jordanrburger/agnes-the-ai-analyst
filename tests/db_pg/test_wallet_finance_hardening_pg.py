@@ -1,13 +1,13 @@
 # ruff: noqa: F811
 from __future__ import annotations
 
-import time
 import uuid
 
 import pytest
 import sqlalchemy as sa
 from fastapi import HTTPException
 
+from tests._wait import wait_until
 from tests.db_pg.test_wallet_finance import API, USD, _halt, _sign, chain, env  # noqa: F401
 from tests.db_pg.test_wallet_finance import _reserve as _reserve_one
 
@@ -35,6 +35,18 @@ def _purchases_export(order="desc"):
     from src.repositories.wallet_finance_pg import PurchaseFilter
 
     return _open_purchases_export(PurchaseFilter(), "reserved_at", order, {})
+
+
+def _idle_in_transaction() -> int:
+    from src.repositories import wallet_finance_repo
+
+    with wallet_finance_repo()._engine.connect() as conn:
+        return conn.execute(
+            sa.text(
+                "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database()"
+                " AND state = 'idle in transaction' AND pid <> pg_backend_pid()"
+            )
+        ).scalar_one()
 
 
 def _checked_out():
@@ -137,7 +149,8 @@ def test_a_stalled_export_is_cut_off_by_the_idle_timeout(env):
             rows,
         ),
     ):
-        time.sleep(0.6)
+        wait_until(lambda: _idle_in_transaction() >= 1, timeout=10)
+        wait_until(lambda: _idle_in_transaction() == 0, timeout=10)
         list(rows)
     assert _checked_out() == baseline
 

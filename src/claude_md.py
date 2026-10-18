@@ -255,6 +255,16 @@ def _user_memory_enabled() -> bool:
         return False
 
 
+def _company_decisions_enabled() -> bool:
+    try:
+        from src.company_decisions.delivery import delivery_active
+
+        return delivery_active()
+    except Exception:
+        logger.exception("CLAUDE.md render: company decisions availability could not be resolved; leaving it out")
+        return False
+
+
 def _graph_enabled() -> bool:
     """True iff this instance has the `graph` feature switched on.
 
@@ -413,6 +423,7 @@ def build_claude_md_context(
     has_cli: bool = True,
     data_overview: bool = False,
     now: datetime | None = None,
+    graph_enabled: bool = True,
 ) -> dict[str, Any]:
     """Compose the Jinja2 render context for the CLAUDE.md template. Pure, no side effects.
 
@@ -468,7 +479,7 @@ def build_claude_md_context(
             # prose here can never drift from what the CLI actually writes.
             "cache_ttl_hours": DEFAULT_TTL_SECONDS // 3600,
         },
-        "graph": {"enabled": _graph_enabled()},
+        "graph": {"enabled": graph_enabled and _graph_enabled()},
         "collections": _collections_for_user(conn, user=user),
         "marketplaces": _marketplaces_for_user(conn, user),
         "user": {
@@ -484,6 +495,7 @@ def build_claude_md_context(
         "has_cli": has_cli,
         "data_overview": {"shipped": bool(data_overview)},
         "user_memory": {"enabled": _user_memory_enabled()},
+        "company_decisions": {"enabled": _company_decisions_enabled()},
         # The inline icon vocabulary the chat UI renders (#1503) — the
         # template's "Icons — never emoji" rule lists exactly these names, so
         # the model is only ever told about icons that actually render.
@@ -616,6 +628,7 @@ def render_claude_md(
     has_cli: bool = True,
     data_overview: bool = False,
     now: datetime | None = None,
+    graph_enabled: bool = True,
 ) -> str:
     """Resolve the active template (override or default) and render it for the given user.
 
@@ -658,6 +671,7 @@ def render_claude_md(
             has_cli=has_cli,
             data_overview=data_overview,
             now=now,
+            graph_enabled=graph_enabled,
         )
     )
     # An override replaced the shipped template, and with it the spelling

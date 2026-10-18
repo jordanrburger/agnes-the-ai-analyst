@@ -342,6 +342,14 @@
        --ds-resource-app-* like every sibling. */
     --ds-kind-app: #1f6b32;
     --ds-kind-app-soft: #e7f2ea;
+    --ds-kind-table: var(--ds-kind-data);
+    --ds-kind-table-soft: var(--ds-kind-data-soft);
+    --ds-kind-connection: var(--ds-kind-plugin);
+    --ds-kind-connection-soft: var(--ds-kind-plugin-soft);
+    --ds-kind-collection: var(--ds-kind-library);
+    --ds-kind-collection-soft: var(--ds-kind-library-soft);
+    --ds-kind-metric: var(--ds-text-secondary);
+    --ds-kind-metric-soft: var(--ds-surface-dim);
 
     --ds-agnes: #047857;
     --ds-agnes-soft: #ecfdf5;
@@ -514,6 +522,25 @@
     --ds-resource-recipe-line: color-mix(in srgb, var(--ds-resource-recipe-ink) 38%, var(--ds-surface));
 }
 
+:root[data-theme="dark"] {
+    --ds-kind-data: var(--ds-resource-data-ink);
+    --ds-kind-data-soft: color-mix(in srgb, var(--ds-kind-data) 16%, var(--ds-surface));
+    --ds-kind-plugin: #c4a5f5;
+    --ds-kind-plugin-soft: color-mix(in srgb, var(--ds-kind-plugin) 16%, var(--ds-surface));
+    --ds-kind-memory: #d9a66b;
+    --ds-kind-memory-soft: color-mix(in srgb, var(--ds-kind-memory) 16%, var(--ds-surface));
+    --ds-kind-library: var(--ds-resource-plugin-ink);
+    --ds-kind-library-soft: color-mix(in srgb, var(--ds-kind-library) 16%, var(--ds-surface));
+    --ds-kind-recipe: #f08bc4;
+    --ds-kind-recipe-soft: color-mix(in srgb, var(--ds-kind-recipe) 16%, var(--ds-surface));
+    --ds-kind-skill: #4fd1a5;
+    --ds-kind-skill-soft: color-mix(in srgb, var(--ds-kind-skill) 16%, var(--ds-surface));
+    --ds-kind-agent: #a78bfa;
+    --ds-kind-agent-soft: color-mix(in srgb, var(--ds-kind-agent) 16%, var(--ds-surface));
+    --ds-kind-app: var(--ds-resource-app-ink);
+    --ds-kind-app-soft: color-mix(in srgb, var(--ds-kind-app) 16%, var(--ds-surface));
+}
+
 /* ─── Theme: paper ─────────────────────────────────────────────────
    Activated by `<html data-theme="paper">`. The prototype-derived
    look (issue #896): warm paper canvas, white panels, one confident
@@ -580,6 +607,12 @@
     --ds-kind-recipe-soft: var(--ds-resource-recipe-soft);
     --ds-kind-app: var(--ds-resource-app-ink);
     --ds-kind-app-soft: var(--ds-resource-app-soft);
+    --ds-kind-table: var(--ds-resource-data-ink);
+    --ds-kind-table-soft: var(--ds-resource-data-soft);
+    --ds-kind-connection: var(--ds-resource-plugin-ink);
+    --ds-kind-connection-soft: var(--ds-resource-plugin-soft);
+    --ds-kind-collection: var(--ds-resource-collection-ink);
+    --ds-kind-collection-soft: var(--ds-resource-collection-soft);
 
     /* Surfaces — page canvas is a cool paper grey; panels are white.
        The dim variant is the inset/wash surface (table headers,
@@ -749,6 +782,12 @@
     --ds-kind-recipe-soft: var(--ds-resource-recipe-soft);
     --ds-kind-app: var(--ds-resource-app-ink);
     --ds-kind-app-soft: var(--ds-resource-app-soft);
+    --ds-kind-table: var(--ds-resource-data-ink);
+    --ds-kind-table-soft: var(--ds-resource-data-soft);
+    --ds-kind-connection: var(--ds-resource-plugin-ink);
+    --ds-kind-connection-soft: var(--ds-resource-plugin-soft);
+    --ds-kind-collection: var(--ds-resource-collection-ink);
+    --ds-kind-collection-soft: var(--ds-resource-collection-soft);
 }
 
 /* ─── Theme: dark ──────────────────────────────────────────────────

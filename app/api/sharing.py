@@ -53,6 +53,7 @@ from __future__ import annotations
 import logging
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
+from dataclasses import replace
 from datetime import datetime
 from typing import Any
 
@@ -78,6 +79,8 @@ from app.services.library_sharing import (
     unseen_declines,
     visibility_for,
 )
+from src.artifacts.events import enqueue_sequencer, record_share_events
+from src.artifacts.follows import follow_recipients
 from src.artifacts.grants import GrantDiff
 from src.artifacts.share_notify import notify_new_grantees
 from src.audit_helpers import log_safe
@@ -408,8 +411,22 @@ def _require_owned(resource_type: str, resource_id: str, user: dict) -> None:
     owner = resolve_owner(resource_type, resource_id)
     if owner is None:
         raise HTTPException(status_code=404, detail="resource_not_found")
-    if owner != user["id"] and not is_user_admin(user["id"]):
+    if (
+        owner != user["id"]
+        and not is_user_admin(user["id"])
+        and not _is_data_app_collaborator(resource_type, resource_id, user)
+    ):
         raise HTTPException(status_code=404, detail="resource_not_found")
+
+
+def _is_data_app_collaborator(resource_type: str, resource_id: str, user: dict) -> bool:
+    if resource_type != "data_app":
+        return False
+    from app.auth.data_app_viewer import is_data_app_collaborator
+    from src.repositories import data_apps_repo
+
+    row = data_apps_repo().get_by_slug(resource_id)
+    return row is not None and is_data_app_collaborator(user["id"], row)
 
 
 @router.get("/groups", response_model=list[ShareTargetResponse])
@@ -793,6 +810,11 @@ def _validate_and_write_shares(
         return _validate_and_write_artifact_shares(
             resource_id, payload, artifact_levels, artifact_read_groups or [], user, admin
         )
+    if resource_type == "agent" and payload.group_ids:
+        from src.personal_agent.provisioning import is_personal_agent
+
+        if is_personal_agent(resource_id):
+            raise HTTPException(status_code=409, detail="personal_agent_not_shareable")
     try:
         result = set_shares(
             resource_type=resource_type,
@@ -959,11 +981,15 @@ def _validate_and_write_artifact_shares(
                 )
             if user_grants is not None:
                 diff = repo.replace_user_grants(conn, resource_id, user_grants, actor_id=user["id"])
+                share_events, agent_notices = record_share_events(conn, resource_id, diff, user)
+                diff = replace(diff, share_events=share_events, agent_notices=agent_notices)
+                follow_recipients(conn, resource_id, diff, user)
             repo.bump_share_generation(conn, resource_id)
     except ValueError as e:
         # Stable machine token: a group the caller may not share into, or an
         # out-of-vocabulary level. 403 (not 404) — the item itself is theirs.
         raise HTTPException(status_code=403, detail=str(e)) from e
+    enqueue_sequencer()
     # Re-read after commit: `set_shares` could only report what it computed
     # inside the transaction.
     committed = {
@@ -1010,9 +1036,13 @@ def add_artifact_user_grant(
         _guard_artifact_audience(artifact_id, None, grants)
         with repo.engine.begin() as conn:
             diff = repo.replace_user_grants(conn, artifact_id, grants, actor_id=actor["id"])
+            share_events, agent_notices = record_share_events(conn, artifact_id, diff, actor)
+            diff = replace(diff, share_events=share_events, agent_notices=agent_notices)
+            follow_recipients(conn, artifact_id, diff, actor)
             repo.bump_share_generation(conn, artifact_id)
             if in_transaction is not None:
                 in_transaction(conn)
+    enqueue_sequencer()
     return diff
 
 

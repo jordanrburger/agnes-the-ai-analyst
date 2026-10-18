@@ -47,6 +47,8 @@ from pathlib import Path, PurePosixPath
 import argon2
 import pytest
 
+pytest_plugins = ["tests._process_state_guard"]
+
 DURATIONS_PATH = Path(__file__).parent / ".test_durations"
 
 

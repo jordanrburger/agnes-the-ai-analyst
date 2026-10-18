@@ -91,7 +91,7 @@ _ORGANIZATION_MESSAGE = (
 _OUTCOME_MESSAGES = {
     "active": (
         "Saved. The note is active and applies from the user's next conversation; "
-        "no approval is needed and the user can remove it from their notes page."
+        "no approval is needed, and the user can undo or edit it on the line under your answer."
     ),
     "pending": ("Proposed. The user sees it under your answer and decides; nothing is saved until they approve it."),
 }
@@ -104,9 +104,12 @@ def _write(**kwargs: Any) -> dict[str, Any]:
 
 
 def session_agent_in_scope(session: Any, agent: dict[str, Any] | None, owner_user_id: Any) -> bool:
+    from app.chat.agent_profile import memory_audience_is_public
+
     return bool(
         session is not None
         and not getattr(session, "is_co_session", False)
+        and not memory_audience_is_public(session)
         and not getattr(session, "profile", None)
         and agent
         and agent.get("deleted_at") is None
@@ -185,7 +188,7 @@ def _local_caller(authorization: str) -> tuple[dict[str, Any] | None, str | None
         "user_id": user_id,
         "session_id": None,
         "session": None,
-        "agent": _default_agent_of(user_id),
+        "agent": default_agent_of(user_id),
         "user": user,
         "local": True,
     }
@@ -303,7 +306,7 @@ def remember_from_chat(
     }
 
 
-def _default_agent_of(user_id: str) -> dict[str, Any] | None:
+def default_agent_of(user_id: str) -> dict[str, Any] | None:
     from src.repositories import agents_repo
 
     for agent in agents_repo().list_for_user(user_id):
@@ -315,9 +318,9 @@ def _default_agent_of(user_id: str) -> dict[str, Any] | None:
 def _notes_a_new_conversation_would_load(agent_id: str, user_id: str) -> int:
     from app.chat.agent_profile import _MEMORY_BUDGET_CHARS, select_in_budget
     from src.repositories import agent_memories_repo
-    from src.sharepoint_access.manifest import readable_agent_memories
+    from src.sharepoint_access.manifest import readable_agent_memories, reader_scopes
 
-    notes = readable_agent_memories([user_id], agent_memories_repo().list_active(agent_id))
+    notes = readable_agent_memories(reader_scopes([user_id]), agent_memories_repo().list_active(agent_id))
     in_budget, _shadowed = select_in_budget(notes, _MEMORY_BUDGET_CHARS)
     return len(in_budget)
 
@@ -327,7 +330,7 @@ def composer_state(user_id: str) -> dict[str, Any]:
     if not chat_user_memory_available():
         return off
     try:
-        agent = _default_agent_of(user_id)
+        agent = default_agent_of(user_id)
         if agent is None:
             return {"on": True, "notes": 0}
         if (agent.get("memory_write_mode") or "propose") == "off":

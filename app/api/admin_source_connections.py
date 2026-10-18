@@ -201,6 +201,7 @@ _TOOL_UPSERT_FIELDS = (
     "input_schema",
     "description",
     "mutating",
+    "read_only_hint",
     "pii_fields",
     "rate_limit_pm",
     "schedule",
@@ -1772,6 +1773,10 @@ def delete_connection(
 
             mode_audit = gate_connection_delete(row, confirm_widen=confirm_widen).audit_params()
         _remove_chat_tools(connection_id)
+        if row.get("source_type") == "sharepoint":
+            from src.sharepoint_access.connection_removal import remove_connection_state
+
+            mode_audit.update(remove_connection_state(row))
         repo.delete(connection_id)
     _rebuild_bigquery_extract_after(background, projects_before)
     log_safe(
@@ -2372,6 +2377,7 @@ async def _register_derived_tools(source: dict[str, Any], connection_id: str, co
             input_schema=tool.input_schema,
             description=tool.description,
             mutating=mutating,
+            read_only_hint=tool.read_only,
             **curated,
         )
     # Reconcile: a tool the upstream no longer offers must not stay callable.

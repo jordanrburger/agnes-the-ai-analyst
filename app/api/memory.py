@@ -6,13 +6,14 @@ from typing import Literal
 
 import duckdb
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from app.auth.access import can_access, can_access_session, require_admin
 from app.auth.dependencies import _get_db, get_current_user
 from app.auth.session_principal import PRINCIPAL_TYPES
 from src.audit_helpers import identity_for_audit, log_safe
 from src.repositories import memory_domains_repo
+from src.sharepoint_access import turn_marks
 
 logger = logging.getLogger(__name__)
 
@@ -108,7 +109,8 @@ def _build_per_domain_markdown(slug: str, user: dict, conn: duckdb.DuckDBPyConne
         params={"slug": slug},
     )
     if delivery_enabled():
-        body, _items = domain_bundle(audience_for(user), dom)
+        body, items = domain_bundle(audience_for(user), dom)
+        turn_marks.note_memory_items(items)
     else:
         body = render_domain_bundle(dom, [])
     return Response(content=body, media_type="text/markdown; charset=utf-8")
@@ -152,6 +154,7 @@ async def get_bundle(
         return _build_per_domain_markdown(domain, user, conn)
 
     bundle = build_agent_bundle(user, conn)
+    turn_marks.note_memory_items([*bundle["mandatory"], *bundle["approved"]])
 
     user_id, _email = identity_for_audit(user)
     log_safe(
@@ -206,6 +209,31 @@ class KaiOut(BaseModel):
     withdrawn: int
 
 
+class CaptureHealthOut(BaseModel):
+    refs: int = Field(description="Knowledge-signal references found in conversations; the sum of every bucket below.")
+    stored: int = Field(description="References stored as memory signals.")
+    questions: int = Field(description="Missing-knowledge references stored as Open Knowledge Questions.")
+    dropped: dict[str, int] = Field(description="References the signal pass dropped, by reason.")
+    pending: int = Field(description="References on captures waiting for a retry.")
+    abandoned: int = Field(description="References on captures abandoned after repeated failures.")
+    untracked: int = Field(description="References on captures stored before per-reference outcomes were recorded.")
+    pending_conversations: int = Field(description="Conversations whose capture is waiting for a retry.")
+    abandoned_conversations: int = Field(description="Conversations whose capture was abandoned.")
+
+
+class UnbackedProposalOut(BaseModel):
+    id: str
+    subject: str
+    status: str
+
+
+class UnbackedEvidenceOut(BaseModel):
+    count: int = Field(
+        description="Open memory proposals with live signal evidence that no stored signal of its conversation backs."
+    )
+    proposals: list[UnbackedProposalOut] = Field(description="The oldest of those proposals, at most 100.")
+
+
 class PipelineOut(BaseModel):
     days: int
     stages: list[StageOut]
@@ -216,6 +244,8 @@ class PipelineOut(BaseModel):
     judgement: list[JudgementRowOut]
     embeddings: EmbeddingsOut
     kai: KaiOut
+    captures: CaptureHealthOut
+    unbacked_evidence: UnbackedEvidenceOut
 
 
 class ImpactComparisonOut(BaseModel):
@@ -256,7 +286,7 @@ def memory_pipeline(
     days: int = Query(7, ge=1, le=90),
     _user: dict = Depends(require_admin),
 ) -> PipelineOut:
-    """Corporate memory's loop health for the last `days` days: runs per stage, cost per purpose, signal volume, how reviewers judged each signal kind, and whether embeddings or the lexical fallback are in use. Admin only."""
+    """Corporate memory's loop health for the last `days` days: runs per stage, cost per purpose, signal volume, knowledge-signal references found against signals stored, Open Knowledge Questions, drops by reason, pending, abandoned and pre-tracking references, which add up to the references found, open proposals whose signal evidence no stored signal backs, how reviewers judged each signal kind, and whether embeddings or the lexical fallback are in use. Admin only."""
     from app.instance_config import get_memory_config
     from src.corporate_memory.loop_health import pipeline
 

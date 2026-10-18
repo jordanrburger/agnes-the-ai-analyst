@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { useState } from 'react'
 import { describe, expect, it, vi } from 'vitest'
@@ -88,7 +88,7 @@ describe('FacetFilter', () => {
     render(<Harness initial={{ shared: ['Shared'] }} />)
     expect(screen.getByRole('button', { name: 'Edit filter — Sharing: Shared' })).toBeTruthy()
     expect(screen.getByRole('button', { name: 'Clear Sharing filter' })).toBeTruthy()
-    expect(screen.getByRole('button', { name: 'Clear all' }).className).toBe('fbar-chips__clear')
+    expect(screen.getByRole('button', { name: 'Clear all' })).toHaveClass('fbar-chips__clear')
   })
 
   it('opens the menu in single-category mode when a chip is edited', () => {
@@ -99,7 +99,7 @@ describe('FacetFilter', () => {
     expect(menu.getAttribute('data-single-cat')).toBe('shared')
     expect(menu.querySelector('.fbar-cat.is-single')?.getAttribute('data-cat')).toBe('shared')
     expect(menu.querySelectorAll('.fbar-cat.is-single')).toHaveLength(1)
-    expect(document.activeElement).toBe(menu.querySelector('.fbar-cat.is-single input'))
+    expect(document.activeElement).toBe(menu.querySelector('.fbar-cat.is-single [role=checkbox]'))
   })
 
   it('keeps a selected value its rows no longer carry, so the chip still edits it', () => {
@@ -178,8 +178,7 @@ describe('FacetFilter', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Filter' }))
     fireEvent.click(screen.getByRole('button', { name: /^Category/ }))
     const field = screen.getByRole('searchbox', { name: 'Search Category options' })
-    expect(field.className).toBe('fbar-cat__searchinput')
-    expect(field.parentElement?.className).toBe('fbar-cat__search')
+    expect(field.closest('.fbar-cat__search')).not.toBeNull()
     fireEvent.change(field, { target: { value: ' i ' } })
     const misses = document.querySelectorAll('.fbar-menu__opt--miss')
     // Di, Ivy and Kim contain an "i"; the other eight are marked, not removed.
@@ -417,6 +416,70 @@ describe('FacetFilter — fixed vocabulary and single choice', () => {
     expect(changes.at(-1)).toEqual({ age: ['This week'] })
     fireEvent.click(screen.getByRole('radio', { name: /This week/ }))
     expect(changes.at(-1)).toEqual({})
+  })
+
+  it('reaches a single-choice facet by keyboard without picking, then picks with the arrows', async () => {
+    const user = userEvent.setup()
+    const changes: FacetSelection[] = []
+    render(<FixedHarness onChange={(next) => changes.push(next)} />)
+    await user.click(screen.getByRole('button', { name: 'Filter' }))
+    await user.keyboard('{ArrowDown}{ArrowRight}')
+    const [first, second] = screen.getAllByRole('radio')
+    expect(document.activeElement).toBe(first)
+    expect(changes).toEqual([])
+    await user.keyboard('{ArrowDown>}')
+    await waitFor(() => expect(document.activeElement).toBe(second))
+    await user.keyboard('{/ArrowDown}')
+    expect(changes.at(-1)).toEqual({ age: ['This week'] })
+    await user.keyboard('{ArrowLeft}')
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: /^Edited/ }))
+  })
+
+  it('keeps the picked value when the arrows land on its radio', async () => {
+    const user = userEvent.setup()
+    const changes: FacetSelection[] = []
+    render(<FixedHarness onChange={(next) => changes.push(next)} />)
+    await user.click(screen.getByRole('button', { name: 'Filter' }))
+    await user.click(screen.getByRole('button', { name: /^Edited/ }))
+    await user.click(screen.getByRole('radio', { name: /Today/ }))
+    await user.keyboard('{ArrowLeft}{ArrowRight}')
+    const today = screen.getByRole('radio', { name: /Today/ })
+    expect(document.activeElement).not.toBe(today)
+    const from = document.activeElement
+    await user.keyboard('{ArrowUp>}')
+    await waitFor(() => expect(document.activeElement).not.toBe(from))
+    await user.keyboard('{/ArrowUp}')
+    expect(document.activeElement).toBe(today)
+    expect(changes).toEqual([{ age: ['Today'] }])
+  })
+})
+
+describe('FacetFilter — counts from the server', () => {
+  type Event = { user: string }
+  const page: Event[] = [{ user: 'ada' }]
+  const served: Facet<Event>[] = [
+    {
+      key: 'user',
+      label: 'User',
+      values: (e) => [e.user],
+      counts: { ada: 120, bo: 4, cy: 0 },
+    },
+  ]
+
+  it('offers every value the server knows, not only the loaded page, and hides a zero', () => {
+    render(
+      <FacetFilter
+        label="Filter events"
+        facets={served}
+        rows={page}
+        selection={{}}
+        onChange={() => {}}
+      />,
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Filter' }))
+    expect(screen.getByRole('checkbox', { name: /ada/ })).toBeTruthy()
+    expect(screen.getByRole('checkbox', { name: /bo/ })).toBeTruthy()
+    expect(screen.queryByRole('checkbox', { name: /cy/ })).toBeNull()
   })
 })
 
@@ -773,6 +836,57 @@ describe('FacetFilter options', () => {
     fireEvent.click(screen.getByRole('button', { name: /^Category/ }))
     const labels = screen.getAllByRole('checkbox').map((c) => c.closest('label')?.textContent)
     expect(labels).toEqual(['Finance1'])
+  })
+
+  it('shows a value by its display text in the menu and the chip, and keeps the id selected', () => {
+    const names: Record<string, string> = { u1: 'Ada Lovelace', u2: 'Bo Diddley' }
+    const byUser: Facet<{ user: string }>[] = [
+      { key: 'user', label: 'User', values: (r) => [r.user], display: (v) => names[v] ?? v },
+    ]
+    const onChange = vi.fn()
+    render(
+      <>
+        <FacetFilter
+          label="Filter"
+          facets={byUser}
+          rows={[{ user: 'u2' }, { user: 'u1' }]}
+          selection={{}}
+          onChange={onChange}
+        />
+        <FacetChips facets={byUser} selection={{ user: ['u1'] }} onChange={() => undefined} />
+      </>,
+    )
+    expect(screen.getByRole('button', { name: /Edit filter — User: Ada Lovelace/ })).toBeVisible()
+    fireEvent.click(screen.getByRole('button', { name: /^Filter/ }))
+    const labels = screen.getAllByRole('checkbox').map((c) => c.closest('label')?.textContent)
+    expect(labels).toEqual(['Ada Lovelace', 'Bo Diddley'])
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Bo Diddley' }))
+    expect(onChange).toHaveBeenCalledWith({ user: ['u2'] })
+  })
+
+  it('adds the id to a display text two values share, in the menu and the chip', () => {
+    const names: Record<string, string> = { u1: 'Alex Smith', u2: 'Alex Smith' }
+    const byUser: Facet<{ user: string }>[] = [
+      { key: 'user', label: 'User', values: (r) => [r.user], display: (v) => names[v] ?? v },
+    ]
+    render(
+      <>
+        <FacetFilter
+          label="Filter"
+          facets={byUser}
+          rows={[{ user: 'u1' }, { user: 'u2' }]}
+          selection={{}}
+          onChange={() => undefined}
+        />
+        <FacetChips facets={byUser} selection={{ user: ['u1', 'u2'] }} onChange={() => undefined} />
+      </>,
+    )
+    expect(
+      screen.getByRole('button', { name: /User: Alex Smith \(u1\), Alex Smith \(u2\)/ }),
+    ).toBeVisible()
+    fireEvent.click(screen.getByRole('button', { name: /^Filter/ }))
+    const labels = screen.getAllByRole('checkbox').map((c) => c.closest('label')?.textContent)
+    expect(labels).toEqual(['Alex Smith (u1)', 'Alex Smith (u2)'])
   })
 
   it('moves focus into the menu when it opens and back to Filter when Escape closes it', async () => {

@@ -1,32 +1,49 @@
-import { Button, Label, Switch, Textarea } from '@keboola/design'
+import { Button, Label, RadioGroup, Textarea } from '@keboola/design'
 import { useId, useState } from 'react'
+import type { WriteMode } from './api'
 
-const ON_TEXT = 'Agnes may suggest notes during a conversation. Nothing is kept until you save it.'
-const OFF_TEXT = "Agnes won't suggest notes or use the ones below."
-const AUTO_TEXT =
-  'Agnes keeps notes about you during a conversation without asking. You can edit or remove them below.'
+const OPTIONS: ReadonlyArray<{ mode: WriteMode; label: string; description: string }> = [
+  {
+    mode: 'propose',
+    label: 'Ask before saving',
+    description: 'Agnes proposes a note under its answer; nothing is saved until you click Save.',
+  },
+  {
+    mode: 'auto',
+    label: 'Save automatically',
+    description:
+      'Agnes saves what you tell it right away and shows it under the answer, with Undo and Edit.',
+  },
+  {
+    mode: 'off',
+    label: "Don't remember",
+    description: "Agnes won't suggest notes or use the ones below.",
+  },
+]
 
 export interface MemoryControlsProps {
-  remembering: boolean
-  automatic: boolean
+  mode: WriteMode
   savingSetting: boolean
-  onRememberingChange: (on: boolean) => void
+  onModeChange: (mode: WriteMode) => void
   adding: boolean
   onAdd: (content: string) => Promise<unknown>
 }
 
 export function MemoryControls({
-  remembering,
-  automatic,
+  mode,
   savingSetting,
-  onRememberingChange,
+  onModeChange,
   adding,
   onAdd,
 }: MemoryControlsProps) {
-  const switchId = useId()
+  const choiceId = useId()
   const noteId = useId()
   const [draft, setDraft] = useState('')
   const text = draft.trim()
+
+  const choose = (next: WriteMode) => {
+    if (next !== mode) onModeChange(next)
+  }
 
   const submit = () => {
     if (text === '' || adding) return
@@ -39,22 +56,22 @@ export function MemoryControls({
 
   return (
     <div className="tw:flex tw:flex-col tw:gap-4 tw:mb-6">
-      <div className="tw:flex tw:flex-col tw:gap-1">
-        <div className="tw:flex tw:items-center tw:gap-3">
-          <Switch
-            id={switchId}
-            size="small"
-            aria-label="Remember things about me"
-            checked={remembering}
-            disabled={savingSetting}
-            onCheckedChange={onRememberingChange}
-          />
-          <Label htmlFor={switchId}>Remember things about me</Label>
-          <span className="tw:text-sm tw:text-muted-foreground">{remembering ? 'On' : 'Off'}</span>
-        </div>
-        <p className="tw:text-sm tw:text-muted-foreground">
-          {remembering ? (automatic ? AUTO_TEXT : ON_TEXT) : OFF_TEXT}
-        </p>
+      <div className="tw:flex tw:flex-col tw:gap-2">
+        <Label id={choiceId}>Remember things about me</Label>
+        <RadioGroup<WriteMode>
+          variant="radio-block"
+          orientation="vertical"
+          aria-labelledby={choiceId}
+          value={mode}
+          disabled={savingSetting}
+          onValueChange={choose}
+        >
+          {OPTIONS.map((option) => (
+            <RadioGroup.Item key={option.mode} value={option.mode} description={option.description}>
+              {option.label}
+            </RadioGroup.Item>
+          ))}
+        </RadioGroup>
       </div>
       <div className="tw:flex tw:flex-col tw:gap-2">
         <Label htmlFor={noteId}>Add a note</Label>

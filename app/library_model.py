@@ -28,6 +28,7 @@ from app.cursor import decode_key_cursor, encode_key_cursor
 from app.web import vocabulary
 from app.web.admin_nav import IMPROVEMENT_PATH
 from src.corporate_memory.curation import memory_review_reachable
+from src.sharepoint_access import turn_marks
 
 logger = logging.getLogger(__name__)
 
@@ -473,6 +474,7 @@ def _library_child_row(
 
 _SECTION_ORDER = [
     "data_package",
+    "data_app_table",
     "plugin",
     "skill",
     "agent",
@@ -490,6 +492,7 @@ _TAB_KNOWLEDGE = "knowledge"
 _TAB_CAPABILITIES = "capabilities"
 _SECTION_TAB = {
     "data_package": _TAB_KNOWLEDGE,
+    "data_app_table": _TAB_KNOWLEDGE,
     "data_app": _TAB_KNOWLEDGE,
     "recipe": _TAB_KNOWLEDGE,
     "files": _TAB_KNOWLEDGE,
@@ -521,6 +524,7 @@ _SECTION_LABELS = {
     "mcp_source": "Connections",
     "recipe": "Recipes",
     "data_package": "Data packages",
+    "data_app_table": "App tables",
     # The name this surface carries everywhere — the /semantic-layer page's
     # own title, the nav label, this section (#1844). "Definitions" was the
     # footer aside's name and is retired with it: it named the CONTENTS
@@ -547,6 +551,7 @@ _SECTION_HINTS = {
     "mcp_source": "External systems your agents can use.",
     "recipe": "Prepared analyses you can run.",
     "data_package": "Governed data you can query.",
+    "data_app_table": "Tables your apps collect, queryable by their app's owner and collaborators.",
     "data_app": "Hosted apps running next to your data.",
     "memory_domain": "Curated organizational knowledge.",
 }
@@ -577,6 +582,7 @@ _SECTION_KINDS = {
     "mcp_source": ("plugin", "connection"),
     "recipe": ("recipe", "recipes"),
     "data_package": ("data", "data"),
+    "data_app_table": ("data", "data"),
     "data_app": ("app", "app"),
     "memory_domain": ("memory", "memory"),
 }
@@ -664,6 +670,7 @@ LIBRARY_DISPATCH: dict[str, dict] = {
         "remove": ("DELETE", "/api/stack/artefacts/{id}"),
     },
     "data_app": {"service": "data_apps", "add": None, "remove": None},
+    "data_app_table": {"service": "data_apps", "add": None, "remove": None},
     "mcp_source": {"service": "mcp", "add": None, "remove": None},
     "recipe": {
         "service": "recipes",
@@ -965,7 +972,11 @@ def _row_matches_text(c: dict, text: str) -> bool:
     if not text:
         return True
     needle = text.lower()
-    return needle in (c.get("title") or "").lower() or needle in (c.get("description") or "").lower()
+    return (
+        needle in (c.get("title") or "").lower()
+        or needle in (c.get("description") or "").lower()
+        or needle in (c.get("search_terms") or "")
+    )
 
 
 #: `filters` closed vocabulary (spec 5.1): `kind=<k>` (the wire kind —
@@ -1659,6 +1670,7 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
                 files = _single_files.get(col["id"], [])[:1]
                 if files:
                     f0 = files[0]
+                    turn_marks.note_files([f0.get("id")])
                     first_file = {
                         "filename": f0.get("filename"),
                         "file_type": f0.get("file_type"),
@@ -2599,9 +2611,14 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
             # the repo defaults to 1000 newest-first, and that cap applies
             # BEFORE the ownership/grant filter — older apps would drop off
             # their owner's Library silently.
+            from app.api.data_apps import _collaborating_app_ids
+
+            _da_collaborating = _collaborating_app_ids({"id": uid})
             for da in data_apps_repo().list(include_drafts=False, limit=100000):
                 _da_mine = da["owner_user_id"] == uid
-                if da.get("state") == "linked_hidden" or not (_da_mine or da["slug"] in _app_grants):
+                if da.get("state") == "linked_hidden" or not (
+                    _da_mine or da["slug"] in _app_grants or da["id"] in _da_collaborating
+                ):
                     continue
                 _da = _da_serialize(da, _da_cfg)
                 _da_owner = _da_users.get_by_id(da["owner_user_id"]) or {}
@@ -2668,6 +2685,59 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
                 )
         except Exception as e:
             _lost("apps", e)
+
+    if _data_apps_nav_enabled() and _sweep_needed("data_app_table"):
+        try:
+            from app.services.library_app_tables import example_query, visible_app_tables
+
+            for _t in visible_app_tables(auth.user, conn):
+                _t_mine = _t["relation"] == "owner"
+                _t_cols = len(_t["columns"])
+                _t_meta = " · ".join(
+                    b
+                    for b in (
+                        f"{_t_cols} column{'s' if _t_cols != 1 else ''}",
+                        f"{_t['row_count']:,} rows" if _t["row_count"] else "",
+                        _human_size(_t["size_bytes"]) if _t["size_bytes"] else "",
+                        _t["app_name"],
+                        "Not shared with you" if _t["relation"] == "admin" else "",
+                    )
+                    if b
+                )
+                _t_created = _t.get("created_at")
+                _t_terms = " ".join(
+                    [_t["app_name"], _t["app_slug"], *(str(c.get("name") or "") for c in _t["columns"])]
+                )
+                _t_row = _library_row_base(
+                    item_id=_t["view"],
+                    kind="data_app_table",
+                    title=_t["view"],
+                    description=_t["description"],
+                    href=f"/apps/detail/{_t['app_slug']}#data-tables",
+                    glyph="data",
+                    type_key="data_app_table",
+                    type_label="App table",
+                    origin="built" if _t_mine else "granted",
+                    origin_label="Built here" if _t_mine else "Shared with you",
+                    added_iso=_t_created.isoformat() if hasattr(_t_created, "isoformat") else None,
+                    owner_label="You" if _t_mine else _t["owner_label"],
+                    ownership=(
+                        "mine" if _t_mine else ("admin_visible" if _t["relation"] == "admin" else "shared_with_me")
+                    ),
+                    visibility="private",
+                    visibility_label="Only the app's owner and collaborators",
+                    meta_text=_t_meta,
+                    share_type=None,
+                    extra_search=_t_terms,
+                    owner_key="me" if _t_mine else (_t["owner_user_id"] or "workspace"),
+                )
+                _t_row["search_terms"] = _t_terms.lower()
+                _t_row["app_name"] = _t["app_name"]
+                _t_row["app_path"] = f"/apps/detail/{_t['app_slug']}"
+                _t_row["example_query"] = example_query(_t["view"])
+                items.append(_t_row)
+        except Exception as e:
+            _lost("app tables", e)
 
     if _sweep_needed("mcp_source"):
         try:

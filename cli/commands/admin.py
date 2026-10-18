@@ -13,8 +13,10 @@ from cli.commands.admin_autodoc import autodoc_tables
 from cli.commands.admin_config import admin_config_app
 from cli.commands.admin_connection import admin_connection_app
 from cli.commands.admin_conversations import app as admin_conversations_app
+from cli.commands.admin_data_app_files import admin_data_app_files_secret_app
 from cli.commands.admin_data_package import admin_data_package_app
 from cli.commands.admin_digest import admin_digest_app
+from cli.commands.channel import admin_channel_app
 from cli.commands.admin_doctor import doctor_app as admin_doctor_app
 from cli.commands.admin_graph import admin_graph_app
 from cli.commands.admin_group_source import admin_group_source_app
@@ -66,6 +68,7 @@ admin_app.add_typer(admin_usage_app, name="telemetry", help="Telemetry export an
 admin_app.add_typer(admin_data_package_app, name="data-package", help="Data Package CRUD (v49)")
 admin_app.add_typer(admin_memory_domain_app, name="memory-domain", help="Memory Domain CRUD (v49)")
 admin_app.add_typer(admin_digest_app, name="digest", help="Maintained digest CRUD (K4)")
+admin_app.add_typer(admin_channel_app, name="channel", help="Team channels on the instance: list, archive, delete")
 admin_app.add_typer(admin_artifacts_app, name="artifacts", help="Artifacts usage, ownership, GC")
 knowledge_app = typer.Typer(help="Knowledge-artifact packaging + digests (K3/K4)")
 knowledge_app.add_typer(
@@ -86,6 +89,11 @@ admin_app.add_typer(
     admin_support_secret_app,
     name="support-secret",
     help="Support mirror shared secrets (write-only, vault-backed)",
+)
+admin_app.add_typer(
+    admin_data_app_files_secret_app,
+    name="data-app-files-secret",
+    help="Object-store credentials for hosted data app files (write-only, vault-backed)",
 )
 admin_app.add_typer(
     admin_voice_secret_app,

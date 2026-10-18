@@ -9,7 +9,7 @@ import math
 import os
 import re
 import time
-from typing import NoReturn
+from typing import Literal, NoReturn
 
 import duckdb
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -54,7 +54,7 @@ from src.access_policy import (
     row_scope_payload,
 )
 from src.access_policy_udf import POLICY_UDF_NAMES
-from src.audit_helpers import client_kind_from_user, log_safe
+from src.audit_helpers import client_kind_from_user, hash_args, log_safe
 from src.db import attach_remote_catalogs, discard_local_views_snapshot, get_analytics_db_readonly, local_view_names
 from src.duckdb_sql_lexer import DuckdbLexed, duckdb_lex
 from src.googlesql_lexer import googlesql_hidden_spans
@@ -66,6 +66,7 @@ from src.registry_view_name import view_name_for_registry_row
 from src.remote_engines import (
     SQL_RESERVED_NAMES,
     TABLE_REF_PREFIX_RE,
+    NameReferences,
     mask_backticks,
     name_reference_re,
     qualified_path_re,
@@ -477,7 +478,9 @@ def _identity_for_audit(user) -> tuple:
 
     if isinstance(user, PRINCIPAL_TYPES):
         return (
-            getattr(user, "viewer_user_id", None) or getattr(user, "owner_user_id", None),
+            getattr(user, "viewer_user_id", None)
+            or getattr(user, "owner_user_id", None)
+            or getattr(user, "actor_user_id", None),
             getattr(user, "viewer_email", None) or getattr(user, "owner_email", None),
         )
     return user.get("id"), user.get("email")
@@ -502,8 +505,7 @@ _name_reference_re = name_reference_re
 def _bigquery_name_reading(sql_lower: str):
     names = _table_reference_names(sql_lower)
     if names is None:
-        masked = _mask_backticks(sql_lower)
-        return lambda name: _name_reference_re(name).search(masked) is not None
+        return NameReferences(_mask_backticks(sql_lower)).__contains__
     return names.__contains__
 
 
@@ -703,7 +705,7 @@ def _googlesql_cte_names(sql: str) -> set[str]:
     return {m.group(2).lower() for m in _GOOGLESQL_CTE.finditer(masked)}
 
 
-def _enforce_non_admin_sql_rbac(analytics, sql_lower: str, allowed, references) -> None:
+def _enforce_non_admin_sql_rbac(analytics, sql_lower: str, allowed, references, user=None) -> None:
     """Non-admin SQL RBAC deny checks shared by ``/api/query`` (``execute_query``)
     and the snapshot ``run_remote_select_to_arrow`` path — previously duplicated
     verbatim in both.
@@ -757,14 +759,14 @@ def _enforce_non_admin_sql_rbac(analytics, sql_lower: str, allowed, references) 
     def view_names() -> None:
         for table in denied_views:
             if references(table.lower()):
-                raise HTTPException(status_code=403, detail=table_not_in_stack_message(table))
+                raise HTTPException(status_code=403, detail=table_not_in_stack_message(table, user))
 
     _extra_deny("view_names", sql_lower, view_names)
 
     def bigquery_rows() -> None:
         unqualified = _ungranted_bigquery_names_read_unqualified(sql_lower, registry_rows, allowed_ids)
         for table in sorted(set(unqualified) - allowed_view_names):
-            raise HTTPException(status_code=403, detail=table_not_in_stack_message(table))
+            raise HTTPException(status_code=403, detail=table_not_in_stack_message(table, user))
 
     _extra_deny("bigquery_rows", sql_lower, bigquery_rows)
 
@@ -802,6 +804,7 @@ def _max_query_rows() -> int:
 class QueryRequest(BaseModel):
     sql: str
     limit: int = 1000
+    dry_run: bool = False
 
     @field_validator("limit")
     @classmethod
@@ -845,6 +848,33 @@ class QueryResponse(BaseModel):
     semantic_validation: dict | None = None
 
 
+class QueryDryRunResponse(BaseModel):
+    """What ``POST /api/query`` answers when ``dry_run`` is true.
+
+    The statement went through every check a real run applies and nothing was
+    executed. ``engine`` is where a real run would execute it.
+    ``estimated_bytes`` is BigQuery's dry-run estimate and is ``null``
+    elsewhere, with ``estimated_bytes_note`` saying why.
+    ``would_exceed_scan_cap`` is the verdict of the same scan cap a real run
+    enforces, reported here instead of refused so the estimate stays readable.
+    ``rewritten_sql`` is the statement as it would be sent to the engine,
+    without the row-limit wrapper; it is omitted, with
+    ``rewritten_sql_withheld`` naming the reason, whenever a table the
+    statement touches carries an access policy.
+    """
+
+    dry_run: Literal[True] = True
+    engine: Literal["duckdb", "bigquery", "databricks"]
+    estimated_bytes: int | None = None
+    estimated_bytes_note: str | None = None
+    scan_cap_bytes: int | None = None
+    would_exceed_scan_cap: bool | None = None
+    scan_cap_suggestion: str | None = None
+    rewritten_sql: str | None = None
+    rewritten_sql_withheld: str | None = None
+    row_scope: dict | None = None
+
+
 def _run_internal_query(
     request: "QueryRequest",
     user: dict,
@@ -876,12 +906,9 @@ def _run_internal_query(
     # passes the username regex but matches no real session. Together the
     # filter yields zero rows for every internal table — correct behaviour
     # (co-sessions should not see any single user's internal rows).
+    is_admin = _internal_caller_is_admin(user, conn)
     if isinstance(user, PRINCIPAL_TYPES):
-        is_admin = False
         filter_user = {"id": "session.none", "email": "session.none@internal"}
-    else:
-        uid = user.get("id")
-        is_admin = is_user_admin(uid, conn) if uid else False
     try:
         columns, rows, truncated = execute_internal_query(
             system_db_path=system_db_path,
@@ -932,6 +959,13 @@ def _run_internal_query(
         truncated=truncated,
         row_scope=None if is_admin else _internal_row_scope(internal_refs),
     )
+
+
+def _internal_caller_is_admin(user, conn) -> bool:
+    if isinstance(user, PRINCIPAL_TYPES):
+        return False
+    uid = user.get("id")
+    return is_user_admin(uid, conn) if uid else False
 
 
 def _internal_row_scope(internal_refs: list[str]) -> dict:
@@ -1903,6 +1937,19 @@ class QueryResult:
     bytes_scanned_basis: str | None = None
     row_scope: dict | None = None
     semantic_validation: dict | None = None
+    dry_run_report: "QueryDryRunResponse | None" = None
+
+    @classmethod
+    def planned(cls, report: "QueryDryRunResponse", t0: float) -> "QueryResult":
+        return cls(
+            columns=[],
+            rows=[],
+            truncated=False,
+            bytes_scanned=report.estimated_bytes,
+            duration_ms=int((time.monotonic() - t0) * 1000),
+            row_scope=report.row_scope,
+            dry_run_report=report,
+        )
 
     @classmethod
     def of(cls, response: "QueryResponse", t0: float) -> "QueryResult":
@@ -1988,7 +2035,189 @@ def _refuse_unregistered_bq_path_text(sql: str) -> None:
             raise HTTPException(status_code=403, detail=detail)
 
 
-def _catalog_request_prelude(sql: str, *, max_rows: int, user, conn, timeout_s, local_gate, _t0: float):
+_DRY_RUN_AUDIT_ACTION = "query.dry_run"
+
+_DRY_RUN_NOTE_LOCAL = "The statement runs on the server's DuckDB, which gives no byte estimate."
+_DRY_RUN_NOTE_DATABRICKS = "Databricks has no dry run, so there is no byte estimate."
+_DRY_RUN_NOTE_PASSTHROUGH = (
+    "The statement runs under your own BigQuery identity, which cannot dry-run; "
+    "BigQuery enforces the scan cap when the statement runs."
+)
+_DRY_RUN_WITHHELD_ACCESS_POLICY = "access_policy"
+
+
+def _audit_action(dry_run: bool, action: str) -> str:
+    return _DRY_RUN_AUDIT_ACTION if dry_run else action
+
+
+def _audit_dry_run(user, sql: str, report: "QueryDryRunResponse", t0: float, *, delegated: bool = False) -> None:
+    first_table = _first_table_from_sql(sql)
+    params = {
+        "sql_hash": hash_args(sql or ""),
+        "engine": report.engine,
+        "estimated_bytes": report.estimated_bytes,
+        "would_exceed_scan_cap": report.would_exceed_scan_cap,
+        "rewritten_sql_withheld": report.rewritten_sql_withheld,
+        "duration_ms": int((time.monotonic() - t0) * 1000),
+    }
+    if delegated:
+        params["credential"] = "delegated"
+    log_safe(
+        user_id=_identity_for_audit(user)[0],
+        action=_DRY_RUN_AUDIT_ACTION,
+        resource=(f"table:{first_table}" if first_table else "adhoc")[:256],
+        params=params,
+        result="success",
+        client_kind=client_kind_from_user(user),
+    )
+
+
+def _without_literals_and_comments(sql_lower: str, engine: str) -> str:
+    from src.sql_masking import UnterminatedSqlLiteralError, mask_engine_sql
+
+    if engine == "duckdb":
+        return _mask_sql_noise(sql_lower)
+    try:
+        return mask_engine_sql(sql_lower, dialect=engine, mask_identifiers=False)
+    except UnterminatedSqlLiteralError:
+        return sql_lower
+
+
+def _policy_tables_touched(sql: str, sql_lower: str, policied_table_ids, bq_referenced: list, engine: str) -> list[str]:
+    touched = set(policied_table_ids or ())
+    touched.update(r["id"] for r in bq_referenced if r.get("id") and r.get("access_policy_sql"))
+    for rows in referenced_remote_rows(sql, sql_lower).values():
+        touched.update(r["id"] for r in rows if r.get("id") and r.get("access_policy_sql"))
+    masked = mask_backticks(_without_literals_and_comments(sql_lower, engine))
+    for row in table_registry_repo().list_all():
+        name = row.get("name")
+        if not (row.get("id") and row.get("access_policy_sql") and name):
+            continue
+        if name_reference_re(str(name).lower()).search(masked):
+            touched.add(row["id"])
+    return sorted(touched)
+
+
+@contextlib.contextmanager
+def _policy_errors_as_http(sql: str, conn, user, allowed):
+    try:
+        yield
+    except PolicyNameCollision as exc:
+        raise HTTPException(
+            status_code=400,
+            detail={"reason": "policy_name_collision", "table": exc.table_id, "fix": "rename your CTE"},
+        )
+    except PolicyIdentityUnresolvable:
+        raise HTTPException(status_code=403, detail={"reason": "policy_identity_unresolvable"})
+    except PolicyError as exc:
+        _raise_user_sql_policy_error(exc, sql, conn, user, allowed)
+
+
+def _attach_remote_catalogs_if_referenced(analytics, sql: str, sql_lower: str, dry_run_set: list) -> None:
+    if (
+        dry_run_set
+        or _REMOTE_ALIAS_RE.search(sql_lower)
+        or referenced_remote_rows(sql, sql_lower)
+        or _names_attach_only_remote_row(sql_lower)
+    ):
+        attach_remote_catalogs(analytics)
+
+
+def _bind_without_running(analytics, sql: str, params) -> None:
+    statements = analytics.extract_statements(sql)
+    if len(statements) != 1 or statements[0].type != duckdb.StatementType.SELECT:
+        return
+    planned = analytics.execute(f"EXPLAIN {sql}", params) if params else analytics.execute(f"EXPLAIN {sql}")
+    planned.fetchall()
+
+
+def _dry_run_report(
+    *,
+    request: "QueryRequest",
+    sql_lower: str,
+    user,
+    conn,
+    allowed,
+    analytics,
+    local_gate,
+    routing: "_BqRouting",
+    dbx_plan: dict | None,
+    passthrough: "_Passthrough | None",
+    dry_run_set: list,
+    name_lookups: list,
+    bq_referenced: list,
+    policied_table_ids: list,
+    policy_rewritten_sql: str,
+    policy_params,
+    scanned_bytes: int | None,
+    service_bq,
+) -> "QueryDryRunResponse":
+    cap_bytes = _default_remote_query_cap_bytes()
+    report = QueryDryRunResponse(engine="duckdb", row_scope=row_scope_payload(policied_table_ids))
+    if dbx_plan is not None:
+        report.engine = "databricks"
+        report.estimated_bytes_note = _DRY_RUN_NOTE_DATABRICKS
+        shown_sql = dbx_plan["sql"]
+    elif passthrough is not None:
+        report.engine = "bigquery"
+        report.estimated_bytes_note = _DRY_RUN_NOTE_PASSTHROUGH
+        report.scan_cap_bytes = passthrough.max_bytes_billed
+        if policied_table_ids:
+            with _policy_errors_as_http(request.sql, conn, user, allowed):
+                _execute_policied_remote_bq(
+                    request.sql,
+                    user,
+                    passthrough.bq,
+                    name_lookups=name_lookups,
+                    labels=job_labels_for(user, "query"),
+                    expected_ids=policied_table_ids,
+                    dry_run=True,
+                )
+        shown_sql = passthrough.inner_sql
+    else:
+        _rewritten, did_rewrite, _billing, inner_sql = routing.execution_plan()
+        if did_rewrite:
+            report.engine = "bigquery"
+            if policied_table_ids:
+                with _policy_errors_as_http(request.sql, conn, user, allowed):
+                    _execute_policied_remote_bq(
+                        request.sql,
+                        user,
+                        service_bq(),
+                        name_lookups=name_lookups,
+                        labels=job_labels_for(user, "query"),
+                        expected_ids=policied_table_ids,
+                        dry_run=True,
+                    )
+            else:
+                _assert_service_bigquery_statement(user, inner_sql)
+            shown_sql = inner_sql
+        else:
+            local_gate.enforce()
+            _assert_service_bigquery_rows(user, _bigquery_rows_in(bq_referenced))
+            if policied_table_ids:
+                assert_policied_reads_unique(analytics, policied_table_ids, user)
+            _attach_remote_catalogs_if_referenced(analytics, request.sql, sql_lower, dry_run_set)
+            _bind_without_running(analytics, policy_rewritten_sql, policy_params)
+            shown_sql = request.sql
+        if dry_run_set:
+            report.estimated_bytes = scanned_bytes
+            report.scan_cap_bytes = cap_bytes if cap_bytes > 0 else None
+            report.would_exceed_scan_cap = bool(cap_bytes > 0 and (scanned_bytes or 0) > cap_bytes)
+            if report.would_exceed_scan_cap:
+                report.scan_cap_suggestion = _scan_cap_suggestion(_view_targets_in(dry_run_set))
+        else:
+            report.estimated_bytes_note = _DRY_RUN_NOTE_LOCAL
+    if _policy_tables_touched(request.sql, sql_lower, policied_table_ids, bq_referenced, report.engine):
+        report.rewritten_sql_withheld = _DRY_RUN_WITHHELD_ACCESS_POLICY
+    else:
+        report.rewritten_sql = shown_sql
+    return report
+
+
+def _catalog_request_prelude(
+    sql: str, *, max_rows: int, user, conn, timeout_s, local_gate, _t0: float, dry_run: bool = False
+):
     request = QueryRequest(sql=sql, limit=max_rows)
     sql_lower = request.sql.strip().lower()
 
@@ -2049,6 +2278,15 @@ def _catalog_request_prelude(sql: str, *, max_rows: int, user, conn, timeout_s, 
                     detail=f"Internal tables can't be joined with registered "
                     f"table {rid!r} in a single SELECT (v1 limitation).",
                 )
+        if dry_run:
+            report = QueryDryRunResponse(
+                engine="duckdb",
+                estimated_bytes_note=_DRY_RUN_NOTE_LOCAL,
+                rewritten_sql=request.sql,
+                row_scope=None if _internal_caller_is_admin(user, conn) else _internal_row_scope(internal_refs),
+            )
+            _audit_dry_run(user, request.sql, report, _t0)
+            return request, sql_lower, QueryResult.planned(report, _t0)
         return (
             request,
             sql_lower,
@@ -2057,17 +2295,26 @@ def _catalog_request_prelude(sql: str, *, max_rows: int, user, conn, timeout_s, 
     return request, sql_lower, None
 
 
-def _run_internal_query_without_analytics(sql: str, *, max_rows: int, user, conn, timeout_s, allowed, _t0: float):
+def _run_internal_query_without_analytics(
+    sql: str, *, max_rows: int, user, conn, timeout_s, allowed, _t0: float, dry_run: bool = False
+):
     from src.sql_gate import catalog_unavailable_refusal, refusal_to_http
 
     try:
         _refuse_internal_tables_with_source_paths(sql)
         local_gate = _internal_only_sql_gate(sql, user=user, sys_conn=conn, allowed=allowed)
     except HTTPException as exc:
-        _audit_query_http_error(user, sql, exc, _t0, action="query.local", delegated=False)
+        _audit_query_http_error(user, sql, exc, _t0, action=_audit_action(dry_run, "query.local"), delegated=False)
         raise
     _request, _sql_lower, internal_result = _catalog_request_prelude(
-        sql, max_rows=max_rows, user=user, conn=conn, timeout_s=timeout_s, local_gate=local_gate, _t0=_t0
+        sql,
+        max_rows=max_rows,
+        user=user,
+        conn=conn,
+        timeout_s=timeout_s,
+        local_gate=local_gate,
+        _t0=_t0,
+        dry_run=dry_run,
     )
     if internal_result is None:
         raise refusal_to_http(catalog_unavailable_refusal())
@@ -2093,6 +2340,7 @@ def run_catalog_query(
     http_request: Request | None = None,
     conn: duckdb.DuckDBPyConnection | None = None,
     shared_identity: bool = False,
+    dry_run: bool = False,
 ) -> QueryResult:
     """Run ONE catalog statement under ``user``'s authority.
 
@@ -2113,6 +2361,10 @@ def run_catalog_query(
     dependency would have yielded.
     """
     _assert_sql_within_length_cap(sql)
+    from app.auth.session_principal import ChannelPrincipal
+
+    if isinstance(user, ChannelPrincipal) and find_internal_refs(sql):
+        raise HTTPException(status_code=403, detail="channel_internal_tables_not_available")
     _t0 = time.monotonic()
     allowed = get_accessible_tables(user, conn)
     try:
@@ -2121,7 +2373,14 @@ def run_catalog_query(
         if not find_internal_refs(sql):
             raise
         return _run_internal_query_without_analytics(
-            sql, max_rows=max_rows, user=user, conn=conn, timeout_s=timeout_s, allowed=allowed, _t0=_t0
+            sql,
+            max_rows=max_rows,
+            user=user,
+            conn=conn,
+            timeout_s=timeout_s,
+            allowed=allowed,
+            _t0=_t0,
+            dry_run=dry_run,
         )
     try:
         bq_routing = _plan_bq_routing(sql, conn)
@@ -2133,10 +2392,17 @@ def run_catalog_query(
                 sql, analytics=analytics, user=user, sys_conn=conn, allowed=allowed, routing=bq_routing
             )
         except HTTPException as exc:
-            _audit_query_http_error(user, sql, exc, _t0, action="query.local", delegated=False)
+            _audit_query_http_error(user, sql, exc, _t0, action=_audit_action(dry_run, "query.local"), delegated=False)
             raise
         request, sql_lower, internal_result = _catalog_request_prelude(
-            sql, max_rows=max_rows, user=user, conn=conn, timeout_s=timeout_s, local_gate=local_gate, _t0=_t0
+            sql,
+            max_rows=max_rows,
+            user=user,
+            conn=conn,
+            timeout_s=timeout_s,
+            local_gate=local_gate,
+            _t0=_t0,
+            dry_run=dry_run,
         )
     except BaseException:
         analytics.close()
@@ -2171,7 +2437,7 @@ def run_catalog_query(
         # internal-extract-table denylist (M1). Shared with the snapshot path
         # via _enforce_non_admin_sql_rbac; no-op for admins (allowed is None).
         references = local_gate.reference_test(sql_lower)
-        _enforce_non_admin_sql_rbac(analytics, sql_lower, allowed, references)
+        _enforce_non_admin_sql_rbac(analytics, sql_lower, allowed, references, user)
         _refuse_materialized_bigquery_reference(sql_lower, user, references)
 
         # Table access policies (§5/§6): substitute every policied table
@@ -2319,11 +2585,35 @@ def run_catalog_query(
                 name_lookups=name_lookups,
                 sql=request.sql,
                 user_bq=_passthrough.bq if _passthrough is not None else None,
+                enforce_cap=not dry_run,
             )
             if dry_run_set
             else contextlib.nullcontext()
         )
-        with bq_references.statement_scope(), guard:
+        with bq_references.statement_scope(), guard as _guard_bytes:
+            if dry_run:
+                report = _dry_run_report(
+                    request=request,
+                    sql_lower=sql_lower,
+                    user=user,
+                    conn=conn,
+                    allowed=allowed,
+                    analytics=analytics,
+                    local_gate=local_gate,
+                    routing=bq_routing,
+                    dbx_plan=_dbx_plan,
+                    passthrough=_passthrough,
+                    dry_run_set=dry_run_set,
+                    name_lookups=name_lookups,
+                    bq_referenced=_bq_referenced,
+                    policied_table_ids=policied_table_ids,
+                    policy_rewritten_sql=policy_rewritten_sql,
+                    policy_params=policy_params,
+                    scanned_bytes=_guard_bytes,
+                    service_bq=get_bq_access,
+                )
+                _audit_dry_run(user, request.sql, report, _t0, delegated=_passthrough is not None)
+                return QueryResult.planned(report, _t0)
             if _dbx_plan is not None:
                 # Databricks: the statement was rewritten to warehouse-native
                 # SQL by the planner and runs there whole — there is no local
@@ -2463,13 +2753,7 @@ def run_catalog_query(
                     else:
                         if policied_table_ids:
                             assert_policied_reads_unique(analytics, policied_table_ids, user)
-                        if (
-                            dry_run_set
-                            or _REMOTE_ALIAS_RE.search(sql_lower)
-                            or referenced_remote_rows(request.sql, sql_lower)
-                            or _names_attach_only_remote_row(sql_lower)
-                        ):
-                            attach_remote_catalogs(analytics)
+                        _attach_remote_catalogs_if_referenced(analytics, request.sql, sql_lower, dry_run_set)
                         if policy_params:
                             result = analytics.execute(policy_rewritten_sql, policy_params).fetchmany(request.limit + 1)
                         else:
@@ -2606,7 +2890,7 @@ def run_catalog_query(
         try:
             audit_repo().log(
                 user_id=_identity_for_audit(user)[0],
-                action="query.remote",
+                action=_audit_action(dry_run, "query.remote"),
                 resource=_resource,
                 params={
                     "sql_preview": (request.sql or "")[:200],
@@ -2626,7 +2910,7 @@ def run_catalog_query(
             request.sql,
             exc,
             _t0,
-            action="query.remote" if _dry_run_set else "query.local",
+            action=_audit_action(dry_run, "query.remote" if _dry_run_set else "query.local"),
             delegated=_passthrough is not None,
         )
         raise
@@ -2668,7 +2952,7 @@ def run_catalog_query(
         try:
             audit_repo().log(
                 user_id=_identity_for_audit(user)[0],
-                action="query.remote" if _passthrough is not None else "query.local",
+                action=_audit_action(dry_run, "query.remote" if _passthrough is not None else "query.local"),
                 resource=_resource,
                 params=_exc_params,
                 result="error.400",
@@ -2685,7 +2969,7 @@ def run_catalog_query(
         analytics.close()
 
 
-def _query_timeout_s() -> float:
+def query_timeout_s() -> float:
     try:
         value = float(get_value("query", "timeout_s", default=600))
     except (TypeError, ValueError):
@@ -2693,7 +2977,7 @@ def _query_timeout_s() -> float:
     return value if math.isfinite(value) and value > 0 else 600.0
 
 
-@router.post("", response_model=QueryResponse)
+@router.post("", response_model=QueryResponse | QueryDryRunResponse)
 def execute_query(
     request: QueryRequest,
     http_request: Request,
@@ -2714,15 +2998,26 @@ def execute_query(
 
     The body lives in :func:`run_catalog_query`, which the artifacts
     live-data runner calls too.
+
+    ``dry_run: true`` answers what a real run would do instead of doing it:
+    the same checks run, nothing executes, and the response
+    (``QueryDryRunResponse``) names the engine, the BigQuery scan estimate,
+    whether the scan cap would refuse the statement, and the statement as it
+    would be sent. A statement a real run refuses is refused the same way.
+    ``rewritten_sql`` is withheld when a table the statement touches carries
+    an access policy.
     """
     result = run_catalog_query(
         request.sql,
         user=user,
         max_rows=request.limit,
-        timeout_s=_query_timeout_s(),
+        timeout_s=query_timeout_s(),
         http_request=http_request,
         conn=conn,
+        dry_run=request.dry_run,
     )
+    if result.dry_run_report is not None:
+        return result.dry_run_report
     return QueryResponse(
         columns=result.columns,
         rows=result.rows,
@@ -3719,11 +4014,14 @@ def _gate_principal(user, sys_conn, allowed):
             return False
         return True
 
+    from src.rbac import table_not_in_stack_message
+
     principal = GatePrincipal(
         is_admin=is_admin,
         readable_views=readable,
         internal_readable=internal_readable,
         source_path_refusal=_source_path_refusal_for(user, sys_conn, allowed),
+        not_in_stack_message=lambda written, name: table_not_in_stack_message(written, user, sys_conn, lookup=name),
     )
     return principal, registry_rows
 
@@ -3845,8 +4143,8 @@ def _databricks_attach_views_available(sql_lower: str, rows: list[dict] | None =
             else [r for r in rows if (r.get("source_type") or "") == "databricks"]
         )
         rows = [r for r in source if (r.get("query_mode") or "") == "remote" and r.get("name")]
-        masked = mask_backticks(sql_lower)
-        referenced = [str(r["name"]) for r in rows if _name_reference_re(str(r["name"]).lower()).search(masked)]
+        references = NameReferences(mask_backticks(sql_lower))
+        referenced = [str(r["name"]) for r in rows if str(r["name"]).lower() in references]
         if not referenced:
             return False
         analytics = get_analytics_db_readonly()
@@ -4911,7 +5209,7 @@ def _bq_remote_execution_plan(
     # Skip 3: cross-source query (BQ + local-mode). If user SQL also
     # references a non-BQ master view, we can't push the whole thing to
     # BQ — DuckDB needs to do the join.
-    sql_lower_without_noise = _mask_backticks(_mask_sql_noise(user_sql).lower())
+    references_without_noise = NameReferences(_mask_backticks(_mask_sql_noise(user_sql).lower()))
     bq_names_lc = {str(entry[0]).lower() for entry in name_lookups}
     for r in all_rows:
         st = (r.get("source_type") or "").lower()
@@ -4930,7 +5228,7 @@ def _bq_remote_execution_plan(
         # pass above — a local-mode table named e.g. `order` must not make
         # every BQ query containing an innocent `ORDER BY` fall back to the
         # slower ATTACH-catalog path.
-        if _name_reference_re(name_lc).search(sql_lower_without_noise):
+        if name_lc in references_without_noise:
             logger.info(
                 "rewrite_skip_cross_source: user SQL references both "
                 "BQ-remote and local-mode tables; falling back to "
@@ -5053,6 +5351,7 @@ def _execute_policied_remote_bq(
     max_bytes_billed: int | None = None,
     job_info_out: dict | None = None,
     dry_run_set: list | None = None,
+    dry_run: bool = False,
 ):
     """Execute a query that touches a policied `query_mode='remote'` table
     directly against the BigQuery jobs API (§7.1) -- never through the
@@ -5101,6 +5400,8 @@ def _execute_policied_remote_bq(
     delegated = isinstance(bq, _sa_bq.UserBqAccess)
     if not delegated:
         bq_references.assert_service_statement(principal, bq, bq_sql, labels=labels, query_parameters=query_parameters)
+    if dry_run:
+        return bq_sql
     try:
         if delegated:
             table, _job_info = _sa_bq.run_user_query_to_arrow(
@@ -5371,11 +5672,12 @@ def _scan_cap_suggestion(view_targets: list[str]) -> str:
 
 
 def _names_attach_only_remote_row(sql_lower: str) -> bool:
+    references = NameReferences(sql_lower)
     for row in table_registry_repo().list_all():
         if row.get("query_mode") != "remote" or row.get("source_type") in ("bigquery", "databricks"):
             continue
         name = str(row.get("name") or "").lower()
-        if name and name_reference_re(name).search(sql_lower):
+        if name and name in references:
             return True
     return False
 
@@ -5487,6 +5789,7 @@ def _bq_quota_and_cap_guard(
     name_lookups: list,
     sql: str,
     user_bq=None,
+    enforce_cap: bool = True,
 ):
     """Pre-flight check + dry-run + cap enforcement for /api/query BQ paths.
 
@@ -5691,7 +5994,7 @@ def _bq_quota_and_cap_guard(
                     bi, ti, _ = dry_run_set[i]
                     dry_run_set[i] = (bi, ti, 0)
 
-            if cap_bytes > 0 and total_bytes > cap_bytes:
+            if enforce_cap and cap_bytes > 0 and total_bytes > cap_bytes:
                 tables = [f"{b}.{t}" for b, t, _ in dry_run_set]
                 view_targets = _view_targets_in(dry_run_set)
                 suggestion = _scan_cap_suggestion(view_targets)
@@ -5812,7 +6115,7 @@ def run_remote_select_to_arrow(conn, user, sql, bq, quota, *, policy_info: dict 
         # Same non-admin SQL RBAC as /api/query (catalog gate #868 + view-name
         # denylist + internal-extract denylist M1), shared via the helper.
         references = local_gate.reference_test(sql_lower)
-        _enforce_non_admin_sql_rbac(analytics, sql_lower, allowed, references)
+        _enforce_non_admin_sql_rbac(analytics, sql_lower, allowed, references, user)
         _refuse_materialized_bigquery_reference(sql_lower, user, references)
 
         # Table access policies (§5/§6) — same substitution as /api/query's

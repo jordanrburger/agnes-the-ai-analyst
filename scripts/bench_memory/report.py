@@ -16,6 +16,8 @@ from scripts.bench_memory.run import (
     E2E_ARM,
     NOTEBOOK_ARMS,
     Settings,
+    _answer_row,
+    _e2e_questions,
     _item_dir,
     _segment,
     current_for,
@@ -25,28 +27,50 @@ from scripts.bench_memory.run import (
 )
 
 
-def _accuracy(rows: list[dict]) -> float | None:
-    return round(100 * sum(1 for r in rows if r["j"]["correct"]) / len(rows), 1) if rows else None
+def _judged(rows: list[dict], key: str) -> list[dict]:
+    return [r for r in rows if r.get(key) and (key == "j" or r[key]["label"] != "ERROR")]
 
 
-def _interval(rows: list[dict], resamples: int = 1000) -> list[float] | None:
+def _accuracy(rows: list[dict], key: str = "j") -> float | None:
+    rows = _judged(rows, key)
+    return round(100 * sum(1 for r in rows if r[key]["correct"]) / len(rows), 1) if rows else None
+
+
+def _interval(rows: list[dict], resamples: int = 1000, key: str = "j") -> list[float] | None:
+    rows = _judged(rows, key)
     if len(rows) < 2:
         return None
-    outcomes = [1 if r["j"]["correct"] else 0 for r in rows]
+    clusters: dict[Any, list[int]] = defaultdict(list)
+    for row in rows:
+        clusters[row.get("item_id")].append(1 if row[key]["correct"] else 0)
+    groups = list(clusters.values()) if len(clusters) > 1 else [[outcome] for outcome in next(iter(clusters.values()))]
     rng = random.Random(0)
-    means = sorted(sum(rng.choices(outcomes, k=len(outcomes))) / len(outcomes) for _ in range(resamples))
+    means = []
+    for _ in range(resamples):
+        drawn = rng.choices(groups, k=len(groups))
+        means.append(sum(map(sum, drawn)) / sum(map(len, drawn)))
+    means.sort()
     return [round(100 * means[int(0.025 * resamples)], 1), round(100 * means[int(0.975 * resamples) - 1], 1)]
 
 
 def _score(rows: list[dict]) -> dict[str, Any]:
     f1s = [r["f1"] for r in rows if r.get("f1") is not None]
-    contexts = [r.get("context_chars") or 0 for r in rows]
+    contexts = [r["context_chars"] for r in rows if r.get("context_chars") is not None]
+    errored = sum(1 for r in rows if r.get("error") or r["j"]["label"] == "ERROR")
+    strict_errored = sum(1 for r in rows if (r.get("strict") or {}).get("label") == "ERROR")
+    strict_incomplete = errored + strict_errored if any(r.get("strict") for r in rows) else 0
     return {
         "n": len(rows),
-        "j": _accuracy(rows),
-        "ci95": _interval(rows),
+        "j": None if errored else _accuracy(rows),
+        "ci95": None if errored else _interval(rows),
+        "incomplete": errored,
+        "strict_n": len(_judged(rows, "strict")),
+        "strict": None if strict_incomplete else _accuracy(rows, "strict"),
+        "strict_ci95": None if strict_incomplete else _interval(rows, key="strict"),
+        "strict_incomplete": strict_incomplete,
         "f1": round(100 * sum(f1s) / len(f1s), 1) if f1s else None,
         "judge_errors": sum(1 for r in rows if r["j"]["label"] == "ERROR"),
+        "strict_errors": sum(1 for r in rows if (r.get("strict") or {}).get("label") == "ERROR"),
         "answer_errors": sum(1 for r in rows if r.get("error")),
         "mean_context_chars": round(sum(contexts) / len(contexts)) if contexts else None,
     }
@@ -150,6 +174,7 @@ def build(settings: Settings, items: list[Item], ledger: cost.GenerationLedger |
         "engine_models": engine_models(settings, items),
         "judges": {
             "locomo_j": scoring.J_JUDGE_SOURCE,
+            "locomo_strict": scoring.LME_JUDGE_SOURCE,
             "locomo_f1": scoring.F1_SOURCE,
             "longmemeval": scoring.LME_JUDGE_SOURCE,
         },
@@ -173,6 +198,7 @@ def build(settings: Settings, items: list[Item], ledger: cost.GenerationLedger |
         )
         if not judged:
             continue
+        judged += _unjudged(settings, items, arm, {r["question_id"] for r in judged})
         keys = {r["question_id"]: verdict_key(r) for r in judged}
         diagnosis = {
             r["question_id"]: r["outcome"]
@@ -220,6 +246,20 @@ def build(settings: Settings, items: list[Item], ledger: cost.GenerationLedger |
     return result
 
 
+def _expected(settings: Settings, arm: str, item: Item) -> list:
+    return _e2e_questions(settings, item) if arm == E2E_ARM else list(item.questions)
+
+
+def _unjudged(settings: Settings, items: list[Item], arm: str, judged_ids: set[str]) -> list[dict]:
+    no_verdict = {"correct": False, "label": "ERROR", "reasoning": "no verdict: the run stopped before this question"}
+    return [
+        _answer_row(item, question, "", "no verdict", 0) | {"context_chars": None, "j": no_verdict, "f1": None}
+        for item in items
+        for question in _expected(settings, arm, item)
+        if question.question_id not in judged_ids
+    ]
+
+
 def measured_spend(settings: Settings, items: list[Item]) -> dict[str, float]:
     item_ids = {item.item_id for item in items}
     instance = 0.0
@@ -261,11 +301,24 @@ def _vs_previous(settings: Settings, current_rows: dict[str, list[dict]]) -> dic
     return {"run": previous.name, "arms": dev.deltas(before, now)}
 
 
-def _cell(score: dict | None) -> str:
+def _cell(score: dict | None, key: str = "j") -> str:
+    errored = (score or {}).get("incomplete" if key == "j" else f"{key}_incomplete")
+    if errored:
+        return f"incomplete ({errored} of {score['n']} errored)"
+    if not score or score.get(key) is None:
+        return "—"
+    interval = score.get("ci95" if key == "j" else f"{key}_ci95")
+    bounds = f" [{interval[0]}–{interval[1]}]" if interval else ""
+    n = score["n"] if key == "j" else score[f"{key}_n"]
+    return f"{score[key]}{bounds} (n={n})"
+
+
+def _brief(score: dict | None) -> str:
     if not score:
         return "—"
-    interval = f" [{score['ci95'][0]}–{score['ci95'][1]}]" if score.get("ci95") else ""
-    return f"{score['j']}{interval} (n={score['n']})"
+    if score.get("incomplete"):
+        return f"incomplete ({score['incomplete']} of {score['n']} errored)"
+    return f"{score['j']} ({score['n']})"
 
 
 def settings_tier_is_dev(result: dict[str, Any]) -> bool:
@@ -284,8 +337,10 @@ def markdown(result: dict[str, Any]) -> str:
         ),
         (
             "LoCoMo headline: categories 1–4, J judge (Mem0-paper prompt) with official token F1; adversarial "
-            "(category 5) is scored separately with LongMemEval's abstention prompt. LongMemEval: official per-type "
-            "prompts. Accuracy in %, 95% bootstrap interval over questions."
+            "(category 5) is scored separately with LongMemEval's abstention prompt. The Strict column judges the "
+            'same LoCoMo answers with LongMemEval\'s "contains the correct answer" prompt, so the gap shows how much '
+            "the lenient J judge adds. LongMemEval: official per-type prompts. Accuracy in %, 95% bootstrap interval "
+            "resampling conversations (questions when the tier has one conversation)."
         ),
     ]
     for dataset in ("locomo", "longmemeval"):
@@ -293,30 +348,28 @@ def markdown(result: dict[str, Any]) -> str:
         if not arms:
             continue
         kinds = sorted({k for entry in arms.values() for k in entry["by_kind"]})
-        lines += ["", f"## {dataset}", "", "| Arm | Headline | F1 | Mean context chars |", "|---|---|---|---|"]
+        lines += [
+            "",
+            f"## {dataset}",
+            "",
+            "| Arm | Headline | Strict | F1 | Mean context chars |",
+            "|---|---|---|---|---|",
+        ]
         for arm, entry in arms.items():
             h = entry["headline"]
             lines.append(
-                f"| {ARM_NAMES[arm]} | {_cell(h)} | {h['f1'] if h['f1'] is not None else '—'} | "
-                f"{h['mean_context_chars']} |"
+                f"| {ARM_NAMES[arm]} | {_cell(h)} | {_cell(h, 'strict')} | "
+                f"{h['f1'] if h['f1'] is not None else '—'} | {h['mean_context_chars']} |"
             )
         lines += ["", "| Arm | " + " | ".join(kinds) + " |", "|" + "---|" * (len(kinds) + 1)]
         for arm, entry in arms.items():
-            cells = [
-                f"{entry['by_kind'][k]['j']} ({entry['by_kind'][k]['n']})" if k in entry["by_kind"] else "—"
-                for k in kinds
-            ]
+            cells = [_brief(entry["by_kind"].get(k)) for k in kinds]
             lines.append(f"| {ARM_NAMES[arm]} | " + " | ".join(cells) + " |")
         if dataset == "locomo":
             subjects = sorted({s for entry in arms.values() for s in entry.get("by_subject", {})})
             lines += ["", "| Arm | " + " | ".join(subjects) + " |", "|" + "---|" * (len(subjects) + 1)]
             for arm, entry in arms.items():
-                cells = [
-                    f"{entry['by_subject'][s]['j']} ({entry['by_subject'][s]['n']})"
-                    if s in entry.get("by_subject", {})
-                    else "—"
-                    for s in subjects
-                ]
+                cells = [_brief(entry.get("by_subject", {}).get(s)) for s in subjects]
                 lines.append(f"| {ARM_NAMES[arm]} | " + " | ".join(cells) + " |")
             for arm, entry in arms.items():
                 if "evidence_recall_at_k" in entry:

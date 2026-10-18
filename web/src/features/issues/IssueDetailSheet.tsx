@@ -9,8 +9,17 @@ import {
   Skeleton,
   TooltipProvider,
 } from '@keboola/design'
-import { ConfirmAction, ExpandableImage, FactList, StateView, type Fact } from '../../patterns'
-import { fmtTime, issueRef, statusBadge, type IssueViewer } from './columns'
+import {
+  AppLink,
+  ConfirmAction,
+  ExpandableImage,
+  FactList,
+  StateView,
+  Timestamp,
+  formatTimestamp,
+  type Fact,
+} from '../../patterns'
+import { issueRef, statusBadge, type IssueViewer } from './columns'
 import type { IssueComment, IssueCommentUpload, IssueDetail } from './types'
 import type { CommentComposer, PendingFile } from './useCommentComposer'
 import { IssueMarkdown } from './IssueMarkdown'
@@ -64,9 +73,10 @@ export function issueDetailTitle(detail: IssueDetail | undefined): string {
 
 export function issueDetailSubtitle(detail: IssueDetail | undefined): string | undefined {
   if (!detail) return undefined
-  const parts = ['Reported ' + fmtTime(detail.created_at)]
+  const parts = ['Reported ' + formatTimestamp(detail.created_at)]
   if (detail.source_surface) parts.push(detail.source_surface)
-  if (detail.last_activity_at) parts.push('last activity ' + fmtTime(detail.last_activity_at))
+  if (detail.last_activity_at)
+    parts.push('last activity ' + formatTimestamp(detail.last_activity_at))
   const prefix = detail.external_key ? '#' + detail.number + ' · ' : ''
   return prefix + parts.join(' · ')
 }
@@ -109,13 +119,18 @@ function contextFacts(detail: IssueDetail): Fact[] {
   if (session) {
     facts.push({
       label: 'Chat session',
-      value: <Link href={'/chat?session=' + encodeURIComponent(session)}>{session}</Link>,
+      value: <AppLink href={'/chat?session=' + encodeURIComponent(session)}>{session}</AppLink>,
     })
   }
   if (detail.resolved_at) {
     facts.push({
       label: 'Resolved',
-      value: [detail.resolved_by, fmtTime(detail.resolved_at)].filter(Boolean).join(' · '),
+      value: (
+        <>
+          {detail.resolved_by ? detail.resolved_by + ' · ' : ''}
+          <Timestamp value={detail.resolved_at} />
+        </>
+      ),
     })
   }
   return facts
@@ -207,7 +222,7 @@ function CommentItem({
       <div className="tw:flex tw:items-center tw:gap-2" style={COMMENT_META}>
         <span style={COMMENT_AUTHOR}>{authorName(comment)}</span>
         <Badge variant="pill">{facet.label}</Badge>
-        <span>{fmtTime(comment.created_at)}</span>
+        <Timestamp value={comment.created_at} />
       </div>
       {comment.body ? (
         <div style={COMMENT_BODY}>

@@ -1,7 +1,10 @@
 from __future__ import annotations
 
+from src.corporate_memory.scope import MemoryReader
+
 from collections.abc import Sequence
-from typing import Any
+from datetime import datetime
+from typing import Any, NamedTuple
 
 from sqlalchemy.engine import Connection
 
@@ -11,11 +14,36 @@ from src.knowledge_directive_scan import scan_for_agent_directives
 from src.repositories import improvement_proposals_repo, memory_items_repo
 from src.repositories.improvement_proposals_pg import EVIDENCE_KIND_WITHDRAWAL, normalise_statement
 from src.repositories.memory_items_pg import ITEM_ACTIVE
+from src.repositories.memory_signals_pg import signal_key
 
 RETIRE_REASON = "its only evidence, a Kai note, was deleted upstream"
 RETIRE_REASON_CHANGED = "its only evidence, a Kai note, was changed upstream"
 REVERT_REASON = "its latest evidence, a Kai note, was deleted upstream; this returns it to revision {revision}"
 REVERT_REASON_CHANGED = "its latest evidence, a Kai note, was changed upstream; this returns it to revision {revision}"
+RETIRE_REASON_SUPERSEDED = (
+    "its only evidence, a lesson from a conversation, was not found again when the conversation was re-read "
+    "at signal prompt version {version}"
+)
+REVERT_REASON_SUPERSEDED = (
+    "its latest evidence, a lesson from a conversation, was not found again when the conversation was re-read "
+    "at signal prompt version {version}; this returns it to revision {revision}"
+)
+
+
+class Reasons(NamedTuple):
+    retire: str
+    revert: str
+
+
+KAI_DELETED = Reasons(RETIRE_REASON, REVERT_REASON)
+KAI_CHANGED = Reasons(RETIRE_REASON_CHANGED, REVERT_REASON_CHANGED)
+
+
+def superseded_reasons(prompt_version: int) -> Reasons:
+    return Reasons(
+        RETIRE_REASON_SUPERSEDED.format(version=prompt_version),
+        REVERT_REASON_SUPERSEDED.replace("{version}", str(prompt_version)),
+    )
 
 
 def _withdrawal_evidence(signal: dict) -> dict[str, Any]:
@@ -33,17 +61,17 @@ def _findings(statement: str) -> list[dict]:
     return [f.to_dict() for f in scan_for_agent_directives(statement)] if statement else []
 
 
-def _propose_retire(conn: Connection, item: dict, signal: dict, changed: bool) -> str | None:
+def _propose_retire(conn: Connection, item: dict, signal: dict, reasons: Reasons) -> str | None:
     proposals = improvement_proposals_repo()
-    if proposals.has_open_for_target(target_id=item["id"], action="retire", conn=conn):
+    if proposals.has_open_for_target(target_id=item["id"], action="retire", conn=conn, reader=MemoryReader.organisation()):
         return None
     payload = {
         "title": item["title"],
         "statement": item["statement"],
-        "reason": RETIRE_REASON_CHANGED if changed else RETIRE_REASON,
+        "reason": reasons.retire,
         "domain_ids": list(item["domain_ids"]),
         "conflict_item_ids": [],
-        "audience": "all",
+        "scope": "all",
     }
     return proposals.create(
         action="retire",
@@ -57,20 +85,19 @@ def _propose_retire(conn: Connection, item: dict, signal: dict, changed: bool) -
     )["id"]
 
 
-def _propose_revert(conn: Connection, item: dict, revision: dict, signal: dict, changed: bool) -> str | None:
+def _propose_revert(conn: Connection, item: dict, revision: dict, signal: dict, reasons: Reasons) -> str | None:
     proposals = improvement_proposals_repo()
     if proposals.has_open_for_target(
-        target_id=item["id"], action="update", evidence_kind=EVIDENCE_KIND_WITHDRAWAL, conn=conn
-    ):
+        target_id=item["id"], action="update", evidence_kind=EVIDENCE_KIND_WITHDRAWAL, conn=conn, reader=MemoryReader.organisation()):
         return None
     payload = {
         "title": revision["title"],
         "statement": revision["statement"],
         "entities": list(revision.get("entities") or []),
-        "audience": revision["audience"],
+        "scope": revision["scope"],
         "domain_ids": list(revision["domain_ids"]),
         "conflict_item_ids": [],
-        "reason": (REVERT_REASON_CHANGED if changed else REVERT_REASON).format(revision=revision["revision"]),
+        "reason": reasons.revert.format(revision=revision["revision"]),
         CONFLICT_AWARE_KEY: True,
     }
     return proposals.create(
@@ -85,16 +112,15 @@ def _propose_revert(conn: Connection, item: dict, revision: dict, signal: dict, 
     )["id"]
 
 
-def _assess(conn: Connection, item_id: str, signal: dict, changed: bool, out: dict[str, Any]) -> None:
+def _assess(conn: Connection, item_id: str, signal: dict, reasons: Reasons, out: dict[str, Any]) -> None:
     items = memory_items_repo()
-    item = items.get(item_id, conn=conn)
-    revisions = items.list_revisions(item_id, conn=conn)
+    item = items.get(item_id, conn=conn, reader=MemoryReader.organisation())
+    revisions = items.list_revisions(item_id, conn=conn, reader=MemoryReader.organisation())
     live = improvement_proposals_repo().with_live_evidence(
-        [r["proposal_id"] for r in revisions if r["proposal_id"] is not None], conn=conn
-    )
+        [r["proposal_id"] for r in revisions if r["proposal_id"] is not None], conn=conn, reader=MemoryReader.organisation())
     supported = [r for r in revisions if r["proposal_id"] is None or r["proposal_id"] in live]
     if not supported:
-        proposal_id = _propose_retire(conn, item, signal, changed)
+        proposal_id = _propose_retire(conn, item, signal, reasons)
         if proposal_id is not None:
             out["retire_proposals"].append(proposal_id)
         return
@@ -106,7 +132,7 @@ def _assess(conn: Connection, item_id: str, signal: dict, changed: bool, out: di
         if item_id not in out["recheck_items"]:
             out["recheck_items"].append(item_id)
         return
-    proposal_id = _propose_revert(conn, item, supported[-1], signal, changed)
+    proposal_id = _propose_revert(conn, item, supported[-1], signal, reasons)
     if proposal_id is not None:
         out["update_proposals"].append(proposal_id)
 
@@ -127,11 +153,11 @@ def withdraw_evidence(signals: Sequence[dict], *, changed: bool = False) -> dict
                     statement=(signal.get("statement") or "") if changed else None,
                     conn=conn,
                 )
-                item_ids = items.active_ids_from_proposals(touched, conn=conn)
+                item_ids = items.active_ids_from_proposals(touched, conn=conn, reader=MemoryReader.organisation())
                 statuses = items.lock_items(item_ids, conn=conn)
                 for item_id in item_ids:
                     if statuses.get(item_id) == ITEM_ACTIVE:
-                        _assess(conn, item_id, signal, changed, found)
+                        _assess(conn, item_id, signal, KAI_CHANGED if changed else KAI_DELETED, found)
             out["withdrawn_evidence"] += len(touched)
             out["retire_proposals"].extend(found["retire_proposals"])
             out["update_proposals"].extend(found["update_proposals"])
@@ -140,3 +166,90 @@ def withdraw_evidence(signals: Sequence[dict], *, changed: bool = False) -> dict
         out["checks"] = request_memory_checks(out["retire_proposals"] + out["update_proposals"])
         out["rechecks"] = request_item_rechecks(out["recheck_items"])
     return out
+
+
+def _pair_superseded(
+    superseded: Sequence[dict], current: Sequence[dict]
+) -> tuple[dict[tuple[str, str], dict], set[tuple[str, str]]]:
+    by_subject = {signal_key(row.get("signal_kind"), row.get("subject")): row for row in current}
+    by_kind_and_statement = {
+        (str(row.get("signal_kind") or ""), normalise_statement(row.get("statement"))): row for row in current
+    }
+    by_statement: dict[str, dict] = {}
+    for row in current:
+        by_statement.setdefault(normalise_statement(row.get("statement")), row)
+    repoint: dict[tuple[str, str], dict] = {}
+    unmatched: set[tuple[str, str]] = set()
+    for old in superseded:
+        key = (str(old.get("signal_kind") or ""), normalise_statement(old.get("statement")))
+        match = (
+            by_subject.get(signal_key(old.get("signal_kind"), old.get("subject")))
+            or by_kind_and_statement.get(key)
+            or by_statement.get(key[1])
+        )
+        if match is not None:
+            repoint.setdefault(key, match)
+        else:
+            unmatched.add(key)
+    return repoint, unmatched - repoint.keys()
+
+
+def reconcile_superseded(
+    conn: Connection,
+    superseded: Sequence[dict],
+    current: Sequence[dict],
+    *,
+    source: str,
+    thread_id: str,
+    conversation_end: datetime,
+    prompt_version: int,
+) -> dict[str, Any]:
+    proposals = improvement_proposals_repo()
+    items = memory_items_repo()
+    repoint, withdraw = _pair_superseded(superseded, current)
+    changed = proposals.supersede_signal_evidence(
+        source=source,
+        thread_id=thread_id,
+        conversation_end=conversation_end,
+        repoint=repoint,
+        withdraw=withdraw,
+        conn=conn,
+    )
+    out: dict[str, Any] = {
+        "source": source,
+        "thread_id": thread_id,
+        "prompt_version": prompt_version,
+        "repointed": changed["repointed"],
+        "withdrawn": changed["withdrawn"],
+        "retire_proposals": [],
+        "update_proposals": [],
+        "recheck_items": [],
+    }
+    reasons = superseded_reasons(prompt_version)
+    by_proposal: dict[str, dict] = {}
+    for row in changed["withdrawn"]:
+        by_proposal.setdefault(row["proposal_id"], row)
+    for proposal_id, row in sorted(by_proposal.items()):
+        item_ids = items.active_ids_from_proposals([proposal_id], conn=conn, reader=MemoryReader.organisation())
+        statuses = items.lock_items(item_ids, conn=conn)
+        for item_id in item_ids:
+            if statuses.get(item_id) == ITEM_ACTIVE:
+                _assess(conn, item_id, row, reasons, out)
+    return out
+
+
+def finish_superseded(result: dict[str, Any]) -> dict[str, Any]:
+    proposals: dict[str, dict[str, int]] = {}
+    for outcome in ("withdrawn", "repointed"):
+        for row in result[outcome]:
+            counts = proposals.setdefault(row["proposal_id"], {"withdrawn": 0, "repointed": 0})
+            counts[outcome] += 1
+    return {
+        "proposals": proposals,
+        "withdrawn_evidence": len(result["withdrawn"]),
+        "repointed_evidence": len(result["repointed"]),
+        "retire_proposals": result["retire_proposals"],
+        "update_proposals": result["update_proposals"],
+        "checks": request_memory_checks(result["retire_proposals"] + result["update_proposals"]),
+        "rechecks": request_item_rechecks(result["recheck_items"]),
+    }

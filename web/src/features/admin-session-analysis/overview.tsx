@@ -10,6 +10,7 @@ import {
   matchesAllTerms,
   type Column,
   type KpiTile,
+  formatAbsolute,
 } from '../../patterns'
 import {
   UNCLASSIFIED,
@@ -22,12 +23,18 @@ import {
   type Summary,
   type ToolUsageRow,
 } from './api'
-import { fmtDay, fmtMoney, fmtN, fmtTokens, humanize, pct } from './format'
+import { fmtMoney, fmtN, fmtTokens, humanize, pct } from './format'
 
 export function headlineTiles(summary: Summary): KpiTile[] {
   const failed = summary.total - summary.succeeded
   return [
-    { label: 'Analyzed', value: fmtN(summary.total), footnote: 'conversations' },
+    {
+      label: 'Analyzed',
+      value: fmtN(summary.total),
+      footnote: summary.probes
+        ? `conversations · ${fmtN(summary.probes)} probe & test not counted`
+        : 'conversations',
+    },
     {
       label: 'Success rate',
       value: summary.total ? `${pct(summary.succeeded, summary.total)}%` : '—',
@@ -55,7 +62,7 @@ export function TrendTiles({ summary }: { summary: Summary }) {
   if (summary.by_day.length === 0)
     return <StateView state="empty" message="No conversations in this window." />
   const data = summary.by_day.map((day) => ({
-    label: fmtDay(day.day),
+    label: formatAbsolute(day.day, { dateOnly: true }),
     total: day.total,
     rate: pct(day.succeeded, day.total),
   }))

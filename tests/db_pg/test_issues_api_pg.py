@@ -432,10 +432,10 @@ def test_webhook_names_the_screenshot_uploaded_after_the_201(state_backend, seed
     if state_backend != "pg":
         pytest.skip("PG-only feature — the DuckDB contract is the typed 501")
     import threading
-    import time
 
     from app.services import issue_notifier
     from src.repositories import issue_reports_repo
+    from tests._wait import wait_until
 
     monkeypatch.setenv("AGNES_ISSUES_WEBHOOK_URL", "https://hooks.example.com/x")
     monkeypatch.setattr("app.api.issues._SCREENSHOT_WAIT_SEC", 10.0)
@@ -448,12 +448,8 @@ def test_webhook_names_the_screenshot_uploaded_after_the_201(state_backend, seed
 
     def _attach_when_the_row_appears() -> None:
         repo = issue_reports_repo()
-        for _ in range(400):
-            match = next((r for r in repo.list_all(limit=50) if r["title"] == title), None)
-            if match is not None:
-                repo.set_screenshot(match["id"], f"issues/{match['id']}/screenshot.png")
-                return
-            time.sleep(0.02)
+        match = wait_until(lambda: next((r for r in repo.list_all(limit=50) if r["title"] == title), None), timeout=8)
+        repo.set_screenshot(match["id"], f"issues/{match['id']}/screenshot.png")
 
     attacher = threading.Thread(target=_attach_when_the_row_appears, daemon=True)
     attacher.start()

@@ -230,14 +230,18 @@ def test_admin_tail_ticket_expires_after_ttl(api_client: TestClient, logged_in_a
     """The admin tail ticket now rides the coordination backend's TTL — once
     it elapses, the ticket is gone even though it was never explicitly
     consumed (same contract as the chat-WS ticket in app/api/chat.py)."""
-    import time
-
     import app.api.admin_chat as admin_chat_mod
+    from app.coordination.factory import coordination
 
-    monkeypatch.setattr(admin_chat_mod, "_ADMIN_TICKET_TTL_SEC", 1)
-    ticket = admin_chat_mod._issue_admin_ticket("admin1")
-    time.sleep(1.3)
-    assert admin_chat_mod._consume_admin_ticket(ticket) is None
+    backend = coordination()
+    issued_at = backend._now()
+    live = admin_chat_mod._issue_admin_ticket("admin1")
+    expired = admin_chat_mod._issue_admin_ticket("admin1")
+    ttl = admin_chat_mod._ADMIN_TICKET_TTL_SEC
+    monkeypatch.setattr(backend, "_now", lambda: issued_at + ttl - 1)
+    assert admin_chat_mod._consume_admin_ticket(live) == "admin1"
+    monkeypatch.setattr(backend, "_now", lambda: issued_at + ttl + 1)
+    assert admin_chat_mod._consume_admin_ticket(expired) is None
 
 
 def test_admin_tail_closes_4503_on_coordination_unavailable(api_client: TestClient, logged_in_admin, monkeypatch):
@@ -481,31 +485,46 @@ def test_admin_tail_answers_no_log_for_an_id_that_is_not_a_safe_path_segment(tmp
 
 def test_admin_tail_streams_the_log_under_the_safe_email_directory(tmp_path, monkeypatch):
     import threading
-    import time
 
     from app.chat.workdir import _safe_email_dir
+    from tests._wait import wait_until
 
     chat_id = "chat_0123456789ab"
     client = _tail_client(tmp_path, monkeypatch, {chat_id: _TAIL_EMAIL})
     log = tmp_path / "data" / "users" / _safe_email_dir(_TAIL_EMAIL) / "sessions" / chat_id / "run.log"
     log.parent.mkdir(parents=True)
-    log.write_text("")
-    stop = threading.Event()
+    log.write_text("before the tail opened\n")
+    polled = threading.Event()
+    real_open = __import__("pathlib").Path.open
 
-    def _append():
-        while not stop.is_set():
-            with log.open("a") as f:
-                f.write("hello from the runner\n")
-            time.sleep(0.1)
+    class _PollSpy:
+        def __init__(self, handle):
+            self._handle = handle
 
-    writer = threading.Thread(target=_append, daemon=True)
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return self._handle.__exit__(*exc)
+
+        def seek(self, *args):
+            return self._handle.seek(*args)
+
+        def readline(self):
+            polled.set()
+            return self._handle.readline()
+
+    def _spy_open(self, *args, **kwargs):
+        handle = real_open(self, *args, **kwargs)
+        return _PollSpy(handle) if self == log and args[:1] == ("r",) else handle
+
+    monkeypatch.setattr("pathlib.Path.open", _spy_open)
     ticket = client.post(f"/admin/chat/{chat_id}/tail-ticket").json()["ticket"]
-    try:
-        with client.websocket_connect(f"/admin/chat/{chat_id}/tail?ticket={ticket}") as ws:
-            writer.start()
-            frame = ws.receive_json()
-    finally:
-        stop.set()
+    with client.websocket_connect(f"/admin/chat/{chat_id}/tail?ticket={ticket}") as ws:
+        wait_until(polled.is_set)
+        with real_open(log, "a") as f:
+            f.write("hello from the runner\n")
+        frame = ws.receive_json()
     assert frame == {"type": "line", "text": "hello from the runner"}
 
 

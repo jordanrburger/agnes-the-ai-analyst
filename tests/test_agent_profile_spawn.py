@@ -335,6 +335,7 @@ def test_compute_effective_scope_selected_modes_map_ids():
         "connections": ["c1"],
         "tables": ["t1"],
         "memory_domains": ["m1"],
+        "graph": "all",
     }
 
 
@@ -405,6 +406,7 @@ def test_record_snapshot_writes_a_row(agents_env):
         "connections": "all",
         "tables": ["t1"],
         "memory_domains": "all",
+        "graph": "all",
     }
 
 
@@ -474,23 +476,28 @@ def test_record_snapshot_writes_for_non_default_agent_all_modes(agents_env):
     assert len(agents_env.list_scope_snapshots(session_id)) == 1
 
 
-def test_record_snapshot_swallows_repo_exceptions(agents_env, monkeypatch):
+def test_record_snapshot_swallows_repo_exceptions(agents_env, monkeypatch, caplog):
     owner_id = "owner-2"
     agent_id = str(uuid.uuid4())
     agents_env.create(id=agent_id, owner_user_id=owner_id, name="A", slug="a-agent")
     row = agents_env.get_by_id(agent_id)
+    attempts = []
 
     class _BoomRepo:
         def get_scope(self, agent_id):
             return []
 
         def record_scope_snapshot(self, **kwargs):
+            attempts.append(kwargs["session_id"])
             raise RuntimeError("db exploded")
 
     monkeypatch.setattr("src.repositories.agents_repo", lambda: _BoomRepo())
 
-    # must not raise
-    agent_profile.record_snapshot("chat_boom", row)
+    with caplog.at_level("ERROR", logger=agent_profile.logger.name):
+        agent_profile.record_snapshot("chat_boom", row)
+
+    assert attempts == ["chat_boom"]
+    assert any("chat_boom" in r.getMessage() and r.exc_info for r in caplog.records)
 
 
 # ---------------------------------------------------------------------------

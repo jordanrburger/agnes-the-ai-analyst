@@ -33,6 +33,7 @@ from sqlalchemy import (
     ForeignKey,
     Index,
     Integer,
+    Sequence,
     String,
     Text,
     UniqueConstraint,
@@ -921,4 +922,139 @@ class ReportActionRun(Base):
             unique=True,
             postgresql_where=text("status IN ('running', 'succeeded', 'unknown')"),
         ),
+    )
+
+
+class ReportActionDispatch(Base):
+    __tablename__ = "report_action_dispatches"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    run_id: Mapped[str] = mapped_column(String, ForeignKey("report_action_runs.id", ondelete="CASCADE"), nullable=False)
+    session_id: Mapped[str] = mapped_column(String, nullable=False)
+    approval_id: Mapped[str] = mapped_column(String, nullable=False)
+    runner_generation: Mapped[int] = mapped_column(Integer, nullable=False)
+    source_id: Mapped[str] = mapped_column(String, nullable=False)
+    tool_id: Mapped[str] = mapped_column(String, nullable=False)
+    args_hash: Mapped[str] = mapped_column(String, nullable=False)
+    arguments: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)
+    preview: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)
+    state: Mapped[str] = mapped_column(String, nullable=False, server_default=text("'pending'"))
+    retired_reason: Mapped[str | None] = mapped_column(String, nullable=True)
+    runner_decision: Mapped[str | None] = mapped_column(String, nullable=True)
+    is_error: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+    result_summary: Mapped[str | None] = mapped_column(String, nullable=True)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=text("CURRENT_TIMESTAMP")
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=text("CURRENT_TIMESTAMP")
+    )
+    authorized_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    consumed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    attempt_finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+    __table_args__ = (
+        CheckConstraint(
+            "state IN ('pending', 'authorized', 'consumed', 'retired')",
+            name="ck_report_action_dispatches_state",
+        ),
+        UniqueConstraint("session_id", "approval_id", name="uq_report_action_dispatches_approval"),
+        Index("ix_report_action_dispatches_run", "run_id"),
+        Index(
+            "uq_report_action_dispatches_one_write",
+            "run_id",
+            unique=True,
+            postgresql_where=text("state = 'consumed'"),
+        ),
+    )
+
+
+ARTIFACT_EVENT_KINDS: tuple[str, ...] = ("version", "status", "comment", "mention", "share")
+ARTIFACT_EVENT_AUDIENCES: tuple[str, ...] = ("followers", "recipient")
+FOLLOW_SOURCES: tuple[str, ...] = ("manual", "created", "published", "share", "mention", "comment", "reply", "open")
+FOLLOW_STATES: tuple[str, ...] = ("active", "suppressed", "skipped_limit")
+BACKFILL_STATES: tuple[str, ...] = ("pending", "running", "done")
+
+ARTIFACT_EVENT_POSITION_SEQ = Sequence("artifact_event_position_seq", metadata=Base.metadata)
+
+
+class ArtifactEvent(Base):
+    __tablename__ = "artifact_events"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    position: Mapped[int | None] = mapped_column(BigInteger, nullable=True, unique=True)
+    event_id: Mapped[str] = mapped_column(String, nullable=False, unique=True)
+    artifact_id: Mapped[str] = mapped_column(String, ForeignKey("artifacts.id", ondelete="CASCADE"), nullable=False)
+    kind: Mapped[str] = mapped_column(String, nullable=False)
+    audience: Mapped[str] = mapped_column(String, nullable=False)
+    actor_user_id: Mapped[str | None] = mapped_column(
+        String, ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    actor_agent_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    target_user_id: Mapped[str | None] = mapped_column(
+        String, ForeignKey("users.id", ondelete="CASCADE"), nullable=True
+    )
+    thread_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    comment_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    source_ref: Mapped[str | None] = mapped_column(String, nullable=True)
+    detail: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, server_default=text("'{}'::jsonb"))
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=text("CURRENT_TIMESTAMP")
+    )
+    positioned_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+    __table_args__ = (
+        CheckConstraint("kind IN ('version', 'status', 'comment', 'mention', 'share')", name="ck_artifact_events_kind"),
+        CheckConstraint("audience IN ('followers', 'recipient')", name="ck_artifact_events_audience"),
+        Index("ix_artifact_events_artifact_position", "artifact_id", "position"),
+        Index("ix_artifact_events_target_position", "target_user_id", "position"),
+        Index("ix_artifact_events_unpositioned", "id", postgresql_where=text("position IS NULL")),
+        Index("ix_artifact_events_created", "created_at"),
+    )
+
+
+class ArtifactFollow(Base):
+    __tablename__ = "artifact_follows"
+
+    user_id: Mapped[str] = mapped_column(String, ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
+    artifact_id: Mapped[str] = mapped_column(String, ForeignKey("artifacts.id", ondelete="CASCADE"), primary_key=True)
+    source: Mapped[str] = mapped_column(String, nullable=False)
+    state: Mapped[str] = mapped_column(String, nullable=False, server_default=text("'active'"))
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=text("CURRENT_TIMESTAMP")
+    )
+    last_interaction_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=text("CURRENT_TIMESTAMP")
+    )
+    expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    state_changed_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=text("CURRENT_TIMESTAMP")
+    )
+
+    __table_args__ = (
+        CheckConstraint(
+            "source IN ('manual', 'created', 'published', 'share', 'mention', 'comment', 'reply', 'open')",
+            name="ck_artifact_follows_source",
+        ),
+        CheckConstraint("state IN ('active', 'suppressed', 'skipped_limit')", name="ck_artifact_follows_state"),
+        Index("ix_artifact_follows_user_state", "user_id", "state"),
+    )
+
+
+class PersonalAgentSetting(Base):
+    __tablename__ = "personal_agent_settings"
+
+    user_id: Mapped[str] = mapped_column(String, ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
+    auto_follow: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("true"))
+    backfill_state: Mapped[str] = mapped_column(String, nullable=False, server_default=text("'pending'"))
+    backfill_done_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    digest_local_time: Mapped[str | None] = mapped_column(String, nullable=True)
+    timezone: Mapped[str | None] = mapped_column(String, nullable=True)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=text("CURRENT_TIMESTAMP")
+    )
+
+    __table_args__ = (
+        CheckConstraint("backfill_state IN ('pending', 'running', 'done')", name="ck_personal_agent_settings_backfill"),
     )

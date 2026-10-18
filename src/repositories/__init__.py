@@ -229,11 +229,15 @@ __all__ = [
     "memory_item_usage_repo",
     "memory_checks_repo",
     "memory_open_questions_repo",
+    "company_decisions_repo",
+    "company_decision_usage_repo",
+    "decision_requests_repo",
     "sp_content_dependencies_repo",
     "sp_origin_repo",
     "sharepoint_acl_repo",
     "sharepoint_drive_sync_repo",
     "sharepoint_memberships_repo",
+    "graph_alias_provenance_repo",
     "improvement_proposals_repo",
     # SharePoint crawl/facts per-connection state — Postgres-only
     "sharepoint_state_repo",
@@ -250,6 +254,8 @@ __all__ = [
     # LLM observability ledger + chat feedback (design 2026-09-08) — Postgres-only
     "llm_calls_repo",
     "chat_message_feedback_repo",
+    "agent_conversation_repo",
+    "chat_channel_repo",
     "web_journeys_repo",
     # Admin-triggered process restarts (spec 2026-09-29) — Postgres-only
     "process_restart_requests_repo",
@@ -264,6 +270,10 @@ __all__ = [
     "materialized_result_bases_repo",
     # App-owned tables for hosted data apps (write-back declarations) —
     # Postgres-only
+    "data_app_deployments_repo",
+    "data_app_usage_repo",
+    "data_app_collaborators_repo",
+    "data_app_files_repo",
     "data_app_tables_repo",
     # Artifacts (port of the KBC Artifact Hub, issue #2502) — Postgres-only
     "artifacts_repo",
@@ -277,8 +287,19 @@ __all__ = [
     "artifact_webhooks_repo",
     "artifact_user_tags_repo",
     "artifact_watches_repo",
+    "artifact_events_repo",
+    "artifact_follows_repo",
+    "personal_agent_settings_repo",
+    "personal_agents_repo",
+    "personal_agent_batches_repo",
+    "personal_agent_spend_repo",
+    "personal_agent_rules_repo",
+    "standing_instructions_repo",
+    "personal_agent_digests_repo",
+    "personal_agent_notices_repo",
     "artifact_decisions_repo",
     "report_action_runs_repo",
+    "report_action_dispatches_repo",
     # Session facets (0122_session_facets) — Postgres-only
     "session_facets_repo",
     "client_sessions_repo",
@@ -303,6 +324,8 @@ __all__ = [
     # Session-analysis clustering (0146_session_topics) — Postgres-only
     "session_facet_embeddings_repo",
     "session_topics_repo",
+    "session_taxonomy_repo",
+    "session_failure_issues_repo",
     "voice_calls_repo",
     "user_phone_numbers_repo",
     "agent_voice_settings_repo",
@@ -866,6 +889,12 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     "chat_message_feedback": {
         PG: ("src.repositories.chat_message_feedback_pg", "ChatMessageFeedbackPgRepository"),
     },
+    "agent_conversation": {
+        PG: ("src.repositories.agent_conversations_pg", "AgentConversationPgRepository"),
+    },
+    "chat_channel": {
+        PG: ("src.repositories.chat_channels_pg", "ChatChannelsPgRepository"),
+    },
     # Client-side web-chat journey timings (#2951 phase 1) — POSTGRES-ONLY,
     # same reasoning as llm_calls above. The ingest route's PG gate
     # (app/api/web_telemetry.py) raises the typed 501 before ever resolving
@@ -907,6 +936,15 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     "memory_open_questions": {
         PG: ("src.repositories.memory_open_questions_pg", "MemoryOpenQuestionsPgRepository"),
     },
+    "company_decisions": {
+        PG: ("src.repositories.company_decisions_pg", "CompanyDecisionsPgRepository"),
+    },
+    "company_decision_usage": {
+        PG: ("src.repositories.company_decision_usage_pg", "CompanyDecisionUsagePgRepository"),
+    },
+    "decision_requests": {
+        PG: ("src.repositories.decision_requests_pg", "DecisionRequestsPgRepository"),
+    },
     "sp_content_dependencies": {
         PG: ("src.repositories.sp_content_dependencies_pg", "SpContentDependenciesPgRepository"),
     },
@@ -918,6 +956,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     },
     "sharepoint_memberships": {
         PG: ("src.repositories.sharepoint_memberships_pg", "SharePointMembershipsPgRepository"),
+    },
+    "graph_alias_provenance": {
+        PG: ("src.repositories.graph_alias_provenance_pg", "GraphAliasProvenancePgRepository"),
     },
     "sp_origin": {
         PG: ("src.repositories.sp_origin_pg", "SpOriginPgRepository"),
@@ -1009,6 +1050,18 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     "data_app_tables": {
         PG: ("src.repositories.data_app_tables_pg", "DataAppTablesPgRepository"),
     },
+    "data_app_files": {
+        PG: ("src.repositories.data_app_files_pg", "DataAppFilesPgRepository"),
+    },
+    "data_app_deployments": {
+        PG: ("src.repositories.data_app_deployments_pg", "DataAppDeploymentsPgRepository"),
+    },
+    "data_app_usage": {
+        PG: ("src.repositories.data_app_usage_pg", "DataAppUsagePgRepository"),
+    },
+    "data_app_collaborators": {
+        PG: ("src.repositories.data_app_collaborators_pg", "DataAppCollaboratorsPgRepository"),
+    },
     # Artifacts — the artifact row, its versions, above-read grants,
     # quota counters and the blob-deletion outbox
     # (migration 0153_artifacts) — POSTGRES-ONLY, A3 ratchet: brand-new
@@ -1065,8 +1118,41 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     "artifact_decisions": {
         PG: ("src.repositories.artifact_decisions_pg", "ArtifactDecisionsPgRepository"),
     },
+    "artifact_events": {
+        PG: ("src.repositories.artifact_events_pg", "ArtifactEventsPgRepository"),
+    },
+    "artifact_follows": {
+        PG: ("src.repositories.artifact_follows_pg", "ArtifactFollowsPgRepository"),
+    },
+    "personal_agent_settings": {
+        PG: ("src.repositories.personal_agent_settings_pg", "PersonalAgentSettingsPgRepository"),
+    },
+    "personal_agents": {
+        PG: ("src.repositories.personal_agents_pg", "PersonalAgentsPgRepository"),
+    },
+    "personal_agent_spend": {
+        PG: ("src.repositories.personal_agent_spend_pg", "PersonalAgentSpendPgRepository"),
+    },
+    "personal_agent_batches": {
+        PG: ("src.repositories.personal_agent_batches_pg", "PersonalAgentBatchesPgRepository"),
+    },
+    "personal_agent_rules": {
+        PG: ("src.repositories.personal_agent_rules_pg", "PersonalAgentRulesPgRepository"),
+    },
+    "standing_instructions": {
+        PG: ("src.repositories.standing_instructions_pg", "StandingInstructionsPgRepository"),
+    },
+    "personal_agent_digests": {
+        PG: ("src.repositories.personal_agent_digests_pg", "PersonalAgentDigestsPgRepository"),
+    },
+    "personal_agent_notices": {
+        PG: ("src.repositories.personal_agent_notices_pg", "PersonalAgentNoticesPgRepository"),
+    },
     "report_action_runs": {
         PG: ("src.repositories.report_action_runs_pg", "ReportActionRunsPgRepository"),
+    },
+    "report_action_dispatches": {
+        PG: ("src.repositories.report_action_dispatches_pg", "ReportActionDispatchesPgRepository"),
     },
     # Session facets (0122_session_facets) — POSTGRES-ONLY under the A3
     # ratchet. No DuckDB sibling; resolving this on a DuckDB-backed instance
@@ -1138,6 +1224,12 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     },
     "session_topics": {
         PG: ("src.repositories.session_topics_pg", "SessionTopicsPgRepository"),
+    },
+    "session_taxonomy": {
+        PG: ("src.repositories.session_taxonomy_pg", "SessionTaxonomyPgRepository"),
+    },
+    "session_failure_issues": {
+        PG: ("src.repositories.session_failure_issues_pg", "SessionFailureIssuesPgRepository"),
     },
     "voice_calls": {
         PG: ("src.repositories.voice_calls_pg", "VoiceCallsPgRepository"),
@@ -1715,6 +1807,18 @@ def memory_open_questions_repo() -> Any:
     return _build("memory_open_questions")
 
 
+def company_decisions_repo() -> Any:
+    return _build("company_decisions")
+
+
+def company_decision_usage_repo() -> Any:
+    return _build("company_decision_usage")
+
+
+def decision_requests_repo() -> Any:
+    return _build("decision_requests")
+
+
 def sp_content_dependencies_repo() -> Any:
     return _build("sp_content_dependencies")
 
@@ -1733,6 +1837,10 @@ def sharepoint_drive_sync_repo() -> Any:
 
 def sharepoint_memberships_repo() -> Any:
     return _build("sharepoint_memberships")
+
+
+def graph_alias_provenance_repo() -> Any:
+    return _build("graph_alias_provenance")
 
 
 def improvement_proposals_repo() -> Any:
@@ -1799,6 +1907,14 @@ def chat_message_feedback_repo() -> Any:
     return _build("chat_message_feedback")
 
 
+def agent_conversation_repo() -> Any:
+    return _build("agent_conversation")
+
+
+def chat_channel_repo() -> Any:
+    return _build("chat_channel")
+
+
 # Client-side web-chat journey timings (#2951 phase 1) — POSTGRES-ONLY, same
 # posture as llm_calls_repo above.
 def web_journeys_repo() -> Any:
@@ -1852,6 +1968,22 @@ def materialized_result_bases_repo() -> Any:
 # the app-wide 501 handler.
 def data_app_tables_repo() -> Any:
     return _build("data_app_tables")
+
+
+def data_app_files_repo() -> Any:
+    return _build("data_app_files")
+
+
+def data_app_deployments_repo() -> Any:
+    return _build("data_app_deployments")
+
+
+def data_app_usage_repo() -> Any:
+    return _build("data_app_usage")
+
+
+def data_app_collaborators_repo() -> Any:
+    return _build("data_app_collaborators")
 
 
 # Artifacts (port of the KBC Artifact Hub, issue #2502) — POSTGRES-ONLY.
@@ -1927,6 +2059,53 @@ def artifact_watches_repo() -> Any:
     return _build("artifact_watches")
 
 
+def artifact_events_repo() -> Any:
+    """Durable artifact change events, read by followers (PG-only)."""
+    return _build("artifact_events")
+
+
+def artifact_follows_repo() -> Any:
+    """A person's follow list of artifacts (PG-only)."""
+    return _build("artifact_follows")
+
+
+def personal_agent_settings_repo() -> Any:
+    """A person's personal-agent preferences (PG-only)."""
+    return _build("personal_agent_settings")
+
+
+def personal_agents_repo() -> Any:
+    """A person's personal-agent binding and wake checkpoint (PG-only)."""
+    return _build("personal_agents")
+
+
+def personal_agent_batches_repo() -> Any:
+    """Durable event batches a personal agent wakes on (PG-only)."""
+    return _build("personal_agent_batches")
+
+
+def personal_agent_rules_repo() -> Any:
+    """Standing rules a person gave their personal agent (PG-only)."""
+    return _build("personal_agent_rules")
+
+
+def standing_instructions_repo() -> Any:
+    return _build("standing_instructions")
+
+
+def personal_agent_digests_repo() -> Any:
+    return _build("personal_agent_digests")
+
+
+def personal_agent_notices_repo() -> Any:
+    return _build("personal_agent_notices")
+
+
+def personal_agent_spend_repo() -> Any:
+    """Durable spend reservations of a personal agent's model calls (PG-only)."""
+    return _build("personal_agent_spend")
+
+
 def artifact_decisions_repo() -> Any:
     """Decisions recorded against an artifact (PG-only)."""
     return _build("artifact_decisions")
@@ -1934,6 +2113,10 @@ def artifact_decisions_repo() -> Any:
 
 def report_action_runs_repo() -> Any:
     return _build("report_action_runs")
+
+
+def report_action_dispatches_repo() -> Any:
+    return _build("report_action_dispatches")
 
 
 # Session facets (0122_session_facets) — POSTGRES-ONLY. Raises
@@ -2020,6 +2203,14 @@ def session_facet_embeddings_repo() -> Any:
 
 def session_topics_repo() -> Any:
     return _build("session_topics")
+
+
+def session_taxonomy_repo() -> Any:
+    return _build("session_taxonomy")
+
+
+def session_failure_issues_repo() -> Any:
+    return _build("session_failure_issues")
 
 
 def voice_calls_repo() -> Any:

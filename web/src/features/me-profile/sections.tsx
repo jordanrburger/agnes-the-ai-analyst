@@ -1,11 +1,18 @@
-import { Button, FormGroup, Label, Link, TextInput } from '@keboola/design'
+import { Button, FormGroup, Label, TextInput } from '@keboola/design'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
-import { FactList, type DetailHeader, type DetailSection, type Fact } from '../../patterns'
+import {
+  AppLink,
+  FactList,
+  Timestamp,
+  type DetailHeader,
+  type DetailSection,
+  type Fact,
+} from '../../patterns'
 import { DialogShell } from '../../patterns/DialogShell'
 import type { FormSections } from '../../patterns/FormPage'
 import { toast } from '../../patterns/toast'
-import { formatDate, plural } from '../admin-users/format'
+import { plural } from '../admin-users/format'
 import { AccessBody, accessMeta, GroupsBody, PolicyBody } from './access'
 import { profileKeys, type EffectiveAccess, type MeProfileApi, type Profile } from './api'
 import { NotificationsBody, notificationsMeta } from './notifications'
@@ -170,7 +177,11 @@ export function profileAside(profile: Profile, access: AccessQuery): DetailSecti
   const facts: Fact[] = [
     { key: 'email', label: 'Email', value: account.email },
     { key: 'name', label: 'Display name', value: account.name || '—' },
-    { key: 'since', label: 'Member since', value: formatDate(account.created_at) },
+    {
+      key: 'since',
+      label: 'Member since',
+      value: <Timestamp value={account.created_at} dateOnly />,
+    },
     { key: 'groups', label: 'Groups', value: String(profile.memberships.length) },
   ]
   if (access.data)
@@ -183,20 +194,26 @@ export function profileAside(profile: Profile, access: AccessQuery): DetailSecti
       value: `${identity.provider_type} · ${identity.subject}`,
     })
   return [
-    { id: 'glance', title: 'At a glance', body: <FactList facts={facts} layout="rows" /> },
+    {
+      id: 'glance',
+      title: 'At a glance',
+      frame: true,
+      body: <FactList facts={facts} layout="rows" />,
+    },
     {
       id: 'elsewhere',
       title: 'Elsewhere',
+      frame: true,
       body: (
         <ul>
           <li>
-            <Link href="/me/activity">Your activity</Link>
+            <AppLink href="/me/activity">Your activity</AppLink>
           </li>
           <li>
-            <Link href="/library?stack=in_stack">Your stack</Link>
+            <AppLink href="/library?stack=in_stack">Your stack</AppLink>
           </li>
           <li>
-            <Link href="/library">Library</Link>
+            <AppLink href="/library">Library</AppLink>
           </li>
         </ul>
       ),

@@ -85,6 +85,23 @@ def name_reference_re(name: str) -> "re.Pattern":
     return re.compile(rf"\b{re.escape(name)}\b(?!\s+by\b)")
 
 
+_WORD = re.compile(r"\w+")
+_REFERENCED_WORD = re.compile(r"\b(\w+)\b(?!\s+by\b)")
+
+
+class NameReferences:
+    __slots__ = ("_text", "_words")
+
+    def __init__(self, text: str) -> None:
+        self._text = text
+        self._words = frozenset(m.group(1) for m in _REFERENCED_WORD.finditer(text))
+
+    def __contains__(self, name: str) -> bool:
+        if _WORD.fullmatch(name):
+            return name in self._words
+        return name_reference_re(name).search(self._text) is not None
+
+
 @functools.lru_cache(maxsize=32)
 def qualified_path_re(prefix: str) -> "re.Pattern":
     """``<prefix>."<bucket>"."<table>"`` (and the unquoted variant) matcher.
@@ -475,12 +492,13 @@ def _rows_referenced(
     """
     hits: List[dict] = []
     seen: set = set()
+    references = NameReferences(sql_lower_masked)
 
     for r in remote_rows:
         name = r.get("name")
         if not name:
             continue
-        if name_reference_re(str(name).lower()).search(sql_lower_masked):
+        if str(name).lower() in references:
             key = r.get("id") or name
             if key not in seen:
                 seen.add(key)
@@ -593,7 +611,7 @@ def references_non_engine_tables_among(sql_lower: str, engine_source_type: str, 
     """:func:`references_non_engine_tables` over registry rows the caller
     already holds -- so a caller re-deriving execution's route (the artifacts
     dependency resolver) applies the SAME rule to its own catalog."""
-    masked = mask_backticks(sql_lower)
+    references = NameReferences(mask_backticks(sql_lower))
     hits: List[str] = []
     for r in rows:
         name = r.get("name")
@@ -601,7 +619,7 @@ def references_non_engine_tables_among(sql_lower: str, engine_source_type: str, 
             continue
         if (r.get("source_type") or "") == engine_source_type and (r.get("query_mode") or "") == "remote":
             continue
-        if name_reference_re(str(name).lower()).search(masked):
+        if str(name).lower() in references:
             hits.append(str(name))
     return hits
 

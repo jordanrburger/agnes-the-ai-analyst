@@ -63,6 +63,7 @@ from app.auth.public_url import (
     pinned_public_base_url,
     public_base_url,
 )
+from app.middleware.single_response import SingleResponseMiddleware
 from src.mcp_tooling import surface_tool_failure_reasons
 
 logger = logging.getLogger(__name__)
@@ -714,7 +715,7 @@ def _make_streamable_app() -> ASGIApp:
     _patch_revocation_route_for_public_clients(inner, provider)
     # Layer 0: serve the MCP endpoint at the mount root — the URL clients
     # actually paste — not only at the SDK-internal /mcp sub-path.
-    rooted = _ServeStreamableAtMountRootMiddleware(inner)
+    rooted = _ServeStreamableAtMountRootMiddleware(SingleResponseMiddleware(inner))
     # Layer 1: patch WWW-Authenticate resource_metadata for proxied deployments.
     wrapped = _FixMcpOAuthResourceMetadataMiddleware(rooted)
     wrapped.state = inner.state
@@ -723,6 +724,15 @@ def _make_streamable_app() -> ASGIApp:
     patched = _PatchPublicClientDiscoveryMiddleware(wrapped)
     patched.state = inner.state  # type: ignore[attr-defined]
     return patched
+
+
+def _caller_graph_disabled() -> bool:
+    access = get_access_token()
+    if access is None or not access.token:
+        return False
+    from app.auth.access import token_graph_disabled
+
+    return token_graph_disabled(access.token)
 
 
 def _register_dynamic_tools(mcp: MCPServer) -> None:
@@ -740,6 +750,7 @@ def _register_dynamic_tools(mcp: MCPServer) -> None:
             caller_in_artifact_chat_fn=_caller_in_artifact_chat,
             admin_closed_fn=_admin_gate_closed,
             passthrough_caller_fn=_current_passthrough_caller,
+            caller_graph_disabled_fn=_caller_graph_disabled,
         )
     except Exception:
         logger.exception("Streamable MCP: passthrough tool serving install failed")

@@ -1,5 +1,7 @@
 import type { Meta, StoryObj } from '@storybook/react-vite'
-import { Chart, ChartTile, KpiTiles } from './KpiCharts'
+import { useState } from 'react'
+import { expect, userEvent, within } from 'storybook/test'
+import { Chart, ChartTile, KpiTiles, type KpiTile } from './KpiCharts'
 
 const days = ['Oct 6', 'Oct 7', 'Oct 8', 'Oct 9', 'Oct 10', 'Oct 11', 'Oct 12'].map((label, i) => ({
   label,
@@ -25,6 +27,44 @@ export default meta
 type Story = StoryObj<typeof meta>
 
 export const Tiles: Story = {}
+
+const QUICK_FILTERS: KpiTile[] = [
+  { label: 'Events', value: '1,204', footnote: 'show all', href: '?' },
+  { label: 'Errors', value: '17', footnote: 'only failed calls', href: '?only_errors=1' },
+  { label: 'Users', value: '42', footnote: 'group by user', href: '?group=user' },
+  { label: 'Tools', value: '9', footnote: 'group by tool', href: '?group=tool' },
+]
+
+function ControlledQuickFilters() {
+  const [picked, setPicked] = useState('?')
+  return (
+    <div
+      onClickCapture={(event) => {
+        const href = (event.target as HTMLElement).closest('a')?.getAttribute('href')
+        if (href === null || href === undefined) return
+        event.preventDefault()
+        setPicked(href)
+      }}
+    >
+      <KpiTiles
+        label="Telemetry"
+        tiles={QUICK_FILTERS.map((tile) => ({ ...tile, current: tile.href === picked }))}
+      />
+    </div>
+  )
+}
+
+export const QuickFilters: Story = {
+  render: () => <ControlledQuickFilters />,
+  play: async ({ canvasElement }) => {
+    const errors = within(canvasElement).getByRole('link', { name: /Errors/ })
+    await userEvent.click(errors)
+    await expect(errors).toHaveAttribute('aria-current', 'true')
+    await expect(within(canvasElement).getByRole('link', { name: /Events/ })).not.toHaveAttribute(
+      'aria-current',
+    )
+  },
+}
 
 export const Dashboard: Story = {
   render: (args) => (

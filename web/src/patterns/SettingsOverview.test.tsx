@@ -24,7 +24,7 @@ const DATA: WorkspaceSettings = { items: WORKSPACE_ITEMS }
 function props(overrides: Partial<SettingsOverviewProps<WorkspaceSettings>> = {}) {
   return {
     query: { isPending: false, isError: false, data: DATA },
-    header: () => ({ title: 'Server config' }),
+    header: () => ({ title: 'Instance settings' }),
     nav: () => workspaceNav('overview'),
     attention: () => WORKSPACE_ATTENTION,
     setup: () => WORKSPACE_SETUP,

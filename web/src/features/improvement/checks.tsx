@@ -1,13 +1,44 @@
 import { useQuery } from '@tanstack/react-query'
-import { CollapsibleList, FactList, StateView } from '../../patterns'
+import { CollapsibleList, FactList, StateView, Timestamp, formatTimestamp } from '../../patterns'
 import type { ImprovementApi } from './api'
-import { checkState, checkText, formatDay, percent } from './format'
+import { checkState, checkText, percent } from './format'
 import type { Check, CheckListParams } from './types'
+
+const EXPECTATION_LABELS: Record<string, string> = {
+  tables: 'Tables',
+  metrics: 'Metrics',
+  must_state: 'Must say',
+  must_contain: 'Must mention',
+  must_not_contain: 'Must not mention',
+  expected_source: 'Expected source',
+}
+
+function humanize(key: string): string {
+  const words = key.replace(/_/g, ' ')
+  return words.charAt(0).toUpperCase() + words.slice(1)
+}
+
+function expectationValue(value: unknown): string {
+  if (Array.isArray(value)) return value.map(expectationValue).filter(Boolean).join(', ')
+  if (value && typeof value === 'object')
+    return Object.entries(value)
+      .map(([kind, id]) => `${kind.replace(/_/g, ' ')} ${expectationValue(id)}`.trim())
+      .join(', ')
+  if (value === null || value === undefined) return ''
+  return String(value).trim()
+}
 
 function expectationText(expectations: Record<string, unknown>): string {
   return Object.entries(expectations)
-    .map(([key, value]) => `${key}: ${Array.isArray(value) ? value.join(', ') : String(value)}`)
+    .map(([key, value]) => [EXPECTATION_LABELS[key] ?? humanize(key), expectationValue(value)])
+    .filter(([, text]) => text !== '')
+    .map(([name, text]) => `${name}: ${text}`)
     .join('; ')
+}
+
+function expectationSuffix(expectations: Record<string, unknown>): string {
+  const text = expectationText(expectations)
+  return text ? ` (${text})` : ''
 }
 
 function CheckRuns({ client, check }: { client: ImprovementApi; check: Check }) {
@@ -24,7 +55,7 @@ function CheckRuns({ client, check }: { client: ImprovementApi; check: Check }) 
       facts={detail.data.runs.map((run, index) => ({
         key: `${run.evaluation_id}-${run.arm}-${run.role}-${index}`,
         label: `${run.arm} · ${run.role}`,
-        value: `${run.verdict ?? 'open'}, ${run.passes} of ${run.attempts} passed · ${formatDay(run.created_at)}`,
+        value: `${run.verdict ?? 'open'}, ${run.passes} of ${run.attempts} passed · ${formatTimestamp(run.created_at)}`,
       }))}
     />
   )
@@ -53,9 +84,7 @@ export function ChecksList({
         summary: (
           <>
             <strong>{check.title || check.question}</strong> — {check.question}
-            {Object.keys(check.expectations).length > 0 && (
-              <> ({expectationText(check.expectations)})</>
-            )}
+            {expectationSuffix(check.expectations)}
           </>
         ),
         detail: <CheckRuns client={client} check={check} />,
@@ -75,13 +104,14 @@ export function evaluationFacts(
   },
 ) {
   const state = checkState({ status, evaluation })
+  const { passed } = state
   return [
-    { label: 'Result', value: checkText(state) },
+    ...(passed ? [] : [{ label: 'Result', value: checkText(state) }]),
     { label: 'Without it', value: percent(evaluation.baseline_rate) },
     { label: 'With it', value: percent(evaluation.candidate_rate) },
-    ...(state.detail ? [{ label: 'Why', value: state.detail }] : []),
+    ...(state.detail && !passed ? [{ label: 'Why', value: state.detail }] : []),
     ...(evaluation.finished_at
-      ? [{ label: 'Finished', value: formatDay(evaluation.finished_at) }]
+      ? [{ label: 'Finished', value: <Timestamp value={evaluation.finished_at} /> }]
       : []),
   ]
 }

@@ -22,7 +22,7 @@ scheduler = container "Scheduler" "No database of its own: calls /api/admin/run-
     tags "Infrastructure"
 }
 
-migrate = container "Schema migrator" "One-shot container of the Postgres overlay that runs alembic upgrade head before the app and scheduler start." "Alembic" {
+migrate = container "Schema migrator" "One-shot container of the Postgres overlay that runs python -m app.db_migrate (alembic upgrade to every head) before the app and scheduler start." "Alembic" {
     tags "Infrastructure"
 }
 

@@ -33,7 +33,14 @@ USER = {"id": "u-1", "email": "owner@example.com"}
 
 #: Families of tools that act on artifacts or on what artifacts are built
 #: with — every approvable one must have wording.
-_FAMILIES = ("artifact_", "admin_artifacts_", "design_system_", "content_system_")
+_FAMILIES = (
+    "artifact_",
+    "admin_artifacts_",
+    "design_system_",
+    "content_system_",
+    "personal_agent_",
+    "decision_request_",
+)
 
 
 @pytest.fixture

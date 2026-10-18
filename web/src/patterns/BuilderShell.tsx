@@ -1,5 +1,7 @@
 import {
+  Button,
   Collapsible,
+  Combobox,
   MessageBubble,
   PromptInput,
   ResizableHandle,
@@ -10,11 +12,13 @@ import {
 } from '@keboola/design'
 import { ChevronRight } from '@keboola/design/icons'
 import { useState, type ReactNode } from 'react'
-import type { BuilderConversation } from './builder'
+import { builderErrorText, type BuilderConversation } from './builder'
 import { LeaveGuard } from './leaveGuard'
 import { Note } from './Note'
 import { PageHeader, type PageHeaderProps } from './PageHeader'
 import { ProseBlock } from './ProseView'
+import { matchesAllTerms } from './quickFilter'
+import { StateView } from './StateView'
 import { useNarrow } from './useNarrow'
 import './patterns.css'
 
@@ -30,18 +34,48 @@ export { builderErrorText, useBuilderConversation } from './builder'
 
 const BUILDER_STACK_QUERY = '(max-width: 960px)'
 
-export interface BuilderShellProps {
+interface BuilderShellBase {
   header: PageHeaderProps
-  conversation: BuilderConversation
-  intro: string
   config: ReactNode
   configLabel: string
   configHint?: string
+  dirty?: boolean
+  tabParam?: string
+  blocked?: BuilderBlocked
+}
+
+export interface BuilderConversationLead {
+  conversation: BuilderConversation
+  intro: string
   placeholder?: string
   notes?: ReactNode
   approvals?: ReactNode
-  dirty?: boolean
-  tabParam?: string
+  preview?: never
+}
+
+export interface BuilderPreview {
+  label: string
+  hint?: string
+  children: ReactNode
+}
+
+export interface BuilderPreviewLead {
+  preview: BuilderPreview
+  conversation?: never
+  intro?: never
+  placeholder?: never
+  notes?: never
+  approvals?: never
+}
+
+export type BuilderShellProps = BuilderShellBase & (BuilderConversationLead | BuilderPreviewLead)
+
+export type BuilderShellContent = Omit<BuilderShellBase, 'header'> &
+  (BuilderConversationLead | BuilderPreviewLead)
+
+export interface BuilderBlocked {
+  message: ReactNode
+  action?: { label: string; href: string }
 }
 
 function Progress({ conversation }: { conversation: BuilderConversation }) {
@@ -63,7 +97,7 @@ function Conversation({
   placeholder,
   notes,
   approvals,
-}: Pick<BuilderShellProps, 'conversation' | 'intro' | 'placeholder' | 'notes' | 'approvals'>) {
+}: Omit<BuilderConversationLead, 'preview'>) {
   const [value, setValue] = useState('')
   const { messages, suggestions, engine, pending, error, ask, stop } = conversation
   return (
@@ -176,51 +210,196 @@ export function BuilderItem({ title, actions, children }: BuilderItemProps) {
   )
 }
 
-export function BuilderShell({
-  header,
-  conversation,
-  intro,
-  config,
-  configLabel,
-  configHint,
-  placeholder,
-  notes,
-  approvals,
-  dirty = false,
-  tabParam,
-}: BuilderShellProps) {
+export interface BuilderLinkOption {
+  value: string
+  label: string
+}
+
+export interface BuilderLinkProps {
+  subject: string
+  label: string
+  choiceLabel: string
+  submitLabel?: string
+  busyLabel?: string
+  empty: string
+  loadError: string
+  load: () => Promise<BuilderLinkOption[]>
+  link: (value: string) => Promise<ReactNode>
+}
+
+type LinkStep =
+  | { kind: 'idle' }
+  | { kind: 'loading' }
+  | { kind: 'failed' }
+  | { kind: 'choosing'; options: BuilderLinkOption[] }
+  | { kind: 'done'; message: ReactNode }
+
+export function BuilderLink({
+  subject,
+  label,
+  choiceLabel,
+  submitLabel = 'Link',
+  busyLabel = 'Linking…',
+  empty,
+  loadError,
+  load,
+  link,
+}: BuilderLinkProps) {
+  const [step, setStep] = useState<LinkStep>({ kind: 'idle' })
+  const [chosen, setChosen] = useState<BuilderLinkOption | null>(null)
+  const [linking, setLinking] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const [shownFor, setShownFor] = useState(subject)
+  if (shownFor !== subject) {
+    setShownFor(subject)
+    setStep({ kind: 'idle' })
+    setChosen(null)
+    setError(null)
+  }
+
+  const open = () => {
+    setStep({ kind: 'loading' })
+    load()
+      .then((options) => setStep({ kind: 'choosing', options }))
+      .catch(() => setStep({ kind: 'failed' }))
+  }
+  const submit = () => {
+    if (!chosen) return
+    setLinking(true)
+    setError(null)
+    link(chosen.value)
+      .then((message) => setStep({ kind: 'done', message }))
+      .catch((reason: unknown) => setError(builderErrorText(reason)))
+      .finally(() => setLinking(false))
+  }
+
+  if (step.kind === 'idle')
+    return (
+      <div className="builder-link">
+        <Button variant="secondary" onClick={open}>
+          {label}
+        </Button>
+      </div>
+    )
+  if (step.kind === 'loading') return <StateView state="loading" message={choiceLabel} />
+  if (step.kind === 'failed')
+    return (
+      <Note tone="warn" action={{ label: 'Try again', onClick: open }}>
+        {loadError}
+      </Note>
+    )
+  if (step.kind === 'done') return <Note tone="neutral">{step.message}</Note>
+  if (step.options.length === 0) return <Note tone="neutral">{empty}</Note>
+  return (
+    <div className="builder-link">
+      <div className="builder-link__row">
+        <Combobox<BuilderLinkOption>
+          aria-label={choiceLabel}
+          placeholder={choiceLabel}
+          items={step.options}
+          value={chosen}
+          disabled={linking}
+          filter={(option, query) => matchesAllTerms(option.label, query)}
+          itemToStringLabel={(option) => option.label}
+          isItemEqualToValue={(a, b) => a.value === b.value}
+          onValueChange={(next) => setChosen(next ?? null)}
+        />
+        <Button variant="primary" disabled={!chosen || linking} onClick={submit}>
+          {linking ? busyLabel : submitLabel}
+        </Button>
+      </div>
+      {error && <Note tone="warn">{error}</Note>}
+    </div>
+  )
+}
+
+function Blocked({ blocked }: { blocked: BuilderBlocked }) {
+  const { action } = blocked
+  return (
+    <div className="builder-shell__blocked">
+      <StateView
+        state="blocked"
+        message={blocked.message}
+        action={
+          action && (
+            <Button asChild variant="secondary">
+              <a href={action.href}>{action.label}</a>
+            </Button>
+          )
+        }
+      />
+    </div>
+  )
+}
+
+function Pane({
+  label,
+  hint,
+  progress,
+  children,
+}: {
+  label: string
+  hint?: string
+  progress?: ReactNode
+  children: ReactNode
+}) {
+  return (
+    <section className="builder-shell__config" aria-label={label}>
+      <header className="builder-shell__config-head">
+        <h2>{label}</h2>
+        {hint && <p>{hint}</p>}
+        {progress}
+      </header>
+      <div className="builder-shell__config-body">{children}</div>
+    </section>
+  )
+}
+
+export function BuilderShell(props: BuilderShellProps) {
+  const { header, config, configLabel, configHint, dirty = false, tabParam, blocked } = props
   const stacked = useNarrow(BUILDER_STACK_QUERY)
-  const chat = (
+  if (blocked)
+    return (
+      <div className="builder-shell">
+        <PageHeader {...header} />
+        <Blocked blocked={blocked} />
+        <LeaveGuard dirty={dirty} tabParam={tabParam} />
+      </div>
+    )
+  const lead = props.preview ? (
+    <Pane label={props.preview.label} hint={props.preview.hint}>
+      {props.preview.children}
+    </Pane>
+  ) : (
     <Conversation
-      conversation={conversation}
-      intro={intro}
-      placeholder={placeholder}
-      notes={notes}
-      approvals={approvals}
+      conversation={props.conversation}
+      intro={props.intro}
+      placeholder={props.placeholder}
+      notes={props.notes}
+      approvals={props.approvals}
     />
   )
   const pane = (
-    <section className="builder-shell__config" aria-label={configLabel}>
-      <header className="builder-shell__config-head">
-        <h2>{configLabel}</h2>
-        {configHint && <p>{configHint}</p>}
-        <Progress conversation={conversation} />
-      </header>
-      <div className="builder-shell__config-body">{config}</div>
-    </section>
+    <Pane
+      label={configLabel}
+      hint={configHint}
+      progress={props.conversation && <Progress conversation={props.conversation} />}
+    >
+      {config}
+    </Pane>
   )
   return (
     <div className="builder-shell">
       <PageHeader {...header} />
       {stacked ? (
         <div className="builder-shell__stack">
-          {chat}
+          {lead}
           {pane}
         </div>
       ) : (
         <ResizablePanelGroup orientation="horizontal" className="builder-shell__panes">
           <ResizablePanel defaultSize="42" minSize="28">
-            {chat}
+            {lead}
           </ResizablePanel>
           <ResizableHandle />
           <ResizablePanel minSize="30">{pane}</ResizablePanel>

@@ -7,18 +7,18 @@
   "document": "# Osprey Fulfillment Group \u2014 Ownership Note\n\nOsprey Fulfillment Group is owned by Anchorstone Capital.\n"
  },
  {
-  "key": "engagement:ai-value-backlog|for_client|client:osprey-fulfillment-group",
+  "key": "engagement:ops-value-review|for_client|client:osprey-fulfillment-group",
   "type": "for_client",
   "meta": false,
-  "claim": "the AI Value Backlog engagement was carried out for the client Osprey Fulfillment Group",
-  "document": "# Osprey Fulfillment Group \u2014 AI Value Backlog Retrospective\n\nMeridian Peak Advisors and Osprey Fulfillment Group held a retrospective covering the AI Value Backlog engagement's outcomes.\n"
+  "claim": "the Ops Value Review engagement was carried out for the client Osprey Fulfillment Group",
+  "document": "# Osprey Fulfillment Group \u2014 Ops Value Review Retrospective\n\nMeridian Peak Advisors and Osprey Fulfillment Group held a retrospective covering the Ops Value Review engagement's outcomes.\n"
  },
  {
-  "key": "engagement:ai-value-backlog|of_type|service_offering:ai-value-backlog",
+  "key": "engagement:ops-value-review|of_type|service_offering:ops-value-review",
   "type": "of_type",
   "meta": false,
-  "claim": "the AI Value Backlog engagement is an instance of the service offering AI Value Backlog",
-  "document": "# Osprey Fulfillment Group \u2014 AI Value Backlog Retrospective\n\nMeridian Peak Advisors and Osprey Fulfillment Group held a retrospective covering the AI Value Backlog engagement's outcomes.\n"
+  "claim": "the Ops Value Review engagement is an instance of the service offering Ops Value Review",
+  "document": "# Osprey Fulfillment Group \u2014 Ops Value Review Retrospective\n\nMeridian Peak Advisors and Osprey Fulfillment Group held a retrospective covering the Ops Value Review engagement's outcomes.\n"
  },
  {
   "key": "person:dax-okonkwo-reyes|worked_on|client:corundum-foods",
@@ -112,116 +112,116 @@
   "document": "# Halyard Precision \u2014 ERP Rollout Kickoff Notes\n\nDax Okonkwo-Reyes is the lead consultant on the ERP Rollout engagement that began March 1, 2026.\n\nThis engagement follows Meridian Peak Advisors' ERP Rollout service offering.\n"
  },
  {
-  "key": "engagement:vantable-systems-ai-value-backlog|for_client|client:vantable-systems",
+  "key": "engagement:vantable-systems-ops-value-review|for_client|client:vantable-systems",
   "type": "for_client",
   "meta": false,
-  "claim": "the AI Value Backlog engagement was carried out for the client Vantable Systems",
-  "document": "<!-- corpus_gen fallback: intended .docx, python-docx unavailable -->\n\n# Vantable Systems AI Value Backlog \u2014 Kickoff Notes\n\nThe delivery team will use Keboola to build the data pipelines for this engagement.\n\nVantable Systems already runs NetSuite as its core ERP platform.\n"
+  "claim": "the Ops Value Review engagement was carried out for the client Vantable Systems",
+  "document": "<!-- corpus_gen fallback: intended .docx, python-docx unavailable -->\n\n# Vantable Systems Ops Value Review \u2014 Kickoff Notes\n\nThe delivery team will use Keboola to build the data pipelines for this engagement.\n\nVantable Systems already runs NetSuite as its core ERP platform.\n"
  },
  {
-  "key": "engagement:vantable-systems-ai-value-backlog|used_tool|tool:keboola",
+  "key": "engagement:vantable-systems-ops-value-review|used_tool|tool:keboola",
   "type": "used_tool",
   "meta": false,
-  "claim": "the AI Value Backlog engagement used the tool Keboola",
-  "document": "<!-- corpus_gen fallback: intended .docx, python-docx unavailable -->\n\n# Vantable Systems AI Value Backlog \u2014 Kickoff Notes\n\nThe delivery team will use Keboola to build the data pipelines for this engagement.\n\nVantable Systems already runs NetSuite as its core ERP platform.\n"
+  "claim": "the Ops Value Review engagement used the tool Keboola",
+  "document": "<!-- corpus_gen fallback: intended .docx, python-docx unavailable -->\n\n# Vantable Systems Ops Value Review \u2014 Kickoff Notes\n\nThe delivery team will use Keboola to build the data pipelines for this engagement.\n\nVantable Systems already runs NetSuite as its core ERP platform.\n"
  },
  {
   "key": "client:vantable-systems|uses_technology|tool:netsuite",
   "type": "uses_technology",
   "meta": false,
   "claim": "Vantable Systems uses the technology NetSuite",
-  "document": "<!-- corpus_gen fallback: intended .docx, python-docx unavailable -->\n\n# Vantable Systems AI Value Backlog \u2014 Kickoff Notes\n\nThe delivery team will use Keboola to build the data pipelines for this engagement.\n\nVantable Systems already runs NetSuite as its core ERP platform.\n"
+  "document": "<!-- corpus_gen fallback: intended .docx, python-docx unavailable -->\n\n# Vantable Systems Ops Value Review \u2014 Kickoff Notes\n\nThe delivery team will use Keboola to build the data pipelines for this engagement.\n\nVantable Systems already runs NetSuite as its core ERP platform.\n"
  },
  {
   "key": "client:vantable-systems|in_industry|industry:manufacturing",
   "type": "in_industry",
   "meta": false,
   "claim": "Vantable Systems operates in the Manufacturing industry",
-  "document": "# Vantable Systems \u2014 AI Value Backlog SOW\n\nMeridian Peak Advisors will deliver the AI Value Backlog engagement for Vantable Systems, with a signed SOW date of November 3, 2025.\n\nVantable Systems is a PE-owned industrial manufacturer with an estimated $210M in annual revenue.\n\nVantable Systems operates in the Manufacturing industry.\n\nVantable Systems is a portfolio company of Anchorstone Capital.\n\nThis engagement is scoped as an AI Value Backlog under Meridian Peak Advisors' standard service catalog.\n\nPriya Shenvi is the Engagement Lead on the Vantable Systems AI Value Backlog engagement.\n\nPriya Shenvi brings deep Data Architecture experience to the engagement.\n\nThe AI Value Backlog identified $1.4M in annualized automation opportunity across three business units.\n"
+  "document": "# Vantable Systems \u2014 Ops Value Review SOW\n\nMeridian Peak Advisors will deliver the Ops Value Review engagement for Vantable Systems, with a signed SOW date of November 3, 2025.\n\nVantable Systems is a PE-owned industrial manufacturer with an estimated $210M in annual revenue.\n\nVantable Systems operates in the Manufacturing industry.\n\nVantable Systems is a portfolio company of Anchorstone Capital.\n\nThis engagement is scoped as an Ops Value Review under Meridian Peak Advisors' standard service catalog.\n\nPriya Shenvi is the Engagement Lead on the Vantable Systems Ops Value Review engagement.\n\nPriya Shenvi brings deep Data Architecture experience to the engagement.\n\nThe Ops Value Review identified $1.4M in annualized automation opportunity across three business units.\n"
  },
  {
   "key": "client:vantable-systems|owned_by|sponsor:anchorstone-capital",
   "type": "owned_by",
   "meta": false,
   "claim": "Vantable Systems is owned by Anchorstone Capital",
-  "document": "# Vantable Systems \u2014 AI Value Backlog SOW\n\nMeridian Peak Advisors will deliver the AI Value Backlog engagement for Vantable Systems, with a signed SOW date of November 3, 2025.\n\nVantable Systems is a PE-owned industrial manufacturer with an estimated $210M in annual revenue.\n\nVantable Systems operates in the Manufacturing industry.\n\nVantable Systems is a portfolio company of Anchorstone Capital.\n\nThis engagement is scoped as an AI Value Backlog under Meridian Peak Advisors' standard service catalog.\n\nPriya Shenvi is the Engagement Lead on the Vantable Systems AI Value Backlog engagement.\n\nPriya Shenvi brings deep Data Architecture experience to the engagement.\n\nThe AI Value Backlog identified $1.4M in annualized automation opportunity across three business units.\n"
+  "document": "# Vantable Systems \u2014 Ops Value Review SOW\n\nMeridian Peak Advisors will deliver the Ops Value Review engagement for Vantable Systems, with a signed SOW date of November 3, 2025.\n\nVantable Systems is a PE-owned industrial manufacturer with an estimated $210M in annual revenue.\n\nVantable Systems operates in the Manufacturing industry.\n\nVantable Systems is a portfolio company of Anchorstone Capital.\n\nThis engagement is scoped as an Ops Value Review under Meridian Peak Advisors' standard service catalog.\n\nPriya Shenvi is the Engagement Lead on the Vantable Systems Ops Value Review engagement.\n\nPriya Shenvi brings deep Data Architecture experience to the engagement.\n\nThe Ops Value Review identified $1.4M in annualized automation opportunity across three business units.\n"
  },
  {
-  "key": "engagement:vantable-systems-ai-value-backlog|of_type|service_offering:ai-value-backlog",
+  "key": "engagement:vantable-systems-ops-value-review|of_type|service_offering:ops-value-review",
   "type": "of_type",
   "meta": false,
-  "claim": "the AI Value Backlog engagement is an instance of the service offering AI Value Backlog",
-  "document": "# Vantable Systems \u2014 AI Value Backlog SOW\n\nMeridian Peak Advisors will deliver the AI Value Backlog engagement for Vantable Systems, with a signed SOW date of November 3, 2025.\n\nVantable Systems is a PE-owned industrial manufacturer with an estimated $210M in annual revenue.\n\nVantable Systems operates in the Manufacturing industry.\n\nVantable Systems is a portfolio company of Anchorstone Capital.\n\nThis engagement is scoped as an AI Value Backlog under Meridian Peak Advisors' standard service catalog.\n\nPriya Shenvi is the Engagement Lead on the Vantable Systems AI Value Backlog engagement.\n\nPriya Shenvi brings deep Data Architecture experience to the engagement.\n\nThe AI Value Backlog identified $1.4M in annualized automation opportunity across three business units.\n"
+  "claim": "the Ops Value Review engagement is an instance of the service offering Ops Value Review",
+  "document": "# Vantable Systems \u2014 Ops Value Review SOW\n\nMeridian Peak Advisors will deliver the Ops Value Review engagement for Vantable Systems, with a signed SOW date of November 3, 2025.\n\nVantable Systems is a PE-owned industrial manufacturer with an estimated $210M in annual revenue.\n\nVantable Systems operates in the Manufacturing industry.\n\nVantable Systems is a portfolio company of Anchorstone Capital.\n\nThis engagement is scoped as an Ops Value Review under Meridian Peak Advisors' standard service catalog.\n\nPriya Shenvi is the Engagement Lead on the Vantable Systems Ops Value Review engagement.\n\nPriya Shenvi brings deep Data Architecture experience to the engagement.\n\nThe Ops Value Review identified $1.4M in annualized automation opportunity across three business units.\n"
  },
  {
-  "key": "person:priya-shenvi|worked_on|engagement:vantable-systems-ai-value-backlog",
+  "key": "person:priya-shenvi|worked_on|engagement:vantable-systems-ops-value-review",
   "type": "worked_on",
   "meta": false,
-  "claim": "Priya Shenvi worked on the AI Value Backlog engagement",
-  "document": "# Vantable Systems \u2014 AI Value Backlog SOW\n\nMeridian Peak Advisors will deliver the AI Value Backlog engagement for Vantable Systems, with a signed SOW date of November 3, 2025.\n\nVantable Systems is a PE-owned industrial manufacturer with an estimated $210M in annual revenue.\n\nVantable Systems operates in the Manufacturing industry.\n\nVantable Systems is a portfolio company of Anchorstone Capital.\n\nThis engagement is scoped as an AI Value Backlog under Meridian Peak Advisors' standard service catalog.\n\nPriya Shenvi is the Engagement Lead on the Vantable Systems AI Value Backlog engagement.\n\nPriya Shenvi brings deep Data Architecture experience to the engagement.\n\nThe AI Value Backlog identified $1.4M in annualized automation opportunity across three business units.\n"
+  "claim": "Priya Shenvi worked on the Ops Value Review engagement",
+  "document": "# Vantable Systems \u2014 Ops Value Review SOW\n\nMeridian Peak Advisors will deliver the Ops Value Review engagement for Vantable Systems, with a signed SOW date of November 3, 2025.\n\nVantable Systems is a PE-owned industrial manufacturer with an estimated $210M in annual revenue.\n\nVantable Systems operates in the Manufacturing industry.\n\nVantable Systems is a portfolio company of Anchorstone Capital.\n\nThis engagement is scoped as an Ops Value Review under Meridian Peak Advisors' standard service catalog.\n\nPriya Shenvi is the Engagement Lead on the Vantable Systems Ops Value Review engagement.\n\nPriya Shenvi brings deep Data Architecture experience to the engagement.\n\nThe Ops Value Review identified $1.4M in annualized automation opportunity across three business units.\n"
  },
  {
   "key": "person:priya-shenvi|has_skill|skill:data-architecture",
   "type": "has_skill",
   "meta": false,
   "claim": "Priya Shenvi has the skill Data Architecture",
-  "document": "# Vantable Systems \u2014 AI Value Backlog SOW\n\nMeridian Peak Advisors will deliver the AI Value Backlog engagement for Vantable Systems, with a signed SOW date of November 3, 2025.\n\nVantable Systems is a PE-owned industrial manufacturer with an estimated $210M in annual revenue.\n\nVantable Systems operates in the Manufacturing industry.\n\nVantable Systems is a portfolio company of Anchorstone Capital.\n\nThis engagement is scoped as an AI Value Backlog under Meridian Peak Advisors' standard service catalog.\n\nPriya Shenvi is the Engagement Lead on the Vantable Systems AI Value Backlog engagement.\n\nPriya Shenvi brings deep Data Architecture experience to the engagement.\n\nThe AI Value Backlog identified $1.4M in annualized automation opportunity across three business units.\n"
+  "document": "# Vantable Systems \u2014 Ops Value Review SOW\n\nMeridian Peak Advisors will deliver the Ops Value Review engagement for Vantable Systems, with a signed SOW date of November 3, 2025.\n\nVantable Systems is a PE-owned industrial manufacturer with an estimated $210M in annual revenue.\n\nVantable Systems operates in the Manufacturing industry.\n\nVantable Systems is a portfolio company of Anchorstone Capital.\n\nThis engagement is scoped as an Ops Value Review under Meridian Peak Advisors' standard service catalog.\n\nPriya Shenvi is the Engagement Lead on the Vantable Systems Ops Value Review engagement.\n\nPriya Shenvi brings deep Data Architecture experience to the engagement.\n\nThe Ops Value Review identified $1.4M in annualized automation opportunity across three business units.\n"
  },
  {
-  "key": "engagement:ai-value-backlog-osprey|for_client|client:osprey-fulfillment-group",
+  "key": "engagement:ops-value-review-osprey|for_client|client:osprey-fulfillment-group",
   "type": "for_client",
   "meta": false,
-  "claim": "the AI Value Backlog engagement was carried out for the client Osprey Fulfillment Group",
-  "document": "<!-- corpus_gen fallback: intended .pptx, python-pptx unavailable -->\n\n# Osprey Fulfillment \u2014 AI Value Backlog Delivery\n\n## Slide 1\n\nMeridian Peak Advisors kicked off the AI Value Backlog engagement for Osprey Fulfillment Group in February 2026.\n\n## Slide 2\n\nOsprey Fulfillment Group operates in the Logistics industry.\n\n## Slide 3\n\nThis work follows Meridian Peak Advisors' standard AI Value Backlog service offering.\n\n## Slide 4\n\nConsolidating fulfillment reporting onto Snowflake cut month-end close by four days.\n\n## Slide 5\n\nThe delivery team used Keboola for the underlying data integration work.\n"
+  "claim": "the Ops Value Review engagement was carried out for the client Osprey Fulfillment Group",
+  "document": "<!-- corpus_gen fallback: intended .pptx, python-pptx unavailable -->\n\n# Osprey Fulfillment \u2014 Ops Value Review Delivery\n\n## Slide 1\n\nMeridian Peak Advisors kicked off the Ops Value Review engagement for Osprey Fulfillment Group in February 2026.\n\n## Slide 2\n\nOsprey Fulfillment Group operates in the Logistics industry.\n\n## Slide 3\n\nThis work follows Meridian Peak Advisors' standard Ops Value Review service offering.\n\n## Slide 4\n\nConsolidating fulfillment reporting onto Snowflake cut month-end close by four days.\n\n## Slide 5\n\nThe delivery team used Keboola for the underlying data integration work.\n"
  },
  {
   "key": "client:osprey-fulfillment-group|owned_by|sponsor:meridian-peak-advisors",
   "type": "owned_by",
   "meta": false,
   "claim": "Osprey Fulfillment Group is owned by Meridian Peak Advisors",
-  "document": "<!-- corpus_gen fallback: intended .pptx, python-pptx unavailable -->\n\n# Osprey Fulfillment \u2014 AI Value Backlog Delivery\n\n## Slide 1\n\nMeridian Peak Advisors kicked off the AI Value Backlog engagement for Osprey Fulfillment Group in February 2026.\n\n## Slide 2\n\nOsprey Fulfillment Group operates in the Logistics industry.\n\n## Slide 3\n\nThis work follows Meridian Peak Advisors' standard AI Value Backlog service offering.\n\n## Slide 4\n\nConsolidating fulfillment reporting onto Snowflake cut month-end close by four days.\n\n## Slide 5\n\nThe delivery team used Keboola for the underlying data integration work.\n"
+  "document": "<!-- corpus_gen fallback: intended .pptx, python-pptx unavailable -->\n\n# Osprey Fulfillment \u2014 Ops Value Review Delivery\n\n## Slide 1\n\nMeridian Peak Advisors kicked off the Ops Value Review engagement for Osprey Fulfillment Group in February 2026.\n\n## Slide 2\n\nOsprey Fulfillment Group operates in the Logistics industry.\n\n## Slide 3\n\nThis work follows Meridian Peak Advisors' standard Ops Value Review service offering.\n\n## Slide 4\n\nConsolidating fulfillment reporting onto Snowflake cut month-end close by four days.\n\n## Slide 5\n\nThe delivery team used Keboola for the underlying data integration work.\n"
  },
  {
   "key": "client:osprey-fulfillment-group|in_industry|industry:logistics",
   "type": "in_industry",
   "meta": false,
   "claim": "Osprey Fulfillment Group operates in the Logistics industry",
-  "document": "<!-- corpus_gen fallback: intended .pptx, python-pptx unavailable -->\n\n# Osprey Fulfillment \u2014 AI Value Backlog Delivery\n\n## Slide 1\n\nMeridian Peak Advisors kicked off the AI Value Backlog engagement for Osprey Fulfillment Group in February 2026.\n\n## Slide 2\n\nOsprey Fulfillment Group operates in the Logistics industry.\n\n## Slide 3\n\nThis work follows Meridian Peak Advisors' standard AI Value Backlog service offering.\n\n## Slide 4\n\nConsolidating fulfillment reporting onto Snowflake cut month-end close by four days.\n\n## Slide 5\n\nThe delivery team used Keboola for the underlying data integration work.\n"
+  "document": "<!-- corpus_gen fallback: intended .pptx, python-pptx unavailable -->\n\n# Osprey Fulfillment \u2014 Ops Value Review Delivery\n\n## Slide 1\n\nMeridian Peak Advisors kicked off the Ops Value Review engagement for Osprey Fulfillment Group in February 2026.\n\n## Slide 2\n\nOsprey Fulfillment Group operates in the Logistics industry.\n\n## Slide 3\n\nThis work follows Meridian Peak Advisors' standard Ops Value Review service offering.\n\n## Slide 4\n\nConsolidating fulfillment reporting onto Snowflake cut month-end close by four days.\n\n## Slide 5\n\nThe delivery team used Keboola for the underlying data integration work.\n"
  },
  {
-  "key": "engagement:ai-value-backlog-osprey|of_type|service_offering:ai-value-backlog",
+  "key": "engagement:ops-value-review-osprey|of_type|service_offering:ops-value-review",
   "type": "of_type",
   "meta": false,
-  "claim": "the AI Value Backlog engagement is an instance of the service offering AI Value Backlog",
-  "document": "<!-- corpus_gen fallback: intended .pptx, python-pptx unavailable -->\n\n# Osprey Fulfillment \u2014 AI Value Backlog Delivery\n\n## Slide 1\n\nMeridian Peak Advisors kicked off the AI Value Backlog engagement for Osprey Fulfillment Group in February 2026.\n\n## Slide 2\n\nOsprey Fulfillment Group operates in the Logistics industry.\n\n## Slide 3\n\nThis work follows Meridian Peak Advisors' standard AI Value Backlog service offering.\n\n## Slide 4\n\nConsolidating fulfillment reporting onto Snowflake cut month-end close by four days.\n\n## Slide 5\n\nThe delivery team used Keboola for the underlying data integration work.\n"
+  "claim": "the Ops Value Review engagement is an instance of the service offering Ops Value Review",
+  "document": "<!-- corpus_gen fallback: intended .pptx, python-pptx unavailable -->\n\n# Osprey Fulfillment \u2014 Ops Value Review Delivery\n\n## Slide 1\n\nMeridian Peak Advisors kicked off the Ops Value Review engagement for Osprey Fulfillment Group in February 2026.\n\n## Slide 2\n\nOsprey Fulfillment Group operates in the Logistics industry.\n\n## Slide 3\n\nThis work follows Meridian Peak Advisors' standard Ops Value Review service offering.\n\n## Slide 4\n\nConsolidating fulfillment reporting onto Snowflake cut month-end close by four days.\n\n## Slide 5\n\nThe delivery team used Keboola for the underlying data integration work.\n"
  },
  {
-  "key": "engagement:ai-value-backlog-osprey|has_finding|finding:consolidate-fulfillment-reporting-snowflake",
+  "key": "engagement:ops-value-review-osprey|has_finding|finding:consolidate-fulfillment-reporting-snowflake",
   "type": "has_finding",
   "meta": false,
-  "claim": "the AI Value Backlog engagement produced the finding \"Consolidating fulfillment reporting onto Snowflake cut month-end close by four days\"",
-  "document": "<!-- corpus_gen fallback: intended .pptx, python-pptx unavailable -->\n\n# Osprey Fulfillment \u2014 AI Value Backlog Delivery\n\n## Slide 1\n\nMeridian Peak Advisors kicked off the AI Value Backlog engagement for Osprey Fulfillment Group in February 2026.\n\n## Slide 2\n\nOsprey Fulfillment Group operates in the Logistics industry.\n\n## Slide 3\n\nThis work follows Meridian Peak Advisors' standard AI Value Backlog service offering.\n\n## Slide 4\n\nConsolidating fulfillment reporting onto Snowflake cut month-end close by four days.\n\n## Slide 5\n\nThe delivery team used Keboola for the underlying data integration work.\n"
+  "claim": "the Ops Value Review engagement produced the finding \"Consolidating fulfillment reporting onto Snowflake cut month-end close by four days\"",
+  "document": "<!-- corpus_gen fallback: intended .pptx, python-pptx unavailable -->\n\n# Osprey Fulfillment \u2014 Ops Value Review Delivery\n\n## Slide 1\n\nMeridian Peak Advisors kicked off the Ops Value Review engagement for Osprey Fulfillment Group in February 2026.\n\n## Slide 2\n\nOsprey Fulfillment Group operates in the Logistics industry.\n\n## Slide 3\n\nThis work follows Meridian Peak Advisors' standard Ops Value Review service offering.\n\n## Slide 4\n\nConsolidating fulfillment reporting onto Snowflake cut month-end close by four days.\n\n## Slide 5\n\nThe delivery team used Keboola for the underlying data integration work.\n"
  },
  {
-  "key": "engagement:ai-value-backlog-osprey|used_tool|tool:snowflake",
+  "key": "engagement:ops-value-review-osprey|used_tool|tool:snowflake",
   "type": "used_tool",
   "meta": false,
-  "claim": "the AI Value Backlog engagement used the tool Snowflake",
-  "document": "<!-- corpus_gen fallback: intended .pptx, python-pptx unavailable -->\n\n# Osprey Fulfillment \u2014 AI Value Backlog Delivery\n\n## Slide 1\n\nMeridian Peak Advisors kicked off the AI Value Backlog engagement for Osprey Fulfillment Group in February 2026.\n\n## Slide 2\n\nOsprey Fulfillment Group operates in the Logistics industry.\n\n## Slide 3\n\nThis work follows Meridian Peak Advisors' standard AI Value Backlog service offering.\n\n## Slide 4\n\nConsolidating fulfillment reporting onto Snowflake cut month-end close by four days.\n\n## Slide 5\n\nThe delivery team used Keboola for the underlying data integration work.\n"
+  "claim": "the Ops Value Review engagement used the tool Snowflake",
+  "document": "<!-- corpus_gen fallback: intended .pptx, python-pptx unavailable -->\n\n# Osprey Fulfillment \u2014 Ops Value Review Delivery\n\n## Slide 1\n\nMeridian Peak Advisors kicked off the Ops Value Review engagement for Osprey Fulfillment Group in February 2026.\n\n## Slide 2\n\nOsprey Fulfillment Group operates in the Logistics industry.\n\n## Slide 3\n\nThis work follows Meridian Peak Advisors' standard Ops Value Review service offering.\n\n## Slide 4\n\nConsolidating fulfillment reporting onto Snowflake cut month-end close by four days.\n\n## Slide 5\n\nThe delivery team used Keboola for the underlying data integration work.\n"
  },
  {
-  "key": "engagement:ai-value-backlog-osprey|used_tool|tool:keboola",
+  "key": "engagement:ops-value-review-osprey|used_tool|tool:keboola",
   "type": "used_tool",
   "meta": false,
-  "claim": "the AI Value Backlog engagement used the tool Keboola",
-  "document": "<!-- corpus_gen fallback: intended .pptx, python-pptx unavailable -->\n\n# Osprey Fulfillment \u2014 AI Value Backlog Delivery\n\n## Slide 1\n\nMeridian Peak Advisors kicked off the AI Value Backlog engagement for Osprey Fulfillment Group in February 2026.\n\n## Slide 2\n\nOsprey Fulfillment Group operates in the Logistics industry.\n\n## Slide 3\n\nThis work follows Meridian Peak Advisors' standard AI Value Backlog service offering.\n\n## Slide 4\n\nConsolidating fulfillment reporting onto Snowflake cut month-end close by four days.\n\n## Slide 5\n\nThe delivery team used Keboola for the underlying data integration work.\n"
+  "claim": "the Ops Value Review engagement used the tool Keboola",
+  "document": "<!-- corpus_gen fallback: intended .pptx, python-pptx unavailable -->\n\n# Osprey Fulfillment \u2014 Ops Value Review Delivery\n\n## Slide 1\n\nMeridian Peak Advisors kicked off the Ops Value Review engagement for Osprey Fulfillment Group in February 2026.\n\n## Slide 2\n\nOsprey Fulfillment Group operates in the Logistics industry.\n\n## Slide 3\n\nThis work follows Meridian Peak Advisors' standard Ops Value Review service offering.\n\n## Slide 4\n\nConsolidating fulfillment reporting onto Snowflake cut month-end close by four days.\n\n## Slide 5\n\nThe delivery team used Keboola for the underlying data integration work.\n"
  },
  {
-  "key": "engagement:ai-value-backlog-osprey|part_of|document:58910be38fe74735",
+  "key": "engagement:ops-value-review-osprey|part_of|document:64c7364333f14677",
   "type": "part_of",
   "meta": false,
-  "claim": "the document AI Value Backlog belongs to the 58910be38fe74735 engagement",
-  "document": "<!-- corpus_gen fallback: intended .pptx, python-pptx unavailable -->\n\n# Osprey Fulfillment \u2014 AI Value Backlog Delivery\n\n## Slide 1\n\nMeridian Peak Advisors kicked off the AI Value Backlog engagement for Osprey Fulfillment Group in February 2026.\n\n## Slide 2\n\nOsprey Fulfillment Group operates in the Logistics industry.\n\n## Slide 3\n\nThis work follows Meridian Peak Advisors' standard AI Value Backlog service offering.\n\n## Slide 4\n\nConsolidating fulfillment reporting onto Snowflake cut month-end close by four days.\n\n## Slide 5\n\nThe delivery team used Keboola for the underlying data integration work.\n"
+  "claim": "the document Ops Value Review belongs to the 64c7364333f14677 engagement",
+  "document": "<!-- corpus_gen fallback: intended .pptx, python-pptx unavailable -->\n\n# Osprey Fulfillment \u2014 Ops Value Review Delivery\n\n## Slide 1\n\nMeridian Peak Advisors kicked off the Ops Value Review engagement for Osprey Fulfillment Group in February 2026.\n\n## Slide 2\n\nOsprey Fulfillment Group operates in the Logistics industry.\n\n## Slide 3\n\nThis work follows Meridian Peak Advisors' standard Ops Value Review service offering.\n\n## Slide 4\n\nConsolidating fulfillment reporting onto Snowflake cut month-end close by four days.\n\n## Slide 5\n\nThe delivery team used Keboola for the underlying data integration work.\n"
  },
  {
   "key": "engagement:erp-rollout|for_client|client:halyard-precision-manufacturing",
@@ -259,11 +259,11 @@
   "document": "# Intern\u00ed pozn\u00e1mka \u2014 datov\u00fd workshop\n\nTom\u00e1\u0161 Padr\u00e1k vedl intern\u00ed workshop o datov\u00e9 architektu\u0159e pro t\u00fdm Corundum Foods.\n"
  },
  {
-  "key": "engagement:osprey-fulfillment-group-ai-value-backlog|for_client|client:osprey-fulfillment-group",
+  "key": "engagement:osprey-fulfillment-group-ops-value-review|for_client|client:osprey-fulfillment-group",
   "type": "for_client",
   "meta": false,
-  "claim": "the Osprey Fulfillment Group AI Value Backlog engagement was carried out for the client Osprey Fulfillment Group",
-  "document": "<!-- corpus_gen fallback: intended .xlsx, openpyxl unavailable -->\n\n# Osprey Fulfillment Group \u2014 AI Value Backlog Pricing\n\n| # | Line |\n|---|---|\n| 1 | The Osprey Fulfillment Group AI Value Backlog engagement is priced at $412,000. |\n"
+  "claim": "the Osprey Fulfillment Group Ops Value Review engagement was carried out for the client Osprey Fulfillment Group",
+  "document": "<!-- corpus_gen fallback: intended .xlsx, openpyxl unavailable -->\n\n# Osprey Fulfillment Group \u2014 Ops Value Review Pricing\n\n| # | Line |\n|---|---|\n| 1 | The Osprey Fulfillment Group Ops Value Review engagement is priced at $412,000. |\n"
  },
  {
   "key": "engagement:corundum-foods-inc-phase-2|for_client|client:corundum-foods-inc",

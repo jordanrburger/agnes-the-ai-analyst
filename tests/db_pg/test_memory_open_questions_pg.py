@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from src.corporate_memory.scope import MemoryReader
+
 import time
 from datetime import UTC, datetime
 
@@ -106,7 +108,7 @@ def test_answering_writes_a_signal_that_becomes_a_proposal(open_world):
 
     stats = run_improvement(Scripted(), deadline=time.monotonic() + 60, direct_only=True)
     assert stats["direct_signals"] == 1 and len(stats["proposal_ids"]) == 1
-    proposal = improvement_proposals_repo().get(stats["proposal_ids"][0])
+    proposal = improvement_proposals_repo().get(stats["proposal_ids"][0], reader=MemoryReader.organisation())
     assert [(e["source"], e["thread_id"]) for e in proposal["evidence"]] == [("open_question", question.question_id)]
 
 

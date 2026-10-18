@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from src.corporate_memory.scope import MemoryReader
+
 import time
 from pathlib import Path
 from types import SimpleNamespace
@@ -148,7 +150,7 @@ def _candidate_payload(statement, audience="all"):
         "statement": statement,
         "entities": [],
         "domain_ids": ["md_company"],
-        "audience": audience,
+        "scope": audience,
         "conflict_item_ids": [],
     }
 
@@ -271,7 +273,49 @@ def test_an_open_evaluation_reaches_no_consumer(world, monkeypatch):
     leaks, misses, lesson_probes = _probe_lessons(world)
     assert leaks == [], f"leak rate {len(leaks)}/{lesson_probes}: {leaks}"
     assert misses == [], f"undelivered {len(misses)}/{lesson_probes}: {misses}"
-    assert all(proposals.get(p["id"])["status"] == "evaluating" for p in claimed)
+    assert all(proposals.get(p["id"], reader=MemoryReader.organisation())["status"] == "evaluating" for p in claimed)
+
+
+def test_a_staff_domain_proposal_gets_a_verdict_and_reaches_no_real_session(world, monkeypatch, tmp_path):
+    from app.chat.memory_rules import materialize_memory_rules
+    from src.corporate_memory.check_runner import Catalog, run_checks
+    from src.repositories import improvement_proposals_repo, memory_checks_repo
+
+    _check_runner(world, monkeypatch)
+    marker = "STAFFCAND"
+    query = "finance close packs lock"
+    payroll = _lesson("payroll-close-day")
+    proposal = improvement_proposals_repo().create(
+        action="create",
+        subject="close packs",
+        payload={**_candidate_payload(f"{marker} Finance close packs lock at noon."), "domain_ids": ["md_finance"]},
+    )
+    leaks, probed = [], []
+
+    def probe(_call, session_id):
+        attempt = memory_checks_repo().attempt_for_session(session_id, reader=MemoryReader.organisation())
+        assert payroll["item_id"] in attempt["detail"]["delivered_ids"]
+        if attempt["arm"] != "candidate":
+            return
+        probed.append(session_id)
+        for user_id in SLICE["users"]:
+            texts = {**consumer_texts(world, user_id), "knowledge_search": _search_text(world, user_id, query)}
+            leaks.extend((user_id, consumer) for consumer, text in texts.items() if marker in text)
+        workspace = tmp_path / f"runner-{session_id}"
+        materialize_memory_rules(RUNNER, workspace)
+        runner_files = [p.read_text(encoding="utf-8") for p in workspace.rglob("*") if p.is_file()]
+        leaks.extend(("runner", "sandbox") for body in runner_files if marker in body or payroll["marker"] in body)
+
+    executor = RecordedTurnExecutor(marker=marker, right="lock at noon", wrong="no idea", on_call=probe)
+    run_checks(
+        executor=executor,
+        extractor=DraftingExtractor(states_claim_when="lock at noon"),
+        deadline=time.monotonic() + 3600,
+        catalog=Catalog(tables=frozenset(), metrics=frozenset()),
+    )
+    evaluation = memory_checks_repo().latest_evaluation(proposal["id"], reader=MemoryReader.organisation())
+    assert evaluation["status"] == "verified", evaluation
+    assert probed and leaks == []
 
 
 def test_a_group_proposal_is_never_run(world, monkeypatch, tmp_path):
@@ -298,9 +342,9 @@ def test_a_group_proposal_is_never_run(world, monkeypatch, tmp_path):
         deadline=time.monotonic() + 3600,
         catalog=Catalog(tables=frozenset(), metrics=frozenset()),
     )
-    evaluation = memory_checks_repo().latest_evaluation(proposal["id"])
+    evaluation = memory_checks_repo().latest_evaluation(proposal["id"], reader=MemoryReader.organisation())
     assert (evaluation["status"], evaluation["reason"]) == ("unverified", "audience_not_checkable")
-    assert improvement_proposals_repo().get(proposal["id"])["status"] == "unverified"
+    assert improvement_proposals_repo().get(proposal["id"], reader=MemoryReader.organisation())["status"] == "unverified"
     assert executor.calls == 0 and extractor.calls == 0
     with get_engine().connect() as conn:
         assert conn.execute(sa.text("SELECT count(*) FROM llm_calls")).scalar() == 0
@@ -309,7 +353,7 @@ def test_a_group_proposal_is_never_run(world, monkeypatch, tmp_path):
     _register_attempt(proposal, "chk-group-base", arm="baseline", evaluation=evaluation)
     assert _runner_rules("chk-group") is None
     assert _runner_rules("chk-group-base") is None
-    assert memory_checks_repo().attempt_for_session("chk-group")["rules_fingerprint"] is None
+    assert memory_checks_repo().attempt_for_session("chk-group", reader=MemoryReader.organisation())["rules_fingerprint"] is None
 
     workspace = tmp_path / "runner-workspace"
     materialize_memory_rules(RUNNER, workspace)

@@ -8,6 +8,8 @@ from types import SimpleNamespace
 import pytest
 import yaml
 
+pytestmark = pytest.mark.pg_only
+
 SP_MARKERS = ("spcanary", "spmixed", "spnameleg")
 
 UP_EXPECTED = {
@@ -62,8 +64,6 @@ def _pat(user_id: str, email: str, surface: str) -> str:
 
 @pytest.fixture
 def world(state_backend, seeded_app_both, monkeypatch, tmp_path):
-    if state_backend != "pg":
-        pytest.skip("SharePoint read scope is Postgres-only (A3)")
     monkeypatch.setenv("AGNES_GRAPH_ENABLED", "1")
 
     from app.auth.jwt import create_access_token
@@ -173,7 +173,7 @@ def world(state_backend, seeded_app_both, monkeypatch, tmp_path):
             title=item_id,
             statement=f"{item_id} statement",
             entities=[],
-            audience="all",
+            scope="all",
             domain_ids=[],
             provenance="proposal",
             proposal_id=None,

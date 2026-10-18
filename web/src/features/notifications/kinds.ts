@@ -37,6 +37,7 @@ const KINDS: Record<string, KindStyle> = {
   agent_share_declined: { label: 'Agent sharing', glyph: 'agent', tone: 'agent' },
   agent_share_changed: { label: 'Agent sharing', glyph: 'agent', tone: 'agent' },
   agent_shared_with_you: { label: 'Agent sharing', glyph: 'agent', tone: 'agent' },
+  memory_auto_default: { label: 'What Agnes remembers', glyph: 'memory', tone: 'memory' },
 }
 
 const ADMIN_QUEUES: Record<string, KindStyle> = {
@@ -46,7 +47,15 @@ const ADMIN_QUEUES: Record<string, KindStyle> = {
   memory_items: { label: 'Corporate Memory', glyph: 'memory', tone: 'memory' },
   studio_suggestions: { label: 'Studio suggestion', glyph: 'bulb', tone: 'neutral' },
   issue_reports: { label: 'Issue report', glyph: 'flag', tone: 'neutral' },
+  semantic_findings: { label: 'Semantic finding', glyph: 'metric', tone: 'neutral' },
+  semantic_reports: { label: 'Wrong-answer report', glyph: 'flag', tone: 'neutral' },
+  certification_requests: { label: 'Certification request', glyph: 'metric', tone: 'neutral' },
+  source_gaps: { label: 'Source gaps', glyph: 'memory', tone: 'memory' },
+  open_questions: { label: 'Open questions', glyph: 'memory', tone: 'memory' },
+  memory_review: { label: 'Memory review', glyph: 'memory', tone: 'memory' },
 }
+
+const ROLLED_UP_QUEUES = new Set(['source_gaps', 'open_questions', 'memory_review'])
 
 export const QUEUE_GROUP_LABELS: Record<string, string> = {
   store_submissions: 'Store submissions',
@@ -55,6 +64,12 @@ export const QUEUE_GROUP_LABELS: Record<string, string> = {
   memory_items: 'Corporate Memory',
   studio_suggestions: 'Studio suggestions',
   issue_reports: 'Issue reports',
+  semantic_findings: 'Semantic findings',
+  semantic_reports: 'Wrong-answer reports',
+  certification_requests: 'Certification requests',
+  source_gaps: 'Source gaps',
+  open_questions: 'Open questions',
+  memory_review: 'Memory review',
 }
 
 const QUEUE_NOUNS: Record<string, [string, string]> = {
@@ -64,6 +79,9 @@ const QUEUE_NOUNS: Record<string, [string, string]> = {
   memory_items: ['Corporate Memory item', 'Corporate Memory items'],
   studio_suggestions: ['Studio suggestion', 'Studio suggestions'],
   issue_reports: ['issue report', 'issue reports'],
+  semantic_findings: ['semantic finding', 'semantic findings'],
+  semantic_reports: ['wrong-answer report', 'wrong-answer reports'],
+  certification_requests: ['certification request', 'certification requests'],
 }
 
 export function olderLabel(queue: string, count: number | null): string {
@@ -83,6 +101,15 @@ const QUEUE_URLS: [string, string][] = [
   ['/admin/studio', 'studio_suggestions'],
   ['/admin/issues', 'issue_reports'],
 ]
+
+export function isRolledUp(item: { kind: string; target_type?: string | null }): boolean {
+  return item.kind === 'admin_queue' && ROLLED_UP_QUEUES.has(item.target_type ?? '')
+}
+
+export function rolledUpCount(item: { title: string }): number | null {
+  const match = /\d+/.exec(item.title)
+  return match ? Number(match[0]) : null
+}
 
 export function isBacklog(item: { kind: string; target_type?: string | null }): boolean {
   return item.kind === 'admin_queue' && item.target_type === 'admin_queue'
@@ -130,6 +157,11 @@ export function kindStyle(kind: string, targetType?: string | null): KindStyle {
 
 const QUEUE_AREAS: [string, string][] = [
   ['/admin/store/lint', 'Store lint'],
+  ['/admin/improvement/source-gaps', 'Source gaps'],
+  ['/admin/improvement/questions', 'Open knowledge questions'],
+  ['/admin/improvement', 'Improvement'],
+  ['/admin/semantic-layer', 'Semantic layer'],
+  ['/metric-catalog/requests', 'Certification requests'],
   ['/admin/store', 'Store'],
   ['/admin/corporate-memory', 'Corporate Memory'],
   ['/admin/studio', 'Studio'],

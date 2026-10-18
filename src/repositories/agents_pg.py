@@ -28,6 +28,7 @@ _UPDATABLE = frozenset(
         "tables_mode",
         "memory_mode",
         "memory_write_mode",
+        "graph_mode",
         # v110 paper-theme agent-builder superset (knowledge/plugins/surfaces
         # are JSON text the caller encodes).
         "role",
@@ -67,6 +68,7 @@ class AgentsPgRepository:
         memory_mode: str = "all",
         memory_write_mode: str = "propose",
         is_default: bool = False,
+        graph_mode: str = "all",
         # v110 paper-theme agent-builder superset. knowledge/plugins/surfaces
         # are opaque JSON text the caller encodes; None falls back to the
         # column DEFAULT.
@@ -86,13 +88,13 @@ class AgentsPgRepository:
                     INSERT INTO agents
                       (id, owner_user_id, name, slug, description, system_prompt, model,
                        token_budget_monthly, plugins_mode, connections_mode, tables_mode,
-                       memory_mode, memory_write_mode, is_default,
+                       memory_mode, memory_write_mode, is_default, graph_mode,
                        role, tone, greeting, knowledge, plugins, surfaces, status,
                        created_at, updated_at)
                     VALUES
                       (:id, :owner_user_id, :name, :slug, :description, :system_prompt, :model,
                        :token_budget_monthly, :plugins_mode, :connections_mode, :tables_mode,
-                       :memory_mode, :memory_write_mode, :is_default,
+                       :memory_mode, :memory_write_mode, :is_default, :graph_mode,
                        COALESCE(:role, ''), COALESCE(:tone, 'concise'), COALESCE(:greeting, ''),
                        COALESCE(:knowledge, '[]'), COALESCE(:plugins, '[]'), COALESCE(:surfaces, '{}'),
                        COALESCE(:status, 'draft'), :created_at, :updated_at)
@@ -113,6 +115,7 @@ class AgentsPgRepository:
                     "memory_mode": memory_mode,
                     "memory_write_mode": memory_write_mode,
                     "is_default": is_default,
+                    "graph_mode": graph_mode,
                     "role": role,
                     "tone": tone,
                     "greeting": greeting,
@@ -264,6 +267,13 @@ class AgentsPgRepository:
                 {"deleted_at": datetime.now(timezone.utc), "id": agent_id},
             )
 
+    def clear_memory_auto_notice(self, agent_id: str) -> None:
+        with self._engine.begin() as conn:
+            conn.execute(
+                sa.text("UPDATE agents SET memory_auto_notice_at = NULL WHERE id = :id"),
+                {"id": agent_id},
+            )
+
     def _free_default_slug(self, owner_user_id: str) -> str:
         """First unused slug in ``default``, ``default-2``, ``default-3``, …
 
@@ -359,7 +369,7 @@ class AgentsPgRepository:
                     "INSERT INTO agents (id, owner_user_id, name, slug, plugins_mode, connections_mode, "
                     "tables_mode, memory_mode, memory_write_mode, is_default, role, tone, greeting, knowledge, "
                     "plugins, surfaces, status, created_at, updated_at) VALUES (:id, :owner, 'Default', :slug, "
-                    "'all', 'all', 'all', 'all', 'propose', TRUE, '', 'concise', '', '[]', '[]', '{}', 'ready', "
+                    "'all', 'all', 'all', 'all', 'auto', TRUE, '', 'concise', '', '[]', '[]', '{}', 'ready', "
                     ":now, :now)"
                 ),
                 {"id": agent_id, "owner": owner_user_id, "slug": slug, "now": now},

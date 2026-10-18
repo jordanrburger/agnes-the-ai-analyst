@@ -32,7 +32,7 @@ from __future__ import annotations
 
 import logging
 import time
-from typing import Optional
+from typing import Any, Optional
 
 import duckdb
 from fastapi import Depends, HTTPException, Request, status
@@ -742,6 +742,53 @@ def require_graph_enabled() -> None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="facts_disabled")
 
 
+def caller_agent_id(caller: Any, token_payload: dict | None) -> str | None:
+    from app.auth.session_principal import AgentPrincipal
+
+    if isinstance(caller, AgentPrincipal):
+        return caller.agent_id or None
+    payload = token_payload or {}
+    if payload.get("typ") == "agent_pat":
+        return payload.get("agent_id") or None
+    session_id = payload.get("chat_session_id")
+    if not session_id:
+        return None
+    from src.repositories import chat_session_repo
+
+    session = chat_session_repo().get_session(str(session_id))
+    return getattr(session, "agent_id", None) or None
+
+
+def request_agent_id(request: Request, user: Any) -> str | None:
+    return caller_agent_id(user, getattr(request.state, "token_payload", None))
+
+
+def agent_graph_disabled(agent_id: str | None) -> bool:
+    if not agent_id:
+        return False
+    from src.repositories import agents_repo
+
+    return (agents_repo().get_by_id(agent_id) or {}).get("graph_mode") == "none"
+
+
+def refuse_graph_for_agent(agent_id: str | None) -> None:
+    if agent_graph_disabled(agent_id):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail={"error": "graph_disabled_for_agent", "message": "this agent runs without the knowledge graph"},
+        )
+
+
+def require_graph_for_agent(request: Request, user: Any = Depends(get_current_user)) -> None:
+    refuse_graph_for_agent(request_agent_id(request, user))
+
+
+def token_graph_disabled(token: str) -> bool:
+    from app.auth.jwt import verify_token
+
+    return agent_graph_disabled(caller_agent_id(None, verify_token(token)))
+
+
 def require_wallet_spending_enabled() -> None:
     from app.switches import switch_value
 
@@ -1057,6 +1104,9 @@ def owned_data_app_ids(user, conn=None, *, admin_sees_all: bool = True):
     mode is deliberately bypassed, and must still see the tables of the apps
     they own (converting ``None`` into "no owned apps" hid them entirely).
 
+    Apps the caller collaborates on (directly or through a group) count as
+    owned: a collaborator holds the owner's access to the app's tables.
+
     Deliberately narrower than :func:`accessible_collection_ids`: a
     ``resource_grants`` row on ``(data_app, <slug>)`` means "may open the
     app", not "may read every respondent's answers" it collected, so it is
@@ -1076,17 +1126,40 @@ def owned_data_app_ids(user, conn=None, *, admin_sees_all: bool = True):
         return None  # admin — sees everything
     from src.repositories import data_apps_repo
 
-    return frozenset(
+    owned = {
         # Explicit high limit, same reasoning as _OWNED_COLLECTION_SCAN_LIMIT:
         # a silent truncation inside an authorization input fails *closed* —
         # the owner of an app past the cap would be denied their own data.
         r["id"]
         for r in data_apps_repo().list(owner_user_id=user_id, include_drafts=True, limit=100000)
+    }
+    return frozenset(owned | _collaborating_data_app_ids(user_id))
+
+
+def _collaborating_data_app_ids(user_id: str) -> set[str]:
+    from src.repositories import (
+        RequiresPostgresBackend,
+        data_app_collaborators_repo,
+        data_apps_repo,
+        user_group_members_repo,
     )
+
+    try:
+        roots = data_app_collaborators_repo().app_ids_for_user(
+            user_id, user_group_members_repo().list_groups_for_user(user_id)
+        )
+    except RequiresPostgresBackend:
+        return set()
+    if not roots:
+        return set()
+    ids = set(roots)
+    for root in roots:
+        ids.update(d["id"] for d in data_apps_repo().list_drafts(root))
+    return ids
 
 
 def is_data_app_owner(user_id: str, app_id: str, conn=None) -> bool:
-    """Whether ``user_id`` owns the data app ``app_id``.
+    """Whether ``user_id`` owns, or collaborates on, the data app ``app_id``.
 
     Used by ``src.rbac.can_access_table`` for the single-table check that
     mirrors :func:`owned_data_app_ids`'s list check. Does not consult
@@ -1095,7 +1168,13 @@ def is_data_app_owner(user_id: str, app_id: str, conn=None) -> bool:
     from src.repositories import data_apps_repo
 
     row = data_apps_repo().get(app_id)
-    return bool(row and row.get("owner_user_id") == user_id)
+    if not row:
+        return False
+    if row.get("owner_user_id") == user_id:
+        return True
+    from app.auth.data_app_viewer import is_data_app_collaborator
+
+    return is_data_app_collaborator(user_id, row)
 
 
 def require_collection_access(path_template: str):
@@ -1199,6 +1278,25 @@ def mint_co_session_jwt(session_id: str, *, ttl: int = 3600) -> str:
         # (`_stash_chat_session_id_from_token`), same as the solo path — a
         # co-session is a chat session and must be capped too. (#849)
         extra_claims={"scope": "chat", "chat_session_id": session_id},
+    )
+
+
+def mint_channel_session_jwt(session_id: str, turn_id: str, attempt: int, *, ttl: int = 900) -> str:
+    from datetime import timedelta
+
+    from app.auth.jwt import create_access_token
+
+    return create_access_token(
+        user_id=f"channel-session:{session_id}",
+        email="",
+        expires_delta=timedelta(seconds=ttl),
+        typ="channel_session",
+        extra_claims={
+            "scope": "chat",
+            "chat_session_id": session_id,
+            "channel_turn_id": turn_id,
+            "channel_attempt": int(attempt),
+        },
     )
 
 
