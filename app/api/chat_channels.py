@@ -1052,7 +1052,7 @@ def mark_thread_read(thread_id: str, body: ChatChannelReadBody, user: dict = Dep
 def _mentions(text: str, slug: str | None) -> bool:
     if not slug:
         return False
-    return re.search(rf"(?<![\w@.]){re.escape('@' + slug)}(?![\w-])", text, re.IGNORECASE) is not None
+    return re.search(rf"(?<![\w@.]){re.escape('@' + slug)}(?![\w@\uff20+-]|\.\w)", text, re.IGNORECASE) is not None
 
 
 def _member_rows(channel_id: str) -> list[dict]:
