@@ -801,6 +801,77 @@ FIELDS: dict[str, _Field] = {
         "versions, comments and sharing. The daily summary is sent "
         "either way. On by default.",
     },
+    "product_events.enabled": {
+        "label": "Report product events",
+        "area": "integrations",
+        "group": "Product events",
+        "tier": "advanced",
+        "help": "Records what people and agents do and sends it to the receiver below. "
+        "Never includes prompts, messages, titles, queries or file names. Off by default. "
+        "Needs the Postgres app-state backend.",
+    },
+    "product_events.endpoint": {
+        "label": "Product events receiver URL",
+        "area": "integrations",
+        "group": "Product events",
+        "tier": "advanced",
+        "help": "Full https address that receives product events as JSON batches.",
+    },
+    "product_events.instance_slug": {
+        "label": "Name in reports",
+        "area": "integrations",
+        "group": "Product events",
+        "tier": "advanced",
+        "help": "Short name this instance reports under: lower-case letters, digits and "
+        "hyphens. Leave empty to use the host of the public URL.",
+    },
+    "product_events.crm_account_id": {
+        "label": "CRM account",
+        "area": "integrations",
+        "group": "Product events",
+        "tier": "advanced",
+        "help": "The CRM account every event of this instance is attributed to.",
+    },
+    "product_events.domain_accounts": {
+        "label": "CRM account per e-mail domain",
+        "area": "integrations",
+        "group": "Product events",
+        "tier": "advanced",
+        "help": "For an instance shared by several accounts: people whose e-mail domain "
+        "is listed are attributed to that account instead of the one above.",
+    },
+    "product_events.include_person": {
+        "label": "Include hashed person ids",
+        "area": "integrations",
+        "group": "Product events",
+        "tier": "advanced",
+        "help": "On by default. Turn off to leave person ids, e-mail domains and who a "
+        "user event is about out of what is sent and exported.",
+    },
+    "product_events.batch_size": {
+        "label": "Events per request",
+        "area": "integrations",
+        "group": "Product events",
+        "tier": "advanced",
+        "unit": "events",
+        "help": "How many events go in one request, 1 to 1000.",
+    },
+    "product_events.flush_interval_s": {
+        "label": "Send every",
+        "area": "integrations",
+        "group": "Product events",
+        "tier": "advanced",
+        "unit": "seconds",
+        "help": "How often queued events are sent, 60 to 3600.",
+    },
+    "product_events.retention_days": {
+        "label": "Keep events for",
+        "area": "integrations",
+        "group": "Product events",
+        "tier": "advanced",
+        "unit": "days",
+        "help": "How long events are kept before the daily clean-up deletes them, sent or not. 7 to 365.",
+    },
     "artifacts.download_mode": {
         "label": "Raw download delivery",
         "area": "server",

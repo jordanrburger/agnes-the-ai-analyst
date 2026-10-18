@@ -2413,6 +2413,49 @@ def _run_artifacts_usage_daily(payload: dict) -> dict:
     return run_daily()
 
 
+_PRODUCT_EVENTS_BACKFILL_LEASE_S = 3600
+
+
+def _run_product_events_flush(payload: dict) -> dict:
+    from src.product_events.sink import flush
+
+    return flush()
+
+
+def _run_product_events_prune(payload: dict) -> dict:
+    from src.product_events.sink import prune
+
+    return prune()
+
+
+def _run_product_events_backfill(payload: dict) -> dict:
+    from datetime import datetime
+
+    from app.coordination.base import CoordinationUnavailable
+    from app.coordination.factory import coordination
+    from app.coordination.leases import default_holder_id
+    from src.product_events import backfill
+
+    lease_name = "product-events-backfill"
+    holder = default_holder_id()
+    held = False
+    try:
+        if not coordination().lease_acquire(lease_name, holder, ttl_s=_PRODUCT_EVENTS_BACKFILL_LEASE_S):
+            return {"skipped": "lock_held"}
+        held = True
+    except CoordinationUnavailable:
+        logger.warning("product-events-backfill: coordination backend unavailable; proceeding unserialized")
+    try:
+        until = payload.get("until")
+        return backfill.run(datetime.fromisoformat(payload["since"]), datetime.fromisoformat(until) if until else None)
+    finally:
+        if held:
+            try:
+                coordination().lease_release(lease_name, holder)
+            except CoordinationUnavailable:
+                pass
+
+
 def _run_support_sync(payload: dict) -> dict | None:
     """Retry half of the outbound support mirror.
 
@@ -3012,6 +3055,33 @@ def register_all_kinds() -> None:
             lane=LIGHT_LANE,
             # One aggregate query, one insert per active artifact, one prune.
             lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            retry_in_seconds=None,
+        )
+    )
+    register_kind(
+        JobKind(
+            name="product-events-flush",
+            handler=_run_product_events_flush,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            retry_in_seconds=None,
+        )
+    )
+    register_kind(
+        JobKind(
+            name="product-events-prune",
+            handler=_run_product_events_prune,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            retry_in_seconds=None,
+        )
+    )
+    register_kind(
+        JobKind(
+            name="product-events-backfill",
+            handler=_run_product_events_backfill,
+            lane=LIGHT_LANE,
+            lease_seconds=_PRODUCT_EVENTS_BACKFILL_LEASE_S,
             retry_in_seconds=None,
         )
     )
