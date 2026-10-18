@@ -2807,6 +2807,13 @@ def get_company_decisions_enabled() -> bool:
     return feature_enabled("company_decisions", "enabled", default=False)
 
 
+def get_company_decisions_request_file_per_minute() -> int:
+    raw = get_value("company_decisions", "request_file_per_minute", default=6)
+    if not isinstance(raw, int) or isinstance(raw, bool):
+        return 6
+    return max(1, min(120, raw))
+
+
 def get_company_decisions_bundle_token_budget() -> int:
     raw = get_value("company_decisions", "bundle_token_budget", default=4000)
     if not isinstance(raw, int) or isinstance(raw, bool):

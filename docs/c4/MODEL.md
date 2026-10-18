@@ -527,7 +527,7 @@ Every app-state repository, one module per table family: identity and grants, th
   - ← `apiAudit` Audit log — audit_log rows [in-process]
   - ← `apiGrants` Grant resolution — resource_grants, groups and memberships [in-process]
   - ← `apiRepoFactory` Repositories factory — Constructs the class registered for the active backend [in-process]
-  - ← `apiDecisions` Company decisions API — company_decisions, company_decision_usage, resource_grants, memory_domains, users [in-process]
+  - ← `apiDecisions` Company decisions API — company_decisions, company_decision_usage, decision_requests, decision_request_votes, memory_open_questions, improvement_proposals, resource_grants, memory_domains, users [in-process]
   - ← `apiKnowledgeSearch` Knowledge search — Candidate chunks, memory items, metrics and glossary [in-process]
 
 ##### App-state schema models — `apiAppStateSchema`
@@ -833,16 +833,16 @@ Corporate memory: memory domains, memory signals, the proposal review queue and 
 
 *Component · FastAPI*
 
-/api/decisions: the decision log of binding company decisions. Recording, confirming, superseding and retiring need a person credential and decision rights (a decision_domain grant); a decision recorded for someone else stays pending until they confirm it. Reads follow corporate memory's domain audience. GET /api/decisions/bundle serves the active decisions within a token budget (full entries, then an index) for agent rules files, and the delivery and retrieval of each decision is counted in company_decision_usage.
+/api/decisions: the decision log of binding company decisions. Recording, confirming, superseding and retiring need a person credential and decision rights (a decision_domain grant); a decision recorded for someone else stays pending until they confirm it. Reads follow corporate memory's domain audience. GET /api/decisions/bundle serves the active decisions within a token budget (full entries, then an index) for agent rules files, and the delivery and retrieval of each decision is counted in company_decision_usage. /api/decision-requests asks for a decision: a person's request is routed to the decision owners of its domain (admins when it has none), an agent's is a draft only its person sees until they confirm it, a repeat of an open question adds a vote, and deciding records or links a decision and marks the matching open knowledge question decided. A decision can propose retiring the memory items it contradicts, which memory review approves.
 
 - Uses:
-  - → `apiRepositories` App-state repositories — company_decisions, company_decision_usage, resource_grants, memory_domains, users [in-process]
-  - → `apiNotify` Notifications and operator mirrors — Confirmation requests, rejections and retirements [in-process]
+  - → `apiRepositories` App-state repositories — company_decisions, company_decision_usage, decision_requests, decision_request_votes, memory_open_questions, improvement_proposals, resource_grants, memory_domains, users [in-process]
+  - → `apiNotify` Notifications and operator mirrors — Confirmation requests, rejections, retirements, routed and drafted decision requests and their outcomes [in-process]
 - Used by:
   - ← `apiKnowledgeSearch` Knowledge search — Active decisions in the caller's audience as binding results [in-process]
   - ← `gwWorkspace` Workspace and profile staging — Active company decisions as .claude/rules/km_decisions.md [in-process]
   - ← `cliPull` Pull and distribution sync — Decisions bundle, written to .claude/rules/km_decisions.md [HTTPS]
-  - ← `cliKnowledge` Knowledge, semantics and sources commands — /api/decisions [HTTPS]
+  - ← `cliKnowledge` Knowledge, semantics and sources commands — /api/decisions, /api/decision-requests [HTTPS]
 
 ##### Collections and fact graph API — `apiCollectionsApi`
 
@@ -1579,7 +1579,7 @@ publish_notification stores an inbox row and publishes on notify:{user}, which t
   - → `stateDisk` Instance data disk — Reads report files to send; stores attachments fetched from the tracker [File]
   - → `apiConfig` Runtime configuration, switches and secrets — Support intake URL, secret and cutover settings [in-process]
 - Used by:
-  - ← `apiDecisions` Company decisions API — Confirmation requests, rejections and retirements [in-process]
+  - ← `apiDecisions` Company decisions API — Confirmation requests, rejections, retirements, routed and drafted decision requests and their outcomes [in-process]
   - ← `apiArtifactsService` Artifacts service — Mention and decision notifications [in-process]
   - ← `apiArtifactsSharing` Artifacts sharing — Grantee, access-request and mention notifications [in-process]
   - ← `apiMarketplaceApi` Marketplace and Store API — Review verdict and verification notices to submitters and authors [in-process]
@@ -3132,7 +3132,7 @@ Commands over semantic models, the glossary, collections, the fact graph, in-app
   - → `apiSemanticApi` Semantic layer API — Semantic models, their annotations and feedback [HTTPS]
   - → `apiCatalog` Catalog and table metadata API — Glossary [HTTPS]
   - → `apiCollectionsApi` Collections and fact graph API — Collections and the fact graph [HTTPS]
-  - → `apiDecisions` Company decisions API — /api/decisions [HTTPS]
+  - → `apiDecisions` Company decisions API — /api/decisions, /api/decision-requests [HTTPS]
   - → `apiOnboarding` Onboarding and self-service API — Documentation and the connector manifest [HTTPS]
   - → `apiManifest` Distribution and sync API — Connector attachments [HTTPS]
   - → `apiSourceConnections` Source connections — Per-user data-source credentials [HTTPS]

@@ -7,6 +7,7 @@ from sqlalchemy import (
     Boolean,
     CheckConstraint,
     DateTime,
+    ForeignKey,
     Index,
     Integer,
     PrimaryKeyConstraint,
@@ -179,5 +180,10 @@ class MemoryOpenQuestion(Base):
     answer_signal_id: Mapped[str | None] = mapped_column(String, nullable=True)
     note: Mapped[str | None] = mapped_column(Text, nullable=True)
     considered_threads: Mapped[list] = mapped_column(JSONB, nullable=False, server_default=text("'[]'::jsonb"))
+    decision_id: Mapped[str | None] = mapped_column(
+        String, ForeignKey("company_decisions.id", ondelete="SET NULL"), nullable=True
+    )
 
-    __table_args__ = (CheckConstraint("status IN ('answered', 'dismissed')", name="ck_memory_open_questions_status"),)
+    __table_args__ = (
+        CheckConstraint("status IN ('answered', 'dismissed', 'decided')", name="ck_memory_open_questions_status"),
+    )

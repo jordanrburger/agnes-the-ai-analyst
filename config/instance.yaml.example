@@ -557,6 +557,7 @@ auth:
 # company_decisions:
 #   enabled: false
 #   bundle_token_budget: 4000   # tokens, 500-50000; size cap of the decisions file delivered to agents
+#   request_file_per_minute: 6  # 1-120; decision requests one person (or their agents) may file a minute
 
 # --- Per-trail retention (optional, Track E3 Slice 1) ---
 # Opt-in day windows for the other unbounded audit/activity trails. EVERY
