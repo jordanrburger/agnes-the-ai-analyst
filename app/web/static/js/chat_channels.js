@@ -509,6 +509,7 @@
     ordered.forEach((m, i) => {
       const li = document.createElement("li");
       li.className = "cc-members-row";
+      li.dataset.search = foldText(`${names[i]} ${memberName(m)} ${m.email || ""} ${m.role || ""}`);
       li.appendChild(avatarNode(names[i], false));
       const text = document.createElement("span");
       text.className = "cc-members-text";
@@ -523,15 +524,27 @@
       li.appendChild(text);
       list.appendChild(li);
     });
+    const filter = el("cc-members-filter");
+    show(filter, people.length > 6);
+    if (people.length <= 6) filter.value = "";
+    applyMembersFilter();
     const add = el("cc-members-add");
     add.href = `/channels/${enc(S.channel.id)}/settings`;
     show(add, alone && isManager());
+  }
+
+  function applyMembersFilter() {
+    const terms = foldText(el("cc-members-filter").value).split(/\s+/).filter(Boolean);
+    for (const row of el("cc-members-list").children) {
+      row.hidden = !terms.every((term) => (row.dataset.search || "").includes(term));
+    }
   }
 
   function toggleMembers() {
     if (S.membersOpen) return closeMembers();
     S.membersOpen = true;
     show(el("cc-members-pop"), true);
+    loadMembers(token());
     el("cc-members").setAttribute("aria-expanded", "true");
   }
 
@@ -621,7 +634,9 @@
     S.channel = channel;
     paintHeader();
     paintComposer();
-    if (typeof channel.member_count === "number" && channel.member_count !== S.members.length) loadMembers(tok);
+    if (S.membersOpen || (typeof channel.member_count === "number" && channel.member_count !== S.members.length)) {
+      loadMembers(tok);
+    }
     await loadThreads(tok);
   }
 
@@ -735,7 +750,7 @@
   }
 
   const MENTION_IN_TEXT =
-    /(^|\s)@((?:[\p{L}\p{N}_.+-]|(?<=[\p{L}\p{N}_])'(?=[\p{L}\p{N}_]))+(?:@[\p{L}\p{N}_-]+(?:\.[\p{L}\p{N}_-]+)+)?)/gu;
+    /(?<![\p{L}\p{N}_@.])@((?:[\p{L}\p{N}_.+-]|(?<=[\p{L}\p{N}_])'(?=[\p{L}\p{N}_]))+(?:@[\p{L}\p{N}_-]+(?:\.[\p{L}\p{N}_-]+)+)?)(?![\p{L}\p{N}_@＠+-]|\.[\p{L}\p{N}_]|'[\p{L}\p{N}_])/gu;
 
   function mentionTargets() {
     const targets = new Map();
@@ -760,14 +775,10 @@
     const targets = mentionTargets();
     let last = 0;
     for (const found of String(text).matchAll(MENTION_IN_TEXT)) {
-      let handle = found[2];
-      let kind = targets.get(handle.toLowerCase());
-      if (!kind) {
-        handle = handle.replace(/[.+-]+$/u, "");
-        kind = handle ? targets.get(handle.toLowerCase()) : undefined;
-      }
+      const handle = found[1].replace(/\.+$/u, "");
+      const kind = handle ? targets.get(handle.toLowerCase()) : undefined;
       if (!kind) continue;
-      const start = found.index + found[1].length;
+      const start = found.index;
       if (start > last) body.appendChild(document.createTextNode(text.slice(last, start)));
       const chip = document.createElement("span");
       chip.className = `cc-mention is-${kind}`;
@@ -980,6 +991,7 @@
       const result = await api("POST", `/api/v1/chat-channel-threads/${enc(S.threadId)}/read`, { seq: target });
       if (!fresh(tok)) return;
       marked = true;
+      if (window.top === window) clearUnreadFrom(S.threadId);
       S.readSeq = Math.max(S.readSeq, result.read_seq);
       S.markedSeq = Math.max(S.markedSeq, target);
       for (const list of [S.threads, S.closedThreads || []]) {
@@ -1061,6 +1073,17 @@
     const entry = unreadFromStore()[threadId];
     if (!entry || typeof entry.from !== "number" || Date.now() - Number(entry.at) > UNREAD_FROM_TTL_MS) return null;
     return entry.from;
+  }
+
+  function clearUnreadFrom(threadId) {
+    try {
+      const store = unreadFromStore();
+      if (!(threadId in store)) return;
+      delete store[threadId];
+      window.localStorage.setItem(UNREAD_FROM_KEY, JSON.stringify(store));
+    } catch (_) {
+      return;
+    }
   }
 
   function rememberUnreadFrom(threadId, from) {
@@ -1587,6 +1610,7 @@
   el("cc-input").addEventListener("compositionstart", closeMenu);
   el("cc-menu").addEventListener("mousedown", (event) => event.preventDefault());
   el("cc-members").addEventListener("click", toggleMembers);
+  el("cc-members-filter").addEventListener("input", applyMembersFilter);
   document.addEventListener("click", (event) => {
     if (!S.membersOpen) return;
     const target = event.target instanceof Element ? event.target : null;
