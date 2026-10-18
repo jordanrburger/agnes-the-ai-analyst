@@ -1,7 +1,7 @@
 {
   "version": 1,
   "notes": "Parity ledger of the macOS desktop app against the end-user web app. reviewed_through_sha is the main commit whose changes were fully triaged; scripts/dev/desktop_parity.py check lists what landed after it, and .claude/skills/macos-desktop-parity/SKILL.md is the loop that advances it. current is what a user of the desktop gets today (native, browser = opens the web, missing); intent is where the feature should end up (native, browser, out_of_scope). A feature whose current differs from its intent always has a gap, and only such a feature has one.",
-  "reviewed_through_sha": "c6d88c5129f1f8f0529c024ada99d9ddb3b92fec",
+  "reviewed_through_sha": "c9d266ecc02e8961f3d93adab3b13c14b8833427",
   "features": [
     {
       "id": "account.cli_contract",
@@ -133,12 +133,16 @@
         "vocabulary": [
           "rail.agents",
           "rail.agent_conversations_error",
-          "rail.no_agent_conversations",
           "rail.personal_agent",
           "rail.unread"
         ]
       },
-      "evidence": "PR #4794; clients/macos/README.md: Agent conversations"
+      "evidence": "PR #4794; clients/macos/README.md: Agent conversations; PR #4805 replaced the empty-state note with placeholder rows and hides an empty section",
+      "retired_sources": {
+        "vocabulary": [
+          "rail.no_agent_conversations"
+        ]
+      }
     },
     {
       "id": "rail.channels_section",
@@ -161,11 +165,15 @@
         ],
         "vocabulary": [
           "rail.channel*",
-          "rail.new_channel",
-          "rail.no_channels"
+          "rail.new_channel"
         ]
       },
-      "evidence": "PR #4798; clients/macos/README.md: Channels"
+      "evidence": "PR #4798; clients/macos/README.md: Channels; PR #4805 replaced the empty-state note with placeholder rows and hides an empty section",
+      "retired_sources": {
+        "vocabulary": [
+          "rail.no_channels"
+        ]
+      }
     },
     {
       "id": "rail.chats_section",
@@ -1072,21 +1080,41 @@
     {
       "id": "channels.mentions",
       "title": "@ mention autocomplete in the channel message box",
-      "current": "missing",
+      "current": "native",
       "intent": "native",
       "sources": {
         "cli": [
           "channel member list"
         ],
         "vocabulary": [
-          "channels.mention_hint"
+          "channels.mention_hint",
+          "channels.kind_agent",
+          "channels.kind_person"
         ],
         "keywords": [
           "mention a teammate",
           "@ mention"
+        ],
+        "paths": [
+          "app/web/static/js/chat_channels.js"
         ]
       },
-      "evidence": "app/web/static/js/chat_channels.js mentionContext() offers teammates and the agent while typing @; the desktop shows only the @ hint"
+      "evidence": "PR #4805: @ menu in the channel message box lists the agent and members from agnes channel member list, resolved at the caret"
+    },
+    {
+      "id": "channels.new_since",
+      "title": "New since divider and fading tint on unread channel messages",
+      "current": "missing",
+      "intent": "native",
+      "sources": {
+        "keywords": [
+          "New since"
+        ],
+        "paths": [
+          "app/web/static/js/chat_channels.js"
+        ]
+      },
+      "evidence": "PR #4801 web: the New since tint fades after about 3 s; clients/macos ChannelView has no divider or tint"
     },
     {
       "id": "channels.topic_rename",
@@ -2226,13 +2254,6 @@
       "note": "The web Artifacts page has a Filter menu with counts, saved views and a grid with previews; the desktop has none of them."
     },
     {
-      "id": "channels.mentions_missing",
-      "feature": "channels.mentions",
-      "origin": "seed audit at c6d88c5129f1",
-      "disposition": "open",
-      "note": "Typing @ offers teammates and the agent on the web; the desktop shows only the hint."
-    },
-    {
       "id": "channels.topic_rename_blocked",
       "feature": "channels.topic_rename",
       "origin": "PR #4798",
@@ -2252,6 +2273,13 @@
       "origin": "seed audit at c6d88c5129f1",
       "disposition": "open",
       "note": "No Decisions row in the desktop rail; a browser row like Apps and Wallet would match the web."
+    },
+    {
+      "id": "channels.new_since_missing",
+      "feature": "channels.new_since",
+      "origin": "parity review at c9d266ecc02e",
+      "disposition": "open",
+      "note": "The web marks where unread channel messages start (New since) and fades the tint; the desktop channel transcript has no marker."
     }
   ]
 }
