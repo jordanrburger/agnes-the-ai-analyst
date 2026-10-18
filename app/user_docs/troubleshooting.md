@@ -186,7 +186,10 @@ problem** in the **Help** menu (the **?** button beside your account, or press
 - **What happened:** what you were doing, what you expected and what
   happened instead.
 - **Include a screenshot of this page:** turned on by default. Turn it off if
-  the page shows something you don't want to share.
+  the page shows something you don't want to share. If your administrators
+  post new reports to a Google Chat channel, everyone in that channel can open
+  the screenshot from the post, through a link that works without signing in
+  for 30 days.
 
 {{ brand }} automatically attaches where you were (the page, and the chat if
 you were in one), the version you're on and any recent errors, so you don't

@@ -20,7 +20,7 @@ from datetime import datetime
 from typing import Any
 
 import duckdb
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query
 from pydantic import BaseModel
 from sqlalchemy import exc as sa_exc
 
@@ -33,6 +33,7 @@ from app.services.library_sharing import (
     approve_pending_for_grant,
     record_agent_share_added,
     record_agent_share_removed,
+    release_store_review,
 )
 from connectors.sharepoint import site_group_map
 from src.audit_helpers import log_safe
@@ -1444,6 +1445,7 @@ def _refuse_purchased_grant(grant: dict, user: dict, surface: str) -> None:
 @router.post("/grants", response_model=GrantResponse, status_code=201)
 async def create_grant(
     payload: CreateGrantRequest,
+    background_tasks: BackgroundTasks,
     user: dict = Depends(require_admin),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
@@ -1465,6 +1467,19 @@ async def create_grant(
                 ),
             },
         )
+    if rt == ResourceType.AGENT:
+        from app.services.library_sharing import agent_is_ready
+        from src.repositories import agents_repo
+
+        agent_row = agents_repo().get_by_id(payload.resource_id)
+        if agent_row and not agent_row.get("deleted_at") and not agent_is_ready(payload.resource_id):
+            raise HTTPException(
+                status_code=409,
+                detail={
+                    "error": "agent_not_ready",
+                    "message": "This agent is still a draft. Its owner marks it ready before it can be shared.",
+                },
+            )
     # Feature gate: refuse to mint grants for a resource type disabled by
     # `is_resource_type_enabled` (all types are enabled unconditionally as of
     # v19 — this exists for a future type whose runtime enforcement isn't
@@ -1610,6 +1625,14 @@ async def create_grant(
                 logger.warning(
                     "access: could not record the share event for agent %s", payload.resource_id, exc_info=True
                 )
+    if rt == ResourceType.STORE_ENTITY:
+        try:
+            approve_pending_for_grant(
+                rt.value, payload.resource_id, fresh["group_id"], actor_id=user["id"], via="access_page"
+            )
+        except Exception:
+            logger.exception("access: grant %s created but its template share request could not be closed", grant_id)
+        release_store_review(rt.value, payload.resource_id, background_tasks)
     return _grant_to_response(fresh)
 
 

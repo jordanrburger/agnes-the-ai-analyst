@@ -1,0 +1,7 @@
+{
+  "apply": [
+    "0352_memory_notes",
+    "0353_channel_msg_mentions"
+  ],
+  "stamp": "0354_agent_run_report"
+}

@@ -202,7 +202,9 @@ public final class AgentConversationsModel: ObservableObject {
     mutationError = nil
   }
 
-  private func mutate<T>(executable: URL, _ body: @escaping () async throws -> T) async -> T? {
+  private func mutate<T: Sendable>(
+    executable: URL, _ body: @escaping @MainActor () async throws -> T
+  ) async -> T? {
     let epoch = workspaceEpoch
     do {
       let value = try await body()

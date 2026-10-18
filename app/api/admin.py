@@ -5984,6 +5984,17 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "OFF by default. Off: the pages and the API answer 404."
             ),
         },
+        "desktop_app_download": {
+            "kind": "bool",
+            "default": _flag_default("features", "desktop_app_download", False),
+            "hint": (
+                "macOS app download: signed-in people can download the prebuilt Agnes "
+                "app for macOS that ships in this image, from How it works, "
+                "`agnes desktop download` and /api/desktop/macos/latest. OFF by default. "
+                "Off: the section is hidden and the API and the download answer 404. "
+                "Read on every request."
+            ),
+        },
         "chat_stream_block_sealing": {
             "kind": "bool",
             "default": _flag_default("features", "chat_stream_block_sealing", True),

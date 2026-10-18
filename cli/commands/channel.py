@@ -8,7 +8,7 @@ import typer
 
 from cli.api_paths import encode_segment
 from cli.auth_errors import AuthError
-from cli.commands.chat import _mutate, _render_chat_error
+from cli.commands.chat import _mutate, _render_chat_error, _typed_error
 from cli.v2_client import V2ClientError, api_delete, api_get_json, api_patch_json, api_post_json, api_put_json
 
 channel_app = typer.Typer(
@@ -447,7 +447,16 @@ def channel_post(
     if (text is None) == (file is None):
         typer.echo("Error: give the message text or --file, not both and not neither.", err=True)
         raise typer.Exit(2)
-    message_text = file.read_text(encoding="utf-8") if file is not None else text
+    message_text = text
+    if file is not None:
+        try:
+            message_text = file.read_text(encoding="utf-8")
+        except (OSError, UnicodeError) as exc:
+            _typed_error(
+                "message_file_unreadable",
+                f"Could not read {file} as UTF-8 text: {exc.__class__.__name__}",
+                as_json=as_json,
+            )
 
     def summary(body: dict) -> str:
         turn = body.get("turn")

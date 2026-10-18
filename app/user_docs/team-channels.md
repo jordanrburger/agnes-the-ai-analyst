@@ -70,8 +70,9 @@ The {{ brand }} app for macOS shows your channels in their own **Channels** sect
 
 - There is no @ menu. To ask the agent, tick **Ask** followed by the agent's name, next to the message box, or write the agent's @name yourself; a colleague is mentioned by typing their @name. A message without either is for the team only.
 - Renaming a team topic, creating a channel and the channel's **Settings** open the web page.
+- As on the web, Return starts a new line and Cmd with Return sends. Each team topic keeps its own unsent text while you switch between topics.
 - New messages appear only while the channel is open in front of you: every five seconds while the agent is answering or just after you posted, every twenty seconds otherwise. Nothing is checked while the app is in the background.
-- If the app cannot tell whether a message reached the channel, for example because the connection dropped, it keeps your text and says it may have been posted. Look at the team topic before you send it again; the app never sends it twice by itself.
+- If the app cannot tell whether a message reached the channel, for example because the connection dropped, it keeps your text and says it may have been posted, or that a message with the same text has appeared, with **Discard draft**. Look at the team topic before you send it again; the app never sends it twice by itself and never throws your text away without asking.
 
 ## From the command line
 

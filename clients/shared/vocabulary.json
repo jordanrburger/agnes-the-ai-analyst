@@ -3916,6 +3916,26 @@
       "vars": [],
       "rationale": "The native artifact detail sheet; the web reads an artifact on its reader host, which has no catalogued string."
     },
+    "artifacts.versions_load_failed": {
+      "text": "The versions could not be loaded.",
+      "vars": [],
+      "rationale": "The native artifact detail sheet; the web reads an artifact on its reader host, which has no catalogued string."
+    },
+    "artifacts.comments_load_failed": {
+      "text": "The comments could not be loaded.",
+      "vars": [],
+      "rationale": "The native artifact detail sheet; the web reads an artifact on its reader host, which has no catalogued string."
+    },
+    "artifacts.text_newer_version": {
+      "text": "The current version of this artifact has changed.",
+      "vars": [],
+      "rationale": "The native artifact detail sheet; the web reads an artifact on its reader host, which has no catalogued string."
+    },
+    "artifacts.reload_text": {
+      "text": "Reload",
+      "vars": [],
+      "rationale": "The native artifact detail sheet; the web reads an artifact on its reader host, which has no catalogued string."
+    },
     "channels.ask_toggle": {
       "text": "Ask {agent}",
       "vars": ["agent"],
@@ -3950,6 +3970,16 @@
       "text": "Your message may have been posted. Check the team topic before you send it again.",
       "vars": [],
       "rationale": "The web posts over one HTTP request and learns the outcome; the desktop posts through a CLI process whose answer can be lost after the server stored the message, so it says the outcome is unknown instead of resending."
+    },
+    "channels.possible_duplicate": {
+      "text": "A message with this text appeared after you sent. If it is yours, discard the draft.",
+      "vars": [],
+      "rationale": "The desktop cannot tell whether a lost CLI answer stored the message; the web learns it from its own request, so it never needs this."
+    },
+    "channels.discard_draft": {
+      "text": "Discard draft",
+      "vars": [],
+      "rationale": "The desktop cannot tell whether a lost CLI answer stored the message; the web learns it from its own request, so it never needs this."
     }
   }
 }

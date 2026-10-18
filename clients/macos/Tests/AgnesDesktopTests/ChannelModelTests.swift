@@ -26,6 +26,8 @@ final class ChannelTestCLI: AgnesCLIProviding, @unchecked Sendable {
   private var _messageCalls = 0
   private var _reads: [Int] = []
   private var _railCalls = 0
+  private var _railRows = [ChannelRailRow(id: "ch_1", name: "Costs", agentID: "a1", agentName: "Channel tester")]
+  private var _messagesErrors: [AgnesCLIError] = []
 
   private func locked<T>(_ body: () -> T) -> T { lock.withLock(body) }
 
@@ -77,6 +79,14 @@ final class ChannelTestCLI: AgnesCLIProviding, @unchecked Sendable {
   }
   var reads: [Int] { locked { _reads } }
   var railCalls: Int { locked { _railCalls } }
+  var railRows: [ChannelRailRow] {
+    get { locked { _railRows } }
+    set { locked { _railRows = newValue } }
+  }
+  var messagesErrors: [AgnesCLIError] {
+    get { locked { _messagesErrors } }
+    set { locked { _messagesErrors = newValue } }
+  }
 
   func version(executable: URL) async throws -> String { "agnes, version 1.6.0" }
   func agentUsage(executable: URL, agentSlug: String) async throws -> AgentUsage {
@@ -102,8 +112,10 @@ final class ChannelTestCLI: AgnesCLIProviding, @unchecked Sendable {
   func agentConversations(executable: URL) async throws -> [AgentConversationRow] { [] }
 
   func channelRail(executable: URL) async throws -> [ChannelRailRow] {
-    locked { _railCalls += 1 }
-    return [ChannelRailRow(id: "ch_1", name: "Costs", agentID: "a1", agentName: "Channel tester")]
+    return locked {
+      _railCalls += 1
+      return _railRows
+    }
   }
   func channelShow(executable: URL, channelID: String) async throws -> ChannelDetail {
     if let error = showError { throw error }
@@ -125,6 +137,8 @@ final class ChannelTestCLI: AgnesCLIProviding, @unchecked Sendable {
       return _messagesDelay
     }
     if delay > 0 { try? await Task.sleep(nanoseconds: delay) }
+    let failure = locked { _messagesErrors.isEmpty ? nil : _messagesErrors.removeFirst() }
+    if let failure { throw failure }
     return locked {
       guard !_pages.isEmpty else { return ChannelMessagePage(messages: []) }
       return _pages.count > 1 ? _pages.removeFirst() : _pages[0]
@@ -382,7 +396,7 @@ final class ChannelModelTests: XCTestCase {
     ChannelMessage(seq: seq, authorKind: .person, authorUserID: "me", authorName: "Me", body: body)
   }
 
-  func testALostAnswerIsResolvedFromTheTopicAndNeverResent() async {
+  func testALostAnswerNeverClearsTheDraftOrResends() async {
     let cli = ChannelTestCLI()
     cli.pages = [
       ChannelMessagePage(messages: [message(1)], lastSeq: 1),
@@ -393,8 +407,11 @@ final class ChannelModelTests: XCTestCase {
     model.draft = "Totals?"
     await model.send()
     XCTAssertEqual(cli.posts.count, 1)
+    XCTAssertEqual(model.draft, "Totals?")
+    XCTAssertTrue(model.showsPossibleDuplicate)
+    model.discardDraft()
     XCTAssertEqual(model.draft, "")
-    XCTAssertNil(model.actionError)
+    XCTAssertFalse(model.showsPossibleDuplicate)
 
     cli.pages = [ChannelMessagePage(messages: [], lastSeq: 2)]
     model.draft = "Second question?"
@@ -402,6 +419,68 @@ final class ChannelModelTests: XCTestCase {
     XCTAssertEqual(cli.posts.count, 2)
     XCTAssertEqual(model.draft, "Second question?")
     XCTAssertEqual(model.actionError, Vocabulary.channelsMayHavePosted)
+    XCTAssertFalse(model.showsPossibleDuplicate)
+  }
+
+  func testDiscardingAPossibleDuplicateKeepsLaterEdits() async {
+    let cli = ChannelTestCLI()
+    cli.pages = [
+      ChannelMessagePage(messages: [message(1)], lastSeq: 1),
+      ChannelMessagePage(messages: [mine(2, "Totals?")], lastSeq: 2),
+    ]
+    let model = await openedModel(cli)
+    cli.postError = AgnesCLIError.commandFailed(exitCode: 1, standardError: "timed out")
+    model.draft = "Totals?"
+    await model.send()
+    model.draft = "Totals? And margins?"
+    XCTAssertTrue(model.showsPossibleDuplicate)
+    model.discardDraft()
+    XCTAssertEqual(model.draft, "And margins?")
+    XCTAssertFalse(model.showsPossibleDuplicate)
+
+    cli.pages = [ChannelMessagePage(messages: [mine(3, "Again?")], lastSeq: 3)]
+    model.draft = "Again?"
+    await model.send()
+    model.draft = "Something else"
+    XCTAssertFalse(model.showsPossibleDuplicate)
+    model.discardDraft()
+    XCTAssertEqual(model.draft, "Something else")
+  }
+
+  func testALocalCLIRefusalIsNotSentRatherThanUncertain() async {
+    let cli = ChannelTestCLI()
+    cli.pages = [ChannelMessagePage(messages: [message(1)], lastSeq: 1)]
+    let model = await openedModel(cli)
+    let callsBefore = cli.messageCalls
+    for error: Error in [
+      AgnesCLIError.typed(code: "message_file_unreadable", message: "unreadable"),
+      AgnesCLIError.commandFailed(exitCode: 2, standardError: "Usage: agnes channel post"),
+      CocoaError(.fileWriteUnknown),
+    ] {
+      cli.postError = error
+      model.draft = "Totals?"
+      await model.send()
+      XCTAssertEqual(model.draft, "Totals?")
+      XCTAssertEqual(model.actionError, Vocabulary.channelsSendFailed)
+      XCTAssertFalse(model.showsPossibleDuplicate)
+    }
+    XCTAssertEqual(cli.messageCalls, callsBefore, "a local refusal needs no look at the topic")
+  }
+
+  func testComingBackWhileACancelledReadUnwindsStillRefreshesAtOnce() async {
+    let cli = ChannelTestCLI()
+    cli.pages = [ChannelMessagePage(messages: [message(1)], lastSeq: 1)]
+    let model = await openedModel(cli)
+    cli.pages = [ChannelMessagePage(messages: [message(1), message(2)], lastSeq: 2)]
+    cli.messagesDelay = 100_000_000
+    let callsBefore = cli.messageCalls
+    model.setVisible(true)
+    await waitUntil { cli.messageCalls > callsBefore }
+    model.setVisible(false)
+    model.setVisible(true)
+    await waitUntil { model.messages.count == 2 }
+    XCTAssertEqual(model.messages.map(\.seq), [1, 2])
+    model.setVisible(false)
   }
 
   func testCollapsingDoneTopicsDropsTheirCache() async {
@@ -426,7 +505,7 @@ final class ChannelModelTests: XCTestCase {
     XCTAssertEqual(model.openThreads.map(\.id), ["th_1", "th_2"])
   }
 
-  func testAFetchStillRunningWhenTheViewLeavesPublishesNothing() async {
+  func testAFetchStillRunningWhenTheViewLeavesPublishesNothingAndPurgesTheTranscript() async {
     let cli = ChannelTestCLI()
     cli.pages = [ChannelMessagePage(messages: [message(1)], lastSeq: 1)]
     let model = await openedModel(cli)
@@ -437,7 +516,9 @@ final class ChannelModelTests: XCTestCase {
     await waitUntil { cli.messageCalls > callsBefore }
     model.setVisible(false)
     try? await Task.sleep(nanoseconds: 250_000_000)
-    XCTAssertEqual(model.messages.map(\.seq), [1])
+    XCTAssertTrue(model.messages.isEmpty)
+    XCTAssertTrue(model.openThreads.isEmpty)
+    XCTAssertNil(model.channel)
   }
 
   func testThePostTextTravelsInAPrivateFileWhenTheCLIAcceptsOne() async throws {
@@ -464,5 +545,160 @@ final class ChannelModelTests: XCTestCase {
       XCTAssertFalse(FileManager.default.fileExists(atPath: arguments[index + 1]))
       XCTAssertEqual(Array(arguments.suffix(2)), ["--", "th_1"])
     }
+  }
+
+  private func twoTopicModel(_ cli: ChannelTestCLI) async -> ChannelModel {
+    cli.threads = [
+      ChannelThread(id: "th_1", title: "One", messageCount: 1),
+      ChannelThread(id: "th_2", title: "Two", messageCount: 1),
+    ]
+    cli.pages = [ChannelMessagePage(messages: [message(1)], lastSeq: 1)]
+    let model = ChannelModel(cli: cli, scheduler: ParkedScheduler())
+    await model.open(channelID: "ch_1", executable: executable)
+    return model
+  }
+
+  func testEachTopicKeepsItsOwnDraftAndAnInFlightSendSettlesOnItsTopic() async {
+    let cli = ChannelTestCLI()
+    let model = await twoTopicModel(cli)
+    model.draft = "For one"
+    await model.selectThread("th_2")
+    XCTAssertEqual(model.draft, "")
+    model.draft = "For two"
+    await model.selectThread("th_1")
+    XCTAssertEqual(model.draft, "For one")
+
+    cli.postDelay = 80_000_000
+    cli.postError = AgnesCLIError.typed(code: "channel_sealed", message: "channel_sealed")
+    model.draft = "Refused here"
+    let sending = Task { await model.send() }
+    await waitUntil { model.isSending }
+    await model.selectThread("th_2")
+    XCTAssertEqual(model.draft, "For two")
+    XCTAssertFalse(model.isSending)
+    await sending.value
+    await model.selectThread("th_1")
+    XCTAssertEqual(model.draft, "Refused here")
+    XCTAssertEqual(
+      model.actionError, Vocabulary.channelsNotPosted(reason: Vocabulary.channelsReasonSealed))
+
+    cli.postError = nil
+    model.draft = "Sent here"
+    let posting = Task { await model.send() }
+    await waitUntil { model.isSending }
+    await model.selectThread("th_2")
+    await posting.value
+    await model.selectThread("th_1")
+    XCTAssertEqual(model.draft, "")
+    XCTAssertEqual(cli.posts.map(\.text), ["Refused here", "Sent here"])
+  }
+
+  func testReadingClearsTheMentionAndRefreshesTheRail() async {
+    let cli = ChannelTestCLI()
+    cli.railRows = [
+      ChannelRailRow(
+        id: "ch_1", name: "Costs", agentID: "a1", agentName: "Channel tester", unread: 5,
+        mentioned: true)
+    ]
+    let channels = ChannelsModel(cli: cli, probe: CLIFeatureProbe())
+    await channels.refresh(executable: executable, respectingBackoff: false, capability: .on)
+    XCTAssertEqual(channels.rows.first?.mentioned, true)
+
+    await channels.markRead(channelID: "ch_1", threadUnreadDelta: 2, executable: nil)
+    XCTAssertEqual(channels.rows.first?.unread, 3)
+    XCTAssertEqual(channels.rows.first?.mentioned, false)
+
+    let callsBefore = cli.railCalls
+    cli.railRows = [
+      ChannelRailRow(id: "ch_1", name: "Costs", agentID: "a1", agentName: "Channel tester", unread: 3)
+    ]
+    await channels.markRead(channelID: "ch_1", threadUnreadDelta: 0, executable: executable)
+    XCTAssertEqual(cli.railCalls, callsBefore + 1)
+    XCTAssertEqual(channels.rows.first?.mentioned, false)
+  }
+
+  func testAFailedFirstLoadOfATopicShowsRetryAndKeepsPolling() async {
+    let cli = ChannelTestCLI()
+    cli.threads = [ChannelThread(id: "th_1", title: "One", messageCount: 1)]
+    cli.pages = [ChannelMessagePage(messages: [message(1)], lastSeq: 1)]
+    cli.messagesErrors = [.commandFailed(exitCode: 1, standardError: "boom")]
+    let model = ChannelModel(cli: cli, scheduler: ParkedScheduler())
+    model.setVisible(true)
+    await model.open(channelID: "ch_1", executable: executable)
+    XCTAssertEqual(model.threadLoadError, Vocabulary.channelsLoadFailed)
+    XCTAssertTrue(model.isPollLoopRunning)
+
+    await model.retryThread()
+    XCTAssertNil(model.threadLoadError)
+    XCTAssertEqual(model.messages.map(\.seq), [1])
+    model.setVisible(false)
+  }
+
+  func testReopeningAChannelRechecksAccessBeforeShowingAnything() async {
+    let cli = ChannelTestCLI()
+    cli.threads = [ChannelThread(id: "th_1", title: "One", messageCount: 1)]
+    cli.pages = [ChannelMessagePage(messages: [message(1)], lastSeq: 1)]
+    let model = ChannelModel(cli: cli, scheduler: ParkedScheduler())
+    model.setVisible(true)
+    await model.open(channelID: "ch_1", executable: executable)
+    XCTAssertEqual(model.messages.map(\.seq), [1])
+
+    model.setVisible(false)
+    XCTAssertTrue(model.messages.isEmpty)
+    cli.showError = .typed(code: "not_a_member", message: "not_a_member")
+    await model.open(channelID: "ch_1", executable: executable)
+    XCTAssertEqual(model.lockedReason, Vocabulary.channelsReasonNotAMember)
+    XCTAssertTrue(model.messages.isEmpty)
+    XCTAssertTrue(model.openThreads.isEmpty)
+
+    cli.showError = nil
+    model.setVisible(true)
+    model.setVisible(false)
+    await model.open(channelID: "ch_1", executable: executable)
+    XCTAssertEqual(model.threadID, "th_1")
+    XCTAssertEqual(model.messages.map(\.seq), [1])
+  }
+
+  func testAQueuedReloadOfTheOldChannelNeverOverridesANewSelection() async {
+    let cli = ChannelTestCLI()
+    cli.threads = [ChannelThread(id: "th_1", title: "One", messageCount: 1)]
+    cli.pages = [ChannelMessagePage(messages: [message(1)], lastSeq: 1)]
+    let model = ChannelModel(cli: cli, scheduler: ParkedScheduler())
+    await model.open(channelID: "ch_1", executable: executable)
+    model.setVisible(true)
+    model.setVisible(false)
+    model.setVisible(true)
+    await model.open(channelID: "ch_2", executable: executable)
+    try? await Task.sleep(nanoseconds: 150_000_000)
+    XCTAssertEqual(model.channelID, "ch_2")
+    XCTAssertEqual(model.channel?.id, "ch_2")
+    model.setVisible(false)
+  }
+
+  func testAnUncertainPostWarningTravelsWithItsTopicsDraft() async {
+    let cli = ChannelTestCLI()
+    let model = await twoTopicModel(cli)
+    cli.pages = [ChannelMessagePage(messages: [mine(2, "Totals?")], lastSeq: 2)]
+    cli.postError = AgnesCLIError.commandFailed(exitCode: 1, standardError: "timed out")
+    model.draft = "Totals?"
+    await model.send()
+    XCTAssertTrue(model.showsPossibleDuplicate)
+    await model.selectThread("th_2")
+    XCTAssertFalse(model.showsPossibleDuplicate)
+    await model.selectThread("th_1")
+    XCTAssertEqual(model.draft, "Totals?")
+    XCTAssertTrue(model.showsPossibleDuplicate)
+    model.discardDraft()
+    XCTAssertEqual(model.draft, "")
+
+    cli.pages = [ChannelMessagePage(messages: [], lastSeq: 2)]
+    model.draft = "Margins?"
+    await model.send()
+    XCTAssertEqual(model.actionError, Vocabulary.channelsMayHavePosted)
+    await model.selectThread("th_2")
+    XCTAssertNil(model.actionError)
+    await model.selectThread("th_1")
+    XCTAssertEqual(model.draft, "Margins?")
+    XCTAssertEqual(model.actionError, Vocabulary.channelsMayHavePosted)
   }
 }

@@ -263,7 +263,10 @@ modification time), the app runs `agnes chat conversations --help`,
 `agnes notifications count --help` or `agnes agent instructions list --help`
 and accepts the feature only when the help's usage line names that command
 (an older `agnes chat` routes an unknown word to its REPL and prints the REPL's
-usage instead). The app never sends a CLI a command it lacks: without
+usage instead). Only a definite answer is cached: "No such command" or the
+REPL's usage means missing, the command's own usage line means present; any
+other failure is asked again on the next refresh. The app never sends a CLI a
+command it lacks: without
 `chat conversations` the Agents rail section is left out, without
 `notifications count` the Inbox row opens the web Inbox (its tooltip says an
 updated CLI brings it into the app), and without `agent instructions` the
@@ -322,7 +325,9 @@ can see (`--view all`), My work (`mine`), Sent to me (`shared`) and Watching
 Search (debounced, server-side), the Draft/Final filter and the sort
 (updated, created, title) are query parameters, so the latest query wins and
 a slower earlier answer is dropped (a new selection that fails to load shows
-its error, never the previous selection's cards); trashed artifacts are left out
+its error, never the previous selection's cards, and a failed refresh of an
+empty list shows the error rather than the empty state; Load more is off from
+the first keystroke of a new search until its first page lands); trashed artifacts are left out
 (`--exclude-trashed`). A page holds 24 cards and "Load more" asks for the
 next server offset (advanced by the rows the server returned, so a repeat
 after an insertion is shown once and never stalls paging) until the
@@ -346,14 +351,27 @@ through the default watch channel (`artifact channel list` →
 `default_channel_id`, then `artifact watch add --events version,comment`, as
 the web does); with no default channel it points to My watches on the web,
 where a channel is set up once. Stop watching removes every watch
-of yours on the artifact, as the web does. "Read as text" shows `artifact
-read --json`'s agent text through the native Markdown renderer and says it is
-a text view; the author's HTML is never rendered in the app. Open opens the
-artifact's reader link from `artifact show`; `WebLinkOpener.artifactURL`
-accepts only an `https` URL without credentials whose host is that
-artifact's reader host or the instance's own host, and every link inside the
-text view and the comments goes through the same check, so author content
-cannot send the browser anywhere else.
+of yours on the artifact, as the web does. Watch reads your current watches
+on the artifact first, so a watch made elsewhere is never added twice, and
+after a failure it reads them again and shows what is really there. The
+sheet's metadata, versions and comments load independently: one that fails
+shows its own error with Retry while the others stay. "Read as text" shows
+`artifact read --json`'s agent text through the native Markdown renderer and
+says it is a text view; the author's HTML is never rendered in the app. The
+text remembers its version. The current head is whichever of the list, `artifact
+show` and the text read was fetched most recently (a pinned head can move
+back), and when it differs from the text the sheet says so and offers Reload.
+Each detail section is shown as soon as its own call returns. Open opens the artifact's reader
+link from `artifact show`. The trusted reader origin (scheme, host and
+effective port) is taken only from server metadata: the first reader URL the
+workspace's `artifact list` or `artifact show` returns, re-derived on every
+full list refresh whose reader URLs all share one origin (mixed origins keep
+the previous one) and cleared when the workspace changes; an artifact whose server-reported reader URL has another
+origin gets no Open and no links. `WebLinkOpener.artifactURL` then accepts
+only an `https` URL without credentials whose origin equals that reader
+origin or the instance's own `https` origin, and every link inside the text
+view and the comments goes through the same check, so author content cannot
+send the browser anywhere else.
 
 ### Channels
 
@@ -372,8 +390,15 @@ list`; Done team topics adds `--closed`). A topic loads its last 100 messages
 (`--after-seq` = message count − 100, pages of 200 until `has_more` is
 false); "Load earlier messages" reads the 100 before the first one shown.
 Collapsing Done team topics drops their list, so expanding it again reads
-it fresh. Leaving the channel cancels a refresh still in flight, and its
-answer is discarded. A failed load of the channel or its topics shows the error with Try again;
+it fresh. Leaving the channel cancels a refresh still in flight, discards
+its answer and drops the cached topics and transcript; coming back reloads
+the channel (`channel show`, topics, messages) before anything is shown
+again, so an access change in between is honoured, and a refusal (removed,
+sealed, data access lost) purges what was shown. A topic whose first load
+fails shows the error with Try again and keeps polling with backoff, so it
+recovers on its own. After a read acknowledgement the rail drops the
+channel's @ marker and refreshes at once, so the marker follows the server
+rather than the unread total. A failed load of the channel or its topics shows the error with Try again;
 "No team topics yet" appears only after a list that loaded empty. A topic
 that another member marks done while it is open stays selected, read-only
 with Reopen, even with Done team topics collapsed.
@@ -404,16 +429,33 @@ with a `seq`): then the message is shown, the draft is cleared and the topic
 says "Your message was posted." with the reason. Any other refusal keeps the
 draft and says the message was not posted. A failure that is not a server
 refusal (a lost answer, a timeout, a crashed process) is uncertain: the app
-re-reads the newest messages at once, and if a message from you with exactly
-the submitted text appeared after the last one it had, the post counts as
-done; otherwise the draft stays with "may have been posted — check before
-sending again". The app never re-sends by itself. When `agnes channel post
+re-reads the newest messages at once. The draft is never cleared by itself:
+if a message from you with exactly the submitted text appeared after the
+last one it had, the app says so and offers Discard draft (that message may
+come from another of your devices), which removes only the submitted text and
+keeps anything typed since; once the draft no longer starts with that text,
+the offer disappears. Otherwise it says the message may have been posted and
+to check before sending again. The app never re-sends by itself. A refusal
+the CLI makes before contacting the server (an unreadable `--file`, a usage
+error, a missing command, a temporary file that could not be written) is
+"not sent", never uncertain. When `agnes channel post
 --help` offers `--file`, the text travels in a private (0600) temporary file
 that is deleted after the call, never on the command line; an older CLI
 gets it as an argument. Only the submitted text is
 cleared, so whatever was typed while the post was in flight stays in the box.
 The message box starts at two lines and grows to eight, with the "Ask
 <agent>" choice, the @ hint and the round Send button on one row under it.
+As on the web, Return (also Shift- or Option-Return) starts a new line and
+Cmd+Return sends: a vertical `TextField` on macOS would otherwise submit on
+Return and Shift-Return and break the line only on Option-Return, so the
+composer intercepts Return and inserts the line break itself. Each topic
+keeps its own draft while you switch topics; a send still in flight finishes
+against the topic it was sent from, and its refusal or "may have been
+posted" note is shown when you come back to that topic. A topic's caution
+(the "may have been posted" note, or the possible duplicate with Discard
+draft) travels with its draft. Every channel selection carries a token: a
+reload queued for an earlier channel, and any load whose channel is no
+longer the selected one, stops before it touches the view.
 
 Read acknowledgements follow the same "never more than displayed" rule as
 agent conversations: `channel read <thread> --seq N` with N at most the
@@ -760,6 +802,48 @@ release gate.
 scripts/build-app.sh
 ```
 
-The script writes an unsigned local `.app` bundle under `clients/macos/dist/`.
-It is intended for development and manual evaluation only; signing,
-notarization, installer packaging, and distribution remain out of scope.
+The script writes `Agnes.app` under `clients/macos/dist/` for the host
+architecture and ad-hoc signs the finished bundle. `--universal` builds arm64
+and x86_64 into one binary; `--version X.Y.Z` and `--bundle-version N[.N[.N]]`
+set `CFBundleShortVersionString` and `CFBundleVersion`.
+
+## Distribution
+
+Every official server image (a push to `main`, a version tag, a manual run of
+`release.yml`, and every `image-rich.yml` build) carries the app. The
+reusable workflow `.github/workflows/macos-app.yml` runs
+`scripts/package-app.sh` on `macos-15`, which builds the universal bundle,
+checks both architectures with `lipo`, zips it with
+`ditto -c -k --keepParent` into `Agnes-macOS.zip` and writes
+`Agnes-macOS.json`:
+
+```json
+{"version": "1.6.0", "build_id": "2026.10.18765432109", "bundle_version": "18765.432109",
+ "source_sha": "<commit>", "sha256": "<zip digest>", "size": 6015082,
+ "architectures": ["arm64", "x86_64"], "min_macos": "14.0"}
+```
+
+`version` is the release version from `pyproject.toml`. `CFBundleVersion` is
+the Actions run id split into two integers (run id div 1,000,000 and mod
+1,000,000), so it grows with every build of every publishing workflow and
+each component stays small. The image build downloads both files into
+`desktop-dist/` at the repository root, the image's `COPY . .` places them at
+`/app/desktop-dist/`. A failed, cancelled or timed-out macOS build (the job
+stops after 30 minutes) never blocks the image: it is published without the
+app, the metadata endpoint reports `available: false`, and the run carries a
+`::warning::` plus the job-summary line "Official image published WITHOUT the
+macOS app (macos-app: <result>)". `scripts/ci/check_desktop_dist.sh` makes that
+call, also dropping a zip that does not match its metadata. A feature-branch image, a local `docker build` and an `image-rich.yml` build of a ref older than `scripts/package-app.sh` carry no app.
+
+Downloading is off until an admin turns on the `desktop_app_download` switch
+in `/admin/server-config`. Then a signed-in person gets it from the
+**macOS app** block on `/how-it-works#cli` or with `agnes desktop download`,
+which checks the SHA-256 and size before saving. `GET
+/api/desktop/macos/latest` describes the build and `GET
+/desktop/macos/{sha256}/Agnes-<version>-macOS.zip` serves only that digest.
+An image without the app reports `available: false`.
+
+The app is ad-hoc signed only: it is not Developer ID signed or notarized, so
+macOS asks the person to allow it once in System Settings → Privacy &
+Security. Any CLI that satisfies [Minimum CLI version](#minimum-cli-version)
+works with it; the CLI from the same instance always does.

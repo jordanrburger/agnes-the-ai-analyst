@@ -302,6 +302,7 @@ def sharing_summaries(
     from app.resource_types import ResourceType
     from app.services.library_sharing import (
         pending_share_group_ids_by_resource,
+        recent_decline_notes_by_resource,
         recently_rejected_group_ids_by_resource,
         share_approval_required,
         share_group_ids_by_resource,
@@ -316,6 +317,7 @@ def sharing_summaries(
     granted = share_group_ids_by_resource(agent_type)
     pending = pending_share_group_ids_by_resource(agent_type, agent_ids)
     rejected = recently_rejected_group_ids_by_resource(agent_type, agent_ids, requested_by=owner_id)
+    decline_notes = recent_decline_notes_by_resource(agent_type, agent_ids, requested_by=owner_id)
     try:
         names = {g["id"]: g.get("name") or g["id"] for g in user_groups_repo().list_all() or []}
     except Exception:
@@ -330,11 +332,15 @@ def sharing_summaries(
     out: dict[str, dict[str, Any]] = {}
     for agent_id in agent_ids:
         got = granted.get(agent_id, set())
+        declined = rejected.get(agent_id, set()) - got - pending.get(agent_id, set())
         out[agent_id] = {
             "visibility": visibility_from_group_ids(got),
             "groups": labels(got),
             "pending": labels(pending.get(agent_id, set()) - got),
-            "rejected": labels(rejected.get(agent_id, set()) - got - pending.get(agent_id, set())),
+            "rejected": labels(declined),
+            "rejected_notes": {
+                names.get(gid, gid): note for gid, note in decline_notes.get(agent_id, {}).items() if gid in declined
+            },
             "approval_required": approval_required,
         }
     return out

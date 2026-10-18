@@ -32,10 +32,12 @@ public final class ChannelModel: ObservableObject {
   @Published public private(set) var showsRefreshNotice = false
   @Published public private(set) var isLoading = false
   @Published public private(set) var isLoadingEarlier = false
-  @Published public private(set) var isSending = false
+  @Published public private(set) var sendingThreadIDs: Set<String> = []
+  @Published public private(set) var threadLoadError: String?
   @Published public private(set) var isStopping = false
   @Published public var draft = ""
   @Published public var askAgent = false
+  @Published public private(set) var possibleDuplicateText: String?
 
   public var onAuthenticationFailure: (@MainActor (Error) -> Void)?
   public var onReadChanged: (@MainActor (_ channelID: String, _ unreadDelta: Int) -> Void)?
@@ -60,7 +62,21 @@ public final class ChannelModel: ObservableObject {
   private var isWindowKey = false
   private var isVisible = false
   private var isPolling = false
+  private var pollRequested = false
   private var pollTask: Task<Void, Never>?
+  private var drafts: [String: StoredDraft] = [:]
+  private var threadNotes: [String: String] = [:]
+  private var needsReload = false
+  private var resumeThreadID: String?
+  private var reloadTask: Task<Void, Never>?
+
+  private var selection = 0
+
+  private struct StoredDraft {
+    var text: String
+    var ask: Bool
+    var possibleDuplicate: String?
+  }
 
   public init(
     cli: any AgnesCLIProviding = AgnesCLIClient(),
@@ -90,6 +106,28 @@ public final class ChannelModel: ObservableObject {
   }
 
   public var agentName: String { channel?.displayAgentName ?? "" }
+
+  public var isSending: Bool { threadID.map(sendingThreadIDs.contains) ?? false }
+
+  var isPollLoopRunning: Bool { pollTask != nil }
+
+  public var showsPossibleDuplicate: Bool {
+    guard let possibleDuplicateText else { return false }
+    return draft.hasPrefix(possibleDuplicateText)
+  }
+
+  static func isLocalRefusal(_ error: Error) -> Bool {
+    if error is CocoaError { return true }
+    guard let cliError = error as? AgnesCLIError else { return false }
+    switch cliError {
+    case .typed(let code, _):
+      return code == "message_file_unreadable" || code == AgnesCLIError.commandUnavailableCode
+    case .commandFailed(let exitCode, _):
+      return exitCode == 2
+    default:
+      return false
+    }
+  }
 
   public var isReadOnly: Bool { threadClosed || channel?.isArchived == true || lockedReason != nil }
 
@@ -169,42 +207,72 @@ public final class ChannelModel: ObservableObject {
 
   public func open(channelID: String, executable: URL?) async {
     self.executable = executable
+    selection += 1
+    if needsReload, self.channelID == channelID {
+      await scheduleReload(channelID: channelID).value
+      return
+    }
+    reloadTask?.cancel()
+    reloadTask = nil
     if self.channelID == channelID, lockedReason == nil, channel != nil, hasLoadedThreads {
       await refreshListing()
       return
     }
+    await load(channelID: channelID, preferThread: nil)
+  }
+
+  private func scheduleReload(channelID: String) -> Task<Void, Never> {
+    if let reloadTask { return reloadTask }
+    let prefer = resumeThreadID
+    let token = selection
+    let task = Task { [weak self] in
+      guard let self else { return }
+      await self.load(channelID: channelID, preferThread: prefer, token: token)
+      if self.selection == token { self.reloadTask = nil }
+    }
+    reloadTask = task
+    return task
+  }
+
+  private func load(channelID: String, preferThread: String?, token: Int? = nil) async {
+    let token = token ?? selection
+    guard token == selection, !Task.isCancelled else { return }
     resetChannel()
     self.channelID = channelID
     let gen = generation
+    let isCurrent: @MainActor () -> Bool = { [weak self] in
+      guard let self else { return false }
+      return gen == self.generation && token == self.selection && self.channelID == channelID
+    }
     isLoading = true
     defer { if gen == generation { isLoading = false } }
     guard let executable else { return }
     do {
       let detail = try await cli.channelShow(executable: executable, channelID: channelID)
-      guard gen == generation else { return }
+      guard isCurrent() else { return }
       channel = detail
       let threads = try await cli.channelThreads(
         executable: executable, channelID: channelID, includeClosed: false)
-      guard gen == generation else { return }
+      guard isCurrent() else { return }
       openThreads = threads.filter { !$0.isClosed }
       hasLoadedThreads = true
       listingError = nil
-      if let first = openThreads.first {
-        await selectThread(first.id)
+      if let pick = preferThread ?? openThreads.first?.id {
+        await selectThread(pick)
       }
     } catch {
-      guard gen == generation else { return }
+      guard isCurrent() else { return }
       handleListingFailure(error)
     }
   }
 
   public func retryListing() async {
     guard let channelID else { return }
-    await open(channelID: channelID, executable: executable)
+    await load(channelID: channelID, preferThread: nil)
   }
 
   public func refreshListing() async {
-    guard let channelID, let executable, lockedReason == nil else { return }
+    guard let channelID, let executable, lockedReason == nil, !needsReload else { return }
     let gen = generation
     do {
       let detail = try await cli.channelShow(executable: executable, channelID: channelID)
@@ -289,6 +357,12 @@ public final class ChannelModel: ObservableObject {
     resetThread()
     threadID = id
     currentThread = listed
+    if let stored = drafts.removeValue(forKey: id) {
+      draft = stored.text
+      askAgent = stored.ask
+      possibleDuplicateText = stored.possibleDuplicate
+    }
+    actionError = threadNotes.removeValue(forKey: id)
     let gen = generation
     threadClosed = selectedThread?.isClosed ?? false
     readSeq = selectedThread?.readSeq ?? 0
@@ -298,14 +372,29 @@ public final class ChannelModel: ObservableObject {
     do {
       try await fetchNew(executable: executable, generation: gen)
       guard gen == generation else { return }
+      threadLoadError = nil
       if let turn = runningTurn, turn.actorUserID == channel?.viewerUserID { track(turn) }
       restartPolling()
     } catch is CancellationError {
       return
     } catch {
       guard gen == generation else { return }
-      handleLoadFailure(error)
+      if handleLock(error) { return }
+      if (error as? AgnesCLIError)?.isAuthenticationFailure == true {
+        onAuthenticationFailure?(error)
+      }
+      if case .typed(let code, _) = error as? AgnesCLIError, let known = ChannelText.knownReason(code) {
+        threadLoadError = known
+      } else {
+        threadLoadError = Vocabulary.channelsLoadFailed
+      }
+      pollFailures = 1
+      restartPolling()
     }
+  }
+
+  public func retryThread() async {
+    await poll()
   }
 
   private func fetchNew(
@@ -360,7 +449,11 @@ public final class ChannelModel: ObservableObject {
   }
 
   func poll() async {
-    guard !isPolling, lockedReason == nil, threadID != nil, let executable else { return }
+    guard lockedReason == nil, threadID != nil, let executable else { return }
+    guard !isPolling else {
+      pollRequested = true
+      return
+    }
     isPolling = true
     let gen = generation
     let visitAtStart = visit
@@ -368,12 +461,13 @@ public final class ChannelModel: ObservableObject {
       guard let self else { return false }
       return gen == self.generation && visitAtStart == self.visit
     }
-    defer { if gen == generation { isPolling = false } }
+    defer { finishPoll(generation: gen) }
     do {
       try await fetchNew(executable: executable, generation: gen, isCurrent: isCurrent)
       guard isCurrent() else { return }
       pollFailures = 0
       showsRefreshNotice = false
+      threadLoadError = nil
     } catch is CancellationError {
       return
     } catch {
@@ -453,15 +547,19 @@ public final class ChannelModel: ObservableObject {
       text: text, agentSlug: channel?.agentSlug, askToggle: askAgent && askBlockedReason == nil)
     let gen = generation
     let seqBeforeSend = max(fetchedTo, messages.last?.seq ?? 0)
-    isSending = true
+    sendingThreadIDs.insert(threadID)
     actionError = nil
-    defer { if gen == generation { isSending = false } }
+    possibleDuplicateText = nil
+    defer { sendingThreadIDs.remove(threadID) }
+    let isHere: @MainActor () -> Bool = { [weak self] in
+      guard let self else { return false }
+      return gen == self.generation && self.threadID == threadID
+    }
     let viaFile = await probe.availability(.channelPostFile, executable: executable, cli: cli) == .available
-    guard gen == generation else { return }
     do {
       let result = try await cli.postChannelMessage(
         executable: executable, threadID: threadID, text: text, ask: ask, viaFile: viaFile)
-      guard gen == generation else { return }
+      guard isHere() else { return settleAway(threadID, submitted: submitted, note: nil) }
       clearSubmitted(submitted)
       if let message = result.message { merge([message]) }
       if let turn = result.turn { track(turn) }
@@ -470,27 +568,73 @@ public final class ChannelModel: ObservableObject {
     } catch is CancellationError {
       return
     } catch let refusal as ChannelPostRefusal {
-      guard gen == generation else { return }
+      let note = Vocabulary.channelsPostedBut(reason: ChannelText.reason(refusal.code))
+      guard isHere() else { return settleAway(threadID, submitted: submitted, note: note) }
       merge([refusal.stored])
       clearSubmitted(submitted)
-      actionError = Vocabulary.channelsPostedBut(reason: ChannelText.reason(refusal.code))
+      actionError = note
       fastUntil = clock().addingTimeInterval(Self.fastPollWindow)
       await poll()
       restartPolling()
     } catch {
-      guard gen == generation else { return }
+      let definite: String?
       if (error as? AgnesCLIError)?.isAuthenticationFailure == true {
         onAuthenticationFailure?(error)
-        actionError = Vocabulary.channelsSendFailed
-        return
+        definite = Vocabulary.channelsSendFailed
+      } else if Self.isLocalRefusal(error) {
+        definite = Vocabulary.channelsSendFailed
+      } else if case .typed(let code, _) = error as? AgnesCLIError,
+        let known = ChannelText.knownReason(code)
+      {
+        definite = Vocabulary.channelsNotPosted(reason: known)
+      } else {
+        definite = nil
       }
-      if case .typed(let code, _) = error as? AgnesCLIError, let known = ChannelText.knownReason(code) {
-        actionError = Vocabulary.channelsNotPosted(reason: known)
+      guard isHere() else {
+        return settleAway(threadID, submitted: nil, note: definite ?? Vocabulary.channelsMayHavePosted)
+      }
+      if let definite {
+        actionError = definite
         return
       }
       await resolveUncertainPost(
-        text: text, submitted: submitted, after: seqBeforeSend, executable: executable, generation: gen)
+        text: text, submitted: submitted, after: seqBeforeSend, executable: executable,
+        generation: gen)
     }
+  }
+
+  private func settleAway(_ threadID: String, submitted: String?, note: String?) {
+    if let submitted, var stored = drafts[threadID] {
+      stored.text = Self.remainingDraft(current: stored.text, submitted: submitted)
+      drafts[threadID] = stored.text.isEmpty ? nil : stored
+    }
+    if let note { threadNotes[threadID] = note }
+  }
+
+  private func stashDraft() {
+    guard let threadID else { return }
+    if let actionError { threadNotes[threadID] = actionError }
+    if draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+      drafts[threadID] = nil
+    } else {
+      drafts[threadID] = StoredDraft(
+        text: draft, ask: askAgent, possibleDuplicate: showsPossibleDuplicate ? possibleDuplicateText : nil)
+    }
+  }
+
+  private func finishPoll(generation gen: Int) {
+    guard gen == generation else { return }
+    isPolling = false
+    guard pollRequested else { return }
+    pollRequested = false
+    guard isVisible else { return }
+    immediatePollTask = Task { [weak self] in await self?.poll() }
+  }
+
+  public func discardDraft() {
+    guard showsPossibleDuplicate, let submitted = possibleDuplicateText else { return }
+    clearSubmitted(submitted)
+    possibleDuplicateText = nil
   }
 
   private func resolveUncertainPost(
@@ -504,8 +648,8 @@ public final class ChannelModel: ObservableObject {
         && $0.body == text
     }
     if landed {
-      clearSubmitted(submitted)
       actionError = nil
+      possibleDuplicateText = submitted
       fastUntil = clock().addingTimeInterval(Self.fastPollWindow)
       restartPolling()
     } else {
@@ -608,13 +752,32 @@ public final class ChannelModel: ObservableObject {
     guard isVisible != visible else { return }
     isVisible = visible
     if visible {
+      if needsReload, let channelID {
+        _ = scheduleReload(channelID: channelID)
+        return
+      }
       restartPolling()
       immediatePollTask = Task { [weak self] in await self?.poll() }
     } else {
       visit += 1
       stopPolling()
       seenThrough = 0
+      leave()
     }
+  }
+
+  private func leave() {
+    guard channelID != nil, !needsReload else { return }
+    reloadTask?.cancel()
+    reloadTask = nil
+    resumeThreadID = threadID
+    resetThread()
+    channel = nil
+    openThreads = []
+    doneThreads = nil
+    hasLoadedThreads = false
+    isLoading = false
+    needsReload = true
   }
 
   func evaluateReadAck() {
@@ -689,20 +852,6 @@ public final class ChannelModel: ObservableObject {
     pollTask = nil
   }
 
-  private func handleLoadFailure(_ error: Error) {
-    if error is CancellationError { return }
-    if handleLock(error) { return }
-    if (error as? AgnesCLIError)?.isAuthenticationFailure == true {
-      onAuthenticationFailure?(error)
-      return
-    }
-    if case .typed(let code, _) = error as? AgnesCLIError, let known = ChannelText.knownReason(code) {
-      actionError = known
-    } else {
-      actionError = error.localizedDescription
-    }
-  }
-
   @discardableResult
   private func handleLock(_ error: Error) -> Bool {
     guard case .typed(let code, _) = error as? AgnesCLIError, ChannelText.lockingCodes.contains(code)
@@ -713,10 +862,14 @@ public final class ChannelModel: ObservableObject {
     answerBlocks = [:]
     runningTurn = nil
     trackedTurnID = nil
+    openThreads = []
+    doneThreads = nil
+    currentThread = nil
     return true
   }
 
   private func resetThread() {
+    stashDraft()
     generation += 1
     stopPolling()
     threadID = nil
@@ -737,7 +890,9 @@ public final class ChannelModel: ObservableObject {
     acknowledgedSeq = 0
     isAcknowledging = false
     isPolling = false
-    isSending = false
+    pollRequested = false
+    possibleDuplicateText = nil
+    threadLoadError = nil
     isStopping = false
     isLoadingEarlier = false
     showsRefreshNotice = false
@@ -758,10 +913,17 @@ public final class ChannelModel: ObservableObject {
     lockedReason = nil
     topicError = nil
     isLoading = false
+    needsReload = false
+    resumeThreadID = nil
   }
 
   public func invalidate() {
+    reloadTask?.cancel()
+    reloadTask = nil
     resetChannel()
+    drafts = [:]
+    threadNotes = [:]
+    sendingThreadIDs = []
     executable = nil
   }
 }

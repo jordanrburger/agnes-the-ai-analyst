@@ -1892,7 +1892,11 @@ async def list_entities(
         visibility_filter = ["approved"]
         # ...and so does a group the entity was granted to: an admin who
         # shares a private skill with Finance expects Finance to find it.
-        include_granted = sorted(granted_store_entity_ids(user["id"], conn))
+        include_granted = sorted(
+            eid
+            for eid in granted_store_entity_ids(user["id"], conn)
+            if granted_entity_readable(store_entities_repo().get(eid))
+        )
         # Owner sees their own non-approved entries in the listing too
         # so they spot what they uploaded that's still under review or
         # quarantined. The card template renders a status badge for
@@ -1987,7 +1991,7 @@ def _enforce_visibility(entity: dict, user: dict, conn) -> None:
         return
     if is_user_admin(user["id"], conn):
         return
-    if _is_granted(str(entity.get("id") or ""), user, conn):
+    if _is_granted(str(entity.get("id") or ""), user, conn) and granted_entity_readable(entity):
         return
     raise HTTPException(status_code=404, detail="entity_not_found")
 
@@ -3514,6 +3518,16 @@ async def create_entity(
     # answer without having to know the rule.
     if access == "private" and publisher_kind == "organization":
         publisher_kind = "user"
+    from app.services.library_sharing import share_approval_required
+
+    template_for_everyone = (
+        type == "agent"
+        and access == "everyone"
+        and share_approval_required("store_entity")
+        and not is_user_admin(user["id"], conn)
+    )
+    if template_for_everyone:
+        access = "private"
 
     try:
         username = sanitize_username(user["email"])
@@ -3791,6 +3805,8 @@ async def create_entity(
             store_entities_repo().set_visibility(entity_id, "hidden")
         except Exception:
             logger.exception("store: could not mark entity %s private", entity_id)
+    if template_for_everyone:
+        _share_template_by_access(entity_id, "everyone", user, conn, background_tasks)
 
     _invalidate_etag()
     entity = store_entities_repo().get(entity_id)
@@ -3878,6 +3894,29 @@ async def update_entity(
             user=user,
             conn=conn,
         )
+
+
+def _share_template_by_access(entity_id: str, access: str, user: dict, conn, background_tasks) -> None:
+    from app.services.library_sharing import (
+        current_share_group_ids,
+        pending_share_group_ids,
+        set_shares,
+        shareable_group_ids,
+    )
+    from src.grant_scopes import EVERYONE_TARGET_ID
+
+    admin = is_user_admin(user["id"], conn)
+    reach = current_share_group_ids("store_entity", entity_id) | pending_share_group_ids("store_entity", entity_id)
+    groups = (reach & shareable_group_ids(user["id"], is_admin=admin)) - {EVERYONE_TARGET_ID}
+    wanted = groups | {EVERYONE_TARGET_ID} if access == "everyone" else groups
+    set_shares(
+        resource_type="store_entity",
+        resource_id=entity_id,
+        group_ids=sorted(wanted),
+        actor_id=user["id"],
+        is_admin=admin,
+        background_tasks=background_tasks,
+    )
 
 
 async def _update_entity_locked(
@@ -3973,6 +4012,10 @@ async def _update_entity_locked(
             status_code=409,
             detail="private_entity_cannot_be_org_published",
         )
+
+    if access is not None and entity.get("type") == "agent":
+        _share_template_by_access(entity_id, access, user, conn, background_tasks)
+        return _entity_to_response(conn, repo.get(entity_id))  # type: ignore[arg-type]
 
     # Type is immutable — reject change attempts up front.
     if type is not None and type != entity["type"]:
@@ -4871,10 +4914,13 @@ def _notify_submitter(sub: dict, *, decision: str, note: str | None = None, acto
     submitter_id = sub.get("submitter_id")
     if not submitter_id:
         return
-    name = " ".join(str(sub.get("name") or "Your submission").split())
     entity_id = str(sub.get("entity_id") or "")
     try:
         from app.notifications import publish_notification
+        from app.services.admin_queue_notify import display_name
+
+        entity = store_entities_repo().get(entity_id) if entity_id else None
+        name = (entity or {}).get("title") or display_name(sub.get("name")) or "Your submission"
 
         publish_notification(
             submitter_id,
@@ -5077,6 +5123,26 @@ def _entity_review_blocked(entity_id: str) -> bool:
         logger.exception("store: could not read submissions for entity %s", entity_id)
         return True  # unreadable history → refuse, never fail open
     return any((s.get("status") or "") in BLOCKING_SUBMISSION_STATUSES for s in subs)
+
+
+def template_review_clear(entity_id: str) -> bool:
+    try:
+        subs = store_submissions_repo().list_for_entity(entity_id)
+    except Exception:
+        logger.exception("store: could not read submissions for entity %s", entity_id)
+        return False
+    latest = (subs[0].get("status") or "") if subs else ""
+    if latest in BLOCKING_SUBMISSION_STATUSES or latest in ("pending_inline", "pending_llm"):
+        return False
+    return not (latest == UNPUBLISHED_SUBMISSION_STATUS and get_guardrails_enabled())
+
+
+def granted_entity_readable(entity: dict | None) -> bool:
+    if not entity:
+        return False
+    if entity.get("type") != "agent" or entity.get("visibility_status") == "approved":
+        return True
+    return template_review_clear(str(entity.get("id") or ""))
 
 
 def entity_has_adverse_verdict(entity_id: str) -> bool:
@@ -5389,7 +5455,12 @@ def install_store_entity(entity_id: str, user: dict, conn: duckdb.DuckDBPyConnec
         _status != "approved"
         and not is_own_unflagged_private(entity, user["id"])
         and not is_user_admin(user["id"], conn)
-        and not (_status == "hidden" and _is_granted(entity_id, user, conn) and not _entity_review_blocked(entity_id))
+        and not (
+            _status == "hidden"
+            and _is_granted(entity_id, user, conn)
+            and not _entity_review_blocked(entity_id)
+            and granted_entity_readable(entity)
+        )
     ):
         raise HTTPException(status_code=409, detail="entity_not_approved")
     installs = user_store_installs_repo()

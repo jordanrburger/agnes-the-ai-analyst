@@ -37,7 +37,20 @@ final class AgentConversationsTestCLI: AgnesCLIProviding, @unchecked Sendable {
     executable: URL, scope: ChatSessionScope, limit: Int?, cursor: String?
   ) async throws -> ConversationPage { ConversationPage(rows: [], nextCursor: nil) }
   func listAgents(executable: URL) async throws -> [AgentRow] { [] }
-  func commandAvailable(executable: URL, path: [String]) async throws -> Bool { available }
+  private var _probeFailures = 0
+  var probeFailures: Int {
+    get { lock.withLock { _probeFailures } }
+    set { lock.withLock { _probeFailures = newValue } }
+  }
+  func commandAvailable(executable: URL, path: [String]) async throws -> Bool {
+    let fail = lock.withLock { () -> Bool in
+      guard _probeFailures > 0 else { return false }
+      _probeFailures -= 1
+      return true
+    }
+    if fail { throw AgnesCLIError.commandFailed(exitCode: 2, standardError: "boom") }
+    return available
+  }
   private var _notificationPages: [InboxSection: [NotificationItem]] = [:]
   var notificationPages: [InboxSection: [NotificationItem]] {
     get { lock.withLock { _notificationPages } }
@@ -324,6 +337,16 @@ final class AgentsInboxTests: XCTestCase {
     guard case .historyPage(let third, _, _) = try XCTUnwrap(lastCommand()), third != second else {
       return XCTFail("a result without messages is not a snapshot")
     }
+  }
+
+  func testAnInconclusiveProbeIsAskedAgain() async {
+    let cli = AgentConversationsTestCLI()
+    cli.probeFailures = 1
+    let probe = CLIFeatureProbe()
+    let first = await probe.availability(.inbox, executable: executable, cli: cli)
+    XCTAssertEqual(first, .unknown)
+    let second = await probe.availability(.inbox, executable: executable, cli: cli)
+    XCTAssertEqual(second, .available, "a failed probe is not cached as unsupported")
   }
 
   func testInboxSelectionStaysWithinTheOpenTab() async throws {

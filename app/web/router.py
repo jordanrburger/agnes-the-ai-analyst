@@ -2028,8 +2028,18 @@ def how_it_works_page(
         connect_agents=connect_agents(),
         session_telemetry_available=session_telemetry_available,
         cli_profile_name=profile_name_from_server(server_url) or "<name>",
+        macos_app=_macos_app_for_page(),
     )
     return templates.TemplateResponse(request, "how_it_works.html", ctx)
+
+
+def _macos_app_for_page():
+    from app.api.desktop_artifacts import download_enabled, macos_app_release
+
+    if not download_enabled():
+        return None
+    release = macos_app_release()
+    return release if release.available else None
 
 
 @router.get("/me/ai-connector", response_class=HTMLResponse)
@@ -8571,9 +8581,15 @@ def admin_agents_page(
     pool instead of blocking the event loop (Tier-1 convention,
     `tests/test_event_loop_offload_guard.py`).
     """
-    from app.services.admin_agents_inventory import build_inventory
+    from app.services.admin_agents_inventory import REACH_FACETS, build_inventory, reach_words
 
-    ctx = _build_context(request, user=user, inventory=build_inventory())
+    ctx = _build_context(
+        request,
+        user=user,
+        inventory=build_inventory(),
+        reach_words=reach_words,
+        reach_facets=list(REACH_FACETS.values()),
+    )
     return templates.TemplateResponse(request, "admin_agents.html", ctx)
 
 

@@ -142,12 +142,13 @@ public struct ArtifactRow: Identifiable, Equatable, Sendable {
   public var isWatched: Bool
   public var url: String?
   public var agentName: String?
+  public var headVersion: Int?
 
   public init(
     id: String, title: String, summary: String? = nil, ownerName: String? = nil,
     access: ArtifactAccess? = nil, status: String = "draft", updatedAt: String? = nil,
     openComments: Int? = nil, tags: [String] = [], topics: [String] = [], isWatched: Bool = false,
-    url: String? = nil, agentName: String? = nil
+    url: String? = nil, agentName: String? = nil, headVersion: Int? = nil
   ) {
     self.id = id
     self.title = title
@@ -162,6 +163,7 @@ public struct ArtifactRow: Identifiable, Equatable, Sendable {
     self.isWatched = isWatched
     self.url = url
     self.agentName = agentName
+    self.headVersion = headVersion
   }
 
   static func decode(_ value: JSONValue) -> ArtifactRow? {
@@ -179,7 +181,8 @@ public struct ArtifactRow: Identifiable, Equatable, Sendable {
       topics: strings(value, "head_topics"),
       isWatched: value["i_watch"]?.boolValue ?? false,
       url: text(value, "url"),
-      agentName: text(value, "created_by_agent_name"))
+      agentName: text(value, "created_by_agent_name"),
+      headVersion: value["head_version"]?.intValue)
   }
 
   var statusTitle: String {
@@ -237,10 +240,6 @@ public struct ArtifactDetail: Equatable, Sendable {
       id: id, title: text(value, "title") ?? id, status: text(value, "status") ?? "draft",
       url: text(value, "url"), headVersion: value["head_version"]?.intValue,
       commentsOpen: value["comments_open"]?.boolValue ?? true)
-  }
-
-  public var readerHost: String? {
-    url.flatMap(URL.init(string:))?.host?.lowercased()
   }
 }
 

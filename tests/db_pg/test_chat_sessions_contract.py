@@ -800,3 +800,14 @@ def test_openable_session_ids_is_owner_or_live_participant(repo):
     assert repo.openable_session_ids(ids, "me@x.com") == {mine.id, joined.id}
     assert repo.openable_session_ids(ids, "other@x.com") == {joined.id, left.id, foreign.id}
     assert repo.openable_session_ids([], "me@x.com") == set()
+
+
+def test_list_agent_sessions_is_scoped_and_newest_first(repo):
+    first = repo.create_session(user_email="u@x.com", surface=Surface.WEB, agent_id="a1")
+    second = repo.create_session(user_email="u@x.com", surface=Surface.WEB, agent_id="a1")
+    repo.create_session(user_email="u@x.com", surface=Surface.WEB, agent_id="a2")
+    repo.create_session(user_email="other@x.com", surface=Surface.WEB, agent_id="a1")
+    repo.archive_session(first.id)
+    ids = [s.id for s in repo.list_agent_sessions("u@x.com", "a1")]
+    assert ids == [second.id, first.id]
+    assert repo.list_agent_sessions("u@x.com", "missing") == []

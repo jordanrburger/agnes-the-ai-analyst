@@ -255,6 +255,48 @@ final class CLIArgumentTests: XCTestCase {
   /// attempts to parse `stdout`, so a row's return type does not matter —
   /// a parse failure against the default `"{}"` stdout is swallowed with
   /// `try?`.
+  func testTheHelpProbeAnswersOnlyWhenTheCLIIsDefinite() async throws {
+    let runner = RecordingProcessRunner()
+    let client = AgnesCLIClient(runner: runner)
+    let path = ["notifications", "count"]
+
+    runner.stdout = " Usage: agnes notifications count [OPTIONS]"
+    let named = try await client.commandAvailable(executable: executable, path: path)
+    XCTAssertTrue(named)
+
+    runner.stdout = " Usage: agnes chat _repl [OPTIONS] [slug]"
+    let repl = try await client.commandAvailable(executable: executable, path: ["chat", "conversations"])
+    XCTAssertFalse(repl, "an older chat group routes the unknown word to its REPL")
+
+    runner.stdout = ""
+    runner.exitCode = 2
+    runner.stderr = "Error: No such command 'count'."
+    let missing = try await client.commandAvailable(executable: executable, path: path)
+    XCTAssertFalse(missing)
+
+    runner.stderr = "Error: Got unexpected extra argument (x)"
+    do {
+      _ = try await client.commandAvailable(executable: executable, path: path)
+      XCTFail("another exit 2 is not proof the command is missing")
+    } catch {
+      XCTAssertEqual(
+        error as? AgnesCLIError,
+        .commandFailed(exitCode: 2, standardError: "Error: Got unexpected extra argument (x)"))
+    }
+
+    runner.exitCode = 0
+    runner.stderr = ""
+    runner.stdout = "Traceback (most recent call last):"
+    do {
+      _ = try await client.commandAvailable(executable: executable, path: path)
+      XCTFail("help output without a usage line is not an answer")
+    } catch {
+      XCTAssertEqual(
+        error as? AgnesCLIError,
+        .typed(code: AgnesCLIClient.probeInconclusiveCode, message: "The help output named no command."))
+    }
+  }
+
   func testEveryArgumentArrayIsBuiltExactly() async throws {
     struct Case {
       let name: String

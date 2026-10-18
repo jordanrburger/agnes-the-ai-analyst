@@ -131,7 +131,7 @@ def test_marking_ready_freezes_the_address(seeded_app):
     tok = seeded_app["admin_token"]
     agent = _create_blank_draft("admin1")
     _patch(seeded_app, agent["id"], tok, name="Revenue Analyst")
-    _patch(seeded_app, agent["id"], tok, status="ready")
+    _patch(seeded_app, agent["id"], tok, status="ready", role="Answers questions")
 
     renamed = _patch(seeded_app, agent["id"], tok, name="Something Else")
     assert renamed["slug"] == "revenue-analyst"
@@ -235,8 +235,10 @@ def test_ready_agent_keeps_its_placeholder_slug(seeded_app):
     may have scripted `agnes chat agent` against it.
     """
     tok = seeded_app["admin_token"]
+    from src.repositories import agents_repo
+
     agent = _create_blank_draft("admin1")
-    _patch(seeded_app, agent["id"], tok, status="ready")
+    agents_repo().update(agent["id"], status="ready")
 
     renamed = _patch(seeded_app, agent["id"], tok, name="Revenue Analyst")
     assert renamed["slug"] == "agent"

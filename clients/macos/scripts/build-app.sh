@@ -6,15 +6,43 @@ client_dir="$(cd "$script_dir/.." && pwd)"
 repo_dir="$(cd "$client_dir/../.." && pwd)"
 bundle_dir="$client_dir/dist/Agnes.app"
 
+arch_args=()
+short_version=""
+bundle_version=""
+while (( $# > 0 )); do
+  case "$1" in
+    --universal) arch_args=(--arch arm64 --arch x86_64) ;;
+    --version) short_version="${2:-}"; shift ;;
+    --bundle-version) bundle_version="${2:-}"; shift ;;
+    *) echo "usage: build-app.sh [--universal] [--version X.Y.Z] [--bundle-version N[.N[.N]]]" >&2; exit 2 ;;
+  esac
+  shift
+done
+
+version_pattern='^[0-9]+(\.[0-9]+){0,2}$'
+for value in "$short_version" "$bundle_version"; do
+  if [[ -n "$value" && ! "$value" =~ $version_pattern ]]; then
+    echo "error: '$value' is not one to three period-separated integers" >&2
+    exit 2
+  fi
+done
+
 rm -rf "$bundle_dir"
 mkdir -p "$bundle_dir/Contents/MacOS" "$bundle_dir/Contents/Resources"
 
-swift build --configuration release --product AgnesDesktop --package-path "$client_dir"
-bin_dir="$(swift build --configuration release --package-path "$client_dir" --show-bin-path)"
+swift build --configuration release --product AgnesDesktop --package-path "$client_dir" "${arch_args[@]}"
+bin_dir="$(swift build --configuration release --package-path "$client_dir" "${arch_args[@]}" --show-bin-path)"
 cp "$bin_dir/AgnesDesktop" "$bundle_dir/Contents/MacOS/AgnesDesktop"
 cp -R "$bin_dir/AgnesDesktop_AgnesDesktop.bundle" "$bundle_dir/Contents/Resources/"
 cp "$client_dir/App/Info.plist" "$bundle_dir/Contents/Info.plist"
 cp "$repo_dir/LICENSE" "$bundle_dir/Contents/Resources/LICENSE"
+
+if [[ -n "$short_version" ]]; then
+  plutil -replace CFBundleShortVersionString -string "$short_version" "$bundle_dir/Contents/Info.plist"
+fi
+if [[ -n "$bundle_version" ]]; then
+  plutil -replace CFBundleVersion -string "$bundle_version" "$bundle_dir/Contents/Info.plist"
+fi
 
 icon_master="$client_dir/App/AppIcon-1024.png"
 work_dir="$(mktemp -d)"
@@ -28,4 +56,7 @@ for size in 16 32 128 256 512; do
 done
 iconutil --convert icns "$iconset" --output "$bundle_dir/Contents/Resources/AppIcon.icns"
 
-echo "Built unsigned app: $bundle_dir"
+codesign --force --deep --sign - "$bundle_dir"
+codesign --verify --deep --strict "$bundle_dir"
+
+echo "Built app (ad-hoc signed, not Developer ID signed): $bundle_dir"

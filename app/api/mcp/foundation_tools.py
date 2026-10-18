@@ -1254,6 +1254,7 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     "design_system_import_examples",
     "admin_artifacts_usage",
     "admin_artifacts_transfer",
+    "admin_agents_transfer",
     # Readers' watches: your own delivery channels (a URL, or your agent whose
     # answer reaches Agnes/Telegram/Slack) and the artifacts routed into them.
     "artifact_webhook_test_url",
@@ -4891,7 +4892,8 @@ def register_foundation_tools(
         """Everything you can draw on, grouped as the Library groups it.
 
         The unified view across governed data, documents, memory, recipes,
-        apps, skills, plugins and agent templates — ``stack_browse`` and
+        apps, skills and plugins (agent templates live on Agents, see
+        ``agent_templates_list``) — ``stack_browse`` and
         ``marketplace_search``/``store`` listings are the per-service halves
         of this one list.
 
@@ -7802,6 +7804,310 @@ def register_foundation_tools(
             r = await c.get(f"{base_url}/api/v1/agents", headers=headers_fn(), timeout=30)
             _raise_for_status_with_detail(r)
             return r.json()
+
+    @tool(read_only=True)
+    async def agent_conversation_get(agent: str) -> dict:
+        """Look up your one ongoing conversation with a named agent.
+
+        Never creates one: answers ``404 conversation_not_found`` until your
+        first message to the agent starts it.
+
+        Args:
+            agent: Agent slug or id (from ``agent_list``). The default agent is
+                refused (``default_agent_has_chats``): it keeps many separate chats.
+
+        Returns ``{"session": {...}}``; ``session.id`` is the conversation to
+        open at ``/chat?session=<id>``. Mirrors
+        ``GET /api/chat/agents/{agent_ref}/conversation`` and
+        ``agnes chat conversation``.
+        """
+        async with httpx.AsyncClient() as c:
+            r = await c.get(
+                f"{base_url}/api/chat/agents/{_path_segment(agent)}/conversation", headers=headers_fn(), timeout=30
+            )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=True)
+    async def agent_conversations_list(agent: str) -> dict:
+        """List your conversations with an agent, newest first.
+
+        Returns ``{"live_session_id": str | null, "items": [{id, title,
+        started_at, last_message_at, message_count, archived, live}]}``. Mirrors
+        ``GET /api/chat/agents/{agent_ref}/conversations`` and
+        ``agnes chat conversations``.
+        """
+        async with httpx.AsyncClient() as c:
+            r = await c.get(
+                f"{base_url}/api/chat/agents/{_path_segment(agent)}/conversations", headers=headers_fn(), timeout=30
+            )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=True)
+    async def agent_conversation_runs(agent: str, session_id: str) -> dict:
+        """List the scheduled and Run now results that landed in one conversation with an agent.
+
+        Args:
+            agent: Agent slug or id (from ``agent_list``).
+            session_id: A conversation id from ``agent_conversations_list``.
+
+        Returns ``{"items": [{run_id, schedule_id, schedule_name, status,
+        report_kind, headline, summary, started_at, finished_at, error,
+        superseded_by_run_id, files, session_id}], "live": bool}``, oldest
+        first. Only the agent's owner sees items. Mirrors
+        ``GET /api/chat/agents/{agent_ref}/runs`` and
+        ``agnes chat conversation-runs``.
+        """
+        async with httpx.AsyncClient() as c:
+            r = await c.get(
+                f"{base_url}/api/chat/agents/{_path_segment(agent)}/runs",
+                params={"session_id": session_id},
+                headers=headers_fn(),
+                timeout=30,
+            )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=True)
+    async def agent_templates_list() -> dict:
+        """List agent templates you can start an agent from.
+
+        Returns ``{"sections": [{"key": "team"|"mine"|"builtin", "templates": [...]}]}``.
+        Each template has ``id`` (pass it as ``template_entity_id`` when creating
+        an agent; built-ins look like ``builtin:<slug>``), ``name``,
+        ``description``, ``owner_name``, ``access`` (``private``, ``groups``,
+        ``everyone``, ``in_review`` (waiting for an admin) or ``builtin``),
+        ``used_count``, ``category`` and ``schedule_text`` (its suggested
+        schedule). Your own also list ``shared_with``, ``waiting_for`` and
+        ``declined_for`` group names. Mirrors ``GET /api/v1/agent-templates``
+        and ``agnes agent templates``.
+        """
+        async with httpx.AsyncClient() as c:
+            r = await c.get(f"{base_url}/api/v1/agent-templates", headers=headers_fn(), timeout=30)
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=True)
+    async def agent_template_get(template_id: str) -> dict:
+        """Read one agent template with what a new agent would get from it.
+
+        Besides the ``agent_templates_list`` fields it returns the
+        ``instructions``, ``role``, ``tone`` and ``greeting``, a
+        ``suggested_schedule`` (``cadence``, ``text``, ``prompt``) when it has
+        one, and ``suggested_data``: data packages it works best with that
+        exist here and that you can use. Readable by its owner, the groups it
+        is shared with, everyone when shared with everyone, and admins.
+
+        Args:
+            template_id: The template's id (from ``agent_templates_list``), or ``builtin:<slug>``.
+
+        Mirrors ``GET /api/v1/agent-templates/{template_id}`` and
+        ``agnes agent template``.
+        """
+        async with httpx.AsyncClient() as c:
+            r = await c.get(
+                f"{base_url}/api/v1/agent-templates/{_path_segment(template_id)}",
+                headers=headers_fn(),
+                timeout=30,
+            )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=False)
+    async def agent_save_template(
+        agent_id: str,
+        name: str = "",
+        description: str = "",
+        access: str = "private",
+        group_ids: list[str] | None = None,
+    ) -> dict:
+        """Save one of your agents as a reusable template.
+
+        Copies only the agent's instructions, role, tone and greeting. Data,
+        connections, memory, schedules and sharing are never copied. ``access``
+        is ``private`` (default) or ``everyone``; ``group_ids`` additionally
+        shares it with those groups. Like sharing an agent, each new audience
+        waits for an admin's approval unless you are an admin. The default
+        agent cannot be saved (``default_agent_not_templatable``). Needs an
+        interactive session; personal access tokens are refused.
+
+        Args:
+            agent_id: The agent's id (from ``agent_list``).
+            name: Template display name; defaults to the agent's name.
+            description: What the template does, shown on it; defaults to the agent's description.
+            access: ``private`` or ``everyone``.
+            group_ids: Optional group ids to share the template with.
+
+        Returns the created template (same shape as ``agent_templates_list``
+        items). Mirrors ``POST /api/v1/agents/{agent_id}/template`` and
+        ``agnes agent save-template``.
+        """
+        body: dict = {"access": access}
+        if name:
+            body["name"] = name
+        if description:
+            body["description"] = description
+        if group_ids:
+            body["group_ids"] = group_ids
+        async with httpx.AsyncClient() as c:
+            r = await c.post(
+                f"{base_url}/api/v1/agents/{_path_segment(agent_id)}/template",
+                json=body,
+                headers=headers_fn(),
+                timeout=60,
+            )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=False)
+    async def agent_duplicate(agent_id: str) -> dict:
+        """Make your own copy of an agent you can use, including one shared with you.
+
+        The copy is named "<name> (copy)" and keeps the role, instructions, tone,
+        greeting and model. Attached data, memory domains, plugins and connections
+        are copied only where you have access yourself; the rest are left out and
+        counted in ``dropped_items`` and by kind in ``dropped`` (never by name).
+        Schedules, sharing, tokens, memories and sign-in modes are never copied. The default agent cannot be duplicated
+        (``default_agent_not_duplicable``). Needs an interactive session; personal
+        access tokens are refused.
+
+        Args:
+            agent_id: The agent's id (from ``agent_list``).
+
+        Returns ``{id, slug, name, status, dropped_items, dropped}`` of the new agent.
+        Mirrors ``POST /api/v1/agents/{agent_id}/duplicate`` and
+        ``agnes agent duplicate``.
+        """
+        async with httpx.AsyncClient() as c:
+            r = await c.post(
+                f"{base_url}/api/v1/agents/{_path_segment(agent_id)}/duplicate",
+                headers=headers_fn(),
+                timeout=60,
+            )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=False)
+    async def agent_template_edit(
+        template_id: str,
+        name: str | None = None,
+        description: str | None = None,
+        instructions: str | None = None,
+        role: str | None = None,
+        tone: str | None = None,
+        greeting: str | None = None,
+        category: str | None = None,
+        suggested_schedule: str | None = None,
+        suggested_schedule_prompt: str | None = None,
+        suggested_data: list[str] | None = None,
+    ) -> dict:
+        """Edit one of your own agent templates.
+
+        Only the template's owner can edit it; anyone else gets a not-found.
+        Pass only what changes; an empty string clears an optional field.
+        ``name`` is 1-100 characters; ``description`` needs the instance's
+        minimum length (``template_description_too_short`` with ``min``) and
+        at most 500 characters. A new ``instructions``, ``role``, ``tone``,
+        ``greeting``, ``category``, ``suggested_schedule`` or
+        ``suggested_data`` saves a new version, checked like any store edit
+        (``pending_review`` while it waits). Agents already made from the
+        template do not change.
+
+        Args:
+            template_id: The template's id (from ``agent_templates_list``, section ``mine``).
+            name: New display name.
+            description: New description.
+            instructions: New instructions.
+            role: New role.
+            tone: New tone, such as ``concise`` or ``friendly``.
+            greeting: New greeting.
+            category: One of the list's ``categories``.
+            suggested_schedule: Schedule syntax, e.g. ``daily 07:00`` or ``cron 0 7 * * 1``.
+            suggested_schedule_prompt: What each scheduled run is asked to do.
+            suggested_data: Names of data packages it works best with.
+
+        Returns the template in the ``agent_templates_list`` item shape.
+        Mirrors ``PATCH /api/v1/agent-templates/{template_id}`` and
+        ``agnes agent edit-template``.
+        """
+        fields = {
+            "name": name,
+            "description": description,
+            "instructions": instructions,
+            "role": role,
+            "tone": tone,
+            "greeting": greeting,
+            "category": category,
+            "suggested_schedule": suggested_schedule,
+            "suggested_schedule_prompt": suggested_schedule_prompt,
+            "suggested_data": suggested_data,
+        }
+        body = {key: value for key, value in fields.items() if value is not None}
+        async with httpx.AsyncClient() as c:
+            r = await c.patch(
+                f"{base_url}/api/v1/agent-templates/{_path_segment(template_id)}",
+                json=body,
+                headers=headers_fn(),
+                timeout=60,
+            )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=False)
+    async def agent_template_update_from_agent(template_id: str, agent_id: str | None = None) -> dict:
+        """Copy the role, instructions, tone and greeting again from the agent a template was saved from.
+
+        Owner only. Refused with ``source_agent_missing`` when that agent no
+        longer exists; pass ``agent_id`` to copy from another of your own
+        agents instead, which the template then remembers as its agent
+        (``agent_not_found`` when it is not one of yours). The new version
+        goes through the same review as any store edit; ``pending_review`` is
+        true while it waits, and people starting from the template get the
+        previous version until then. Agents already made from the template do
+        not change.
+
+        Args:
+            template_id: The template's id (from ``agent_templates_list``, section ``mine``).
+            agent_id: Optional id of one of your agents (from ``agent_list``) to copy from and link.
+
+        Returns the template in the ``agent_templates_list`` item shape.
+        Mirrors ``POST /api/v1/agent-templates/{template_id}/update-from-agent``
+        and ``agnes agent update-template``.
+        """
+        async with httpx.AsyncClient() as c:
+            r = await c.post(
+                f"{base_url}/api/v1/agent-templates/{_path_segment(template_id)}/update-from-agent",
+                headers=headers_fn(),
+                json={"agent_id": agent_id} if agent_id else None,
+                timeout=60,
+            )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=False)
+    async def agent_template_delete(template_id: str) -> dict:
+        """Delete one of your own agent templates.
+
+        Owner only. The template is archived: it leaves every template list
+        and nobody can start a new agent from it. Agents already made from it
+        keep working unchanged.
+
+        Args:
+            template_id: The template's id (from ``agent_templates_list``, section ``mine``).
+
+        Returns ``{"deleted": template_id}``. Mirrors
+        ``DELETE /api/v1/agent-templates/{template_id}`` and
+        ``agnes agent delete-template``.
+        """
+        async with httpx.AsyncClient() as c:
+            r = await c.delete(
+                f"{base_url}/api/v1/agent-templates/{_path_segment(template_id)}",
+                headers=headers_fn(),
+                timeout=60,
+            )
+            _raise_for_status_with_detail(r)
+            return {"deleted": template_id}
 
     @tool(read_only=True)
     async def agent_builder_propose(agent_id: str, patch: dict) -> dict:
@@ -13020,6 +13326,32 @@ def register_foundation_tools(
         return await _artifact_call(
             "post",
             f"/api/admin/artifacts/{_path_segment(artifact_id)}/transfer-ownership",
+            json={"new_owner_user_id": new_owner_user_id},
+        )
+
+    @tool(read_only=False, idempotent=False, title="Update Agent Owner (Transfer)")
+    async def admin_agents_transfer(agent_id: str, new_owner_user_id: str) -> dict:
+        """Move someone's agent to another active person — admin only.
+
+        The agent keeps its setup, schedules, memories and the groups it is
+        shared with; it then reaches only what the new owner can (plus
+        anything an admin granted it directly). Its address is kept unless
+        the new owner already uses it. Webhooks and live agent tokens the
+        previous owner made are removed, and the new owner is told in their Inbox. Refuses
+        the built-in default agent and platform agents.
+
+        Args:
+            agent_id:          The agent's id.
+            new_owner_user_id: The new owner's user id.
+
+        Returns ``{agent_id, owner_id, owner_name, slug, previous_owner_id,
+        revoked_tokens, shared_groups}``. Mirrors
+        ``POST /api/admin/agents/{agent_id}/transfer-ownership`` and
+        ``agnes admin agents transfer --to``.
+        """
+        return await _artifact_call(
+            "post",
+            f"/api/admin/agents/{_path_segment(agent_id)}/transfer-ownership",
             json={"new_owner_user_id": new_owner_user_id},
         )
 
