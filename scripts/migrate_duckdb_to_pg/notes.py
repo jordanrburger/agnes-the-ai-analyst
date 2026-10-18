@@ -3,6 +3,8 @@ from __future__ import annotations
 import sqlalchemy as sa
 from sqlalchemy.engine import Engine
 
+NOTE_MOVE_TABLES = frozenset({"memory_items", "memory_item_revisions", "user_memory_settings"})
+
 _NOTES = """
     SELECT m.*,
            a.owner_user_id AS agent_owner,

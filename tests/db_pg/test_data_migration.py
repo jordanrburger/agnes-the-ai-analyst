@@ -896,14 +896,13 @@ def test_a_duckdb_cutover_moves_notebook_notes_into_memory_items(tmp_path, pg_wi
 
     from scripts.migrate_duckdb_to_pg import run_all
     from src.db import _ensure_schema
-    from src.repositories.agents import AgentsRepository
 
     duck_conn = duckdb.connect(str(tmp_path / "src.duckdb"))
     _ensure_schema(duck_conn)
-    agents = AgentsRepository(duck_conn)
-    agents.create(id="dflt", owner_user_id="u1", name="Default", slug="default-u1", is_default=True,
-                  memory_write_mode="off")
-    agents.create(id="named", owner_user_id="u1", name="Helper", slug="helper")
+    duck_conn.execute(
+        "INSERT INTO agents (id, owner_user_id, name, slug, is_default, memory_write_mode) VALUES "
+        "('dflt', 'u1', 'Default', 'default-u1', true, 'off'), ('named', 'u1', 'Helper', 'helper', false, 'propose')"
+    )
     duck_conn.execute(
         "INSERT INTO agent_memories (id, agent_id, owner_user_id, content, status) VALUES "
         "('m1', 'dflt', 'u1', 'Litres.', 'active'), ('m2', 'named', 'u1', 'Use EUR.', 'archived'), "
