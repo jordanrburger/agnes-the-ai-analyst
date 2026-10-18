@@ -50,6 +50,10 @@ for debugging, not for everyday use.
   views, search, status filter, sort and text cards, with a detail sheet for
   versions, comments and replies, Watch, a text view and Open in the browser;
   see [Artifacts](#artifacts).
+- **Channels** — a rail section below Agents with your team channels, and a
+  native channel view: team topics, the topic's messages, Mark done and
+  Reopen, a message box that asks the channel's agent only when you choose
+  to, and the agent's working state with Stop; see [Channels](#channels).
 - Account controls: the user menu shows who the CLI is signed in as (`agnes
   whoami`) and offers Sign out / Sign in, both run through the CLI. An
   expired or missing credential shows one "Sign in to Agnes" state everywhere
@@ -135,6 +139,15 @@ agnes artifact channel list --json
 agnes artifact watch add --channel <channel-id> --json -- <artifact-id>
 agnes artifact watch list --json -- <artifact-id>
 agnes artifact watch remove -- <artifact-id> <watch-id>
+agnes channel rail --json
+agnes channel show --json -- <channel-id>
+agnes channel thread list [--closed] --json -- <channel-id>
+agnes channel thread create --json -- <channel-id> <title>
+agnes channel thread close|reopen --json -- <thread-id>
+agnes channel messages <thread-id> --after-seq N --limit N --json
+agnes channel post [--file <0600 temp file>] --json [--ask] -- <thread-id> [<text>]
+agnes channel read <thread-id> --seq N --json
+agnes channel turn [--stop] --json -- <turn-id>
 agnes <command path> --help                          (once per CLI binary, see below)
 ```
 
@@ -259,7 +272,9 @@ command it lacks: without
 updated CLI brings it into the app), and without `agent instructions` the
 Details sheet shows a one-line "Update the Agnes CLI" note in place of the
 instructions. Artifacts runs `agnes artifact list --help` and needs it to
-offer `--envelope`; without it the Artifacts row opens the web page.
+offer `--envelope`; without it the Artifacts row opens the web page. Channels
+runs `agnes channel rail --help`; without the command the Channels section is
+left out, with no error.
 
 ### Agent conversations
 
@@ -358,6 +373,102 @@ origin or the instance's own `https` origin, and every link inside the text
 view and the comments goes through the same check, so author content cannot
 send the browser anywhere else.
 
+### Channels
+
+The Channels section shows when `can_chat_channels` is on or unknown and the
+CLI has `agnes channel rail`; off hides it, and against a server that does
+not report the key a refusal of `channel rail` hides it too. It refreshes
+with every `RefreshCoordinator` sweep (60 s while the app is active, and on
+focus regain), one request at a time, waiting 1, 2, 4… minutes (capped at 15)
+after a failure. A row reads `# name` with "with <agent>", a dot for unread
+messages, an @ when an unread message mentions you, and "paused" / "hidden"
+when the agent is paused or the history is sealed. New channel opens
+`/channels/new`, Settings opens `/channels/<id>/settings`.
+
+A channel view loads `channel show` and the open topics (`channel thread
+list`; Done team topics adds `--closed`). A topic loads its last 100 messages
+(`--after-seq` = message count − 100, pages of 200 until `has_more` is
+false); "Load earlier messages" reads the 100 before the first one shown.
+Collapsing Done team topics drops their list, so expanding it again reads
+it fresh. Leaving the channel cancels a refresh still in flight, discards
+its answer and drops the cached topics and transcript; coming back reloads
+the channel (`channel show`, topics, messages) before anything is shown
+again, so an access change in between is honoured, and a refusal (removed,
+sealed, data access lost) purges what was shown. A topic whose first load
+fails shows the error with Try again and keeps polling with backoff, so it
+recovers on its own. After a read acknowledgement the rail drops the
+channel's @ marker and refreshes at once, so the marker follows the server
+rather than the unread total. A failed load of the channel or its topics shows the error with Try again;
+"No team topics yet" appears only after a list that loaded empty. A topic
+that another member marks done while it is open stays selected, read-only
+with Reopen, even with Done team topics collapsed.
+Messages are kept by `seq`, so a page that overlaps what is shown adds
+nothing twice. The agent's answers render through the native Markdown
+renderer; system notes (`turn_failed:<code>` and the like) show as one line.
+Links inside them open only on the instance's own host.
+
+While the view is on screen and the app is active, the topic is re-read with
+`channel messages --after-seq <newest>`: every 5 s while an agent turn runs
+or for 30 s after posting, every 20 s otherwise, doubling (up to 8×) after a
+failure; nothing is polled when the view is hidden or the app is in the
+background. After three failed refreshes the topic says so and stops showing
+another member's turn as running.
+
+Plain text is a message to the team. The post carries `--ask` only when the
+text names the agent as `@<agent-slug>` (the server's own mention rule) or
+"Ask <agent>" is ticked; the choice is disabled, with the reason, while the
+agent is answering, the topic is done or the agent is paused. The turn a
+post returns is followed with `channel turn <id>` on every poll: done clears
+it, failed / cancelled / refused shows that outcome (until the server's own
+note for that turn arrives), and three failed status reads or fifteen
+minutes of "running" show that the status could not be read, so the working
+row never spins forever. Stop (`channel turn --stop`) is offered to the
+person who asked and to owners and managers. A refused post counts as posted
+only when the CLI's error carries the stored message (its `message` object
+with a `seq`): then the message is shown, the draft is cleared and the topic
+says "Your message was posted." with the reason. Any other refusal keeps the
+draft and says the message was not posted. A failure that is not a server
+refusal (a lost answer, a timeout, a crashed process) is uncertain: the app
+re-reads the newest messages at once. The draft is never cleared by itself:
+if a message from you with exactly the submitted text appeared after the
+last one it had, the app says so and offers Discard draft (that message may
+come from another of your devices), which removes only the submitted text and
+keeps anything typed since; once the draft no longer starts with that text,
+the offer disappears. Otherwise it says the message may have been posted and
+to check before sending again. The app never re-sends by itself. A refusal
+the CLI makes before contacting the server (an unreadable `--file`, a usage
+error, a missing command, a temporary file that could not be written) is
+"not sent", never uncertain. When `agnes channel post
+--help` offers `--file`, the text travels in a private (0600) temporary file
+that is deleted after the call, never on the command line; an older CLI
+gets it as an argument. Only the submitted text is
+cleared, so whatever was typed while the post was in flight stays in the box.
+The message box starts at two lines and grows to eight, with the "Ask
+<agent>" choice, the @ hint and the round Send button on one row under it.
+As on the web, Return (also Shift- or Option-Return) starts a new line and
+Cmd+Return sends: a vertical `TextField` on macOS would otherwise submit on
+Return and Shift-Return and break the line only on Option-Return, so the
+composer intercepts Return and inserts the line break itself. Each topic
+keeps its own draft while you switch topics; a send still in flight finishes
+against the topic it was sent from, and its refusal or "may have been
+posted" note is shown when you come back to that topic. A topic's caution
+(the "may have been posted" note, or the possible duplicate with Discard
+draft) travels with its draft. Every channel selection carries a token: a
+reload queued for an earlier channel, and any load whose channel is no
+longer the selected one, stops before it touches the view.
+
+Read acknowledgements follow the same "never more than displayed" rule as
+agent conversations: `channel read <thread> --seq N` with N at most the
+newest message the view has actually shown while the window is key, and
+never across a gap of unread messages that is not loaded. A done topic or an
+archived channel is read-only; a channel you can no longer read (removed,
+sealed, data access lost) shows the reason instead of its topics. Renaming a
+topic is web-only (the CLI has no command for it), as are creating a channel
+and managing its members.
+
+The CLI log redacts the posted text and a new topic's title by position, and
+keeps the thread, channel and turn ids.
+
 ### Approval and question cards
 
 With a CLI whose `HELLO` lists `approve` and `answer`, every `send` carries
@@ -399,6 +510,10 @@ test suite).
 - Onboarding card: native as a card, but its individual steps open the
   browser (5.5 `journey`) — the rail's Getting started card
   (`Views/RailView.swift`, `Vocabulary.Path.howItWorks`).
+- Creating a channel and a channel's settings (members, scope, rename,
+  archive) — the Channels section's New channel and the channel view's
+  Settings (`/channels/new`, `/channels/<id>/settings`); renaming a team
+  topic, which the CLI cannot do.
 - Apps and Wallet — rail rows marked with an "opens in browser" glyph until
   their native pages land (`Models/RailLayout.swift`); Inbox too when the
   server does not report `can_notifications`, and Artifacts when the server

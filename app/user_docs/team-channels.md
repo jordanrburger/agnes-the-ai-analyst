@@ -64,6 +64,16 @@ A channel's **Settings** page, opened from the channel, lists its members and th
 
 To let your own agent take part in channels, open the agent on [Agents](/agents) and switch on **Allow this agent in team channels** in its **Team channels** section. It also lists the channels you belong to that have this agent. Switching it off stops the agent in every channel at once.
 
+## In the macOS app
+
+The {{ brand }} app for macOS shows your channels in their own **Channels** section and opens a channel in the app, with its team topics, its messages and a message box. A few things work differently there:
+
+- There is no @ menu. To ask the agent, tick **Ask** followed by the agent's name, next to the message box, or write the agent's @name yourself; a colleague is mentioned by typing their @name. A message without either is for the team only.
+- Renaming a team topic, creating a channel and the channel's **Settings** open the web page.
+- As on the web, Return starts a new line and Cmd with Return sends. Each team topic keeps its own unsent text while you switch between topics.
+- New messages appear only while the channel is open in front of you: every five seconds while the agent is answering or just after you posted, every twenty seconds otherwise. Nothing is checked while the app is in the background.
+- If the app cannot tell whether a message reached the channel, for example because the connection dropped, it keeps your text and says it may have been posted, or that a message with the same text has appeared, with **Discard draft**. Look at the team topic before you send it again; the app never sends it twice by itself and never throws your text away without asking.
+
 ## From the command line
 
 ```bash
@@ -72,10 +82,11 @@ agnes channel create "Q4 pricing" --agent revenue-analyst --scope data_package:<
 agnes channel member add <channel id> ana@example.com
 agnes channel thread create <channel id> "Weekly numbers"
 agnes channel post <thread id> "@revenue-analyst how did we do last week?"
+agnes channel post <thread id> --file message.txt
 agnes channel messages <thread id>
 agnes channel show <channel id>
 agnes channel rail
 agnes channel read <thread id>
 ```
 
-`agnes channel show` tells you whether the channel is open, blocked, sealed or paused, and owners and managers also see why. `agnes channel rail` lists your channels with their unread counts, and `agnes channel read` marks a thread read.
+`agnes channel post --file` reads the message from a file, so its text never appears in your shell history or process list. `agnes channel show` tells you whether the channel is open, blocked, sealed or paused, and owners and managers also see why. `agnes channel rail` lists your channels with their unread counts, and `agnes channel read` marks a thread read.

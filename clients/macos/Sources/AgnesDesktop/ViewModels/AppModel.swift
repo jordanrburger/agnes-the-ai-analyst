@@ -51,6 +51,7 @@ final class AppModel: ObservableObject {
     case agents
     case inbox
     case artifacts
+    case channel
 
     var id: String { rawValue }
 
@@ -63,6 +64,7 @@ final class AppModel: ObservableObject {
       case .agents: Vocabulary.railAgents
       case .inbox: Vocabulary.railInbox
       case .artifacts: Vocabulary.railArtifacts
+      case .channel: Vocabulary.railChannelsHeading
       }
     }
 
@@ -74,6 +76,7 @@ final class AppModel: ObservableObject {
       case .agents: "cpu"
       case .inbox: "bell"
       case .artifacts: RailLayout.artifactsSymbol
+      case .channel: "number"
       }
     }
 
@@ -85,6 +88,7 @@ final class AppModel: ObservableObject {
       case .agents: identity?.features.state(.canAgentProfiles) == .on
       case .inbox: identity?.features.state(.canNotifications) == .on
       case .artifacts: identity?.features.state(.canArtifacts) == .on
+      case .channel: identity?.features.state(.canChatChannels) != .off
       case .chat, .chats: identity?.features.state(.canChat) != .off
       case .library: true
       }

@@ -24,6 +24,8 @@ public enum Vocabulary {
     public static let buildPlugin = "/skills?type=plugin"
     public static let buildSkill = "/skills?type=skill"
     public static let changePassword = "/auth/password/change"
+    public static let channels = "/channels"
+    public static let channelsNew = "/channels/new"
     public static let connections = "/me/connections"
     public static let documentation = "/documentation"
     public static let featuresWhatsNew = "/features/whats-new"
@@ -207,6 +209,101 @@ public enum Vocabulary {
   public static let chatOriginData = "data gap"
   public static let chatOriginJudgment = "own judgment"
   public static let chatOriginUnstated = "origin not stated"
+  public static let railChannelsHeading = "Channels"
+  public static let railNewChannel = "New channel"
+  public static let railNoChannels = "No channels yet."
+  public static func railChannelWithAgent(agent: CustomStringConvertible) -> String {
+    "with \(agent)"
+  }
+  public static let railChannelPaused = "paused"
+  public static let railChannelHidden = "hidden"
+  public static let railChannelAgentPaused = "agent paused"
+  public static func railChannelHistoryHidden(name: CustomStringConvertible) -> String {
+    "\(name), history hidden"
+  }
+  public static let railChannelMentioned = "you were mentioned"
+  public static let railChannelUnread = "unread messages"
+  public static let channelsViewLabel = "Channel"
+  public static func channelsWithAgent(agent: CustomStringConvertible) -> String {
+    "Channel with \(agent)"
+  }
+  public static let channelsTeamTopics = "Team topics"
+  public static let channelsNewTopicPlaceholder = "New team topic"
+  public static let channelsStart = "Start"
+  public static let channelsDoneTopics = "Done team topics"
+  public static let channelsNoDoneTopics = "No done team topics."
+  public static let channelsNoTopics = "No team topics yet. Start one in the Team topics list to begin talking with your team."
+  public static let channelsMarkDone = "Mark done"
+  public static let channelsMarkDoneTitle = "Mark this team topic done?"
+  public static let channelsMarkDoneMessage = "It is marked done for everyone in the channel. Anyone can reopen it later."
+  public static let channelsWriteMessage = "Write a message"
+  public static let channelsTopicDonePlaceholder = "This team topic is done. Reopen it to post."
+  public static let channelsArchivedPlaceholder = "This channel is archived."
+  public static func channelsAskHint(agent: CustomStringConvertible) -> String {
+    "Type @ to ask \(agent) or to mention a teammate."
+  }
+  public static let channelsMentionHint = "Type @ to mention a teammate."
+  public static func channelsWorking(who: CustomStringConvertible, agent: CustomStringConvertible) -> String {
+    "\(who) asked \(agent). It is working on an answer and will post it here when it is finished."
+  }
+  public static let channelsYou = "You"
+  public static let channelsSomeone = "Someone"
+  public static let channelsAMember = "A member"
+  public static func channelsPostedBut(reason: CustomStringConvertible) -> String {
+    "Your message was posted. \(reason)"
+  }
+  public static let channelsSendFailed = "The message could not be sent. Try again."
+  public static let channelsStartFailed = "Could not start the team topic. Try again."
+  public static let channelsChangeFailed = "Could not change the team topic. Try again."
+  public static let channelsStopFailed = "The agent could not be stopped. Try again."
+  public static let channelsEarlierFailed = "Could not load earlier messages. Try again."
+  public static let channelsDoneTopicsFailed = "Could not load done team topics. Try again."
+  public static let channelsAskAnswering = "The agent is answering in this team topic."
+  public static let channelsAskTopicDone = "This team topic is done."
+  public static let channelsAskPausedScope = "The agent is paused: a member lost access to part of this channel's data."
+  public static let channelsAskPausedSealed = "The agent is paused: a restriction was added to the channel's data."
+  public static let channelsAskUnavailable = "You cannot ask the agent right now."
+  public static let channelsStatusSealed = "A restriction was added to data this channel uses. Its history is hidden from everyone and the agent is paused."
+  public static let channelsStatusBlocked = "A member lost access to part of this channel's data, so the agent is paused for everyone."
+  public static let channelsReasonChannelNotFound = "This channel does not exist, or you are not a member of it."
+  public static let channelsReasonThreadNotFound = "This team topic does not exist, or you can no longer open it."
+  public static let channelsReasonNotAMember = "You are not a member of this channel."
+  public static let channelsReasonScopeNotShared = "A member lost access to part of this channel's data, and so did you, so it is closed to you until that is fixed."
+  public static let channelsReasonSealed = "A restriction was added to data this channel uses, so its history is hidden from everyone."
+  public static let channelsReasonChatAccessDenied = "You no longer have chat access."
+  public static let channelsReasonDisabled = "Channels are switched off on this instance."
+  public static let channelsReasonArchived = "This channel is archived and read-only."
+  public static let channelsReasonAgentUnavailable = "The agent of this channel is not available."
+  public static let channelsReasonAgentNotAllowed = "The agent's owner does not allow it in channels."
+  public static let channelsReasonMentionRequiresAccess = "Only people who may run this agent can ask it. Ask its owner for access."
+  public static let channelsReasonTurnRunning = "The agent is answering in this team topic. Mark it done when it has finished."
+  public static let channelsReasonThreadLimit = "This channel already has the most open team topics allowed. Mark one done first."
+  public static let channelsReasonThreadBusy = "The agent is answering another question in this team topic. Ask again when it has finished."
+  public static let channelsReasonConcurrencyCap = "You have too many agent runs going at once. Try again when one finishes."
+  public static let channelsReasonChatDisabled = "This server cannot run agents right now."
+  public static let channelsReasonMessageTooLong = "That message is too long."
+  public static let channelsReasonGeneric = "Something went wrong. Try again."
+  public static let channelsCauseScopeNotShared = "a member lost access to part of the data"
+  public static let channelsCauseSealed = "a restriction was added to the data"
+  public static let channelsCauseLeaseExpired = "it took too long"
+  public static let channelsCauseStopped = "someone stopped it"
+  public static let channelsCauseMemberRemoved = "the person who asked left the channel"
+  public static let channelsCauseAgentNotAllowed = "the agent's owner withdrew permission"
+  public static let channelsCauseArchived = "the channel was archived"
+  public static let channelsCauseContextChanged = "the rules for the channel's data changed while it was working"
+  public static let channelsCauseAgentUnavailable = "the agent became unavailable"
+  public static let channelsNoteWithheld = "The agent's answer was withheld"
+  public static let channelsNoteFailed = "The agent could not finish its answer"
+  public static let channelsNoteCancelled = "The agent's answer was cancelled"
+  public static let channelsNoteRefused = "The agent's answer was not published"
+  public static let channelsNoteNotPublished = "The agent's answer was not published."
+  public static func channelsNoteWithCause(lead: CustomStringConvertible, why: CustomStringConvertible) -> String {
+    "\(lead): \(why)."
+  }
+  public static func channelsNoteLead(lead: CustomStringConvertible) -> String {
+    "\(lead)."
+  }
+  public static let channelsLoadFailed = "Could not load this channel. Try again."
 
   public static let railAdminTag = "Admin"
   public static let desktopAgentsLede = "An agent is a narrower version of the chat in your sidebar: one role, only the data you give it, only the tools you enable — and never more than you can reach yourself. Build one here and try it in Preview before you mark it ready."
@@ -671,6 +768,19 @@ public enum Vocabulary {
   public static let artifactsCommentsLoadFailed = "The comments could not be loaded."
   public static let artifactsTextNewerVersion = "The current version of this artifact has changed."
   public static let artifactsReloadText = "Reload"
+  public static func channelsAskToggle(agent: CustomStringConvertible) -> String {
+    "Ask \(agent)"
+  }
+  public static let channelsTurnStatusLost = "The agent's status could not be read. Open the team topic again later to see its answer."
+  public static let channelsRefreshFailed = "This team topic could not be refreshed. Agnes keeps trying."
+  public static let channelsCliUpdate = "Update the Agnes CLI to open channels in the app."
+  public static let railChannelsError = "Channels could not be loaded."
+  public static func channelsNotPosted(reason: CustomStringConvertible) -> String {
+    "Your message was not posted. \(reason)"
+  }
+  public static let channelsMayHavePosted = "Your message may have been posted. Check the team topic before you send it again."
+  public static let channelsPossibleDuplicate = "A message with this text appeared after you sent. If it is yours, discard the draft."
+  public static let channelsDiscardDraft = "Discard draft"
 
   /// Spec section 4: the registry a review reads on every addition.
   public static let exceptions: [VocabularyException] = [
@@ -1059,5 +1169,14 @@ public enum Vocabulary {
     VocabularyException(key: "artifacts.comments_load_failed", text: "The comments could not be loaded.", rationale: "The native artifact detail sheet; the web reads an artifact on its reader host, which has no catalogued string."),
     VocabularyException(key: "artifacts.text_newer_version", text: "The current version of this artifact has changed.", rationale: "The native artifact detail sheet; the web reads an artifact on its reader host, which has no catalogued string."),
     VocabularyException(key: "artifacts.reload_text", text: "Reload", rationale: "The native artifact detail sheet; the web reads an artifact on its reader host, which has no catalogued string."),
+    VocabularyException(key: "channels.ask_toggle", text: "Ask {agent}", rationale: "The web asks the agent only through the @ menu in the message box; the desktop composer has no mention menu, so an explicit toggle states the same choice."),
+    VocabularyException(key: "channels.turn_status_lost", text: "The agent's status could not be read. Open the team topic again later to see its answer.", rationale: "The web polls the thread state endpoint, which the CLI does not expose; the desktop reads the turn through `agnes channel turn` and says so when that keeps failing instead of showing the working row forever."),
+    VocabularyException(key: "channels.refresh_failed", text: "This team topic could not be refreshed. Agnes keeps trying.", rationale: "The web retries its poll silently; the desktop names a refresh that keeps failing so stale messages are not mistaken for current ones."),
+    VocabularyException(key: "channels.cli_update", text: "Update the Agnes CLI to open channels in the app.", rationale: "Shown only by the desktop when the installed CLI predates `agnes channel`; the web has no CLI."),
+    VocabularyException(key: "rail.channels_error", text: "Channels could not be loaded.", rationale: "The web's rail drops a failed channel list silently; the desktop says so, like its Agents section."),
+    VocabularyException(key: "channels.not_posted", text: "Your message was not posted. {reason}", rationale: "The web keeps the text in the box and shows only the reason; the desktop says outright that nothing was stored, so a refusal is never mistaken for a posted message."),
+    VocabularyException(key: "channels.may_have_posted", text: "Your message may have been posted. Check the team topic before you send it again.", rationale: "The web posts over one HTTP request and learns the outcome; the desktop posts through a CLI process whose answer can be lost after the server stored the message, so it says the outcome is unknown instead of resending."),
+    VocabularyException(key: "channels.possible_duplicate", text: "A message with this text appeared after you sent. If it is yours, discard the draft.", rationale: "The desktop cannot tell whether a lost CLI answer stored the message; the web learns it from its own request, so it never needs this."),
+    VocabularyException(key: "channels.discard_draft", text: "Discard draft", rationale: "The desktop cannot tell whether a lost CLI answer stored the message; the web learns it from its own request, so it never needs this."),
   ]
 }

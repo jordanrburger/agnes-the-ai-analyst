@@ -108,6 +108,23 @@ public protocol AgnesCLIProviding: Sendable {
   func watchArtifact(executable: URL, id: String, channelID: String) async throws
   func artifactWatchIDs(executable: URL, id: String) async throws -> [String]
   func unwatchArtifact(executable: URL, id: String, watchID: String) async throws
+  func channelRail(executable: URL) async throws -> [ChannelRailRow]
+  func channelShow(executable: URL, channelID: String) async throws -> ChannelDetail
+  func channelThreads(executable: URL, channelID: String, includeClosed: Bool) async throws
+    -> [ChannelThread]
+  func createChannelThread(executable: URL, channelID: String, title: String) async throws
+    -> ChannelThread
+  func setChannelThreadClosed(executable: URL, threadID: String, closed: Bool) async throws
+    -> ChannelThread
+  func channelMessages(executable: URL, threadID: String, afterSeq: Int, limit: Int) async throws
+    -> ChannelMessagePage
+  func postChannelMessage(
+    executable: URL, threadID: String, text: String, ask: Bool, viaFile: Bool
+  ) async throws
+    -> ChannelPostResult
+  func markChannelThreadRead(executable: URL, threadID: String, seq: Int) async throws
+    -> ChannelReadResult
+  func channelTurn(executable: URL, turnID: String, stop: Bool) async throws -> ChannelTurn
 }
 
 extension AgnesCLIProviding {
@@ -756,13 +773,116 @@ public final class AgnesCLIClient: AgnesCLIProviding, @unchecked Sendable {
       executable: executable, arguments: ["artifact", "watch", "remove", "--", id, watchID])
   }
 
+  public func channelRail(executable: URL) async throws -> [ChannelRailRow] {
+    let output = try await run(executable: executable, arguments: ["channel", "rail", "--json"])
+    return ChannelRailRow.decodeRail(try AgnesCLIOutputParser.parseValue(output.standardOutput))
+  }
+
+  public func channelShow(executable: URL, channelID: String) async throws -> ChannelDetail {
+    let output = try await run(
+      executable: executable, arguments: ["channel", "show", "--json", "--", channelID])
+    return try ChannelDetail.decode(AgnesCLIOutputParser.parseValue(output.standardOutput))
+  }
+
+  public func channelThreads(executable: URL, channelID: String, includeClosed: Bool) async throws
+    -> [ChannelThread]
+  {
+    var arguments = ["channel", "thread", "list"]
+    if includeClosed { arguments.append("--closed") }
+    arguments += ["--json", "--", channelID]
+    let output = try await run(executable: executable, arguments: arguments)
+    return ChannelThread.decodeList(try AgnesCLIOutputParser.parseValue(output.standardOutput))
+  }
+
+  public func createChannelThread(executable: URL, channelID: String, title: String) async throws
+    -> ChannelThread
+  {
+    let output = try await run(
+      executable: executable,
+      arguments: ["channel", "thread", "create", "--json", "--", channelID, title])
+    guard let thread = ChannelThread.decode(try AgnesCLIOutputParser.parseValue(output.standardOutput))
+    else { throw AgnesCLIError.invalidJSON("channel thread create: missing id") }
+    return thread
+  }
+
+  public func setChannelThreadClosed(executable: URL, threadID: String, closed: Bool) async throws
+    -> ChannelThread
+  {
+    let output = try await run(
+      executable: executable,
+      arguments: ["channel", "thread", closed ? "close" : "reopen", "--json", "--", threadID])
+    guard let thread = ChannelThread.decode(try AgnesCLIOutputParser.parseValue(output.standardOutput))
+    else { throw AgnesCLIError.invalidJSON("channel thread: missing id") }
+    return thread
+  }
+
+  public func channelMessages(executable: URL, threadID: String, afterSeq: Int, limit: Int)
+    async throws -> ChannelMessagePage
+  {
+    precondition(afterSeq >= 0 && limit > 0, "channelMessages needs afterSeq >= 0 and limit > 0")
+    let output = try await run(
+      executable: executable,
+      arguments: [
+        "channel", "messages", threadID, "--after-seq", String(afterSeq), "--limit", String(limit),
+        "--json",
+      ])
+    return ChannelMessagePage.decode(try AgnesCLIOutputParser.parseValue(output.standardOutput))
+  }
+
+  public func postChannelMessage(
+    executable: URL, threadID: String, text: String, ask: Bool, viaFile: Bool
+  ) async throws -> ChannelPostResult {
+    var arguments = ["channel", "post"]
+    let file = viaFile ? try PrivateTemporaryFile(contents: Data(text.utf8), suffix: ".txt") : nil
+    defer { file?.remove() }
+    if let file { arguments += ["--file", file.url.path] }
+    arguments.append("--json")
+    if ask { arguments.append("--ask") }
+    arguments += ["--", threadID]
+    if file == nil { arguments.append(text) }
+    let output = try await run(executable: executable, arguments: arguments, acceptingFailure: true)
+    guard output.exitCode == 0 else {
+      if let refusal = ChannelPostRefusal.decode(output.standardOutput)
+        ?? ChannelPostRefusal.decode(output.standardError)
+      {
+        throw refusal
+      }
+      throw Self.failure(
+        exitCode: output.exitCode, standardError: output.standardError,
+        standardOutput: output.standardOutput)
+    }
+    return ChannelPostResult.decode(try AgnesCLIOutputParser.parseValue(output.standardOutput))
+  }
+
+  public func markChannelThreadRead(executable: URL, threadID: String, seq: Int) async throws
+    -> ChannelReadResult
+  {
+    precondition(seq >= 0, "markChannelThreadRead(seq:) must not be negative, got \(seq)")
+    let output = try await run(
+      executable: executable,
+      arguments: ["channel", "read", threadID, "--seq", String(seq), "--json"])
+    return ChannelReadResult.decode(try AgnesCLIOutputParser.parseValue(output.standardOutput))
+  }
+
+  public func channelTurn(executable: URL, turnID: String, stop: Bool) async throws -> ChannelTurn {
+    var arguments = ["channel", "turn"]
+    if stop { arguments.append("--stop") }
+    arguments += ["--json", "--", turnID]
+    let output = try await run(executable: executable, arguments: arguments)
+    guard let turn = ChannelTurn.decode(try AgnesCLIOutputParser.parseValue(output.standardOutput))
+    else { throw AgnesCLIError.invalidJSON("channel turn: missing id") }
+    return turn
+  }
+
   /// Cancelling the awaiting task cancels this exact child. The one-shot
   /// read commands have no caller-owned request id to `cancel(requestID:)`
   /// with, so task cancellation is their only handle — without it, quitting
   /// while a Chat discovery listing hangs left that child running. The
   /// runner keeps a cancel that lands before `Process.run()` and escalates
   /// SIGINT to SIGTERM to SIGKILL on a bounded timer either way.
-  private func run(executable: URL, arguments: [String]) async throws -> AgnesCLIProcessOutput {
+  private func run(executable: URL, arguments: [String], acceptingFailure: Bool = false)
+    async throws -> AgnesCLIProcessOutput
+  {
     try Task.checkCancellation()
     let requestID = UUID()
     let runner = self.runner
@@ -812,7 +932,7 @@ public final class AgnesCLIClient: AgnesCLIProviding, @unchecked Sendable {
         limitBytes: SystemAgnesCLIProcessRunner.defaultStandardErrorLimit
       )
     }
-    guard output.exitCode == 0 else {
+    guard output.exitCode == 0 || acceptingFailure else {
       throw Self.failure(
         exitCode: output.exitCode, standardError: output.standardError,
         standardOutput: output.standardOutput)
