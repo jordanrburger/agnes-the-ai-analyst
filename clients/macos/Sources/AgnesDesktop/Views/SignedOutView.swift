@@ -19,6 +19,12 @@ struct SignedOutView: View {
         .font(AgnesTheme.font(size: 13, weight: .regular))
         .foregroundStyle(AgnesTheme.textSecondary)
         .multilineTextAlignment(.center)
+      if let failure = account.signInFailure {
+        Text(failure)
+          .font(AgnesTheme.font(size: 12, weight: .regular))
+          .foregroundStyle(AgnesTheme.textSecondary)
+          .multilineTextAlignment(.center)
+      }
       Button(Vocabulary.accountSignIn) {
         guard let executable else { return }
         Task { await account.signIn(executable: executable) }

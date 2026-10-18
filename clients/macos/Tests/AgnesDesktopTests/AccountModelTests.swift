@@ -95,7 +95,7 @@ final class AccountModelTests: XCTestCase {
 
     // The server goes unreachable: whoami fails non-auth, and status falls
     // back to its offline shape (empty ids).
-    cli.whoamiResult = .failure(AgnesCLIError.commandFailed(exitCode: 1, standardError: "offline"))
+    cli.whoamiResult = .failure(AgnesCLIError.typed(code: "request_failed", message: "offline"))
     cli.statusResult = .success(
       try AgnesCLIOutputParser.parseStatus(
         #"{"api_url": "https://agnes.example.com", "account_id": "", "instance_id": ""}"#))
@@ -134,10 +134,10 @@ final class AccountModelTests: XCTestCase {
         CLIFixture.text("handauthored_whoami_cached_token")))
     await model.refresh(executable: executable)
 
-    guard case .unavailable(let message) = model.state else {
+    guard case .unavailable(let unavailability) = model.state else {
       return XCTFail("expected .unavailable, got \(model.state)")
     }
-    XCTAssertEqual(message, Vocabulary.desktopAccountOfflineCachedToken)
+    XCTAssertEqual(unavailability.detail, Vocabulary.desktopAccountOfflineCachedToken)
     XCTAssertEqual(
       model.workspaceKey, WorkspaceKey(accountId: "u_1", instanceId: "i_1"),
       "the cached-token fallback must never overwrite the last known workspace key")
@@ -169,10 +169,10 @@ final class AccountModelTests: XCTestCase {
       try AgnesCLIOutputParser.parseWhoami(#"{"name": "Ada Lovelace", "email": "user@example.com"}"#))
     await model.refresh(executable: executable)
 
-    guard case .unavailable(let message) = model.state else {
+    guard case .unavailable(let unavailability) = model.state else {
       return XCTFail("expected .unavailable, got \(model.state)")
     }
-    XCTAssertEqual(message, Vocabulary.desktopAccountIdentityIncomplete)
+    XCTAssertEqual(unavailability.detail, Vocabulary.desktopAccountIdentityIncomplete)
     XCTAssertEqual(
       model.workspaceKey, WorkspaceKey(accountId: "u_1", instanceId: "i_1"),
       "a degenerate body must never overwrite the last known workspace key")
@@ -336,7 +336,7 @@ final class AccountModelTests: XCTestCase {
 
     await model.refresh(executable: executable)
 
-    XCTAssertEqual(model.state, .unavailable(Vocabulary.desktopUpdateCLI))
+    XCTAssertEqual(model.state, .cliBroken(Vocabulary.desktopUpdateCLI))
     XCTAssertEqual(model.cliVersion, AgnesCLIVersion(0, 101, 0))
   }
 
@@ -355,7 +355,7 @@ final class AccountModelTests: XCTestCase {
 
     await model.refresh(executable: executable)
 
-    XCTAssertEqual(model.state, .unavailable(Vocabulary.desktopUpdateCLI))
+    XCTAssertEqual(model.state, .cliBroken(Vocabulary.desktopUpdateCLI))
   }
 
   ///
@@ -364,27 +364,11 @@ final class AccountModelTests: XCTestCase {
 
     await model.bootstrap(executable: nil)
 
-    XCTAssertEqual(model.state, .unavailable(Vocabulary.cliNotFound))
-  }
-
-  /// The single most important negative — a transport failure must
-  /// never be read as "signed out".
-  func testRefreshWithTransportErrorIsUnavailableNotSignedOut() async throws {
-    let cli = ChatTestCLI()
-    cli.whoamiResult = .failure(
-      AgnesCLIError.commandFailed(exitCode: 1, standardError: "boom"))
-    let model = AccountModel(cli: cli)
-
-    await model.refresh(executable: executable)
-
-    guard case .unavailable(let reason) = model.state else {
-      return XCTFail("expected unavailable, got \(model.state)")
-    }
-    XCTAssertFalse(reason.isEmpty)
+    XCTAssertEqual(model.state, .cliBroken(Vocabulary.cliNotFound))
   }
 
   ///
-  func testSignOutFailingForNonAuthReasonIsUnavailable() async throws {
+  func testSignOutFailingForNonAuthReasonIsCLIBroken() async throws {
     let cli = ChatTestCLI()
     cli.whoamiResult = .success(try identity())
     let model = AccountModel(cli: cli)
@@ -393,11 +377,150 @@ final class AccountModelTests: XCTestCase {
     cli.authLogoutError = AgnesCLIError.commandFailed(exitCode: 1, standardError: "boom")
     await model.signOut(executable: executable)
 
-    guard case .unavailable = model.state else {
-      return XCTFail("expected unavailable, got \(model.state)")
+    guard case .cliBroken = model.state else {
+      return XCTFail("expected cliBroken, got \(model.state)")
     }
     // The credential was never confirmed removed, so the workspace is not
     // torn down as if the user had actually signed out.
     XCTAssertNotNil(model.workspaceKey)
+  }
+
+  func testWhoamiOutcomesClassifyPerTheAccountStateTable() throws {
+    let signedIn = try identity()
+    let cachedToken = try AgnesCLIOutputParser.parseWhoami(
+      CLIFixture.text("handauthored_whoami_cached_token"))
+    let degenerate = try AgnesCLIOutputParser.parseWhoami(#"{"email": "user@example.com"}"#)
+    let host = "agnes.example.com"
+    let offline = { (detail: String) in
+      AccountModel.State.unavailable(AccountUnavailability(kind: .offline, host: host, detail: detail))
+    }
+    let cases: [(String, Result<AccountIdentity, Error>, AccountModel.State?, [AccountAction])] = [
+      ("signed in", .success(signedIn), .signedIn(signedIn), [.signOut]),
+      (
+        "not_signed_in", .failure(AgnesCLIError.typed(code: "not_signed_in", message: "No.")),
+        .signedOut, [.signIn]
+      ),
+      (
+        "credential_expired",
+        .failure(AgnesCLIError.typed(code: "credential_expired", message: "Expired.")),
+        .signedOut, [.signIn]
+      ),
+      (
+        "credential_rejected",
+        .failure(AgnesCLIError.typed(code: "credential_rejected", message: "Account deactivated.")),
+        .rejected("Account deactivated."), [.signIn, .retry, .signOut]
+      ),
+      (
+        "5xx", .failure(AgnesCLIError.typed(code: "request_failed", message: "503 Service Unavailable")),
+        offline("503 Service Unavailable"), [.retry, .signOut]
+      ),
+      (
+        "resource 403", .failure(AgnesCLIError.typed(code: "request_failed", message: "403 Forbidden")),
+        offline("403 Forbidden"), [.retry, .signOut]
+      ),
+      (
+        "cached token", .success(cachedToken),
+        .unavailable(
+          AccountUnavailability(
+            kind: .unverified, host: AccountModel.hostName(cachedToken.server) ?? host,
+            detail: Vocabulary.desktopAccountOfflineCachedToken)),
+        [.retry, .signOut]
+      ),
+      (
+        "degenerate body", .success(degenerate),
+        .unavailable(
+          AccountUnavailability(
+            kind: .unverified, host: host, detail: Vocabulary.desktopAccountIdentityIncomplete)),
+        [.retry, .signOut]
+      ),
+      (
+        "invalid JSON", .failure(AgnesCLIError.invalidJSON("x")),
+        .cliBroken(AgnesCLIError.invalidJSON("x").localizedDescription), [.retry]
+      ),
+      (
+        "untyped nonzero exit",
+        .failure(AgnesCLIError.commandFailed(exitCode: 1, standardError: "boom")),
+        .cliBroken(AgnesCLIError.commandFailed(exitCode: 1, standardError: "boom").localizedDescription),
+        [.retry]
+      ),
+      (
+        "missing executable", .failure(CocoaError(.fileNoSuchFile)),
+        .cliBroken(CocoaError(.fileNoSuchFile).localizedDescription), [.retry]
+      ),
+      (
+        "command unavailable",
+        .failure(AgnesCLIError.typed(code: "command_unavailable", message: "Usage: agnes")),
+        .cliBroken(Vocabulary.desktopUpdateCLI), [.retry]
+      ),
+      ("cancellation", .failure(CancellationError()), nil, []),
+    ]
+    for (name, input, expected, actions) in cases {
+      let state = AccountModel.classify(whoami: input, host: host)
+      XCTAssertEqual(state, expected, name)
+      XCTAssertEqual(state?.actions ?? [], actions, name)
+    }
+  }
+
+  func testATransient503OrTimeoutNeverSignsOutAndRetriesWithBackoffUntilItRecovers() async throws {
+    let cli = ChatTestCLI()
+    cli.whoamiResult = .success(try identity())
+    let scheduler = TestRefreshScheduler()
+    let model = AccountModel(cli: cli, scheduler: scheduler)
+    await model.refresh(executable: executable)
+    let key = model.workspaceKey
+    XCTAssertNotNil(key)
+
+    cli.whoamiResult = .failure(
+      AgnesCLIError.typed(code: "request_failed", message: "503 Service Unavailable"))
+    await model.refresh(executable: executable)
+
+    guard case .unavailable(let outage) = model.state else {
+      return XCTFail("a 503 must read as unavailable, got \(model.state)")
+    }
+    XCTAssertEqual(outage.kind, .offline)
+    XCTAssertEqual(model.workspaceKey, key)
+    XCTAssertFalse(model.state.actions.contains(.signIn))
+    XCTAssertTrue(model.state.actions.contains(.retry))
+    await scheduler.waitUntilSleeping()
+    XCTAssertEqual(scheduler.lastRequestedSeconds, AccountModel.unavailableRetryDelays[0])
+
+    cli.whoamiResult = .success(
+      try AgnesCLIOutputParser.parseWhoami(CLIFixture.text("handauthored_whoami_cached_token")))
+    scheduler.tick()
+    await waitUntil({ cli.whoamiCallCount == 3 }, "the first backoff retry must probe")
+    await scheduler.waitUntilSleeping()
+    guard case .unavailable(let timeout) = model.state else {
+      return XCTFail("a timeout must read as unavailable, got \(model.state)")
+    }
+    XCTAssertEqual(timeout.kind, .unverified)
+    XCTAssertEqual(scheduler.lastRequestedSeconds, AccountModel.unavailableRetryDelays[1])
+
+    cli.whoamiResult = .success(try identity())
+    scheduler.tick()
+    await waitUntil({ model.identity != nil }, "the next backoff retry must recover")
+    XCTAssertEqual(model.workspaceKey, key)
+  }
+
+  func testAnAuthenticationErrorFromAnotherCommandRechecksIdentityInsteadOfSigningOut()
+    async throws
+  {
+    let cli = ChatTestCLI()
+    cli.whoamiResult = .success(try identity())
+    let model = AccountModel(cli: cli)
+    await model.refresh(executable: executable)
+    XCTAssertEqual(cli.whoamiCallCount, 1)
+
+    XCTAssertTrue(
+      model.handle(AgnesCLIError.typed(code: "credential_expired", message: "Expired.")))
+    await waitUntil({ cli.whoamiCallCount == 2 }, "a late auth error must re-check identity")
+    for _ in 0..<20 { await Task.yield() }
+    guard case .signedIn = model.state else {
+      return XCTFail("a stale auth error must not sign out a valid login, got \(model.state)")
+    }
+
+    cli.whoamiResult = .failure(
+      AgnesCLIError.typed(code: "not_signed_in", message: "Not signed in."))
+    model.handle(AgnesCLIError.typed(code: "not_signed_in", message: "Not signed in."))
+    await waitUntil({ model.state == .signedOut }, "a confirmed sign-out must land")
   }
 }

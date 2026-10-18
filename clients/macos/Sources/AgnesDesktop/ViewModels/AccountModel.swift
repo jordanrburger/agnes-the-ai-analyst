@@ -1,23 +1,23 @@
 import Foundation
 
-/// Who the CLI is signed in as, and the one place a typed authentication
-/// failure from any command turns into the signed-out state (spec 3.8).
 @MainActor
 public final class AccountModel: ObservableObject {
   public enum State: Equatable {
     case unknown
     case signedOut
     case signedIn(AccountIdentity)
-    /// The CLI could not answer for a reason that is not authentication
-    /// (no executable, invalid JSON, a crash) — never rendered as "signed
-    /// out", because the user has not been signed out.
-    case unavailable(String)
+    case unavailable(AccountUnavailability)
+    case rejected(String)
+    case cliBroken(String)
   }
+
+  public static let unavailableRetryDelays: [TimeInterval] = [5, 15, 30]
 
   @Published public private(set) var state: State = .unknown
   @Published public private(set) var cliVersion: AgnesCLIVersion?
   @Published public private(set) var isBusy = false
   @Published public private(set) var statusReport: CLIStatusReport?
+  @Published public private(set) var signInFailure: String?
   private var statusReportWorkspace: WorkspaceKey?
   private var statusReportLoading: WorkspaceKey?
   private var statusRequestSequence = 0
@@ -27,23 +27,6 @@ public final class AccountModel: ObservableObject {
   /// before anything refreshes, so caches can be dropped (spec 3.9).
   public var onWorkspaceChanged: (@MainActor (WorkspaceKey?) -> Void)?
 
-  /// Fired the instant `state` becomes `.signedOut`, however that happened
-  /// (a typed authentication failure via `handle(_:)`, or an explicit
-  /// `signOut(executable:)`). `RefreshCoordinator` stops its
-  /// visible-while-active timer here, tied to the signed-in state itself —
-  /// never only to a view's own appear/disappear lifecycle, which on this
-  /// app's single window never fires for the sign-out state (it is swapped
-  /// in inside `ContentView`'s own body, not a separate scene).
-  public var onSignedOut: (@MainActor () -> Void)?
-
-  /// Fired the instant `state` transitions INTO `.signedIn` FROM some other
-  /// state (never on a refresh that was already signed in — that would fire
-  /// on every successful sweep). The counterpart to `onSignedOut` — nothing
-  /// previously restarted `RefreshCoordinator`'s timer after an in-app
-  /// sign-in that never cost the window focus (no
-  /// `didBecomeActiveNotification` ever fires), so the 60 s cadence could
-  /// stay off for the rest of the session after a token expired and the
-  /// user signed back in from `SignedOutView`.
   public var onSignedIn: (@MainActor () -> Void)?
 
   public var identity: AccountIdentity? {
@@ -56,6 +39,13 @@ public final class AccountModel: ObservableObject {
     return false
   }
 
+  public var allowsContentRefresh: Bool {
+    switch state {
+    case .signedIn, .cliBroken, .unknown: true
+    case .signedOut, .rejected, .unavailable: false
+    }
+  }
+
   public var workspaceKey: WorkspaceKey? { lastWorkspaceKey }
 
   public var webUrl: String? { identity?.instance.webUrl }
@@ -66,10 +56,20 @@ public final class AccountModel: ObservableObject {
   }
 
   private let cli: any AgnesCLIProviding
+  private let scheduler: any RefreshScheduling
   private var lastWorkspaceKey: WorkspaceKey?
+  private var lastExecutable: URL?
+  private var knownHost: String?
+  private var recheckPending = false
+  private var retryAttempt = 0
+  private var retryTask: Task<Void, Never>?
 
-  public init(cli: any AgnesCLIProviding = AgnesCLIClient()) {
+  public init(
+    cli: any AgnesCLIProviding = AgnesCLIClient(),
+    scheduler: any RefreshScheduling = SystemRefreshScheduler()
+  ) {
     self.cli = cli
+    self.scheduler = scheduler
   }
 
   public func bootstrap(executable: URL?) async {
@@ -79,10 +79,15 @@ public final class AccountModel: ObservableObject {
       // a later refresh against a re-found binary in the SAME workspace
       // does not spuriously re-announce (spec 3.9 fires only on a real
       // `(account_id, instance_id)` change).
-      state = .unavailable(Vocabulary.cliNotFound)
+      apply(.cliBroken(Vocabulary.cliNotFound), executable: nil)
       return
     }
     await refresh(executable: executable)
+  }
+
+  public func retry(executable: URL?) async {
+    cancelRetry()
+    await bootstrap(executable: executable)
   }
 
   public func refresh(executable: URL) async {
@@ -90,6 +95,51 @@ public final class AccountModel: ObservableObject {
     isBusy = true
     defer { isBusy = false }
     await performRefresh(executable: executable)
+    await drainPendingRecheck(executable: executable)
+  }
+
+  private func drainPendingRecheck(executable: URL) async {
+    while recheckPending {
+      recheckPending = false
+      await performRefresh(executable: lastExecutable ?? executable)
+    }
+  }
+
+  nonisolated public static func classify(
+    whoami result: Result<AccountIdentity, Error>, host: String?
+  ) -> State? {
+    switch result {
+    case .success(let me):
+      if me.isCachedTokenFallback {
+        return .unavailable(
+          AccountUnavailability(
+            kind: .unverified, host: hostName(me.server) ?? host,
+            detail: Vocabulary.desktopAccountOfflineCachedToken))
+      }
+      guard me.workspaceKey != nil else {
+        return .unavailable(
+          AccountUnavailability(
+            kind: .unverified, host: host, detail: Vocabulary.desktopAccountIdentityIncomplete))
+      }
+      return .signedIn(me)
+    case .failure(let error):
+      if error is CancellationError { return nil }
+      guard let cliError = error as? AgnesCLIError else {
+        return .cliBroken(error.localizedDescription)
+      }
+      if cliError.isAuthenticationFailure { return .signedOut }
+      if cliError.isCredentialRejected { return .rejected(cliError.localizedDescription) }
+      if cliError.isCommandUnavailable { return .cliBroken(Vocabulary.desktopUpdateCLI) }
+      if case .typed(_, let message) = cliError {
+        return .unavailable(AccountUnavailability(kind: .offline, host: host, detail: message))
+      }
+      return .cliBroken(cliError.localizedDescription)
+    }
+  }
+
+  nonisolated static func hostName(_ url: String?) -> String? {
+    guard let url, let host = URL(string: url)?.host, !host.isEmpty else { return nil }
+    return host
   }
 
   /// The actual `whoami`/`status` work `refresh(executable:)` and
@@ -101,6 +151,7 @@ public final class AccountModel: ObservableObject {
   /// including this part, without `refresh`'s own guard turning that
   /// follow-through into a silent no-op.
   private func performRefresh(executable: URL) async {
+    lastExecutable = executable
     // Unconditional: a repointed or now-broken executable must not leave a
     // stale version from a previous binary published.
     cliVersion = (try? await cli.version(executable: executable)).flatMap(AgnesCLIVersion.init)
@@ -109,105 +160,142 @@ public final class AccountModel: ObservableObject {
     // Agnes CLI" state for this surface — never a raw Click usage error,
     // and never by attempting `whoami` against a binary that predates it.
     guard CLIRequirements.isSatisfied(.whoami, by: cliVersion) else {
-      state = .unavailable(Vocabulary.desktopUpdateCLI)
+      apply(.cliBroken(Vocabulary.desktopUpdateCLI), executable: executable)
       return
     }
 
+    let result: Result<AccountIdentity, Error>
     do {
-      let me = try await cli.whoami(executable: executable)
-      // `me.workspaceKey` is the one guard now — it already covers
-      // `isCachedTokenFallback` (that shape carries no real
-      // `accountId`/`instance` at all) AND the more general case: ANY 200
-      // body that decodes (the tolerant `init(from:)`) but is missing
-      // `account_id`/`instance` for some other reason (truncated, a future
-      // partial shape) — never announce it as a workspace change (the
-      // phantom-key failure mode) and never render it as a normal
-      // signed-in identity (blank name, blank brand). The last known key
-      // and `state` alone carry the story.
-      guard let key = me.workspaceKey else {
-        state = .unavailable(
-          me.isCachedTokenFallback
-            ? Vocabulary.desktopAccountOfflineCachedToken
-            : Vocabulary.desktopAccountIdentityIncomplete)
-        return
-      }
-      announceWorkspaceIfChanged(key)
-      let wasSignedIn = isSignedIn
-      state = .signedIn(me)
-      if !wasSignedIn {
-        onSignedIn?()
-      }
-      if statusReportWorkspace != key, statusReportLoading != key {
-        loadStatusReport(for: key, executable: executable)
-      }
+      result = .success(try await cli.whoami(executable: executable))
     } catch {
-      if handle(error) { return }
-      if (error as? AgnesCLIError)?.isCommandUnavailable == true {
-        // A version gate should already have caught this; a CLI that
-        // still rejects the subcommand for its own reasons gets the same
-        // "Update the Agnes CLI" copy, never the raw Click usage text.
-        state = .unavailable(Vocabulary.desktopUpdateCLI)
-        return
-      }
-      // `status --json` still keys the cache when `whoami` failed for a
-      // non-auth reason (spec 5.5). `status`'s own ids are `""` (→
-      // `workspaceKey == nil`) precisely when the server is unreachable —
-      // the one case this fallback exists for. Announcing `nil` here would
-      // read as "no workspace" and wipe every cache
-      // (`RefreshCoordinator.invalidateCaches()`) for a workspace that has
-      // not actually changed; the caller only lost its answer. Only a
-      // KNOWN key is worth announcing — `lastWorkspaceKey` (and every
-      // cache keyed on it) is left exactly as it was otherwise, and
-      // `state` alone carries the offline signal.
-      if let report = try? await cli.status(executable: executable), let key = report.workspaceKey {
-        announceWorkspaceIfChanged(key)
-      }
-      state = .unavailable(error.localizedDescription)
+      result = .failure(error)
+    }
+    var host = knownHost ?? instanceHost
+    if case .failure = result, let provisional = Self.classify(whoami: result, host: host),
+      Self.wantsStatusFallback(provisional),
+      let report = try? await cli.status(executable: executable)
+    {
+      if let key = report.workspaceKey { announceWorkspaceIfChanged(key) }
+      host = Self.hostName(report.apiUrl) ?? host
+    }
+    guard let next = Self.classify(whoami: result, host: host) else { return }
+    apply(next, executable: executable)
+  }
+
+  nonisolated private static func wantsStatusFallback(_ state: State) -> Bool {
+    switch state {
+    case .unavailable: true
+    case .cliBroken(let message): message != Vocabulary.desktopUpdateCLI
+    case .unknown, .signedOut, .signedIn, .rejected: false
     }
   }
 
-  /// Maps a typed authentication failure from ANY command to the one
-  /// signed-out state. Returns `true` when it did, so a caller can stop
-  /// rendering its own error.
+  private func apply(_ next: State, executable: URL?) {
+    switch next {
+    case .signedOut:
+      cancelRetry()
+      announceWorkspaceIfChanged(nil)
+      transitionToSignedOut()
+    case .signedIn(let me):
+      cancelRetry()
+      guard let key = me.workspaceKey else { return }
+      announceWorkspaceIfChanged(key)
+      knownHost = Self.hostName(me.instance.webUrl) ?? knownHost
+      let wasSignedIn = isSignedIn
+      state = next
+      if !wasSignedIn {
+        onSignedIn?()
+      }
+      if let executable, statusReportWorkspace != key, statusReportLoading != key {
+        loadStatusReport(for: key, executable: executable)
+      }
+    case .unavailable:
+      state = next
+      if let executable { scheduleRetry(executable: executable) }
+    case .unknown, .rejected, .cliBroken:
+      cancelRetry()
+      state = next
+    }
+  }
+
+  private func scheduleRetry(executable: URL) {
+    guard retryTask == nil, retryAttempt < Self.unavailableRetryDelays.count else { return }
+    let delay = Self.unavailableRetryDelays[retryAttempt]
+    retryAttempt += 1
+    let scheduler = self.scheduler
+    retryTask = Task { [weak self] in
+      await scheduler.sleep(delay)
+      guard !Task.isCancelled, let self else { return }
+      self.retryTask = nil
+      await self.refresh(executable: executable)
+    }
+  }
+
+  private func cancelRetry() {
+    retryTask?.cancel()
+    retryTask = nil
+    retryAttempt = 0
+  }
+
+  private func requestRecheck() {
+    guard let executable = lastExecutable else {
+      apply(.signedOut, executable: nil)
+      return
+    }
+    if isBusy {
+      recheckPending = true
+      return
+    }
+    Task { [weak self] in
+      guard let self else { return }
+      if self.isBusy {
+        self.recheckPending = true
+      } else {
+        await self.refresh(executable: executable)
+      }
+    }
+  }
+
   @discardableResult
   public func handle(_ error: Error) -> Bool {
-    guard let cliError = error as? AgnesCLIError, cliError.isAuthenticationFailure else {
+    guard let cliError = error as? AgnesCLIError,
+      cliError.isAuthenticationFailure || cliError.isCredentialRejected
+    else {
       return false
     }
-    announceWorkspaceIfChanged(nil)
-    transitionToSignedOut()
-    return true
+    requestRecheck()
+    return cliError.isAuthenticationFailure
   }
 
   public func signOut(executable: URL) async {
     guard !isBusy else { return }
     isBusy = true
     defer { isBusy = false }
+    recheckPending = false
     do {
       _ = try await cli.authLogout(executable: executable)
     } catch {
-      // A logout that failed for a non-auth reason leaves the user informed
-      // rather than silently "signed out" while the credential is still there.
-      if !handle(error) {
-        state = .unavailable(error.localizedDescription)
+      if error is CancellationError { return }
+      if (error as? AgnesCLIError)?.isAuthenticationFailure != true {
+        apply(.cliBroken(error.localizedDescription), executable: executable)
         return
       }
     }
-    announceWorkspaceIfChanged(nil)
-    transitionToSignedOut()
+    apply(.signedOut, executable: executable)
   }
 
   public func signIn(executable: URL) async {
     guard !isBusy else { return }
     isBusy = true
     defer { isBusy = false }
+    signInFailure = nil
     do {
       try await cli.authLogin(executable: executable)
     } catch {
-      state = .unavailable(error.localizedDescription)
-      return
+      if !(error is CancellationError) { signInFailure = error.localizedDescription }
     }
     await performRefresh(executable: executable)
+    await drainPendingRecheck(executable: executable)
   }
 
   private func loadStatusReport(for key: WorkspaceKey, executable: URL) {
@@ -291,11 +379,8 @@ public final class AccountModel: ObservableObject {
     onWorkspaceChanged?(key)
   }
 
-  /// The one place `state` is ever set to `.signedOut` — so `onSignedOut`
-  /// fires for every route into that state, never just some of them.
   private func transitionToSignedOut() {
     state = .signedOut
-    onSignedOut?()
   }
 
   /// Test seam: fires `onWorkspaceChanged` exactly as a real `whoami`/`status`
@@ -316,4 +401,74 @@ public struct ConnectionCheck: Sendable {
 public struct ConnectionCheckFailure: Error, Sendable {
   public let message: String
   public var isWorkspaceChange = false
+}
+
+public struct AccountUnavailability: Equatable, Sendable {
+  public enum Kind: Equatable, Sendable {
+    case offline
+    case unverified
+  }
+
+  public let kind: Kind
+  public let host: String?
+  public let detail: String
+
+  public init(kind: Kind, host: String?, detail: String) {
+    self.kind = kind
+    self.host = host
+    self.detail = detail
+  }
+
+  public var title: String {
+    host.map { Vocabulary.desktopAccountCantReachHost(host: $0) }
+      ?? Vocabulary.desktopAccountCantReachServer
+  }
+}
+
+public enum AccountAction: Equatable, Sendable {
+  case signIn
+  case signOut
+  case retry
+}
+
+extension AccountModel.State {
+  public var actions: [AccountAction] {
+    switch self {
+    case .signedIn: [.signOut]
+    case .signedOut: [.signIn]
+    case .unavailable: [.retry, .signOut]
+    case .rejected: [.signIn, .retry, .signOut]
+    case .cliBroken: [.retry]
+    case .unknown: []
+    }
+  }
+
+  public var label: String {
+    switch self {
+    case .signedIn(let me): me.name.isEmpty ? me.email : me.name
+    case .signedOut: Vocabulary.desktopSignedOutShort
+    case .unavailable: Vocabulary.desktopAccountOfflineShort
+    case .rejected: Vocabulary.desktopAccountRejectedTitle
+    case .cliBroken: Vocabulary.desktopAccountCliUnavailable
+    case .unknown: Vocabulary.desktopAccountChecking
+    }
+  }
+
+  public var title: String? {
+    switch self {
+    case .signedIn, .signedOut, .unknown: nil
+    case .unavailable(let unavailability): unavailability.title
+    case .rejected: Vocabulary.desktopAccountRejectedTitle
+    case .cliBroken: Vocabulary.desktopAccountCliUnavailable
+    }
+  }
+
+  public var detail: String? {
+    switch self {
+    case .signedIn, .signedOut, .unknown: nil
+    case .unavailable(let unavailability): unavailability.detail
+    case .rejected(let reason): reason
+    case .cliBroken(let message): message
+    }
+  }
 }

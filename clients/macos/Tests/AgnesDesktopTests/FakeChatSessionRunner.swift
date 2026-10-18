@@ -279,6 +279,7 @@ final class ChatTestCLI: AgnesCLIProviding, @unchecked Sendable {
   /// shared "not used" default.
   private var _statusResult: Result<CLIStatusReport, Error>?
   private var _statusCallCount = 0
+  private var _whoamiCallCount = 0
   // Satisfies `CLIRequirements` by default so a test that does not care
   // about the version gate does not have to restate it; the too-old and
   // command-unavailable paths override this explicitly.
@@ -409,6 +410,7 @@ final class ChatTestCLI: AgnesCLIProviding, @unchecked Sendable {
     set { lock.withLock { _whoamiResult = newValue } }
   }
   var statusCallCount: Int { lock.withLock { _statusCallCount } }
+  var whoamiCallCount: Int { lock.withLock { _whoamiCallCount } }
   var statusResult: Result<CLIStatusReport, Error>? {
     get { lock.withLock { _statusResult } }
     set { lock.withLock { _statusResult = newValue } }
@@ -721,7 +723,8 @@ final class ChatTestCLI: AgnesCLIProviding, @unchecked Sendable {
 
   func version(executable: URL) async throws -> String { versionResult }
   func whoami(executable: URL) async throws -> AccountIdentity {
-    try whoamiResult.get()
+    lock.withLock { _whoamiCallCount += 1 }
+    return try whoamiResult.get()
   }
   func status(executable: URL) async throws -> CLIStatusReport {
     lock.withLock { _statusCallCount += 1 }

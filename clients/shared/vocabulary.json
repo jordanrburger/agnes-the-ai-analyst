@@ -2592,6 +2592,48 @@
       "vars": [],
       "rationale": "A whoami body that decodes (the tolerant init(from:)) but is missing account_id/instance (not the labelled cached_token fallback, just a degenerate or truncated 200 body) must not be announced as a workspace (the phantom-key failure mode) or rendered as a blank-named signed-in identity. No web equivalent \u2014 the web trusts /api/me unconditionally."
     },
+    "desktop.account_checking": {
+      "text": "Checking your sign-in\u2026",
+      "vars": [],
+      "rationale": "The user menu's label while the first `agnes whoami` probe has not answered yet. The web is never in this state: its pages load behind a session cookie."
+    },
+    "desktop.account_cant_reach_host": {
+      "text": "Can't reach {host}",
+      "vars": [
+        "host"
+      ],
+      "rationale": "The account state when `agnes whoami` could not get an answer from the server (a 5xx, a timeout, a DNS or connection failure, or the cached-token fallback). The credential is kept and the desktop keeps retrying; the web shows its own browser error page instead."
+    },
+    "desktop.account_cant_reach_server": {
+      "text": "Can't reach the Agnes server",
+      "vars": [],
+      "rationale": "desktop.account_cant_reach_host when no host is known yet (the CLI never answered with a server URL)."
+    },
+    "desktop.account_offline_short": {
+      "text": "Offline",
+      "vars": [],
+      "rationale": "The user card's one-word label while the server cannot be reached, in place of the account name."
+    },
+    "desktop.account_unavailable_lede": {
+      "text": "You are still signed in. Agnes keeps trying and keeps what it already loaded on screen.",
+      "vars": [],
+      "rationale": "The banner under desktop.account_cant_reach_host: says the outage did not sign the user out, which the incident that motivated it got wrong."
+    },
+    "desktop.account_rejected_title": {
+      "text": "Access rejected",
+      "vars": [],
+      "rationale": "The account state for the CLI's typed `credential_rejected` (cli/auth_errors.py): the server refused the credential for a reason signing in again may not fix. The web shows its own error page."
+    },
+    "desktop.account_rejected_lede": {
+      "text": "Signing in again may not help if your account was deactivated or this kind of credential is not accepted. Ask your administrator if it keeps happening.",
+      "vars": [],
+      "rationale": "Explains desktop.account_rejected_title next to the server's own reason."
+    },
+    "desktop.account_cli_unavailable": {
+      "text": "Agnes CLI unavailable",
+      "vars": [],
+      "rationale": "The account state when the CLI itself failed (missing executable, a crash, invalid JSON, an untyped error): never read as a sign-out."
+    },
     "chat.ask_anything": {
       "text": "Ask {brand} anything",
       "vars": [

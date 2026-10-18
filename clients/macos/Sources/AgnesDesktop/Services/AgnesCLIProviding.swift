@@ -171,6 +171,11 @@ public enum AgnesCLIError: Error, LocalizedError, Equatable, Sendable {
     return code == AgnesCLIError.notSignedInCode || code == AgnesCLIError.credentialExpiredCode
   }
 
+  public var isCredentialRejected: Bool {
+    guard case .typed(let code, _) = self else { return false }
+    return code == AgnesCLIError.credentialRejectedCode
+  }
+
   /// Spec 8: a missing command renders the "Update the Agnes CLI" state for
   /// that surface only.
   public var isCommandUnavailable: Bool {
@@ -180,6 +185,7 @@ public enum AgnesCLIError: Error, LocalizedError, Equatable, Sendable {
 
   static let notSignedInCode = "not_signed_in"
   static let credentialExpiredCode = "credential_expired"
+  static let credentialRejectedCode = "credential_rejected"
   /// Synthesised locally (the CLI has no such code): an argument parser that
   /// rejects the subcommand means this CLI predates the command.
   static let commandUnavailableCode = "command_unavailable"

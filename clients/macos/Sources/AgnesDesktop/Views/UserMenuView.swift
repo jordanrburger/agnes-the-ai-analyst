@@ -7,6 +7,7 @@ struct UserMenuView: View {
 
   var body: some View {
     let identity = account.identity
+    let state = account.state
 
     Menu {
       if let identity {
@@ -16,17 +17,31 @@ struct UserMenuView: View {
             Text(identity.email)
           }
         }
-      }
-      ForEach(Array(RailLayout.accountMenu(for: identity).enumerated()), id: \.offset) { _, group in
+        ForEach(Array(RailLayout.accountMenu(for: identity).enumerated()), id: \.offset) {
+          _, group in
+          Section {
+            ForEach(group) { item in
+              Button(item.title) { open(item.path) }
+            }
+          }
+        }
+      } else {
         Section {
-          ForEach(group) { item in
-            Button(item.title) { open(item.path) }
+          Text(state.title ?? state.label)
+          if let detail = state.detail {
+            Text(detail)
           }
         }
       }
       Section {
+        ForEach(state.actions.filter { $0 != .signOut }, id: \.self) { action in
+          Button(title(for: action)) { perform(action) }
+            .disabled((app.executableURL == nil && action == .signIn) || account.isBusy)
+        }
         Button(Vocabulary.desktopMenuSettings) { app.isDesktopSettingsPresented = true }
-        Button(Vocabulary.accountSignOut) { isSignOutConfirmationPresented = true }
+        if state.actions.contains(.signOut) {
+          Button(Vocabulary.accountSignOut) { isSignOutConfirmationPresented = true }
+        }
       }
     } label: {
       HStack(spacing: AgnesTheme.compactSpacing) {
@@ -36,7 +51,7 @@ struct UserMenuView: View {
           .frame(width: 24, height: 24)
           .background(AgnesTheme.surfaceSunken, in: Circle())
         if !app.isRailCollapsed {
-          Text(identity?.name ?? Vocabulary.accountSignedOutShort)
+          Text(identity?.name ?? state.label)
             .font(AgnesTheme.railRowFont)
             .foregroundStyle(AgnesTheme.text)
             .lineLimit(1)
@@ -66,6 +81,27 @@ struct UserMenuView: View {
       Button(Vocabulary.commonCancel, role: .cancel) {}
     } message: {
       Text(Vocabulary.accountSignOutConfirmation)
+    }
+  }
+
+  private func title(for action: AccountAction) -> String {
+    switch action {
+    case .signIn: Vocabulary.accountSignIn
+    case .signOut: Vocabulary.accountSignOut
+    case .retry: Vocabulary.desktopRetry
+    }
+  }
+
+  private func perform(_ action: AccountAction) {
+    switch action {
+    case .signIn:
+      guard let executable = app.executableURL else { return }
+      Task { await account.signIn(executable: executable) }
+    case .signOut:
+      isSignOutConfirmationPresented = true
+    case .retry:
+      let executable = app.executableURL
+      Task { await account.retry(executable: executable) }
     }
   }
 

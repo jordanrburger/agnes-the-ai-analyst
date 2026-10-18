@@ -154,6 +154,7 @@ public struct AccountIdentity: Decodable, Equatable, Sendable {
   /// absent (a CLI predating this field) rather than treating an unlabeled
   /// response as suspect.
   public let source: String
+  public let server: String
 
   /// The offline fallback's sentinel `source` value — see this type's own
   /// doc comment. `AccountModel.refresh` checks this before ever trusting
@@ -199,11 +200,12 @@ public struct AccountIdentity: Decodable, Equatable, Sendable {
     journey = try? c.decodeIfPresent(AccountJourney.self, forKey: .journey)
     conversations = try? c.decodeIfPresent(ConversationSlots.self, forKey: .conversations)
     source = c.value(.source, default: "server")
+    server = c.value(.server, default: "")
   }
 
   enum CodingKeys: String, CodingKey {
     case accountId, name, firstName, email, isAdmin, adminElevated, credential, features, brand
-    case instance, journey, conversations, source
+    case instance, journey, conversations, source, server
   }
 }
 
@@ -214,6 +216,7 @@ public struct ConversationSlots: Decodable, Equatable, Sendable {
 
 public struct AuthStatus: Decodable, Equatable, Sendable {
   public let signedIn: Bool
+  public let verified: Bool?
   public let credential: String?
   public let accountId: String?
   public let instanceId: String?
@@ -221,7 +224,8 @@ public struct AuthStatus: Decodable, Equatable, Sendable {
 
   public init(from decoder: Decoder) throws {
     let c = try decoder.container(keyedBy: CodingKeys.self)
-    signedIn = c.value(.signedIn, default: false)
+    signedIn = try c.decode(Bool.self, forKey: .signedIn)
+    verified = try c.decodeIfPresent(Bool.self, forKey: .verified)
     credential = try? c.decodeIfPresent(String.self, forKey: .credential)
     accountId = try? c.decodeIfPresent(String.self, forKey: .accountId)
     instanceId = try? c.decodeIfPresent(String.self, forKey: .instanceId)
@@ -229,7 +233,7 @@ public struct AuthStatus: Decodable, Equatable, Sendable {
   }
 
   enum CodingKeys: String, CodingKey {
-    case signedIn, credential, accountId, instanceId, expiresAt
+    case signedIn, verified, credential, accountId, instanceId, expiresAt
   }
 }
 
