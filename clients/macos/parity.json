@@ -9,10 +9,31 @@
       "current": "native",
       "intent": "native",
       "sources": {
-        "cli": ["whoami", "auth status", "auth login", "auth logout"],
-        "paths": ["cli/client.py", "app/api/me.py", "app/auth_context.py", "cli/commands/auth.py", "cli/commands/status.py"],
-        "vocabulary": ["desktop.sign_in", "desktop.sign_out", "desktop.signed_out_lede"],
-        "keywords": ["agnes whoami", "can_agent_conversations", "can_chat_channels", "can_notifications", "can_artifacts"]
+        "cli": [
+          "whoami",
+          "auth status",
+          "auth login",
+          "auth logout"
+        ],
+        "paths": [
+          "cli/client.py",
+          "app/api/me.py",
+          "app/auth_context.py",
+          "cli/commands/auth.py",
+          "cli/commands/status.py"
+        ],
+        "vocabulary": [
+          "desktop.sign_in",
+          "desktop.sign_out",
+          "desktop.signed_out_lede"
+        ],
+        "keywords": [
+          "agnes whoami",
+          "can_agent_conversations",
+          "can_chat_channels",
+          "can_notifications",
+          "can_artifacts"
+        ]
       },
       "evidence": "clients/macos/README.md: CLI contract, Capabilities, Minimum CLI version"
     },
@@ -22,7 +43,15 @@
       "current": "browser",
       "intent": "browser",
       "sources": {
-        "routes": ["login", "login.email", "login.password", "auth.logout", "auth.password.reset", "auth.password.setup", "cli.auth.start"]
+        "routes": [
+          "login",
+          "login.email",
+          "login.password",
+          "auth.logout",
+          "auth.password.reset",
+          "auth.password.setup",
+          "cli.auth.start"
+        ]
       },
       "evidence": "Sign in runs agnes auth login, which completes in the browser (clients/macos/README.md: What it demonstrates, account controls)"
     },
@@ -32,8 +61,15 @@
       "current": "native",
       "intent": "native",
       "sources": {
-        "rail": ["new-chat"],
-        "vocabulary": ["rail.new_chat"]
+        "rail": [
+          "new-chat"
+        ],
+        "paths": [
+          "app/web/templates/_app_rail.html"
+        ],
+        "vocabulary": [
+          "rail.new_chat"
+        ]
       },
       "evidence": "Models/RailLayout.swift primary(): new-chat row"
     },
@@ -43,10 +79,24 @@
       "current": "native",
       "intent": "native",
       "sources": {
-        "rail": ["rail-search-trigger"],
-        "cli": ["search"],
-        "vocabulary": ["search.", "rail.search", "rail.search_placeholder"],
-        "keywords": ["rail search", "command palette"]
+        "rail": [
+          "rail-search-trigger"
+        ],
+        "cli": [
+          "search"
+        ],
+        "paths": [
+          "app/web/static/js/global_search.js"
+        ],
+        "vocabulary": [
+          "search.",
+          "rail.search",
+          "rail.search_placeholder"
+        ],
+        "keywords": [
+          "rail search",
+          "command palette"
+        ]
       },
       "evidence": "Views/SearchPopoverView.swift: grouped agnes search results opening natively or in the browser",
       "note": "The web search box also jumps to pages and offers quick asks; the desktop popover searches content only. Compare at the next review."
@@ -57,11 +107,25 @@
       "current": "native",
       "intent": "native",
       "sources": {
-        "rail": ["rail-agents"],
-        "cli": ["chat conversations"],
-        "switches": ["agent_conversations"],
-        "paths": ["app/web/static/js/rail_history.js"],
-        "vocabulary": ["rail.agents", "rail.agent_conversations_error", "rail.no_agent_conversations", "rail.personal_agent", "rail.unread"]
+        "rail": [
+          "rail-agents"
+        ],
+        "cli": [
+          "chat conversations"
+        ],
+        "switches": [
+          "agent_conversations"
+        ],
+        "paths": [
+          "app/web/static/js/rail_history.js"
+        ],
+        "vocabulary": [
+          "rail.agents",
+          "rail.agent_conversations_error",
+          "rail.no_agent_conversations",
+          "rail.personal_agent",
+          "rail.unread"
+        ]
       },
       "evidence": "PR #4794; clients/macos/README.md: Agent conversations"
     },
@@ -71,10 +135,23 @@
       "current": "native",
       "intent": "native",
       "sources": {
-        "rail": ["rail-channels"],
-        "cli": ["channel rail"],
-        "switches": ["chat_channels"],
-        "vocabulary": ["rail.channel*", "rail.new_channel", "rail.no_channels"]
+        "rail": [
+          "rail-channels"
+        ],
+        "cli": [
+          "channel rail"
+        ],
+        "switches": [
+          "chat_channels"
+        ],
+        "paths": [
+          "app/web/static/js/rail_history.js"
+        ],
+        "vocabulary": [
+          "rail.channel*",
+          "rail.new_channel",
+          "rail.no_channels"
+        ]
       },
       "evidence": "PR #4798; clients/macos/README.md: Channels"
     },
@@ -84,9 +161,25 @@
       "current": "native",
       "intent": "native",
       "sources": {
-        "rail": ["rail-chats", "nav-chats"],
-        "cli": ["chat sessions"],
-        "vocabulary": ["rail.chats", "rail.chats_heading", "rail.pinned", "rail.recent", "rail.view_all_chats", "rail.no_conversations", "rail.conversations_error"]
+        "rail": [
+          "rail-chats",
+          "nav-chats"
+        ],
+        "cli": [
+          "chat sessions"
+        ],
+        "paths": [
+          "app/web/static/js/rail_history.js"
+        ],
+        "vocabulary": [
+          "rail.chats",
+          "rail.chats_heading",
+          "rail.pinned",
+          "rail.recent",
+          "rail.view_all_chats",
+          "rail.no_conversations",
+          "rail.conversations_error"
+        ]
       },
       "evidence": "Views/RailView.swift; clients/macos/README.md: Chats"
     },
@@ -96,10 +189,23 @@
       "current": "native",
       "intent": "native",
       "sources": {
-        "rail": ["rail-getstarted-toggle", "rail-setupchain-toggle"],
-        "switches": ["onboarding"],
-        "openapi": ["GET /api/chat/journey"],
-        "vocabulary": ["rail.getting_started"]
+        "rail": [
+          "rail-getstarted-toggle",
+          "rail-setupchain-toggle"
+        ],
+        "switches": [
+          "onboarding"
+        ],
+        "openapi": [
+          "GET /api/chat/journey"
+        ],
+        "paths": [
+          "app/web/static/js/rail_setupchain.js",
+          "app/web/static/js/chat_onboarding.js"
+        ],
+        "vocabulary": [
+          "rail.getting_started"
+        ]
       },
       "evidence": "Views/RailView.swift showsOnboardingCard; its steps open the browser (README: Browser and deferred surfaces)"
     },
@@ -109,8 +215,12 @@
       "current": "missing",
       "intent": "native",
       "sources": {
-        "rail": ["rail-restart-onboarding"],
-        "openapi": ["PUT /api/chat/journey"]
+        "rail": [
+          "rail-restart-onboarding"
+        ],
+        "openapi": [
+          "PUT /api/chat/journey"
+        ]
       },
       "evidence": "clients/macos/README.md: Browser and deferred surfaces, Deferred"
     },
@@ -120,9 +230,15 @@
       "current": "missing",
       "intent": "native",
       "sources": {
-        "rail": ["rail-report-issue"],
-        "cli": ["issue"],
-        "switches": ["issue_reports"]
+        "rail": [
+          "rail-report-issue"
+        ],
+        "cli": [
+          "issue"
+        ],
+        "switches": [
+          "issue_reports"
+        ]
       },
       "evidence": "The web help menu opens a report dialog; the desktop account menu only links My reports"
     },
@@ -132,7 +248,9 @@
       "current": "missing",
       "intent": "out_of_scope",
       "sources": {
-        "rail": ["rail-shortcuts-open"]
+        "rail": [
+          "rail-shortcuts-open"
+        ]
       },
       "evidence": "The desktop's shortcuts are the macOS menu bar's; the web dialog lists web-only keys"
     },
@@ -142,9 +260,17 @@
       "current": "native",
       "intent": "native",
       "sources": {
-        "routes": ["chat"],
-        "cli": ["chat", "chat transcript", "chat stop"],
-        "switches": ["chat"],
+        "routes": [
+          "chat"
+        ],
+        "cli": [
+          "chat",
+          "chat transcript",
+          "chat stop"
+        ],
+        "switches": [
+          "chat"
+        ],
         "paths": [
           "app/web/templates/chat.html",
           "app/web/static/js/chat.js",
@@ -154,8 +280,14 @@
           "app/api/agent_sessions.py",
           "app/api/agent_sse.py"
         ],
-        "vocabulary": ["chat."],
-        "keywords": ["agnes chat", "--jsonl", "web chat"]
+        "vocabulary": [
+          "chat."
+        ],
+        "keywords": [
+          "agnes chat",
+          "--jsonl",
+          "web chat"
+        ]
       },
       "evidence": "clients/macos/README.md: Chat"
     },
@@ -165,9 +297,23 @@
       "current": "native",
       "intent": "native",
       "sources": {
-        "switches": ["chat_approvals"],
-        "vocabulary": ["chat.approval_*", "chat.question*", "chat.card_*"],
-        "keywords": ["approval card", "question card", "APPROVAL_REQUEST", "QUESTION_REQUEST"]
+        "switches": [
+          "chat_approvals"
+        ],
+        "paths": [
+          "app/web/static/js/chat.js"
+        ],
+        "vocabulary": [
+          "chat.approval_*",
+          "chat.question*",
+          "chat.card_*"
+        ],
+        "keywords": [
+          "approval card",
+          "question card",
+          "APPROVAL_REQUEST",
+          "QUESTION_REQUEST"
+        ]
       },
       "evidence": "clients/macos/README.md: Approval and question cards"
     },
@@ -177,8 +323,18 @@
       "current": "native",
       "intent": "native",
       "sources": {
-        "cli": ["chat upload", "chat sessions files download"],
-        "vocabulary": ["chat.files*", "chat.attach_file", "chat.upload_*"]
+        "cli": [
+          "chat upload",
+          "chat sessions files download"
+        ],
+        "paths": [
+          "app/web/static/js/chat.js"
+        ],
+        "vocabulary": [
+          "chat.files*",
+          "chat.attach_file",
+          "chat.upload_*"
+        ]
       },
       "evidence": "Views/ChatFilesDrawerView.swift; README: Chat"
     },
@@ -188,8 +344,16 @@
       "current": "native",
       "intent": "native",
       "sources": {
-        "cli": ["chat suggestions"],
-        "vocabulary": ["chat.suggest*", "chat.greeting_*"]
+        "cli": [
+          "chat suggestions"
+        ],
+        "paths": [
+          "app/web/static/js/suggested_questions.js"
+        ],
+        "vocabulary": [
+          "chat.suggest*",
+          "chat.greeting_*"
+        ]
       },
       "evidence": "Views/ChatEmptyStateView.swift"
     },
@@ -199,7 +363,15 @@
       "current": "native",
       "intent": "native",
       "sources": {
-        "vocabulary": ["chat.sources_*", "chat.assumptions_*", "chat.origin_*", "chat.claim_*"]
+        "paths": [
+          "app/web/static/js/chat_citation_panel.js"
+        ],
+        "vocabulary": [
+          "chat.sources_*",
+          "chat.assumptions_*",
+          "chat.origin_*",
+          "chat.claim_*"
+        ]
       },
       "evidence": "Models/SourcesTrailer.swift, Models/NextActionsTrailer.swift"
     },
@@ -209,8 +381,12 @@
       "current": "missing",
       "intent": "native",
       "sources": {
-        "cli": ["chat skills"],
-        "openapi": ["GET /api/chat/skills"]
+        "cli": [
+          "chat skills"
+        ],
+        "openapi": [
+          "GET /api/chat/skills"
+        ]
       },
       "evidence": "clients/macos/README.md: Browser and deferred surfaces, Deferred"
     },
@@ -220,9 +396,16 @@
       "current": "missing",
       "intent": "native",
       "sources": {
-        "switches": ["standing_instructions"],
-        "cli": ["agent instructions undo", "agent instructions edit"],
-        "keywords": ["Remembered"]
+        "switches": [
+          "standing_instructions"
+        ],
+        "cli": [
+          "agent instructions undo",
+          "agent instructions edit"
+        ],
+        "keywords": [
+          "Remembered"
+        ]
       },
       "evidence": "app/user_docs/standing-instructions.md: the web chat shows Remembered with Undo and Edit; the desktop transcript has no equivalent"
     },
@@ -232,9 +415,16 @@
       "current": "missing",
       "intent": "native",
       "sources": {
-        "openapi": ["GET /api/v1/agents/{agent_id}/panel"],
-        "paths": ["web/src/features/agent-panel/", "web/src/islands/agent-panel/"],
-        "keywords": ["agent panel"]
+        "openapi": [
+          "GET /api/v1/agents/{agent_id}/panel"
+        ],
+        "paths": [
+          "web/src/features/agent-panel/",
+          "web/src/islands/agent-panel/"
+        ],
+        "keywords": [
+          "agent panel"
+        ]
       },
       "evidence": "The web opens the panel from the agent's name in chat.html; the desktop offers the same instructions only from the Agents page Details sheet"
     },
@@ -244,8 +434,16 @@
       "current": "native",
       "intent": "native",
       "sources": {
-        "switches": ["chat_data_overview"],
-        "docs": ["chat-data-overview"]
+        "switches": [
+          "chat_data_overview"
+        ],
+        "docs": [
+          "chat-data-overview"
+        ],
+        "paths": [
+          "app/chat/data_overview.py",
+          "app/chat/data_overview_source.py"
+        ]
       },
       "evidence": "Server-side at conversation start; every client gets it, the desktop's agnes chat sessions included"
     },
@@ -255,10 +453,19 @@
       "current": "browser",
       "intent": "browser",
       "sources": {
-        "routes": ["me.memories"],
-        "switches": ["chat_user_memory"],
-        "docs": ["chat-memory"],
-        "vocabulary": ["menu.what_agnes_remembers", "paths.memories"]
+        "routes": [
+          "me.memories"
+        ],
+        "switches": [
+          "chat_user_memory"
+        ],
+        "docs": [
+          "chat-memory"
+        ],
+        "vocabulary": [
+          "menu.what_agnes_remembers",
+          "paths.memories"
+        ]
       },
       "evidence": "Models/RailLayout.swift accountMenu: memories"
     },
@@ -268,10 +475,24 @@
       "current": "native",
       "intent": "native",
       "sources": {
-        "routes": ["chats"],
-        "cli": ["chat sessions", "chat sessions pin", "chat sessions unpin", "chat sessions rename", "chat sessions archive", "chat sessions unarchive", "chat sessions delete"],
-        "docs": ["chats"],
-        "vocabulary": ["chats."]
+        "routes": [
+          "chats"
+        ],
+        "cli": [
+          "chat sessions",
+          "chat sessions pin",
+          "chat sessions unpin",
+          "chat sessions rename",
+          "chat sessions archive",
+          "chat sessions unarchive",
+          "chat sessions delete"
+        ],
+        "docs": [
+          "chats"
+        ],
+        "vocabulary": [
+          "chats."
+        ]
       },
       "evidence": "Views/ChatsView.swift; README: What it demonstrates"
     },
@@ -281,12 +502,29 @@
       "current": "native",
       "intent": "native",
       "sources": {
-        "routes": ["agents"],
-        "rail": ["nav-agents"],
-        "cli": ["agent list", "agent usage"],
-        "switches": ["agent_profiles"],
-        "docs": ["agents"],
-        "vocabulary": ["agents.", "rail.agents"]
+        "routes": [
+          "agents"
+        ],
+        "rail": [
+          "nav-agents"
+        ],
+        "cli": [
+          "agent list",
+          "agent usage"
+        ],
+        "switches": [
+          "agent_profiles"
+        ],
+        "docs": [
+          "agents"
+        ],
+        "paths": [
+          "app/web/templates/agents.html"
+        ],
+        "vocabulary": [
+          "agents.",
+          "rail.agents"
+        ]
       },
       "evidence": "Views/AgentsView.swift; README: What it demonstrates"
     },
@@ -296,12 +534,26 @@
       "current": "native",
       "intent": "native",
       "sources": {
-        "cli": ["chat conversations", "chat conversation read"],
-        "switches": ["agent_conversations"],
-        "docs": ["agent-conversations"],
-        "openapi": ["/api/v1/agent-conversations*", "/api/v1/agents/{agent_id}/conversation*"],
-        "paths": ["app/api/agent_conversations.py"],
-        "vocabulary": ["agents.topic_main_conversation"]
+        "cli": [
+          "chat conversations",
+          "chat conversation read"
+        ],
+        "switches": [
+          "agent_conversations"
+        ],
+        "docs": [
+          "agent-conversations"
+        ],
+        "openapi": [
+          "/api/v1/agent-conversations*",
+          "/api/v1/agents/{agent_id}/conversation*"
+        ],
+        "paths": [
+          "app/api/agent_conversations.py"
+        ],
+        "vocabulary": [
+          "agents.topic_main_conversation"
+        ]
       },
       "evidence": "PR #4794; README: Agent conversations"
     },
@@ -311,13 +563,38 @@
       "current": "native",
       "intent": "native",
       "sources": {
-        "cli": ["chat topic", "chat topics"],
-        "switches": ["agent_topics"],
-        "docs": ["agent-topics"],
-        "openapi": ["/api/v1/agents/{agent_id}/topics*"],
-        "paths": ["app/api/agent_topics.py"],
-        "vocabulary": ["rail.all_topics", "rail.all_topics_heading", "rail.close_topic", "rail.create_topic", "rail.new_topic", "rail.rename_topic", "rail.reopen_topic", "rail.open_topics", "rail.closed_topics", "agents.topic_untitled"],
-        "keywords": ["agent topic", "agent topics"]
+        "cli": [
+          "chat topic",
+          "chat topics"
+        ],
+        "switches": [
+          "agent_topics"
+        ],
+        "docs": [
+          "agent-topics"
+        ],
+        "openapi": [
+          "/api/v1/agents/{agent_id}/topics*"
+        ],
+        "paths": [
+          "app/api/agent_topics.py"
+        ],
+        "vocabulary": [
+          "rail.all_topics",
+          "rail.all_topics_heading",
+          "rail.close_topic",
+          "rail.create_topic",
+          "rail.new_topic",
+          "rail.rename_topic",
+          "rail.reopen_topic",
+          "rail.open_topics",
+          "rail.closed_topics",
+          "agents.topic_untitled"
+        ],
+        "keywords": [
+          "agent topic",
+          "agent topics"
+        ]
       },
       "evidence": "PR #4794; README: What it demonstrates, Agents rail section"
     },
@@ -327,13 +604,28 @@
       "current": "native",
       "intent": "native",
       "sources": {
-        "cli": ["agent instructions"],
-        "switches": ["standing_instructions"],
-        "docs": ["standing-instructions"],
-        "openapi": ["/api/v1/agents/{agent_id}/standing-instructions*"],
-        "paths": ["web/src/features/agent-panel/InstructionsTab.tsx"],
-        "vocabulary": ["agents.instruction*"],
-        "keywords": ["standing instruction", "standing instructions"]
+        "cli": [
+          "agent instructions"
+        ],
+        "switches": [
+          "standing_instructions"
+        ],
+        "docs": [
+          "standing-instructions"
+        ],
+        "openapi": [
+          "/api/v1/agents/{agent_id}/standing-instructions*"
+        ],
+        "paths": [
+          "web/src/features/agent-panel/InstructionsTab.tsx"
+        ],
+        "vocabulary": [
+          "agents.instruction*"
+        ],
+        "keywords": [
+          "standing instruction",
+          "standing instructions"
+        ]
       },
       "evidence": "Views/AgentDetailSheet.swift: add, edit, remove, undo"
     },
@@ -343,9 +635,17 @@
       "current": "missing",
       "intent": "native",
       "sources": {
-        "routes": ["me.personal-agent"],
-        "switches": ["personal_artifact_agent", "standing_instructions"],
-        "paths": ["web/src/features/personal-agent/StandingInstructions.tsx", "web/src/features/personal-agent/standing.ts"]
+        "routes": [
+          "me.personal-agent"
+        ],
+        "switches": [
+          "personal_artifact_agent",
+          "standing_instructions"
+        ],
+        "paths": [
+          "web/src/features/personal-agent/StandingInstructions.tsx",
+          "web/src/features/personal-agent/standing.ts"
+        ]
       },
       "evidence": "The web lists them on /me/personal-agent; the desktop marks the personal agent in the rail but offers no Details sheet for it"
     },
@@ -355,10 +655,20 @@
       "current": "browser",
       "intent": "browser",
       "sources": {
-        "routes": ["me.personal-agent"],
-        "switches": ["personal_artifact_agent", "personal_agent_digest"],
-        "cli": ["personal-agent"],
-        "vocabulary": ["menu.your_artifact_agent", "paths.personal_agent"]
+        "routes": [
+          "me.personal-agent"
+        ],
+        "switches": [
+          "personal_artifact_agent",
+          "personal_agent_digest"
+        ],
+        "cli": [
+          "personal-agent"
+        ],
+        "vocabulary": [
+          "menu.your_artifact_agent",
+          "paths.personal_agent"
+        ]
       },
       "evidence": "Models/RailLayout.swift accountMenu: personal-agent"
     },
@@ -368,9 +678,24 @@
       "current": "browser",
       "intent": "browser",
       "sources": {
-        "cli": ["agent create", "agent update", "agent delete"],
-        "vocabulary": ["agents.new", "agents.edit", "agents.delete", "paths.agents_new", "desktop.manage_agent"],
-        "keywords": ["agent builder"]
+        "cli": [
+          "agent create",
+          "agent update",
+          "agent delete"
+        ],
+        "paths": [
+          "app/web/templates/agents.html"
+        ],
+        "vocabulary": [
+          "agents.new",
+          "agents.edit",
+          "agents.delete",
+          "paths.agents_new",
+          "desktop.manage_agent"
+        ],
+        "keywords": [
+          "agent builder"
+        ]
       },
       "evidence": "The server refuses PATs for these (README: Browser and deferred surfaces)"
     },
@@ -380,10 +705,24 @@
       "current": "browser",
       "intent": "browser",
       "sources": {
-        "routes": ["agents.schedules"],
-        "cli": ["agent schedule", "agent runs", "agent webhooks", "agent memory"],
-        "vocabulary": ["agents.open_schedules", "agents.schedules_heading", "agents.schedules_lede"],
-        "keywords": ["agent schedule", "agent schedules"]
+        "routes": [
+          "agents.schedules"
+        ],
+        "cli": [
+          "agent schedule",
+          "agent runs",
+          "agent webhooks",
+          "agent memory"
+        ],
+        "vocabulary": [
+          "agents.open_schedules",
+          "agents.schedules_heading",
+          "agents.schedules_lede"
+        ],
+        "keywords": [
+          "agent schedule",
+          "agent schedules"
+        ]
       },
       "evidence": "Agents Details sheet: Open schedules and runs (/agents?open=<id>)"
     },
@@ -393,9 +732,15 @@
       "current": "missing",
       "intent": "browser",
       "sources": {
-        "switches": ["voice_calls"],
-        "docs": ["voice-calls"],
-        "cli": ["agent voice-settings"]
+        "switches": [
+          "voice_calls"
+        ],
+        "docs": [
+          "voice-calls"
+        ],
+        "cli": [
+          "agent voice-settings"
+        ]
       },
       "evidence": "app/user_docs/voice-calls.md: the call starts from the agent's card in the browser; the desktop Agents card has no Call action"
     },
@@ -405,13 +750,34 @@
       "current": "native",
       "intent": "native",
       "sources": {
-        "routes": ["inbox", "notifications"],
-        "rail": ["nav-notifications"],
-        "cli": ["notifications count", "notifications seen", "notifications list", "notifications read"],
-        "switches": ["notifications"],
-        "docs": ["notifications"],
-        "paths": ["app/api/notifications_inbox.py"],
-        "vocabulary": ["inbox.", "rail.inbox", "rail.badge_*", "paths.inbox"]
+        "routes": [
+          "inbox",
+          "notifications"
+        ],
+        "rail": [
+          "nav-notifications"
+        ],
+        "cli": [
+          "notifications count",
+          "notifications seen",
+          "notifications list",
+          "notifications read"
+        ],
+        "switches": [
+          "notifications"
+        ],
+        "docs": [
+          "notifications"
+        ],
+        "paths": [
+          "app/api/notifications_inbox.py"
+        ],
+        "vocabulary": [
+          "inbox.",
+          "rail.inbox",
+          "rail.badge_*",
+          "paths.inbox"
+        ]
       },
       "evidence": "PR #4794; README: Inbox"
     },
@@ -421,13 +787,30 @@
       "current": "native",
       "intent": "native",
       "sources": {
-        "routes": ["artifacts"],
-        "rail": ["nav-artifacts"],
-        "cli": ["artifact list --envelope", "artifact list --exclude-trashed"],
-        "switches": ["artifacts"],
-        "docs": ["artifacts"],
-        "openapi": ["GET /api/artifacts"],
-        "vocabulary": ["artifacts.", "rail.artifacts", "paths.artifacts"]
+        "routes": [
+          "artifacts"
+        ],
+        "rail": [
+          "nav-artifacts"
+        ],
+        "cli": [
+          "artifact list --envelope",
+          "artifact list --exclude-trashed"
+        ],
+        "switches": [
+          "artifacts"
+        ],
+        "docs": [
+          "artifacts"
+        ],
+        "openapi": [
+          "GET /api/artifacts"
+        ],
+        "vocabulary": [
+          "artifacts.",
+          "rail.artifacts",
+          "paths.artifacts"
+        ]
       },
       "evidence": "PR #4796; README: Artifacts"
     },
@@ -437,9 +820,18 @@
       "current": "missing",
       "intent": "native",
       "sources": {
-        "cli": ["artifact facets", "artifact list --tag", "artifact list --owner", "artifact list --agent"],
-        "openapi": ["GET /api/artifacts/facets"],
-        "paths": ["web/src/features/artifacts-filters/"]
+        "cli": [
+          "artifact facets",
+          "artifact list --tag",
+          "artifact list --owner",
+          "artifact list --agent"
+        ],
+        "openapi": [
+          "GET /api/artifacts/facets"
+        ],
+        "paths": [
+          "web/src/features/artifacts-filters/"
+        ]
       },
       "evidence": "The desktop offers the four views, search, Draft/Final and sort only (README: Artifacts)"
     },
@@ -449,8 +841,18 @@
       "current": "native",
       "intent": "native",
       "sources": {
-        "cli": ["artifact show", "artifact versions", "artifact read"],
-        "openapi": ["GET /api/artifacts/{artifact_id}"]
+        "cli": [
+          "artifact show",
+          "artifact versions",
+          "artifact read"
+        ],
+        "openapi": [
+          "GET /api/artifacts/{artifact_id}"
+        ],
+        "paths": [
+          "app/web/templates/artifact_detail.html",
+          "app/api/artifacts.py"
+        ]
       },
       "evidence": "Views/ArtifactDetailSheet.swift; README: Artifacts"
     },
@@ -460,8 +862,17 @@
       "current": "native",
       "intent": "native",
       "sources": {
-        "cli": ["artifact comments", "artifact comment"],
-        "keywords": ["artifact comment", "artifact comments"]
+        "cli": [
+          "artifact comments",
+          "artifact comment"
+        ],
+        "paths": [
+          "app/web/templates/artifact_detail.html"
+        ],
+        "keywords": [
+          "artifact comment",
+          "artifact comments"
+        ]
       },
       "evidence": "PR #4796; README: Artifacts"
     },
@@ -471,7 +882,15 @@
       "current": "native",
       "intent": "native",
       "sources": {
-        "cli": ["artifact watch add", "artifact watch remove", "artifact watch list", "artifact channel list"]
+        "cli": [
+          "artifact watch add",
+          "artifact watch remove",
+          "artifact watch list",
+          "artifact channel list"
+        ],
+        "paths": [
+          "app/web/static/js/artifact_watch.js"
+        ]
       },
       "evidence": "PR #4796; README: Artifacts"
     },
@@ -481,8 +900,16 @@
       "current": "browser",
       "intent": "browser",
       "sources": {
-        "routes": ["me.artifact-watches"],
-        "vocabulary": ["menu.my_watches", "paths.artifact_watches"]
+        "routes": [
+          "me.artifact-watches"
+        ],
+        "paths": [
+          "app/web/templates/me_artifact_watches.html"
+        ],
+        "vocabulary": [
+          "menu.my_watches",
+          "paths.artifact_watches"
+        ]
       },
       "evidence": "Models/RailLayout.swift accountMenu: watches"
     },
@@ -492,10 +919,25 @@
       "current": "browser",
       "intent": "browser",
       "sources": {
-        "routes": ["artifacts.handoff", "artifacts.{artifact_id}.actions.{action_id}", "artifacts-access", "artifacts.design-systems", "artifacts.content-systems"],
-        "cli": ["artifact create", "artifact update", "artifact share", "artifact settings"],
-        "docs": ["report-actions"],
-        "vocabulary": ["paths.artifacts_new"]
+        "routes": [
+          "artifacts.handoff",
+          "artifacts.{artifact_id}.actions.{action_id}",
+          "artifacts-access",
+          "artifacts.design-systems",
+          "artifacts.content-systems"
+        ],
+        "cli": [
+          "artifact create",
+          "artifact update",
+          "artifact share",
+          "artifact settings"
+        ],
+        "docs": [
+          "report-actions"
+        ],
+        "vocabulary": [
+          "paths.artifacts_new"
+        ]
       },
       "evidence": "README: Browser and deferred surfaces (New artifact, Open)"
     },
@@ -505,13 +947,41 @@
       "current": "native",
       "intent": "native",
       "sources": {
-        "cli": ["channel show", "channel messages", "channel post", "channel turn", "channel read", "channel thread list", "channel thread create", "channel thread close", "channel thread reopen"],
-        "switches": ["chat_channels"],
-        "docs": ["team-channels"],
-        "openapi": ["/api/v1/chat-channel-threads/{thread_id}/messages*", "/api/v1/chat-channel-turns/*", "GET /api/v1/chat-channels/{channel_id}"],
-        "paths": ["app/api/chat_channels.py", "app/web/static/js/chat_channels.js"],
-        "vocabulary": ["channels.", "paths.channels"],
-        "keywords": ["team channel", "team channels", "team topic"]
+        "cli": [
+          "channel show",
+          "channel messages",
+          "channel post",
+          "channel turn",
+          "channel read",
+          "channel thread list",
+          "channel thread create",
+          "channel thread close",
+          "channel thread reopen"
+        ],
+        "switches": [
+          "chat_channels"
+        ],
+        "docs": [
+          "team-channels"
+        ],
+        "openapi": [
+          "/api/v1/chat-channel-threads/{thread_id}/messages*",
+          "/api/v1/chat-channel-turns/*",
+          "GET /api/v1/chat-channels/{channel_id}"
+        ],
+        "paths": [
+          "app/api/chat_channels.py",
+          "app/web/static/js/chat_channels.js"
+        ],
+        "vocabulary": [
+          "channels.",
+          "paths.channels"
+        ],
+        "keywords": [
+          "team channel",
+          "team channels",
+          "team topic"
+        ]
       },
       "evidence": "PR #4798; README: Channels"
     },
@@ -521,9 +991,16 @@
       "current": "missing",
       "intent": "native",
       "sources": {
-        "cli": ["channel member list"],
-        "vocabulary": ["channels.mention_hint"],
-        "keywords": ["mention a teammate", "@ mention"]
+        "cli": [
+          "channel member list"
+        ],
+        "vocabulary": [
+          "channels.mention_hint"
+        ],
+        "keywords": [
+          "mention a teammate",
+          "@ mention"
+        ]
       },
       "evidence": "app/web/static/js/chat_channels.js mentionContext() offers teammates and the agent while typing @; the desktop shows only the @ hint"
     },
@@ -533,7 +1010,12 @@
       "current": "browser",
       "intent": "native",
       "sources": {
-        "openapi": ["PATCH /api/v1/chat-channel-threads/{thread_id}"]
+        "openapi": [
+          "PATCH /api/v1/chat-channel-threads/{thread_id}"
+        ],
+        "paths": [
+          "app/web/static/js/chat_channels.js"
+        ]
       },
       "evidence": "README: Channels (renaming a topic is web-only, the CLI has no command for it)"
     },
@@ -543,9 +1025,15 @@
       "current": "browser",
       "intent": "browser",
       "sources": {
-        "routes": ["channels.new"],
-        "cli": ["channel create"],
-        "vocabulary": ["paths.channels_new"]
+        "routes": [
+          "channels.new"
+        ],
+        "cli": [
+          "channel create"
+        ],
+        "vocabulary": [
+          "paths.channels_new"
+        ]
       },
       "evidence": "README: Browser and deferred surfaces"
     },
@@ -555,8 +1043,15 @@
       "current": "browser",
       "intent": "browser",
       "sources": {
-        "routes": ["channels.{channel_id}.settings"],
-        "cli": ["channel rename", "channel archive", "channel member", "channel scope"]
+        "routes": [
+          "channels.{channel_id}.settings"
+        ],
+        "cli": [
+          "channel rename",
+          "channel archive",
+          "channel member",
+          "channel scope"
+        ]
       },
       "evidence": "README: Browser and deferred surfaces"
     },
@@ -566,12 +1061,30 @@
       "current": "native",
       "intent": "native",
       "sources": {
-        "routes": ["library"],
-        "rail": ["nav-artefacts"],
-        "cli": ["library list", "library show", "library add", "library remove", "library upload"],
-        "docs": ["skills-and-plugins"],
-        "paths": ["app/library_model.py", "app/api/library.py"],
-        "vocabulary": ["library.", "rail.library"]
+        "routes": [
+          "library"
+        ],
+        "rail": [
+          "nav-artefacts"
+        ],
+        "cli": [
+          "library list",
+          "library show",
+          "library add",
+          "library remove",
+          "library upload"
+        ],
+        "docs": [
+          "skills-and-plugins"
+        ],
+        "paths": [
+          "app/library_model.py",
+          "app/api/library.py"
+        ],
+        "vocabulary": [
+          "library.",
+          "rail.library"
+        ]
       },
       "evidence": "Views/LibraryView.swift, Views/LibraryDetailSheet.swift"
     },
@@ -581,9 +1094,15 @@
       "current": "missing",
       "intent": "native",
       "sources": {
-        "openapi": ["GET /api/library/facets/{facet}"],
-        "cli": ["library list --filter"],
-        "vocabulary": ["desktop.library_more_filters_on_the_web"]
+        "openapi": [
+          "GET /api/library/facets/{facet}"
+        ],
+        "cli": [
+          "library list --filter"
+        ],
+        "vocabulary": [
+          "desktop.library_more_filters_on_the_web"
+        ]
       },
       "evidence": "README: Browser and deferred surfaces, Deferred"
     },
@@ -593,8 +1112,18 @@
       "current": "native",
       "intent": "native",
       "sources": {
-        "rail": ["nav-marketplace", "nav-data-packages", "nav-memory"],
-        "switches": ["rail_library_bands", "named_browse_destinations"]
+        "rail": [
+          "nav-marketplace",
+          "nav-data-packages",
+          "nav-memory"
+        ],
+        "switches": [
+          "rail_library_bands",
+          "named_browse_destinations"
+        ],
+        "paths": [
+          "app/web/templates/_app_rail.html"
+        ]
       },
       "evidence": "The desktop Library's tabs and sections cover the same scopes the web rows link to",
       "note": "The web shows them as separate rail rows when rail_library_bands is on; the desktop has no rows of its own."
@@ -605,8 +1134,19 @@
       "current": "browser",
       "intent": "browser",
       "sources": {
-        "routes": ["catalog", "catalog.t.{table_id}", "catalog.p.{slug}", "catalog.r.{slug}", "catalog.semantics", "data-packages", "stack"],
-        "docs": ["finding-data", "connect-bigquery-account"]
+        "routes": [
+          "catalog",
+          "catalog.t.{table_id}",
+          "catalog.p.{slug}",
+          "catalog.r.{slug}",
+          "catalog.semantics",
+          "data-packages",
+          "stack"
+        ],
+        "docs": [
+          "finding-data",
+          "connect-bigquery-account"
+        ]
       },
       "evidence": "A Library row's detail_path opens these in the browser (README: Browser and deferred surfaces)"
     },
@@ -616,9 +1156,19 @@
       "current": "browser",
       "intent": "browser",
       "sources": {
-        "routes": ["semantic-layer", "semantic-layer.new", "semantic-layer.{slug}", "semantic-layer.{slug}.$", "semantic-layer.{slug}.{_splat}"],
-        "switches": ["semantic_annotations"],
-        "docs": ["semantic-annotations"]
+        "routes": [
+          "semantic-layer",
+          "semantic-layer.new",
+          "semantic-layer.{slug}",
+          "semantic-layer.{slug}.$",
+          "semantic-layer.{slug}.{_splat}"
+        ],
+        "switches": [
+          "semantic_annotations"
+        ],
+        "docs": [
+          "semantic-annotations"
+        ]
       },
       "evidence": "README: Browser and deferred surfaces"
     },
@@ -628,9 +1178,20 @@
       "current": "browser",
       "intent": "browser",
       "sources": {
-        "routes": ["metric-catalog", "metric-catalog.$", "metric-catalog.requests", "metric-catalog.requests.new", "certified-queries", "certified-queries.$"],
-        "switches": ["metric_governance"],
-        "docs": ["metrics-and-definitions"]
+        "routes": [
+          "metric-catalog",
+          "metric-catalog.$",
+          "metric-catalog.requests",
+          "metric-catalog.requests.new",
+          "certified-queries",
+          "certified-queries.$"
+        ],
+        "switches": [
+          "metric_governance"
+        ],
+        "docs": [
+          "metrics-and-definitions"
+        ]
       },
       "evidence": "Reached through Library rows' detail_path"
     },
@@ -640,9 +1201,17 @@
       "current": "browser",
       "intent": "browser",
       "sources": {
-        "routes": ["memory", "memory.items", "corporate-memory"],
-        "switches": ["corporate_memory_v2"],
-        "docs": ["corporate-memory"]
+        "routes": [
+          "memory",
+          "memory.items",
+          "corporate-memory"
+        ],
+        "switches": [
+          "corporate_memory_v2"
+        ],
+        "docs": [
+          "corporate-memory"
+        ]
       },
       "evidence": "Reached through Library rows' detail_path"
     },
@@ -652,8 +1221,20 @@
       "current": "browser",
       "intent": "browser",
       "sources": {
-        "routes": ["skills", "store.new", "store.examples", "marketplace", "marketplace.format-guide", "marketplace.guide.curated", "marketplace.guide.flea"],
-        "vocabulary": ["paths.build_skill", "paths.build_plugin", "paths.build_agent_template"]
+        "routes": [
+          "skills",
+          "store.new",
+          "store.examples",
+          "marketplace",
+          "marketplace.format-guide",
+          "marketplace.guide.curated",
+          "marketplace.guide.flea"
+        ],
+        "vocabulary": [
+          "paths.build_skill",
+          "paths.build_plugin",
+          "paths.build_agent_template"
+        ]
       },
       "evidence": "Library + Add menu: Build a skill / plugin / agent template (README: Browser and deferred surfaces)"
     },
@@ -663,11 +1244,28 @@
       "current": "missing",
       "intent": "browser",
       "sources": {
-        "routes": ["decisions", "decisions.$", "decisions.new", "decisions.requests", "decisions.requests.new", "decisions.requests.{request_id}", "decisions.requests.{request_id}.decide"],
-        "rail": ["nav-decisions"],
-        "cli": ["decision", "decision-request"],
-        "switches": ["company_decisions"],
-        "docs": ["company-decisions"]
+        "routes": [
+          "decisions",
+          "decisions.$",
+          "decisions.new",
+          "decisions.requests",
+          "decisions.requests.new",
+          "decisions.requests.{request_id}",
+          "decisions.requests.{request_id}.decide"
+        ],
+        "rail": [
+          "nav-decisions"
+        ],
+        "cli": [
+          "decision",
+          "decision-request"
+        ],
+        "switches": [
+          "company_decisions"
+        ],
+        "docs": [
+          "company-decisions"
+        ]
       },
       "evidence": "The web rail shows Decisions when can_company_decisions is on; Models/RailLayout.swift has no row for it"
     },
@@ -677,11 +1275,23 @@
       "current": "browser",
       "intent": "browser",
       "sources": {
-        "routes": ["apps", "apps.detail.{slug}"],
-        "rail": ["nav-apps"],
-        "switches": ["data_apps"],
-        "docs": ["data-apps"],
-        "vocabulary": ["rail.apps", "paths.apps"]
+        "routes": [
+          "apps",
+          "apps.detail.{slug}"
+        ],
+        "rail": [
+          "nav-apps"
+        ],
+        "switches": [
+          "data_apps"
+        ],
+        "docs": [
+          "data-apps"
+        ],
+        "vocabulary": [
+          "rail.apps",
+          "paths.apps"
+        ]
       },
       "evidence": "Models/RailLayout.swift: apps row opens the browser"
     },
@@ -691,12 +1301,39 @@
       "current": "browser",
       "intent": "browser",
       "sources": {
-        "routes": ["wallet", "wallet.access", "wallet.allowances", "wallet.allowances.{user_id}", "wallet.mandates", "wallet.mandates.{mandate_id}", "wallet.merchants", "wallet.merchants.{merchant_id}", "wallet.notices", "wallet.purchases", "wallet.purchases.{purchase_id}", "wallet.reconciliation", "wallet.settings"],
-        "rail": ["nav-wallet"],
-        "cli": ["wallet"],
-        "switches": ["wallet"],
-        "docs": ["agent-wallet", "agent-wallet-merchants", "purchased-access"],
-        "vocabulary": ["rail.wallet", "paths.wallet"]
+        "routes": [
+          "wallet",
+          "wallet.access",
+          "wallet.allowances",
+          "wallet.allowances.{user_id}",
+          "wallet.mandates",
+          "wallet.mandates.{mandate_id}",
+          "wallet.merchants",
+          "wallet.merchants.{merchant_id}",
+          "wallet.notices",
+          "wallet.purchases",
+          "wallet.purchases.{purchase_id}",
+          "wallet.reconciliation",
+          "wallet.settings"
+        ],
+        "rail": [
+          "nav-wallet"
+        ],
+        "cli": [
+          "wallet"
+        ],
+        "switches": [
+          "wallet"
+        ],
+        "docs": [
+          "agent-wallet",
+          "agent-wallet-merchants",
+          "purchased-access"
+        ],
+        "vocabulary": [
+          "rail.wallet",
+          "paths.wallet"
+        ]
       },
       "evidence": "Models/RailLayout.swift: wallet row opens the browser"
     },
@@ -706,9 +1343,21 @@
       "current": "browser",
       "intent": "browser",
       "sources": {
-        "routes": ["me.profile", "auth.password.change", "profile.sessions"],
-        "rail": ["/me/profile", "/auth/password/change"],
-        "vocabulary": ["menu.profile", "menu.change_password", "paths.profile", "paths.change_password"]
+        "routes": [
+          "me.profile",
+          "auth.password.change",
+          "profile.sessions"
+        ],
+        "rail": [
+          "/me/profile",
+          "/auth/password/change"
+        ],
+        "vocabulary": [
+          "menu.profile",
+          "menu.change_password",
+          "paths.profile",
+          "paths.change_password"
+        ]
       },
       "evidence": "Models/RailLayout.swift accountMenu"
     },
@@ -718,9 +1367,17 @@
       "current": "browser",
       "intent": "browser",
       "sources": {
-        "routes": ["me.connections", "connections.{source_id}"],
-        "rail": ["/me/connections"],
-        "vocabulary": ["menu.my_connections", "paths.connections"]
+        "routes": [
+          "me.connections",
+          "connections.{source_id}"
+        ],
+        "rail": [
+          "/me/connections"
+        ],
+        "vocabulary": [
+          "menu.my_connections",
+          "paths.connections"
+        ]
       },
       "evidence": "Models/RailLayout.swift accountMenu"
     },
@@ -730,10 +1387,22 @@
       "current": "browser",
       "intent": "browser",
       "sources": {
-        "routes": ["me.activity", "activity", "me.stats"],
-        "rail": ["nav-activity", "/me/activity"],
-        "switches": ["activity_leaderboard"],
-        "vocabulary": ["menu.my_activity", "paths.activity"]
+        "routes": [
+          "me.activity",
+          "activity",
+          "me.stats"
+        ],
+        "rail": [
+          "nav-activity",
+          "/me/activity"
+        ],
+        "switches": [
+          "activity_leaderboard"
+        ],
+        "vocabulary": [
+          "menu.my_activity",
+          "paths.activity"
+        ]
       },
       "evidence": "Models/RailLayout.swift accountMenu"
     },
@@ -743,9 +1412,16 @@
       "current": "browser",
       "intent": "browser",
       "sources": {
-        "routes": ["me.issues"],
-        "rail": ["/me/issues"],
-        "vocabulary": ["menu.my_reports", "paths.my_reports"]
+        "routes": [
+          "me.issues"
+        ],
+        "rail": [
+          "/me/issues"
+        ],
+        "vocabulary": [
+          "menu.my_reports",
+          "paths.my_reports"
+        ]
       },
       "evidence": "Models/RailLayout.swift accountMenu"
     },
@@ -755,11 +1431,29 @@
       "current": "browser",
       "intent": "browser",
       "sources": {
-        "routes": ["documentation", "documentation.{slug}", "documentation.api", "privacy"],
-        "rail": ["/documentation"],
-        "cli": ["docs"],
-        "docs": ["getting-started", "asking-good-questions", "troubleshooting", "privacy-and-your-data", "session-telemetry"],
-        "vocabulary": ["menu.documentation", "paths.documentation"]
+        "routes": [
+          "documentation",
+          "documentation.{slug}",
+          "documentation.api",
+          "privacy"
+        ],
+        "rail": [
+          "/documentation"
+        ],
+        "cli": [
+          "docs"
+        ],
+        "docs": [
+          "getting-started",
+          "asking-good-questions",
+          "troubleshooting",
+          "privacy-and-your-data",
+          "session-telemetry"
+        ],
+        "vocabulary": [
+          "menu.documentation",
+          "paths.documentation"
+        ]
       },
       "evidence": "Models/RailLayout.swift accountMenu"
     },
@@ -769,11 +1463,32 @@
       "current": "browser",
       "intent": "browser",
       "sources": {
-        "routes": ["whats-new", "features", "features.whats-new", "features.{slug}", "news"],
-        "rail": ["/whats-new", "/features/whats-new", "/news"],
-        "switches": ["agnes_features", "news"],
-        "docs": ["agnes-features"],
-        "vocabulary": ["menu.whats_new", "menu.news", "paths.whats_new", "paths.features_whats_new", "paths.news"]
+        "routes": [
+          "whats-new",
+          "features",
+          "features.whats-new",
+          "features.{slug}",
+          "news"
+        ],
+        "rail": [
+          "/whats-new",
+          "/features/whats-new",
+          "/news"
+        ],
+        "switches": [
+          "agnes_features",
+          "news"
+        ],
+        "docs": [
+          "agnes-features"
+        ],
+        "vocabulary": [
+          "menu.whats_new",
+          "menu.news",
+          "paths.whats_new",
+          "paths.features_whats_new",
+          "paths.news"
+        ]
       },
       "evidence": "Models/RailLayout.swift accountMenu"
     },
@@ -783,11 +1498,35 @@
       "current": "browser",
       "intent": "browser",
       "sources": {
-        "routes": ["how-it-works", "mcp-connect", "me.mcp", "me.ai-connector", "me.cowork", "install", "setup", "setup-advanced", "first-time-setup"],
-        "rail": ["nav-connect", "/how-it-works"],
-        "switches": ["mcp_connector_ui"],
-        "docs": ["connect-your-tools", "cli-and-claude-code", "using-agnes-from-codex"],
-        "vocabulary": ["menu.how_agnes_works", "rail.take_to_your_tools", "paths.how_it_works", "paths.how_it_works_connect"]
+        "routes": [
+          "how-it-works",
+          "mcp-connect",
+          "me.mcp",
+          "me.ai-connector",
+          "me.cowork",
+          "install",
+          "setup",
+          "setup-advanced",
+          "first-time-setup"
+        ],
+        "rail": [
+          "nav-connect",
+          "/how-it-works"
+        ],
+        "switches": [
+          "mcp_connector_ui"
+        ],
+        "docs": [
+          "connect-your-tools",
+          "cli-and-claude-code",
+          "using-agnes-from-codex"
+        ],
+        "vocabulary": [
+          "menu.how_agnes_works",
+          "rail.take_to_your_tools",
+          "paths.how_it_works",
+          "paths.how_it_works_connect"
+        ]
       },
       "evidence": "Models/RailLayout.swift accountMenu"
     },
@@ -797,7 +1536,11 @@
       "current": "missing",
       "intent": "out_of_scope",
       "sources": {
-        "routes": ["home", "dashboard", "index"]
+        "routes": [
+          "home",
+          "dashboard",
+          "index"
+        ]
       },
       "evidence": "The desktop opens on Chat",
       "note": "Revisit if /home gains content the chat empty state does not show."
@@ -808,7 +1551,9 @@
       "current": "missing",
       "intent": "out_of_scope",
       "sources": {
-        "routes": ["slack.bind"]
+        "routes": [
+          "slack.bind"
+        ]
       },
       "evidence": "The flow starts from Slack and finishes in the browser"
     },
@@ -818,11 +1563,23 @@
       "current": "missing",
       "intent": "out_of_scope",
       "sources": {
-        "routes": ["admin", "admin.server-config"],
-        "rail": ["rail-admin-link"],
-        "cli": ["admin"],
-        "docs": ["admin-guide", "admin-access"],
-        "paths": ["app/web/templates/admin/"]
+        "routes": [
+          "admin",
+          "admin.server-config"
+        ],
+        "rail": [
+          "rail-admin-link"
+        ],
+        "cli": [
+          "admin"
+        ],
+        "docs": [
+          "admin-guide",
+          "admin-access"
+        ],
+        "paths": [
+          "app/web/templates/admin/"
+        ]
       },
       "evidence": "Admin pages are deliberately out of scope for the desktop (clients/macos/README.md)"
     }

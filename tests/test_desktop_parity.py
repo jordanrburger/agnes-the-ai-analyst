@@ -86,7 +86,7 @@ def test_first_parent_range_recovers_a_fragment_the_release_cut_deleted(tmp_path
         "**Topics with an agent.** Keep several topics next to the main conversation.",
         "A topic can be renamed.",
     ]
-    assert merged.status == dp.NEEDS_REVIEW
+    assert merged.queues == [dp.NEEDS_REVIEW]
     assert merged.review_features == ["agents.topics"]
     assert cut.release == "1.1.0"
     assert not [c for c in cut.candidates if c.kind == "changelog"]
@@ -122,15 +122,39 @@ def test_classification_weighs_a_candidate_by_where_the_feature_stands():
     }
     index = dp.FeatureIndex(ledger, {"library": ["app/web/templates/library.html"]})
 
-    def status(*candidates: dp.Candidate) -> str:
+    def queues(*candidates: dp.Candidate) -> list[str]:
         for candidate in candidates:
             candidate.features = index.match(candidate)
         return dp.classify(list(candidates), index)[0]
 
-    assert status(dp.Candidate("docs", "agent-wallet", "changed", user_facing=True)) == dp.IGNORED
-    assert status(dp.Candidate("route", "wallet", "changed", user_facing=True)) == dp.NEEDS_REVIEW
-    assert status(dp.Candidate("openapi", "GET /api/library/facets/{facet}", "changed")) == dp.NEEDS_REVIEW
-    assert status(dp.Candidate("route", "admin", "changed")) == dp.IGNORED
-    assert status(dp.Candidate("docs", "notifications", "changed", user_facing=True)) == dp.NEEDS_REVIEW
-    assert status(dp.Candidate("route", "decisions", "added", user_facing=True)) == dp.UNMAPPED
-    assert status(dp.Candidate("route", "admin.users", "added", user_facing=False)) == dp.IGNORED
+    assert queues(dp.Candidate("docs", "agent-wallet", "changed", user_facing=True)) == [dp.IGNORED]
+    assert queues(dp.Candidate("route", "wallet", "changed", user_facing=True)) == [dp.NEEDS_REVIEW]
+    assert queues(dp.Candidate("openapi", "GET /api/library/facets/{facet}", "changed")) == [dp.NEEDS_REVIEW]
+    assert queues(dp.Candidate("route", "admin", "changed")) == [dp.IGNORED]
+    assert queues(dp.Candidate("docs", "notifications", "changed", user_facing=True)) == [dp.NEEDS_REVIEW]
+    assert queues(dp.Candidate("route", "decisions", "added", user_facing=True)) == [dp.UNMAPPED]
+    assert queues(dp.Candidate("route", "admin.users", "added", user_facing=False)) == [dp.IGNORED]
+    assert queues(
+        dp.Candidate("docs", "notifications", "changed", user_facing=True),
+        dp.Candidate("route", "decisions", "added", user_facing=True),
+    ) == [dp.NEEDS_REVIEW, dp.UNMAPPED]
+
+
+def test_a_single_head_page_is_tracked_through_its_route_file_and_feature_folder(tmp_path):
+    _write(tmp_path, "web/pages/inbox.json", '{"path": "/inbox", "route": {"spa": true, "admin": false}}')
+    _write(
+        tmp_path,
+        "web/src/routes/inbox.tsx",
+        "import { InboxPage } from '../features/notifications/InboxPage'\nimport { Card } from '../patterns/Card'\n",
+    )
+    _write(tmp_path, "web/src/features/notifications/InboxPage.tsx", "export const InboxPage = 1\n")
+    inventory = dp.build_inventory(dp.WorkTree(tmp_path), dp.Memo())
+    inbox = {"id": "inbox", "title": "Inbox", "current": "native", "intent": "native", "evidence": "x"}
+    index = dp.FeatureIndex({"features": [{**inbox, "sources": {"routes": ["inbox"]}}]}, inventory.route_heads)
+    changed = dp.Candidate("path", "web/src/features/notifications/InboxPage.tsx", "M")
+    changed.features = index.match(changed)
+
+    assert inventory.route_heads["inbox"] == ["web/src/features/notifications/", "web/src/routes/inbox.tsx"]
+    assert changed.features == ["inbox"]
+    assert index.match(dp.Candidate("path", "web/src/patterns/Card.tsx", "M")) == []
+    assert dp.classify([changed], index)[0] == [dp.NEEDS_REVIEW]

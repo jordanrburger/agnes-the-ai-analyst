@@ -7,6 +7,7 @@ import fnmatch
 import hashlib
 import json
 import os
+import posixpath
 import re
 import subprocess
 import sys
@@ -14,6 +15,14 @@ from collections.abc import Callable
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
+
+try:
+    from scripts.dev.feature_coverage import SPA_ROUTES_DIR, spa_route_path
+except ImportError:
+    try:
+        from dev.feature_coverage import SPA_ROUTES_DIR, spa_route_path  # type: ignore[import-not-found,no-redef]
+    except ImportError:
+        from feature_coverage import SPA_ROUTES_DIR, spa_route_path  # type: ignore[import-not-found,no-redef]
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 LEDGER_PATH = "clients/macos/parity.json"
@@ -79,6 +88,8 @@ BLOB_CACHE_LIMIT = 1 << 20
 
 MERGE_PR = re.compile(r"Merge pull request #(\d+)")
 SQUASH_PR = re.compile(r"\(#(\d+)\)\s*$")
+SPA_IMPORT = re.compile(r"""(?:from|import)\s+['"](\.{1,2}/[^'"]+)['"]""")
+SPA_FEATURES_DIR = "web/src/features"
 RAIL_ID = re.compile(r'\bid="([A-Za-z][\w-]*)"')
 RAIL_HREF = re.compile(r'\bhref="(/[^"{}\s]*)"')
 VERSION_LINE = re.compile(r'^version\s*=\s*"([^"]+)"', re.MULTILINE)
@@ -545,6 +556,43 @@ def route_heads(record: Any) -> list[str]:
     return sorted({h for h in heads if not h.endswith(HEAD_SKIP_SUFFIXES) and not h.startswith(HEAD_SKIP_PREFIXES)})
 
 
+def route_key(path: str) -> str:
+    segments = [
+        "{}" if segment.startswith(("{", "$")) else segment for segment in path.strip("/").split("/") if segment
+    ]
+    return "/" + "/".join(segments)
+
+
+def feature_folders(route_file: str, text: str | None) -> set[str]:
+    folders: set[str] = set()
+    for spec in SPA_IMPORT.findall(text or ""):
+        resolved = posixpath.normpath(posixpath.join(posixpath.dirname(route_file), spec))
+        parts = resolved.split("/")
+        if resolved.startswith(SPA_FEATURES_DIR + "/") and len(parts) > 4:
+            folders.add("/".join(parts[:4]) + "/")
+    return folders
+
+
+def spa_implementation(tree: Tree) -> dict[str, list[str]]:
+    found: dict[str, set[str]] = {}
+    for rel in tree.files(SPA_ROUTES_DIR):
+        route = spa_route_path(rel[len(SPA_ROUTES_DIR) + 1 :])
+        if route is None:
+            continue
+        found.setdefault(route, set()).update({rel, *feature_folders(rel, tree.read(rel))})
+    return {route: sorted(paths) for route, paths in found.items()}
+
+
+def implementation_paths(records: dict[str, Any], tree: Tree) -> dict[str, list[str]]:
+    spa = spa_implementation(tree)
+    paths: dict[str, list[str]] = {}
+    for name, record in records.items():
+        route_path = record.get("path") if isinstance(record, dict) else None
+        discovered = spa.get(route_key(route_path), []) if isinstance(route_path, str) else []
+        paths[name] = sorted({*route_heads(record), *discovered})
+    return paths
+
+
 def is_admin_route(name: str, projection: dict[str, Any] | None) -> bool:
     if name.startswith(ADMIN_ROUTE_PREFIXES):
         return True
@@ -692,7 +740,7 @@ def build_inventory(tree: Tree, memo: Memo) -> Inventory:
     )
     return Inventory(
         routes=set(records),
-        route_heads={name: route_heads(record) for name, record in records.items()},
+        route_heads=implementation_paths(records, tree),
         rail=rail_anchors(tree.read(RAIL_TEMPLATE)),
         cli=cli_inventory(tree, memo),
         switches=set(switch_inventory(tree.read(SWITCHES_FILE))) | gate_inventory(tree.read(DOC_GATES_FILE)),
@@ -867,9 +915,25 @@ def structural_errors(ledger: dict[str, Any]) -> list[str]:
     return errors
 
 
+def implementation_of(feature: dict[str, Any], inventory: Inventory) -> list[str]:
+    explicit = [p for p in feature["sources"].get("paths", []) if reference_resolves("paths", p, inventory)]
+    discovered = [p for route in feature["sources"].get("routes", []) for p in inventory.route_heads.get(route, [])]
+    return sorted({*explicit, *discovered})
+
+
 def reference_problems(ledger: dict[str, Any], inventory: Inventory) -> list[dict[str, str]]:
     problems: list[dict[str, str]] = []
     for feature in ledger["features"]:
+        tracked = feature["intent"] != "out_of_scope" and feature["current"] != "missing"
+        if tracked and not implementation_of(feature, inventory):
+            problems.append(
+                {
+                    "feature": feature["id"],
+                    "kind": "paths",
+                    "ref": "(none)",
+                    "problem": "has no implementation path; add sources.paths or a route whose page is discoverable",
+                }
+            )
         for kind, refs in feature["sources"].items():
             if kind in UNRESOLVED_KINDS:
                 continue
@@ -938,7 +1002,7 @@ class CommitReport:
     subject: str
     pr: str | None
     release: str | None
-    status: str
+    queues: list[str]
     features: list[str]
     review_features: list[str]
     candidates: list[Candidate]
@@ -1222,14 +1286,13 @@ def relevant(candidate: Candidate, feature: dict[str, Any]) -> bool:
     return True
 
 
-def classify(candidates: list[Candidate], index: FeatureIndex) -> tuple[str, list[str], list[str]]:
+def classify(candidates: list[Candidate], index: FeatureIndex) -> tuple[list[str], list[str], list[str]]:
     features = sorted({f for c in candidates for f in c.features})
     review = sorted({f for c in candidates for f in c.features if relevant(c, index.features[f])})
-    if review:
-        return NEEDS_REVIEW, features, review
+    queues = [NEEDS_REVIEW] if review else []
     if any(c.user_facing and not c.features for c in candidates):
-        return UNMAPPED, features, review
-    return IGNORED, features, review
+        queues.append(UNMAPPED)
+    return queues or [IGNORED], features, review
 
 
 def pr_number(subject: str) -> str | None:
@@ -1261,8 +1324,8 @@ def analyse_commit(
         failures.append(f"collector 'release' failed at {sha[:12]}: {exc}")
     if not candidates and release is None:
         return None, failures
-    status, features, review = classify(candidates, index)
-    report = CommitReport(sha, date, subject, pr_number(subject), release, status, features, review, candidates)
+    queues, features, review = classify(candidates, index)
+    report = CommitReport(sha, date, subject, pr_number(subject), release, queues, features, review, candidates)
     return report, failures
 
 
@@ -1407,7 +1470,7 @@ def render_markdown(result: CheckResult, ledger: dict[str, Any]) -> str:
     out.append(f"- Target: `{result.target[:12]}` {result.target_date}")
     if not result.blocked:
         out.append(f"- Commits on main's first-parent line scanned: {result.commits_scanned}")
-    counts = {status: [c for c in result.commits if c.status == status] for status in STATUS_ORDER}
+    counts = {status: [c for c in result.commits if status in c.queues] for status in STATUS_ORDER}
     releases = [c.release for c in result.commits if c.release]
     if releases:
         out.append(f"- Release cuts in range: {', '.join(releases)}")
