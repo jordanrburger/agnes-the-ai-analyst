@@ -665,7 +665,7 @@
             </tr></thead>
             <tbody id="act-skill-rows">
             {% for row in activity_skills.top_skills %}
-            <tr>
+            <tr data-search="{{ row.skill }} {{ row.author }}">
               <td><strong>{{ row.skill }}</strong></td>
               <td>{{ row.author }}</td>
               <td class="num">{{ "{:,}".format(row.invocations) }}</td>
@@ -717,15 +717,15 @@
             <thead><tr><th>Author</th><th class="num">New</th><th class="num">Updates</th></tr></thead>
             <tbody id="act-contrib-rows">
             {% for row in activity_skills.contributors %}
-            <tr><td>{{ row.author }}</td><td class="num">{{ row.new }}</td><td class="num">{{ row.updates }}</td></tr>
+            <tr data-search="{{ row.author }}"><td>{{ row.author }}</td><td class="num">{{ row.new }}</td><td class="num">{{ row.updates }}</td></tr>
             {% endfor %}
             </tbody>
           </table>
         </div>
-        <p class="act-team-note">{{ ico.icon('info', 13) }}New counts approved store items (skills, agents, plugins) in the week they were uploaded, and plugins a git marketplace gained after its first sync; updates count new versions uploaded to approved store items. Weeks start on Monday.</p>
+        <p class="act-team-note">{{ ico.icon('info', 13) }}Counts approved store items (skills, agents, plugins): new in the week an item was uploaded, updates in the week a new version was uploaded. Plugins in git marketplaces are not counted here. Weeks start on Monday.</p>
         {% else %}
         <div class="dsec-empty"><strong>No new or updated skills in this period</strong>
-          Publishing a skill to the store, or a new plugin landing in a marketplace, shows here.</div>
+          Publishing a skill to the store, or uploading a new version of one, shows here.</div>
         {% endif %}
       </div>
     </section>
@@ -1438,7 +1438,7 @@
         input.addEventListener('input', function () {
             const terms = fold(input.value).split(/\s+/).filter(Boolean);
             body.querySelectorAll('tr').forEach(function (row) {
-                const text = fold(row.textContent);
+                const text = fold(row.dataset.search);
                 row.hidden = !terms.every(function (term) { return text.includes(term); });
             });
         });

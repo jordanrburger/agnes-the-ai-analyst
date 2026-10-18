@@ -963,7 +963,7 @@ function skillsSections(skills: ActivitySkills, days: number): DetailSection[] {
       body:
         skills.contributors.length === 0 ? (
           <Note tone="neutral" heading="No new or updated skills in this period">
-            Publishing a skill to the store, or a new plugin landing in a marketplace, shows here.
+            Publishing a skill to the store, or uploading a new version of one, shows here.
           </Note>
         ) : (
           <>
@@ -988,7 +988,7 @@ function skillsSections(skills: ActivitySkills, days: number): DetailSection[] {
           </>
         ),
       footer:
-        'New counts approved store items (skills, agents, plugins) in the week they were uploaded, and plugins a git marketplace gained after its first sync; updates count new versions uploaded to approved store items. Weeks start on Monday.',
+        'Counts approved store items (skills, agents, plugins): new in the week an item was uploaded, updates in the week a new version was uploaded. Plugins in git marketplaces are not counted here. Weeks start on Monday.',
     },
   ]
 }

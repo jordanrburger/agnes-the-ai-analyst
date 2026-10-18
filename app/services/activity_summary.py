@@ -547,9 +547,7 @@ def _skill_author(row: dict, store_by_synthetic: dict[str, dict], curated: dict[
     return UNKNOWN_AUTHOR
 
 
-def _contributions(
-    since: datetime, entities: list[dict], plugins: list[dict], registries: list[dict], person
-) -> list[tuple[datetime, str, str, str]]:
+def _contributions(since: datetime, entities: list[dict], person) -> list[tuple[datetime, str, str, str]]:
     events: list[tuple[datetime, str, str, str]] = []
     for entity in entities:
         if entity.get("visibility_status") != "approved":
@@ -557,7 +555,7 @@ def _contributions(
         owner = entity["owner_user_id"]
         created = _aware(entity.get("created_at"))
         if created and created >= since:
-            events.append((created, f"user:{owner}", person(owner, entity["owner_username"]), "new"))
+            events.append((created, owner, person(owner, entity["owner_username"]), "new"))
         for version in entity.get("version_history") or []:
             try:
                 is_update = int(version.get("n") or 0) >= 2
@@ -568,21 +566,7 @@ def _contributions(
                 continue
             uploader = version.get("created_by") or owner
             fallback = entity["owner_username"] if uploader == owner else uploader
-            events.append((uploaded, f"user:{uploader}", person(uploader, fallback), "updates"))
-    registry_by_id = {r["id"]: r for r in registries}
-    first_sync: dict[str, datetime] = {}
-    for plugin in plugins:
-        created = _aware(plugin.get("created_at"))
-        if created is not None:
-            mid = plugin["marketplace_id"]
-            first_sync[mid] = min(first_sync.get(mid, created), created)
-    for plugin in plugins:
-        created = _aware(plugin.get("created_at"))
-        if created is None or created < since or created == first_sync.get(plugin["marketplace_id"]):
-            continue
-        registry = registry_by_id.get(plugin["marketplace_id"]) or {}
-        label = (plugin.get("author_name") or "").strip() or (registry.get("name") or "").strip() or UNKNOWN_AUTHOR
-        events.append((created, f"marketplace:{label}", label, "new"))
+            events.append((uploaded, uploader, person(uploader, fallback), "updates"))
     return events
 
 
@@ -622,7 +606,7 @@ def build_activity_skills(period_days: int) -> dict | None:
         for row in top
     ]
 
-    events = _contributions(since, entities, plugins, registries, person)
+    events = _contributions(since, entities, person)
     today = datetime.now(UTC).date()
     week = since.date() - timedelta(days=since.date().weekday())
     weeks: dict[date, dict[str, Any]] = {}

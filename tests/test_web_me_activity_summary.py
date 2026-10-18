@@ -428,16 +428,6 @@ def _seed_skill_event(conn, n, skill, source, ref_id, user_id, occurred_at):
 
 class TestBuildActivitySkills:
 
-    def test_a_plugin_synced_later_on_the_registration_day_counts_as_new(self):
-        since = datetime(2026, 10, 1, tzinfo=UTC)
-        plugins = [
-            {"marketplace_id": "m", "author_name": "A", "created_at": "2026-10-10T09:00:00+00:00"},
-            {"marketplace_id": "m", "author_name": "B", "created_at": "2026-10-10T09:00:00+00:00"},
-            {"marketplace_id": "m", "author_name": "C", "created_at": "2026-10-10T18:00:00+02:00"},
-        ]
-        events = act._contributions(since, [], plugins, [{"id": "m", "name": "M"}], lambda *_: "")
-        assert [(label, kind) for _, _, label, kind in events] == [("C", "new")]
-
     def test_switch_off_returns_none(self, conn, monkeypatch):
         monkeypatch.delenv("AGNES_ACTIVITY_LEADERBOARD", raising=False)
         assert act.build_activity_skills(30) is None
@@ -502,8 +492,8 @@ class TestBuildActivitySkills:
             "mystery": ("Unknown", 1, 1),
         }
         contributors = {r["author"]: (r["new"], r["updates"]) for r in result["contributors"]}
-        assert contributors == {"Alice": (1, 0), "Bob": (0, 1), "Carol": (1, 0)}
-        assert sum(w["new"] for w in result["weeks"]) == 2
+        assert contributors == {"Alice": (1, 0), "Bob": (0, 1)}
+        assert sum(w["new"] for w in result["weeks"]) == 1
         assert sum(w["updates"] for w in result["weeks"]) == 1
 
 
