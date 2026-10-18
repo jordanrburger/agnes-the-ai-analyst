@@ -1,6 +1,8 @@
 import { Badge } from '@keboola/design'
 import type { Meta, StoryObj } from '@storybook/react-vite'
+import { AccessCell } from './AccessCell'
 import { FactList } from './FactList'
+import { StatusLabel } from './ResourceMarks'
 
 const meta = {
   title: 'Patterns/FactList',
@@ -45,4 +47,44 @@ export const RichValues: Story = {
       { label: 'Tag', value: 'monthly', key: 'tag-monthly' },
     ],
   },
+}
+
+export const Properties: Story = {
+  render: () => (
+    <FactList
+      layout="properties"
+      label="Properties"
+      facts={[
+        {
+          label: 'Status',
+          value: <StatusLabel status="success" label="Final" />,
+          edit: {
+            kind: 'menu',
+            current: 'final',
+            options: [
+              { value: 'draft', label: 'Draft' },
+              { value: 'final', label: 'Final' },
+            ],
+            onChange: () => {},
+          },
+        },
+        {
+          label: 'Access',
+          bare: true,
+          value: <AccessCell level="groups" label="Selected people" onChange={() => {}} />,
+        },
+        { label: 'Owner', value: 'You' },
+        {
+          label: 'Tags',
+          edit: {
+            kind: 'tags',
+            tags: ['finance'],
+            tagCounts: [{ tag: 'finance', count: 3 }],
+            onChange: () => Promise.resolve(),
+          },
+        },
+        { label: 'Docs', value: <a href="#docs">Finance guide</a> },
+      ]}
+    />
+  ),
 }

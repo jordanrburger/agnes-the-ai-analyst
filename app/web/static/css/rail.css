@@ -479,6 +479,10 @@ html[data-ui-layout="rail"] .rail-i svg {
 
 /* Hover — NEUTRAL, see `--rail-hover-bg`. The accent belongs to the active row;
    hover only has to be perceptible. */
+html[data-ui-layout="rail"] .rail-i.on .agnes-icon-body {
+    fill-opacity: 0.16;
+}
+
 html[data-ui-layout="rail"] .rail-i:hover {
     background: var(--rail-hover-bg);
     color: var(--ds-text-primary);
@@ -3199,6 +3203,13 @@ html[data-ui-layout="rail"] .rail-i-dot {
         line-height: 16px;
         /* A ring in the rail's own surface so the badge reads as ON the glyph
            rather than beside it, whatever the icon underneath is doing. */
+        box-shadow: 0 0 0 2px var(--ds-surface);
+    }
+    html[data-ui-layout="rail"] .rail.rail-icon-mode .rail-i-dot {
+        position: absolute;
+        top: 5px;
+        left: 26px;
+        margin-left: 0;
         box-shadow: 0 0 0 2px var(--ds-surface);
     }
 }

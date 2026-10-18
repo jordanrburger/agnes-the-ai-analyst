@@ -1,11 +1,8 @@
-import { FormGroup } from '@keboola/design'
-import { createContext, useContext, useEffect, useId, useRef, type ReactNode } from 'react'
-import { createPortal } from 'react-dom'
+import { FormGroup, Modal } from '@keboola/design'
+import { useRef, type ReactNode } from 'react'
 
-const DialogHostContext = createContext<HTMLElement | null>(null)
-
-export function DialogHost({ host, children }: { host: HTMLElement | null; children: ReactNode }) {
-  return <DialogHostContext.Provider value={host}>{children}</DialogHostContext.Provider>
+export function DialogHost({ children }: { host?: HTMLElement | null; children: ReactNode }) {
+  return <>{children}</>
 }
 
 export interface DialogShellProps {
@@ -18,6 +15,7 @@ export interface DialogShellProps {
   /** Id of the field to focus when the dialog opens (default: the first action button). */
   initialFocusId?: string
   error?: string
+  size?: 'small' | 'large'
 }
 
 export function DialogShell({
@@ -29,45 +27,46 @@ export function DialogShell({
   onDismiss,
   initialFocusId,
   error,
+  size = 'small',
 }: DialogShellProps) {
-  const titleId = useId()
-  const card = useRef<HTMLDivElement | null>(null)
-  useEffect(() => {
-    if (!open) return
-    const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null
-    const field = initialFocusId ? document.getElementById(initialFocusId) : null
-    ;(field ?? card.current?.querySelector<HTMLElement>('.modal-actions button'))?.focus()
-    return () => {
-      if (opener?.isConnected) opener.focus()
-    }
-  }, [open, initialFocusId])
-  useEffect(() => {
-    if (!open) return
-    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onDismiss()
-    document.addEventListener('keydown', onKey)
-    return () => document.removeEventListener('keydown', onKey)
-  }, [open, onDismiss])
-  const host = useContext(DialogHostContext)
-  const node = (
-    <div
-      className={'modal-backdrop' + (open ? ' is-open' : '')}
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby={titleId}
-      onClick={(e) => e.target === e.currentTarget && onDismiss()}
-    >
-      <div className="modal-card" ref={card}>
-        <h3 id={titleId}>{title}</h3>
-        {body && <p className="sub">{body}</p>}
-        {children && <div className="tw:flex tw:flex-col tw:gap-3">{children}</div>}
-        {error && (
-          <FormGroup>
-            <FormGroup.Error role="alert">{error}</FormGroup.Error>
-          </FormGroup>
+  const content = useRef<HTMLDivElement | null>(null)
+  const opener = useRef<HTMLElement | null>(null)
+  const plainBody = typeof body === 'string' || typeof body === 'number'
+  return (
+    <Modal open={open} onOpenChange={(next) => !next && onDismiss()}>
+      <Modal.Content
+        size={size}
+        className={size === 'large' ? 'dialog-shell--large' : undefined}
+        ref={content}
+        onOpenAutoFocus={(event) => {
+          event.preventDefault()
+          opener.current =
+            document.activeElement instanceof HTMLElement ? document.activeElement : null
+          const field = initialFocusId ? document.getElementById(initialFocusId) : null
+          ;(field ?? content.current?.querySelector<HTMLElement>('.modal-actions button'))?.focus()
+        }}
+        onCloseAutoFocus={(event) => {
+          event.preventDefault()
+          if (opener.current?.isConnected) opener.current.focus()
+          opener.current = null
+        }}
+      >
+        <Modal.Header description={plainBody ? body : undefined}>{title}</Modal.Header>
+        {(children || (body && !plainBody) || error) && (
+          <Modal.Body>
+            <div className="tw:flex tw:flex-col tw:gap-3">
+              {body && !plainBody && <div className="tw:text-sm">{body}</div>}
+              {children}
+              {error && (
+                <FormGroup>
+                  <FormGroup.Error role="alert">{error}</FormGroup.Error>
+                </FormGroup>
+              )}
+            </div>
+          </Modal.Body>
         )}
-        <div className="modal-actions">{actions}</div>
-      </div>
-    </div>
+        <Modal.Footer className="modal-actions">{actions}</Modal.Footer>
+      </Modal.Content>
+    </Modal>
   )
-  return host ? createPortal(node, host) : node
 }

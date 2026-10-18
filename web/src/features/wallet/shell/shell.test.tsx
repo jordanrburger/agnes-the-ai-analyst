@@ -158,7 +158,7 @@ describe('wallet header', () => {
     await waitFor(() =>
       expect(requestsTo('GET', '/api/v1/wallet/overview').length).toBeGreaterThan(overviewReads),
     )
-    fireEvent.click(screen.getByRole('button', { name: 'Close' }))
+    fireEvent.click(result.getAllByRole('button', { name: 'Close' }).at(-1)!)
     expect(screen.queryByRole('dialog', { name: 'Wallet frozen' })).not.toBeInTheDocument()
   })
 

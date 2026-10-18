@@ -152,7 +152,7 @@ change, since every consumer shares the one implementation.
 
 The full reasoning is D30 and D31 in `frontend-decisions.md`; the short form:
 
-- **Status once.** The header states it, and only when it isn't healthy; one `Note` explains it with the fix; sections and rows don't restate it (a row the note already covers shows only its dot and a muted time).
+- **Status once.** The header states it, and only when it isn't healthy; one `Note` explains it with the fix; sections don't restate it in prose, and a table row keeps its own fields (a schedule's Last run still reads "Failed · yesterday").
 - **No fact twice.** The header's one meta line is the summary (status, whose, who can use it, how many schedules); the sections below hold the detail and never repeat that line as prose. A description lives in one place, as the lead paragraph under the header, with no heading of its own.
 - **Actors get `ActorHeader`.** A record with a face and a live state (an agent) puts `ActorHeader` on top of one column (at most 640px wide); other records use `DetailPage` `header`. No eyebrow that repeats the status or the owner. Who can use the record is also its own one-line section (groups as small `ResourceChip` `kind="group"` chips, with Share).
 - **Notes with fixes.** Pass `actions` (the first is the fix) and `onDismiss`; `Note` draws the white fix button, the text actions and the ×. The heading says what happened; names and times go in the body. Several problems go in one note as a list (`items`), one row and one fix each; the × shows on hover or focus.
