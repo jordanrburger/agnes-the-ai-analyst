@@ -299,6 +299,7 @@ _CREATOR_POST_ALLOWLIST = frozenset(
         # Config upserts — update existing config, not create a new resource
         "/api/admin/server-config",
         "/api/sync/settings",
+        "/api/admin/org-snapshot",
         # Select-mode Keboola project import — idempotent provisioning upsert
         # over the caller's discovered projects (rows are found-or-created,
         # re-importing reconciles in place) answering a report, not a fresh
