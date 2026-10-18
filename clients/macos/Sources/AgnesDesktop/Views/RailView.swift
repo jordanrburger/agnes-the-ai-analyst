@@ -41,6 +41,7 @@ struct RailView: View {
   @ObservedObject var coordinator: RefreshCoordinator
   @ObservedObject var agentConversations: AgentConversationsModel
   @ObservedObject var inbox: InboxModel
+  @ObservedObject var artifacts: ArtifactsModel
   @Environment(\.openWindow) private var openWindow
 
   private var identity: AccountIdentity? { account.identity }
@@ -55,7 +56,11 @@ struct RailView: View {
       ScrollView {
         VStack(alignment: .leading, spacing: 2) {
           if isCollapsed { collapsedSearchRow }
-          ForEach(RailLayout.primary(for: identity, inboxAvailability: inbox.availability)) { item in
+          ForEach(
+            RailLayout.primary(
+              for: identity, inboxAvailability: inbox.availability,
+              artifacts: artifacts.availability)
+          ) { item in
             primaryRow(item)
           }
           ForEach(RailLayout.sections(for: identity)) { section in

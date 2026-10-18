@@ -40,6 +40,7 @@ public final class RefreshCoordinator: ObservableObject {
   private let chat: ChatModel
   private let agentConversations: AgentConversationsModel?
   private let inbox: InboxModel?
+  private let artifacts: ArtifactsModel?
   /// The rail search's owner. Optional only so a test that does not care
   /// about search can leave it out; production always passes it.
   private let app: AppModel?
@@ -107,6 +108,7 @@ public final class RefreshCoordinator: ObservableObject {
     app: AppModel? = nil,
     agentConversations: AgentConversationsModel? = nil,
     inbox: InboxModel? = nil,
+    artifacts: ArtifactsModel? = nil,
     processes: CLIProcessRegistry = .shared,
     scheduler: any RefreshScheduling = SystemRefreshScheduler(),
     log: CLIInvocationLog = .shared
@@ -122,6 +124,7 @@ public final class RefreshCoordinator: ObservableObject {
     self.chat = chat
     self.agentConversations = agentConversations
     self.inbox = inbox
+    self.artifacts = artifacts
     self.scheduler = scheduler
   }
 
@@ -310,6 +313,7 @@ public final class RefreshCoordinator: ObservableObject {
     dashboard.cancelLoads()
     agentConversations?.cancelLoads()
     inbox?.cancelLoads()
+    artifacts?.cancelLoads()
   }
 
   /// Drops every cached list — the chat directory included, not just
@@ -322,6 +326,7 @@ public final class RefreshCoordinator: ObservableObject {
     dashboard.invalidate()
     agentConversations?.invalidate()
     inbox?.invalidate()
+    artifacts?.invalidate()
     chat.invalidateWorkspace()
   }
 
@@ -423,5 +428,14 @@ public final class RefreshCoordinator: ObservableObject {
     }
     for load in loads { await load.value }
     await refreshAgentSurfaces(respectingBackoff: reason == .timer)
+    await refreshArtifacts(executable: executable)
+  }
+
+  private func refreshArtifacts(executable: URL) async {
+    guard let artifacts, account.identity?.features.state(.canArtifacts) == .on else { return }
+    await artifacts.probeAvailability(executable: executable)
+    if app?.selectedDestination == .artifacts, artifacts.hasLoaded {
+      await artifacts.refreshSharingInFlight(executable: executable)
+    }
   }
 }

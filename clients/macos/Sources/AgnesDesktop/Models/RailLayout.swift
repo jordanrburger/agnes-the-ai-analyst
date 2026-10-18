@@ -44,7 +44,8 @@ enum RailLayout {
   }
 
   static func primary(
-    for identity: AccountIdentity?, inboxAvailability: CLIFeatureAvailability = .unknown
+    for identity: AccountIdentity?, inboxAvailability: CLIFeatureAvailability = .unknown,
+    artifacts: CLIFeatureAvailability = .unknown
   ) -> [RailItem] {
     var items: [RailItem] = []
     if AppModel.Destination.chat.isVisible(for: identity) {
@@ -55,11 +56,8 @@ enum RailLayout {
     if let inbox = inboxItem(for: identity, availability: inboxAvailability) {
       items.append(inbox)
     }
-    if browserLinkVisible(.canArtifacts, for: identity) {
-      items.append(
-        RailItem(
-          id: "artifacts", title: Vocabulary.railArtifacts, systemImage: artifactsSymbol,
-          target: .browser(path: Vocabulary.Path.artifacts)))
+    if let artifactsItem = artifactsItem(for: identity, cli: artifacts) {
+      items.append(artifactsItem)
     }
     if let agents = agentsItem(for: identity) {
       items.append(agents)
@@ -101,6 +99,26 @@ enum RailLayout {
       return RailItem(
         id: inboxItemID, title: Vocabulary.railInbox, systemImage: "bell",
         target: .browser(path: Vocabulary.Path.inbox))
+    case .off:
+      return nil
+    }
+  }
+
+  static let artifactsItemID = "artifacts"
+
+  private static func artifactsItem(
+    for identity: AccountIdentity?, cli: CLIFeatureAvailability
+  ) -> RailItem? {
+    guard let identity else { return nil }
+    switch identity.features.state(.canArtifacts) {
+    case .on where cli == .available:
+      return RailItem(
+        id: artifactsItemID, title: Vocabulary.railArtifacts, systemImage: artifactsSymbol,
+        target: .native(.artifacts))
+    case .on, .unknown:
+      return RailItem(
+        id: artifactsItemID, title: Vocabulary.railArtifacts, systemImage: artifactsSymbol,
+        target: .browser(path: Vocabulary.Path.artifacts))
     case .off:
       return nil
     }

@@ -50,6 +50,7 @@ final class AppModel: ObservableObject {
     case library
     case agents
     case inbox
+    case artifacts
 
     var id: String { rawValue }
 
@@ -61,6 +62,7 @@ final class AppModel: ObservableObject {
       case .library: Vocabulary.railLibrary
       case .agents: Vocabulary.railAgents
       case .inbox: Vocabulary.railInbox
+      case .artifacts: Vocabulary.railArtifacts
       }
     }
 
@@ -71,6 +73,7 @@ final class AppModel: ObservableObject {
       case .library: "books.vertical"
       case .agents: "cpu"
       case .inbox: "bell"
+      case .artifacts: RailLayout.artifactsSymbol
       }
     }
 
@@ -81,6 +84,7 @@ final class AppModel: ObservableObject {
       switch self {
       case .agents: identity?.features.state(.canAgentProfiles) == .on
       case .inbox: identity?.features.state(.canNotifications) == .on
+      case .artifacts: identity?.features.state(.canArtifacts) == .on
       case .chat, .chats: identity?.features.state(.canChat) != .off
       case .library: true
       }
