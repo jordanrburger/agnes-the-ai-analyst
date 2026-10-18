@@ -849,8 +849,13 @@ function _moveComposerDraft(fromChatId, toChatId) {
 
 let _linkedQuestionPending = "";
 
+function _startsWithQuestion(text, question) {
+  return text === question || text.startsWith(`${question}\n\n`);
+}
+
 function _withLinkedQuestion(question, draft) {
-  if (!draft || draft.includes(question)) return draft || question;
+  if (!draft) return question;
+  if (_startsWithQuestion(draft, question)) return draft;
   return `${question}\n\n${draft}`;
 }
 
@@ -21625,7 +21630,7 @@ if (_recoveredDraftAttachments.length) {
   const _composer = $("chat-input");
   if (_seededQ && _composer && !_composer.value) {
     fillComposer(_seededQ);
-  } else if (_seededQ && _composer && _linkedQuestionPending === "" && !_composer.value.includes(_seededQ)) {
+  } else if (_seededQ && _composer && _linkedQuestionPending === "" && !_startsWithQuestion(_composer.value, _seededQ)) {
     fillComposer(_withLinkedQuestion(_seededQ, _composer.value));
   } else if (_composer && $("rdb-actions") && !_composerFocusRaisesKeyboard()) {
     // Dashboard empty state — the Agnes input is the page's main affordance.
