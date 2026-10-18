@@ -11,6 +11,7 @@ struct ChannelView: View {
   @State private var isPinnedToBottom = true
   @State private var mentionSelection = 0
   @State private var dismissedMentionDraft: String?
+  @State private var composerSelection: NSRange?
   @FocusState private var isComposerFocused: Bool
 
   private static let bottomAnchor = "channel-bottom"
@@ -509,6 +510,17 @@ struct ChannelView: View {
         }
         .onChange(of: model.draft) { _, _ in
           mentionSelection = 0
+          syncComposerSelection()
+        }
+        .onChange(of: isComposerFocused) { _, _ in
+          syncComposerSelection()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSTextView.didChangeSelectionNotification)) {
+          note in
+          guard isComposerFocused, let editor = note.object as? NSTextView,
+            editor === ComposerReturnKey.activeEditor
+          else { return }
+          composerSelection = editor.selectedRange()
         }
         .padding(.horizontal, 5)
         .padding(.top, 4)
@@ -577,10 +589,19 @@ struct ChannelView: View {
   }
 
   private var mentionItems: [ChannelMentionOption]? {
-    guard !model.isReadOnly, isComposerFocused, dismissedMentionDraft != model.draft else { return nil }
-    return ChannelMention.menuItems(model.mentionOptions, text: model.draft).map {
-      Array($0.prefix(Self.mentionLimit))
-    }
+    mentionItems(selection: composerSelection)
+  }
+
+  private func mentionItems(selection: NSRange?) -> [ChannelMentionOption]? {
+    guard !model.isReadOnly, isComposerFocused, dismissedMentionDraft != model.draft,
+      let selection
+    else { return nil }
+    return ChannelMention.menuItems(model.mentionOptions, text: model.draft, selection: selection)
+      .map { Array($0.prefix(Self.mentionLimit)) }
+  }
+
+  private func syncComposerSelection() {
+    composerSelection = isComposerFocused ? ComposerReturnKey.activeEditor?.selectedRange() : nil
   }
 
   private static let mentionLimit = 8
@@ -600,7 +621,8 @@ struct ChannelView: View {
   }
 
   private func handleComposerKey(_ press: KeyPress) -> KeyPress.Result {
-    if let items = mentionItems, !ComposerReturnKey.isComposing {
+    syncComposerSelection()
+    if let items = mentionItems(selection: composerSelection), !ComposerReturnKey.isComposing {
       switch press.key {
       case .escape:
         dismissedMentionDraft = model.draft
@@ -635,10 +657,20 @@ struct ChannelView: View {
   }
 
   private func pickMention(_ option: ChannelMentionOption) {
-    guard !option.isDisabled, let text = ChannelMention.inserting(option, into: model.draft) else { return }
-    model.draft = text
-    dismissedMentionDraft = text
+    guard !option.isDisabled, let selection = composerSelection,
+      let insertion = ChannelMention.inserting(option, into: model.draft, selection: selection)
+    else { return }
+    model.draft = insertion.text
+    composerSelection = insertion.selection
     isComposerFocused = true
+    Task { @MainActor in
+      await Task.yield()
+      guard let editor = ComposerReturnKey.activeEditor,
+        (editor.string as NSString).length >= insertion.selection.location
+      else { return }
+      editor.setSelectedRange(insertion.selection)
+      composerSelection = insertion.selection
+    }
   }
 
   private func mentionMenu(_ items: [ChannelMentionOption]) -> some View {

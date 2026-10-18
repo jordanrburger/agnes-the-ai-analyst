@@ -18,7 +18,12 @@ public struct ChannelMentionOption: Identifiable, Equatable, Sendable {
 
 public struct ChannelMentionContext: Equatable, Sendable {
   public let query: String
-  public let start: String.Index
+  public let range: Range<String.Index>
+}
+
+public struct ChannelMentionInsertion: Equatable, Sendable {
+  public let text: String
+  public let selection: NSRange
 }
 
 public enum ChannelMention {
@@ -85,31 +90,52 @@ public enum ChannelMention {
     options.filter { matches($0, query: query) }
   }
 
-  public static func context(in text: String) -> ChannelMentionContext? {
-    var index = text.endIndex
-    while let at = text[..<index].lastIndex(of: "@") {
-      index = at
-      if at > text.startIndex, !text[text.index(before: at)].isWhitespace { continue }
-      let query = text[text.index(after: at)...]
-      guard query.count <= maxQueryLength,
-        query.allSatisfy({ $0.isLetter || $0.isNumber || "_.+@' -".contains($0) })
-      else { return nil }
-      return ChannelMentionContext(query: String(query), start: at)
+  private static func isTokenCharacter(_ character: Character) -> Bool {
+    character.isLetter || character.isNumber || "_.+-'@".contains(character)
+  }
+
+  private static func mayPrecedeMention(_ character: Character) -> Bool {
+    !(character.isLetter || character.isNumber || character == "_" || character == "@"
+      || character == ".")
+  }
+
+  public static func context(in text: String, selection: NSRange) -> ChannelMentionContext? {
+    guard selection.length == 0, let caretRange = Range(selection, in: text) else { return nil }
+    let caret = caretRange.lowerBound
+    var runStart = caret
+    while runStart > text.startIndex, isTokenCharacter(text[text.index(before: runStart)]) {
+      runStart = text.index(before: runStart)
+    }
+    var index = runStart
+    while index < caret {
+      if text[index] == "@",
+        index == text.startIndex || mayPrecedeMention(text[text.index(before: index)])
+      {
+        let query = text[text.index(after: index)..<caret]
+        guard query.count <= maxQueryLength else { return nil }
+        return ChannelMentionContext(query: String(query), range: index..<caret)
+      }
+      index = text.index(after: index)
     }
     return nil
   }
 
-  public static func menuItems(_ options: [ChannelMentionOption], text: String)
-    -> [ChannelMentionOption]?
-  {
-    guard let context = context(in: text) else { return nil }
-    let items = filter(options, query: context.query)
-    if items.isEmpty, context.query.contains(where: \.isWhitespace) { return nil }
-    return items
+  public static func menuItems(
+    _ options: [ChannelMentionOption], text: String, selection: NSRange
+  ) -> [ChannelMentionOption]? {
+    guard let context = context(in: text, selection: selection) else { return nil }
+    return filter(options, query: context.query)
   }
 
-  public static func inserting(_ option: ChannelMentionOption, into text: String) -> String? {
-    guard let context = context(in: text) else { return nil }
-    return String(text[..<context.start]) + option.token + " "
+  public static func inserting(
+    _ option: ChannelMentionOption, into text: String, selection: NSRange
+  ) -> ChannelMentionInsertion? {
+    guard let context = context(in: text, selection: selection) else { return nil }
+    let prefix = String(text[..<context.range.lowerBound]) + option.token
+    let suffix = String(text[context.range.upperBound...])
+    let separator = suffix.first?.isWhitespace == true ? "" : " "
+    let caret = (prefix as NSString).length + 1
+    return ChannelMentionInsertion(
+      text: prefix + separator + suffix, selection: NSRange(location: caret, length: 0))
   }
 }

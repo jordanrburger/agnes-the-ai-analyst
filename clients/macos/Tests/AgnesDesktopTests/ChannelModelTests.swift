@@ -30,6 +30,7 @@ final class ChannelTestCLI: AgnesCLIProviding, @unchecked Sendable {
   private var _messagesErrors: [AgnesCLIError] = []
   private var _railError: AgnesCLIError?
   private var _members: [ChannelMember] = []
+  private var _membersError: AgnesCLIError?
 
   private func locked<T>(_ body: () -> T) -> T { lock.withLock(body) }
 
@@ -97,6 +98,10 @@ final class ChannelTestCLI: AgnesCLIProviding, @unchecked Sendable {
     get { locked { _members } }
     set { locked { _members = newValue } }
   }
+  var membersError: AgnesCLIError? {
+    get { locked { _membersError } }
+    set { locked { _membersError = newValue } }
+  }
 
   func version(executable: URL) async throws -> String { "agnes, version 1.6.0" }
   func agentUsage(executable: URL, agentSlug: String) async throws -> AgentUsage {
@@ -130,7 +135,8 @@ final class ChannelTestCLI: AgnesCLIProviding, @unchecked Sendable {
     return rows
   }
   func channelMembers(executable: URL, channelID: String) async throws -> [ChannelMember] {
-    members
+    if let error = membersError { throw error }
+    return members
   }
   func channelShow(executable: URL, channelID: String) async throws -> ChannelDetail {
     if let error = showError { throw error }
@@ -266,6 +272,21 @@ final class ChannelModelTests: XCTestCase {
     XCTAssertTrue(model.members.isEmpty)
   }
 
+  func testARefreshReplacesTheMembersAndAFailedOneKeepsThem() async {
+    let cli = ChannelTestCLI()
+    cli.members = [ChannelMember(userID: "u2", email: "ana@example.com", name: "Ana")]
+    let model = await openedModel(cli)
+    await waitUntil { !model.members.isEmpty }
+
+    cli.members = [ChannelMember(userID: "u3", email: "jan@example.com", name: "Jan")]
+    await model.refreshListing()
+    XCTAssertEqual(model.members.map(\.userID), ["u3"])
+
+    cli.membersError = .commandFailed(exitCode: 1, standardError: "unreachable")
+    await model.refreshListing()
+    XCTAssertEqual(model.members.map(\.userID), ["u3"])
+  }
+
   func testRailSectionsKeepTheirPlaceUntilASuccessfulLoadProvesThemEmpty() async {
     XCTAssertEqual(RailLayout.sections(for: nil, accountPending: true), [.agents, .channels, .chats])
     let cli = ChannelTestCLI()
@@ -309,18 +330,41 @@ final class ChannelModelTests: XCTestCase {
       ("@dvorak", ["@jan@example.com"]),
       ("@cerny", ["@jan@other.example"]),
       ("@cost", ["@cost-bot", "@cost-bot@example.com"]),
-      ("@ana nov", ["@ana.novakova"]),
-      ("@ana xyz", nil),
+      ("@ana nov", nil),
+      ("Ask (@cost-bo", ["@cost-bot", "@cost-bot@example.com"]),
+      ("a.@cost", nil),
+      ("x@@cost", nil),
       ("@zzz", []),
       ("@me", []),
       ("mail@ana", nil),
       ("first line\n@jan", ["@jan@example.com", "@jan@other.example"]),
     ]
+    func caret(_ offset: Int) -> NSRange { NSRange(location: offset, length: 0) }
     for (text, tokens) in cases {
-      XCTAssertEqual(ChannelMention.menuItems(options, text: text)?.map(\.token), tokens, text)
+      XCTAssertEqual(
+        ChannelMention.menuItems(options, text: text, selection: caret(text.utf16.count))?.map(\.token),
+        tokens, text)
     }
     XCTAssertEqual(options.map(\.kind), [.agent, .person, .person, .person, .person])
-    XCTAssertEqual(ChannelMention.inserting(options[1], into: "Hi @nov"), "Hi @ana.novakova ")
+    let atEnd = ChannelMention.inserting(options[1], into: "Hi @nov", selection: caret(7))
+    XCTAssertEqual(atEnd?.text, "Hi @ana.novakova ")
+    XCTAssertEqual(atEnd?.selection, caret(17))
+
+    let before = "@an please check this"
+    XCTAssertEqual(ChannelMention.context(in: before, selection: caret(3))?.query, "an")
+    let kept = ChannelMention.inserting(options[1], into: before, selection: caret(3))
+    XCTAssertEqual(kept?.text, "@ana.novakova please check this")
+    XCTAssertEqual(kept?.selection, caret(14))
+
+    let middle = "Please ask @cos about April"
+    let agent = ChannelMention.inserting(options[0], into: middle, selection: caret(15))
+    XCTAssertEqual(agent?.text, "Please ask @cost-bot about April")
+    XCTAssertEqual(agent?.selection, caret(21))
+
+    XCTAssertNil(ChannelMention.menuItems(options, text: "Hi @jan", selection: caret(0)))
+    XCTAssertNil(ChannelMention.menuItems(options, text: "Hi @jan", selection: caret(2)))
+    XCTAssertNil(ChannelMention.menuItems(options, text: "Hi @jan", selection: NSRange(location: 4, length: 3)))
+    XCTAssertNotNil(ChannelMention.menuItems(options, text: "Hi @jan", selection: caret(7)))
     var paused = channel
     paused.canAskAgent = false
     XCTAssertEqual(ChannelMention.options(channel: paused, members: []).first?.isDisabled, true)

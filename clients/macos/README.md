@@ -397,8 +397,9 @@ when the agent is paused or the history is sealed. New channel opens
 
 A channel view loads `channel show` and the open topics (`channel thread
 list`; Done team topics adds `--closed`) side by side, then the selected
-topic's messages; `channel member list` runs alongside them, once per channel
-open, and never holds up the view. A topic loads its last 100 messages
+topic's messages; `channel member list` runs alongside them and again with
+every refresh of the channel's details and topics, never holds up the view,
+and a failed member refresh keeps the list that is shown. A topic loads its last 100 messages
 (`--after-seq` = message count − 100, pages of 200 until `has_more` is
 false); "Load earlier messages" reads the 100 before the first one shown.
 Collapsing Done team topics drops their list, so expanding it again reads
@@ -467,10 +468,15 @@ Return is left to the input method and never sends. A vertical `TextField`
 on macOS would otherwise submit on Shift-Return as well, so the composer
 intercepts Return and inserts the line break itself. The private chat
 composer follows the same rule. Typing `@` opens a menu above the box with
-the channel's agent and the other members (from `channel member list`):
-an option matches when every typed word is a prefix of its handle or name,
-ignoring case and accents; arrow keys move, Return or Tab picks, Esc closes
-until the text changes. The agent's token is `@<agent-slug>` (shown
+the channel's agent and the other members (from `channel member list`). The
+active mention is the `@token` that ends at the caret, its `@` at the start
+of the text or after any character but a letter, digit, `_`, `@` or `.`
+(the server's own rule); a selected range or a caret anywhere else closes
+the menu and the keys behave as usual. An option matches when the token is a
+prefix of its handle or of a word of its name, ignoring case and accents;
+arrow keys move, Return or Tab picks, Esc closes until the text changes.
+Picking replaces only the token, keeps the text after the caret and puts
+the caret after the inserted token and one space. The agent's token is `@<agent-slug>` (shown
 disabled, with the reason, when it cannot be asked); a member's is their
 email's local part, or the full email when two members share it or it
 equals the agent's slug, as the server resolves it. The header shows the
