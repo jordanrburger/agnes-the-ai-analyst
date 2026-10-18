@@ -106,4 +106,28 @@ final class WebLinkOpenerTests: XCTestCase {
         .absoluteString,
       "https://agnes.example.com/library/crm")
   }
+
+  func testArtifactLinksOpenOnlyOnTheReaderHostOrTheInstanceHost() {
+    let reader = "artifacts.example.com"
+    let web = "https://agnes.example.com"
+    func opens(_ candidate: String?, readerHost: String? = reader) -> Bool {
+      var opened: [URL] = []
+      let result = WebLinkOpener.openArtifact(
+        candidate, readerHost: readerHost, webUrl: web, opener: { opened.append($0); return true })
+      XCTAssertEqual(result, !opened.isEmpty)
+      return result
+    }
+    XCTAssertTrue(opens("https://artifacts.example.com/p/s_1"))
+    XCTAssertTrue(opens("https://ARTIFACTS.example.com/p/s_1"))
+    XCTAssertTrue(opens("https://agnes.example.com/artifacts/a_1"))
+    XCTAssertFalse(opens("https://evil.example.org/p/s_1"))
+    XCTAssertFalse(opens("https://artifacts.example.com.evil.org/p/s_1"))
+    XCTAssertFalse(opens("http://artifacts.example.com/p/s_1"))
+    XCTAssertFalse(opens("https://user:pw@artifacts.example.com/p/s_1"))
+    XCTAssertFalse(opens("javascript:alert(1)"))
+    XCTAssertFalse(opens("file:///etc/passwd"))
+    XCTAssertFalse(opens("/p/s_1"))
+    XCTAssertFalse(opens(nil))
+    XCTAssertFalse(opens("https://artifacts.example.com/p/s_1", readerHost: nil))
+  }
 }

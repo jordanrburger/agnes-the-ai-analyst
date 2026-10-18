@@ -120,4 +120,25 @@ extension AgnesCLIProviding {
     throw AgnesCLIError.invalidJSON("not used")
   }
   func undoStandingInstruction(executable: URL, agentSlug: String, revisionID: String) async throws {}
+  func commandHelpText(executable: URL, path: [String]) async throws -> String { "" }
+  func artifactList(executable: URL, query: ArtifactQuery) async throws -> ArtifactPage {
+    ArtifactPage(rows: [], total: 0, offset: query.offset)
+  }
+  func artifactShow(executable: URL, id: String) async throws -> ArtifactDetail {
+    throw AgnesCLIError.invalidJSON("not used")
+  }
+  func artifactVersions(executable: URL, id: String) async throws -> [ArtifactVersionRow] { [] }
+  func artifactComments(executable: URL, id: String) async throws -> ArtifactComments {
+    ArtifactComments(threads: [], mayComment: false)
+  }
+  func postArtifactComment(executable: URL, id: String, body: String, thread: String?)
+    async throws
+  {}
+  func artifactText(executable: URL, id: String) async throws -> ArtifactText {
+    throw AgnesCLIError.invalidJSON("not used")
+  }
+  func artifactDefaultWatchChannel(executable: URL) async throws -> String? { nil }
+  func watchArtifact(executable: URL, id: String, channelID: String) async throws {}
+  func artifactWatchIDs(executable: URL, id: String) async throws -> [String] { [] }
+  func unwatchArtifact(executable: URL, id: String, watchID: String) async throws {}
 }

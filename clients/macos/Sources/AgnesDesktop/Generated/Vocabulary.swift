@@ -19,6 +19,7 @@ public enum Vocabulary {
     public static let apps = "/apps"
     public static let artifactWatches = "/me/artifact-watches"
     public static let artifacts = "/artifacts"
+    public static let artifactsNew = "/artifacts?new=1"
     public static let buildAgentTemplate = "/skills?type=agent"
     public static let buildPlugin = "/skills?type=plugin"
     public static let buildSkill = "/skills?type=skill"
@@ -594,6 +595,76 @@ public enum Vocabulary {
   public static let railShowTopics = "Show topics"
   public static let railTopicTitlePlaceholder = "Topic title"
   public static let railUnread = "Unread"
+  public static let artifactsAccessEveryone = "Everyone"
+  public static let artifactsAccessPrivate = "Private"
+  public static let artifactsAccessPublic = "Public link"
+  public static let artifactsAccessSelected = "Selected"
+  public static let artifactsClearFilters = "Clear all filters"
+  public static let artifactsClearSearch = "Clear search"
+  public static let artifactsCommentAddressed = "Addressed"
+  public static let artifactsCommentAuthorFallback = "A reader"
+  public static let artifactsCommentDismissed = "Dismissed"
+  public static let artifactsCommentPlaceholder = "Add a comment"
+  public static let artifactsCommentsClosed = "Comments are closed on this artifact."
+  public static let artifactsCommentsEmpty = "No comments yet."
+  public static let artifactsDetailLoadFailed = "This artifact could not be loaded."
+  public static let artifactsEmptyAll = "No artifacts yet. An artifact is a document or page you or your assistant publish at a stable link, for others to read, comment on and build on."
+  public static let artifactsEmptyMine = "You have not made any artifacts yet."
+  public static let artifactsEmptyShared = "Nothing has been sent to you or your groups yet. Artifacts everyone can open are in All I can see."
+  public static let artifactsEmptyWatching = "You are not watching anything yet. Open an artifact and choose Watch to hear about its new versions and comments."
+  public static let artifactsLoadFailed = "Artifacts could not be loaded."
+  public static let artifactsLoadMore = "Load more"
+  public static let artifactsNewArtifact = "New artifact"
+  public static let artifactsNoVersions = "No versions yet."
+  public static func artifactsNothingMatches(term: CustomStringConvertible, place: CustomStringConvertible) -> String {
+    "Nothing matches “\(term)” in \(place)."
+  }
+  public static func artifactsNothingMatchesFilters(place: CustomStringConvertible) -> String {
+    "No artifacts match these filters in \(place)."
+  }
+  public static func artifactsOpenComments(count: CustomStringConvertible) -> String {
+    "\(count) open comments"
+  }
+  public static let artifactsOpenInBrowser = "Open Artifacts in your browser"
+  public static let artifactsPostComment = "Comment"
+  public static let artifactsPostReply = "Reply"
+  public static let artifactsSearchPlaceholder = "Search artifacts"
+  public static let artifactsSeeAll = "See all I can see"
+  public static func artifactsShownOfTotal(shown: CustomStringConvertible, total: CustomStringConvertible) -> String {
+    "\(shown) of \(total)"
+  }
+  public static let artifactsSortCreated = "Created"
+  public static let artifactsSortLabel = "Sort"
+  public static let artifactsSortTitle = "Title"
+  public static let artifactsSortUpdated = "Last updated"
+  public static let artifactsStatusAny = "Any status"
+  public static let artifactsStatusDraft = "Draft"
+  public static let artifactsStatusFinal = "Final"
+  public static let artifactsStatusLabel = "Status"
+  public static let artifactsStopWatching = "Stop watching"
+  public static let artifactsTabComments = "Comments"
+  public static let artifactsTabOverview = "Overview"
+  public static let artifactsTabText = "Read as text"
+  public static let artifactsTextEmpty = "This artifact has no text to show."
+  public static let artifactsTextNotice = "A text view of this artifact. Charts, layout and live data show only when you open it."
+  public static let artifactsTextTruncated = "This is the first part of the text. Open the artifact to read all of it."
+  public static let artifactsUnavailable = "Artifacts are not available here"
+  public static let artifactsUnavailableLede = "This Agnes server keeps artifacts only on a Postgres backend. Ask your administrator."
+  public static let artifactsUpdateCliLede = "This Agnes CLI cannot list artifacts for the app yet. Update it, or open Artifacts in your browser."
+  public static let artifactsUpdated = "Updated"
+  public static let artifactsVersionCurrent = "Current"
+  public static func artifactsVersionNumber(number: CustomStringConvertible) -> String {
+    "v\(number)"
+  }
+  public static let artifactsVersions = "Versions"
+  public static let artifactsViewAll = "All I can see"
+  public static let artifactsViewMine = "My work"
+  public static let artifactsViewShared = "Sent to me"
+  public static let artifactsViewWatching = "Watching"
+  public static let artifactsViewsLabel = "Show"
+  public static let artifactsWatch = "Watch"
+  public static let artifactsWatchHelp = "Hear about its new versions and comments where your watches go."
+  public static let artifactsWatchNeedsChannel = "Choose where changes go first. You set that up once, on My watches."
 
   /// Spec section 4: the registry a review reads on every addition.
   public static let exceptions: [VocabularyException] = [
@@ -916,5 +987,65 @@ public enum Vocabulary {
     VocabularyException(key: "rail.show_topics", text: "Show topics", rationale: "The desktop rail's Agents section (agent conversations and topics); the web rail renders it from JS without a catalogued string."),
     VocabularyException(key: "rail.topic_title_placeholder", text: "Topic title", rationale: "The desktop rail's Agents section (agent conversations and topics); the web rail renders it from JS without a catalogued string."),
     VocabularyException(key: "rail.unread", text: "Unread", rationale: "The desktop rail's Agents section (agent conversations and topics); the web rail renders it from JS without a catalogued string."),
+    VocabularyException(key: "artifacts.access_everyone", text: "Everyone", rationale: "The native Artifacts page, mirroring web/src/features/artifacts-filters (the React /artifacts page, not a Jinja template the rendered check covers)."),
+    VocabularyException(key: "artifacts.access_private", text: "Private", rationale: "The native Artifacts page, mirroring web/src/features/artifacts-filters (the React /artifacts page, not a Jinja template the rendered check covers)."),
+    VocabularyException(key: "artifacts.access_public", text: "Public link", rationale: "The native Artifacts page, mirroring web/src/features/artifacts-filters (the React /artifacts page, not a Jinja template the rendered check covers)."),
+    VocabularyException(key: "artifacts.access_selected", text: "Selected", rationale: "The native Artifacts page, mirroring web/src/features/artifacts-filters (the React /artifacts page, not a Jinja template the rendered check covers)."),
+    VocabularyException(key: "artifacts.clear_filters", text: "Clear all filters", rationale: "The native Artifacts page, mirroring web/src/features/artifacts-filters (the React /artifacts page, not a Jinja template the rendered check covers)."),
+    VocabularyException(key: "artifacts.clear_search", text: "Clear search", rationale: "The native Artifacts page, mirroring web/src/features/artifacts-filters (the React /artifacts page, not a Jinja template the rendered check covers)."),
+    VocabularyException(key: "artifacts.comment_addressed", text: "Addressed", rationale: "The native artifact detail sheet; the web reads an artifact on its reader host, which has no catalogued string."),
+    VocabularyException(key: "artifacts.comment_author_fallback", text: "A reader", rationale: "The native artifact detail sheet; the web reads an artifact on its reader host, which has no catalogued string."),
+    VocabularyException(key: "artifacts.comment_dismissed", text: "Dismissed", rationale: "The native artifact detail sheet; the web reads an artifact on its reader host, which has no catalogued string."),
+    VocabularyException(key: "artifacts.comment_placeholder", text: "Add a comment", rationale: "The native artifact detail sheet; the web reads an artifact on its reader host, which has no catalogued string."),
+    VocabularyException(key: "artifacts.comments_closed", text: "Comments are closed on this artifact.", rationale: "The native artifact detail sheet; the web reads an artifact on its reader host, which has no catalogued string."),
+    VocabularyException(key: "artifacts.comments_empty", text: "No comments yet.", rationale: "The native artifact detail sheet; the web reads an artifact on its reader host, which has no catalogued string."),
+    VocabularyException(key: "artifacts.detail_load_failed", text: "This artifact could not be loaded.", rationale: "The native artifact detail sheet; the web reads an artifact on its reader host, which has no catalogued string."),
+    VocabularyException(key: "artifacts.empty_all", text: "No artifacts yet. An artifact is a document or page you or your assistant publish at a stable link, for others to read, comment on and build on.", rationale: "The native Artifacts page, mirroring web/src/features/artifacts-filters (the React /artifacts page, not a Jinja template the rendered check covers)."),
+    VocabularyException(key: "artifacts.empty_mine", text: "You have not made any artifacts yet.", rationale: "The native Artifacts page, mirroring web/src/features/artifacts-filters (the React /artifacts page, not a Jinja template the rendered check covers)."),
+    VocabularyException(key: "artifacts.empty_shared", text: "Nothing has been sent to you or your groups yet. Artifacts everyone can open are in All I can see.", rationale: "The native Artifacts page, mirroring web/src/features/artifacts-filters (the React /artifacts page, not a Jinja template the rendered check covers)."),
+    VocabularyException(key: "artifacts.empty_watching", text: "You are not watching anything yet. Open an artifact and choose Watch to hear about its new versions and comments.", rationale: "The native Artifacts page, mirroring web/src/features/artifacts-filters (the React /artifacts page, not a Jinja template the rendered check covers)."),
+    VocabularyException(key: "artifacts.load_failed", text: "Artifacts could not be loaded.", rationale: "The native Artifacts page, mirroring web/src/features/artifacts-filters (the React /artifacts page, not a Jinja template the rendered check covers)."),
+    VocabularyException(key: "artifacts.load_more", text: "Load more", rationale: "The native Artifacts page, mirroring web/src/features/artifacts-filters (the React /artifacts page, not a Jinja template the rendered check covers)."),
+    VocabularyException(key: "artifacts.new_artifact", text: "New artifact", rationale: "The native Artifacts page, mirroring web/src/features/artifacts-filters (the React /artifacts page, not a Jinja template the rendered check covers)."),
+    VocabularyException(key: "artifacts.no_versions", text: "No versions yet.", rationale: "The native artifact detail sheet; the web reads an artifact on its reader host, which has no catalogued string."),
+    VocabularyException(key: "artifacts.nothing_matches", text: "Nothing matches “{term}” in {place}.", rationale: "The native Artifacts page, mirroring web/src/features/artifacts-filters (the React /artifacts page, not a Jinja template the rendered check covers)."),
+    VocabularyException(key: "artifacts.nothing_matches_filters", text: "No artifacts match these filters in {place}.", rationale: "The native Artifacts page, mirroring web/src/features/artifacts-filters (the React /artifacts page, not a Jinja template the rendered check covers)."),
+    VocabularyException(key: "artifacts.open_comments", text: "{count} open comments", rationale: "The native Artifacts page, mirroring web/src/features/artifacts-filters (the React /artifacts page, not a Jinja template the rendered check covers)."),
+    VocabularyException(key: "artifacts.open_in_browser", text: "Open Artifacts in your browser", rationale: "The native Artifacts page, mirroring web/src/features/artifacts-filters (the React /artifacts page, not a Jinja template the rendered check covers)."),
+    VocabularyException(key: "artifacts.post_comment", text: "Comment", rationale: "The native artifact detail sheet; the web reads an artifact on its reader host, which has no catalogued string."),
+    VocabularyException(key: "artifacts.post_reply", text: "Reply", rationale: "The native artifact detail sheet; the web reads an artifact on its reader host, which has no catalogued string."),
+    VocabularyException(key: "artifacts.search_placeholder", text: "Search artifacts", rationale: "The native Artifacts page, mirroring web/src/features/artifacts-filters (the React /artifacts page, not a Jinja template the rendered check covers)."),
+    VocabularyException(key: "artifacts.see_all", text: "See all I can see", rationale: "The native Artifacts page, mirroring web/src/features/artifacts-filters (the React /artifacts page, not a Jinja template the rendered check covers)."),
+    VocabularyException(key: "artifacts.shown_of_total", text: "{shown} of {total}", rationale: "The native Artifacts page, mirroring web/src/features/artifacts-filters (the React /artifacts page, not a Jinja template the rendered check covers)."),
+    VocabularyException(key: "artifacts.sort_created", text: "Created", rationale: "The native Artifacts page, mirroring web/src/features/artifacts-filters (the React /artifacts page, not a Jinja template the rendered check covers)."),
+    VocabularyException(key: "artifacts.sort_label", text: "Sort", rationale: "The native Artifacts page, mirroring web/src/features/artifacts-filters (the React /artifacts page, not a Jinja template the rendered check covers)."),
+    VocabularyException(key: "artifacts.sort_title", text: "Title", rationale: "The native Artifacts page, mirroring web/src/features/artifacts-filters (the React /artifacts page, not a Jinja template the rendered check covers)."),
+    VocabularyException(key: "artifacts.sort_updated", text: "Last updated", rationale: "The native Artifacts page, mirroring web/src/features/artifacts-filters (the React /artifacts page, not a Jinja template the rendered check covers)."),
+    VocabularyException(key: "artifacts.status_any", text: "Any status", rationale: "The native Artifacts page, mirroring web/src/features/artifacts-filters (the React /artifacts page, not a Jinja template the rendered check covers)."),
+    VocabularyException(key: "artifacts.status_draft", text: "Draft", rationale: "The native Artifacts page, mirroring web/src/features/artifacts-filters (the React /artifacts page, not a Jinja template the rendered check covers)."),
+    VocabularyException(key: "artifacts.status_final", text: "Final", rationale: "The native Artifacts page, mirroring web/src/features/artifacts-filters (the React /artifacts page, not a Jinja template the rendered check covers)."),
+    VocabularyException(key: "artifacts.status_label", text: "Status", rationale: "The native Artifacts page, mirroring web/src/features/artifacts-filters (the React /artifacts page, not a Jinja template the rendered check covers)."),
+    VocabularyException(key: "artifacts.stop_watching", text: "Stop watching", rationale: "The native artifact detail sheet; the web reads an artifact on its reader host, which has no catalogued string."),
+    VocabularyException(key: "artifacts.tab_comments", text: "Comments", rationale: "The native artifact detail sheet; the web reads an artifact on its reader host, which has no catalogued string."),
+    VocabularyException(key: "artifacts.tab_overview", text: "Overview", rationale: "The native artifact detail sheet; the web reads an artifact on its reader host, which has no catalogued string."),
+    VocabularyException(key: "artifacts.tab_text", text: "Read as text", rationale: "The native artifact detail sheet; the web reads an artifact on its reader host, which has no catalogued string."),
+    VocabularyException(key: "artifacts.text_empty", text: "This artifact has no text to show.", rationale: "The native artifact detail sheet; the web reads an artifact on its reader host, which has no catalogued string."),
+    VocabularyException(key: "artifacts.text_notice", text: "A text view of this artifact. Charts, layout and live data show only when you open it.", rationale: "The native artifact detail sheet; the web reads an artifact on its reader host, which has no catalogued string."),
+    VocabularyException(key: "artifacts.text_truncated", text: "This is the first part of the text. Open the artifact to read all of it.", rationale: "The native artifact detail sheet; the web reads an artifact on its reader host, which has no catalogued string."),
+    VocabularyException(key: "artifacts.unavailable", text: "Artifacts are not available here", rationale: "The native Artifacts page, mirroring web/src/features/artifacts-filters (the React /artifacts page, not a Jinja template the rendered check covers)."),
+    VocabularyException(key: "artifacts.unavailable_lede", text: "This Agnes server keeps artifacts only on a Postgres backend. Ask your administrator.", rationale: "The native Artifacts page, mirroring web/src/features/artifacts-filters (the React /artifacts page, not a Jinja template the rendered check covers)."),
+    VocabularyException(key: "artifacts.update_cli_lede", text: "This Agnes CLI cannot list artifacts for the app yet. Update it, or open Artifacts in your browser.", rationale: "The native Artifacts page, mirroring web/src/features/artifacts-filters (the React /artifacts page, not a Jinja template the rendered check covers)."),
+    VocabularyException(key: "artifacts.updated", text: "Updated", rationale: "The native artifact detail sheet; the web reads an artifact on its reader host, which has no catalogued string."),
+    VocabularyException(key: "artifacts.version_current", text: "Current", rationale: "The native artifact detail sheet; the web reads an artifact on its reader host, which has no catalogued string."),
+    VocabularyException(key: "artifacts.version_number", text: "v{number}", rationale: "The native artifact detail sheet; the web reads an artifact on its reader host, which has no catalogued string."),
+    VocabularyException(key: "artifacts.versions", text: "Versions", rationale: "The native artifact detail sheet; the web reads an artifact on its reader host, which has no catalogued string."),
+    VocabularyException(key: "artifacts.view_all", text: "All I can see", rationale: "The native Artifacts page, mirroring web/src/features/artifacts-filters (the React /artifacts page, not a Jinja template the rendered check covers)."),
+    VocabularyException(key: "artifacts.view_mine", text: "My work", rationale: "The native Artifacts page, mirroring web/src/features/artifacts-filters (the React /artifacts page, not a Jinja template the rendered check covers)."),
+    VocabularyException(key: "artifacts.view_shared", text: "Sent to me", rationale: "The native Artifacts page, mirroring web/src/features/artifacts-filters (the React /artifacts page, not a Jinja template the rendered check covers)."),
+    VocabularyException(key: "artifacts.view_watching", text: "Watching", rationale: "The native Artifacts page, mirroring web/src/features/artifacts-filters (the React /artifacts page, not a Jinja template the rendered check covers)."),
+    VocabularyException(key: "artifacts.views_label", text: "Show", rationale: "The native Artifacts page, mirroring web/src/features/artifacts-filters (the React /artifacts page, not a Jinja template the rendered check covers)."),
+    VocabularyException(key: "artifacts.watch", text: "Watch", rationale: "The native artifact detail sheet; the web reads an artifact on its reader host, which has no catalogued string."),
+    VocabularyException(key: "artifacts.watch_help", text: "Hear about its new versions and comments where your watches go.", rationale: "The native artifact detail sheet; the web reads an artifact on its reader host, which has no catalogued string."),
+    VocabularyException(key: "artifacts.watch_needs_channel", text: "Choose where changes go first. You set that up once, on My watches.", rationale: "The native artifact detail sheet; the web reads an artifact on its reader host, which has no catalogued string."),
   ]
 }

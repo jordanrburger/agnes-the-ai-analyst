@@ -96,6 +96,18 @@ public protocol AgnesCLIProviding: Sendable {
   func removeStandingInstruction(executable: URL, agentSlug: String, instructionID: String)
     async throws -> StandingInstructionChange
   func undoStandingInstruction(executable: URL, agentSlug: String, revisionID: String) async throws
+
+  func commandHelpText(executable: URL, path: [String]) async throws -> String
+  func artifactList(executable: URL, query: ArtifactQuery) async throws -> ArtifactPage
+  func artifactShow(executable: URL, id: String) async throws -> ArtifactDetail
+  func artifactVersions(executable: URL, id: String) async throws -> [ArtifactVersionRow]
+  func artifactComments(executable: URL, id: String) async throws -> ArtifactComments
+  func postArtifactComment(executable: URL, id: String, body: String, thread: String?) async throws
+  func artifactText(executable: URL, id: String) async throws -> ArtifactText
+  func artifactDefaultWatchChannel(executable: URL) async throws -> String?
+  func watchArtifact(executable: URL, id: String, channelID: String) async throws
+  func artifactWatchIDs(executable: URL, id: String) async throws -> [String]
+  func unwatchArtifact(executable: URL, id: String, watchID: String) async throws
 }
 
 extension AgnesCLIProviding {
@@ -663,6 +675,75 @@ public final class AgnesCLIClient: AgnesCLIProviding, @unchecked Sendable {
     _ = try await run(
       executable: executable,
       arguments: ["agent", "instructions", "undo", "--json", "--", agentSlug, revisionID])
+  }
+
+  public func commandHelpText(executable: URL, path: [String]) async throws -> String {
+    try await run(executable: executable, arguments: path + ["--help"]).standardOutput
+  }
+
+  public func artifactList(executable: URL, query: ArtifactQuery) async throws -> ArtifactPage {
+    let output = try await run(executable: executable, arguments: query.cliArguments)
+    return try ArtifactPage.decode(AgnesCLIOutputParser.parseValue(output.standardOutput))
+  }
+
+  public func artifactShow(executable: URL, id: String) async throws -> ArtifactDetail {
+    let output = try await run(
+      executable: executable, arguments: ["artifact", "show", "--json", "--", id])
+    return try ArtifactDetail.decode(AgnesCLIOutputParser.parseValue(output.standardOutput))
+  }
+
+  public func artifactVersions(executable: URL, id: String) async throws -> [ArtifactVersionRow] {
+    let output = try await run(
+      executable: executable, arguments: ["artifact", "versions", "--json", "--", id])
+    return ArtifactVersionRow.decodeList(try AgnesCLIOutputParser.parseValue(output.standardOutput))
+  }
+
+  public func artifactComments(executable: URL, id: String) async throws -> ArtifactComments {
+    let output = try await run(
+      executable: executable, arguments: ["artifact", "comments", "--json", "--", id])
+    return ArtifactComments.decode(try AgnesCLIOutputParser.parseValue(output.standardOutput))
+  }
+
+  public func postArtifactComment(executable: URL, id: String, body: String, thread: String?)
+    async throws
+  {
+    var arguments = ["artifact", "comment", "--body=" + body]
+    if let thread { arguments += ["--thread", thread] }
+    arguments += ["--json", "--", id]
+    _ = try await run(executable: executable, arguments: arguments)
+  }
+
+  public func artifactText(executable: URL, id: String) async throws -> ArtifactText {
+    let output = try await run(
+      executable: executable,
+      arguments: ["artifact", "read", "--limit", "200000", "--json", "--", id])
+    return ArtifactText.decode(try AgnesCLIOutputParser.parseValue(output.standardOutput))
+  }
+
+  public func artifactDefaultWatchChannel(executable: URL) async throws -> String? {
+    let output = try await run(
+      executable: executable, arguments: ["artifact", "channel", "list", "--json"])
+    let value = try AgnesCLIOutputParser.parseValue(output.standardOutput)
+    guard let id = value["default_channel_id"]?.stringValue, !id.isEmpty else { return nil }
+    return id
+  }
+
+  public func watchArtifact(executable: URL, id: String, channelID: String) async throws {
+    _ = try await run(
+      executable: executable,
+      arguments: ["artifact", "watch", "add", "--channel", channelID, "--json", "--", id])
+  }
+
+  public func artifactWatchIDs(executable: URL, id: String) async throws -> [String] {
+    let output = try await run(
+      executable: executable, arguments: ["artifact", "watch", "list", "--json", "--", id])
+    let value = try AgnesCLIOutputParser.parseValue(output.standardOutput)
+    return (value["data"]?.arrayValue ?? []).compactMap { $0["id"]?.stringValue }
+  }
+
+  public func unwatchArtifact(executable: URL, id: String, watchID: String) async throws {
+    _ = try await run(
+      executable: executable, arguments: ["artifact", "watch", "remove", "--", id, watchID])
   }
 
   /// Cancelling the awaiting task cancels this exact child. The one-shot

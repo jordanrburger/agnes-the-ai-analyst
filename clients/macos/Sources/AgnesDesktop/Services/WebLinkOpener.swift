@@ -46,4 +46,25 @@ public enum WebLinkOpener {
     guard let url = url(webUrl: webUrl, path: path) else { return false }
     return opener(url)
   }
+
+  public static func artifactURL(_ candidate: String?, readerHost: String?, webUrl: String?) -> URL? {
+    guard let candidate, let url = URL(string: candidate), url.scheme?.lowercased() == "https",
+      url.user == nil, url.password == nil, let host = url.host?.lowercased(), !host.isEmpty
+    else { return nil }
+    let instanceHost = webUrl.flatMap(URL.init(string:))?.host?.lowercased()
+    let allowed = [readerHost?.lowercased(), instanceHost].compactMap { $0 }.filter { !$0.isEmpty }
+    guard allowed.contains(host) else { return nil }
+    return url
+  }
+
+  @discardableResult
+  public static func openArtifact(
+    _ candidate: String?, readerHost: String?, webUrl: String?,
+    opener: (URL) -> Bool = { NSWorkspace.shared.open($0) }
+  ) -> Bool {
+    guard let url = artifactURL(candidate, readerHost: readerHost, webUrl: webUrl) else {
+      return false
+    }
+    return opener(url)
+  }
 }
