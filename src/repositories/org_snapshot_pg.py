@@ -101,7 +101,11 @@ class OrgSnapshotPgRepository:
         with self._engine.connect() as conn:
             conn.execution_options(isolation_level="REPEATABLE READ")
             with conn.begin():
-                headers = conn.execute(sa.text(f"SELECT {_HEADER_COLUMNS} FROM org_snapshots")).mappings().all()
+                headers = (
+                    conn.execute(sa.text(f"SELECT {_HEADER_COLUMNS} FROM org_snapshots ORDER BY source"))
+                    .mappings()
+                    .all()
+                )
                 members = self._members_by_user(conn) if headers else {}
         return [dict(h) for h in headers], members
 

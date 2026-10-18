@@ -407,7 +407,7 @@ def _org_snapshot() -> tuple[list[dict], dict[str, dict]] | None:
 def _org_unit_teams(
     snapshots: list[dict], org_members: dict[str, dict], all_users: list[dict]
 ) -> list[tuple[str, list[str]]]:
-    latest_source = max(snapshots, key=lambda snap: snap["imported_at"])["source"]
+    latest_source = max(snapshots, key=lambda snap: (snap["imported_at"], snap["source"]))["source"]
     teams: dict[str, list[str]] = {}
     for u in all_users:
         member = org_members.get(u["id"]) or {}
