@@ -6,7 +6,9 @@ struct ChatView: View {
   @ObservedObject var app: AppModel
   @ObservedObject var account: AccountModel
   @ObservedObject var dashboard: ChatDashboardModel
+  @ObservedObject var agentConversations: AgentConversationsModel
   @State private var isFilesDrawerPresented = false
+  @Environment(\.controlActiveState) private var controlActiveState
 
   /// Spec 3.6: the Turn / Session / Raw column only shows with Developer
   /// mode on AND the Developer menu's "Show chat inspector" toggled on.
@@ -33,7 +35,9 @@ struct ChatView: View {
         } else {
           threadHeader
           Divider().overlay(AgnesTheme.divider)
-          ChatTranscriptView(model: model, cache: cache)
+          ChatTranscriptView(
+            model: model, cache: cache,
+            brand: account.identity?.brand.name ?? Vocabulary.brandDefaultName)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
           ChatComposerView(model: model, app: app, account: account)
             .frame(maxWidth: AgnesTheme.readingColumnWidth)
@@ -52,6 +56,14 @@ struct ChatView: View {
       }
     }
     .background(AgnesTheme.canvas)
+    .onAppear { model.setWindowKey(controlActiveState == .key) }
+    .onDisappear {
+      model.setWindowKey(false)
+      model.setTranscriptBottomVisible(false)
+    }
+    .onChange(of: controlActiveState) { _, state in
+      model.setWindowKey(state == .key)
+    }
     .task {
       // The agent list belongs to whoever renders the agent picker — since
       // the rail no longer does (finding 3), this screen owns the refresh
@@ -101,7 +113,12 @@ struct ChatView: View {
     .background(AgnesTheme.surface)
   }
 
-  private var threadTitle: String { currentConversationRow?.displayTitle ?? "" }
+  private var threadTitle: String {
+    if let id = model.selectedConversationID, let title = agentConversations.title(forSession: id) {
+      return title
+    }
+    return currentConversationRow?.displayTitle ?? ""
+  }
 
   private var currentConversationRow: ConversationRow? {
     guard let id = model.selectedConversationID else { return nil }

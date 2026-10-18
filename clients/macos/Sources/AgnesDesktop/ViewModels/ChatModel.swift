@@ -135,6 +135,7 @@ public final class ChatModel: ObservableObject {
   /// the start of every new turn (`send()`) and at the end of every turn
   /// (`applyTurnEnd`), so it never survives into an unrelated later turn.
   private var turnAgentItemID: String?
+  private var sealedAgentItemIDs: [String] = []
   private var isShuttingDown = false
   /// Unlike `isShuttingDown` (reset by `disconnect`'s `defer` so
   /// `handleExecutablePathChanged()` can keep using the model afterward), this
@@ -167,6 +168,13 @@ public final class ChatModel: ObservableObject {
   /// list`), so termination can cancel them and wait for their children.
   var directoryListings: [UUID: Task<Void, Never>] = [:]
   private var sendTexts: [String: String] = [:]
+  var cardExpiryTasks: [String: Task<Void, Never>] = [:]
+  var acknowledgedSeq: [String: Int] = [:]
+  var reconciledRailSeq: [String: Int] = [:]
+  public internal(set) var isTranscriptBottomVisible = false
+  public internal(set) var isWindowKey = false
+  public var onReadAckCandidate: (@MainActor (String, Int) -> Void)?
+  public var onTurnFinished: (@MainActor () -> Void)?
   /// Conversation rows this model inserted itself (from SESSION, FATAL or
   /// CLI_EXIT) that no listing has returned yet. Only these survive a
   /// listing that omits them; once a listing includes one it is an ordinary
@@ -446,6 +454,8 @@ public final class ChatModel: ObservableObject {
     lastRefreshSucceeded = false
     directoryEpoch += 1
     selectedConversationID = nil
+    acknowledgedSeq = [:]
+    reconciledRailSeq = [:]
     // An in-flight `transition` needs no handle here: its `detach()` and
     // `launch(_:)` both re-check `workspaceEpoch`/`connectionGeneration`
     // after every suspension, and a controller `launch` had already
@@ -860,6 +870,7 @@ public final class ChatModel: ObservableObject {
           + "(target \(cancel.target)).",
         raw: nil, key: key)
     }
+    retireOutstandingCards(key: key, turnOpID: nil)
     resetLiveFields()
   }
 
@@ -875,8 +886,11 @@ public final class ChatModel: ObservableObject {
     pending = PendingCommands()
     openAgentItemID = nil
     turnAgentItemID = nil
+    sealedAgentItemIDs = []
     watchdog?.cancel()
     watchdog = nil
+    for task in cardExpiryTasks.values { task.cancel() }
+    cardExpiryTasks = [:]
     // Only one turn is ever in flight across the whole model — a single live
     // controller at a time — so any retained draft text still here belongs
     // to a turn whose connection just ended; nothing will ever correlate it
@@ -922,6 +936,7 @@ public final class ChatModel: ObservableObject {
     let generation = connectionGeneration
     connectionError = nil
     sessionInfo = nil
+    isTranscriptBottomVisible = false
     // Spec 3.9: any earlier "deleted on the web" notice belongs to whatever
     // was open before this transition — every destination (a fresh
     // conversation, a resumed one, or the empty state) starts without it.
@@ -1075,6 +1090,12 @@ public final class ChatModel: ObservableObject {
       pendingConversationIDs.insert(info.sessionID)
     }
     applyHistory(info.messages, historyTruncated: info.historyTruncated, key: info.sessionID)
+    mutate(info.sessionID) {
+      $0.agentPostSeq = info.agentPostSeq
+      $0.earlierCursor = info.before
+      $0.hasLoadedEarlier = false
+    }
+    evaluateReadAck()
   }
 
   static func historyItem(_ message: ChatHistoryMessage) -> TranscriptItem {
@@ -1133,13 +1154,14 @@ public final class ChatModel: ObservableObject {
     // at the end of the previous turn, so a turn that never touches
     // `closeOpenItem` (see `applyTurnEnd`) can't inherit a stale id.
     turnAgentItemID = nil
+    sealedAgentItemIDs = []
     sendTexts[opID] = text
     mutate(key) { $0.draft = "" }
     appendItem(
       TranscriptItem(id: opID, kind: .user, role: "user", text: text), key: key)
 
     do {
-      try await controller.send(.send(opID: opID, input: text))
+      try await controller.send(.send(opID: opID, input: text, interactive: rendersInteractiveCards))
     } catch {
       // Never auto-retry a send.
       failSend(
@@ -1369,14 +1391,26 @@ public final class ChatModel: ObservableObject {
     case .toolCallEnd(let result):
       appendActivity("Tool result", raw: result ?? raw, key: key, role: ToolSteps.resultRole)
     case .runFinished:
-      break
+      retireOutstandingCards(key: key, turnOpID: opID)
     case .runError(let message, let code):
       // Not proof of stopping — TURN_END.remote_state decides.
+      if let cardEvent = InteractiveCardDecoder.decode(type: "RUN_ERROR", raw: raw, turnOpID: opID) {
+        applyCardEvent(cardEvent, key: key)
+      }
+      retireOutstandingCards(key: key, turnOpID: opID)
       appendActivity("Run error: \(message)\(code.map { " (\($0))" } ?? "")", raw: raw, key: key)
     case .truncated(let type, let bytes):
       appendActivity("\(type) payload dropped (\(bytes) bytes)", raw: raw, key: key)
     case .other(let type, _):
-      appendActivity("Event: \(type)", raw: raw, key: key)
+      if let cardEvent = InteractiveCardDecoder.decode(type: type, raw: raw, turnOpID: opID) {
+        if case .request = cardEvent, let openID = openAgentItemID {
+          sealedAgentItemIDs.append(openID)
+          closeOpenItem(replacingWith: nil, tags: [], key: key)
+        }
+        applyCardEvent(cardEvent, key: key)
+      } else {
+        appendActivity("Event: \(type)", raw: raw, key: key)
+      }
     }
   }
 
@@ -1474,12 +1508,18 @@ public final class ChatModel: ObservableObject {
         if let agentItemID = turnAgentItemID {
           markPersisted(itemID: agentItemID, key: key)
         }
+        for sealedID in sealedAgentItemIDs {
+          markPersisted(itemID: sealedID, key: key)
+        }
       }
+      retireOutstandingCards(key: key, turnOpID: end.opID)
       turn = .idle
       watchdog?.cancel()
       watchdog = nil
       sendTexts[end.opID] = nil
       turnAgentItemID = nil
+      sealedAgentItemIDs = []
+      onTurnFinished?()
     } else {
       appendActivity(
         "Turn \(end.opID) ended: \(end.outcome.wireValue)", raw: end.error, key: key)
@@ -1526,6 +1566,20 @@ public final class ChatModel: ObservableObject {
       applyUploadResult(result, opID: opID, key: key)
       return
     }
+    if let opID, pending.earlier == opID {
+      pending.earlier = nil
+      applyEarlierPage(result, key: key)
+      return
+    }
+    if let opID, pending.watermark == opID {
+      pending.watermark = nil
+      applyHistoryResult(result, key: key)
+      return
+    }
+    if let opID, let requestID = pending.cardOps.removeValue(forKey: opID) {
+      applyCardOpResult(result, requestID: requestID, key: key)
+      return
+    }
     appendActivity("Result: \(op)", raw: result, key: key)
   }
 
@@ -1551,6 +1605,11 @@ public final class ChatModel: ObservableObject {
     if let opID = error.opID, pending.cancel?.opID == opID { pending.cancel = nil }
     if let opID = error.opID, pending.upload == opID { pending.upload = nil }
     if let opID = error.opID, pending.history == opID { pending.history = nil }
+    if let opID = error.opID, pending.earlier == opID { pending.earlier = nil }
+    if let opID = error.opID, pending.watermark == opID { pending.watermark = nil }
+    if let opID = error.opID, let requestID = pending.cardOps.removeValue(forKey: opID) {
+      applyCardOpError(error, requestID: requestID, key: key)
+    }
 
     if error.code == Self.sessionUncertainCode {
       mutate(key) {

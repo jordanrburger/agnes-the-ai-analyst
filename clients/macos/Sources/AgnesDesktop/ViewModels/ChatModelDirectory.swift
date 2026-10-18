@@ -255,7 +255,18 @@ extension ChatModel {
     if result["state"]?.stringValue != nil {
       mutate(key) { $0.isReadOnly = info.isArchived }
     }
-    applyHistory(info.messages, historyTruncated: info.historyTruncated, key: key)
+    if info.hasMore != nil, state(for: key).hasLoadedEarlier {
+      applyLatestPage(info.messages, key: key)
+    } else {
+      applyHistory(info.messages, historyTruncated: info.historyTruncated, key: key)
+      if info.hasMore != nil {
+        mutate(key) { $0.earlierCursor = info.before }
+      }
+    }
+    if let seq = info.agentPostSeq {
+      mutate(key) { $0.agentPostSeq = seq }
+    }
+    evaluateReadAck()
   }
 
   /// Persisted messages replace persisted items; local items that never got
@@ -271,7 +282,7 @@ extension ChatModel {
     mutate(key) { state in
       state.historyTruncated = historyTruncated
       let remainder = state.items.filter { !$0.isPersisted }.map { item -> TranscriptItem in
-        guard item.kind != .activity else { return item }
+        guard item.kind != .activity, item.kind != .card else { return item }
         var copy = item
         copy.isUnconfirmed = true
         return copy
