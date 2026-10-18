@@ -70,7 +70,8 @@ function DecisionRequestsRoute() {
   const available = (Object.keys(VIEWS) as RequestView[]).filter(
     (id) => (id !== 'routed' || decides) && (id !== 'all' || isAdmin),
   )
-  const view: RequestView = search.view ?? (decides ? 'routed' : 'mine')
+  const fallback: RequestView = decides ? 'routed' : 'mine'
+  const view: RequestView = search.view && available.includes(search.view) ? search.view : fallback
   const { scope, status } = VIEWS[view]
 
   useEffect(() => {

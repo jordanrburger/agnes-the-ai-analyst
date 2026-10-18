@@ -1211,22 +1211,11 @@ def build_bootstrap(
         bootstrap["artifacts"] = _artifact_settings()
     if route.path == "/me/personal-agent" and conversations_enabled():
         bootstrap["agent_conversations"] = True
-    if route.path == "/admin/improvement/questions" and _company_decisions_enabled():
-        bootstrap["company_decisions"] = True
     if route.path == "/me/personal-agent" and _standing_instructions_enabled():
         bootstrap["standing_instructions"] = True
     if route.guard == "password_change" and uid is not None:
         bootstrap["password"] = {"has_password": _has_password(str(uid))}
     return bootstrap
-
-
-def _company_decisions_enabled() -> bool:
-    from src.company_decisions.delivery import delivery_active
-
-    try:
-        return delivery_active()
-    except Exception:  # noqa: BLE001
-        return False
 
 
 def _standing_instructions_enabled() -> bool:

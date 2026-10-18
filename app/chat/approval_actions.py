@@ -1354,11 +1354,23 @@ def _domain_name(domain_id: str | None) -> str | None:
     return str(domain["name"]) if domain else "a domain that does not exist"
 
 
+def _reading_text(item: Any) -> str | None:
+    if isinstance(item, str):
+        return " ".join(item.split()) or None
+    if not isinstance(item, dict):
+        return None
+    parts = [item.get("label"), item.get("statement")]
+    text = ": ".join(" ".join(p.split()) for p in parts if isinstance(p, str) and p.strip())
+    implies = item.get("implies")
+    if isinstance(implies, str) and implies.strip():
+        text = f"{text} (implies: {' '.join(implies.split())})" if text else " ".join(implies.split())
+    return text or None
+
+
 def _reading_labels(value: Any) -> list[str]:
     if not isinstance(value, list):
         return []
-    labels = [item.get("label") if isinstance(item, dict) else item for item in value]
-    return [" ".join(label.split()) for label in labels if isinstance(label, str) and label.strip()]
+    return [text for text in (_reading_text(item) for item in value) if text]
 
 
 def _decision_request_file(ctx: _Ctx) -> None:
@@ -1372,7 +1384,7 @@ def _decision_request_file(ctx: _Ctx) -> None:
     ctx.fact("Context", _str(ctx.get("context")))
     ctx.fact("Domain", _domain_name(_str(ctx.get("domain_id"))) or "None chosen (admins route it)")
     readings = _reading_labels(ctx.get("readings"))
-    ctx.fact("Competing answers", _names(readings) if readings else None)
+    ctx.fact("Competing answers", _bounded("; ".join(readings)) if readings else None)
     ctx.note(
         "It is saved as a draft that only you see. It reaches the people who decide only after you confirm it "
         "on the Decision requests page or from your Inbox."

@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useCallback, useMemo, useState } from 'react'
 import { toast } from '../../../patterns/toast'
 import { ConfirmAction, IndexPage, SectionTabs, ViewTabs } from '../../../patterns'
+import { decisionsApi } from '../../../features/decisions/api'
 import { improvementApi } from '../../../features/improvement/api'
 import { NoteField } from '../../../features/improvement/NoteField'
 import { improvementTabs, QUESTIONS_PATH } from '../../../features/improvement/paths'
@@ -42,6 +43,7 @@ export const Route = createFileRoute('/admin/improvement/questions')({
 function QuestionsRoute() {
   const { api, bootstrap } = Route.useRouteContext()
   const client = useMemo(() => improvementApi(api), [api])
+  const decisions = useMemo(() => decisionsApi(api), [api])
   const navigate = Route.useNavigate()
   const queryClient = useQueryClient()
   const search = Route.useSearch()
@@ -62,6 +64,14 @@ function QuestionsRoute() {
 
   const queryKey = ['improvement', 'questions']
   const questions = useQuery({ queryKey, queryFn: () => client.openQuestions(true) })
+  const decisionsOn = useQuery({
+    queryKey: ['decisions', 'available'],
+    queryFn: () =>
+      decisions.decisionDomains().then(
+        () => true,
+        () => false,
+      ),
+  })
   const refresh = () => queryClient.invalidateQueries({ queryKey })
 
   const answer = useMutation({
@@ -147,7 +157,7 @@ function QuestionsRoute() {
               },
               reopen: (q) => reopen.mutate(q.question_id),
             },
-            bootstrap.company_decisions === true,
+            decisionsOn.data === true,
           ),
         messages: {
           loading: 'Loading open questions',
