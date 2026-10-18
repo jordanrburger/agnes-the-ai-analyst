@@ -217,46 +217,48 @@ jobs:
           copy_with_retry "$REPO:stable" "$REPO@$WANT" || GHCR_STATUS=1
           copy_with_retry "$REPO:rapid" "$REPO@$WANT" || GHCR_STATUS=1
           verify_aliases "$WANT" "$REPO:stable" "$REPO:rapid" || GHCR_STATUS=1
-          if [ "$GHCR_STATUS" = "0" ]; then
-            echo "ghcr=rolled back" >> "$GITHUB_OUTPUT"
-          else
-            echo "ghcr=FAILED" >> "$GITHUB_OUTPUT"
-          fi
 
           AR_STATUS=0
-          if [ "$AR_ENABLED" != "true" ]; then
-            echo "ar=not configured" >> "$GITHUB_OUTPUT"
-          elif [ "$AR_LOGIN" != "success" ]; then
-            echo "::error::Artifact Registry authentication failed — the mirror's :stable and :rapid were NOT rolled back"
+          if [ "$AR_ENABLED" = "true" ] && [ "$AR_LOGIN" != "success" ]; then
+            echo "::error::Artifact Registry authentication failed — the mirror's :stable, :rapid and :$DEPRECATED were NOT written"
             AR_STATUS=1
-          else
+          elif [ "$AR_ENABLED" = "true" ]; then
             copy_with_retry "$AR_REPO:stable" "$REPO@$WANT" || AR_STATUS=1
             copy_with_retry "$AR_REPO:rapid" "$REPO@$WANT" || AR_STATUS=1
             verify_aliases "$WANT" "$AR_REPO:stable" "$AR_REPO:rapid" || AR_STATUS=1
           fi
 
-          if [ "$GHCR_STATUS" = "0" ]; then
-            docker pull "$REPO:$FAILED"
-            docker tag "$REPO:$FAILED" "$REPO:$DEPRECATED"
-            docker push "$REPO:$DEPRECATED"
+          mark_deprecated() {
+            local ref="$1" broken="$2"
+            copy_with_retry "$ref" "$REPO@$broken" && verify_aliases "$broken" "$ref"
+          }
+          BROKEN=$(digest_of "$REPO:$FAILED" || echo "")
+          if [ -z "$BROKEN" ]; then
+            echo "::error::could not resolve $REPO:$FAILED — :$DEPRECATED was NOT written"
+            GHCR_STATUS=1
+            if [ "$AR_ENABLED" = "true" ]; then
+              AR_STATUS=1
+            fi
+          else
+            if [ "$GHCR_STATUS" = "0" ]; then
+              mark_deprecated "$REPO:$DEPRECATED" "$BROKEN" || GHCR_STATUS=1
+            fi
+            if [ "$AR_ENABLED" = "true" ] && [ "$AR_LOGIN" = "success" ]; then
+              mark_deprecated "$AR_REPO:$DEPRECATED" "$BROKEN" || AR_STATUS=1
+            fi
           fi
 
-          if [ "$AR_ENABLED" = "true" ] && [ "$AR_LOGIN" = "success" ]; then
-            BROKEN=$(digest_of "$REPO:$FAILED" || echo "")
-            if [ -z "$BROKEN" ]; then
-              echo "::error::could not resolve $REPO:$FAILED — the mirror's :$DEPRECATED was NOT written"
-              AR_STATUS=1
-            else
-              copy_with_retry "$AR_REPO:$DEPRECATED" "$REPO@$BROKEN" || AR_STATUS=1
-              verify_aliases "$BROKEN" "$AR_REPO:$DEPRECATED" || AR_STATUS=1
-            fi
+          if [ "$GHCR_STATUS" = "0" ]; then
+            echo "ghcr=rolled back, :$DEPRECATED written" >> "$GITHUB_OUTPUT"
+          else
+            echo "ghcr=FAILED" >> "$GITHUB_OUTPUT"
           fi
-          if [ "$AR_ENABLED" = "true" ]; then
-            if [ "$AR_STATUS" = "0" ]; then
-              echo "ar=rolled back, :$DEPRECATED written" >> "$GITHUB_OUTPUT"
-            else
-              echo "ar=FAILED" >> "$GITHUB_OUTPUT"
-            fi
+          if [ "$AR_ENABLED" != "true" ]; then
+            echo "ar=not configured" >> "$GITHUB_OUTPUT"
+          elif [ "$AR_STATUS" = "0" ]; then
+            echo "ar=rolled back, :$DEPRECATED written" >> "$GITHUB_OUTPUT"
+          else
+            echo "ar=FAILED" >> "$GITHUB_OUTPUT"
           fi
 
           [ "$GHCR_STATUS" = "0" ] || exit 1
