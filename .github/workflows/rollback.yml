@@ -16,6 +16,11 @@ on:
         description: 'Override the rollback target. Defaults to the second-most-recent stable-* tag.'
         type: string
         required: false
+      mark_only:
+        description: 'Only write the deprecated-* marker for failed_image_tag (a vX.Y.Z or stable-YYYY.MM.N build) in GHCR and the mirror; re-point nothing.'
+        type: boolean
+        required: false
+        default: false
   workflow_dispatch:
     inputs:
       failed_image_tag:
@@ -26,6 +31,11 @@ on:
         description: 'Rollback target. Defaults to the second-most-recent stable-* tag.'
         type: string
         required: false
+      mark_only:
+        description: 'Only write the deprecated-* marker for failed_image_tag (a vX.Y.Z or stable-YYYY.MM.N build) in GHCR and the mirror; re-point nothing.'
+        type: boolean
+        required: false
+        default: false
 
 # NOTE: This top-level block has dual semantics:
 #   - On `workflow_dispatch` (manual operator trigger): governs the
@@ -73,6 +83,7 @@ jobs:
 
       - name: Resolve target image
         id: target
+        if: ${{ !inputs.mark_only }}
         # Inputs are passed via env to keep them out of the shell-script
         # source — `${{ ... }}` is textual substitution, so an attacker with
         # workflow_dispatch privilege could otherwise close a quote and
@@ -167,9 +178,10 @@ jobs:
           AR_ENABLED: ${{ steps.armirror.outputs.enabled }}
           AR_REPO: ${{ steps.armirror.outputs.repo }}
           AR_LOGIN: ${{ steps.ar_login.outcome }}
+          MARK_ONLY: ${{ inputs.mark_only }}
         run: |
           REPO="ghcr.io/${{ github.repository }}"
-          if [[ "$FAILED" != stable-* ]]; then
+          if [ "$MARK_ONLY" != "true" ] && [[ "$FAILED" != stable-* ]]; then
             echo "::warning::failed_image_tag '$FAILED' is not a stable-* tag — this workflow rolls back the :stable channel; the deprecated-* tag name may be non-standard."
           fi
           # Strip the channel prefix for a backward-compatible deprecated tag name
@@ -212,20 +224,30 @@ jobs:
             return "$status"
           }
 
-          WANT=$(digest_of "$REPO:$TARGET")
           GHCR_STATUS=0
-          copy_with_retry "$REPO:stable" "$REPO@$WANT" || GHCR_STATUS=1
-          copy_with_retry "$REPO:rapid" "$REPO@$WANT" || GHCR_STATUS=1
-          verify_aliases "$WANT" "$REPO:stable" "$REPO:rapid" || GHCR_STATUS=1
-
           AR_STATUS=0
           if [ "$AR_ENABLED" = "true" ] && [ "$AR_LOGIN" != "success" ]; then
-            echo "::error::Artifact Registry authentication failed — the mirror's :stable, :rapid and :$DEPRECATED were NOT written"
+            echo "::error::Artifact Registry authentication failed — nothing was written to the mirror"
             AR_STATUS=1
-          elif [ "$AR_ENABLED" = "true" ]; then
-            copy_with_retry "$AR_REPO:stable" "$REPO@$WANT" || AR_STATUS=1
-            copy_with_retry "$AR_REPO:rapid" "$REPO@$WANT" || AR_STATUS=1
-            verify_aliases "$WANT" "$AR_REPO:stable" "$AR_REPO:rapid" || AR_STATUS=1
+          fi
+
+          if [ "$MARK_ONLY" = "true" ]; then
+            if [[ ! "$FAILED" =~ ^(v[0-9]+\.[0-9]+\.[0-9]+|stable-[0-9]{4}\.[0-9]{2}\.[0-9]+)$ ]]; then
+              echo "::error::mark_only needs a vX.Y.Z or stable-YYYY.MM.N tag, got '$FAILED'"
+              exit 1
+            fi
+            DONE=":$DEPRECATED written"
+          else
+            WANT=$(digest_of "$REPO:$TARGET")
+            copy_with_retry "$REPO:stable" "$REPO@$WANT" || GHCR_STATUS=1
+            copy_with_retry "$REPO:rapid" "$REPO@$WANT" || GHCR_STATUS=1
+            verify_aliases "$WANT" "$REPO:stable" "$REPO:rapid" || GHCR_STATUS=1
+            if [ "$AR_ENABLED" = "true" ] && [ "$AR_STATUS" = "0" ]; then
+              copy_with_retry "$AR_REPO:stable" "$REPO@$WANT" || AR_STATUS=1
+              copy_with_retry "$AR_REPO:rapid" "$REPO@$WANT" || AR_STATUS=1
+              verify_aliases "$WANT" "$AR_REPO:stable" "$AR_REPO:rapid" || AR_STATUS=1
+            fi
+            DONE="rolled back, :$DEPRECATED written"
           fi
 
           mark_deprecated() {
@@ -249,14 +271,14 @@ jobs:
           fi
 
           if [ "$GHCR_STATUS" = "0" ]; then
-            echo "ghcr=rolled back, :$DEPRECATED written" >> "$GITHUB_OUTPUT"
+            echo "ghcr=$DONE" >> "$GITHUB_OUTPUT"
           else
             echo "ghcr=FAILED" >> "$GITHUB_OUTPUT"
           fi
           if [ "$AR_ENABLED" != "true" ]; then
             echo "ar=not configured" >> "$GITHUB_OUTPUT"
           elif [ "$AR_STATUS" = "0" ]; then
-            echo "ar=rolled back, :$DEPRECATED written" >> "$GITHUB_OUTPUT"
+            echo "ar=$DONE" >> "$GITHUB_OUTPUT"
           else
             echo "ar=FAILED" >> "$GITHUB_OUTPUT"
           fi
