@@ -499,8 +499,9 @@ full reference.
 | Knob | `instance.yaml` path | Default | Resolver |
 |------|----------------------|---------|----------|
 | Conversation taxonomy match policy | `session_analysis.taxonomy.match_threshold` | `0.95` | `get_session_analysis_taxonomy_policy()` |
+| Conversation taxonomy naming policy | `session_analysis.taxonomy.max_naming_calls_per_run` | `200` | `get_session_analysis_taxonomy_config()` |
 
-Applies whenever clustering runs; no LLM calls. `match_threshold` (default
+Matching runs whenever clustering runs and makes no LLM call. `match_threshold` (default
 `0.95`, clamped `0.5`-`1.0`) is the lowest centroid cosine at which a new
 cluster keeps an existing Conversation Topic; `retire_after_cold_refits`
 (default `2`, clamped `1`-`100`) is how many consecutive cold refits a Topic
@@ -508,6 +509,21 @@ may go unmatched before it is retired. Both are editable in
 `/admin/server-config` and read on every fit. See
 [`session-analysis.md`](session-analysis.md#conversation-taxonomy-durable-topics)
 for the full reference.
+
+The naming pass, which does make LLM calls (one per new or drifted Conversation Topic, plus the
+grouping calls of a first fit, recorded in `llm_calls` as `purpose="session_taxonomy"`), reads the
+rest of the section on every run: `model` (blank
+uses `session_analysis.model`, then the `ai:` block's model);
+`rename_check_below` (default `0.92`, clamped `0.5`-`1.0`), the cosine below
+which a named Conversation Topic is asked whether its name still fits;
+`max_naming_calls_per_run` (default `200`, clamped `0`-`10000`);
+`max_new_categories_per_run` (default `3`, clamped `0`-`100`) and
+`max_new_themes_per_run` (default `1`, clamped `0`-`50`), which do not limit
+the first grouping; `induction_max_topics` (default `400`, clamped
+`20`-`5000`); and `naming_backfill_threshold` (default `0.10`, clamped
+`0.0`-`1.0`), the share of analysed conversations still waiting for an
+embedding above which naming waits. See
+[`session-analysis.md`](session-analysis.md#naming-and-placement).
 
 | Knob | `instance.yaml` path | Default | Resolver |
 |------|----------------------|---------|----------|

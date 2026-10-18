@@ -2160,6 +2160,12 @@ def _run_session_topics_fit(payload: dict) -> dict:
     return run_fit(payload)
 
 
+def _run_session_taxonomy_name(payload: dict) -> dict:
+    from app.worker.kinds_session_taxonomy import run_name
+
+    return run_name(payload)
+
+
 def _run_session_failure_issues(payload: dict) -> dict:
     from app.worker.kinds_session_failure_issues import run
 
@@ -3245,6 +3251,15 @@ def register_all_kinds() -> None:
             # fit anyway (there is still no valid active run), and the
             # previous active run stays intact meanwhile, for an operator to
             # look at the failure.
+            retry_in_seconds=None,
+        )
+    )
+    register_kind(
+        JobKind(
+            name="session-taxonomy-name",
+            handler=_run_session_taxonomy_name,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_HEARTBEAT_PROTECTED_LEASE_S,
             retry_in_seconds=None,
         )
     )
