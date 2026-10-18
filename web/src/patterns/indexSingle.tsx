@@ -59,7 +59,7 @@ function deriveState<T>(
   serverTerm: boolean,
 ): ViewState | 'ready' {
   if (query.isPending) return 'loading'
-  if (query.isError && (query.data ?? []).length === 0) return 'failed'
+  if (query.isError) return 'failed'
   if ((query.data ?? []).length === 0)
     return serverTerm || query.narrowed === true ? 'nothing_found' : 'empty'
   if (narrowed && rows.length === 0) return 'nothing_found'

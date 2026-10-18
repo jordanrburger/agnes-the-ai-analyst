@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 
 export interface SavedView<S, D> {
   id: string
@@ -66,8 +66,10 @@ function writeViews<S, D>(
 
 export function useSavedViews<S, D>(config: SavedViewsConfig<S, D>) {
   const [views, setViews] = useState<SavedView<S, D>[]>(() => readViews(config))
+  const latest = useRef(views)
   const commit = (change: (current: SavedView<S, D>[]) => SavedView<S, D>[]): boolean => {
-    const next = change(readViews(config))
+    const next = change(latest.current)
+    latest.current = next
     setViews(next)
     return writeViews(config, next)
   }

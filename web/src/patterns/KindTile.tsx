@@ -15,7 +15,7 @@ const RADIUS = { 20: 6, 24: 7, 28: 8, 32: 9, 40: 10, 44: 11 } as const
 
 const TONE: Partial<Record<KindTileProps['kind'], string>> = {
   table: 'data',
-  app: 'library',
+  app: 'app',
   plugins: 'plugin',
   doc: 'file',
   folder: 'file',

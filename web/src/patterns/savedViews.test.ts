@@ -1,5 +1,5 @@
 import { act, renderHook } from '@testing-library/react'
-import { beforeEach, describe, expect, it } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   useSavedViews,
   useViewDrafts,
@@ -42,6 +42,17 @@ describe('useSavedViews', () => {
     const second = renderHook(() => useSavedViews(CONFIG))
     expect(second.result.current.views.map((v) => v.name)).toEqual(['Finals'])
     expect(second.result.current.views[0]?.display).toEqual({ group: true })
+  })
+
+  it('keeps every view of the visit when the browser refuses to store them', () => {
+    const refuse = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new Error('blocked')
+    })
+    const { result } = renderHook(() => useSavedViews(CONFIG))
+    act(() => void result.current.create({ name: 'Mine' }, {}, { group: false }))
+    act(() => void result.current.create({ name: 'Team' }, {}, { group: false }))
+    expect(result.current.views.map((v) => v.name)).toEqual(['Mine', 'Team'])
+    refuse.mockRestore()
   })
 
   it('updates, removes and restores a view at its old position', () => {
