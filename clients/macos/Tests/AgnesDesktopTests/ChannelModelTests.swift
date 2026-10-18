@@ -13,6 +13,9 @@ final class ChannelTestCLI: AgnesCLIProviding, @unchecked Sendable {
   private let lock = NSLock()
   private var _available = true
   private var _showError: AgnesCLIError?
+  private var _threadsError: AgnesCLIError?
+  private var _postError: Error?
+  private var _postDelay: UInt64 = 0
   private var _threads: [ChannelThread] = []
   private var _pages: [ChannelMessagePage] = []
   private var _postResult = ChannelPostResult(message: nil, turn: nil)
@@ -30,6 +33,18 @@ final class ChannelTestCLI: AgnesCLIProviding, @unchecked Sendable {
   var showError: AgnesCLIError? {
     get { locked { _showError } }
     set { locked { _showError = newValue } }
+  }
+  var threadsError: AgnesCLIError? {
+    get { locked { _threadsError } }
+    set { locked { _threadsError = newValue } }
+  }
+  var postError: Error? {
+    get { locked { _postError } }
+    set { locked { _postError = newValue } }
+  }
+  var postDelay: UInt64 {
+    get { locked { _postDelay } }
+    set { locked { _postDelay = newValue } }
   }
   var threads: [ChannelThread] {
     get { locked { _threads } }
@@ -85,7 +100,10 @@ final class ChannelTestCLI: AgnesCLIProviding, @unchecked Sendable {
   }
   func channelThreads(executable: URL, channelID: String, includeClosed: Bool) async throws
     -> [ChannelThread]
-  { threads }
+  {
+    if let error = threadsError { throw error }
+    return threads
+  }
   func channelMessages(executable: URL, threadID: String, afterSeq: Int, limit: Int) async throws
     -> ChannelMessagePage
   {
@@ -97,10 +115,14 @@ final class ChannelTestCLI: AgnesCLIProviding, @unchecked Sendable {
   func postChannelMessage(executable: URL, threadID: String, text: String, ask: Bool) async throws
     -> ChannelPostResult
   {
-    locked {
+    let delay = postDelay
+    if delay > 0 { try? await Task.sleep(nanoseconds: delay) }
+    let (result, error) = locked { () -> (ChannelPostResult, Error?) in
       _posts.append((text, ask))
-      return _postResult
+      return (_postResult, _postError)
     }
+    if let error { throw error }
+    return result
   }
   func markChannelThreadRead(executable: URL, threadID: String, seq: Int) async throws
     -> ChannelReadResult
@@ -245,5 +267,94 @@ final class ChannelModelTests: XCTestCase {
     XCTAssertFalse(model.isTrackingTurn)
     XCTAssertNil(model.runningTurn)
     XCTAssertEqual(model.visibleOutcome, .lost(turnID: "turn_2"))
+  }
+
+  func testARefusalThatStoredNothingKeepsTheDraftAndSaysItWasNotPosted() async {
+    let cli = ChannelTestCLI()
+    cli.pages = [ChannelMessagePage(messages: [message(1)], lastSeq: 1)]
+    let model = await openedModel(cli)
+    cli.postError = AgnesCLIError.typed(code: "channel_sealed", message: "channel_sealed")
+    model.draft = "@channel-tester totals?"
+    await model.send()
+    XCTAssertEqual(model.draft, "@channel-tester totals?")
+    XCTAssertEqual(
+      model.actionError, Vocabulary.channelsNotPosted(reason: Vocabulary.channelsReasonSealed))
+
+    cli.postError = ChannelPostRefusal(code: "channel_thread_busy", stored: message(2))
+    await model.send()
+    XCTAssertEqual(model.draft, "")
+    XCTAssertTrue(model.messages.contains { $0.seq == 2 })
+    XCTAssertEqual(
+      model.actionError, Vocabulary.channelsPostedBut(reason: Vocabulary.channelsReasonThreadBusy))
+  }
+
+  func testThePostRefusalSaysStoredOnlyWhenTheCLIReturnsTheStoredMessage() async {
+    let runner = RecordingProcessRunner()
+    runner.exitCode = 1
+    runner.stdout =
+      #"{"error": "channel_thread_busy", "message": {"id": "m5", "seq": 5, "author_kind": "person", "body": "hi"}}"#
+    let client = AgnesCLIClient(runner: runner)
+    do {
+      _ = try await client.postChannelMessage(executable: executable, threadID: "th_1", text: "hi", ask: true)
+      XCTFail("a refused post must throw")
+    } catch let refusal as ChannelPostRefusal {
+      XCTAssertEqual(refusal.code, "channel_thread_busy")
+      XCTAssertEqual(refusal.stored.seq, 5)
+    } catch {
+      XCTFail("expected a stored refusal, got \(error)")
+    }
+
+    runner.stdout = #"{"error": "channel_sealed", "message": "channel_sealed"}"#
+    do {
+      _ = try await client.postChannelMessage(executable: executable, threadID: "th_1", text: "hi", ask: true)
+      XCTFail("a refused post must throw")
+    } catch let error as AgnesCLIError {
+      XCTAssertEqual(error, .typed(code: "channel_sealed", message: "channel_sealed"))
+    } catch {
+      XCTFail("expected a typed error, got \(error)")
+    }
+  }
+
+  func testEditsMadeWhileAPostIsInFlightSurviveIt() async {
+    let cli = ChannelTestCLI()
+    cli.pages = [ChannelMessagePage(messages: [message(1)], lastSeq: 1)]
+    cli.postDelay = 50_000_000
+    let model = await openedModel(cli)
+    model.draft = "First line"
+    let sending = Task { await model.send() }
+    await waitUntil { model.isSending }
+    model.draft = "First line and a follow-up"
+    await sending.value
+    XCTAssertEqual(cli.posts.map(\.text), ["First line"])
+    XCTAssertEqual(model.draft, "and a follow-up")
+    XCTAssertEqual(ChannelModel.remainingDraft(current: "Other text", submitted: "First line"), "Other text")
+  }
+
+  func testATopicClosedByAnotherMemberStaysSelectedAndReadOnly() async {
+    let cli = ChannelTestCLI()
+    cli.pages = [ChannelMessagePage(messages: [message(1)], lastSeq: 1)]
+    let model = await openedModel(cli)
+    cli.threads = []
+    await model.refreshListing()
+    XCTAssertEqual(model.selectedThread?.id, "th_1")
+    XCTAssertTrue(model.threadClosed)
+    XCTAssertTrue(model.isReadOnly)
+    XCTAssertFalse(model.messages.isEmpty)
+  }
+
+  func testAFailedTopicListShowsAnErrorUntilARetrySucceeds() async {
+    let cli = ChannelTestCLI()
+    cli.threadsError = .commandFailed(exitCode: 1, standardError: "boom")
+    let model = ChannelModel(cli: cli, scheduler: ParkedScheduler())
+    await model.open(channelID: "ch_1", executable: executable)
+    XCTAssertEqual(model.listingError, Vocabulary.channelsLoadFailed)
+    XCTAssertFalse(model.hasLoadedThreads)
+
+    cli.threadsError = nil
+    cli.threads = []
+    await model.retryListing()
+    XCTAssertNil(model.listingError)
+    XCTAssertTrue(model.hasLoadedThreads)
+    XCTAssertTrue(model.openThreads.isEmpty)
   }
 }

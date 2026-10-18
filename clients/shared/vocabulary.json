@@ -1946,6 +1946,15 @@
         "selector": null,
         "js": true
       }
+    },
+    "channels.load_failed": {
+      "text": "Could not load this channel. Try again.",
+      "vars": [],
+      "web": {
+        "file": "app/web/static/js/chat_channels.js",
+        "selector": null,
+        "js": true
+      }
     }
   },
   "desktop_only": {
@@ -3931,6 +3940,11 @@
       "text": "Channels could not be loaded.",
       "vars": [],
       "rationale": "The web's rail drops a failed channel list silently; the desktop says so, like its Agents section."
+    },
+    "channels.not_posted": {
+      "text": "Your message was not posted. {reason}",
+      "vars": ["reason"],
+      "rationale": "The web keeps the text in the box and shows only the reason; the desktop says outright that nothing was stored, so a refusal is never mistaken for a posted message."
     }
   }
 }

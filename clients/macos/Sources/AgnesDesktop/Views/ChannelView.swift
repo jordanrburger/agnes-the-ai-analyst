@@ -246,7 +246,20 @@ struct ChannelView: View {
       }
     } else if model.isLoading {
       ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
-    } else if model.channel != nil, model.openThreads.isEmpty {
+    } else if let error = model.listingError {
+      VStack(spacing: 12) {
+        Text(error)
+          .font(AgnesTheme.bodyFont)
+          .foregroundStyle(AgnesTheme.textMuted)
+          .multilineTextAlignment(.center)
+        Button(Vocabulary.desktopRetry) {
+          Task { await model.retryListing() }
+        }
+        .buttonStyle(AgnesSecondaryButtonStyle())
+      }
+      .frame(maxWidth: 420)
+      .frame(maxWidth: .infinity, maxHeight: .infinity)
+    } else if model.hasLoadedThreads, model.openThreads.isEmpty {
       centered(Vocabulary.channelsNoTopics)
     } else if let error = model.actionError {
       centered(error)
@@ -451,15 +464,29 @@ struct ChannelView: View {
     .frame(maxWidth: .infinity, alignment: .leading)
   }
 
+  private static let composerLineHeight: CGFloat = 18
+  private static let composerMinLines: CGFloat = 2
+  private static let composerMaxLines: CGFloat = 8
+
   private var composer: some View {
-    VStack(alignment: .leading, spacing: 6) {
+    VStack(alignment: .leading, spacing: 4) {
       ZStack(alignment: .topLeading) {
+        Text(model.draft.isEmpty ? " " : model.draft + " ")
+          .font(AgnesTheme.font(size: 14))
+          .padding(.horizontal, 5)
+          .lineLimit(Int(Self.composerMaxLines))
+          .fixedSize(horizontal: false, vertical: true)
+          .frame(
+            maxWidth: .infinity,
+            minHeight: Self.composerLineHeight * Self.composerMinLines, alignment: .topLeading
+          )
+          .hidden()
+          .accessibilityHidden(true)
         if model.draft.isEmpty {
           Text(Vocabulary.channelsWriteMessage)
             .font(AgnesTheme.font(size: 14))
             .foregroundStyle(AgnesTheme.textDisabled)
             .padding(.horizontal, 5)
-            .padding(.vertical, 8)
             .allowsHitTesting(false)
         }
         TextEditor(text: $model.draft)
@@ -467,43 +494,64 @@ struct ChannelView: View {
           .foregroundStyle(AgnesTheme.text)
           .scrollContentBackground(.hidden)
           .focused($isComposerFocused)
-          .frame(minHeight: 60, maxHeight: 160)
+          .frame(maxHeight: Self.composerLineHeight * Self.composerMaxLines)
           .accessibilityLabel(Vocabulary.channelsWriteMessage)
       }
-      .padding(8)
-      .background(AgnesTheme.surface, in: RoundedRectangle(cornerRadius: AgnesTheme.cardRadius))
-      .overlay {
-        RoundedRectangle(cornerRadius: AgnesTheme.cardRadius)
-          .stroke(isComposerFocused ? AgnesTheme.assistant : AgnesTheme.assistantLine, lineWidth: 1.5)
-      }
-      HStack(spacing: 12) {
+      HStack(alignment: .center, spacing: 10) {
         if model.channel?.agentSlug?.isEmpty == false {
           Toggle(isOn: $model.askAgent) {
             Text(Vocabulary.channelsAskToggle(agent: model.agentName))
               .font(AgnesTheme.metaFont)
+              .lineLimit(1)
           }
           .toggleStyle(.checkbox)
           .disabled(model.askBlockedReason != nil)
+          .fixedSize()
         }
         Text(model.composerHint)
           .font(AgnesTheme.metaFont)
           .foregroundStyle(AgnesTheme.textMuted)
-          .lineLimit(2)
+          .lineLimit(1)
+          .truncationMode(.tail)
+          .help(model.composerHint)
         Spacer(minLength: 0)
         Button {
           Task { await model.send() }
         } label: {
-          if model.isSending {
-            ProgressView().controlSize(.small)
-          } else {
-            Text(Vocabulary.desktopChatSend)
+          Group {
+            if model.isSending {
+              ProgressView().controlSize(.small)
+            } else {
+              Image(systemName: "arrow.up")
+                .font(AgnesTheme.font(size: 14, weight: .bold))
+                .foregroundStyle(AgnesTheme.actionInk)
+            }
           }
+          .frame(width: 32, height: 32)
+          .background(AgnesTheme.assistant.opacity(model.canSend ? 1 : 0.45), in: Circle())
+          .contentShape(Circle())
         }
-        .buttonStyle(AgnesPrimaryButtonStyle())
+        .buttonStyle(.plain)
         .keyboardShortcut(.return, modifiers: .command)
         .disabled(!model.canSend)
+        .help(Vocabulary.desktopChatSend)
+        .accessibilityLabel(Vocabulary.desktopChatSend)
       }
     }
+    .padding(.leading, 12)
+    .padding(.trailing, 6)
+    .padding(.vertical, 8)
+    .background(AgnesTheme.surface, in: RoundedRectangle(cornerRadius: AgnesTheme.composerRadius))
+    .overlay {
+      RoundedRectangle(cornerRadius: AgnesTheme.composerRadius)
+        .stroke(isComposerFocused ? AgnesTheme.assistant : AgnesTheme.assistantLine, lineWidth: 1.5)
+    }
+    .background {
+      RoundedRectangle(cornerRadius: AgnesTheme.composerRadius + 4)
+        .fill(AgnesTheme.assistant.opacity(isComposerFocused ? 0.14 : 0))
+        .padding(-4)
+    }
+    .animation(.easeOut(duration: 0.12), value: isComposerFocused)
   }
 
   private func errorText(_ text: String) -> some View {

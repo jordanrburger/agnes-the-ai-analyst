@@ -260,6 +260,21 @@ public struct ChannelPostResult: Equatable, Sendable {
   }
 }
 
+public struct ChannelPostRefusal: Error, Equatable, Sendable {
+  public let code: String
+  public let stored: ChannelMessage
+
+  static func decode(_ text: String) -> ChannelPostRefusal? {
+    let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard trimmed.hasPrefix("{"),
+      let value = try? JSONDecoder().decode(JSONValue.self, from: Data(trimmed.utf8)),
+      let code = value["error"]?.stringValue,
+      let stored = ChannelMessage.decode(value["message"])
+    else { return nil }
+    return ChannelPostRefusal(code: code, stored: stored)
+  }
+}
+
 public struct ChannelReadResult: Equatable, Sendable {
   public var readSeq: Int
   public var unread: Int
@@ -323,12 +338,6 @@ public enum ChannelText {
   public static let lockingCodes: Set<String> = [
     "channel_not_found", "thread_not_found", "not_a_member", "channel_scope_not_shared",
     "channel_sealed", "chat_access_denied", "chat_channels_disabled",
-  ]
-
-  public static let storedRefusalCodes: Set<String> = [
-    "channel_thread_busy", "mention_requires_agent_access", "channel_scope_not_shared",
-    "channel_sealed", "agent_not_allowed_in_channels", "channel_agent_unavailable",
-    "concurrency_cap", "chat_disabled", "channel_engine_unsupported", "channel_tools_unavailable",
   ]
 
   public static func reason(_ code: String?) -> String {

@@ -828,7 +828,17 @@ public final class AgnesCLIClient: AgnesCLIProviding, @unchecked Sendable {
     var arguments = ["channel", "post", "--json"]
     if ask { arguments.append("--ask") }
     arguments += ["--", threadID, text]
-    let output = try await run(executable: executable, arguments: arguments)
+    let output = try await run(executable: executable, arguments: arguments, acceptingFailure: true)
+    guard output.exitCode == 0 else {
+      if let refusal = ChannelPostRefusal.decode(output.standardOutput)
+        ?? ChannelPostRefusal.decode(output.standardError)
+      {
+        throw refusal
+      }
+      throw Self.failure(
+        exitCode: output.exitCode, standardError: output.standardError,
+        standardOutput: output.standardOutput)
+    }
     return ChannelPostResult.decode(try AgnesCLIOutputParser.parseValue(output.standardOutput))
   }
 
@@ -858,7 +868,9 @@ public final class AgnesCLIClient: AgnesCLIProviding, @unchecked Sendable {
   /// while a Chat discovery listing hangs left that child running. The
   /// runner keeps a cancel that lands before `Process.run()` and escalates
   /// SIGINT to SIGTERM to SIGKILL on a bounded timer either way.
-  private func run(executable: URL, arguments: [String]) async throws -> AgnesCLIProcessOutput {
+  private func run(executable: URL, arguments: [String], acceptingFailure: Bool = false)
+    async throws -> AgnesCLIProcessOutput
+  {
     try Task.checkCancellation()
     let requestID = UUID()
     let runner = self.runner
@@ -908,7 +920,7 @@ public final class AgnesCLIClient: AgnesCLIProviding, @unchecked Sendable {
         limitBytes: SystemAgnesCLIProcessRunner.defaultStandardErrorLimit
       )
     }
-    guard output.exitCode == 0 else {
+    guard output.exitCode == 0 || acceptingFailure else {
       throw Self.failure(
         exitCode: output.exitCode, standardError: output.standardError,
         standardOutput: output.standardOutput)

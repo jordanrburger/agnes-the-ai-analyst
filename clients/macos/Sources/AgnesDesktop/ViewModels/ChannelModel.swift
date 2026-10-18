@@ -18,6 +18,9 @@ public final class ChannelModel: ObservableObject {
   @Published public private(set) var doneThreads: [ChannelThread]?
   @Published public private(set) var showsDoneThreads = false
   @Published public private(set) var threadID: String?
+  @Published public private(set) var currentThread: ChannelThread?
+  @Published public private(set) var hasLoadedThreads = false
+  @Published public private(set) var listingError: String?
   @Published public private(set) var messages: [ChannelMessage] = []
   @Published public private(set) var threadClosed = false
   @Published public private(set) var readSeq = 0
@@ -68,7 +71,17 @@ public final class ChannelModel: ObservableObject {
 
   public var selectedThread: ChannelThread? {
     guard let threadID else { return nil }
-    return openThreads.first { $0.id == threadID } ?? doneThreads?.first { $0.id == threadID }
+    return listedThread(threadID) ?? (currentThread?.id == threadID ? currentThread : nil)
+  }
+
+  private func listedThread(_ id: String) -> ChannelThread? {
+    openThreads.first { $0.id == id } ?? doneThreads?.first { $0.id == id }
+  }
+
+  static func remainingDraft(current: String, submitted: String) -> String {
+    if current == submitted { return "" }
+    guard current.hasPrefix(submitted) else { return current }
+    return String(current.dropFirst(submitted.count).drop { $0.isWhitespace })
   }
 
   public var agentName: String { channel?.displayAgentName ?? "" }
@@ -151,7 +164,7 @@ public final class ChannelModel: ObservableObject {
 
   public func open(channelID: String, executable: URL?) async {
     self.executable = executable
-    if self.channelID == channelID, lockedReason == nil, channel != nil {
+    if self.channelID == channelID, lockedReason == nil, channel != nil, hasLoadedThreads {
       await refreshListing()
       return
     }
@@ -169,13 +182,20 @@ public final class ChannelModel: ObservableObject {
         executable: executable, channelID: channelID, includeClosed: false)
       guard gen == generation else { return }
       openThreads = threads.filter { !$0.isClosed }
+      hasLoadedThreads = true
+      listingError = nil
       if let first = openThreads.first {
         await selectThread(first.id)
       }
     } catch {
       guard gen == generation else { return }
-      handleLoadFailure(error)
+      handleListingFailure(error)
     }
+  }
+
+  public func retryListing() async {
+    guard let channelID else { return }
+    await open(channelID: channelID, executable: executable)
   }
 
   public func refreshListing() async {
@@ -189,18 +209,50 @@ public final class ChannelModel: ObservableObject {
         executable: executable, channelID: channelID, includeClosed: showsDoneThreads)
       guard gen == generation else { return }
       apply(threads: threads, includesDone: showsDoneThreads)
+      hasLoadedThreads = true
+      listingError = nil
     } catch is CancellationError {
       return
     } catch {
       guard gen == generation else { return }
-      handleLoadFailure(error)
+      if hasLoadedThreads {
+        if handleLock(error) { return }
+        if (error as? AgnesCLIError)?.isAuthenticationFailure == true { onAuthenticationFailure?(error) }
+      } else {
+        handleListingFailure(error)
+      }
     }
   }
 
   private func apply(threads: [ChannelThread], includesDone: Bool) {
     openThreads = threads.filter { !$0.isClosed }
-    if includesDone { doneThreads = threads.filter(\.isClosed) }
-    if let selected = selectedThread { threadClosed = selected.isClosed }
+    let openIDs = Set(openThreads.map(\.id))
+    if includesDone {
+      doneThreads = threads.filter(\.isClosed)
+    } else {
+      doneThreads?.removeAll { openIDs.contains($0.id) }
+    }
+    guard let threadID else { return }
+    if let listed = listedThread(threadID) {
+      currentThread = listed
+      threadClosed = listed.isClosed
+    } else if !includesDone {
+      threadClosed = true
+    }
+  }
+
+  private func handleListingFailure(_ error: Error) {
+    if error is CancellationError { return }
+    if handleLock(error) { return }
+    if (error as? AgnesCLIError)?.isAuthenticationFailure == true {
+      onAuthenticationFailure?(error)
+      return
+    }
+    if case .typed(let code, _) = error as? AgnesCLIError, let known = ChannelText.knownReason(code) {
+      listingError = known
+    } else {
+      listingError = Vocabulary.channelsLoadFailed
+    }
   }
 
   public func toggleDoneThreads() async {
@@ -224,8 +276,10 @@ public final class ChannelModel: ObservableObject {
 
   public func selectThread(_ id: String) async {
     guard lockedReason == nil, let executable else { return }
+    let listed = listedThread(id)
     resetThread()
     threadID = id
+    currentThread = listed
     let gen = generation
     threadClosed = selectedThread?.isClosed ?? false
     readSeq = selectedThread?.readSeq ?? 0
@@ -369,8 +423,14 @@ public final class ChannelModel: ObservableObject {
 
   public var isTrackingTurn: Bool { trackedTurnID != nil }
 
+  private func clearSubmitted(_ submitted: String) {
+    draft = Self.remainingDraft(current: draft, submitted: submitted)
+    if draft.isEmpty { askAgent = false }
+  }
+
   public func send() async {
-    let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+    let submitted = draft
+    let text = submitted.trimmingCharacters(in: .whitespacesAndNewlines)
     guard canSend, let threadID, let executable else { return }
     let ask = ChannelComposer.asksAgent(
       text: text, agentSlug: channel?.agentSlug, askToggle: askAgent && askBlockedReason == nil)
@@ -382,30 +442,28 @@ public final class ChannelModel: ObservableObject {
       let result = try await cli.postChannelMessage(
         executable: executable, threadID: threadID, text: text, ask: ask)
       guard gen == generation else { return }
-      draft = ""
-      askAgent = false
+      clearSubmitted(submitted)
       if let message = result.message { merge([message]) }
       if let turn = result.turn { track(turn) }
       fastUntil = clock().addingTimeInterval(Self.fastPollWindow)
       restartPolling()
     } catch is CancellationError {
       return
+    } catch let refusal as ChannelPostRefusal {
+      guard gen == generation else { return }
+      merge([refusal.stored])
+      clearSubmitted(submitted)
+      actionError = Vocabulary.channelsPostedBut(reason: ChannelText.reason(refusal.code))
+      fastUntil = clock().addingTimeInterval(Self.fastPollWindow)
+      await poll()
+      restartPolling()
     } catch {
       guard gen == generation else { return }
-      if case .typed(let code, _) = error as? AgnesCLIError, ChannelText.storedRefusalCodes.contains(code) {
-        draft = ""
-        askAgent = false
-        actionError = Vocabulary.channelsPostedBut(reason: ChannelText.reason(code))
-        fastUntil = clock().addingTimeInterval(Self.fastPollWindow)
-        await poll()
-        restartPolling()
-        return
-      }
       if (error as? AgnesCLIError)?.isAuthenticationFailure == true {
         onAuthenticationFailure?(error)
       }
       if case .typed(let code, _) = error as? AgnesCLIError, let known = ChannelText.knownReason(code) {
-        actionError = known
+        actionError = Vocabulary.channelsNotPosted(reason: known)
       } else {
         actionError = Vocabulary.channelsSendFailed
       }
@@ -470,6 +528,7 @@ public final class ChannelModel: ObservableObject {
         executable: executable, threadID: threadID, closed: done)
       guard gen == generation, self.threadID == threadID else { return }
       threadClosed = updated.isClosed
+      currentThread = updated
       if updated.isClosed {
         openThreads.removeAll { $0.id == threadID }
         doneThreads = (doneThreads ?? []).filter { $0.id != threadID } + [updated]
@@ -615,6 +674,7 @@ public final class ChannelModel: ObservableObject {
     generation += 1
     stopPolling()
     threadID = nil
+    currentThread = nil
     messages = []
     answerBlocks = [:]
     threadClosed = false
@@ -647,6 +707,8 @@ public final class ChannelModel: ObservableObject {
     openThreads = []
     doneThreads = nil
     showsDoneThreads = false
+    hasLoadedThreads = false
+    listingError = nil
     lockedReason = nil
     topicError = nil
     isLoading = false

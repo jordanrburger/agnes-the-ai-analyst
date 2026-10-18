@@ -371,6 +371,10 @@ A channel view loads `channel show` and the open topics (`channel thread
 list`; Done team topics adds `--closed`). A topic loads its last 100 messages
 (`--after-seq` = message count − 100, pages of 200 until `has_more` is
 false); "Load earlier messages" reads the 100 before the first one shown.
+A failed load of the channel or its topics shows the error with Try again;
+"No team topics yet" appears only after a list that loaded empty. A topic
+that another member marks done while it is open stays selected, read-only
+with Reopen, even with Done team topics collapsed.
 Messages are kept by `seq`, so a page that overlaps what is shown adds
 nothing twice. The agent's answers render through the native Markdown
 renderer; system notes (`turn_failed:<code>` and the like) show as one line.
@@ -392,9 +396,14 @@ it, failed / cancelled / refused shows that outcome (until the server's own
 note for that turn arrives), and three failed status reads or fifteen
 minutes of "running" show that the status could not be read, so the working
 row never spins forever. Stop (`channel turn --stop`) is offered to the
-person who asked and to owners and managers. A refusal that the server says
-still stored the message (busy, no agent access, paused, concurrency cap…)
-clears the draft and says "Your message was posted." with the reason.
+person who asked and to owners and managers. A refused post counts as posted
+only when the CLI's error carries the stored message (its `message` object
+with a `seq`): then the message is shown, the draft is cleared and the topic
+says "Your message was posted." with the reason. Any other refusal keeps the
+draft and says the message was not posted. Only the submitted text is
+cleared, so whatever was typed while the post was in flight stays in the box.
+The message box starts at two lines and grows to eight, with the "Ask
+<agent>" choice, the @ hint and the round Send button on one row under it.
 
 Read acknowledgements follow the same "never more than displayed" rule as
 agent conversations: `channel read <thread> --seq N` with N at most the

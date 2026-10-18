@@ -303,6 +303,7 @@ public enum Vocabulary {
   public static func channelsNoteLead(lead: CustomStringConvertible) -> String {
     "\(lead)."
   }
+  public static let channelsLoadFailed = "Could not load this channel. Try again."
 
   public static let railAdminTag = "Admin"
   public static let desktopAgentsLede = "An agent is a narrower version of the chat in your sidebar: one role, only the data you give it, only the tools you enable — and never more than you can reach yourself. Build one here and try it in Preview before you mark it ready."
@@ -770,6 +771,9 @@ public enum Vocabulary {
   public static let channelsRefreshFailed = "This team topic could not be refreshed. Agnes keeps trying."
   public static let channelsCliUpdate = "Update the Agnes CLI to open channels in the app."
   public static let railChannelsError = "Channels could not be loaded."
+  public static func channelsNotPosted(reason: CustomStringConvertible) -> String {
+    "Your message was not posted. \(reason)"
+  }
 
   /// Spec section 4: the registry a review reads on every addition.
   public static let exceptions: [VocabularyException] = [
@@ -1159,5 +1163,6 @@ public enum Vocabulary {
     VocabularyException(key: "channels.refresh_failed", text: "This team topic could not be refreshed. Agnes keeps trying.", rationale: "The web retries its poll silently; the desktop names a refresh that keeps failing so stale messages are not mistaken for current ones."),
     VocabularyException(key: "channels.cli_update", text: "Update the Agnes CLI to open channels in the app.", rationale: "Shown only by the desktop when the installed CLI predates `agnes channel`; the web has no CLI."),
     VocabularyException(key: "rail.channels_error", text: "Channels could not be loaded.", rationale: "The web's rail drops a failed channel list silently; the desktop says so, like its Agents section."),
+    VocabularyException(key: "channels.not_posted", text: "Your message was not posted. {reason}", rationale: "The web keeps the text in the box and shows only the reason; the desktop says outright that nothing was stored, so a refusal is never mistaken for a posted message."),
   ]
 }
