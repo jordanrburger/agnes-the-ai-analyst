@@ -14,6 +14,7 @@ struct ContentView: View {
   @ObservedObject private var chatDashboard: ChatDashboardModel
   @ObservedObject private var agentConversations: AgentConversationsModel
   @ObservedObject private var inbox: InboxModel
+  @ObservedObject private var artifacts: ArtifactsModel
   @StateObject private var coordinator: RefreshCoordinator
   /// The actual `NSWindow` hosting this view, captured via
   /// `WindowAccessor` below — never assumed from the window's `id`/title
@@ -33,6 +34,7 @@ struct ContentView: View {
     chatDashboard = workspace.dashboard
     agentConversations = workspace.agentConversations
     inbox = workspace.inbox
+    artifacts = workspace.artifacts
     // Spec 3.9: one coordinator owns every refresh trigger (foreground, the
     // visible timer, a mutation, a browser jump returning focus, a
     // workspace change) so no screen has to invent its own — see
@@ -41,14 +43,15 @@ struct ContentView: View {
       wrappedValue: RefreshCoordinator(
         account: account, library: workspace.library, agents: workspace.agents,
         chats: workspace.chats, dashboard: workspace.dashboard, chat: chat, app: model,
-        agentConversations: workspace.agentConversations, inbox: workspace.inbox))
+        agentConversations: workspace.agentConversations, inbox: workspace.inbox,
+        artifacts: workspace.artifacts))
   }
 
   var body: some View {
     HStack(spacing: 0) {
       RailView(
         app: model, chat: chat, account: account, coordinator: coordinator,
-        agentConversations: agentConversations, inbox: inbox)
+        agentConversations: agentConversations, inbox: inbox, artifacts: artifacts)
       Divider().overlay(AgnesTheme.border)
 
       Group {
@@ -72,6 +75,7 @@ struct ContentView: View {
       chatDashboard.onAuthenticationFailure = { error in account.handle(error) }
       agentConversations.onAuthenticationFailure = { error in account.handle(error) }
       inbox.onAuthenticationFailure = { error in account.handle(error) }
+      artifacts.onAuthenticationFailure = { error in account.handle(error) }
       coordinator.attach()
       await model.bootstrap()
       await account.bootstrap(executable: model.executableURL)
@@ -138,6 +142,8 @@ struct ContentView: View {
       InboxView(
         model: inbox, app: model, chat: chat, account: account,
         agentConversations: agentConversations)
+    case .artifacts:
+      ArtifactsView(model: artifacts, app: model, account: account)
     }
   }
 }

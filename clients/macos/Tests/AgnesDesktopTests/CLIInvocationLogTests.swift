@@ -50,6 +50,16 @@ final class CLIInvocationLogTests: XCTestCase {
     XCTAssertEqual(
       terminated.arguments,
       ["agent", "instructions", "edit", "--json", "--", "sales", "i_1", "<redacted:5 chars>"])
+
+    let comment = CLIRedaction.redact(
+      arguments: ["artifact", "comment", "--body=Looks wrong", "--thread", "t_1", "--json", "--", "a_1"])
+    XCTAssertFalse(comment.arguments.contains { $0.contains("Looks wrong") })
+    XCTAssertEqual(comment.arguments[2], "--body=<redacted:11 chars>")
+    XCTAssertEqual(CLIRedaction.operation(for: comment.arguments), "artifact comment")
+
+    let artifactSearch = CLIRedaction.redact(
+      arguments: ["artifact", "list", "--view", "all", "--envelope", "--json", "--", "board pack"])
+    XCTAssertEqual(artifactSearch.arguments.last, "<redacted:10 chars>")
   }
 
   func testStandardErrorIsRedactedAndCappedBeforeItIsKept() throws {

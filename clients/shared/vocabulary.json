@@ -15,6 +15,7 @@
     "build_agent_template": "/skills?type=agent",
     "inbox": "/inbox",
     "artifacts": "/artifacts",
+    "artifacts_new": "/artifacts?new=1",
     "apps": "/apps",
     "wallet": "/wallet",
     "agents": "/agents",
@@ -2900,6 +2901,336 @@
       "text": "Unread",
       "vars": [],
       "rationale": "The desktop rail's Agents section (agent conversations and topics); the web rail renders it from JS without a catalogued string."
+    },
+    "artifacts.access_everyone": {
+      "text": "Everyone",
+      "vars": [],
+      "rationale": "The native Artifacts page, mirroring web/src/features/artifacts-filters (the React /artifacts page, not a Jinja template the rendered check covers)."
+    },
+    "artifacts.access_private": {
+      "text": "Private",
+      "vars": [],
+      "rationale": "The native Artifacts page, mirroring web/src/features/artifacts-filters (the React /artifacts page, not a Jinja template the rendered check covers)."
+    },
+    "artifacts.access_public": {
+      "text": "Public link",
+      "vars": [],
+      "rationale": "The native Artifacts page, mirroring web/src/features/artifacts-filters (the React /artifacts page, not a Jinja template the rendered check covers)."
+    },
+    "artifacts.access_selected": {
+      "text": "Selected",
+      "vars": [],
+      "rationale": "The native Artifacts page, mirroring web/src/features/artifacts-filters (the React /artifacts page, not a Jinja template the rendered check covers)."
+    },
+    "artifacts.clear_filters": {
+      "text": "Clear all filters",
+      "vars": [],
+      "rationale": "The native Artifacts page, mirroring web/src/features/artifacts-filters (the React /artifacts page, not a Jinja template the rendered check covers)."
+    },
+    "artifacts.clear_search": {
+      "text": "Clear search",
+      "vars": [],
+      "rationale": "The native Artifacts page, mirroring web/src/features/artifacts-filters (the React /artifacts page, not a Jinja template the rendered check covers)."
+    },
+    "artifacts.comment_addressed": {
+      "text": "Addressed",
+      "vars": [],
+      "rationale": "The native artifact detail sheet; the web reads an artifact on its reader host, which has no catalogued string."
+    },
+    "artifacts.comment_author_fallback": {
+      "text": "A reader",
+      "vars": [],
+      "rationale": "The native artifact detail sheet; the web reads an artifact on its reader host, which has no catalogued string."
+    },
+    "artifacts.comment_dismissed": {
+      "text": "Dismissed",
+      "vars": [],
+      "rationale": "The native artifact detail sheet; the web reads an artifact on its reader host, which has no catalogued string."
+    },
+    "artifacts.comment_placeholder": {
+      "text": "Add a comment",
+      "vars": [],
+      "rationale": "The native artifact detail sheet; the web reads an artifact on its reader host, which has no catalogued string."
+    },
+    "artifacts.comments_closed": {
+      "text": "Comments are closed on this artifact.",
+      "vars": [],
+      "rationale": "The native artifact detail sheet; the web reads an artifact on its reader host, which has no catalogued string."
+    },
+    "artifacts.comments_empty": {
+      "text": "No comments yet.",
+      "vars": [],
+      "rationale": "The native artifact detail sheet; the web reads an artifact on its reader host, which has no catalogued string."
+    },
+    "artifacts.detail_load_failed": {
+      "text": "This artifact could not be loaded.",
+      "vars": [],
+      "rationale": "The native artifact detail sheet; the web reads an artifact on its reader host, which has no catalogued string."
+    },
+    "artifacts.empty_all": {
+      "text": "No artifacts yet. An artifact is a document or page you or your assistant publish at a stable link, for others to read, comment on and build on.",
+      "vars": [],
+      "rationale": "The native Artifacts page, mirroring web/src/features/artifacts-filters (the React /artifacts page, not a Jinja template the rendered check covers)."
+    },
+    "artifacts.empty_mine": {
+      "text": "You have not made any artifacts yet.",
+      "vars": [],
+      "rationale": "The native Artifacts page, mirroring web/src/features/artifacts-filters (the React /artifacts page, not a Jinja template the rendered check covers)."
+    },
+    "artifacts.empty_shared": {
+      "text": "Nothing has been sent to you or your groups yet. Artifacts everyone can open are in All I can see.",
+      "vars": [],
+      "rationale": "The native Artifacts page, mirroring web/src/features/artifacts-filters (the React /artifacts page, not a Jinja template the rendered check covers)."
+    },
+    "artifacts.empty_watching": {
+      "text": "You are not watching anything yet. Open an artifact and choose Watch to hear about its new versions and comments.",
+      "vars": [],
+      "rationale": "The native Artifacts page, mirroring web/src/features/artifacts-filters (the React /artifacts page, not a Jinja template the rendered check covers)."
+    },
+    "artifacts.load_failed": {
+      "text": "Artifacts could not be loaded.",
+      "vars": [],
+      "rationale": "The native Artifacts page, mirroring web/src/features/artifacts-filters (the React /artifacts page, not a Jinja template the rendered check covers)."
+    },
+    "artifacts.load_more": {
+      "text": "Load more",
+      "vars": [],
+      "rationale": "The native Artifacts page, mirroring web/src/features/artifacts-filters (the React /artifacts page, not a Jinja template the rendered check covers)."
+    },
+    "artifacts.new_artifact": {
+      "text": "New artifact",
+      "vars": [],
+      "rationale": "The native Artifacts page, mirroring web/src/features/artifacts-filters (the React /artifacts page, not a Jinja template the rendered check covers)."
+    },
+    "artifacts.no_versions": {
+      "text": "No versions yet.",
+      "vars": [],
+      "rationale": "The native artifact detail sheet; the web reads an artifact on its reader host, which has no catalogued string."
+    },
+    "artifacts.nothing_matches": {
+      "text": "Nothing matches \u201c{term}\u201d in {place}.",
+      "vars": ["term", "place"],
+      "rationale": "The native Artifacts page, mirroring web/src/features/artifacts-filters (the React /artifacts page, not a Jinja template the rendered check covers)."
+    },
+    "artifacts.nothing_matches_filters": {
+      "text": "No artifacts match these filters in {place}.",
+      "vars": ["place"],
+      "rationale": "The native Artifacts page, mirroring web/src/features/artifacts-filters (the React /artifacts page, not a Jinja template the rendered check covers)."
+    },
+    "artifacts.open_comments": {
+      "text": "{count} open comments",
+      "vars": ["count"],
+      "rationale": "The native Artifacts page, mirroring web/src/features/artifacts-filters (the React /artifacts page, not a Jinja template the rendered check covers)."
+    },
+    "artifacts.open_in_browser": {
+      "text": "Open Artifacts in your browser",
+      "vars": [],
+      "rationale": "The native Artifacts page, mirroring web/src/features/artifacts-filters (the React /artifacts page, not a Jinja template the rendered check covers)."
+    },
+    "artifacts.post_comment": {
+      "text": "Comment",
+      "vars": [],
+      "rationale": "The native artifact detail sheet; the web reads an artifact on its reader host, which has no catalogued string."
+    },
+    "artifacts.post_reply": {
+      "text": "Reply",
+      "vars": [],
+      "rationale": "The native artifact detail sheet; the web reads an artifact on its reader host, which has no catalogued string."
+    },
+    "artifacts.search_placeholder": {
+      "text": "Search artifacts",
+      "vars": [],
+      "rationale": "The native Artifacts page, mirroring web/src/features/artifacts-filters (the React /artifacts page, not a Jinja template the rendered check covers)."
+    },
+    "artifacts.see_all": {
+      "text": "See all I can see",
+      "vars": [],
+      "rationale": "The native Artifacts page, mirroring web/src/features/artifacts-filters (the React /artifacts page, not a Jinja template the rendered check covers)."
+    },
+    "artifacts.shown_of_total": {
+      "text": "{shown} of {total}",
+      "vars": ["shown", "total"],
+      "rationale": "The native Artifacts page, mirroring web/src/features/artifacts-filters (the React /artifacts page, not a Jinja template the rendered check covers)."
+    },
+    "artifacts.sort_created": {
+      "text": "Created",
+      "vars": [],
+      "rationale": "The native Artifacts page, mirroring web/src/features/artifacts-filters (the React /artifacts page, not a Jinja template the rendered check covers)."
+    },
+    "artifacts.sort_label": {
+      "text": "Sort",
+      "vars": [],
+      "rationale": "The native Artifacts page, mirroring web/src/features/artifacts-filters (the React /artifacts page, not a Jinja template the rendered check covers)."
+    },
+    "artifacts.sort_title": {
+      "text": "Title",
+      "vars": [],
+      "rationale": "The native Artifacts page, mirroring web/src/features/artifacts-filters (the React /artifacts page, not a Jinja template the rendered check covers)."
+    },
+    "artifacts.sort_updated": {
+      "text": "Last updated",
+      "vars": [],
+      "rationale": "The native Artifacts page, mirroring web/src/features/artifacts-filters (the React /artifacts page, not a Jinja template the rendered check covers)."
+    },
+    "artifacts.status_any": {
+      "text": "Any status",
+      "vars": [],
+      "rationale": "The native Artifacts page, mirroring web/src/features/artifacts-filters (the React /artifacts page, not a Jinja template the rendered check covers)."
+    },
+    "artifacts.status_draft": {
+      "text": "Draft",
+      "vars": [],
+      "rationale": "The native Artifacts page, mirroring web/src/features/artifacts-filters (the React /artifacts page, not a Jinja template the rendered check covers)."
+    },
+    "artifacts.status_final": {
+      "text": "Final",
+      "vars": [],
+      "rationale": "The native Artifacts page, mirroring web/src/features/artifacts-filters (the React /artifacts page, not a Jinja template the rendered check covers)."
+    },
+    "artifacts.status_label": {
+      "text": "Status",
+      "vars": [],
+      "rationale": "The native Artifacts page, mirroring web/src/features/artifacts-filters (the React /artifacts page, not a Jinja template the rendered check covers)."
+    },
+    "artifacts.stop_watching": {
+      "text": "Stop watching",
+      "vars": [],
+      "rationale": "The native artifact detail sheet; the web reads an artifact on its reader host, which has no catalogued string."
+    },
+    "artifacts.tab_comments": {
+      "text": "Comments",
+      "vars": [],
+      "rationale": "The native artifact detail sheet; the web reads an artifact on its reader host, which has no catalogued string."
+    },
+    "artifacts.tab_overview": {
+      "text": "Overview",
+      "vars": [],
+      "rationale": "The native artifact detail sheet; the web reads an artifact on its reader host, which has no catalogued string."
+    },
+    "artifacts.tab_text": {
+      "text": "Read as text",
+      "vars": [],
+      "rationale": "The native artifact detail sheet; the web reads an artifact on its reader host, which has no catalogued string."
+    },
+    "artifacts.text_empty": {
+      "text": "This artifact has no text to show.",
+      "vars": [],
+      "rationale": "The native artifact detail sheet; the web reads an artifact on its reader host, which has no catalogued string."
+    },
+    "artifacts.text_notice": {
+      "text": "A text view of this artifact. Charts, layout and live data show only when you open it.",
+      "vars": [],
+      "rationale": "The native artifact detail sheet; the web reads an artifact on its reader host, which has no catalogued string."
+    },
+    "artifacts.text_truncated": {
+      "text": "This is the first part of the text. Open the artifact to read all of it.",
+      "vars": [],
+      "rationale": "The native artifact detail sheet; the web reads an artifact on its reader host, which has no catalogued string."
+    },
+    "artifacts.unavailable": {
+      "text": "Artifacts are not available here",
+      "vars": [],
+      "rationale": "The native Artifacts page, mirroring web/src/features/artifacts-filters (the React /artifacts page, not a Jinja template the rendered check covers)."
+    },
+    "artifacts.unavailable_lede": {
+      "text": "This Agnes server keeps artifacts only on a Postgres backend. Ask your administrator.",
+      "vars": [],
+      "rationale": "The native Artifacts page, mirroring web/src/features/artifacts-filters (the React /artifacts page, not a Jinja template the rendered check covers)."
+    },
+    "artifacts.update_cli_lede": {
+      "text": "This Agnes CLI cannot list artifacts for the app yet. Update it, or open Artifacts in your browser.",
+      "vars": [],
+      "rationale": "The native Artifacts page, mirroring web/src/features/artifacts-filters (the React /artifacts page, not a Jinja template the rendered check covers)."
+    },
+    "artifacts.updated": {
+      "text": "Updated",
+      "vars": [],
+      "rationale": "The native artifact detail sheet; the web reads an artifact on its reader host, which has no catalogued string."
+    },
+    "artifacts.version_current": {
+      "text": "Current",
+      "vars": [],
+      "rationale": "The native artifact detail sheet; the web reads an artifact on its reader host, which has no catalogued string."
+    },
+    "artifacts.version_number": {
+      "text": "v{number}",
+      "vars": ["number"],
+      "rationale": "The native artifact detail sheet; the web reads an artifact on its reader host, which has no catalogued string."
+    },
+    "artifacts.versions": {
+      "text": "Versions",
+      "vars": [],
+      "rationale": "The native artifact detail sheet; the web reads an artifact on its reader host, which has no catalogued string."
+    },
+    "artifacts.view_all": {
+      "text": "All I can see",
+      "vars": [],
+      "rationale": "The native Artifacts page, mirroring web/src/features/artifacts-filters (the React /artifacts page, not a Jinja template the rendered check covers)."
+    },
+    "artifacts.view_mine": {
+      "text": "My work",
+      "vars": [],
+      "rationale": "The native Artifacts page, mirroring web/src/features/artifacts-filters (the React /artifacts page, not a Jinja template the rendered check covers)."
+    },
+    "artifacts.view_shared": {
+      "text": "Sent to me",
+      "vars": [],
+      "rationale": "The native Artifacts page, mirroring web/src/features/artifacts-filters (the React /artifacts page, not a Jinja template the rendered check covers)."
+    },
+    "artifacts.view_watching": {
+      "text": "Watching",
+      "vars": [],
+      "rationale": "The native Artifacts page, mirroring web/src/features/artifacts-filters (the React /artifacts page, not a Jinja template the rendered check covers)."
+    },
+    "artifacts.views_label": {
+      "text": "Show",
+      "vars": [],
+      "rationale": "The native Artifacts page, mirroring web/src/features/artifacts-filters (the React /artifacts page, not a Jinja template the rendered check covers)."
+    },
+    "artifacts.watch": {
+      "text": "Watch",
+      "vars": [],
+      "rationale": "The native artifact detail sheet; the web reads an artifact on its reader host, which has no catalogued string."
+    },
+    "artifacts.watch_help": {
+      "text": "Hear about its new versions and comments where your watches go.",
+      "vars": [],
+      "rationale": "The native artifact detail sheet; the web reads an artifact on its reader host, which has no catalogued string."
+    },
+    "artifacts.watch_needs_channel": {
+      "text": "Choose where changes go first. You set that up once, on My watches.",
+      "vars": [],
+      "rationale": "The native artifact detail sheet; the web reads an artifact on its reader host, which has no catalogued string."
+    },
+    "artifacts.comments_reload": {
+      "text": "Reload comments",
+      "vars": [],
+      "rationale": "The native artifact detail sheet; the web reads an artifact on its reader host, which has no catalogued string."
+    },
+    "artifacts.comments_reload_failed": {
+      "text": "Your comment was posted, but the comments could not be reloaded.",
+      "vars": [],
+      "rationale": "The native artifact detail sheet; the web reads an artifact on its reader host, which has no catalogued string."
+    },
+    "artifacts.versions_load_failed": {
+      "text": "The versions could not be loaded.",
+      "vars": [],
+      "rationale": "The native artifact detail sheet; the web reads an artifact on its reader host, which has no catalogued string."
+    },
+    "artifacts.comments_load_failed": {
+      "text": "The comments could not be loaded.",
+      "vars": [],
+      "rationale": "The native artifact detail sheet; the web reads an artifact on its reader host, which has no catalogued string."
+    },
+    "artifacts.text_newer_version": {
+      "text": "The current version of this artifact has changed.",
+      "vars": [],
+      "rationale": "The native artifact detail sheet; the web reads an artifact on its reader host, which has no catalogued string."
+    },
+    "artifacts.reload_text": {
+      "text": "Reload",
+      "vars": [],
+      "rationale": "The native artifact detail sheet; the web reads an artifact on its reader host, which has no catalogued string."
     }
   }
 }

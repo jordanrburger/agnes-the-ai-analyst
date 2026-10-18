@@ -156,7 +156,13 @@ final class VocabularyTests: XCTestCase {
       // two independent lists, one word. Both are desktop_only since
       // the main merge (the web pages page by cursor without a "Load
       // more" control of their own).
-      ["desktop_only:chats.load_more", "desktop_only:library.load_more"],
+      [
+        "desktop_only:artifacts.load_more", "desktop_only:chats.load_more",
+        "desktop_only:library.load_more",
+      ],
+      ["desktop_only:artifacts.sort_title", "desktop_only:chats.column_title"],
+      ["desktop_only:artifacts.comment_dismissed", "desktop_only:chat.question_dismissed"],
+      ["desktop_only:artifacts.watch", "desktop_only:inbox.kind_watch"],
       // The Agents card's "Shared with you" lock badge and the Library
       // ownership filter's "Shared with you" chip (the web's own
       // `_OWNERSHIP_LABELS['shared_with_me']`) are the same relationship

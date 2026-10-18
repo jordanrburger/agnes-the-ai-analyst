@@ -8,6 +8,7 @@ final class WorkspaceModels: ObservableObject {
   let dashboard: ChatDashboardModel
   let agentConversations: AgentConversationsModel
   let inbox: InboxModel
+  let artifacts: ArtifactsModel
 
   init(
     library: LibraryBrowseModel = LibraryBrowseModel(),
@@ -15,7 +16,8 @@ final class WorkspaceModels: ObservableObject {
     chats: ChatsBrowseModel = ChatsBrowseModel(),
     dashboard: ChatDashboardModel = ChatDashboardModel(),
     agentConversations: AgentConversationsModel = AgentConversationsModel(),
-    inbox: InboxModel = InboxModel()
+    inbox: InboxModel = InboxModel(),
+    artifacts: ArtifactsModel = ArtifactsModel()
   ) {
     self.library = library
     self.agents = agents
@@ -23,5 +25,6 @@ final class WorkspaceModels: ObservableObject {
     self.dashboard = dashboard
     self.agentConversations = agentConversations
     self.inbox = inbox
+    self.artifacts = artifacts
   }
 }

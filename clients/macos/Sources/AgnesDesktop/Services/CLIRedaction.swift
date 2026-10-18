@@ -6,7 +6,9 @@ enum CLIRedaction {
     ["agent", "instructions", "list"], ["agent", "instructions", "remove"],
     ["agent", "instructions", "undo"],
     ["agent", "instructions"], ["agent", "list"], ["agent", "usage"],
-    ["artifact", "comment"], ["artifact", "list"], ["artifact", "read"], ["artifact", "show"],
+    ["artifact", "channel", "list"], ["artifact", "comments"], ["artifact", "comment"],
+    ["artifact", "list"], ["artifact", "read"], ["artifact", "show"], ["artifact", "versions"],
+    ["artifact", "watch", "add"], ["artifact", "watch", "list"], ["artifact", "watch", "remove"],
     ["auth", "login"], ["auth", "logout"], ["auth", "status"],
     ["channel", "post"], ["channel", "rail"], ["channel", "turn"],
     ["chat", "conversation", "read"], ["chat", "conversations"],
@@ -33,11 +35,14 @@ enum CLIRedaction {
   static let contentPositionalsAfter: [String: Int] = [
     "chat sessions rename": 1, "chat topic new": 1, "chat topic rename": 1,
     "agent instructions add": 1, "agent instructions edit": 2, "channel post": 1,
-    "artifact comment": 1, "library upload": 0,
+    "artifact comment": 1, "library upload": 0, "artifact show": 1, "artifact versions": 1,
+    "artifact comments": 1, "artifact read": 1, "artifact watch add": 1, "artifact watch list": 1,
+    "artifact watch remove": 2,
   ]
 
   static let mutatingOperations: Set<String> = [
     "agent instructions", "agent instructions add", "agent instructions edit", "artifact comment",
+    "artifact watch add", "artifact watch remove",
     "auth login", "auth logout", "channel post", "chat", "chat conversation read",
     "chat topic new", "chat topic rename", "chat topic close", "chat topic reopen",
     "agent instructions remove", "agent instructions undo",
@@ -177,7 +182,9 @@ enum CLIRedaction {
   static let sensitiveKeys: Set<String> = [
     "token", "secret", "password", "api_key", "apikey", "authorization", "cookie", "content",
     "text", "body", "prompt", "message", "delta", "answer", "markdown", "html", "value",
-    "path", "name", "filename", "file_name", "title", "snippet", "query",
+    "path", "name", "filename", "file_name", "title", "snippet", "query", "head_summary",
+    "summary", "search_snippet", "artifact_title", "status_note", "note", "exact", "prefix",
+    "suffix", "url",
   ]
 
   static func redact(json: JSONValue, secrets: [String]) -> JSONValue {
