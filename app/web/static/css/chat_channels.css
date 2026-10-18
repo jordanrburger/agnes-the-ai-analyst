@@ -275,6 +275,7 @@
 @media (prefers-reduced-motion: reduce) {
   .cc-msg.is-new {
     animation: none;
+    background: color-mix(in srgb, var(--ds-primary) 7%, transparent);
   }
 }
 
@@ -428,7 +429,8 @@
 
 .cc-box:focus-within {
   border-color: var(--ds-assistant);
-  box-shadow: 0 0 0 4px color-mix(in srgb, var(--ds-assistant) 14%, transparent);
+  outline: var(--ds-focus-outline);
+  outline-offset: var(--ds-focus-outline-offset);
 }
 
 .cc-composer textarea {
@@ -448,40 +450,6 @@
   field-sizing: content;
   min-height: 20px;
   max-height: 160px;
-}
-
-.cc-send {
-  flex: 0 0 auto;
-  display: grid;
-  place-items: center;
-  width: 36px;
-  height: 36px;
-  padding: 0;
-  border: 0;
-  border-radius: var(--ds-radius-pill, 999px);
-  background: var(--ds-assistant);
-  color: var(--ds-text-inverse);
-  cursor: pointer;
-  transition: background 0.15s;
-}
-
-.cc-send:hover {
-  background: var(--ds-assistant-dark);
-}
-
-.cc-send:focus-visible {
-  outline: var(--ds-focus-outline);
-  outline-offset: var(--ds-focus-outline-offset);
-}
-
-.cc-send:disabled {
-  opacity: 0.45;
-  cursor: not-allowed;
-}
-
-.cc-send svg {
-  width: 18px;
-  height: 18px;
 }
 
 .cc-new-thread input:focus-visible,

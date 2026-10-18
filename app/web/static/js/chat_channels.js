@@ -1192,10 +1192,7 @@
         probeAgentPanel(tok);
         return true;
       });
-      S.channelReady = channelP.then(
-        () => undefined,
-        () => undefined
-      );
+      S.channelReady = channelP;
       const threadsP = loadThreads(tok);
       loadMembers(tok);
       if (preferThreadId) {
@@ -1216,6 +1213,7 @@
       }
     } catch (err) {
       if (!freshChannel(tok)) return;
+      clearChildren(el("cc-messages"));
       showFailure(err);
     }
   }
@@ -1603,7 +1601,7 @@
   el("cc-input").addEventListener("keydown", (event) => {
     onMenuKey(event);
     if (event.defaultPrevented) return;
-    if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
+    if (event.key === "Enter" && !event.shiftKey && !event.isComposing && event.keyCode !== 229) {
       event.preventDefault();
       el("cc-composer").requestSubmit();
     }
