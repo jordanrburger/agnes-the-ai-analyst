@@ -520,7 +520,7 @@ def _aware(value: Any) -> datetime | None:
             moment = datetime.fromisoformat(str(value))
         except (TypeError, ValueError):
             return None
-    return moment if moment.tzinfo else moment.replace(tzinfo=UTC)
+    return moment.astimezone(UTC) if moment.tzinfo else moment.replace(tzinfo=UTC)
 
 
 def _curated_authors(plugins: list[dict], marketplace_names: dict[str, str]) -> dict[str, str]:
@@ -531,14 +531,19 @@ def _curated_authors(plugins: list[dict], marketplace_names: dict[str, str]) -> 
     return {name: next(iter(found)) for name, found in labels.items() if len(found) == 1 and "" not in found}
 
 
+def _store_synthetic(row: dict) -> str | None:
+    if row.get("source") != "flea":
+        return None
+    return row.get("ref_id") or str(row["skill_name"]).split(":", 1)[-1]
+
+
 def _skill_author(row: dict, store_by_synthetic: dict[str, dict], curated: dict[str, str], person) -> str:
     source, ref_id = row.get("source"), row.get("ref_id")
     if source == "curated" and ref_id:
         return curated.get(ref_id, UNKNOWN_AUTHOR)
-    if source == "flea":
-        entity = store_by_synthetic.get(ref_id or str(row["skill_name"]).split(":", 1)[-1])
-        if entity:
-            return person(entity["owner_user_id"], entity["owner_username"])
+    entity = store_by_synthetic.get(_store_synthetic(row) or "")
+    if entity:
+        return person(entity["owner_user_id"], entity["owner_username"])
     return UNKNOWN_AUTHOR
 
 
@@ -585,10 +590,14 @@ def build_activity_skills(period_days: int) -> dict | None:
     since = period_start(period_days)
     try:
         top = usage_repo().activity_top_skills(since, limit=_SKILLS_TOP_N)
-        entities = store_entities_repo().list_contribution_facts()
+        synthetic_names = sorted({name for name in map(_store_synthetic, top) if name})
+        entities = store_entities_repo().list_contribution_facts(since, synthetic_names)
         plugins = marketplace_plugins_repo().list_all()
         registries = marketplace_registry_repo().list_all()
-        info_by_id = {u["id"]: {"email": u.get("email"), "name": u.get("name")} for u in users_repo().list_all()}
+        user_ids = {e["owner_user_id"] for e in entities} | {
+            v["created_by"] for e in entities for v in e.get("version_history") or [] if v.get("created_by")
+        }
+        info_by_id = users_repo().get_info_by_ids(sorted(user_ids))
     except Exception:
         logger.warning("could not build the activity skills section", exc_info=True)
         return {"state": "unavailable", "top_skills": [], "weeks": [], "contributors": []}

@@ -682,7 +682,10 @@
         </div>
       </div>
       <div class="dsec-body">
-        {% if activity_skills.state == 'ready' and activity_skills.contributors %}
+        {% if activity_skills.state == 'unavailable' %}
+        <div class="dsec-empty"><strong>Contribution is unavailable right now</strong>
+          Something went wrong reading this period's skill activity. Try again in a moment.</div>
+        {% elif activity_skills.contributors %}
         {% set _wtop = namespace(v=1) %}
         {% for week in activity_skills.weeks %}{% if week.new + week.updates > _wtop.v %}{% set _wtop.v = week.new + week.updates %}{% endif %}{% endfor %}
         <div class="act-team-list">

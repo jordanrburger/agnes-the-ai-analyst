@@ -874,7 +874,9 @@ const skillColumns: Column<ActivitySkills['top_skills'][number]>[] = [
   { id: 'users', header: 'Users', cell: (row) => number.format(row.users) },
 ]
 
-const contributorColumns: Column<ActivitySkills['contributors'][number]>[] = [
+type ContributorRow = ActivitySkills['contributors'][number] & { position: number }
+
+const contributorColumns: Column<ContributorRow>[] = [
   { id: 'author', header: 'Author', cell: (row) => <strong>{row.author}</strong> },
   { id: 'new', header: 'New', cell: (row) => number.format(row.new) },
   { id: 'updates', header: 'Updates', cell: (row) => number.format(row.updates) },
@@ -942,8 +944,8 @@ function skillsSections(skills: ActivitySkills, days: number): DetailSection[] {
             />
             <IndexBody
               columns={contributorColumns}
-              rows={skills.contributors}
-              rowKey={(row) => row.author}
+              rows={skills.contributors.map((row, position) => ({ ...row, position }))}
+              rowKey={(row) => String(row.position)}
               state="ready"
               tableClassName="ds-table"
               messages={{ loading: 'Loading contributors…', empty: 'No contributors yet.' }}

@@ -428,6 +428,12 @@ def _seed_skill_event(conn, n, skill, source, ref_id, user_id, occurred_at):
 
 class TestBuildActivitySkills:
 
+    def test_initial_import_exclusion_compares_utc_days(self):
+        since = datetime(2026, 10, 1, tzinfo=UTC)
+        plugin = {"marketplace_id": "m", "author_name": "A", "created_at": "2026-10-11T00:45:00+02:00"}
+        registry = {"id": "m", "registered_at": "2026-10-10T22:30:00+00:00"}
+        assert act._contributions(since, [], [plugin], [registry], lambda *_: "A") == []
+
     def test_switch_off_returns_none(self, conn, monkeypatch):
         monkeypatch.delenv("AGNES_ACTIVITY_LEADERBOARD", raising=False)
         assert act.build_activity_skills(30) is None

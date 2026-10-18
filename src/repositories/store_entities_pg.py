@@ -837,14 +837,18 @@ class StoreEntitiesPgRepository:
             ).all()
         return [(r[0], r[1], r[2]) for r in rows]
 
-    def list_contribution_facts(self) -> list[dict[str, Any]]:
+    def list_contribution_facts(self, since: datetime, synthetic_names: List[str]) -> list[dict[str, Any]]:
         with self._engine.connect() as conn:
             result = conn.execute(
                 sa.text(
                     "SELECT id, type, synthetic_name, owner_user_id, owner_username, created_at, version_history"
                     " FROM store_entities"
-                    " WHERE visibility_status IN ('approved', 'hidden', 'archived') ORDER BY id"
-                )
+                    " WHERE visibility_status IN ('approved', 'hidden', 'archived')"
+                    " AND (created_at >= :since OR updated_at >= :since"
+                    " OR synthetic_name = ANY(CAST(:names AS TEXT[])))"
+                    " ORDER BY id"
+                ),
+                {"since": since, "names": list(synthetic_names)},
             )
             rows = result.mappings().all()
         return [self._normalize_row(dict(r)) for r in rows]

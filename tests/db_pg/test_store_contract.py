@@ -373,8 +373,10 @@ def test_list_contribution_facts_carries_owner_and_version_uploads(store_repos):
     repos["entities"].append_version_history(
         "entity-live", version_hash="v2", sha256=None, size=None, submission_id=None, created_by="user-2"
     )
+    past = datetime.now(UTC) - timedelta(days=1)
+    future = datetime.now(UTC) + timedelta(days=1)
 
-    rows = repos["entities"].list_contribution_facts()
+    rows = repos["entities"].list_contribution_facts(past, [])
 
     assert [(r["id"], r["type"], r["synthetic_name"], r["owner_user_id"], r["owner_username"]) for r in rows] == [
         ("entity-live", "skill", "live-by-alice", "user-1", "alice")
@@ -382,6 +384,8 @@ def test_list_contribution_facts_carries_owner_and_version_uploads(store_repos):
     assert rows[0]["created_at"] is not None
     assert [(v["n"], v["created_by"]) for v in rows[0]["version_history"]] == [(1, "user-1"), (2, "user-2")]
     assert all(v["created_at"] for v in rows[0]["version_history"])
+    assert repos["entities"].list_contribution_facts(future, []) == []
+    assert [r["id"] for r in repos["entities"].list_contribution_facts(future, ["live-by-alice"])] == ["entity-live"]
 
 
 def test_install_plugin_creates_row(store_repos):
