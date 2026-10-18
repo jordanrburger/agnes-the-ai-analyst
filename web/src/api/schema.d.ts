@@ -19964,6 +19964,70 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/library/facets/{facet}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Library Facet Values
+         * @description Typed JSON alias of the `/library/facets/{facet}` typeahead.
+         */
+        get: operations["get_library_facet_values_api_library_facets__facet__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/library/folders/{collection_id}/files": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Library Folder Files
+         * @description Files of one collection as Library child rows: the peek when `q` is
+         *     empty, the matching files when it is set. 404 for a missing collection and
+         *     for one the caller cannot access, admins exempt.
+         */
+        get: operations["get_library_folder_files_api_library_folders__collection_id__files_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/library/page": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Library Page
+         * @description The data the `/library` page renders, for the same caller and the same
+         *     authorization context as the server-rendered page. Interactive session
+         *     only: a personal access token is refused (403).
+         */
+        get: operations["get_library_page_api_library_page_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/library/{kind}/{item_id}": {
         parameters: {
             query?: never;
@@ -39999,12 +40063,18 @@ export interface components {
             publisher_kind: "user" | "organization";
             /** Skill Md */
             skill_md: string;
+            /** Title */
+            title?: string | null;
+            /** Try Asking */
+            try_asking?: string | null;
             /**
              * Type
              * @default skill
              * @enum {string}
              */
             type: "skill" | "agent";
+            /** What It Does */
+            what_it_does?: string | null;
         };
         /** CreateGrantRequest */
         CreateGrantRequest: {
@@ -42573,8 +42643,18 @@ export interface components {
             name: string;
             /** Skill Md */
             skill_md: string;
+            /**
+             * Try Asking
+             * @default
+             */
+            try_asking: string;
             /** Type */
             type: string;
+            /**
+             * What It Does
+             * @default
+             */
+            what_it_does: string;
         };
         /**
          * EntityRating
@@ -46103,6 +46183,224 @@ export interface components {
             /** Total */
             total: number;
         };
+        /** LibraryAgentRef */
+        LibraryAgentRef: {
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
+        };
+        /** LibraryFacetResponse */
+        LibraryFacetResponse: {
+            /** Values */
+            values: components["schemas"]["LibraryFacetValue"][];
+        };
+        /** LibraryFacetValue */
+        LibraryFacetValue: {
+            /** Count */
+            count: number;
+            /** Label */
+            label: string;
+            /** Value */
+            value: string;
+        };
+        /** LibraryFolderFile */
+        LibraryFolderFile: {
+            /** Detail Path */
+            detail_path: string;
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
+            page: components["schemas"]["LibraryRowPage"];
+        };
+        /** LibraryFolderFilesResponse */
+        LibraryFolderFilesResponse: {
+            /** Collection Id */
+            collection_id: string;
+            /** Files */
+            files: components["schemas"]["LibraryFolderFile"][];
+            /** Hidden */
+            hidden: number;
+            /** Slug */
+            slug: string;
+            /** Total */
+            total: number;
+        };
+        /** LibraryPageAddMenu */
+        LibraryPageAddMenu: {
+            /** Agent */
+            agent: boolean;
+            /** Apps */
+            apps: boolean;
+            /** Build */
+            build: boolean;
+            /** Package */
+            package: boolean;
+            /** Source */
+            source: boolean;
+            /** Tools */
+            tools: boolean;
+            /** Upload */
+            upload: boolean;
+        };
+        /** LibraryPageBandLink */
+        LibraryPageBandLink: {
+            /** Href */
+            href: string;
+            /** Label */
+            label: string;
+        };
+        /** LibraryPageDefinitions */
+        LibraryPageDefinitions: {
+            /**
+             * Browse Href
+             * @default /semantic-layer
+             */
+            browse_href: string;
+            /**
+             * Glossary Count
+             * @default 0
+             */
+            glossary_count: number;
+            /**
+             * Glossary Count Label
+             * @default
+             */
+            glossary_count_label: string;
+            /**
+             * Metric Count
+             * @default 0
+             */
+            metric_count: number;
+            /**
+             * Model Count
+             * @default 0
+             */
+            model_count: number;
+        };
+        /** LibraryPageEntityFacet */
+        LibraryPageEntityFacet: {
+            /** Key */
+            key: string;
+            /** Label */
+            label: string;
+        };
+        /** LibraryPageResponse */
+        LibraryPageResponse: {
+            add_menu: components["schemas"]["LibraryPageAddMenu"];
+            /** Connected */
+            connected: boolean;
+            /** Counts */
+            counts: {
+                [key: string]: number;
+            };
+            definitions?: components["schemas"]["LibraryPageDefinitions"] | null;
+            /** Entity Facets */
+            entity_facets: components["schemas"]["LibraryPageEntityFacet"][];
+            /** Folder Peek */
+            folder_peek: number;
+            /** Grantable Exists */
+            grantable_exists: boolean;
+            /** Is Admin */
+            is_admin: boolean;
+            /** Lede */
+            lede: string;
+            /** Load Errors */
+            load_errors: string[];
+            /** Narrowed */
+            narrowed: boolean;
+            /** Sections */
+            sections: components["schemas"]["LibraryPageSection"][];
+            /** Show Unverified Trust */
+            show_unverified_trust: boolean;
+            /** Tabs */
+            tabs: components["schemas"]["LibraryPageTab"][];
+            /** User Id */
+            user_id: string;
+        };
+        /** LibraryPageRow */
+        LibraryPageRow: {
+            /** Access */
+            access: {
+                [key: string]: unknown;
+            };
+            /** Backing */
+            backing: {
+                [key: string]: string | null;
+            };
+            /** Connection */
+            connection?: {
+                [key: string]: unknown;
+            } | null;
+            /**
+             * Description
+             * @default
+             */
+            description: string;
+            /** Detail Path */
+            detail_path: string;
+            /** Id */
+            id: string;
+            /** Key */
+            key: string;
+            /** Kind */
+            kind: string;
+            /** Name */
+            name: string;
+            /** Owner */
+            owner: {
+                [key: string]: unknown;
+            };
+            page: components["schemas"]["LibraryRowPage"];
+            /** Sharing */
+            sharing: {
+                [key: string]: unknown;
+            };
+            /**
+             * Used By
+             * @description The caller's own agents that have this item attached, by name. Null for a kind an agent cannot be given.
+             */
+            used_by?: components["schemas"]["LibraryAgentRef"][] | null;
+        };
+        /** LibraryPageSection */
+        LibraryPageSection: {
+            band_link?: components["schemas"]["LibraryPageBandLink"] | null;
+            /** Count */
+            count: number;
+            /**
+             * Glyph
+             * @default
+             */
+            glyph: string;
+            /**
+             * Hint
+             * @default
+             */
+            hint: string;
+            /** Key */
+            key: string;
+            /**
+             * Kind
+             * @default
+             */
+            kind: string;
+            /** Label */
+            label: string;
+            /** Rows */
+            rows: components["schemas"]["LibraryPageRow"][];
+            /** Tab */
+            tab: string;
+        };
+        /** LibraryPageTab */
+        LibraryPageTab: {
+            /** Count */
+            count: number;
+            /** Key */
+            key: string;
+            /** Label */
+            label: string;
+        };
         /**
          * LibraryPreviewItem
          * @description One row of a person's Library, as the Simulate lens previews it.
@@ -46136,6 +46434,241 @@ export interface components {
             kind: string;
             /** Label */
             label: string;
+        };
+        /** LibraryRowPage */
+        LibraryRowPage: {
+            /** Added Iso */
+            added_iso?: string | null;
+            /**
+             * Children Hidden
+             * @default 0
+             */
+            children_hidden: number;
+            /** Entity Client */
+            entity_client?: string[];
+            /** Entity Doctype */
+            entity_doctype?: string[];
+            /** Entity Industry */
+            entity_industry?: string[];
+            /** Entity Offering */
+            entity_offering?: string[];
+            /**
+             * File Count
+             * @default 0
+             */
+            file_count: number;
+            /**
+             * File Format
+             * @default
+             */
+            file_format: string;
+            /**
+             * File Id
+             * @default
+             */
+            file_id: string;
+            /**
+             * File Kind
+             * @default
+             */
+            file_kind: string;
+            /**
+             * File Name
+             * @default
+             */
+            file_name: string;
+            /** Format Keys */
+            format_keys?: string[];
+            /**
+             * Glyph
+             * @default
+             */
+            glyph: string;
+            /**
+             * Ingest Label
+             * @default
+             */
+            ingest_label: string;
+            /**
+             * Is Folder
+             * @default false
+             */
+            is_folder: boolean;
+            /**
+             * Marketplace Builtin
+             * @default false
+             */
+            marketplace_builtin: boolean;
+            /**
+             * Marketplace Key
+             * @default
+             */
+            marketplace_key: string;
+            /**
+             * Marketplace Label
+             * @default
+             */
+            marketplace_label: string;
+            /**
+             * Match Terms
+             * @default
+             */
+            match_terms: string;
+            /**
+             * Meta Text
+             * @default
+             */
+            meta_text: string;
+            /**
+             * Origin
+             * @default
+             */
+            origin: string;
+            /**
+             * Origin Label
+             * @default
+             */
+            origin_label: string;
+            /**
+             * Own Description
+             * @default
+             */
+            own_description: string;
+            /**
+             * Owner Label
+             * @default
+             */
+            owner_label: string;
+            /**
+             * Ownership
+             * @default
+             */
+            ownership: string;
+            /**
+             * Parent Id
+             * @default
+             */
+            parent_id: string;
+            /**
+             * Publisher Kind
+             * @default
+             */
+            publisher_kind: string;
+            /**
+             * Requirement
+             * @default optional
+             */
+            requirement: string;
+            /**
+             * Requirement Label
+             * @default
+             */
+            requirement_label: string;
+            /** Share Type */
+            share_type?: string | null;
+            /**
+             * Shareable
+             * @default false
+             */
+            shareable: boolean;
+            /** Skill Count */
+            skill_count?: number | null;
+            /**
+             * Slug
+             * @default
+             */
+            slug: string;
+            /**
+             * Stack Action
+             * @default
+             */
+            stack_action: string;
+            /**
+             * Stack Locked
+             * @default false
+             */
+            stack_locked: boolean;
+            /**
+             * Stack Pill
+             * @default
+             */
+            stack_pill: string;
+            /**
+             * Stack State
+             * @default
+             */
+            stack_state: string;
+            /**
+             * Stack Title
+             * @default
+             */
+            stack_title: string;
+            /**
+             * Stack Undo
+             * @default
+             */
+            stack_undo: string;
+            /**
+             * Status Label
+             * @default
+             */
+            status_label: string;
+            /**
+             * Tab
+             * @default
+             */
+            tab: string;
+            /** Tags */
+            tags?: string[];
+            /**
+             * Trust Level
+             * @default
+             */
+            trust_level: string;
+            /**
+             * Try Asking
+             * @default
+             */
+            try_asking: string;
+            /**
+             * Type Key
+             * @default
+             */
+            type_key: string;
+            /**
+             * Type Label
+             * @default
+             */
+            type_label: string;
+            /** Usage */
+            usage?: {
+                [key: string]: number;
+            } | null;
+            /**
+             * Usage Text
+             * @default
+             */
+            usage_text: string;
+            /**
+             * Verified
+             * @default false
+             */
+            verified: boolean;
+            /**
+             * Visibility
+             * @default
+             */
+            visibility: string;
+            /**
+             * Visibility Label
+             * @default
+             */
+            visibility_label: string;
+            /**
+             * What It Does
+             * @default
+             */
+            what_it_does: string;
         };
         /** LimitsOut */
         LimitsOut: {
@@ -57955,6 +58488,10 @@ export interface components {
             name: string;
             /** Skill Md */
             skill_md: string;
+            /** Try Asking */
+            try_asking?: string | null;
+            /** What It Does */
+            what_it_does?: string | null;
         };
         /** UpdateGrantRequirementRequest */
         UpdateGrantRequirementRequest: {
@@ -98504,6 +99041,151 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_library_facet_values_api_library_facets__facet__get: {
+        parameters: {
+            query?: {
+                q?: string;
+                limit?: number;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                facet: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LibraryFacetResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_library_folder_files_api_library_folders__collection_id__files_get: {
+        parameters: {
+            query?: {
+                q?: string;
+                limit?: number | null;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                collection_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LibraryFolderFilesResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_library_page_api_library_page_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LibraryPageResponse"];
                 };
             };
             /** @description Not authenticated */

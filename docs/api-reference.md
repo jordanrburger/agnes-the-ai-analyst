@@ -7723,6 +7723,17 @@ list|show|add|remove` is the CLI façade, and `library_list`/`library_show`/
   legitimate first page. Traversal is not a snapshot: a row
   that moves ahead of the boundary between pages is not chased, but no row
   is served twice.
+- `GET /api/library/page` — the render model of the `/library` page for an
+  interactive session (a personal access token answers `403`). Same rows and
+  RBAC as the page; each row is the wire row plus a `page` object projected
+  from an explicit allowlist. Visiting it records the "explored your library"
+  onboarding step, as the page does.
+- `GET /api/library/folders/{collection_id}/files` — the files of one
+  collection as Library child rows (`q`, `limit`): the first ten without `q`,
+  the matching files (capped at 25) with it, plus `total` and `hidden`. `404`
+  for a missing collection and for one the caller cannot access.
+- `GET /api/library/facets/{facet}` — typed alias of the page's facet
+  typeahead (`q`, `limit`): `{values: [{value, label, count}]}`.
 - `GET /api/library/{kind}/{item_id}` — one row's detail model plus its
   access block: `{row: <row>, detail: <kind-specific fields>, access:
   <row.access>}`. `detail` varies by `kind` (a plugin's version/tagline/use

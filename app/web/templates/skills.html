@@ -1046,7 +1046,7 @@
     // where it is stored — both routes fill `body`. `source_file` is the
     // provenance of an uploaded one; unlike a plugin's .zip it survives a
     // reload, because the text itself is in the draft.
-    return { name: '', description: '', category: '', body: '', access: 'private',
+    return { name: '', description: '', what_it_does: '', try_asking: '', category: '', body: '', access: 'private',
              // Groups chosen under the "These groups" tier, denormalized
              // ({id, name}) so a resumed draft renders its own chips.
              share_groups: [],
@@ -2863,6 +2863,18 @@
      nobody took, occupying the line above the thing they came to write. The
      picker is still how a type gets chosen; it is just chosen once. */
 
+  function pitchFieldsHtml() {
+    if (type !== 'skill') return '';
+    return '<label class="sk-field"><span>What it does' + OPT + '</span>' +
+        '<input type="text" data-sk-field="what_it_does" value="' + esc(draft.what_it_does) + '" maxlength="120" autocomplete="off">' +
+        '<span class="sk-hint">One sentence about the outcome, for the people who\'ll use it</span></label>' +
+      fieldErrHtml('what_it_does') +
+      '<label class="sk-field"><span>Try asking' + OPT + '</span>' +
+        '<input type="text" data-sk-field="try_asking" value="' + esc(draft.try_asking) + '" maxlength="200" autocomplete="off">' +
+        '<span class="sk-hint">An example question someone could ask an agent</span></label>' +
+      fieldErrHtml('try_asking');
+  }
+
   function stepsHtml(c, ns) {
     // Section 1 — Identity. Same fields for every type, so switching type
     // never moves the name field out from under the author.
@@ -2880,6 +2892,7 @@
                 '<textarea rows="2" data-sk-field="description" placeholder="' + esc(c.descPlaceholder) + '">' + esc(draft.description) + '</textarea>' +
                   '<span class="sk-hint">' + descCountHtml() + '</span></label>' +
               fieldErrHtml('description') +
+              pitchFieldsHtml() +
               '<label class="sk-field"><span>Category' + OPT + '</span>' +
                 '<div class="sk-selectwrap"><select id="sk-category" data-sk-field="category" class="ds-dropdown-native">' + catOptions() + '</select>' + catDropdownHtml() + '</div></label>' +
           fieldErrHtml('category') +
@@ -3391,6 +3404,8 @@
       'Name must be lowercase letters, digits and hyphens only, starting with a letter (max 64 characters).',
     title_required: 'Title is required.',
     title_too_long: 'Title is too long — max 100 characters.',
+    what_it_does_too_long: 'What it does is too long — max 120 characters.',
+    try_asking_too_long: 'Try asking is too long — max 200 characters.',
     tagline_too_long: 'Short description is too long — max 200 characters.',
     missing_name:
       'Name is required. Either fill it in here or add a `name:` field to your frontmatter.',
@@ -3524,6 +3539,10 @@
       skill_md: draft.body || '',
       publisher_kind: publisherKind()
     };
+    if (type === 'skill') {
+      p.what_it_does = draft.what_it_does || '';
+      p.try_asking = draft.try_asking || '';
+    }
     if (extra) Object.keys(extra).forEach(function (k) { p[k] = extra[k]; });
     return p;
   }
@@ -3906,6 +3925,8 @@
         description: (draft.description || '').trim(),
         category: draft.category || null,
         skill_md: draft.body || '',
+        what_it_does: editing.type === 'skill' ? (draft.what_it_does || '') : null,
+        try_asking: editing.type === 'skill' ? (draft.try_asking || '') : null,
       })
         .then(function (updated) {
           var pending = updated && updated.visibility_status === 'pending';
@@ -5322,6 +5343,8 @@
         draft.description = String(body.description || '');
         draft.category = String(body.category || '');
         draft.body = String(body.skill_md || '');
+        draft.what_it_does = String(body.what_it_does || '');
+        draft.try_asking = String(body.try_asking || '');
         draft.source_mode = 'write';
         // A pending review is not a mistake the author made, so it is stated
         // once, where every other refusal lands, and the primary carries the
