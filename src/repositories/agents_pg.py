@@ -134,6 +134,14 @@ class AgentsPgRepository:
             row = conn.execute(sa.text("SELECT * FROM agents WHERE id = :id"), {"id": agent_id}).mappings().first()
         return dict(row) if row else None
 
+    def get_by_ids(self, agent_ids: List[str]) -> Dict[str, Dict[str, Any]]:
+        ids = sorted(set(agent_ids))
+        if not ids:
+            return {}
+        with self._engine.connect() as conn:
+            rows = conn.execute(sa.text("SELECT * FROM agents WHERE id = ANY(:ids)"), {"ids": ids}).mappings().all()
+        return {r["id"]: dict(r) for r in rows}
+
     def get_by_slug(self, owner_user_id: str, slug: str, *, include_deleted: bool = False) -> Optional[Dict[str, Any]]:
         # include_deleted spans soft-deleted rows because the (owner_user_id,
         # slug) UNIQUE constraint does too — the builder's slug picker must see

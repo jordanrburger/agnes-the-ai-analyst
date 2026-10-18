@@ -145,6 +145,14 @@ class AgentsRepository:
         row = self.conn.execute("SELECT * FROM agents WHERE id = ?", [agent_id]).fetchone()
         return self._row_to_dict(row)
 
+    def get_by_ids(self, agent_ids: List[str]) -> Dict[str, Dict[str, Any]]:
+        ids = sorted(set(agent_ids))
+        if not ids:
+            return {}
+        marks = ",".join("?" for _ in ids)
+        rows = self.conn.execute(f"SELECT * FROM agents WHERE id IN ({marks})", ids).fetchall()
+        return {d["id"]: d for d in (self._row_to_dict(r) for r in rows)}
+
     def get_by_slug(self, owner_user_id: str, slug: str, *, include_deleted: bool = False) -> Optional[Dict[str, Any]]:
         # include_deleted spans soft-deleted rows because the (owner_user_id,
         # slug) UNIQUE constraint does too — the builder's slug picker must see
