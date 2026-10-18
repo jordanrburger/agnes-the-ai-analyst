@@ -10,6 +10,14 @@ struct UserMenuView: View {
     let state = account.state
 
     Menu {
+      if let title = state.title {
+        Section {
+          Text(title)
+          if let detail = state.detail {
+            Text(detail)
+          }
+        }
+      }
       if let identity {
         Section {
           Text(identity.name.isEmpty ? identity.email : identity.name)
@@ -25,12 +33,9 @@ struct UserMenuView: View {
             }
           }
         }
-      } else {
+      } else if state.title == nil {
         Section {
-          Text(state.title ?? state.label)
-          if let detail = state.detail {
-            Text(detail)
-          }
+          Text(state.label)
         }
       }
       Section {
@@ -51,7 +56,7 @@ struct UserMenuView: View {
           .frame(width: 24, height: 24)
           .background(AgnesTheme.surfaceSunken, in: Circle())
         if !app.isRailCollapsed {
-          Text(identity?.name ?? state.label)
+          Text(state.title == nil ? (identity?.name ?? state.label) : state.label)
             .font(AgnesTheme.railRowFont)
             .foregroundStyle(AgnesTheme.text)
             .lineLimit(1)

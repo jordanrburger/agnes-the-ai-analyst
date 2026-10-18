@@ -29,9 +29,14 @@ public final class AccountModel: ObservableObject {
 
   public var onSignedIn: (@MainActor () -> Void)?
 
+  @Published public private(set) var lastConfirmedIdentity: AccountIdentity?
+
   public var identity: AccountIdentity? {
-    guard case .signedIn(let me) = state else { return nil }
-    return me
+    switch state {
+    case .signedIn(let me): me
+    case .unavailable, .cliBroken: lastConfirmedIdentity
+    case .unknown, .signedOut, .rejected: nil
+    }
   }
 
   private var isSignedIn: Bool {
@@ -201,6 +206,7 @@ public final class AccountModel: ObservableObject {
       guard let key = me.workspaceKey else { return }
       announceWorkspaceIfChanged(key)
       knownHost = Self.hostName(me.instance.webUrl) ?? knownHost
+      lastConfirmedIdentity = me
       let wasSignedIn = isSignedIn
       state = next
       if !wasSignedIn {
@@ -212,7 +218,11 @@ public final class AccountModel: ObservableObject {
     case .unavailable:
       state = next
       if let executable { scheduleRetry(executable: executable) }
-    case .unknown, .rejected, .cliBroken:
+    case .rejected:
+      cancelRetry()
+      lastConfirmedIdentity = nil
+      state = next
+    case .unknown, .cliBroken:
       cancelRetry()
       state = next
     }
@@ -373,6 +383,7 @@ public final class AccountModel: ObservableObject {
   private func announceWorkspaceIfChanged(_ key: WorkspaceKey?) {
     guard key != lastWorkspaceKey else { return }
     lastWorkspaceKey = key
+    if lastConfirmedIdentity?.workspaceKey != key { lastConfirmedIdentity = nil }
     statusReport = nil
     statusReportWorkspace = nil
     statusReportLoading = nil
@@ -380,6 +391,7 @@ public final class AccountModel: ObservableObject {
   }
 
   private func transitionToSignedOut() {
+    lastConfirmedIdentity = nil
     state = .signedOut
   }
 

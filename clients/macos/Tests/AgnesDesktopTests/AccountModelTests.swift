@@ -523,4 +523,43 @@ final class AccountModelTests: XCTestCase {
     model.handle(AgnesCLIError.typed(code: "not_signed_in", message: "Not signed in."))
     await waitUntil({ model.state == .signedOut }, "a confirmed sign-out must land")
   }
+
+  func testATransientFailureKeepsTheLastConfirmedCapabilitiesAndRailRows() async throws {
+    let text = try CLIFixture.text("handauthored_whoami").replacingOccurrences(
+      of: #""can_news": false"#,
+      with: #""can_news": false, "can_agent_conversations": true, "can_chat_channels": true, "can_notifications": true"#)
+    let me = try AgnesCLIOutputParser.parseWhoami(text)
+    let cli = ChatTestCLI()
+    cli.whoamiResult = .success(me)
+    let model = AccountModel(cli: cli, scheduler: TestRefreshScheduler())
+    await model.refresh(executable: executable)
+    let sections = RailLayout.sections(for: model.identity)
+    let destinations = AppModel.Destination.allCases.filter { $0.isVisible(for: model.identity) }
+    XCTAssertEqual(sections, [.agents, .channels, .chats])
+    XCTAssertTrue(destinations.contains(.inbox))
+
+    cli.whoamiResult = .failure(
+      AgnesCLIError.typed(code: "request_failed", message: "503 Service Unavailable"))
+    await model.refresh(executable: executable)
+    guard case .unavailable = model.state else {
+      return XCTFail("expected unavailable, got \(model.state)")
+    }
+    XCTAssertEqual(model.identity, me)
+    XCTAssertEqual(RailLayout.sections(for: model.identity), sections)
+    XCTAssertEqual(
+      AppModel.Destination.allCases.filter { $0.isVisible(for: model.identity) }, destinations)
+
+    cli.statusResult = .success(
+      try AgnesCLIOutputParser.parseStatus(
+        #"{"api_url": "https://agnes.example.com", "account_id": "u_2", "instance_id": "i_1"}"#))
+    await model.refresh(executable: executable)
+    XCTAssertNil(model.identity, "a different workspace drops the kept identity")
+
+    cli.whoamiResult = .success(me)
+    await model.refresh(executable: executable)
+    cli.whoamiResult = .failure(
+      AgnesCLIError.typed(code: "credential_rejected", message: "Account deactivated."))
+    await model.refresh(executable: executable)
+    XCTAssertNil(model.identity, "a rejected credential drops the kept identity")
+  }
 }

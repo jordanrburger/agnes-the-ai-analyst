@@ -70,7 +70,11 @@ for debugging, not for everyday use.
   The probe runs on focus, on Try again and on the 60 s cadence in every
   state, signed out included, so a sign-in done in a terminal heals the app on
   its own; content refreshes run only when the probe did not end signed out,
-  rejected or unavailable. A typed authentication error from any other command
+  rejected or unavailable. While unavailable or CLI unavailable, `identity`
+  keeps the last confirmed one (`lastConfirmedIdentity`), so the rail's
+  sections, the Inbox row and capability-gated content do not jump; it is
+  dropped on sign-out, a rejected credential or a different workspace key.
+  A typed authentication error from any other command
   re-runs the probe instead of signing out, so a late error from an earlier
   login cannot overwrite a newer one. `agnes auth status` is not used for this:
   it exits 0 when signed out and reports `verified: null` when it could not

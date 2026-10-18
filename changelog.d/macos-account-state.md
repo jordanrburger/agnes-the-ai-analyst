@@ -3,7 +3,8 @@
   When the server is down, slow or unreachable, the account menu now says
   "Can't reach" your server with Try again, a banner explains you are still
   signed in, and what was already loaded stays on screen while the app retries
-  on its own. Only the CLI's own "not signed in" or "expired" answer signs the
+  on its own. The sidebar keeps your Agents and Channels sections and the
+  Inbox row during the outage instead of collapsing. Only the CLI's own "not signed in" or "expired" answer signs the
   app out.
 - **A signed-out macOS app offers Sign in in its account menu, never Sign
   out**, and Sign in opens your browser. Signing in from a terminal is picked
