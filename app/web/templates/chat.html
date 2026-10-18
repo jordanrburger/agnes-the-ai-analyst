@@ -129,9 +129,11 @@
         <p id="cc-error" class="cc-error" role="alert" hidden></p>
         <form id="cc-composer" class="cc-composer" hidden>
           <label class="cc-sr" for="cc-input">Message</label>
-          <textarea id="cc-input" rows="3" placeholder="Write a message"></textarea>
+          <div id="cc-menu" class="cloud-chat-slash-menu" hidden>
+            <ul id="cc-menu-results" class="cloud-chat-slash-menu-results" role="listbox"></ul>
+          </div>
+          <textarea id="cc-input" rows="3" placeholder="Write a message" aria-autocomplete="list" aria-controls="cc-menu-results"></textarea>
           <div class="cc-composer-row">
-            <label class="cc-ask"><input type="checkbox" id="cc-ask"> <span id="cc-ask-label">Ask the agent</span></label>
             <button type="submit" id="cc-send" class="btn btn-primary">Send</button>
           </div>
           <p id="cc-ask-help" class="cc-help"></p>

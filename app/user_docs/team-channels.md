@@ -22,7 +22,7 @@ New messages appear by themselves, but not instantly: Agnes checks for them ever
 
 ## Asking the agent
 
-Write a message and send it with the **Send** button or Ctrl or Cmd with Enter. To ask the agent, switch on the **Ask** switch under the message box, which carries the agent's name, or write its @name in the message. Writing the @name always asks the agent, whatever the switch says. The switch is greyed out, with the reason, when you cannot run the agent, when it is answering, when the channel is paused or sealed, or when the agent's owner no longer allows it in channels.
+Write a message and send it with the **Send** button or Ctrl or Cmd with Enter. To ask the agent, type **@** in the message box: a menu opens with the agent first and then the channel's members. Keep typing to narrow it, move with the arrow keys and choose with Enter or Tab, or click a row; Escape closes it. Choosing the agent writes its @name into the message, and a message that contains the agent's @name always asks the agent. The agent's row is greyed out, with the reason, when you cannot run the agent, when it is answering, when the channel is paused or sealed, or when the agent's owner no longer allows it in channels. Choosing a member only writes their @name into the message for now.
 
 While the agent works, the team topic says who asked and that an answer is on its way; the person who asked, and the channel's owners and managers, can stop it. If something refuses the question, for example because the agent is busy, your message is still posted and the page tells you what was refused. It never sends your message a second time by itself.
 
