@@ -6320,10 +6320,27 @@ function _agentIdentityMeta(meta) {
   };
 }
 
+function _syncAgentPanelButton() {
+  const btn = $("chat-agent-panel-open");
+  if (!btn) return;
+  const agentId = ($("chat-thread-title")?.dataset.agentPanel) || ($("chat-thread-agent")?.dataset.agentPanel) || "";
+  btn.hidden = !agentId;
+  if (agentId) btn.dataset.agentPanel = agentId;
+  else delete btn.dataset.agentPanel;
+}
+
 function _syncTitleOpener() {
   const badge = $("chat-thread-agent");
   const title = $("chat-thread-title");
   if (!badge || !title) return;
+  try {
+    return _syncTitleOpenerNodes(badge, title);
+  } finally {
+    _syncAgentPanelButton();
+  }
+}
+
+function _syncTitleOpenerNodes(badge, title) {
   const agentId = badge.dataset.agentPanel || "";
   const nameNode = badge.querySelector(".cloud-chat-thread-agent-name");
   const who = nameNode ? nameNode.textContent.trim() : "";
@@ -6396,8 +6413,14 @@ function _paintAgentPanelOpener(badge, meta) {
     badge.removeAttribute("tabindex");
   }
   if (_pendingAgentPanel && _pendingAgentPanel.agentId !== agentId) _cancelPendingAgentPanel();
+  _syncAgentPanelButton();
   document.dispatchEvent(new CustomEvent("agnes:agent-panel-context", { detail: { agentId } }));
 }
+
+(function _wireAgentPanelButton() {
+  const btn = document.getElementById("chat-agent-panel-open");
+  if (btn) btn.addEventListener("click", () => _openAgentPanel(btn.dataset.agentPanel));
+})();
 
 (function _wireAgentPanelOpener() {
   for (const id of ["chat-thread-agent", "chat-thread-title"]) {

@@ -5,6 +5,7 @@ import {
   LongList,
   matchesAllTerms,
   QUICK_FILTER_THRESHOLD,
+  ResourceChip,
   SidePanelSection,
   StateView,
   Timestamp,
@@ -12,12 +13,80 @@ import {
 import { toast } from '../../patterns/toast'
 import type { AgentSchedulesApi } from '../agent-schedules/api'
 import { nextRunState } from '../agent-schedules/nextRunState'
-import { followRun, runOutcomeMessage } from '../agent-schedules/runs'
+import { TERMINAL_RUN_STATUSES, runOutcomeMessage } from '../agent-schedules/runs'
+import { StatusBadge, runStatusTone } from '../agent-schedules/StatusBadge'
 import type { ScheduleRow } from '../agent-schedules/types'
 
 const SCHEDULES_KEY = ['agent-schedules'] as const
 const REFRESH_MS = 60_000
-const FOLLOW = { firstDelayMs: 2000, delayMs: 3000, maxTries: 200 }
+const POLL_FIRST_MS = 1500
+const POLL_MS = 3000
+const POLL_MAX_TRIES = 200
+const ACTIVE_REFRESH_MS = 5000
+
+interface LiveRun {
+  runId: string
+  status: string
+  sessionId: string | null
+  at: string | null
+}
+
+const RUN_STATUS_LABEL: Record<string, string> = {
+  queued: 'Queued',
+  running: 'Running',
+  succeeded: 'Succeeded',
+  failed: 'Failed',
+  needs_input: 'Needs input',
+  needs_attention: 'Needs attention',
+  cancelled: 'Cancelled',
+  expired: 'Expired',
+}
+
+const isActive = (status: string | undefined) => status === 'queued' || status === 'running'
+const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))
+
+function lastRunView(s: ScheduleRow, live: LiveRun | undefined) {
+  if (live)
+    return {
+      status: live.status,
+      sessionId: live.sessionId,
+      at: live.at,
+      hint: null as string | null,
+    }
+  if (s.last_run)
+    return {
+      status: s.last_run.status,
+      sessionId: s.last_run.session_id ?? null,
+      at: s.last_run.started_at ?? s.last_run_at ?? null,
+      hint: null,
+    }
+  if (s.last_dispatch_status === 'enqueued' || s.last_dispatch_status === 'backlogged')
+    return { status: 'queued', sessionId: null, at: s.last_run_at ?? null, hint: null }
+  return null
+}
+
+function LastRunLine({ schedule, live }: { schedule: ScheduleRow; live: LiveRun | undefined }) {
+  const view = lastRunView(schedule, live)
+  if (!view) return <p className="tw:text-sm tw:text-muted-foreground">Hasn’t run yet.</p>
+  return (
+    <p className="tw:flex tw:flex-wrap tw:items-center tw:gap-2 tw:text-sm" aria-live="polite">
+      <span>{isActive(view.status) ? 'Run' : 'Last run'}</span>
+      <StatusBadge tone={runStatusTone(view.status)}>
+        {RUN_STATUS_LABEL[view.status] ?? view.status.replace(/_/g, ' ')}
+      </StatusBadge>
+      {view.at ? <Timestamp value={view.at} /> : null}
+      {view.sessionId ? (
+        <ResourceChip
+          kind="app"
+          glyph="doc"
+          size="sm"
+          name={isActive(view.status) ? 'Watch it' : 'View result'}
+          href={`/chat?session=${encodeURIComponent(view.sessionId)}`}
+        />
+      ) : null}
+    </p>
+  )
+}
 
 function nextRunWords(s: ScheduleRow) {
   if (s.next_run_at) {
@@ -40,6 +109,7 @@ function ScheduleItem({
   runsAvailable,
   switching,
   running,
+  live,
   onToggle,
   onRunNow,
 }: {
@@ -47,6 +117,7 @@ function ScheduleItem({
   runsAvailable: boolean
   switching: boolean
   running: boolean
+  live: LiveRun | undefined
   onToggle: (s: ScheduleRow) => void
   onRunNow: (s: ScheduleRow) => void
 }) {
@@ -74,16 +145,17 @@ function ScheduleItem({
         </span>
       }
     >
+      <LastRunLine schedule={schedule} live={live} />
       {runsAvailable ? (
         <div>
           <Button
             type="button"
             variant="secondary"
             size="small"
-            disabled={running}
+            disabled={running || isActive(live?.status)}
             onClick={() => onRunNow(schedule)}
           >
-            {running ? 'Starting…' : 'Run now'}
+            {running ? 'Starting…' : isActive(live?.status) ? 'Running…' : 'Run now'}
           </Button>
         </div>
       ) : null}
@@ -103,6 +175,7 @@ export function SchedulesTab({
   const queryClient = useQueryClient()
   const [switching, setSwitching] = useState<readonly string[]>([])
   const [running, setRunning] = useState<readonly string[]>([])
+  const [liveRuns, setLiveRuns] = useState<Readonly<Record<string, LiveRun>>>({})
   const alive = useRef(true)
   useEffect(() => {
     alive.current = true
@@ -114,7 +187,12 @@ export function SchedulesTab({
   const query = useQuery({
     queryKey: SCHEDULES_KEY,
     queryFn: api.list,
-    refetchInterval: active ? REFRESH_MS : false,
+    refetchInterval: (q) =>
+      !active
+        ? false
+        : q.state.data?.data.some((r) => isActive(r.last_run?.status))
+          ? ACTIVE_REFRESH_MS
+          : REFRESH_MS,
     refetchOnWindowFocus: active,
   })
   const refetchSchedules = query.refetch
@@ -146,15 +224,34 @@ export function SchedulesTab({
       const slug = s.agent_slug
       if (result.run_id && slug) {
         const runId = result.run_id
-        void followRun(() => api.getRun(slug, runId), {
-          ...FOLLOW,
-          isCancelled: () => !alive.current,
-        }).then((run) => {
-          if (!run || !alive.current) return
-          const outcome = runOutcomeMessage(s.name, run)
-          toast(outcome.text, outcome.kind)
-          void invalidate()
-        })
+        const put = (patch: Partial<LiveRun>) =>
+          setLiveRuns((now) => ({
+            ...now,
+            [s.id]: { runId, status: 'queued', sessionId: null, at: null, ...now[s.id], ...patch },
+          }))
+        setLiveRuns((now) => ({
+          ...now,
+          [s.id]: { runId, status: 'queued', sessionId: null, at: new Date().toISOString() },
+        }))
+        void (async () => {
+          for (let tries = 0; tries < POLL_MAX_TRIES; tries += 1) {
+            await sleep(tries === 0 ? POLL_FIRST_MS : POLL_MS)
+            if (!alive.current) return
+            const run = await api.getRun(slug, runId).catch(() => null)
+            if (!run || !alive.current) continue
+            put({
+              status: run.status,
+              sessionId: run.session_id ?? null,
+              at: run.started_at ?? undefined,
+            })
+            if (TERMINAL_RUN_STATUSES.has(run.status)) {
+              const outcome = runOutcomeMessage(s.name, run)
+              toast(outcome.text, outcome.kind)
+              void invalidate()
+              return
+            }
+          }
+        })()
       }
       return invalidate()
     },
@@ -191,6 +288,7 @@ export function SchedulesTab({
                 runsAvailable={query.data.runs_available}
                 switching={switching.includes(s.id)}
                 running={running.includes(s.id)}
+                live={liveRuns[s.id]}
                 onToggle={(row) => toggle.mutate(row)}
                 onRunNow={(row) => runNow.mutate(row)}
               />

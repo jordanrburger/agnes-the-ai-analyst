@@ -5418,6 +5418,27 @@ html[data-ui-layout="rail"] .cloud-chat-shell.has-thread .cloud-chat-main::after
 .cloud-chat-shell > [data-agnes-island="agent-panel"] { min-width: 0; min-height: 0; overflow: hidden; }
 .cloud-chat-thread-agent[role="button"] { cursor: pointer; }
 .cloud-chat-thread-agent[role="button"]:hover { background: var(--ds-state-hover); }
+.cloud-chat-agent-panel-btn {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: var(--ds-radius-btn);
+  background: transparent;
+  color: var(--ds-text-secondary);
+  cursor: pointer;
+}
+.cloud-chat-agent-panel-btn[hidden] { display: none; }
+.cloud-chat-agent-panel-btn svg { width: 16px; height: 16px; }
+.cloud-chat-agent-panel-btn:hover { background: var(--ds-state-hover); color: var(--ds-text-primary); }
+.cloud-chat-agent-panel-btn:focus-visible { outline: var(--ds-focus-outline); outline-offset: var(--ds-focus-outline-offset); }
+@media (max-width: 640px) {
+  html[data-ui-layout="rail"] .cloud-chat-thread-header .cloud-chat-agent-panel-btn { display: none; }
+}
 .cloud-chat-thread-title[role="button"] { cursor: pointer; }
 .cloud-chat-thread-title[role="button"]:hover { text-decoration: underline; }
 .cloud-chat-thread-title[role="button"]:focus-visible { outline: var(--ds-focus-outline); outline-offset: var(--ds-focus-outline-offset); }
