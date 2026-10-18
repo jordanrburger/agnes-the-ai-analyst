@@ -49,7 +49,7 @@ exactly, so say again what matters.
 
 ## In the web
 
-Your agents with a main conversation appear in an **Agents** section at the top of the conversation list in the navigation, above your chats. Each agent has one row. A bold name with a dot means the agent has written something you have not read yet; opening the row marks it read. On a narrow screen the same rows are at the top of the expanded navigation, and a dot on the menu control tells you something is unread while the navigation is closed. Main conversations are not listed among your chats.
+Your agents with a main conversation appear in the **Agents** section of the navigation, separate from your chats. Each agent has one row with its initials, and the section lists only agents: team channels have their own **Channels** section below it. A bold name with a dot means the agent has written something you have not read yet; opening the row marks it read. On a narrow screen the same rows are at the top of the expanded navigation, and a dot on the menu control tells you something is unread while the navigation is closed. Main conversations are not listed among your chats.
 
 You can reach a conversation from:
 

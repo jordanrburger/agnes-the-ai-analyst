@@ -91,29 +91,30 @@
     </header>
     <p id="cc-status" class="cc-banner" role="status" hidden></p>
     <div class="cc-body">
-      <aside class="cc-threads" aria-label="Threads">
+      <aside class="cc-threads" aria-label="Team topics">
+        <h3 class="cc-threads-title">Team topics</h3>
         <form id="cc-new-thread" class="cc-new-thread">
-          <label class="cc-sr" for="cc-new-thread-title">New thread title</label>
-          <input id="cc-new-thread-title" type="text" maxlength="120" placeholder="New thread" autocomplete="off">
+          <label class="cc-sr" for="cc-new-thread-title">New team topic title</label>
+          <input id="cc-new-thread-title" type="text" maxlength="120" placeholder="New team topic" autocomplete="off">
           <button type="submit" class="btn btn-secondary btn-sm">Start</button>
         </form>
         <p id="cc-thread-error" class="cc-error" role="alert" hidden></p>
         <ul id="cc-thread-list" class="cc-thread-list"></ul>
-        <button type="button" id="cc-closed-toggle" class="cc-closed-toggle" aria-expanded="false" aria-controls="cc-closed-list">Closed threads</button>
+        <button type="button" id="cc-closed-toggle" class="cc-closed-toggle" aria-expanded="false" aria-controls="cc-closed-list">Done team topics</button>
         <ul id="cc-closed-list" class="cc-thread-list" hidden></ul>
       </aside>
       <section class="cc-thread" aria-label="Thread">
         <div id="cc-thread-head" class="cc-thread-head" hidden>
           <h3 id="cc-thread-title" class="cc-thread-title"></h3>
           <form id="cc-rename" class="cc-rename" hidden>
-            <label class="cc-sr" for="cc-rename-input">Thread title</label>
+            <label class="cc-sr" for="cc-rename-input">Team topic title</label>
             <input id="cc-rename-input" type="text" maxlength="120" autocomplete="off">
             <button type="submit" class="btn btn-primary btn-sm">Save</button>
             <button type="button" id="cc-rename-cancel" class="btn btn-ghost btn-sm">Cancel</button>
           </form>
           <div class="cc-thread-actions">
             <button type="button" id="cc-rename-open" class="btn btn-ghost btn-sm">Rename</button>
-            <button type="button" id="cc-close-thread" class="btn btn-secondary btn-sm">Close thread</button>
+            <button type="button" id="cc-close-thread" class="btn btn-secondary btn-sm">Mark done</button>
           </div>
         </div>
         <div id="cc-empty" class="cc-empty" hidden></div>
@@ -206,7 +207,7 @@
       </button>
     </header>
     <div id="chat-topic-banner" class="cloud-chat-topic-banner" role="status" hidden>
-      <span class="cloud-chat-topic-banner-text">This topic is closed</span>
+      <span class="cloud-chat-topic-banner-text">This topic is done</span>
       <button type="button" id="chat-topic-reopen" class="cloud-chat-topic-banner-action">Reopen</button>
     </div>
 

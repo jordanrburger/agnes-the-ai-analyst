@@ -551,6 +551,12 @@
                     <div class="rail-chatsec-hd"><h2 class="rail-chatsec-title"><span class="rail-agentsec-label">Agents</span></h2><a class="rail-history-all" href="/agents"{% if _path.startswith('/agents') %} aria-current="page"{% endif %}>View all</a></div>
                     <ul id="agent-conversation-list" class="cloud-chat-list" role="list" aria-label="Agents"></ul>
                 </section>
+                {% if can_chat_channels %}
+                <section class="rail-chatsec rail-channelsec" id="rail-channels" hidden>
+                    <div class="rail-chatsec-hd"><h2 class="rail-chatsec-title"><span class="rail-agentsec-label">Channels</span></h2><a class="rail-history-all" href="/channels/new">New channel</a></div>
+                    <ul id="channel-list" class="cloud-chat-list" role="list" aria-label="Channels"></ul>
+                </section>
+                {% endif %}
                 {% endif %}
                 <section class="rail-chatsec" id="rail-chats">
                     <div class="rail-chatsec-hd"><h2 class="rail-chatsec-title"><button type="button" class="rail-chatsec-toggle" id="rail-chats-toggle" aria-expanded="true" aria-controls="rail-chats-body">Chats<svg class="rail-chatsec-chev" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="m6 9 6 6 6-6" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></button></h2><a class="rail-history-all" href="/chats"{% if _path.startswith('/chats') %} aria-current="page"{% endif %}>View all</a></div>
