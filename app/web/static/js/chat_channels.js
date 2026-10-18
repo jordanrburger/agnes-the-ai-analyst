@@ -1145,6 +1145,7 @@
     document.dispatchEvent(new CustomEvent("agnes:agent-panel-close"));
     S.channelGen += 1;
     S.members = [];
+    el("cc-members-filter").value = "";
     S.membersGen = -1;
     S.membersAt = 0;
     S.membersLoading = false;
