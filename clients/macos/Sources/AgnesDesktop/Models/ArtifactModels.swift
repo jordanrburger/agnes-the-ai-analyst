@@ -320,9 +320,46 @@ public struct ArtifactText: Equatable, Sendable {
   }
 
   static func withoutHTMLComments(_ text: String) -> String {
-    text
-      .replacingOccurrences(
-        of: #"(?m)^[ \t]*<!--[\s\S]*?-->[ \t]*\n"#, with: "", options: .regularExpression)
-      .replacingOccurrences(of: #"[ \t]*<!--[\s\S]*?-->"#, with: "", options: .regularExpression)
+    var output: [Substring] = []
+    var fence: Substring?
+    var inComment = false
+    for line in text.split(separator: "\n", omittingEmptySubsequences: false) {
+      let trimmed = line.drop(while: { $0 == " " || $0 == "\t" })
+      if !inComment, let marker = fence {
+        output.append(line)
+        if trimmed.hasPrefix(marker) { fence = nil }
+        continue
+      }
+      if !inComment, trimmed.hasPrefix("```") || trimmed.hasPrefix("~~~") {
+        fence = trimmed.prefix(3)
+        output.append(line)
+        continue
+      }
+      var kept = ""
+      var removedAny = false
+      var rest = line[...]
+      while !rest.isEmpty {
+        if inComment {
+          removedAny = true
+          guard let close = rest.range(of: "-->") else { rest = ""; break }
+          rest = rest[close.upperBound...]
+          inComment = false
+        } else if let open = rest.range(of: "<!--") {
+          kept += rest[..<open.lowerBound]
+          rest = rest[open.upperBound...]
+          inComment = true
+          removedAny = true
+        } else {
+          kept += rest
+          rest = ""
+        }
+      }
+      if removedAny && kept.allSatisfy({ $0 == " " || $0 == "\t" }) { continue }
+      if removedAny {
+        while kept.contains("  ") { kept = kept.replacingOccurrences(of: "  ", with: " ") }
+      }
+      output.append(Substring(kept))
+    }
+    return output.joined(separator: "\n")
   }
 }

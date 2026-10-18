@@ -261,10 +261,33 @@ final class ArtifactsModelTests: XCTestCase {
   private let executable = URL(fileURLWithPath: "/tmp/agnes")
 
   func testReadAsTextDropsHTMLCommentsAuthorsLeaveInTheSource() {
-    let text = ArtifactText.decode(
-      .object(["content": .string("Intro.\n\n<!-- cs:changes -->\n## State\nBody <!-- inline --> end.\n")]))
+    let source = """
+      Intro.
 
-    XCTAssertEqual(text.content, "Intro.\n\n## State\nBody end.\n")
+      <!-- cs:changes -->
+      ## State
+      Hello <!-- note -->world and <!-- first --> kept <!-- second -->
+      <!-- spans
+      two lines -->
+      ```html
+      <!-- literal example -->
+      ```
+      End.
+      """
+    let text = ArtifactText.decode(.object(["content": .string(source)]))
+
+    XCTAssertEqual(
+      text.content,
+      """
+      Intro.
+
+      ## State
+      Hello world and kept\u{20}
+      ```html
+      <!-- literal example -->
+      ```
+      End.
+      """)
   }
 
   func testFirstPageCountsTheViewAndLoadMorePagesByOffsetUntilTheTotal() async throws {
