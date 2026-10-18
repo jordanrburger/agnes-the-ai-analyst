@@ -117,13 +117,20 @@ export function ShareRequestPanel({ api, item, requestId, onLeave }: ShareReques
   }
   if (inventory.isPending || templateRequests.isPending)
     return <StateView state="loading" message="Loading the request…" />
-  if (inventory.isError) {
+  if (inventory.isError || templateRequests.isError) {
     return (
       <StateView
         state="failed"
         message="The request couldn't be loaded."
         action={
-          <Button size="small" variant="secondary" onClick={() => void inventory.refetch()}>
+          <Button
+            size="small"
+            variant="secondary"
+            onClick={() => {
+              void inventory.refetch()
+              void templateRequests.refetch()
+            }}
+          >
             Try again
           </Button>
         }

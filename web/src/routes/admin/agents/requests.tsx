@@ -30,7 +30,10 @@ function AgentShareRequestsRoute() {
       header={{ eyebrow: 'Content', title: 'Agents', subtitle: SUBTITLE }}
       tabs={<SectionTabs items={tabs} />}
       sections={
-        <ShareRequestDecisions templates={templates.isPending ? null : (templates.data ?? [])} />
+        <ShareRequestDecisions
+          templates={templates.isPending ? null : (templates.data ?? [])}
+          templatesFailed={templates.isError}
+        />
       }
     />
   )

@@ -26,6 +26,7 @@ export interface ShareRequestDecisionsProps extends ShareRequestFilter {
   onDecided?: (requestId: string, decision: ShareDecision) => void
   emptyMessage?: string
   templates?: readonly TemplateShareRequest[] | null
+  templatesFailed?: boolean
 }
 
 export function ShareRequestDecisions({
@@ -34,6 +35,7 @@ export function ShareRequestDecisions({
   onDecided,
   emptyMessage = 'Nothing is waiting for you.',
   templates = [],
+  templatesFailed = false,
 }: ShareRequestDecisionsProps) {
   const { api } = useRouteContext({ from: '__root__' })
   const client = useMemo(() => adminAgentsApi(api), [api])
@@ -118,6 +120,11 @@ export function ShareRequestDecisions({
 
   return (
     <>
+      {templatesFailed && (
+        <Note tone="warn" id="adm-req-templates-unreadable">
+          Template share requests couldn’t be loaded, so they aren’t shown. Reload to try again.
+        </Note>
+      )}
       {body}
       {dialogs}
       {panel}

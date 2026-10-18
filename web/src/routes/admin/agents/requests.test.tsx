@@ -381,7 +381,7 @@ describe('Agents → Requests tab', () => {
     const panel = await screen.findByRole('dialog')
     expect(within(panel).getByRole('link', { name: 'Open the template' })).toHaveAttribute(
       'href',
-      '/agents?view=templates&tpl=e9',
+      '/marketplace/flea/e9',
     )
     await userEvent.click(within(panel).getByRole('button', { name: 'Approve' }))
     await waitFor(() => expect(body).toEqual({ decision: 'approve' }))

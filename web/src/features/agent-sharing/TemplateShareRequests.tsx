@@ -8,26 +8,33 @@ import { AgentAvatar } from '../../patterns/AgentAvatar'
 import { DialogShell } from '../../patterns/DialogShell'
 import { toast } from '../../patterns/toast'
 import { adminAgentsApi } from '../admin-agents/api'
-import { templatePageHref } from '../agents-list/templateModel'
 import { SHARE_QUERY_KEY, useAgentInventory } from './api'
 import { MemberNames } from './Members'
 import { TEMPLATE_GETS, askedText, sharedWithParts, type TemplateShareRequest } from './requests'
 
 export type { TemplateShareRequest } from './requests'
 
+const templateStoreHref = (id: string) => `/marketplace/flea/${encodeURIComponent(id)}`
+
 export const TEMPLATE_REQUESTS_KEY = [...SHARE_QUERY_KEY, 'template-requests'] as const
 
 export function useTemplateShareRequests(api: ApiClient) {
   return useQuery({
     queryKey: TEMPLATE_REQUESTS_KEY,
-    queryFn: async () =>
-      (
-        await unwrap(
+    queryFn: async () => {
+      const all: TemplateShareRequest[] = []
+      for (;;) {
+        const page = await unwrap(
           api.GET('/api/admin/share-requests', {
-            params: { query: { status: 'pending', resource_type: 'store_entity' } },
+            params: {
+              query: { status: 'pending', resource_type: 'store_entity', skip: all.length },
+            },
           }),
         )
-      ).data,
+        all.push(...page.data)
+        if (page.data.length === 0 || page.total == null || all.length >= page.total) return all
+      }
+    },
   })
 }
 
@@ -215,7 +222,7 @@ export function TemplateRequestCard({
       ) : null}
       <p className="agents-template-request__meta">
         {age ? `Asked ${age} · ` : ''}
-        <AppLink href={templatePageHref(request.resource_id)}>Open the template</AppLink>
+        <AppLink href={templateStoreHref(request.resource_id)}>Open the template</AppLink>
       </p>
       <TemplateRequestActions api={api} request={request} onDecided={onDecided} />
     </div>
@@ -299,7 +306,7 @@ export function TemplateRequestReview({
             <dd>{TEMPLATE_GETS}</dd>
           </dl>
           <p className="agents-template-request__meta">
-            <AppLink href={templatePageHref(request.resource_id)}>Open the template</AppLink>
+            <AppLink href={templateStoreHref(request.resource_id)}>Open the template</AppLink>
           </p>
         </div>
       )}
