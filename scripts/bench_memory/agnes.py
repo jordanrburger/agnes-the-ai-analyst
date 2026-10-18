@@ -151,10 +151,21 @@ def relay(base_url: str, user: BenchUser, prompt: str, *, timeout_s: float) -> d
     return result
 
 
-def reset_notebook(agent_id: str) -> None:
-    from src.repositories import agent_memories_repo
+def _notebook_reader(agent_id: str) -> Any:
+    from src.corporate_memory.scope import MemoryReader
+    from src.repositories import agents_repo
 
-    agent_memories_repo().delete_for_agent(agent_id)
+    agent = agents_repo().get_by_id(agent_id)
+    return MemoryReader.notebook_of_user(str(agent["owner_user_id"]))
+
+
+def reset_notebook(agent_id: str) -> None:
+    from src.repositories import memory_notes_repo
+
+    reader = _notebook_reader(agent_id)
+    notes = memory_notes_repo()
+    for note in notes.list(reader=reader):
+        notes.erase(str(note["id"]), reader=reader)
 
 
 class NotebookNotDelivered(RuntimeError):
@@ -162,15 +173,15 @@ class NotebookNotDelivered(RuntimeError):
 
 
 def note_ids(agent_id: str) -> set[str]:
-    from src.repositories import agent_memories_repo
+    from src.repositories import memory_notes_repo
 
-    return {str(note["id"]) for note in agent_memories_repo().list_for_agent(agent_id)}
+    return {str(note["id"]) for note in memory_notes_repo().list(reader=_notebook_reader(agent_id))}
 
 
 def active_note_count(agent_id: str) -> int:
-    from src.repositories import agent_memories_repo
+    from src.repositories import memory_notes_repo
 
-    return len(agent_memories_repo().list_active(agent_id))
+    return len(memory_notes_repo().list_active(reader=_notebook_reader(agent_id)))
 
 
 def backdate_notes(ids: set[str], moment: datetime) -> int:
@@ -180,7 +191,7 @@ def backdate_notes(ids: set[str], moment: datetime) -> int:
 
     if not ids:
         return 0
-    statement = sa.text("UPDATE agent_memories SET created_at = :moment WHERE id IN :ids").bindparams(
+    statement = sa.text("UPDATE memory_items SET created_at = :moment WHERE id IN :ids").bindparams(
         sa.bindparam("ids", expanding=True)
     )
     with get_engine().begin() as conn:
@@ -208,8 +219,9 @@ def next_conversation(user: BenchUser) -> Any:
 def read_notebook(user: BenchUser) -> Notebook:
     from app.api.kai import _active_notes_in_budget, _user_memory_agent, _user_memory_arcname, _user_memory_members
     from app.chat.agent_profile import _MEMORY_BUDGET_CHARS, select_in_budget
+    from app.chat.user_memory import write_mode_of
     from app.chat.user_memory_rules import render_user_memory_rules
-    from src.repositories import agent_memories_repo
+    from src.repositories import memory_notes_repo
 
     session = next_conversation(user)
     agent = _user_memory_agent(session, {"id": user.user_id, "email": user.email})
@@ -221,8 +233,8 @@ def read_notebook(user: BenchUser) -> Notebook:
     rendered = _user_memory_members(session, agent).get(_user_memory_arcname())
     if rendered is None:
         raise NotebookNotDelivered(f"{user.email}'s agnes_memory.md was not rendered (memory off or a render error)")
-    write_mode = agent.get("memory_write_mode") or "propose"
-    active = agent_memories_repo().list_active(user.agent_id)
+    write_mode = write_mode_of(agent)
+    active = memory_notes_repo().list_active(reader=_notebook_reader(user.agent_id))
     delivered = _active_notes_in_budget(agent, session)
     shadowed = select_in_budget(active, _MEMORY_BUDGET_CHARS)[1]
     return Notebook(

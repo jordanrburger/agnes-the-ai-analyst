@@ -547,21 +547,15 @@ def mark_suggested(conn: Connection, id: str, *, content: str | None) -> None:
 
 
 def pending_note_for_suggestion(conn: Connection, id: str, *, owner_user_id: str) -> Any:
-    first = _revisions.alias("f")
-    return conn.execute(
-        sa.select(
-            _items.c.id,
-            _items.c.scope_kind,
-            _items.c.scope_agent_id,
-            first.c.source_session_id,
-            first.c.source_turn_id,
+    notes = _notes_select().subquery()
+    row = conn.execute(
+        sa.select(notes.c.id, notes.c.agent_id, notes.c.source_session_id, notes.c.source_turn_id).where(
+            notes.c.id == id, notes.c.status == "pending", notes.c.owner_user_id == owner_user_id
         )
-        .select_from(_items.join(first, sa.and_(first.c.item_id == _items.c.id, first.c.revision == 1)))
-        .where(
-            _items.c.id == id,
-            _items.c.status == "pending",
-            _items.c.scope_kind == KIND_USER,
-            _items.c.scope_user_id == owner_user_id,
-        )
-        .with_for_update(of=_items)
     ).first()
+    if row is None:
+        return None
+    locked = conn.execute(
+        sa.select(_items.c.id).where(_items.c.id == id, _items.c.status == "pending").with_for_update()
+    ).first()
+    return row if locked is not None else None

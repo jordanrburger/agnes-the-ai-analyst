@@ -42,10 +42,10 @@ from app.services.journey import mark_journey
 from app.services.library_sharing import withdraw_pending_shares
 from src.agent_tool_preflight import run_start_toolset, tools_unavailable_to_caller
 from src.corporate_memory.explicit_capture import SuggestRefused, suggest_memory_note
+from src.corporate_memory.notebook import notebook_reader, notebook_scope
+from src.corporate_memory.scope import MemoryReader
 from src.memory_note_flags import note_flags
 from src.object_store import object_store
-from src.sharepoint_access.manifest import readable_agent_memories, reader_scopes
-from src.sharepoint_access.scope import read_scope_for_request
 from src.repositories import (
     RequiresPostgresBackend,
     access_token_repo,
@@ -54,7 +54,6 @@ from src.repositories import (
     agent_connection_sign_ins_repo,
     agent_credentials_repo,
     agent_execution_profiles_repo,
-    agent_memories_repo,
     agent_runs_repo,
     agent_schedules_repo,
     agent_triggers_repo,
@@ -62,12 +61,15 @@ from src.repositories import (
     agents_repo,
     audit_repo,
     mcp_sources_repo,
+    memory_notes_repo,
     memory_signals_repo,
     resource_grants_repo,
     use_pg,
     users_repo,
 )
 from src.sharepoint_access.disclosure import agent_sharepoint_collections, agent_sharepoint_collections_for
+from src.sharepoint_access.manifest import readable_agent_memories, reader_scopes
+from src.sharepoint_access.scope import read_scope_for_request
 
 logger = logging.getLogger(__name__)
 
@@ -1350,6 +1352,10 @@ async def update_agent(
     if updates:
         agents_repo().update(agent_id, **updates)
         _audit(user["id"], "agent.update", agent_id, {"fields": sorted(updates)})
+        if updates.get("memory_write_mode") and before.get("is_default") and use_pg():
+            from app.chat.user_memory import set_personal_mode
+
+            set_personal_mode(str(before["owner_user_id"]), updates["memory_write_mode"])
 
         # KNOWN, ACCEPTED RACE: the lock above and this write are separate
         # transactions, and a bind lands in a DIFFERENT table
@@ -1536,9 +1542,7 @@ def _cascade_delete_agent_resources(agent_id: str) -> None:
                     )
         agent_artifacts_repo().delete_for_agent(agent_id)
 
-    memory_count = len(agent_memories_repo().list_for_agent(agent_id))
-    if memory_count:
-        agent_memories_repo().delete_for_agent(agent_id)
+    _erase_agent_notebook(agent_id)
     _erase_agent_lessons(agent_id)
 
     # Schedules die with the agent (agent-schedules design, v119) — without
@@ -1891,7 +1895,18 @@ def _refuse_note_text(content: str) -> None:
         raise _err(413, refusal, "The note text is too long")
 
 
-def _in_budget_ids(agent_id: str) -> set:
+def _erase_agent_notebook(agent_id: str) -> None:
+    try:
+        memory_notes_repo().erase_agent(agent_id)
+    except RequiresPostgresBackend:
+        return
+
+
+def _notebook_reader(agent: dict[str, Any], user: dict[str, Any]) -> MemoryReader:
+    return notebook_reader(agent, str(user["id"]), governance=True)
+
+
+def _in_budget_ids(agent: dict[str, Any], reader: MemoryReader) -> set:
     """The set of memory ids that actually materialize into a fresh spawn
     right now — see the C4 binding addition in the V1c Task 5 brief:
     "active" alone doesn't mean "in effect" once the active set exceeds
@@ -1900,7 +1915,7 @@ def _in_budget_ids(agent_id: str) -> set:
     this list can never drift from what actually lands in a session."""
     from app.chat.agent_profile import _MEMORY_BUDGET_CHARS, select_in_budget
 
-    active_rows = agent_memories_repo().list_active(agent_id)
+    active_rows = memory_notes_repo().list_active(reader=reader)
     owners = sorted({str(r["owner_user_id"]) for r in active_rows if r.get("owner_user_id")})
     active_rows = readable_agent_memories(reader_scopes(owners), active_rows)
     in_budget, _shadowed = select_in_budget(active_rows, _MEMORY_BUDGET_CHARS)
@@ -1966,9 +1981,9 @@ def _record_personal_decline(agent_id: str, note: dict) -> None:
         logger.exception("agent memory: personal decline not recorded for %s", agent_id)
 
 
-def _load_agent_memory(agent_id: str, memory_id: str) -> dict[str, Any]:
-    row = agent_memories_repo().get(memory_id)
-    if row is None or row["agent_id"] != agent_id:
+def _load_agent_memory(agent: dict[str, Any], memory_id: str, reader: MemoryReader) -> dict[str, Any]:
+    row = memory_notes_repo().get(memory_id, reader=reader)
+    if row is None or row["agent_id"] != agent["id"]:
         raise _err(404, "memory_not_found", "Memory not found")
     return row
 
@@ -1987,11 +2002,14 @@ async def list_agent_memories(
     # owner's private notes. allow_grantee=False 404s a grantee exactly like
     # the mutation routes below (existence-hiding); require_owner stays
     # False so admin god-mode can still inspect, same as get_agent.
-    _load_agent(agent_id, user, conn, require_owner=False, allow_grantee=False)
+    agent = _load_agent(agent_id, user, conn, require_owner=False, allow_grantee=False)
+    if agent.get("is_default") and str(agent["owner_user_id"]) != str(user["id"]):
+        raise _err(404, "agent_not_found", "Agent not found")
+    reader = _notebook_reader(agent, user)
     rows = readable_agent_memories(
-        [read_scope_for_request(user)], agent_memories_repo().list_for_agent(agent_id, status=status)
+        [read_scope_for_request(user)], memory_notes_repo().list(reader=reader, status=status)
     )
-    in_budget_ids = _in_budget_ids(agent_id)
+    in_budget_ids = _in_budget_ids(agent, reader)
     return {
         "data": [_serialize_memory(r, in_budget_ids) for r in rows],
         "has_more": False,
@@ -2010,22 +2028,22 @@ async def create_agent_memory(
     agent = _load_agent(agent_id, user, conn, require_owner=True)
     _refuse_note_text(payload.content)
     memory_id = str(uuid.uuid4())
-    agent_memories_repo().create(
+    reader = _notebook_reader(agent, user)
+    memory_notes_repo().create(
         id=memory_id,
-        agent_id=agent_id,
-        owner_user_id=agent["owner_user_id"],
+        scope=notebook_scope(agent, str(user["id"])),
         content=payload.content,
-        source_session_id=None,
         status="active",
+        created_by=user["id"],
+        reader=reader,
         origin="stated",
-        written_by_user_id=user["id"],
     )
     from src.sharepoint_access.dependencies import SubjectKind, record
 
     record(SubjectKind.AGENT_MEMORY, memory_id, [])
     _audit(user["id"], "agent.memory.create", memory_id, {"agent_id": agent_id, "content_length": len(payload.content)})
-    row = agent_memories_repo().get(memory_id)
-    return _serialize_memory(row, _in_budget_ids(agent_id))
+    row = memory_notes_repo().get(memory_id, reader=reader)
+    return _serialize_memory(row, _in_budget_ids(agent, reader))
 
 
 @router.patch("/{agent_id}/memories/{memory_id}", response_model=MemoryRow)
@@ -2036,8 +2054,9 @@ async def update_agent_memory(
     user: dict = Depends(require_session_token),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
-    _load_agent(agent_id, user, conn, require_owner=True)
-    target = _load_agent_memory(agent_id, memory_id)
+    agent = _load_agent(agent_id, user, conn, require_owner=True)
+    reader = _notebook_reader(agent, user)
+    target = _load_agent_memory(agent, memory_id, reader)
 
     if payload.action not in _MEMORY_ACTIONS:
         raise _err(
@@ -2064,41 +2083,44 @@ async def update_agent_memory(
         raise _err(409, "memory_not_archived", "Only a removed note can be restored")
     if payload.content is not None:
         _refuse_note_text(payload.content)
-    if payload.action in ("share", "unshare") and not use_pg():
-        raise RequiresPostgresBackend("sharing an agent memory")
 
+    if payload.action == "approve" and agent.get("is_default"):
+        from app.chat.user_memory import personal_mode
+
+        if personal_mode(str(agent["owner_user_id"])) == "off":
+            raise _err(403, "memory_writes_disabled", "Memory about you is turned off")
     if payload.action == "revert" and target["status"] != "active":
         raise _err(409, "memory_not_active", "Only an active note can be returned to a proposal")
     if payload.action == "undo" and target["status"] != "active":
         raise _err(409, "memory_not_active", "Only an active note can be undone")
 
-    repo = agent_memories_repo()
+    repo = memory_notes_repo()
     audit_params: dict[str, Any] = {"agent_id": agent_id}
     if payload.action == "revert":
-        repo.revert(memory_id)
+        repo.revert(memory_id, reader=reader)
         if target.get("replaces_id"):
             audit_params["replaces_id"] = target["replaces_id"]
     elif payload.action == "undo":
-        if not repo.undo(memory_id):
+        if not repo.undo(memory_id, reader=reader):
             raise _err(409, "memory_not_active", "Only an active note can be undone")
         if target.get("replaces_id"):
             audit_params["replaces_id"] = target["replaces_id"]
     elif payload.action == "approve":
-        repo.approve(memory_id, content=payload.content)
+        repo.approve(memory_id, reader=reader, content=payload.content)
         if payload.content is not None:
             audit_params["edited"] = True
             audit_params["content_length"] = len(payload.content)
         if target.get("replaces_id"):
             audit_params["replaces_id"] = target["replaces_id"]
     elif payload.action == "edit":
-        if not repo.update_content(memory_id, payload.content):
+        if not repo.update_content(memory_id, payload.content, reader=reader):
             raise _err(409, "memory_not_active", "Only an active note can be edited")
         audit_params["content_length"] = len(payload.content)
     elif payload.action == "restore":
-        if not repo.restore(memory_id):
+        if not repo.restore(memory_id, reader=reader):
             raise _err(409, "memory_superseded", "A newer note replaced this one; edit that note instead")
     elif payload.action in ("share", "unshare"):
-        repo.set_shared(memory_id, payload.action == "share")
+        repo.set_shared(memory_id, payload.action == "share", reader=reader)
     elif payload.action == "suggest":
         from app.api.agent_memory import current_memory_config
 
@@ -2113,13 +2135,13 @@ async def update_agent_memory(
             audit_params["edited"] = True
             audit_params["content_length"] = len(payload.content)
     else:
-        repo.archive(memory_id)
+        repo.archive(memory_id, reader=reader)
         _record_personal_decline(agent_id, target)
     _audit(user["id"], f"agent.memory.{payload.action}", memory_id, audit_params)
 
-    updated = repo.get(memory_id)
-    assert updated is not None  # just mutated above, same transaction/connection
-    return _serialize_memory(updated, _in_budget_ids(agent_id))
+    updated = repo.get(memory_id, reader=reader)
+    assert updated is not None
+    return _serialize_memory(updated, _in_budget_ids(agent, reader))
 
 
 @router.delete("/{agent_id}/memories/{memory_id}", status_code=204)
@@ -2129,9 +2151,10 @@ async def delete_agent_memory(
     user: dict = Depends(require_session_token),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
-    _load_agent(agent_id, user, conn, require_owner=True)
-    note = _load_agent_memory(agent_id, memory_id)
+    agent = _load_agent(agent_id, user, conn, require_owner=True)
+    reader = _notebook_reader(agent, user)
+    note = _load_agent_memory(agent, memory_id, reader)
 
-    agent_memories_repo().delete(memory_id)
     _record_personal_decline(agent_id, note)
+    memory_notes_repo().erase(memory_id, reader=reader)
     _audit(user["id"], "agent.memory.delete", memory_id, {"agent_id": agent_id})

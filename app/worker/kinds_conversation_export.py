@@ -301,11 +301,11 @@ def _repo_bundle() -> dict[str, Any]:
     never grew.
     """
     from src.repositories import (
-        agent_memories_repo,
         chat_message_feedback_repo,
         chat_message_repo,
         chat_session_repo,
         llm_calls_repo,
+        memory_notes_repo,
         users_repo,
     )
 
@@ -316,7 +316,7 @@ def _repo_bundle() -> dict[str, Any]:
         "messages": chat_message_repo(),
         "calls": calls,
         "feedback": feedback,
-        "memories": agent_memories_repo(),
+        "memories": memory_notes_repo(),
         "users": users_repo(),
     }
 

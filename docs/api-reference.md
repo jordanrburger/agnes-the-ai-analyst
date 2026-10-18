@@ -1196,6 +1196,8 @@ the three guards (no interactive session, no Admin group, PAT-only minting).
 - /api/admin/users/{user_id}/library-preview
 - /api/admin/users/{user_id}/memberships
 - /api/admin/users/{user_id}/memberships/{group_id}
+- /api/admin/users/{user_id}/memory
+- /api/admin/users/{user_id}/memory/summary
 - /api/admin/users/{user_id}/revoke-sessions
 - /api/admin/users/{user_id}/shares
 - /api/admin/users/{user_id}/sessions

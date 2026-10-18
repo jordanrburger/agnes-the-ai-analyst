@@ -408,14 +408,10 @@ class MemorySignalsPgRepository:
         statement: str,
         pii_findings: list[str],
     ) -> dict[str, Any] | None:
+        from src.repositories.memory_notes_pg import mark_suggested, pending_note_for_suggestion
+
         with self._engine.begin() as conn:
-            note = conn.execute(
-                sa.text(
-                    "SELECT id, owner_user_id, agent_id, source_session_id, source_turn_id FROM agent_memories "
-                    "WHERE id = :id AND owner_user_id = :owner AND status = 'pending' FOR UPDATE"
-                ),
-                {"id": note_id, "owner": owner_user_id},
-            ).first()
+            note = pending_note_for_suggestion(conn, note_id, owner_user_id=owner_user_id)
             if note is None:
                 return None
             signal = self._insert_direct(
@@ -424,7 +420,7 @@ class MemorySignalsPgRepository:
                     origin=ORIGIN_EXPLICIT_CAPTURE,
                     source="chat",
                     thread_id=note.source_session_id or f"{NOTE_THREAD_PREFIX}{note.id}",
-                    user_id=note.owner_user_id,
+                    user_id=owner_user_id,
                     subject=subject,
                     statement=statement,
                     pii_findings=pii_findings,
@@ -436,13 +432,7 @@ class MemorySignalsPgRepository:
             )
             if signal is None:
                 return None
-            conn.execute(
-                sa.text(
-                    "UPDATE agent_memories SET status = 'suggested', archived_at = now(), "
-                    "content = COALESCE(:content, content) WHERE id = :id"
-                ),
-                {"id": note_id, "content": content},
-            )
+            mark_suggested(conn, note_id, content=content)
             return signal
 
     def claim_direct(self, *, limit: int, lease_seconds: int, max_attempts: int) -> list[dict[str, Any]]:

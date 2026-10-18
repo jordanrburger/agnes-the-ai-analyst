@@ -64,6 +64,7 @@ from dataclasses import dataclass, field, is_dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
+from src.corporate_memory.scope import MemoryReader
 from src.llm_pricing import cost_usd
 
 #: What ``content_mode`` may be on a built record — "off" never reaches this
@@ -501,14 +502,11 @@ def _feedback_entry(row: Mapping[str, Any], scrub: Callable[[Any], Any]) -> dict
 
 
 def _memory_entry(row: Mapping[str, Any]) -> dict[str, Any]:
-    # No scrub needed: only `content_length` (an int) leaves here, never the
-    # memory's own text.
-    content = row.get("content") or ""
     return {
         "memory_id": row.get("id"),
         "turn_id": row.get("source_turn_id"),
         "status": row.get("status"),
-        "content_length": len(content),
+        "content_length": int(row.get("content_length") or 0),
     }
 
 
@@ -739,7 +737,9 @@ def iter_conversations(
     totals_by_session = repo_bundle.calls.totals_for_sessions(session_ids)
     statuses_by_session = repo_bundle.calls.statuses_for_sessions(session_ids)
     feedback_by_session = repo_bundle.feedback.list_for_sessions(session_ids)
-    memories_by_session = repo_bundle.memories.list_for_sessions(session_ids)
+    memories_by_session = repo_bundle.memories.list_for_sessions(
+        session_ids, reader=MemoryReader.export_metadata(session_ids)
+    )
 
     records: list[dict[str, Any]] = []
     authors = functools.partial(_resolve_user_id, repo_bundle)
@@ -816,7 +816,9 @@ def records_for_session_ids(
     totals_by_session = repo_bundle.calls.totals_for_sessions(resolved_ids)
     statuses_by_session = repo_bundle.calls.statuses_for_sessions(resolved_ids)
     feedback_by_session = repo_bundle.feedback.list_for_sessions(resolved_ids)
-    memories_by_session = repo_bundle.memories.list_for_sessions(resolved_ids)
+    memories_by_session = repo_bundle.memories.list_for_sessions(
+        resolved_ids, reader=MemoryReader.export_metadata(resolved_ids)
+    )
 
     records: list[dict[str, Any]] = []
     authors = functools.partial(_resolve_user_id, repo_bundle)
