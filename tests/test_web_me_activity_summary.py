@@ -320,10 +320,20 @@ class TestBuildActivityLeaderboard:
         for i in range(3):
             day = now - timedelta(days=i)
             _seed_session(
-                conn, session_file=f"u1-{i}.jsonl", username="u1@example.com", user_id="u1", started_at=day, input_tokens=100
+                conn,
+                session_file=f"u1-{i}.jsonl",
+                username="u1@example.com",
+                user_id="u1",
+                started_at=day,
+                input_tokens=100,
             )
             _seed_session(
-                conn, session_file=f"u2-{i}.jsonl", username="u2@example.com", user_id="u2", started_at=day, input_tokens=100
+                conn,
+                session_file=f"u2-{i}.jsonl",
+                username="u2@example.com",
+                user_id="u2",
+                started_at=day,
+                input_tokens=100,
             )
         _seed_session(
             conn, session_file="u3-0.jsonl", username="u3@example.com", user_id="u3", started_at=now, input_tokens=100
