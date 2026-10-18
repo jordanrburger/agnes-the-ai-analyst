@@ -276,7 +276,9 @@ export function ShareDialog({
         savedToast(request, res.status === 202, data, added, removed, withdrawn, nameOf),
         'success',
       )
-      if (!(await clearDeclines(model))) return
+      if (!(await clearDeclines(model))) {
+        toast("Shared, but the decline wasn't cleared. Open Share to clear it.", 'error')
+      }
       onSaved({ state: data, queued: res.status === 202 })
     } catch {
       await undoReady()

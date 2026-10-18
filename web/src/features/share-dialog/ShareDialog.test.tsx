@@ -227,6 +227,20 @@ describe('ShareDialog Got it on a declined group', () => {
     expect(onDeclinesSeen).toHaveBeenCalledTimes(1)
   })
 
+  it('reports a completed share when clearing the decline fails', async () => {
+    sharedWith = ['everyone']
+    seenResponse = () => json({ detail: 'nope' }, 500)
+    const { onSaved } = mount(false)
+    await gotIt()
+    await userEvent.click(screen.getByRole('button', { name: 'Remove Everyone' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(onSaved).toHaveBeenCalledTimes(1))
+    expect(calls.map((c) => `${c.method} ${c.path}`)).toEqual([
+      'PUT /api/sharing/agent/a3',
+      'POST /api/sharing/agent/a3/declines/seen',
+    ])
+  })
+
   it('keeps the decline when the sharing save fails', async () => {
     sharedWith = ['everyone']
     shareResponse = () => json({ detail: 'nope' }, 500)
