@@ -23,13 +23,13 @@ export function useTemplateShareRequests(api: ApiClient) {
     queryFn: async () => {
       const all: TemplateShareRequest[] = []
       for (;;) {
-        const page = await unwrap(
-          api.GET('/api/admin/share-requests', {
-            params: {
-              query: { status: 'pending', resource_type: 'store_entity', skip: all.length },
-            },
-          }),
-        )
+        const { data: page, response } = await api.GET('/api/admin/share-requests', {
+          params: {
+            query: { status: 'pending', resource_type: 'store_entity', skip: all.length },
+          },
+        })
+        if (response.status === 501) return all
+        if (!page) throw new Error('Could not load template share requests.')
         all.push(...page.data)
         if (page.data.length === 0 || page.total == null || all.length >= page.total) return all
       }
