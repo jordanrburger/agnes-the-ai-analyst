@@ -483,7 +483,7 @@ def rendered(tmp_path, monkeypatch, seeded_app):
         assert r.status_code == 200, r.text
         _add("app/web/templates/library.html", r.text)
 
-    r = client.get("/agents", headers=admin)
+    r = client.get("/_legacy/agents", headers=admin)
     assert r.status_code == 200, r.text
     _add("app/web/templates/agents.html", r.text)
 

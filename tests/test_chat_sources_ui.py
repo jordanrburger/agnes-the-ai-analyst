@@ -411,7 +411,7 @@ _ASSUMPTION = {
     ],
 )
 def test_every_origin_in_the_vocabulary_has_reader_facing_copy(origin, label):
-    (row,) = _render({"declared": True, "claims": [{**_ASSUMPTION, "origin": origin}]})[1:]
+    (row,) = _render({"declared": True, "claims": [{**_ASSUMPTION, "origin": origin}]})
     (chip,) = _chips(row)
     badge = next(c for c in chip["children"] if "msg-source-origin" in c["cls"])
     assert badge["text"] == label
@@ -800,3 +800,11 @@ def test_the_strip_says_which_window_it_covers():
     label = re.search(r'<span class="cloud-chat-artifacts-label"[^>]*title="([^"]+)"', html)
     assert label, "the strip label carries a tooltip"
     assert f"most recent {ARTIFACTS_WINDOW} messages" in label.group(1)
+
+
+def test_a_text_answer_with_no_source_shows_no_sources_row():
+    """A "Sources · none declared" row under a plain text answer read as jargon. The
+    absence is still said under a figure, the case it exists for."""
+    rows = _render({"declared": True, "claims": [_ASSUMPTION]})
+    assert [r["cls"] for r in rows] == ["msg-sources is-assumptions is-collapsed"]
+    assert not _find({"children": rows}, "is-none")

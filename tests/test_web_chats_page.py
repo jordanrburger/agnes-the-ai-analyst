@@ -161,16 +161,35 @@ class TestTheAgentCell:
 
         return agents_repo().get_or_create_default("admin1")["id"]
 
-    def test_a_named_agent_wears_its_own_initials(self, web_client, admin_cookie, monkeypatch):
+    def test_a_named_agent_conversation_is_not_listed(self, web_client, admin_cookie, monkeypatch):
         _enable_chat(web_client, monkeypatch)
         self._agent(web_client, id="agt_dh", name="Delivery Health", slug="delivery-health")
         sid = _seed(web_client, title="Q3 churn", agent_id="agt_dh")
 
-        cell = self._agent_cell(web_client.get("/_legacy/chats", cookies=admin_cookie).text, sid)
+        assert f'data-item-id="{sid}"' not in web_client.get("/_legacy/chats", cookies=admin_cookie).text
 
-        assert "agent-mark--named" in cell
-        assert ">DH" in cell, "letters are what tell two agents apart at a glance"
-        assert "Delivery Health" in cell
+    def test_a_named_agent_link_opens_on_the_agents_page(self, web_client, admin_cookie, monkeypatch):
+        _enable_chat(web_client, monkeypatch)
+        self._agent(web_client, id="agt_dh", name="Delivery Health", slug="delivery-health")
+        sid = _seed(web_client, title="Q3 churn", agent_id="agt_dh", messages=2)
+
+        by_agent = web_client.get("/chat?agent=delivery-health", cookies=admin_cookie, follow_redirects=False)
+        by_session = web_client.get(f"/chat?session={sid}", cookies=admin_cookie, follow_redirects=False)
+
+        assert by_agent.headers["location"] == "/agents?open=agt_dh"
+        assert by_session.headers["location"] == "/agents?open=agt_dh"
+
+    def test_an_earlier_conversation_carries_its_session_to_the_agents_page(
+        self, web_client, admin_cookie, monkeypatch
+    ):
+        _enable_chat(web_client, monkeypatch)
+        self._agent(web_client, id="agt_dh", name="Delivery Health", slug="delivery-health")
+        earlier = _seed(web_client, title="Old", agent_id="agt_dh", messages=2, archived=True)
+        _seed(web_client, title="Current", agent_id="agt_dh", messages=2)
+
+        r = web_client.get(f"/chat?session={earlier}", cookies=admin_cookie, follow_redirects=False)
+
+        assert r.headers["location"] == f"/agents?open=agt_dh&session={earlier}"
 
     def test_the_default_agent_wears_the_glyph_and_the_instance_name(self, web_client, admin_cookie, monkeypatch):
         """Its row is literally named "Default", which answers "who am I talking
@@ -188,9 +207,7 @@ class TestTheAgentCell:
         assert "agent-mark-ico" in cell, "the default agent wears a glyph, never letters"
         assert "Default" not in cell
 
-    def test_a_deleted_agent_keeps_its_name_and_says_it_is_gone(self, web_client, admin_cookie, monkeypatch):
-        """The regression. Agents are soft-deleted, so the name is still there
-        to show; the old code threw it away and claimed the default agent."""
+    def test_a_deleted_agent_conversation_is_not_listed(self, web_client, admin_cookie, monkeypatch):
         _enable_chat(web_client, monkeypatch)
         from src.repositories import agents_repo
 
@@ -198,11 +215,7 @@ class TestTheAgentCell:
         agents_repo().soft_delete("agt_rq")
         sid = _seed(web_client, title="Revenue reconciliation", agent_id="agt_rq")
 
-        cell = self._agent_cell(web_client.get("/_legacy/chats", cookies=admin_cookie).text, sid)
-
-        assert "Revenue QA" in cell
-        assert "removed" in cell
-        assert "agent-mark--gone" in cell
+        assert f'data-item-id="{sid}"' not in web_client.get("/_legacy/chats", cookies=admin_cookie).text
 
     def test_a_conversation_from_before_agents_reads_as_the_default_one(self, web_client, admin_cookie, monkeypatch):
         """A session predating `chat_sessions.agent_id`. It ran on the default

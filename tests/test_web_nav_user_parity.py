@@ -50,6 +50,7 @@ DYNAMIC_CHROME_LINKS = {
     # render, so this is an exemption from the TEXTUAL sweep only — the doors
     # themselves stay proven.
     "/agents/schedules",
+    "/agents/build",
 }
 
 # Live user-facing pages deliberately absent from the chrome. Each needs a

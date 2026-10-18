@@ -12,7 +12,6 @@
     "agents_new": "/agents?new=1",
     "build_skill": "/skills?type=skill",
     "build_plugin": "/skills?type=plugin",
-    "build_agent_template": "/skills?type=agent",
     "inbox": "/inbox",
     "artifacts": "/artifacts",
     "artifacts_new": "/artifacts?new=1",
@@ -394,14 +393,6 @@
       "web": {
         "file": "app/web/templates/library.html",
         "selector": "#lib-new-menu a[href='/skills?type=plugin']"
-      }
-    },
-    "library.build_agent_template": {
-      "text": "Build an agent template",
-      "vars": [],
-      "web": {
-        "file": "app/web/templates/library.html",
-        "selector": "#lib-new-menu a[href='/skills?type=agent']"
       }
     },
     "library.column_name": {

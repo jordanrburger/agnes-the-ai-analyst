@@ -1,23 +1,40 @@
 {
   "path": "/agents",
   "status": {
-    "state": "staged"
+    "state": "flipped"
   },
   "route": {
-    "spa": false,
+    "spa": true,
     "title": "Agents",
     "chrome": "app",
     "admin": false,
     "guard": "agent_profiles",
+    "redirect": "agents_builder",
     "full_width": true,
     "app_screen": true,
     "sheet": true
   },
   "gate": {
     "maxDiffRatio": 0.001,
-    "masks": []
+    "masks": [
+      ".page-lede",
+      ".tab-strip",
+      ".idx-band",
+      ".site-footer",
+      ".list-pane-header__actions",
+      ".list-pane-header__tabs-scroll",
+      ".agents-split__notes",
+      ".agents-split__search",
+      ".agents-split__scroll",
+      ".split-view__column--pane",
+      ".agents-welcome-page",
+      ".idx-head"
+    ],
+    "reason": "The React page is a deliberate redesign (decision D28), so only the page title is compared. Legacy: the intro paragraph and the Agents / Schedules tab strip go (the Schedules page is retired into the views), and the card grid with its empty state is replaced; the footer is absent because the route is an app_screen. React: the views (All / Needs you / Mine / Shared with me / Scheduled), the Filter / Display / New agent toolbar, the search field, the admin hint, the list with its empty state and the open agent's pane are new. The builder these cards opened moved to /agents/build, which stays on Jinja. On this gate's empty instance React shows the welcome page in place of the list (no Agents title: a Build your team of AI colleagues hero, the Describe a job box, every built-in template and Start blank, with the admin hint above it), so the legacy title row is masked too and the empty state has nothing left to compare here; the welcome page's copy, template links and Start blank are covered by web/src/routes/agents/index.test.tsx."
   },
-  "staged": {
+  "mirror": {
+    "legacy_route": "/_legacy/agents",
+    "flipped": "2026-10-12",
     "heads": {
       "jinja": [
         "app/web/templates/agents.html",

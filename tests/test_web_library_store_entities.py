@@ -19,8 +19,7 @@ Add/Remove from stack writes ``POST``/``DELETE
 /api/store/entities/{id}/install`` — a different API from an artifact's, which
 is why each row carries its own ``data-stack-endpoint``.
 
-AGENTS are deliberately not swept — they keep their own surface at /agents — but
-an agent the caller INSTALLED still lists.
+Agents and agent templates are not listed — they live under /agents.
 """
 
 from __future__ import annotations
@@ -134,37 +133,21 @@ def test_your_own_unpublished_skill_is_yours_alone(seeded_app):
     assert "My Draft Skill" not in theirs
 
 
-def test_all_three_published_types_are_swept(seeded_app):
-    """Skills, plugins AND agent templates are listed whether or not they are
-    installed.
-
-    Agent templates used to be excluded from the sweep, which contradicted two
-    things the product already said: the builder publishes them into "your
-    Library" and offers "Open in Library" on success, and the error beside
-    that listing named them among what it shows. So an author followed their
-    own success banner to a page that did not contain their work. (The live
-    /agents surface is a different thing — an agent PROFILE is not a published
-    template.)
-    """
+def test_published_skills_and_plugins_are_swept_and_agent_templates_are_not(seeded_app):
     _entity(owner="admin", owner_name="admin", etype="plugin", name="Shared Plugin", status="approved")
     _entity(owner="admin", owner_name="admin", etype="agent", name="Shared Agent", status="approved")
 
     text = seeded_app["client"].get("/library", headers=_auth(seeded_app["analyst_token"])).text
     assert _row(text, "Shared Plugin"), "an approved plugin is missing from the Library"
-    assert _row(text, "Shared Agent"), "an approved agent template is missing from the Library"
+    assert not _row(text, "Shared Agent")
 
 
-def test_installed_agent_lists_once(seeded_app):
-    """Installed or not, it appears — and only once: the sweep and the
-    installed-items pass must not both list it."""
+def test_installed_agent_template_is_not_listed(seeded_app):
     eid = _entity(owner="admin", owner_name="admin", etype="agent", name="Installed Agent", status="approved")
     _install(eid, "analyst1")
 
     text = seeded_app["client"].get("/library", headers=_auth(seeded_app["analyst_token"])).text
-    row = _row(text, "Installed Agent")
-    assert row, "an installed agent is missing from the Library"
-    assert 'data-type="agent"' in row
-    assert text.count('data-title="Installed Agent"') == 1
+    assert not _row(text, "Installed Agent")
 
 
 def test_an_entity_is_listed_exactly_once_when_installed(seeded_app):
