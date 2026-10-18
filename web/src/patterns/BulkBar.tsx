@@ -1,10 +1,11 @@
-import { Button } from '@keboola/design'
+import { Button, Tooltip } from '@keboola/design'
 
 export interface BulkAction {
   label: string
   onClick: () => void
   tone?: 'danger'
   disabled?: boolean
+  disabledReason?: string
 }
 
 export interface BulkBarProps {
@@ -24,18 +25,28 @@ export function BulkBar({ count, label, actions, onClear, busy = false }: BulkBa
           {count} selected
         </span>
         <span className="bulk-bar__actions">
-          {actions.map((action) => (
-            <Button
-              key={action.label}
-              type="button"
-              size="small"
-              variant={action.tone === 'danger' ? 'danger' : 'secondary'}
-              disabled={busy || action.disabled}
-              onClick={action.onClick}
-            >
-              {action.label}
-            </Button>
-          ))}
+          {actions.map((action) => {
+            const button = (
+              <Button
+                key={action.label}
+                type="button"
+                size="small"
+                variant={action.tone === 'danger' ? 'danger' : 'secondary'}
+                disabled={busy || action.disabled}
+                onClick={action.onClick}
+              >
+                {action.label}
+              </Button>
+            )
+            if (!action.disabled || !action.disabledReason) return button
+            return (
+              <Tooltip key={action.label} tooltip={action.disabledReason} triggerAsChild>
+                <span className="tw:inline-flex" tabIndex={0}>
+                  {button}
+                </span>
+              </Tooltip>
+            )
+          })}
         </span>
         <Button type="button" size="small" variant="inline" disabled={busy} onClick={onClear}>
           Clear

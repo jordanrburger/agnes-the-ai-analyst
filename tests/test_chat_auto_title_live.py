@@ -36,7 +36,7 @@ _VERTEX_REGION = os.environ.get("AGNES_LIVE_VERTEX_REGION", "global").strip() or
 REQUEST_SHAPED_MESSAGES = [
     "Search our SharePoint for the engagement letters we signed with manufacturing clients in 2024 and "
     "summarize the scope of each one.",
-    "Have we done AI value backlog work for automotive-aftermarket businesses? For each one, tell me the "
+    "Have we done ops value review work for automotive-aftermarket businesses? For each one, tell me the "
     "client, the sponsor, when it was signed, and the price.",
     "Quick check, no new work: list any .pptx, .pdf and lint report files currently in your workspace "
     "(with sizes and timestamps).",

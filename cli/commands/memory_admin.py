@@ -11,7 +11,7 @@ from typing import Optional
 import typer
 
 from cli.client import api_delete, api_get, api_patch, api_post, api_put, error_detail_object
-from cli.query_hints import volatile_count_lines
+from cli.query_hints import open_question_not_found_hint, volatile_count_lines
 
 memory_admin_app = typer.Typer(
     help="Corporate memory admin operations (requires admin role)",
@@ -168,7 +168,7 @@ def proposals_show(proposal_id: str, as_json: bool = typer.Option(False, "--json
     typer.echo(f"Statement: {_plain_excerpt(row['statement'])}")
     domains = ", ".join(_plain_excerpt(d) for d in row["domain_ids"]) or "(none)"
     hint = f" (hint: {_plain_excerpt(row['audience_hint'])})" if row.get("audience_hint") else ""
-    typer.echo(f"Domains: {domains}  Audience: {_plain_excerpt(row['audience'])}{hint}")
+    typer.echo(f"Domains: {domains}  Scope: {_plain_excerpt(row.get('scope') or row.get('audience') or 'all')}{hint}")
     for evidence in row["evidence"]:
         origin = "/".join(_plain_excerpt(evidence.get(k)) for k in ("source", "thread_id") if evidence.get(k)) or "-"
         typer.echo(f'  - {origin}: "{_plain_excerpt(evidence["evidence_quote"])}"')
@@ -453,6 +453,44 @@ def questions_list(
         _echo_question(row)
 
 
+@questions_app.command("show")
+def questions_show(question_id: str, as_json: bool = typer.Option(False, "--json")):
+    """Show one open knowledge question: its history across prompt versions, Topics, paraphrases and conversations.
+
+    Server-only: open knowledge questions are corporate memory app-state on the server, never pulled locally.
+    """
+    resp = api_get(f"/api/memory/open-questions/{question_id}")
+    if resp.status_code != 200:
+        _fail_not_found(resp, "show open knowledge question", open_question_not_found_hint())
+    body = resp.json()
+    if as_json:
+        _echo_json(body)
+        return
+    question = body["question"]
+    _echo_question(question)
+    versions = ", ".join(f"v{version}={n}" for version, n in sorted(question["versions"].items()))
+    typer.echo(f"  signals by prompt version: {versions or 'none'}")
+    for topic in question["topics"]:
+        typer.echo(
+            f"  topic {_plain_excerpt(topic['topic_id'])}  conversations={topic['conversations']}  "
+            f"{_plain_excerpt(topic['topic_name'])}"
+        )
+    group = body["paraphrase_group"]
+    if question["paraphrases"]:
+        typer.echo(
+            f"  paraphrases: {_plain_excerpt(', '.join(question['paraphrases']))}  (group: people={group['distinct_users']} "
+            f"conversations={group['conversations']})"
+        )
+    for row in body["conversations"]:
+        typer.echo(
+            f"  {_plain_excerpt(row['source'])}/{_plain_excerpt(row['thread_id'])}  v{row['prompt_version']}  "
+            f"{_plain_excerpt(row['conversation_end'])}"
+        )
+    if len(body["conversations"]) < question["conversations"]:
+        typer.echo(f"  showing the {len(body['conversations'])} most recent of {question['conversations']} conversations")
+    typer.echo("source: server")
+
+
 @questions_app.command("answer")
 def questions_answer(question_id: str, answer: str = typer.Option(..., "--answer")):
     """Answer an open knowledge question; the answer goes to review as a proposal after the next improvement run."""
@@ -510,11 +548,21 @@ def memory_pipeline(
         typer.echo(f"signals {kind}: {count}")
     captures = body["captures"]
     typer.echo(
-        f"signal references: found={captures['refs']}  stored={captures['stored']}  "
-        f"pending={captures['pending']}  abandoned={captures['abandoned']}"
+        f"signal references: found={captures['refs']} = stored={captures['stored']}  "
+        f"questions={captures['questions']}  dropped={sum(captures['dropped'].values())}  "
+        f"pending={captures['pending']}  abandoned={captures['abandoned']}  "
+        f"before-outcome-tracking={captures['untracked']}"
     )
     for reason, count in sorted(captures["dropped"].items()):
         typer.echo(f"dropped {reason}: {count}")
+    typer.echo(
+        f"captures waiting for a retry: {captures['pending_conversations']}  "
+        f"abandoned: {captures['abandoned_conversations']}"
+    )
+    unbacked = body["unbacked_evidence"]
+    typer.echo(f"open memory proposals with evidence no stored signal backs: {unbacked['count']}")
+    for proposal in unbacked["proposals"]:
+        typer.echo(f"  {proposal['id']}  {proposal['status']:<10}  {proposal['subject']}")
     for row in body["judgement"]:
         typer.echo(
             f"judged {row['signal_kind']}: as-is={row['approved_as_is']}  edited={row['approved_edited']}  "

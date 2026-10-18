@@ -57,8 +57,6 @@ from src.repositories import (
 )
 from src.scheduler import format_duration_minutes
 from src.session_analysis.extract import (
-    MAX_RESPONSE_TOKENS,
-    SIGNALS_MAX_RESPONSE_TOKENS,
     extract_facets,
     parse_provider_refusal,
 )
@@ -369,10 +367,6 @@ class RefitResult(BaseModel):
 #: under-quoted a real backlog by ~10% ($0.00441 actual against $0.004
 #: quoted) — wrong in the direction that matters.
 #:
-#: Output is a TRUE bound: `MAX_RESPONSE_TOKENS` is the cap the extractor
-#: passes to the model, so no single response can be priced short. Taken from
-#: that constant rather than restated, so the two cannot drift apart.
-#:
 #: Input is EMPIRICAL and deliberately above the measured ceiling, not a
 #: proven bound — `MAX_TRANSCRIPT_CHARS` caps characters, and chars-to-tokens
 #: has no fixed ratio, so token-dense content can sit higher than anything
@@ -382,9 +376,9 @@ class RefitResult(BaseModel):
 #: max, with short conversations around 1236. Re-measure rather than re-guess
 #: if `MAX_TRANSCRIPT_CHARS` or the prompt scaffolding changes.
 _EST_INPUT_TOKENS = 3000
-_EST_OUTPUT_TOKENS = MAX_RESPONSE_TOKENS
+_EST_OUTPUT_TOKENS = 2000
 _EST_SIGNALS_INPUT_TOKENS = 3500
-_EST_SIGNALS_OUTPUT_TOKENS = SIGNALS_MAX_RESPONSE_TOKENS
+_EST_SIGNALS_OUTPUT_TOKENS = 2000
 
 
 def _estimate_token_shape() -> tuple[int, int]:
@@ -896,11 +890,14 @@ def prompt_disclosure(_user: dict = Depends(require_admin)) -> dict:
     always answered with the base generation would show the wrong live
     prompt on every instance with memory enabled.
     """
+    from src.corporate_memory.personal_capture import personal_capture_on
+
     knowledge_signals = get_memory_config() is not None
-    version = facets_prompt_version(knowledge_signals=knowledge_signals)
+    personal_signals = knowledge_signals and personal_capture_on()
+    version = facets_prompt_version(knowledge_signals=knowledge_signals, personal_signals=personal_signals)
     return {
         "prompt_version": version,
-        "system_prompt": system_prompt(knowledge_signals=knowledge_signals),
+        "system_prompt": system_prompt(knowledge_signals=knowledge_signals, personal_signals=personal_signals),
         "task_categories": list(TASK_CATEGORIES),
         "outcome_types": list(OUTCOME_TYPES),
         "failure_types": list(FAILURE_TYPES),
@@ -1095,7 +1092,9 @@ def extraction(
     if record is None:
         return {"state": "gone", "row": row}
     knowledge_signals = get_memory_config() is not None
-    current_version = facets_prompt_version(knowledge_signals=knowledge_signals)
+    current_version = facets_prompt_version(
+        knowledge_signals=knowledge_signals, personal_signals=_personal_signals(source, knowledge_signals)
+    )
     if row.get("prompt_version") != current_version:
         return {"state": "stale", "row": row, "current_prompt_version": current_version}
     transcript, _truncated = transcript_for_extraction(record, knowledge_signals=knowledge_signals)
@@ -1105,6 +1104,12 @@ def extraction(
         "transcript": transcript,
         "prompt_version": current_version,
     }
+
+
+def _personal_signals(source: str, knowledge_signals: bool) -> bool:
+    from src.corporate_memory.personal_capture import personal_capture_on
+
+    return knowledge_signals and source == "chat" and personal_capture_on()
 
 
 @router.post("/facets/{source}/{thread_id}/reextract", response_model=ReextractResult)
@@ -1139,12 +1144,14 @@ def reextract(
         )
 
     extractor, model = _build_extractor(cfg)
+    knowledge_signals = get_memory_config() is not None
     facets = extract_facets(
         record,
         extractor,
         model=model,
         timeout_s=120.0,
-        knowledge_signals=get_memory_config() is not None,
+        knowledge_signals=knowledge_signals,
+        personal_signals=_personal_signals(source, knowledge_signals),
     )
     repo = _repo()
     if not repo.upsert(facets.to_row()):

@@ -1,6 +1,7 @@
 import { Tooltip, TooltipProvider } from '@keboola/design'
 import { OctagonAlertIcon, TriangleAlertIcon, UserRoundIcon } from '@keboola/design/icons'
 import { Children, useId, type MouseEvent, type ReactNode } from 'react'
+import { AgentAvatar } from './AgentAvatar'
 import { KindGlyph, type KindGlyphName } from './KindGlyph'
 import { LogoOrMonogram } from './LogoOrMonogram'
 
@@ -32,12 +33,14 @@ export interface ResourceChipProps {
   actsAs?: string
   href?: string
   logo?: ResourceChipLogo
+  avatarSeed?: string
   state?: ResourceState
   stateLabel?: string
   fixHref?: string
   size?: 'sm' | 'md'
   neutral?: boolean
   title?: string
+  download?: boolean
   onClick?: (event: MouseEvent<HTMLAnchorElement>) => void
 }
 
@@ -86,16 +89,18 @@ function Mark({
   glyph,
   name,
   logo,
+  avatarSeed,
   state,
   size,
   neutral,
-}: Pick<ResourceChipProps, 'kind' | 'glyph' | 'name' | 'logo' | 'state'> & {
+}: Pick<ResourceChipProps, 'kind' | 'glyph' | 'name' | 'logo' | 'avatarSeed' | 'state'> & {
   size: 'sm' | 'md'
   neutral: boolean
 }) {
   const px = GLYPH_SIZE[size]
   if (state === 'warning') return <TriangleAlertIcon aria-hidden size={px} />
   if (state === 'broken') return <OctagonAlertIcon aria-hidden size={px} />
+  if (avatarSeed) return <AgentAvatar seed={avatarSeed} size={px + 2} />
   if (logo) return <LogoOrMonogram name={name} src={logo.src} seed={logo.seed} size={px + 2} />
   const shape = glyph ?? GLYPH[kind]
   const color = neutral
@@ -103,9 +108,9 @@ function Mark({
     : UNTINTED.has(kind) && !glyph
       ? 'var(--ds-text-secondary)'
       : !glyph
-        ? `var(--ds-kind-${kind})`
+        ? `var(--ds-kind-${kind}-mark, var(--ds-kind-${kind}))`
         : TINTED.has(glyph)
-          ? `var(--ds-kind-${glyph})`
+          ? `var(--ds-kind-${glyph}-mark, var(--ds-kind-${glyph}))`
           : 'var(--ds-text-secondary)'
   return (
     <span className="resource-chip__glyph" style={{ width: px, height: px, color }}>
@@ -121,12 +126,14 @@ function ResourceChipBase({
   actsAs,
   href,
   logo,
+  avatarSeed,
   state = 'ok',
   stateLabel,
   fixHref,
   size = 'md',
   neutral = false,
   title,
+  download,
   onClick,
 }: ResourceChipProps) {
   const target = actsAs
@@ -142,6 +149,7 @@ function ResourceChipBase({
         glyph={glyph}
         name={name}
         logo={logo}
+        avatarSeed={avatarSeed}
         state={state}
         size={size}
         neutral={neutral && state === 'ok'}
@@ -167,7 +175,12 @@ function ResourceChipBase({
     title,
   }
   const chip = target ? (
-    <a {...common} href={target} onClick={target === href ? onClick : undefined}>
+    <a
+      {...common}
+      href={target}
+      download={download && target === href ? name : undefined}
+      onClick={target === href ? onClick : undefined}
+    >
       {body}
     </a>
   ) : (

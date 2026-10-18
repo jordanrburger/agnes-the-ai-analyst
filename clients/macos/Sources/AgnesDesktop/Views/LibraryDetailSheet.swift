@@ -20,7 +20,7 @@ struct LibraryDetailSheet: View {
         if model.detail == nil, model.detailError == nil {
           ProgressView().frame(maxWidth: .infinity, minHeight: 160)
         } else if let error = model.detailError {
-          Text(error).foregroundStyle(.orange)
+          Text(error).foregroundStyle(AgnesTheme.warnInk)
         } else if let detail = model.detail {
           fields(detail)
         }
@@ -35,11 +35,11 @@ struct LibraryDetailSheet: View {
     HStack(alignment: .top) {
       VStack(alignment: .leading, spacing: 4) {
         Text(model.detail?.name ?? model.presentedRow?.name ?? "")
-          .font(AgnesTheme.font(size: 20, weight: .bold, relativeTo: .title2))
+          .font(AgnesTheme.font(size: 20, weight: .bold))
           .foregroundStyle(AgnesTheme.text)
         if let description = model.detail?.description {
           Text(description)
-            .font(AgnesTheme.font(size: 13, weight: .regular, relativeTo: .body))
+            .font(AgnesTheme.font(size: 13, weight: .regular))
             .foregroundStyle(AgnesTheme.textSecondary)
         }
       }
@@ -125,7 +125,7 @@ struct LibraryDetailSheet: View {
     VStack(alignment: .leading, spacing: 2) {
       Text(label).font(.caption.weight(.semibold)).foregroundStyle(AgnesTheme.textMuted)
       Text(value)
-        .font(AgnesTheme.font(size: 13, weight: .regular, relativeTo: .body))
+        .font(AgnesTheme.font(size: 13, weight: .regular))
         .foregroundStyle(AgnesTheme.text)
     }
   }
@@ -135,7 +135,7 @@ struct LibraryDetailSheet: View {
       Text(label).font(.caption.weight(.semibold)).foregroundStyle(AgnesTheme.textMuted)
       ForEach(items, id: \.self) { item in
         Text(item)
-          .font(AgnesTheme.font(size: 13, weight: .regular, relativeTo: .body))
+          .font(AgnesTheme.font(size: 13, weight: .regular))
           .foregroundStyle(AgnesTheme.text)
       }
     }

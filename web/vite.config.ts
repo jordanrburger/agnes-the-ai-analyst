@@ -10,6 +10,8 @@ const domTestsInTs = [
   'src/artifact-review-helper.test.ts',
   'src/features/notifications/railBadges.test.ts',
   'src/features/wallet/overview/spend.test.ts',
+  'src/features/library/library.test.ts',
+  'src/patterns/savedViews.test.ts',
 ]
 
 export default defineConfig({
@@ -36,6 +38,7 @@ export default defineConfig({
         'share-dialog': 'src/islands/share-dialog/main.tsx',
         'decision-panel': 'src/islands/decision-panel/main.tsx',
         'transcript-items': 'src/islands/transcript-items/main.tsx',
+        'agent-panel': 'src/islands/agent-panel/main.tsx',
       },
     },
   },

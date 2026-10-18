@@ -80,6 +80,7 @@ from app.library_model import (
     _library_child_row,
     _library_type_map,
 )
+from app.library_page import _library_child_row_context
 from app.services.activity_summary import (
     ACTIVITY_VIEWS,
     PERIOD_DAYS_CHOICES,
@@ -541,6 +542,30 @@ def _agent_conversations_nav_enabled(user: dict | None) -> bool:
         return conversations_enabled()
     except Exception:
         logger.warning("agent conversations visibility could not be resolved", exc_info=True)
+        return False
+
+
+def _agent_topics_nav_enabled(user: dict | None) -> bool:
+    from app.chat.agent_conversations import topics_enabled
+
+    if not _agent_conversations_nav_enabled(user):
+        return False
+    try:
+        return topics_enabled()
+    except Exception:
+        logger.warning("agent topics visibility could not be resolved", exc_info=True)
+        return False
+
+
+def _chat_channels_nav_enabled(user: dict | None) -> bool:
+    from src.chat_channels.config import channels_enabled
+
+    if not _agent_conversations_nav_enabled(user):
+        return False
+    try:
+        return channels_enabled()
+    except Exception:
+        logger.warning("chat channels visibility could not be resolved", exc_info=True)
         return False
 
 
@@ -2734,6 +2759,7 @@ def _library_redirect_when_named(request: Request) -> RedirectResponse | None:
     return None
 
 
+@router.get(f"{LEGACY_MIRROR_PREFIX}/library", response_class=HTMLResponse, include_in_schema=False)
 @router.get("/library", response_class=HTMLResponse)
 async def library_page(
     request: Request,
@@ -3428,8 +3454,15 @@ async def agents_page(
         wallet_spending=_wallet_spending(user["id"]),
         voice_state=_voice_page_state(),
         report_actions_enabled=_report_actions_enabled(),
+        standing_instructions_enabled=_standing_instructions_enabled(),
     )
     return templates.TemplateResponse(request, "agents.html", ctx)
+
+
+def _standing_instructions_enabled() -> bool:
+    from src.standing_instructions import settings
+
+    return settings.enabled()
 
 
 def _report_actions_enabled() -> bool:
@@ -3908,13 +3941,17 @@ async def library_file_detail(
     from app.resource_types import ResourceType
     from app.services.library_sharing import visibility_for
 
-    col, row, is_admin, _can_parent = _resolve_library_file(slug, file_id, user, conn)
+    col, row, is_admin, can_parent = _resolve_library_file(slug, file_id, user, conn)
+    url_scope = read_scope_for_request(user)
+    if not can_parent:
+        url_scope = url_scope.widened_by_file_grant(col["id"])
 
     size = row.get("size_bytes")
     # A file inside a source-managed collection is a mirror of something at the
     # source: deleting it here would be undone by the next crawl, so the page
     # says who manages it instead of offering a control that cannot stick.
     from app.api.collections import source_managing_connection
+    from src.source_links import source_urls_for_files
 
     # A GET page: choose controls, never refuse the page — the API keeps
     # the fail-closed default for the write itself.
@@ -3928,6 +3965,7 @@ async def library_file_detail(
         collection=col,
         file=row,
         file_size_display=_human_size(size) if size else None,
+        file_source_url=source_urls_for_files(url_scope, [file_id]).get(file_id),
         file_visibility=visibility_for(ResourceType.CORPUS_FILE.value, file_id),
         # An owner (or admin) may change this one file's sharing from here.
         can_share=is_admin or col.get("created_by") == user["id"],
@@ -4145,72 +4183,6 @@ _CORPUS_FILE_STATUSES = ("indexed", "processing", "pending", "needs_review", "re
 #: Higher than the unfiltered peek: there the ten rows are an arbitrary
 #: sample, here every row is an answer to what the reader typed.
 _LIBRARY_MATCH_LIMIT = 25
-
-
-def _library_child_row_context(col: dict, uid: str) -> dict:
-    """The folder-level facts every child row of ``col`` inherits, resolved
-    once per fragment request — shared by ``library_folder_peek_rows`` and
-    ``library_matching_file_rows`` so the two child-row fragment endpoints
-    cannot derive ownership/sharing/stack state differently. Each failure
-    falls to the conservative value rather than taking the fragment down — a
-    row that says "Private" when it cannot prove otherwise is safe; the
-    opposite is not.
-
-    Returns ``owned``, ``ownership``, ``owner_label``, ``in_stack``, and a
-    ``visibility(file_id)`` callable for that file's OWN (independent)
-    sharing state.
-    """
-    from app.resource_types import ResourceType
-    from src.db import SYSTEM_EVERYONE_GROUP
-
-    owned = col.get("created_by") == uid
-    try:
-        shared_ids = set(resource_grants_repo().list_resource_ids_for_user(uid, ResourceType.COLLECTION.value))
-    except Exception:
-        shared_ids = set()
-    ownership = "mine" if owned and col["id"] not in shared_ids else ("shared_by_me" if owned else "shared_with_me")
-    owner_label = "You"
-    if not owned:
-        try:
-            from app.api.store import _resolve_owner_display
-
-            owner_label = _resolve_owner_display(col.get("created_by")) or "Someone"
-        except Exception:
-            owner_label = "Someone"
-    try:
-        in_stack = col["id"] in set(user_stack_subscriptions_repo().list_for_user(uid, ResourceType.COLLECTION.value))
-    except Exception:
-        in_stack = False
-
-    # Each file's OWN sharing, batched — one grant read for the whole
-    # fragment rather than one per row.
-    file_groups: dict[str, set] = {}
-    try:
-        for g in resource_grants_repo().list_all(resource_type=ResourceType.CORPUS_FILE.value):
-            file_groups.setdefault(g["resource_id"], set()).add(g["group_id"])
-    except Exception:
-        file_groups = {}
-    try:
-        _everyone = user_groups_repo().get_by_name(SYSTEM_EVERYONE_GROUP)
-        everyone_id = _everyone["id"] if _everyone else None
-    except Exception:
-        everyone_id = None
-
-    def visibility(file_id: str) -> str:
-        groups = file_groups.get(file_id)
-        if not groups:
-            return "private"
-        if everyone_id and everyone_id in groups:
-            return "workspace"
-        return "shared"
-
-    return {
-        "owned": owned,
-        "ownership": ownership,
-        "owner_label": owner_label,
-        "in_stack": in_stack,
-        "visibility": visibility,
-    }
 
 
 def _library_child_rows_response(request: Request, user: dict, conn, col: dict, files: list) -> HTMLResponse:
@@ -4894,6 +4866,19 @@ def _wallet_nav_enabled(user: dict | None) -> bool:
         return False
 
 
+def rail_capabilities(user: dict | None) -> dict[str, bool]:
+    return {
+        "can_agent_conversations": bool(_agent_conversations_nav_enabled(user)),
+        "can_agent_topics": bool(_agent_topics_nav_enabled(user)),
+        "can_chat_channels": bool(_chat_channels_nav_enabled(user)),
+        "can_notifications": bool(_notifications_nav_enabled(user)),
+        "can_personal_agent": bool(_personal_agent_nav_enabled(user)),
+        "can_artifacts": bool(_artifacts_nav_enabled()),
+        "can_wallet": bool(_wallet_nav_enabled(user)),
+        "can_user_memory": bool(_chat_user_memory_nav_enabled(user)),
+    }
+
+
 def _chrome_ctx(request: Request, user: dict | None) -> dict:
     """Single owner of every chrome-level template-context key (#996).
 
@@ -4990,21 +4975,13 @@ def _chrome_ctx(request: Request, user: dict | None) -> dict:
         # Publishing external apps — off by default, and its page 404s when it
         # is off, so the row goes with it.
         "can_data_apps": _data_apps_nav_enabled(),
-        # "Artifacts" rail entry visibility (plan Task 11) — same
-        # read-live-not-cached rule as can_data_apps above; the hard gate is
-        # each `/artifacts*` page route's own redirect-to-`/` when the
-        # switch is off.
-        "can_artifacts": _artifacts_nav_enabled(),
-        "can_personal_agent": _personal_agent_nav_enabled(user),
-        "can_agent_conversations": _agent_conversations_nav_enabled(user),
+        **rail_capabilities(user),
         "personal_agent_conversation_agent_id": _personal_agent_conversation_agent_id(user),
-        "can_wallet": _wallet_nav_enabled(user),
         # "Report a problem" rail/user-menu entry + dialog — issue reports
         # are a Postgres-only table pair (A3 PG-first ratchet), so a
         # DuckDB-backed instance shows no button rather than one that 501s.
         "can_report_issue": _issue_reporting_available(),
         "can_corporate_memory": delivery_enabled(),
-        "can_user_memory": _chat_user_memory_nav_enabled(user),
         # "My agents" nav entry visibility — instance-level toggle, mirrors
         # can_studio (the hard gate lives on the /agents route + the API
         # routers, this only hides the entry point).
@@ -5018,7 +4995,6 @@ def _chrome_ctx(request: Request, user: dict | None) -> dict:
         # (agent profiles off, `agent_runs` unavailable, or the read failing) —
         # a badge that cannot be trusted to be right is worse than none.
         "agent_attention_count": _agent_attention_count(user),
-        "can_notifications": _notifications_nav_enabled(user),
         "notifications_bell": _notifications_bell(user),
         # MCP connector surface visibility (#1024), same reason as
         # can_agent_profiles above — set independently here so it survives on

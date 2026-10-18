@@ -29,6 +29,7 @@ from app.web import vocabulary
 from app.web.admin_nav import IMPROVEMENT_PATH
 from src.corporate_memory.curation import memory_review_reachable
 from src.sharepoint_access import turn_marks
+from src.skill_pitch import curated_plugin_pitch, store_entity_pitch
 
 logger = logging.getLogger(__name__)
 
@@ -149,7 +150,7 @@ def _human_size(n: int) -> str:
 
 _SKILL_VISIBILITY: dict[str, tuple[str, str]] = {
     "approved": ("workspace", "Everyone"),
-    "pending": ("private", "In review"),
+    "pending": ("private", vocabulary.SHARING_PENDING),
     # 'hidden' is now the state the builder writes for "Private" access.
     "hidden": ("private", "Private"),
     "archived": ("private", "Archived"),
@@ -290,6 +291,7 @@ def _library_row_base(
         "requirement_label": "Automatic" if requirement == "required" else "Optional",
         "tags": tags or [],
         "owner_key": owner_key or "",
+        "match_terms": extra_search,
         "search": " ".join(s for s in (title, description, type_label, owner_label, extra_search) if s).lower(),
     }
 
@@ -1696,7 +1698,7 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
                 # all — say so on the card itself, not just in an audit log
                 # somewhere else, so the admin can tell admin-only visibility
                 # apart from an ordinary grant at a glance.
-                _not_shared_note = "Not shared with you"
+                _not_shared_note = "Visible to you as admin"
                 c["meta_text"] = f"{c['meta_text']} · {_not_shared_note}" if c.get("meta_text") else _not_shared_note
             shared = col["id"] in shared_ids
             if admin_only:
@@ -1907,27 +1909,6 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
             created = s.get("created_at")
             _shared_groups = store_shared_groups.get(s["id"])
             if owned:
-                # The caller's own entry reports its real store state, which is
-                # the honest answer for an unpublished one ("In review",
-                # "Private") as well as a published one ("Everyone") — UNLESS
-                # a grant has already published it more narrowly than that:
-                # `PUT /api/sharing/store_entity/{id}` writes `resource_grants`
-                # and deliberately never touches `visibility_status` (a
-                # separate question — review approval, not sharing), so a
-                # `pending`/`hidden` row that also carries a grant used to
-                # read "In review"/"Private" again on every reload even though
-                # the sharing endpoint itself answered correctly (TEAG-128).
-                # The grant is who can see this NOW, so it wins over the
-                # review-state default.
-                #
-                # What an owner cannot change here is the ACCESS TIER (there is
-                # no private→everyone endpoint for a store entity yet — #1133,
-                # see the TODO on the badge in library.html); sharing to groups
-                # is the badge's live control on exactly these rows. Either way
-                # the row must NOT be labelled "Shared with you": this entry is
-                # the caller's OWN, so that phrase would be false, and it would
-                # erase "In review" — the one state whose whole value is being
-                # visible at a glance.
                 if status != "approved" and _shared_groups:
                     visibility = "workspace" if EVERYONE_TARGET_ID in _shared_groups else "shared"
                     visibility_label = VISIBILITY_LABELS[visibility]
@@ -2014,6 +1995,8 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
                 )
             )
             items[-1]["publisher_kind"] = _publisher_kind
+            if _etype in ("skill", "plugin"):
+                items[-1].update(store_entity_pitch(s["id"], _etype))
             _is_verified = (s.get("verification_state") or "none") == "verified"
             items[-1]["verified"] = _is_verified
             # Explicit trust level for the 3-state chip: 'org' for organization
@@ -2460,6 +2443,7 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
             row["publisher_kind"] = "organization"
             row["verified"] = False
             row["trust_level"] = "org"
+            row.update(curated_plugin_pitch(mid or "", pname or "", pl.get("raw")))
             row["_usage_key"] = ("curated", pname or "", (mid, pname))
             # Same endpoint both ways: POST subscribes, DELETE unsubscribes
             # (`curated_install` / `curated_uninstall`). The Library's toggle
@@ -2650,17 +2634,9 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
                         origin="built" if _da_mine else "granted",
                         origin_label="Built here" if _da_mine else "Shared with you",
                         added_iso=_da_created.isoformat() if hasattr(_da_created, "isoformat") else None,
-                        # The owner's EMAIL on a grantee's row — deliberate,
-                        # though sibling granted kinds say "Your workspace".
-                        # Every other surface a granted viewer reaches already
-                        # names the owner: /apps renders owner_email in its
-                        # Owner column and /apps/detail/<slug> (this row's
-                        # href, both chromes) shows the same field, all behind
-                        # the same `_can_view` visibility this row mirrors. An
-                        # app grant is an act by a person — hiding the email
-                        # only here would have the Library disagree with the
-                        # page it links to (Devin review on PR #1278).
-                        owner_label="You" if _da_mine else (_da_owner.get("email") or da["owner_user_id"]),
+                        owner_label="You"
+                        if _da_mine
+                        else (_da_owner.get("name") or _da_owner.get("email") or da["owner_user_id"]),
                         ownership=(
                             "shared_by_me"
                             if (_da_mine and _da_vis != "private")

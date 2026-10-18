@@ -1,5 +1,9 @@
 {
   "list-quick-filter": {
+    "features/library/DraftsGroup.tsx": {
+      "kind": "bounded",
+      "reason": "At most one unsaved draft per draft kind in this browser (skill and plugin), so the group never holds more than two rows."
+    },
     "features/wallet/access/AccessPanel.tsx": {
       "kind": "debt",
       "reason": "Offset paginated by the server; needs a server-side search (server: true)."

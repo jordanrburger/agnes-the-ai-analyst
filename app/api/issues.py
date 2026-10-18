@@ -948,11 +948,6 @@ async def create_issue(
         # link uploading a 3 MiB PNG that lands at t+25 s would get a support
         # ticket with no screenshot and no way to ever add one — the exact
         # loss this ordering exists to prevent, just past the deadline.
-        #
-        # Deferring costs that report at most one retry interval, by which
-        # time the upload has landed; and if it never lands, the worker files
-        # it without the screenshot anyway. The cheap failure, not the
-        # permanent one.
         if screenshot_pending:
             logger.info(
                 "issue %s: screenshot still pending after %.0fs — leaving the support send to the retry worker "

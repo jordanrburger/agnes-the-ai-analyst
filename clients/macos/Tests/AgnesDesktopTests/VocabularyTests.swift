@@ -174,6 +174,7 @@ final class VocabularyTests: XCTestCase {
       // screen already uses for its own sharing state — two different
       // surfaces, one correct phrase each.
       ["agents.shared_with_you", "library.filter_shared"],
+      ["rail.artifacts", "search.group_artifacts"],
     ]
 
     for (text, keys) in textToKeys where keys.count > 1 {

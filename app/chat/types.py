@@ -39,6 +39,7 @@ class Surface(str, Enum):
     SLACK_THREAD = "slack_thread"
     TEAMS_DM = "teams_dm"
     API = "api"
+    CHANNEL = "channel"
 
 
 class SessionState(str, Enum):
@@ -115,6 +116,9 @@ class ChatSession:
     thread_read_seq: int = 0
     thread_segment_started_at: datetime | None = None
     thread_segment_token_base: int = 0
+    thread_closed_at: datetime | None = None
+    thread_created_by: str | None = None
+    channel_thread_id: str | None = None
 
 
 @dataclass

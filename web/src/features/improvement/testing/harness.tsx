@@ -94,6 +94,7 @@ export function proposal(overrides: Record<string, unknown> = {}) {
     subject: 'bench',
     title: 'Bench',
     statement: 'Bench is is_bench',
+    scope: 'all',
     audience: 'all',
     audience_hint: null,
     domain_ids: ['md_finance'],
@@ -131,6 +132,7 @@ export function item(overrides: Record<string, unknown> = {}) {
     title: 'Bench',
     statement: 'Bench is the is_bench flag',
     entities: [],
+    scope: 'all',
     audience: 'all',
     domain_ids: ['md_finance'],
     shared_with: {

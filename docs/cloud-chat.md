@@ -539,8 +539,8 @@ archive and the prompt are byte-for-byte what they were.
 Off by default (`features.chat_user_memory`, `/admin/server-config`);
 `kai-agent` only; needs a Postgres-backed instance and agent profiles.
 
-The note store is the notebook of the user's default agent
-(`agent_memories`). With the feature available, a plain solo session of that
+The note store is the user's own Memory Notes: memory items in the
+`user:<id>` scope, served as the notebook of the user's default agent. With the feature available, a plain solo session of that
 agent gets `.claude/rules/agnes_memory.md` in its archive: the user's active
 notes, one per line with its id and with `&`, `<` and `>` written as entities,
 inside a fence the header names as saved data, and the recipe for
@@ -1996,7 +1996,7 @@ The engine is not part of this repository or its release train, so a feature
 that spans both sides (the session-files download route is the canonical
 example) is **two independent rollouts**:
 
-- **Agnes half** rides the normal release process — daily cut → tag →
+- **Agnes half** rides the normal release process — release cut → tag →
   instance auto-upgrade. Nothing manual.
 - **Engine half, per deployment.** The canonical image is built by the
   engine repository's own CI into its own registry, which Agnes VMs cannot

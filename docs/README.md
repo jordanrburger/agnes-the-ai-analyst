@@ -27,8 +27,9 @@ Using the platform to analyze data.
 - [`issue-reporting.md`](issue-reporting.md) — "Report a problem": what the
   web dialog attaches automatically, privacy, `agnes issue …` /
   `agnes admin issue …` CLI, MCP tools, and the operator webhook mirror
-- [`../clients/macos/README.md`](../clients/macos/README.md) — Marketplace-first
-  macOS desktop MVP with local CLI-path/version health
+- [`../clients/macos/README.md`](../clients/macos/README.md) — the native,
+  CLI-backed macOS client for end users: the web's rail, chat, Library,
+  Agents, capabilities, theme and Expert mode
 - [`cli-chat-jsonl.md`](cli-chat-jsonl.md) — `agnes chat --jsonl`: the
   machine-readable session protocol for desktop/editor clients
 

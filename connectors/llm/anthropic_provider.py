@@ -20,6 +20,7 @@ from .exceptions import (
     LLMRateLimitError,
     LLMRefusalError,
     LLMTimeoutError,
+    LLMTruncatedError,
     LLMUnsupportedError,
     LLMUpstreamError,
 )
@@ -233,13 +234,13 @@ class AnthropicExtractor:
                 raise
             except LLMRefusalError:
                 raise
-            except LLMFormatError as e:
+            except LLMTruncatedError:
                 # Truncation is a special case: same prompt + schema,
                 # but the model didn't have room to finish. Retry with
                 # a doubled budget — capped — instead of giving up.
                 # Other format errors (bad JSON, schema mismatch) won't
                 # benefit from more tokens, so re-raise immediately.
-                if str(e).startswith("Response truncated") and truncation_retries < MAX_TRUNCATION_RETRIES:
+                if truncation_retries < MAX_TRUNCATION_RETRIES:
                     truncation_retries += 1
                     current_max_tokens *= TRUNCATION_BUDGET_MULTIPLIER
                     logger.warning(
@@ -348,6 +349,8 @@ class AnthropicExtractor:
                 else:
                     response = client.messages.create(**create_kwargs)
                 _trace.set_output_from_anthropic(response)
+                if response.stop_reason == "max_tokens":
+                    raise LLMTruncatedError(f"Response truncated (max_tokens) for schema {schema_name}")
         except anthropic.AuthenticationError as e:
             raise LLMAuthError("Anthropic authentication failed (check API key)") from e
         except anthropic.PermissionDeniedError as e:
@@ -388,10 +391,6 @@ class AnthropicExtractor:
 
         if response.stop_reason == "refusal":
             raise LLMRefusalError(f"Model declined the request (stop_reason=refusal) for schema {schema_name}")
-
-        # Check for truncation - raise and let outer retry loop handle it
-        if response.stop_reason == "max_tokens":
-            raise LLMFormatError(f"Response truncated (max_tokens) for schema {schema_name}")
 
         # Check for refusal
         if response.stop_reason == "end_turn" and not response.content:

@@ -69,6 +69,7 @@ public protocol AgnesCLIProviding: Sendable {
 
   // Agents and search (spec 5.7, 5.9)
   func agentCards(executable: URL) async throws -> [AgentCard]
+  func chatHelpText(executable: URL) async throws -> String
   func search(executable: URL, term: String, limit: Int) async throws -> SearchResponse
 }
 
@@ -134,13 +135,16 @@ public enum AgnesCLIError: Error, LocalizedError, Equatable, Sendable {
 /// a prompt is always one argument and can never be interpreted as shell code.
 public final class AgnesCLIClient: AgnesCLIProviding, @unchecked Sendable {
   private let runner: any AgnesCLIProcessRunning
+  private let log: CLIInvocationLog
 
   public init() {
     runner = SystemAgnesCLIProcessRunner()
+    log = .shared
   }
 
-  init(runner: any AgnesCLIProcessRunning) {
+  init(runner: any AgnesCLIProcessRunning, log: CLIInvocationLog = .shared) {
     self.runner = runner
+    self.log = log
   }
 
   public func version(executable: URL) async throws -> String {
@@ -162,15 +166,29 @@ public final class AgnesCLIClient: AgnesCLIProviding, @unchecked Sendable {
     agentSlug: String,
     prompt: String
   ) async throws -> AgentRunResult {
-    let output = try await runner.run(
-      requestID: requestID,
-      executable: executable,
-      arguments: ["chat", "--agent", agentSlug, "--once", prompt, "--json"],
-      environment: [
-        "NO_COLOR": "1",
-        "AGNES_NO_UPDATE_CHECK": "1",
-      ]
-    )
+    let arguments = ["chat", "--agent", agentSlug, "--once", prompt, "--json"]
+    let token = log.begin(arguments: arguments)
+    let output: AgnesCLIProcessOutput
+    do {
+      output = try await runner.run(
+        requestID: requestID,
+        executable: executable,
+        arguments: arguments,
+        environment: [
+          "NO_COLOR": "1",
+          "AGNES_NO_UPDATE_CHECK": "1",
+        ]
+      )
+    } catch {
+      log.finish(
+        token, outcome: error is CancellationError ? .cancelled : .failed, exitStatus: nil,
+        standardError: error.localizedDescription)
+      throw error
+    }
+    log.finish(
+      token, outcome: output.exitCode == 0 ? .ok : .failed, exitStatus: output.exitCode,
+      standardOutputBytes: output.standardOutput.utf8.count,
+      standardError: output.standardError)
     if output.standardOutputTruncated {
       return AgentRunResult(
         outcome: .truncated,
@@ -453,6 +471,10 @@ public final class AgnesCLIClient: AgnesCLIProviding, @unchecked Sendable {
     _ = try await run(executable: executable, arguments: arguments)
   }
 
+  public func chatHelpText(executable: URL) async throws -> String {
+    try await run(executable: executable, arguments: ["chat", "--help"]).standardOutput
+  }
+
   public func agentCards(executable: URL) async throws -> [AgentCard] {
     let output = try await run(executable: executable, arguments: ["agent", "list", "--json"])
     return try AgnesCLIOutputParser.parseAgentCards(output.standardOutput)
@@ -479,21 +501,43 @@ public final class AgnesCLIClient: AgnesCLIProviding, @unchecked Sendable {
   /// runner keeps a cancel that lands before `Process.run()` and escalates
   /// SIGINT to SIGTERM to SIGKILL on a bounded timer either way.
   private func run(executable: URL, arguments: [String]) async throws -> AgnesCLIProcessOutput {
+    try Task.checkCancellation()
     let requestID = UUID()
     let runner = self.runner
-    let output = try await withTaskCancellationHandler {
-      try await runner.run(
-        requestID: requestID,
-        executable: executable,
-        arguments: arguments,
-        environment: [
-          "NO_COLOR": "1",
-          "AGNES_NO_UPDATE_CHECK": "1",
-        ]
-      )
-    } onCancel: {
-      runner.cancel(requestID: requestID)
+    let token = log.begin(arguments: arguments)
+    let output: AgnesCLIProcessOutput
+    do {
+      output = try await withTaskCancellationHandler {
+        try await runner.run(
+          requestID: requestID,
+          executable: executable,
+          arguments: arguments,
+          environment: [
+            "NO_COLOR": "1",
+            "AGNES_NO_UPDATE_CHECK": "1",
+          ]
+        )
+      } onCancel: {
+        runner.cancel(requestID: requestID)
+      }
+    } catch {
+      let cancelled = Task.isCancelled || error is CancellationError
+      log.finish(
+        token, outcome: cancelled ? .cancelled : .failed, exitStatus: nil,
+        standardError: error.localizedDescription)
+      if cancelled { throw CancellationError() }
+      throw error
     }
+    if Task.isCancelled {
+      log.finish(
+        token, outcome: .cancelled, exitStatus: output.exitCode,
+        standardOutputBytes: output.standardOutput.utf8.count,
+        standardError: output.standardError)
+      throw CancellationError()
+    }
+    log.finish(
+      token, outcome: output.exitCode == 0 ? .ok : .failed, exitStatus: output.exitCode,
+      standardOutput: output.standardOutput, standardError: output.standardError)
     if output.standardOutputTruncated {
       throw AgnesCLIError.outputLimitExceeded(
         stream: "standard output",

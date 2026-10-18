@@ -1,11 +1,47 @@
 {
   "path": "/library",
   "status": {
-    "state": "jinja"
+    "state": "staged"
+  },
+  "route": {
+    "spa": false,
+    "title": "Library",
+    "chrome": "app",
+    "admin": false,
+    "sheet": true,
+    "full_width": true
   },
   "gate": {
     "maxDiffRatio": 0.001,
     "masks": [],
     "seed": "library-connected"
+  },
+  "staged": {
+    "heads": {
+      "jinja": [
+        "app/web/templates/library.html",
+        "app/web/static/js/filter_toolbar.js",
+        "app/web/static/css/catalog_card.css",
+        "app/web/static/css/filter_toolbar.css",
+        "app/web/static/css/ds_dropdown.css",
+        "app/web/static/css/share_dialog.css",
+        "app/web/static/css/drawer.css",
+        "app/web/static/css/package_drawer.css"
+      ],
+      "react": [
+        "web/src/routes/library/index.tsx",
+        "web/src/features/library/"
+      ]
+    },
+    "shared": [
+      {
+        "path": "app/library_model.py",
+        "note": "builds the rows, sections and access blocks both heads render; a field one head reads must stay in the page API"
+      },
+      {
+        "path": "app/library_page.py",
+        "note": "page-level helpers (add-menu availability, folder peek, row projection) behind both the Jinja route and GET /api/library/page"
+      }
+    ]
   }
 }

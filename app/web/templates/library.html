@@ -1101,8 +1101,7 @@
      the tile toward `--ds-surface` would darken it while the ink stayed dark).
      A COLLECTION is set apart by a ring on its tile rather than a weaker fill,
      on top of the folder glyph, the row tint and the heavier name. */
-  .lib-icon { background: var(--lib-kind-soft); color: var(--lib-kind); }
-  .lib-icon--folder { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--lib-kind) 28%, transparent); }
+  .lib-icon { background: var(--lib-kind-soft); color: var(--lib-kind-mark, var(--lib-kind)); }
 
   /* ── Table (shared .data-table primitive + row chrome) ──
      One table PER GROUP (that is what lets each group's header be sticky — see
@@ -1998,7 +1997,7 @@
      container rather than as a coloured smudge behind the glyph, and a small
      radius so it stays a square. This is the ONLY colour a regular item card
      carries — the folder treatment below is reserved for collections. */
-  .lib-card .cc-icon { width: 30px; height: 30px; border-radius: 8px; box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--lib-kind) 16%, transparent); }
+  .lib-card .cc-icon { width: 30px; height: 30px; border-radius: 8px; }
   .lib-card .cc-icon svg { width: 17px; height: 17px; }
 
   /* The folder shape — COLLECTIONS ONLY. The card carries no padding of its own,
@@ -2938,7 +2937,7 @@
      the count below. Written AFTER `data-lib-sec` so the attribute order the
      section-order guard matches on is untouched. #}
   <section class="fbar-group lib-group" data-lib-sec="{{ sec.key }}"{% if sec.tab != library_active_tab %} hidden{% endif %}{% if sec.key == 'recipe' %} id="recipes"{% else %} id="lib-sec-{{ sec.key }}"{% endif %}
-           style="--lib-kind: var(--ds-kind-{{ sec.kind }}); --lib-kind-soft: var(--ds-kind-{{ sec.kind }}-soft);">
+           style="--lib-kind: var(--ds-kind-{{ sec.kind }}); --lib-kind-soft: var(--ds-kind-{{ sec.kind }}-soft); --lib-kind-mark: var(--ds-kind-{{ sec.kind }}-mark, var(--ds-kind-{{ sec.kind }}));">
     {# The band is the block host of the shared component (`.fbar-groupband`),
        sticky at the top of its own section so the group you are reading stays
        named while its rows scroll. #}
@@ -3199,7 +3198,11 @@
         <div class="lib-pair-list" id="pairFiles"></div>
       </fieldset>
       <p class="lib-modal-hint">These files move into the new collection — nothing is copied and nothing is deleted. Each one leaves the single-file collection it lives in now.</p>
+      {% if user.is_admin and admin_uploads_shared %}
+      <p class="lib-modal-hint">This instance shares admin uploads with Everyone, so the new collection is shared with Everyone as soon as you create it.</p>
+      {% else %}
       <p class="lib-modal-hint lib-pair-note" id="pairShareNote" hidden>One of these is shared. The new collection starts private, so anyone it is shared with now loses access until you share it again.</p>
+      {% endif %}
       <div class="lib-modal-err" id="pairErr" hidden></div>
       <div class="lib-modal-foot">
         <button type="button" class="cc-btn" data-close-pair>Cancel</button>
@@ -3351,7 +3354,7 @@
         : '';
       const shown = escapeHtml(name) || 'Untitled ' + escapeHtml(t.label.toLowerCase());
       return '<div class="lib-draft-row"' +
-             ' style="--lib-kind: var(--ds-kind-' + t.kind + '); --lib-kind-soft: var(--ds-kind-' + t.kind + '-soft);">' +
+             ' style="--lib-kind: var(--ds-kind-' + t.kind + '); --lib-kind-soft: var(--ds-kind-' + t.kind + '-soft); --lib-kind-mark: var(--ds-kind-' + t.kind + '-mark, var(--ds-kind-' + t.kind + '));">' +
         '<a class="lib-draft" href="/skills?type=' + k + '">' +
           '<span class="lib-draft__icon lib-icon">' + t.svg + '</span>' +
         '<span class="lib-draft__body">' +
@@ -5280,7 +5283,14 @@
   const pairErr = document.getElementById('pairErr');
   const pairSubmit = document.getElementById('pairSubmit');
 
-  function closePair() { if (pairModal) pairModal.hidden = true; }
+  let pairLeftover = null;
+  function closePair() {
+    if (pairLeftover) {
+      window.location.href = '/library?new=' + encodeURIComponent(pairLeftover);
+      return;
+    }
+    if (pairModal) pairModal.hidden = true;
+  }
   function pairShowErr(msg) { pairErr.textContent = msg; pairErr.hidden = false; }
   function pairChecked() {
     return Array.from(pairFilesEl.querySelectorAll('input[type=checkbox]:checked'));
@@ -5291,8 +5301,8 @@
   // floor, and the button says so by being unavailable until it is met.
   function pairSyncState() {
     const picked = pairChecked();
-    pairSubmit.disabled = picked.length < 2;
-    pairShareNote.hidden = !picked.some(cb => cb.dataset.shared === '1');
+    pairSubmit.disabled = pairLeftover !== null || picked.length < 2;
+    if (pairShareNote) pairShareNote.hidden = !picked.some(cb => cb.dataset.shared === '1');
   }
 
   // `seed` = the files the gesture already chose, listed first and ticked. The
@@ -5349,6 +5359,7 @@
     e.preventDefault();
     const picked = pairChecked().map(cb => ({
       fileId: cb.value, sourceId: cb.dataset.sourceId, label: cb.dataset.label,
+      shared: cb.dataset.shared === '1',
     }));
     const name = (pairNameEl.value || '').trim();
     if (!name) { pairShowErr('Give the collection a name.'); return; }
@@ -5369,6 +5380,15 @@
       if (cResp.status === 409) throw new Error('you already have a collection with that name — try another');
       if (!cResp.ok) throw new Error('create failed (' + cResp.status + ')');
       created = await cResp.json();
+      if (!pairShareNote && created.visibility === 'private' && picked.some(f => f.shared)) {
+        pairLeftover = created.id;
+        pairSubmit.textContent = 'Create collection';
+        pairSyncState();
+        const pairClose = pairForm.querySelector('.lib-modal-foot [data-close-pair]');
+        if (pairClose) pairClose.textContent = 'Close';
+        pairShowErr('"' + name + '" was created but could not be shared with Everyone, so nothing was moved: the people one of these files is shared with would lose access. Close this dialog, share the collection, then move the files into it.');
+        return;
+      }
       // Sequential, not parallel: each move may soft-delete the collection it
       // empties, and firing them together makes the order of those deletions
       // (and of any failure) unpredictable.
