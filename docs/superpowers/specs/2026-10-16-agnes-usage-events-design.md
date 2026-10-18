@@ -99,10 +99,10 @@ Every seam below is a one-call addition next to an existing audit write.
 
 | event | seam (file, function) | actor → `person_id`, `actor_kind` | `client_kind` | `object_id` | `ok` / `error_type` | `duration_ms` | `attrs` |
 |---|---|---|---|---|---|---|---|
-| `user.created` | `app/api/users.py::create_user` (beside the `user.create` audit); `app/auth/provisioning.py::ensure_user` on first sign-in (§9d) | the created user, `person` | request; `web` for SSO | user id | — | — | `source` (`admin` / `auth.google` / `auth.microsoft` / `auth.sso` / `auth.email`) |
-| `user.invited` | `app/api/users.py::create_user` (beside `user.invite`) | the invited user | request | user id | — | — | `email_sent` |
-| `user.activated` | where `app/auth/login_audit.py::ACCOUNT_ACTIVATED` is written (the invited-account password-setup handler) | the user | `web` | user id | — | — | — |
-| `user.deactivated` | `app/api/users.py::update_user` when `active` turns false (§9d) | the deactivated user; `attrs.by_admin` | request | user id | — | — | `by_admin` (bool) |
+| `user.created` | `app/api/users.py::create_user` (beside the `user.create` audit); `app/auth/provisioning.py::ensure_user` on first sign-in (§9d) | the created user, `person` | request; `web` for SSO | the subject's `person_id` | — | — | `source` (`admin` / `auth.google` / `auth.microsoft` / `auth.sso` / `auth.email`) |
+| `user.invited` | `app/api/users.py::create_user` (beside `user.invite`) | the invited user | request | the subject's `person_id` | — | — | `email_sent` |
+| `user.activated` | where `app/auth/login_audit.py::ACCOUNT_ACTIVATED` is written (the invited-account password-setup handler) | the user | `web` | the subject's `person_id` | — | — | — |
+| `user.deactivated` | `app/api/users.py::update_user` when `active` turns false (§9d) | the deactivated user; `attrs.by_admin` | request | the subject's `person_id` | — | — | `by_admin` (bool) |
 | `chat.message_sent` | `app/chat/manager.py::ChatManager.send_user_message` (beside the `chat.user_message` audit) and the module-level forwarding twin at the second `chat.user_message` write | the sender | from `chat_sessions.surface`: `web`→`web`, `slack_dm`/`slack_thread`/`slack_routed`→`slack`, `teams_dm`→`teams`, `mcp`→`mcp`, `api`→`api` | chat id | — | — | `chat_surface`, `chars` |
 | `chat.answer_ended` | `app/chat/manager.py::ChatManager._pump_frames`, `done` branch, after `_note_turn_outcome` (§9a) | the person who asked: `_turn_actor_email(live, sender_email)` for the turn (a co-session participant is credited, not the owner), falling back to `live.user_email` | as above | chat id | `ok` = outcome `completed`; `error_type` = `live.turn_error_kind` or the outcome (`error` / `budget` / `cancelled`) | `done` time minus `LiveSession.turn_opened_at` (set by `_open_turn`) | `outcome`, `chat_surface`, `turn_id`, `tokens_in`, `tokens_out`, `model` (from the turn's assistant frame when present) |
 | `chat.answer_rated` | `app/api/chat.py` feedback handler (beside the `chat.feedback` audit) | the rater | request | chat id | — | — | `verdict` (`up` / `down`), `turn_id` |
@@ -315,7 +315,7 @@ every route `Depends(require_admin)`, the vault routes shaped after
 | `PUT …/auth-header` | `{value}` → `204`; `400` empty, `422` not a safe header line, `409 vault_key_not_configured` | `product_events.auth_header.set` | `POSTURE` |
 | `DELETE …/auth-header` | `204` | `product_events.auth_header.clear` | `POSTURE` |
 | `GET\|PUT\|DELETE …/endpoint-secret` | as the auth header; `422` when the value is not a single URL path segment | `product_events.endpoint_secret.read\|set\|clear` | as above |
-| `POST /api/me/product-events` (gate `app/auth/dependencies.py::get_current_user`: the signed-in user or a PAT) | `{event: "tool.called", tool_name, ok, error_type, duration_ms, client_name, client_version, occurred_at}` → `204`; the server fixes the person, `client_kind='mcp'`, `section` and `attrs.reported_by='client'`; any other `event` → `422`; a report is accepted only when the same credential made another authenticated request in the last 15 minutes (`personal_access_tokens.last_used_at`, or the session's own last request; this route bumps neither) — otherwise `422 no_recent_activity`, so a script holding a PAT cannot invent activity without using Agnes; 2000 per user per hour (`QuotaExceeded`, `429`); the stdio bridge's own channel (§9b). Client-reported calls never count toward the active person (§7) | `product_events.client_record` (cataloged) | `POSTURE` `exempt:noise`, as the artifact reader views — no row per call |
+| `POST /api/me/product-events` (gate: a variant of `app/auth/dependencies.py::get_current_user` that resolves the PAT without calling `tokens_repo.mark_used` — `app/auth/pat_resolver.py` marks the token used before the handler runs, so the plain dependency would make the check below always pass) | `{event: "tool.called", tool_name, ok, error_type, duration_ms, client_name, client_version}` → `204`; the server stamps `occurred_at = recorded_at = now()` (a client-supplied time is ignored, so a report cannot be placed in another week), caps `duration_ms` at one hour, fixes the person, `client_kind='mcp'`, `section` and `attrs.reported_by='client'`; any other `event` → `422`; a report is accepted only when the credential's stored `last_used_at` — the previous real request, untouched by this route — is within the last 15 minutes, otherwise `422 no_recent_activity`, so a script holding a PAT cannot invent activity without using Agnes; 2000 per user per hour (`QuotaExceeded`, `429`); the stdio bridge's own channel (§9b). Client-reported calls never count toward the active person (§7) | `product_events.client_record` (cataloged) | `POSTURE` `exempt:noise`, as the artifact reader views — no row per call |
 
 `POST /api/admin/server-config` keeps its `instance_config.update` action; a
 save that touches the section calls `sink.resume()`.
@@ -707,8 +707,7 @@ Each with the chosen default:
 
 ## What is left to the builder
 
-- The exact service method behind the sharing `PUT` and the `account_activated`
-  writer: find by the audit action, emit beside it.
+- The `account_activated` writer: find by the audit action, emit beside it.
 - The `_KNOWN_FIELDS` hints, the switch description and the user page text.
 - The Stream request-size behaviour on the real source (split threshold).
 - The C4 descriptions and the five relationship lines in the words of the
