@@ -753,6 +753,7 @@ final class ChatTestCLI: AgnesCLIProviding, @unchecked Sendable {
     if let error = lock.withLock({ _authLoginError }) { throw error }
   }
   func authStatus(executable: URL) async throws -> AuthStatus {
+    await gate("authStatus")
     guard let result = lock.withLock({ _authStatusResult }) else {
       throw AgnesCLIError.invalidJSON("not used")
     }

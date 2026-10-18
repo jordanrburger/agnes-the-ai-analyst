@@ -37,9 +37,9 @@ public final class ConnectLinkModel: ObservableObject {
   @Published public private(set) var failure: String?
 
   private let account: AccountModel
-  private var isEvaluating = false
   private var profile: String?
   private var signInTask: Task<Void, Never>?
+  private var generation = 0
   private var pendingLink: (url: URL, executable: URL?)?
   private var pendingTask: Task<Void, Never>?
 
@@ -67,12 +67,14 @@ public final class ConnectLinkModel: ObservableObject {
   }
 
   public func receive(_ url: URL, executable: URL?) async {
-    guard !isWaiting, !isEvaluating else { return }
+    guard !isWaiting else { return }
+    generation += 1
     if account.isBusy {
       pendingLink = (url, executable)
       waitForIdleAccount()
       return
     }
+    pendingLink = nil
     await process(url, executable: executable)
   }
 
@@ -84,12 +86,13 @@ public final class ConnectLinkModel: ObservableObject {
       self.pendingTask = nil
       guard !Task.isCancelled, let link = self.pendingLink else { return }
       self.pendingLink = nil
-      guard !self.isWaiting, !self.isEvaluating else { return }
+      guard !self.isWaiting else { return }
       await self.process(link.url, executable: link.executable)
     }
   }
 
   private func process(_ url: URL, executable: URL?) async {
+    let token = generation
     failure = nil
     proposalChanged = false
     guard case .success(let origin) = ConnectLink.parse(url) else {
@@ -100,7 +103,14 @@ public final class ConnectLinkModel: ObservableObject {
       proposal = .cliUnavailable
       return
     }
-    proposal = await evaluate(origin, executable: executable)
+    let result = await evaluate(origin, executable: executable)
+    guard token == generation else { return }
+    proposal = result
+  }
+
+  private func waitUntilAccountIdle() async {
+    guard account.isBusy else { return }
+    for await busy in account.$isBusy.values where !busy { return }
   }
 
   public func confirm(executable: URL?) {
@@ -125,7 +135,12 @@ public final class ConnectLinkModel: ObservableObject {
       }
       let target = SignInTarget(
         server: origin, profile: self.profile, replace: current.replacesServer)
-      await self.account.signIn(executable: executable, target: target)
+      var ran = false
+      while !ran {
+        await self.waitUntilAccountIdle()
+        guard !Task.isCancelled else { return }
+        ran = await self.account.signIn(executable: executable, target: target)
+      }
       guard !Task.isCancelled else { return }
       if let message = self.account.signInFailure {
         self.failure = message
@@ -136,6 +151,7 @@ public final class ConnectLinkModel: ObservableObject {
   }
 
   public func cancel() {
+    generation += 1
     pendingLink = nil
     pendingTask?.cancel()
     pendingTask = nil
@@ -146,8 +162,6 @@ public final class ConnectLinkModel: ObservableObject {
   }
 
   private func evaluate(_ origin: InstanceOrigin, executable: URL) async -> ConnectProposal? {
-    isEvaluating = true
-    defer { isEvaluating = false }
     guard let status = await account.loadAuthStatus(executable: executable) else {
       return .cliTooOld
     }

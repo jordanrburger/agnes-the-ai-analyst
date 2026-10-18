@@ -347,8 +347,9 @@ public final class AccountModel: ObservableObject {
     apply(.signedOut, executable: executable)
   }
 
-  public func signIn(executable: URL, target: SignInTarget? = nil) async {
-    guard !isBusy else { return }
+  @discardableResult
+  public func signIn(executable: URL, target: SignInTarget? = nil) async -> Bool {
+    guard !isBusy else { return false }
     isBusy = true
     defer { isBusy = false }
     signInFailure = nil
@@ -359,6 +360,7 @@ public final class AccountModel: ObservableObject {
     }
     await performRefresh(executable: executable)
     await drainPendingRecheck(executable: executable)
+    return true
   }
 
   public func signIn(executable: URL, typedAddress: String) async {
