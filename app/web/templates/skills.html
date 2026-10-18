@@ -929,6 +929,7 @@
   function isBlank() {
     return !(draft.name || '').trim() && !(draft.description || '').trim() &&
            !(draft.body || '').trim() && !draft.category && !bundle &&
+           !(draft.what_it_does || '').trim() && !(draft.try_asking || '').trim() &&
            /* A pending filename is a note to self about a file that was
               never read into anything — not work worth resuming on its own. */
            !componentIds().length;

@@ -31,7 +31,7 @@
 ### Internal
 - The React Library page is built and staged behind the server-rendered one
   (`web/pages/library.json` state `staged`): Overview, Skills, Data, Files,
-  Apps and Connections tabs, saved views, a details panel with Used by,
+  Apps and Connections tabs, a details panel with Used by,
   connection sign-in and sharing, folders with drag and drop, and upload,
   move and new-folder dialogs. `/library` keeps serving the current page until
   a later PR flips it.

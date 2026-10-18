@@ -61,7 +61,7 @@ const failure = (error: unknown) =>
 export interface LibraryActions {
   toggleAgents: (entry: Entry, next: boolean) => void
   makePrivate: (entry: Entry) => Promise<void>
-  moveFile: (fileId: string, sourceId: string, target: Entry) => Promise<void>
+  moveFile: (fileId: string, sourceId: string, target: Entry) => Promise<boolean>
   refresh: () => Promise<void>
   stackPending: boolean
 }
@@ -136,9 +136,11 @@ export function useLibraryActions(client: LibraryClient): LibraryActions {
     makePrivate: async (entry) => {
       await privacy.mutateAsync(entry).catch(() => undefined)
     },
-    moveFile: async (fileId, sourceId, target) => {
-      await move.mutateAsync({ fileId, sourceId, target }).catch(() => undefined)
-    },
+    moveFile: (fileId, sourceId, target) =>
+      move.mutateAsync({ fileId, sourceId, target }).then(
+        () => true,
+        () => false,
+      ),
     refresh,
     stackPending: stack.isPending,
   }

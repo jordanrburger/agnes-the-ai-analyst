@@ -8,7 +8,7 @@ from typing import Any
 from fastapi import HTTPException
 
 from app.instance_config import FEATURE_FLAGS, feature_enabled
-from src.repositories import resource_grants_repo, user_groups_repo, user_stack_subscriptions_repo
+from src.repositories import resource_grants_repo, user_stack_subscriptions_repo
 
 logger = logging.getLogger(__name__)
 
@@ -97,7 +97,6 @@ _LIBRARY_MATCH_LIMIT = 25
 
 def _library_child_row_context(col: dict, uid: str) -> dict:
     from app.resource_types import ResourceType
-    from src.db import SYSTEM_EVERYONE_GROUP
 
     owned = col.get("created_by") == uid
     try:
@@ -117,23 +116,22 @@ def _library_child_row_context(col: dict, uid: str) -> dict:
         in_stack = col["id"] in set(user_stack_subscriptions_repo().list_for_user(uid, ResourceType.COLLECTION.value))
     except Exception:
         in_stack = False
+    from src.grant_scopes import EVERYONE_TARGET_ID, carrier_group_id, reaches_everyone
+
     file_groups: dict[str, set] = {}
     try:
+        carrier = carrier_group_id()
         for g in resource_grants_repo().list_all(resource_type=ResourceType.CORPUS_FILE.value):
-            file_groups.setdefault(g["resource_id"], set()).add(g["group_id"])
+            key = EVERYONE_TARGET_ID if reaches_everyone(g, carrier) else g["group_id"]
+            file_groups.setdefault(g["resource_id"], set()).add(key)
     except Exception:
         file_groups = {}
-    try:
-        _everyone = user_groups_repo().get_by_name(SYSTEM_EVERYONE_GROUP)
-        everyone_id = _everyone["id"] if _everyone else None
-    except Exception:
-        everyone_id = None
 
     def visibility(file_id: str) -> str:
         groups = file_groups.get(file_id)
         if not groups:
             return "private"
-        if everyone_id and everyone_id in groups:
+        if EVERYONE_TARGET_ID in groups:
             return "workspace"
         return "shared"
 

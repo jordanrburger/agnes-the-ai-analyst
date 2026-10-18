@@ -63,6 +63,9 @@ def test_store_skill_row_exposes_pitch_from_frontmatter(client, tmp_path):
     assert row["try_asking"] == "Summarise the interviews."
     assert row["skill_count"] is None
 
+    (skill_dir / "SKILL.md").write_text(_skill_md("what_it_does: Classifies notes.\n"), encoding="utf-8")
+    assert _page_rows(client)["pitch-skill"]["what_it_does"] == "Classifies notes."
+
 
 def test_store_plugin_row_counts_skills(client, tmp_path):
     _entity(ANALYST_ID, "pitch-bundle", "plugin")

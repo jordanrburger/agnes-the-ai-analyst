@@ -1909,27 +1909,6 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
             created = s.get("created_at")
             _shared_groups = store_shared_groups.get(s["id"])
             if owned:
-                # The caller's own entry reports its real store state, which is
-                # the honest answer for an unpublished one ("Waiting for approval",
-                # "Private") as well as a published one ("Everyone") — UNLESS
-                # a grant has already published it more narrowly than that:
-                # `PUT /api/sharing/store_entity/{id}` writes `resource_grants`
-                # and deliberately never touches `visibility_status` (a
-                # separate question — review approval, not sharing), so a
-                # `pending`/`hidden` row that also carries a grant used to
-                # read "Waiting for approval"/"Private" again on every reload even though
-                # the sharing endpoint itself answered correctly (TEAG-128).
-                # The grant is who can see this NOW, so it wins over the
-                # review-state default.
-                #
-                # What an owner cannot change here is the ACCESS TIER (there is
-                # no private→everyone endpoint for a store entity yet — #1133,
-                # see the TODO on the badge in library.html); sharing to groups
-                # is the badge's live control on exactly these rows. Either way
-                # the row must NOT be labelled "Shared with you": this entry is
-                # the caller's OWN, so that phrase would be false, and it would
-                # erase "Waiting for approval" — the one state whose whole value is being
-                # visible at a glance.
                 if status != "approved" and _shared_groups:
                     visibility = "workspace" if EVERYONE_TARGET_ID in _shared_groups else "shared"
                     visibility_label = VISIBILITY_LABELS[visibility]

@@ -66,7 +66,8 @@ from src.sharepoint_access.scope import ReadScope
 router = APIRouter(prefix="/api/library", tags=["library"])
 
 #: The detail builder per wire kind (`app.library_model.LIBRARY_DISPATCH`'s
-#: own key vocabulary). Each target is `module:function`, resolved
+#: own key vocabulary — `"agent_template"`, never the row's internal
+#: `type_key` spelling `"agent"`). Each target is `module:function`, resolved
 #: lazily (`build_library_detail`) so importing this module never pulls in
 #: every other API module's dependency graph up front. Every target is an
 #: EXISTING kind-owning module's own detail builder, extracted from its
@@ -675,21 +676,29 @@ async def get_library_page(
 @router.get("/folders/{collection_id}/files", response_model=LibraryFolderFilesResponse)
 def get_library_folder_files(
     collection_id: str,
+    request: Request,
     q: str = "",
     limit: int | None = Query(None, ge=1),
     user: dict = Depends(get_current_user),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
+    scope: ReadScope = Depends(get_read_scope),
 ):
     """Files of one collection as Library child rows: the peek when `q` is
     empty, the matching files when it is set. 404 for a missing collection and
     for one the caller cannot access, admins exempt."""
-    from app.auth.access import can_access_collection, is_user_admin
+    from app.auth.access import require_collection_access
     from app.library_model import _AGENT_ADD_TOOLTIP, _AGENT_HAS, _AGENT_HAS_TOOLTIP
     from src.repositories import corpus_files_repo, file_corpora_repo
 
     col = file_corpora_repo().get(collection_id)
-    if not col or (not is_user_admin(user["id"], conn) and not can_access_collection(user["id"], col["id"], conn)):
+    if not col or not scope.can_read_corpus(col["id"]):
         raise HTTPException(status_code=404, detail="collection_not_found")
+    try:
+        require_collection_access("{collection_id}")(request, user, conn)
+    except HTTPException as denied:
+        if denied.status_code == 403:
+            raise HTTPException(status_code=404, detail="collection_not_found") from None
+        raise
 
     q_norm = (q or "").strip()
     if q_norm:
@@ -697,8 +706,10 @@ def get_library_folder_files(
     else:
         size = min(limit or _LIBRARY_FOLDER_PEEK, LIBRARY_MAX_PAGE_SIZE)
     repo = corpus_files_repo()
-    files = repo.list_for_corpus(col["id"], limit=size, q=q_norm or None, order="newest" if q_norm else "oldest")
-    total = repo.count_for_corpus(col["id"], q=q_norm or None)
+    files = repo.list_for_corpus(
+        col["id"], limit=size, q=q_norm or None, order="newest" if q_norm else "oldest", scope=scope
+    )
+    total = repo.count_for_corpus(col["id"], q=q_norm or None, scope=scope)
 
     facts = _library_child_row_context(col, user["id"])
     rows = []

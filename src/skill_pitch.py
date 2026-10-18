@@ -96,7 +96,7 @@ def _signature(plugin_dir: Path) -> tuple:
         _mtime(plugin_dir),
         _mtime(plugin_dir / "skills"),
         _mtime(plugin_dir / ".claude-plugin" / "plugin.json"),
-        tuple(_mtime(p) for p in sorted(plugin_dir.glob("skills/*/SKILL.md"))),
+        tuple((str(p), _mtime(p)) for p in sorted(plugin_dir.rglob("SKILL.md"))),
     )
 
 

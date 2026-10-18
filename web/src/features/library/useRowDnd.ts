@@ -8,7 +8,7 @@ export const rowId = (key: string) => `lib-row-${key}`
 export interface RowDndArgs {
   uploadTargets: readonly Entry[]
   lookup: (key: string | undefined) => Entry | undefined
-  moveFile: (fileId: string, sourceId: string, target: Entry) => Promise<void>
+  moveFile: (fileId: string, sourceId: string, target: Entry) => Promise<boolean>
   openDialog: (dialog: Dialog) => void
 }
 

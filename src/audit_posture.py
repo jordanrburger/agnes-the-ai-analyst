@@ -1849,6 +1849,9 @@ READ_POSTURE: dict[str, str] = {
     # same authorization context; no content beyond what `/library`'s own
     # detail sheet already renders to this caller (task-3, spec §5.1 `show`).
     "GET /api/library/{kind}/{item_id:path}": "exempt:ui_support",
+    "GET /api/library/page": "exempt:ui_support",
+    "GET /api/library/folders/{collection_id}/files": "exempt:ui_support",
+    "GET /api/library/facets/{facet}": "exempt:ui_support",
     # -- app.api.marketplace --
     "GET /api/marketplace/categories": "exempt:ui_support",
     "GET /api/marketplace/format-guide": "exempt:static",

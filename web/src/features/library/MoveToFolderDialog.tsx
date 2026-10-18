@@ -11,7 +11,7 @@ export interface MoveToFolderDialogProps {
   files: Entry[]
   folders: Entry[]
   canCreate: boolean
-  onMove: (files: Entry[], folder: Entry) => Promise<void>
+  onMove: (files: Entry[], folder: Entry) => Promise<boolean>
   onNewFolder: (files: Entry[]) => void
 }
 
@@ -45,8 +45,9 @@ function MoveForm({
     const folder = targets.find((f) => f.id === choice)
     if (!folder) return
     setBusy(true)
-    await onMove(files, folder)
-    onOpenChange(false)
+    const moved = await onMove(files, folder)
+    setBusy(false)
+    if (moved) onOpenChange(false)
   }
 
   return (

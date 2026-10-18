@@ -91,7 +91,7 @@ export function LibraryDialogs({
         onCreated={({ collection, failed: partial }) => {
           close()
           clearChecked()
-          if (partial) toast.error('Only some of the files could be moved into the new folder')
+          if (partial) toast.error('Created the folder, but some files could not be moved into it')
           else toast.success('Created the folder')
           onCreated(collection)
         }}
@@ -104,9 +104,10 @@ export function LibraryDialogs({
         canCreate={canCreateFolder}
         onMove={async (files, folder) => {
           for (const file of files.filter((f) => sourceIdOf(f) !== folder.id)) {
-            await actions.moveFile(file.page.file_id, sourceIdOf(file), folder)
+            if (!(await actions.moveFile(file.page.file_id, sourceIdOf(file), folder))) return false
           }
           clearChecked()
+          return true
         }}
         onNewFolder={(files) => openDialog({ type: 'pair', seeds: files })}
       />

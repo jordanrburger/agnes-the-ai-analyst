@@ -239,7 +239,7 @@ describe('Library page', () => {
     expect(screen.queryByRole('button', { name: 'Save as view' })).not.toBeInTheDocument()
   })
 
-  it('shows a tab per kind the viewer holds, and the title and lede follow the tab', async () => {
+  it('shows a tab per kind the viewer holds, and the title follows the tab', async () => {
     mount('/library?view=plugins')
     await screen.findByText('Weekly digest')
     const tabs = within(screen.getByRole('navigation', { name: 'Views' }))
@@ -248,9 +248,6 @@ describe('Library page', () => {
     expect(tabs.getByRole('link', { name: /^Files/ })).toBeInTheDocument()
     expect(tabs.queryByRole('link', { name: /^Memory/ })).not.toBeInTheDocument()
     expect(screen.getByRole('heading', { level: 1, name: /^Skills/ })).toBeInTheDocument()
-    expect(
-      screen.getByText('Skills and plugins. Add one and your agents can use it.'),
-    ).toBeInTheDocument()
   })
 
   it('opens an old section link on its kind tab', async () => {

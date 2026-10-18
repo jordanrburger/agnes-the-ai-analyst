@@ -60,16 +60,14 @@ function PairForm({ client, seeds, candidates, onOpenChange, onCreated }: PairDi
     setBusy(true)
     setError(null)
     let collection: CreatedCollection | null = null
-    let moved = 0
     try {
       collection = await client.createCollection(name.trim())
       for (const file of chosen) {
         await client.moveFile(sourceIdOf(file), fileIdOf(file), collection.id)
-        moved += 1
       }
       onCreated({ collection, failed: false })
     } catch (err) {
-      if (collection && moved > 0) return onCreated({ collection, failed: true })
+      if (collection) return onCreated({ collection, failed: true })
       setBusy(false)
       setError(
         err instanceof ApiError && err.status === 409
