@@ -2748,6 +2748,30 @@
         "title": "AddUserToGroupRequest",
         "type": "object"
       },
+      "AddablePackage": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "title": "AddablePackage",
+        "type": "object"
+      },
       "AdminAgentFailure": {
         "description": "The newest scheduled run that failed and is still unhandled, in plain words.",
         "properties": {
@@ -33212,6 +33236,16 @@
             },
             "title": "Items",
             "type": "array"
+          },
+          "table_stack_hint": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TableStackHint"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "tables": {
             "default": [],
@@ -76758,6 +76792,28 @@
           "packaged"
         ],
         "title": "TableRegistryRow",
+        "type": "object"
+      },
+      "TableStackHint": {
+        "description": "A table the caller cannot read yet but is entitled to: data packages\nalready granted to them carry it and are not in their stack, so a\nsubscription is all that is missing. Only ever names packages the caller\ncan already browse.",
+        "properties": {
+          "available_in": {
+            "items": {
+              "$ref": "#/components/schemas/AddablePackage"
+            },
+            "title": "Available In",
+            "type": "array"
+          },
+          "table_id": {
+            "title": "Table Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "table_id",
+          "available_in"
+        ],
+        "title": "TableStackHint",
         "type": "object"
       },
       "TableSubscriptionUpdate": {
@@ -148566,9 +148622,27 @@
     },
     "/api/me/effective-access": {
       "get": {
-        "description": "Same payload as /api/admin/users/{id}/effective-access but scoped to\nthe calling user. Drives the /me/profile page's read-only access summary \u2014\nso non-admin callers can self-audit without elevation. Admins get the\nsame explicit grant breakdown as everyone else (no short-circuit) so\nthe profile page audits the actual grant graph; runtime authorization\nstill gives Admin god-mode regardless of this list.\n\n``tables`` (\u00a710.2) resolves the policy diagnosis against the FULL\n``user`` principal from ``get_current_user`` \u2014 including\n``credential_surface`` when the caller authenticated with a PAT \u2014 so a\n``surface='stack'`` admin token (the ``agnes init`` default) audits\nitself as filtered, exactly like a live ``agnes query`` call with that\nsame token would be (\u00a712: \"policies follow the credential surface\").",
+        "description": "Same payload as /api/admin/users/{id}/effective-access but scoped to\nthe calling user. Drives the /me/profile page's read-only access summary \u2014\nso non-admin callers can self-audit without elevation. Admins get the\nsame explicit grant breakdown as everyone else (no short-circuit) so\nthe profile page audits the actual grant graph; runtime authorization\nstill gives Admin god-mode regardless of this list.\n\n``tables`` (\u00a710.2) resolves the policy diagnosis against the FULL\n``user`` principal from ``get_current_user`` \u2014 including\n``credential_surface`` when the caller authenticated with a PAT \u2014 so a\n``surface='stack'`` admin token (the ``agnes init`` default) audits\nitself as filtered, exactly like a live ``agnes query`` call with that\nsame token would be (\u00a712: \"policies follow the credential surface\").\n\n``table`` asks the one question the positive-only ``tables`` list cannot\nanswer: \"I cannot read this table \u2014 is it one subscription away?\". When\nthe caller cannot read it but a data package already granted to them\ncarries it and is not in their stack, ``table_stack_hint`` names those\npackages. Every other case leaves it null \u2014 the table does not exist, no\npackage granted to the caller carries it, the caller already reads it, or\nthe instance runs auto-membership \u2014 so a table the caller is not entitled\nto answers exactly like one that does not exist.",
         "operationId": "my_effective_access_api_me_effective_access_get",
         "parameters": [
+          {
+            "description": "Registered table id or name. When the caller cannot read it but a data package already granted to them carries it, `table_stack_hint` names that package.",
+            "in": "query",
+            "name": "table",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Registered table id or name. When the caller cannot read it but a data package already granted to them carries it, `table_stack_hint` names that package.",
+              "title": "Table"
+            }
+          },
           {
             "in": "header",
             "name": "authorization",

@@ -1368,8 +1368,16 @@ _EFFECTIVE_ACCESS_NOT_GRANTED_NOTE = (
     "No effective-access entry for table {table!r}. This means one of: the id "
     "(or name) is wrong, or you cannot access this table at all — this tool "
     "cannot and must not tell the two apart. Use the `catalog` tool to list "
-    "tables you can see; if you believe this one should exist, ask an admin "
-    "which data package would need to grant it."
+    "tables you can see, and `stack_browse` (resource_type='data_package') to "
+    "list data packages you are granted but have not added to your stack yet: "
+    "subscribing to one with `stack_subscribe` can surface more tables. If you "
+    "believe this one should exist after that, ask an admin which data "
+    "package would need to grant it."
+)
+
+_EFFECTIVE_ACCESS_NOT_IN_STACK_NOTE = (
+    "Table {table!r} is not in your stack yet, but a data package already "
+    "granted to you carries it. No admin request is needed: subscribe to it."
 )
 
 
@@ -4622,6 +4630,17 @@ def register_foundation_tools(
                 access"), never a raised error, and it is deliberately the
                 same shape whether the table exists at all or not.
 
+                The one exception is a table that sits in a data package you
+                are ALREADY granted but have not added to your stack (classic
+                membership: ``stack_browse`` lists it with ``in_stack`` false).
+                That answer is ``{"table_id": ..., "granted": false,
+                "in_stack": false, "available_in": [{"id", "name"}, ...],
+                "note": ..., "next_step": ...}``: you need no admin request,
+                only ``stack_subscribe(resource_type='data_package',
+                resource_id=<an id from available_in>)`` and a fresh
+                ``catalog``. Only packages you can already browse are ever
+                named.
+
         Each table's ``policy`` block:
         - ``applies``: true means an access policy is attached to this
           table's REGISTRATION — independent of whether it currently
@@ -4658,7 +4677,12 @@ def register_foundation_tools(
         person's grant graph.
         """
         async with httpx.AsyncClient() as c:
-            r = await c.get(f"{base_url}/api/me/effective-access", headers=headers_fn(), timeout=30)
+            r = await c.get(
+                f"{base_url}/api/me/effective-access",
+                headers=headers_fn(),
+                params={"table": table} if table else None,
+                timeout=30,
+            )
             _raise_for_status_with_detail(r)
             payload = r.json()
 
@@ -4689,6 +4713,21 @@ def register_foundation_tools(
                     if entry.get("table_id") == resolved_id:
                         return entry
                 break
+
+        hint = payload.get("table_stack_hint")
+        if hint and hint.get("available_in"):
+            return {
+                "table_id": hint["table_id"],
+                "granted": False,
+                "in_stack": False,
+                "available_in": hint["available_in"],
+                "note": _EFFECTIVE_ACCESS_NOT_IN_STACK_NOTE.format(table=hint["table_id"]),
+                "next_step": (
+                    "Call stack_subscribe(resource_type='data_package', "
+                    f"resource_id='{hint['available_in'][0]['id']}') (any package in available_in works), "
+                    "then run catalog again."
+                ),
+            }
 
         # Absent from the list = not granted OR the id/name doesn't resolve
         # at all — this IS the answer, not a tool failure (see the note

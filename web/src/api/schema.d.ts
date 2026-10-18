@@ -21386,6 +21386,15 @@ export interface paths {
          *     ``surface='stack'`` admin token (the ``agnes init`` default) audits
          *     itself as filtered, exactly like a live ``agnes query`` call with that
          *     same token would be (§12: "policies follow the credential surface").
+         *
+         *     ``table`` asks the one question the positive-only ``tables`` list cannot
+         *     answer: "I cannot read this table — is it one subscription away?". When
+         *     the caller cannot read it but a data package already granted to them
+         *     carries it and is not in their stack, ``table_stack_hint`` names those
+         *     packages. Every other case leaves it null — the table does not exist, no
+         *     package granted to the caller carries it, the caller already reads it, or
+         *     the instance runs auto-membership — so a table the caller is not entitled
+         *     to answers exactly like one that does not exist.
          */
         get: operations["my_effective_access_api_me_effective_access_get"];
         put?: never;
@@ -33627,6 +33636,13 @@ export interface components {
             /** Group Id */
             group_id: string;
         };
+        /** AddablePackage */
+        AddablePackage: {
+            /** Id */
+            id: string;
+            /** Name */
+            name?: string | null;
+        };
         /**
          * AdminAgentFailure
          * @description The newest scheduled run that failed and is still unhandled, in plain words.
@@ -43418,6 +43434,7 @@ export interface components {
             is_admin: boolean;
             /** Items */
             items: components["schemas"]["EffectiveAccessItem"][];
+            table_stack_hint?: components["schemas"]["TableStackHint"] | null;
             /**
              * Tables
              * @default []
@@ -58421,6 +58438,19 @@ export interface components {
             where_filters?: {
                 [key: string]: unknown;
             }[] | null;
+        };
+        /**
+         * TableStackHint
+         * @description A table the caller cannot read yet but is entitled to: data packages
+         *     already granted to them carry it and are not in their stack, so a
+         *     subscription is all that is missing. Only ever names packages the caller
+         *     can already browse.
+         */
+        TableStackHint: {
+            /** Available In */
+            available_in: components["schemas"]["AddablePackage"][];
+            /** Table Id */
+            table_id: string;
         };
         /** TableSubscriptionUpdate */
         TableSubscriptionUpdate: {
@@ -103339,7 +103369,10 @@ export interface operations {
     };
     my_effective_access_api_me_effective_access_get: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Registered table id or name. When the caller cannot read it but a data package already granted to them carries it, `table_stack_hint` names that package. */
+                table?: string | null;
+            };
             header?: {
                 authorization?: string | null;
             };
