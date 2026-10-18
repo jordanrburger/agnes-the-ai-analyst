@@ -1178,6 +1178,7 @@ async def get_session(
         "session_id": session.id,
         "agent_id": session.agent_id,
         "state": "archived" if session.archived else "active",
+        "agent_post_seq": int(getattr(session, "thread_agent_post_seq", 0) or 0),
     }
     if direction == "backward":
         from app.cursor import decode_id_cursor, encode_id_cursor, raise_invalid_cursor

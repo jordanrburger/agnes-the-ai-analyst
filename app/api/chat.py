@@ -3081,6 +3081,7 @@ async def _backward_page(s: Any, user: dict, *, cursor: str | None, limit: int |
     return {
         "messages": page,
         "next_cursor": encode_id_cursor(rows[0].id, scope=s.id) if more and rows else None,
+        "agent_post_seq": int(getattr(s, "thread_agent_post_seq", 0) or 0),
     }
 
 
@@ -3224,6 +3225,7 @@ async def list_messages(
     return {
         "messages": page,
         "next_cursor": encode_id_cursor(rows[-1].id, scope=chat_id) if more and rows else None,
+        "agent_post_seq": int(getattr(s, "thread_agent_post_seq", 0) or 0),
     }
 
 
