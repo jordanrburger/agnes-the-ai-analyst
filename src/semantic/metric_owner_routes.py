@@ -50,23 +50,38 @@ def finding_metric_id(payload: Mapping[str, Any]) -> str | None:
 def owner_may_see(owned: frozenset[str], proposal: Mapping[str, Any]) -> bool:
     from src.semantic.annotation_review import TARGET_KIND
 
-    if proposal.get("target_kind") != TARGET_KIND:
+    if not owned or proposal.get("target_kind") != TARGET_KIND:
         return False
     payload = proposal.get("payload") or {}
-    metric_id = finding_metric_id(payload)
-    return (
-        metric_id is not None
-        and metric_id in owned
-        and finding_scope(payload) == ORG_SCOPE
-        and payload.get("admin_only") is not True
-    )
+    if finding_scope(payload) != ORG_SCOPE or payload.get("admin_only") is True:
+        return False
+    return metric_id_for_finding(payload) in owned
+
+
+def metric_id_for_finding(payload: Mapping[str, Any]) -> str | None:
+    from src.repositories import semantic_model_repo
+    from src.semantic.addresses import AddressError, parse_address
+
+    try:
+        address = parse_address(str(payload.get("address") or ""))
+    except AddressError:
+        return None
+    row = semantic_model_repo().get(str(payload.get("model_id") or ""))
+    return metric_id_for_address(row, address) if row is not None else None
 
 
 def metric_id_for_address(model_row: Mapping[str, Any], address: Any) -> str | None:
-    from app.web.semantic_layer_view import projected_metric_ids
+    from src.semantic.addresses import AddressError, select_model
+    from src.semantic.projection import projected_metric_id
 
     names = [name for kind, name in getattr(address, "segments", ()) if kind == "metric"]
-    if len(names) != 1:
+    document = model_row.get("document_json")
+    if len(names) != 1 or not isinstance(document, dict):
         return None
-    matches = [metric_id for metric_id, name in projected_metric_ids(dict(model_row)).items() if name == names[0]]
-    return matches[0] if len(matches) == 1 else None
+    try:
+        model = select_model(document, address.model_slug)
+    except AddressError:
+        return None
+    if not any(isinstance(m, dict) and m.get("name") == names[0] for m in model.get("metrics") or []):
+        return None
+    return projected_metric_id(str(model_row.get("source") or ""), model_row.get("source_ref"), model, names[0])

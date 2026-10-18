@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import logging
 from typing import Any
+from urllib.parse import quote
 
 logger = logging.getLogger(__name__)
 
@@ -33,7 +34,7 @@ def _payload(metric_id: str, waiting: dict[str, Any]) -> dict[str, Any]:
         "event_key": event_key(metric_id),
         "title": f"{waiting['name']}: {_plural(total, 'thing', 'things')} {verb} on you"[:200],
         "body": " · ".join(parts),
-        "url": f"/metric-catalog/{metric_id}",
+        "url": f"/metric-catalog/{quote(metric_id, safe='/')}",
         "target_type": TARGET_TYPE,
         "target_id": metric_id,
     }
@@ -46,30 +47,20 @@ def _close(user_id: str, metric_id: str, resolution: str) -> None:
     rolling_notification_counts_repo().set(user_id, event_key(metric_id), 0)
 
 
-def backfill_metric_ids() -> int:
+def refresh_metric_ids() -> int:
     from src.corporate_memory.scope import MemoryReader
-    from src.repositories import improvement_proposals_repo, semantic_model_repo
-    from src.semantic.addresses import AddressError, parse_address
+    from src.repositories import improvement_proposals_repo
     from src.semantic.annotation_review import TARGET_KIND
-    from src.semantic.metric_owner_routes import metric_id_for_address
+    from src.semantic.metric_owner_routes import finding_metric_id, metric_id_for_finding
 
     proposals = improvement_proposals_repo()
-    models = semantic_model_repo()
-    filled = 0
-    for proposal in proposals.open_missing_payload_key(
-        target_kind=TARGET_KIND, key="metric_id", reader=MemoryReader.organisation()
-    ):
+    changed = 0
+    for proposal in proposals.open_for_target_kind(TARGET_KIND, reader=MemoryReader.organisation()):
         payload = proposal.get("payload") or {}
-        metric_id = None
-        try:
-            row = models.get(str(payload.get("model_id") or ""))
-            if row is not None:
-                metric_id = metric_id_for_address(row, parse_address(str(payload.get("address") or "")))
-        except AddressError:
-            metric_id = None
-        if proposals.fill_payload_value(proposal["id"], "metric_id", metric_id):
-            filled += 1
-    return filled
+        current = metric_id_for_finding(payload)
+        if current != finding_metric_id(payload) and proposals.set_payload_value(proposal["id"], "metric_id", current):
+            changed += 1
+    return changed
 
 
 def run_metric_owner_notifications() -> dict[str, Any]:
@@ -82,7 +73,7 @@ def run_metric_owner_notifications() -> dict[str, Any]:
         for user_id, metric_id in open_items:
             _close(user_id, metric_id, GOVERNANCE_OFF)
         return {"status": "governance_off", "closed": len(open_items)}
-    backfilled = backfill_metric_ids()
+    refreshed = refresh_metric_ids()
     owners = live_owners()
     for user_id, metric_id in open_items:
         if owners.get(metric_id) != user_id:
@@ -96,4 +87,4 @@ def run_metric_owner_notifications() -> dict[str, Any]:
             continue
         if announce_count(owner_id, _payload(metric_id, counts), total, resolution=NOTHING_LEFT):
             announced += 1
-    return {"status": "ok", "owners": len(set(owners.values())), "announced": announced, "backfilled": backfilled}
+    return {"status": "ok", "owners": len(set(owners.values())), "announced": announced, "refreshed": refreshed}

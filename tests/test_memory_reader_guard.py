@@ -77,7 +77,7 @@ WRITES = {
     "release_direct",
     "release_evaluation",
     "replace_for_conversation",
-    "fill_payload_value",
+    "set_payload_value",
     "repoint_decision",
     "request_recheck",
     "requeue_for_evaluation",

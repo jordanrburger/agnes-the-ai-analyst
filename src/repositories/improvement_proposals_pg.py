@@ -825,28 +825,28 @@ class ImprovementProposalsPgRepository:
         with self._engine.connect() as conn:
             return [dict(r._mapping) for r in conn.execute(stmt)]
 
-    def open_missing_payload_key(self, *, target_kind: str, key: str, reader: MemoryReader) -> list[dict]:
+    def open_for_target_kind(self, target_kind: str, *, reader: MemoryReader) -> list[dict]:
         reader.require_organisation()
         proposals = self._proposals
         stmt = sa.select(proposals).where(
             proposals.c.target_kind == target_kind,
             proposals.c.status.in_(OPEN_STATUSES),
-            sa.not_(proposals.c.payload.has_key(key)),
             reader.proposal_clause(proposals),
         )
         with self._engine.connect() as conn:
             return [dict(r._mapping) for r in conn.execute(stmt)]
 
-    def fill_payload_value(self, proposal_id: str, key: str, value: Any) -> bool:
+    def set_payload_value(self, proposal_id: str, key: str, value: Any) -> bool:
         proposals = self._proposals
+        payload = (
+            proposals.c.payload.op("-")(key)
+            if value is None
+            else proposals.c.payload.op("||")(sa.func.jsonb_build_object(key, value))
+        )
         stmt = (
             sa.update(proposals)
-            .where(
-                proposals.c.id == proposal_id,
-                proposals.c.status.in_(OPEN_STATUSES),
-                sa.not_(proposals.c.payload.has_key(key)),
-            )
-            .values(payload=proposals.c.payload.op("||")(sa.func.jsonb_build_object(key, value)), updated_at=sa.func.now())
+            .where(proposals.c.id == proposal_id, proposals.c.status.in_(OPEN_STATUSES))
+            .values(payload=payload, updated_at=sa.func.now())
         )
         with self._engine.begin() as conn:
             return (conn.execute(stmt).rowcount or 0) == 1
