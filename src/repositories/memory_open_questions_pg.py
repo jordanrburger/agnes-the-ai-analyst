@@ -62,7 +62,12 @@ class MemoryOpenQuestionsPgRepository:
         self._table = MemoryOpenQuestion.__table__
 
     def groups(
-        self, *, prompt_version: int, include_decided: bool, limit: int, question_id: str | None = None,
+        self,
+        *,
+        prompt_version: int,
+        include_decided: bool,
+        limit: int,
+        question_id: str | None = None,
         reader: MemoryReader,
     ) -> list[dict[str, Any]]:
         reader.require_organisation()
@@ -122,7 +127,8 @@ class MemoryOpenQuestionsPgRepository:
                 return c.execute(sa.delete(t).where(decided)).rowcount or 0
             return c.execute(sa.update(t).where(decided).values(decision_id=new_id)).rowcount or 0
 
-    def get(self, question_key: str, *, conn: Connection | None = None) -> dict[str, Any] | None:
+    def get(self, question_key: str, *, conn: Connection | None = None, reader: MemoryReader) -> dict[str, Any] | None:
+        reader.require_organisation()
         stmt = sa.select(self._table).where(self._table.c.question_key == question_key)
         with self._conn(conn) as c:
             row = c.execute(stmt.with_for_update()).first()

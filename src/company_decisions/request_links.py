@@ -21,7 +21,7 @@ def question_upsert(question_key: str, decided_by: str | None) -> Callable[[Conn
     threads = questions.threads(question_key, prompt_version=SIGNALS_PROMPT_VERSION, reader=MemoryReader.organisation())
 
     def upsert(conn: Connection, decision_id: str) -> None:
-        existing = questions.get(question_key, conn=conn)
+        existing = questions.get(question_key, conn=conn, reader=MemoryReader.organisation())
         if existing is not None and existing["status"] != QUESTION_DECIDED:
             considered = set(existing.get("considered_threads") or [])
             if not set(threads) - considered:
