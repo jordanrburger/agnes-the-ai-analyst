@@ -761,11 +761,6 @@ class TestResume:
         ]
 
     def test_an_unrenamed_item_with_unchanged_ctag_only_syncs_its_source_link(self, crawl_env, monkeypatch):
-        """The counterpart to the rename test above: an item whose cTag AND
-        path/name are both unchanged must stay a plain `unchanged`: no rename
-        write, no download. The one write it may make is its source link: a
-        file crawled before the link was kept gets it on the next listing, and
-        a link that already matches writes nothing."""
         web_url = {"value": None}
 
         def handler(request: httpx.Request) -> httpx.Response:
