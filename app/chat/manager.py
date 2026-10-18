@@ -1525,6 +1525,7 @@ class ChatManager:
         self._known_protocol_sessions: set[str] = set()
         self._engine_retire_failures: dict[str, int] = {}
         self._engine_freshly_retired: set[str] = set()
+        self._engine_tool_fingerprint: dict[str, str | None] = {}
         self._revocation_checked: dict[str, float] = {}
         # Per-chat_id session lock (Critical-1 fix, wave-2F task 5
         # hardening) — one per chat_id, created on first use. Guards
@@ -4545,15 +4546,18 @@ class ChatManager:
             # "never turned" — see _last_turn_marker's docstring.
             live.turn_id = self._last_turn_marker(chat_id)
             live.standing_instructions_version = standing_version
-            engine_may_be_stale = (
+            recorded = tool_fingerprint
+            if (
                 getattr(self._provider, "sandbox_outlives_handle", False) is True
                 and chat_id not in self._engine_freshly_retired
                 and live.turn_id is not None
-            )
+            ):
+                recorded = self._engine_tool_fingerprint.get(chat_id)
+            if chat_id in self._engine_retire_failures:
+                recorded = None
             self._engine_freshly_retired.discard(chat_id)
-            live.tool_set_fingerprint = (
-                None if engine_may_be_stale or chat_id in self._engine_retire_failures else tool_fingerprint
-            )
+            self._engine_tool_fingerprint[chat_id] = recorded
+            live.tool_set_fingerprint = recorded
             if not channel_seat:
                 await turn_record.on_spawn(live, session, materialized=True)
             await self._durable.adopt(live)
