@@ -56,9 +56,10 @@ def _open_proposals(target_kind: str) -> Callable[[], int | None]:
     def count() -> int | None:
         if not _memory_enabled():
             return None
+        from src.corporate_memory.scope import MemoryReader
         from src.repositories import improvement_proposals_repo
 
-        return improvement_proposals_repo().count_open(target_kind)
+        return improvement_proposals_repo().count_open(target_kind, reader=MemoryReader.organisation())
 
     return count
 
@@ -66,10 +67,11 @@ def _open_proposals(target_kind: str) -> Callable[[], int | None]:
 def _open_questions() -> int | None:
     if not _memory_enabled():
         return None
+    from src.corporate_memory.scope import MemoryReader
     from src.repositories import memory_open_questions_repo
     from src.session_analysis.record import SIGNALS_PROMPT_VERSION
 
-    return memory_open_questions_repo().count_open(SIGNALS_PROMPT_VERSION)
+    return memory_open_questions_repo().count_open(SIGNALS_PROMPT_VERSION, reader=MemoryReader.organisation())
 
 
 def _counted(one: str, many: str) -> Callable[[int], str]:

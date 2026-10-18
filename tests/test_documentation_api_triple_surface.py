@@ -52,6 +52,7 @@ _COHORT: dict[str, tuple[str, str]] = {
     "/api/certified-queries/{query_id}": ("certified-query show", "certified_query_get"),
     "/api/decisions": ("decision list", "decisions_list"),
     "/api/decisions/{decision_id}": ("decision show", "decision_get"),
+    "/api/decision-requests": ("decision-request file", "decision_request_file"),
     "/api/notifications": ("notifications list", "notifications_list"),
     "/api/notifications/unread-count": ("notifications list", "notifications_list"),
     "/api/notifications/{notification_id}/read": ("notifications read", "notification_mark_read"),
@@ -920,6 +921,40 @@ _AGENT_CONVERSATION_REASON = (
     "person-to-agent surface whose turns are an open SSE stream, not a "
     "request/response tool call an MCP client can await"
 )
+_AGENT_TOPIC_REASON = (
+    "agent topics — a person's own topics with an agent (list/create/rename/"
+    "close/reopen/mark-read). The CLI reaches them through `agnes chat topics` "
+    "and `agnes chat topic new|rename|close|reopen`; the unread marker is a "
+    "web-rail control with no CLI verb. No MCP analogue by design: topics are "
+    "a person-to-agent surface next to the conversation, whose turns are an "
+    "open SSE stream"
+)
+_CHAT_CHANNEL_REASON = (
+    "team channels (Chat Channels) — membership, threads, messages and the agent's turns, managed by "
+    "`agnes channel …` (and `agnes admin channel …` for the instance-wide list, archive and delete). "
+    "No MCP tool by design in this version: management is a person's act, and posting or reading as an "
+    "MCP client acting for its person is later work"
+)
+_AGENT_POST_REASON = (
+    "the running agent's own posting tool (`post_to_conversation`) — a "
+    "sandbox-internal RPC reachable only by a live turn's own session-scoped "
+    "credential, never a durable credential an analyst holds at a terminal, "
+    "so it has no CLI verb; the same call is the `post_to_conversation` MCP "
+    "tool for session-bound callers (the embedded engine's sessions), and the "
+    "person and agent come from the session, never from the request"
+)
+_STANDING_INSTRUCTION_REASON = (
+    "a person's own standing instructions for an agent (list/add/edit/remove/undo/share). The CLI reaches "
+    "them through `agnes agent instructions`. No MCP analogue by design: an agent tool that wrote them "
+    "outside the server-controlled capture of the person's own message would be the bypass the capture "
+    "gate exists to close, and the routes refuse every sandbox and agent credential"
+)
+_STANDING_INSTRUCTION_CAPTURE_REASON = (
+    "the running agent's trigger for recording the standing instruction a person just gave in the turn it is "
+    "answering (`remember_standing_instruction`) - a sandbox-internal RPC reachable only by a live turn's own "
+    "session-scoped credential, so it has no CLI verb; the server reads the person's own message, never text "
+    "the agent supplies"
+)
 _AGENT_SESSION_REASON = (
     "agent-as-API multi-turn sessions (agent-api V1b Task 4) — session "
     "create/history/cancel/delete around a Server-Sent Events turn stream. "
@@ -1234,6 +1269,13 @@ _KEBOOLA_LOGIN_PROJECTS_REASON = (
 )
 
 _EXEMPT: dict[str, str] = {
+    "/api/admin/users/{user_id}/memory": (
+        "an admin erase of a person's memory is never an agent tool; it is reached by `agnes admin user memory erase`"
+    ),
+    "/api/admin/users/{user_id}/memory/summary": (
+        "an admin read of one person's memory counts is never an agent tool; it is reached by "
+        "`agnes admin user memory summary`"
+    ),
     "/api/me/personal-agent/rules/{rule_id}": (
         "proposing the removal of a standing rule is refused unless the request carries the person's own open chat "
         "turn with their personal agent, so no CLI call or token can do it; the MCP tool `personal_agent_rule_remove` "
@@ -1268,6 +1310,30 @@ _EXEMPT: dict[str, str] = {
     ),
     "/api/decisions/{decision_id}/rejection": (
         "person credential only: reached by `agnes decision reject`; there is no MCP tool"
+    ),
+    "/api/decision-requests/{request_id}": (
+        "reached by `agnes decision-request show|move|discard`; an agent reads its person's requests through "
+        "`decision_requests_list`, and moving a request or discarding a draft is a person's own action, so there "
+        "is no MCP tool"
+    ),
+    "/api/decision-requests/{request_id}/confirmation": (
+        "person credential only: the person confirms what their agent drafted, reached by "
+        "`agnes decision-request confirm`; an agent can never confirm its own draft, so there is no MCP tool"
+    ),
+    "/api/decision-requests/{request_id}/votes": (
+        "person credential only: reached by `agnes decision-request vote`; an agent's vote arrives only through a "
+        "draft its person confirms, so there is no MCP tool"
+    ),
+    "/api/decision-requests/{request_id}/decision": (
+        "person credential only: reached by `agnes decision-request decide`; an agent never records or decides a "
+        "Company Decision (invariant 1), so there is no MCP tool"
+    ),
+    "/api/decision-requests/{request_id}/declination": (
+        "person credential only: reached by `agnes decision-request decline`; closing a request is a decision "
+        "owner's call, so there is no MCP tool"
+    ),
+    "/api/decision-requests/{request_id}/withdrawal": (
+        "person credential only: reached by `agnes decision-request withdraw`; there is no MCP tool"
     ),
     "/api/admin/semantic-layer/page-context": (
         "the /admin/semantic-layer page's own form vocabulary and sync status strip; the data it labels is "
@@ -2518,6 +2584,14 @@ _EXEMPT: dict[str, str] = {
         "the approver sees the whole picture in one call; nothing here is "
         "reachable only through this route"
     ),
+    "/api/v1/agents/{agent_id}/panel": (
+        "read model for the agent panel docked beside a conversation and opened from "
+        "an agent card on /agents — the agent's role, description and reach as the "
+        "caller's relationship to it allows, the owner's own team-channel names and "
+        "the tabs that relationship may open. Every figure is served by the agent, "
+        "reach and channel routes that already have CLI and MCP surfaces; nothing "
+        "here is reachable only through this route"
+    ),
     "/api/v1/agents/{agent_id}/reach": (
         "read model for the About page of an agent someone shared with you on "
         "/agents — what the agent can reach, phrased for the caller (named items "
@@ -2583,6 +2657,35 @@ _EXEMPT: dict[str, str] = {
     "/api/v1/agents/{slug}/sessions": _AGENT_SESSION_REASON,
     "/api/v1/agents/{agent_id}/conversation": _AGENT_CONVERSATION_REASON,
     "/api/v1/agents/{agent_id}/conversation/read": _AGENT_CONVERSATION_REASON,
+    "/api/v1/agents/{agent_id}/threads": _AGENT_TOPIC_REASON,
+    "/api/v1/agents/{agent_id}/topics": _AGENT_TOPIC_REASON,
+    "/api/v1/agent-threads/{session_id}": _AGENT_TOPIC_REASON,
+    "/api/v1/agent-threads/{session_id}/read": _AGENT_TOPIC_REASON,
+    "/api/v1/agent-posts": _AGENT_POST_REASON,
+    "/api/v1/chat-channels": _CHAT_CHANNEL_REASON,
+    "/api/v1/chat-channels/rail": _CHAT_CHANNEL_REASON,
+    "/api/v1/chat-channels/agent-options": _CHAT_CHANNEL_REASON,
+    "/api/v1/chat-channels/agent-options/{agent_ref}/scope": _CHAT_CHANNEL_REASON,
+    "/api/v1/chat-channel-threads/{thread_id}/read": _CHAT_CHANNEL_REASON,
+    "/api/v1/chat-channel-threads/{thread_id}/state": _CHAT_CHANNEL_REASON,
+    "/api/v1/chat-channels/{channel_id}": _CHAT_CHANNEL_REASON,
+    "/api/v1/chat-channels/{channel_id}/members": _CHAT_CHANNEL_REASON,
+    "/api/v1/chat-channels/{channel_id}/members/{member_user_id}": _CHAT_CHANNEL_REASON,
+    "/api/v1/chat-channels/{channel_id}/scope": _CHAT_CHANNEL_REASON,
+    "/api/v1/chat-channels/{channel_id}/threads": _CHAT_CHANNEL_REASON,
+    "/api/v1/chat-channel-threads/{thread_id}": _CHAT_CHANNEL_REASON,
+    "/api/v1/chat-channel-threads/{thread_id}/messages": _CHAT_CHANNEL_REASON,
+    "/api/v1/chat-channel-turns/{turn_id}": _CHAT_CHANNEL_REASON,
+    "/api/v1/chat-channel-turns/{turn_id}/stop": _CHAT_CHANNEL_REASON,
+    "/api/v1/agents/{agent_slug}/allow-in-channels": _CHAT_CHANNEL_REASON,
+    "/api/admin/chat-channels": _CHAT_CHANNEL_REASON,
+    "/api/admin/chat-channels/{channel_id}": _CHAT_CHANNEL_REASON,
+    "/api/admin/chat-channels/{channel_id}/archive": _CHAT_CHANNEL_REASON,
+    "/api/v1/agents/{agent_id}/standing-instructions": _STANDING_INSTRUCTION_REASON,
+    "/api/v1/agents/{agent_id}/standing-instructions/{instruction_id}": _STANDING_INSTRUCTION_REASON,
+    "/api/v1/agents/{agent_id}/standing-instructions/{instruction_id}/sharing": _STANDING_INSTRUCTION_REASON,
+    "/api/v1/agents/{agent_id}/standing-instruction-revisions/{revision_id}/undo": _STANDING_INSTRUCTION_REASON,
+    "/api/v1/standing-instruction-captures": _STANDING_INSTRUCTION_CAPTURE_REASON,
     "/api/v1/agent-conversations": _AGENT_CONVERSATION_REASON,
     "/api/v1/agents/{slug}/webhooks": _AGENT_WEBHOOKS_REASON,
     "/api/v1/agents/{slug}/webhooks/{webhook_id}": _AGENT_WEBHOOKS_REASON,
@@ -3299,6 +3402,10 @@ _EXEMPT: dict[str, str] = {
         "admin reads open knowledge questions grouped from memory signals; CLI only "
         "(agnes admin memory questions list), never MCP: an agent never curates (spec §7)"
     ),
+    "/api/memory/open-questions/{question_id}": (
+        "admin reads one open knowledge question with its history, Topics and paraphrases; CLI only "
+        "(agnes admin memory questions show), never MCP: an agent never curates (spec §7)"
+    ),
     "/api/memory/open-questions/{question_id}/answer": (
         "admin answers an open knowledge question as a memory signal; CLI only, never MCP (spec §7)"
     ),
@@ -3563,6 +3670,12 @@ _EXEMPT: dict[str, str] = {
         "CLI/MCP analogue. Unlike its knowledge-packaging sibling (moved to "
         "_COHORT by TCRD-296 synthesis C.15), this one still runs synchronously "
         "and has not (yet) gained a CLI/MCP surface."
+    ),
+    "/api/decisions/bundle": (
+        "company decisions delivered to an analyst's agents, consumed by `agnes pull` "
+        "(written to .claude/rules/km_decisions.md, pruned when the feature is off); "
+        "no interactive CLI/MCP analogue, mirrors the /api/memory/bundle delivery channel — "
+        "an agent's live read path is `decisions_list`/`decision_get`"
     ),
     "/api/knowledge/digests/{digest_id}/content": (
         "K4 maintained digests (#799) — digest markdown consumed by `agnes pull` "

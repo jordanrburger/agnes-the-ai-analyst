@@ -1,6 +1,6 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { createMemoryHistory, RouterProvider } from '@tanstack/react-router'
-import { render, screen, within } from '@testing-library/react'
+import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createApiClient } from '../../api/client'
@@ -342,12 +342,9 @@ describe('MarketplacesPage', () => {
     expect(links[0]).toHaveAttribute('rel', 'noopener noreferrer')
   })
 
-  it('drops a pending plugin toggle when the details sheet closes', async () => {
-    const BETA = { ...MP, id: 'beta', name: 'Beta Marketplace' }
+  it('asks before disabling a plugin and changes nothing on cancel', async () => {
     mount({
-      'GET /api/marketplaces': () => json([MP, BETA]),
       'GET /api/marketplaces/acme/plugins': () => json([PLUGIN]),
-      'GET /api/marketplaces/beta/plugins': () => json([PLUGIN]),
     })
     await screen.findByText('Acme Marketplace')
     await userEvent.click(
@@ -355,13 +352,11 @@ describe('MarketplacesPage', () => {
     )
     await screen.findByText('my-plugin')
     await userEvent.click(screen.getByRole('radio', { name: 'Off' }))
-    expect(screen.getByRole('dialog', { name: 'Disable plugin?' })).toHaveClass('is-open')
-    await userEvent.click(screen.getByRole('button', { name: 'Close' }))
-    await userEvent.click(
-      within(rowOf('Beta Marketplace')).getByRole('button', { name: 'Details' }),
+    const dialog = screen.getByRole('dialog', { name: 'Disable plugin?' })
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }))
+    await waitFor(() =>
+      expect(screen.queryByRole('dialog', { name: 'Disable plugin?' })).toBeNull(),
     )
-    await screen.findByText('my-plugin')
-    expect(screen.getByRole('dialog', { name: 'Disable plugin?' })).not.toHaveClass('is-open')
     expect(calls.some((c) => c.method === 'POST' && c.path.includes('/plugins/'))).toBe(false)
   })
 

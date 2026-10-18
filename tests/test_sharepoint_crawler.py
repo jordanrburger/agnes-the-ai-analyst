@@ -38,6 +38,7 @@ from tests._wait import wait_until
 
 GRAPH = "https://graph.microsoft.com/v1.0"
 DRIVE_DELTA = f"{GRAPH}/drives/b!drive1/root/delta"
+ITEM_WEB_URL = "https://example.sharepoint.com/sites/reports/Shared%20Documents/Reports/brief.docx"
 
 
 # --------------------------------------------------------------------------
@@ -145,6 +146,7 @@ class FakeIngestor:
     #: CURRENT path/filename against, mirroring the real `_Ingestor.rename`'s
     #: read of the persisted `corpus_files` row.
     _location_of: Dict[str, tuple] = {}
+    _source_url_of: dict[str, str | None] = {}
     _written_at: Dict[str, datetime] = {}
 
     @classmethod
@@ -152,12 +154,14 @@ class FakeIngestor:
         cls.instances.clear()
         cls._collection_of.clear()
         cls._location_of.clear()
+        cls._source_url_of.clear()
         cls._written_at.clear()
 
     def __init__(self) -> None:
         self.ingested: List[Dict[str, Any]] = []
         self.deleted: List[str] = []
         self.renamed: List[Dict[str, Any]] = []
+        self.synced: list[dict[str, Any]] = []
         FakeIngestor.instances.append(self)
 
     def ingest(
@@ -170,6 +174,7 @@ class FakeIngestor:
         markdown: str,
         source_sha256: str,
         image_count: int = 0,
+        source_url: str | None = None,
     ):
         self.ingested.append(
             {
@@ -180,11 +185,13 @@ class FakeIngestor:
                 "markdown": markdown,
                 "source_sha256": source_sha256,
                 "image_count": image_count,
+                "source_url": source_url,
             }
         )
         was_new = stable_id not in FakeIngestor._collection_of
         FakeIngestor._collection_of[stable_id] = collection_id
         FakeIngestor._location_of[stable_id] = (collection_id, path, filename)
+        FakeIngestor._source_url_of[stable_id] = source_url
         FakeIngestor._written_at[stable_id] = datetime.now(timezone.utc)
         return f"file-{len(FakeIngestor._collection_of)}", was_new
 
@@ -212,13 +219,18 @@ class FakeIngestor:
     def has_file(self, collection_id: str, stable_id: str) -> bool:
         return FakeIngestor._collection_of.get(stable_id) == collection_id
 
-    def rename(self, *, collection_id: str, stable_id: str, path: str, filename: str) -> bool:
+    def rename(
+        self, *, collection_id: str, stable_id: str, path: str, filename: str, source_url: str | None = None
+    ) -> bool:
         """Stands in for the real ``_Ingestor.rename`` — same contract:
         False when nothing is resolved yet or the stored location already
         matches, True (and the stored location updated) otherwise."""
         current = FakeIngestor._location_of.get(stable_id)
         if current is None or current[0] != collection_id:
             return False
+        if FakeIngestor._source_url_of.get(stable_id) != source_url:
+            FakeIngestor._source_url_of[stable_id] = source_url
+            self.synced.append({"stable_id": stable_id, "source_url": source_url})
         if current[1] == path and current[2] == filename:
             return False
         FakeIngestor._location_of[stable_id] = (collection_id, path, filename)
@@ -323,6 +335,7 @@ def _file_item(
     size: int = 1024,
     parent_path: str = "/drives/b!drive1/root:/Reports",
     modified: Optional[str] = None,
+    web_url: str | None = ITEM_WEB_URL,
 ) -> Dict[str, Any]:
     item: Dict[str, Any] = {
         "id": item_id,
@@ -334,6 +347,8 @@ def _file_item(
     }
     if modified is not None:
         item["lastModifiedDateTime"] = modified
+    if web_url is not None:
+        item["webUrl"] = web_url
     return item
 
 
@@ -575,6 +590,7 @@ class TestDeltaFlow:
         assert row["filename"] == "brief.md"
         assert row["markdown"] == "# converted"
         assert row["collection_id"] == "col1"
+        assert row["source_url"] == ITEM_WEB_URL
 
     def test_deleted_item_removes_the_anchored_file_and_its_ctag(self, crawl_env, monkeypatch):
         pages = iter(
@@ -744,26 +760,33 @@ class TestResume:
             }
         ]
 
-    def test_an_unrenamed_item_with_unchanged_ctag_writes_nothing(self, crawl_env, monkeypatch):
-        """The counterpart to the rename test above: an item whose cTag AND
-        path/name are both unchanged must stay a plain `unchanged` — no
-        rename write, no download."""
+    def test_an_unrenamed_item_with_unchanged_ctag_only_syncs_its_source_link(self, crawl_env, monkeypatch):
+        web_url = {"value": None}
 
         def handler(request: httpx.Request) -> httpx.Response:
             if str(request.url).endswith("/content"):
                 return _content_response()
-            return httpx.Response(200, json={"value": [_file_item()], "@odata.deltaLink": f"{DRIVE_DELTA}?t=1"})
+            return httpx.Response(
+                200, json={"value": [_file_item(web_url=web_url["value"])], "@odata.deltaLink": f"{DRIVE_DELTA}?t=1"}
+            )
 
         connection = _connection([_drive_scope()])
         _install_graph(monkeypatch, handler)
         first = _run(connection, monkeypatch)
         assert first["new"] == 1
+        assert FakeIngestor.instances[-1].ingested[0]["source_url"] is None
 
+        web_url["value"] = ITEM_WEB_URL
         second = _run(connection, monkeypatch)
 
         assert second.get("renamed") == 0
         assert second["unchanged"] == 1
         assert FakeIngestor.instances[-1].renamed == []
+        assert FakeIngestor.instances[-1].synced == [{"stable_id": "graph:item1", "source_url": ITEM_WEB_URL}]
+
+        third = _run(connection, monkeypatch)
+        assert third["unchanged"] == 1
+        assert FakeIngestor.instances[-1].synced == []
 
     def test_a_changed_ctag_re_ingests_the_same_stable_id(self, crawl_env, monkeypatch):
         ctag = {"value": "ctag-1"}
@@ -880,7 +903,9 @@ class TestIngestorRejectedRaisesInsteadOfStranding:
         monkeypatch.setattr("src.repositories.corpus_files_repo", lambda: _FakeCfRepo())
 
         ingestor = crawler._Ingestor.__new__(crawler._Ingestor)
-        ingestor._sources_repo = type("R", (), {"resolve": staticmethod(lambda *a, **kw: None)})()
+        ingestor._sources_repo = type(
+            "R", (), {"resolve": staticmethod(lambda *a, **kw: None), "get": staticmethod(lambda *a: None)}
+        )()
 
         with pytest.raises(RuntimeError, match="ingest_error: NUL byte"):
             ingestor.ingest(
@@ -898,7 +923,13 @@ class TestIngestorRejectedRaisesInsteadOfStranding:
         import src.file_storage as file_storage_mod
         import src.ingest.runner as runner_mod
 
-        monkeypatch.setattr(collections_mod, "_upsert_corpus_file", lambda *a, **kw: ("cf_1", True, 0))
+        upserts: list[dict[str, Any]] = []
+
+        def _record_upsert(*a, **kw):
+            upserts.append(kw)
+            return ("cf_1", True, 0)
+
+        monkeypatch.setattr(collections_mod, "_upsert_corpus_file", _record_upsert)
         stored = type("Stored", (), {"sha256": "abc", "ext": ".md", "size_bytes": 3, "storage_path": "p"})()
         monkeypatch.setattr(file_storage_mod, "store_corpus_bytes", lambda *a, **kw: stored)
         monkeypatch.setattr(runner_mod, "ingest_file", lambda *a, **kw: "indexed")
@@ -908,8 +939,20 @@ class TestIngestorRejectedRaisesInsteadOfStranding:
 
         monkeypatch.setattr("src.repositories.corpus_files_repo", _boom)
 
+        synced: list[tuple[str, str | None]] = []
+
+        class _Sources:
+            def resolve(self, *a, **kw):
+                return None
+
+            def get(self, corpus_file_id):
+                return {"corpus_file_id": corpus_file_id, "source_url": None}
+
+            def set_source_url(self, corpus_file_id, source_url):
+                synced.append((corpus_file_id, source_url))
+
         ingestor = crawler._Ingestor.__new__(crawler._Ingestor)
-        ingestor._sources_repo = type("R", (), {"resolve": staticmethod(lambda *a, **kw: None)})()
+        ingestor._sources_repo = _Sources()
 
         file_id, was_new = ingestor.ingest(
             collection_id="col1",
@@ -918,9 +961,12 @@ class TestIngestorRejectedRaisesInsteadOfStranding:
             filename="doc.md",
             markdown="body",
             source_sha256="deadbeef",
+            source_url=ITEM_WEB_URL,
         )
         assert file_id == "cf_1"
         assert was_new is True
+        assert "source_url" not in upserts[0]
+        assert synced == [("cf_1", ITEM_WEB_URL)]
 
 
 class TestIngestTransientRetry:
@@ -2052,6 +2098,7 @@ class TestAnonymizeFailClosed:
             "REDACTED[Client Files]/REDACTED[Northwind Deal]/REDACTED[Northwind Logistics Merger Brief].docx"
         )
         assert row["filename"] == "REDACTED[Northwind Logistics Merger Brief].md"
+        assert row["source_url"] is None
 
     def test_a_renamed_item_on_an_anonymized_scope_updates_the_redacted_path_too(self, crawl_env, monkeypatch):
         """D.18's rename gate runs `_anonymize_identity` on an anonymize-

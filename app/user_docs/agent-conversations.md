@@ -36,6 +36,8 @@ agnes chat revenue-analyst --new
 Where agent conversations are not turned on, `agnes chat <agent>` opens a new
 session each time, as it always has.
 
+Where your administrator has also turned on topics, you can keep several topics with an agent next to the main conversation, see [Topics with an agent](/documentation/agent-topics).
+
 ## Long conversations
 
 A conversation can run for months. The sandbox the agent works in is renewed
@@ -47,16 +49,27 @@ exactly, so say again what matters.
 
 ## In the web
 
-Your agents with a main conversation appear in an **Agents** section at the top of the conversation list in the navigation, above your chats. Each agent has one row. A bold name with a dot means the agent has written something you have not read yet; opening the row marks it read. On a narrow screen the same rows are at the top of the expanded navigation, and a dot on the menu control tells you something is unread while the navigation is closed. Main conversations are not listed among your chats.
+Your agents with a main conversation appear in the **Agents** section of the navigation, separate from your chats. Each agent has one row with its initials, and the section lists only agents: team channels have their own **Channels** section below it. A bold name with a dot means the agent has written something you have not read yet; opening the row marks it read. On a narrow screen the same rows are at the top of the expanded navigation, and a dot on the menu control tells you something is unread while the navigation is closed. Main conversations are not listed among your chats.
 
 You can reach a conversation from:
 
 - the Agents section in the navigation;
 - the **Chat** button on an agent in [Agents](/agents), which opens your main conversation with that agent;
 - a link of the form `/chat?agent=<agent>`;
-- your artifact agent entry in the account menu, when you have one, which opens its conversation. Its settings stay at [Your artifact agent](/me/personal-agent), which also has an **Open conversation** button, and are linked from the conversation's menu as **Agent settings**.
+- your artifact agent entry in the account menu, when you have one, which opens its conversation. Its settings stay at [Your artifact agent](/me/personal-agent), which also has an **Open conversation** button; the conversation's menu item **Agent settings** opens the agent panel, which links on to that page.
 
 Open the conversation's menu in the header and choose **Open as a separate chat** to start a fresh chat with the same agent that is listed among your chats. When you open a long conversation you see its latest messages first; scroll up to load earlier ones.
+
+## The agent panel
+
+Choose the **Agent panel** icon next to the agent's name in the conversation header (the name itself works too), or the conversation menu item **Agent panel**, to open the agent panel beside the conversation. You can also open it without a conversation, from the menu of an agent's card in [Agents](/agents). Its **About** tab shows what the agent does, who owns it and what it can reach. What you see depends on your relation to the agent:
+
+- If it is your agent, the panel header has a **Settings** button that opens the agent builder, and the **About** tab names the team channels you belong to with it; any other channels are only counted. For your artifact agent the button reads **Agent settings** and opens its settings page. Nobody an agent is shared with sees the button.
+- If it is your agent, a **Schedules** tab lists the agent's schedules with their cadence and next run. Each schedule shows its last run with its outcome and a **View result** link to the conversation the run produced. Switch a schedule on or off and choose **Run now** there: the row then shows the run as queued, running and finished, and its result is in the run's own conversation, not in your main chat; adding or editing a schedule stays in the agent builder and `agnes agent schedule`. Nobody an agent is shared with sees its schedules.
+- Where standing instructions are turned on, an **Instructions** tab holds your own instructions for this agent: add, edit and remove them, undo a change, and, for the agent's owner, share one with everyone who uses the agent or stop sharing it. A shared instruction shows when its shared wording is older than yours. They are not used in team channels.
+- If the agent was shared with you, you see its details and what it can reach, and nothing of the owner's schedules, notes or other people's activity.
+- If you only know the agent from a team channel, there is no panel: being in the channel does not give you the agent itself.
+- An admin sees what admins can already inspect, and nothing more.
 
 ## Your artifact agent writes to you here
 

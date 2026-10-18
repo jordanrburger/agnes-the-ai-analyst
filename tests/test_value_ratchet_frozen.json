@@ -105,7 +105,6 @@
     "tests/test_admin_template_gates.py": 1,
     "tests/test_agent_credential_resolution.py": 1,
     "tests/test_agent_job_files_api.py": 1,
-    "tests/test_agent_memory_admin_api.py": 1,
     "tests/test_agent_plugin_scope_aliases.py": 1,
     "tests/test_agent_run_end_reason.py": 1,
     "tests/test_agent_sessions_api.py": 2,

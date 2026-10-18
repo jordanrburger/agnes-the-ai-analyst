@@ -98,6 +98,8 @@ _TIMEOUT_SECONDS = 30.0
 #: than one whose screenshot is missing.
 _SCREENSHOT_GIVE_UP_SECONDS = 900
 
+_IMMEDIATE_SEND_GRACE_SECONDS = 120
+
 #: Backoff after a transient failure. The first retry is quick because most
 #: transient failures are brief; the cap stops a permanently-unreachable
 #: tracker from being retried every tick for ever. Neither number is a

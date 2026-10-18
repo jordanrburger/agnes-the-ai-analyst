@@ -67,8 +67,8 @@ class _PgChatFacade:
     def list_messages(self, session_id, *, after_id=None, limit=500):
         return self._messages.list_messages(session_id, after_id=after_id, limit=limit)
 
-    def has_message(self, session_id, message_id):
-        return self._messages.has_message(session_id, message_id)
+    def has_message(self, session_id, message_id, **kwargs):
+        return self._messages.has_message(session_id, message_id, **kwargs)
 
     def list_messages_for_turn(self, session_id, turn_id, *, after_id=None, limit=500):
         return self._messages.list_messages_for_turn(session_id, turn_id, after_id=after_id, limit=limit)
@@ -263,12 +263,14 @@ def test_has_message_vouches_only_for_the_sessions_own_messages(repo):
     on columns both backends have, so both must answer identically."""
     mine = repo.create_session(user_email="a@test.com", surface=Surface.WEB)
     other = repo.create_session(user_email="b@test.com", surface=Surface.WEB)
-    m = repo.append_message(session_id=mine.id, role="user", content="hello")
+    m = repo.append_message(session_id=mine.id, role="user", content="hello", sender_email="a@test.com")
     o = repo.append_message(session_id=other.id, role="user", content="hi")
     mine_msg = m.id if hasattr(m, "id") else m["id"]
     other_msg = o.id if hasattr(o, "id") else o["id"]
 
     assert repo.has_message(mine.id, mine_msg) is True
+    assert repo.has_message(mine.id, mine_msg, sender_email="A@test.com") is True
+    assert repo.has_message(mine.id, mine_msg, sender_email="b@test.com") is False
     assert repo.has_message(mine.id, other_msg) is False
     assert repo.has_message(mine.id, "msg_nowhere") is False
     assert repo.has_message("", mine_msg) is False

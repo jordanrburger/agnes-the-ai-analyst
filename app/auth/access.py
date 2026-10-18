@@ -1281,6 +1281,25 @@ def mint_co_session_jwt(session_id: str, *, ttl: int = 3600) -> str:
     )
 
 
+def mint_channel_session_jwt(session_id: str, turn_id: str, attempt: int, *, ttl: int = 900) -> str:
+    from datetime import timedelta
+
+    from app.auth.jwt import create_access_token
+
+    return create_access_token(
+        user_id=f"channel-session:{session_id}",
+        email="",
+        expires_delta=timedelta(seconds=ttl),
+        typ="channel_session",
+        extra_claims={
+            "scope": "chat",
+            "chat_session_id": session_id,
+            "channel_turn_id": turn_id,
+            "channel_attempt": int(attempt),
+        },
+    )
+
+
 def mint_agent_session_jwt(session_id: str, *, ttl: int = 3600) -> str:
     """Mint an agent-scoped session runner token (V1d). Carries ONLY
     chat_session_id + typ='agent_session' + a synthetic sub (never a user

@@ -362,7 +362,7 @@ html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="pap
 }
 
 html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-hero__actions .btn-secondary {
-    background: color-mix(in srgb, var(--ds-primary) 10%, transparent);
+    background: var(--ds-primary-tint);
     border: 1px solid transparent;
     color: var(--ds-primary);
 }

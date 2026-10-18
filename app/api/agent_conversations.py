@@ -11,7 +11,7 @@ from app.auth.access import can_access, require_agent_profiles_enabled
 from app.auth.dependencies import _get_db, get_current_user
 from app.auth.pat_resolver import agent_id_from_request
 from app.auth.session_principal import PRINCIPAL_TYPES
-from app.chat.agent_conversations import conversation_view, require_conversations_enabled
+from app.chat.agent_conversations import conversation_view, require_conversations_enabled, topics_enabled
 from app.chat.manager import get_current_chat_manager
 from app.resource_types import ResourceType
 from src.personal_agent.provisioning import is_personal_agent
@@ -41,6 +41,16 @@ class ConversationOut(BaseModel):
     segment_started_at: datetime | None = None
 
 
+class RailTopicOut(BaseModel):
+    session_id: str
+    title: str | None = None
+    last_message_at: datetime | None = None
+    agent_post_seq: int
+    read_seq: int
+    unread: bool
+    created_by: str | None = None
+
+
 class RailConversationOut(BaseModel):
     session_id: str
     agent_id: str
@@ -52,6 +62,7 @@ class RailConversationOut(BaseModel):
     agent_post_seq: int
     read_seq: int
     unread: bool
+    topics: list[RailTopicOut] = Field(default_factory=list)
 
 
 class EnsuredConversationOut(ConversationOut):
@@ -92,15 +103,31 @@ def _conversation_caller(
 
 @router.get("/agent-conversations", response_model=list[RailConversationOut])
 def list_agent_conversations(user: dict = Depends(_conversation_caller)) -> list[dict]:
-    """The caller's main conversations, one per agent they can still run, with the unread marker."""
+    """The caller's main conversations, one per agent they can still run, with the unread marker. With agent topics on, each row also lists the agent's open topics and `unread` is true when the main conversation or any open topic has an unread post."""
     agents = agents_repo()
+    repo = agent_conversation_repo()
+    topics_by_agent: dict[str, list[dict]] = {}
+    if topics_enabled():
+        for topic in repo.list_open_topics_for_user(user["email"]):
+            topics_by_agent.setdefault(topic.agent_id, []).append(
+                {
+                    "session_id": topic.id,
+                    "title": topic.title,
+                    "last_message_at": topic.last_message_at,
+                    "agent_post_seq": topic.thread_agent_post_seq,
+                    "read_seq": topic.thread_read_seq,
+                    "unread": topic.thread_agent_post_seq > topic.thread_read_seq,
+                    "created_by": topic.thread_created_by,
+                }
+            )
     rows: list[dict] = []
-    for session, unread in agent_conversation_repo().list_main_for_user(user["email"]):
+    for session, unread in repo.list_main_for_user(user["email"]):
         if session_audience.hidden_under_view_as(session, user):
             continue
         agent = agents.get_runnable_by_slug(user["id"], session.agent_id) if session.agent_id else None
         if agent is None or agent.get("deleted_at") is not None:
             continue
+        topics = topics_by_agent.get(session.agent_id, [])
         rows.append(
             {
                 "session_id": session.id,
@@ -112,7 +139,8 @@ def list_agent_conversations(user: dict = Depends(_conversation_caller)) -> list
                 "last_message_at": session.last_message_at,
                 "agent_post_seq": session.thread_agent_post_seq,
                 "read_seq": session.thread_read_seq,
-                "unread": unread,
+                "unread": unread or any(topic["unread"] for topic in topics),
+                "topics": topics,
             }
         )
     return rows

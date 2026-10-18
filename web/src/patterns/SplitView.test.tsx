@@ -25,6 +25,12 @@ describe('SplitView', () => {
     expect(screen.getByText('The record')).toBeInTheDocument()
   })
 
+  it('docks an aside beside the open record on a wide screen', () => {
+    setWidth(false)
+    render(<SplitView list={<p>The list</p>} pane={<p>The record</p>} aside={<p>The aside</p>} />)
+    expect(screen.getByText('The aside')).toBeInTheDocument()
+  })
+
   it('shows the empty message beside the list while nothing is open', () => {
     setWidth(false)
     render(<SplitView list={<p>The list</p>} pane={null} empty={<p>Pick one</p>} />)

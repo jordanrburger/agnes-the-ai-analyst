@@ -20,6 +20,17 @@ either. For any UI change also follow `ui.md` (the UI work procedure).
   only the shared filter patterns. A missing element follows the ladder in
   `.claude/rules/frontend-patterns.md` → *When nothing fits* (use, compose,
   extend, then ask), never a one-off component next to the route.
+- **A new list page is one `IndexPage` in single-list mode** with `viewsModel`
+  (tabs, places, saved views), a structured `display` (layout, grouping,
+  ordering, fields), quiet `rowActions` `{ quick, menu }`, and an `aside` for
+  the details panel. Kinds that share columns are one table grouped by kind,
+  not one section each. A feature never builds its own frame, toolbar, drawer,
+  dialog chrome or name cell, and never imports `Modal`, `Sheet`,
+  `AlertModal` or `FullScreenModal` from `@keboola/design`; a need the pattern
+  lacks extends the pattern in the same PR (D31 in
+  `.claude/rules/frontend-decisions.md`, guarded by
+  `patterns/index-exceptions-guard.test.ts` and
+  `patterns/modal-imports-guard.test.ts`).
 - **Route record.** `web/pages/<page>.json` with `"spa": true`,
   `"legacy": false` (no twin, no mirror entry) and no page stylesheet
   (decision D17). App pages sit on the white sheet by default (decision D18).
