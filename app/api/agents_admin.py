@@ -46,6 +46,7 @@ from src.corporate_memory.notebook import notebook_reader, notebook_scope
 from src.corporate_memory.scope import MemoryReader
 from src.memory_note_flags import note_flags
 from src.object_store import object_store
+from src.product_events import emit as product_events
 from src.repositories import (
     RequiresPostgresBackend,
     access_token_repo,
@@ -2156,6 +2157,15 @@ async def update_agent_memory(
         repo.archive(memory_id, reader=reader)
         _record_personal_decline(agent_id, target)
     _audit(user["id"], f"agent.memory.{payload.action}", memory_id, audit_params)
+    if payload.action == "approve" and target["status"] == "pending":
+        product_events.record(
+            "agent.proposal_decided",
+            actor=user,
+            object_id=agent_id,
+            agent_slug=agent.get("slug"),
+            source_ref=("agent_memory", memory_id),
+            attrs={"decision": "approve", "kind": "memory"},
+        )
 
     updated = repo.get(memory_id, reader=reader)
     assert updated is not None
@@ -2176,3 +2186,12 @@ async def delete_agent_memory(
     _record_personal_decline(agent_id, note)
     memory_notes_repo().erase(memory_id, reader=reader)
     _audit(user["id"], "agent.memory.delete", memory_id, {"agent_id": agent_id})
+    if note["status"] == "pending":
+        product_events.record(
+            "agent.proposal_decided",
+            actor=user,
+            object_id=agent_id,
+            agent_slug=agent.get("slug"),
+            source_ref=("agent_memory", memory_id),
+            attrs={"decision": "reject", "kind": "memory"},
+        )

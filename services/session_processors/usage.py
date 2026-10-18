@@ -23,10 +23,12 @@ from services.session_processors.usage_lib import (
     load_marketplace_item_lookup,
     usage_event_rows,
 )
+from src.product_events import emit as product_events
 from src.repositories import (
     usage_repo,
     usage_turns_repo,
     use_pg,
+    users_repo,
 )
 
 logger = logging.getLogger(__name__)
@@ -47,6 +49,54 @@ def turn_surface(turns: list[dict]) -> str:
     if any(isinstance(turn, dict) and turn.get("client") == "codex" for turn in turns):
         return "codex"
     return PROCESSOR_SURFACE
+
+
+def _session_owner(user_id: str | None, username: str) -> dict | None:
+    if user_id:
+        return users_repo().get_by_id(user_id)
+    if "@" in (username or ""):
+        return users_repo().get_by_email_ci(username.strip().lower())
+    return None
+
+
+def _record_session_ended(
+    summary: dict,
+    *,
+    turns: list[dict],
+    session_key: str,
+    session_id: str,
+    user_id: str | None,
+    username: str,
+) -> None:
+    try:
+        if summary.get("ended_at") is None or is_chat_export(session_key, session_id):
+            return
+        if not product_events.enabled():
+            return
+        product_events.record(
+            "session.ended",
+            actor=_session_owner(user_id, username),
+            actor_kind="system",
+            occurred_at=summary["ended_at"],
+            object_id=session_id,
+            client_kind="cli",
+            client_name=turn_surface(turns),
+            duration_ms=(summary.get("active_seconds") or 0) * 1000,
+            source_ref=("usage_session", session_key),
+            upsert=True,
+            attrs={
+                "turns": summary.get("user_messages"),
+                "tool_calls": summary.get("tool_calls"),
+                "tool_errors": summary.get("tool_errors"),
+                "mcp_calls": summary.get("mcp_calls"),
+                "model": summary.get("primary_model"),
+                "origin": summary.get("origin"),
+                "tokens_in": summary.get("input_tokens"),
+                "tokens_out": summary.get("output_tokens"),
+            },
+        )
+    except Exception:
+        logger.warning("usage processor: could not record the session event for %s", session_key, exc_info=True)
 
 
 class UsageProcessor:
@@ -119,6 +169,14 @@ class UsageProcessor:
             summary=summary,
         )
         repo.upsert_summary(summary, processor_version=USAGE_PROCESSOR_VERSION)
+        _record_session_ended(
+            summary,
+            turns=turns,
+            session_key=session_key,
+            session_id=str(session_id),
+            user_id=user_id,
+            username=username,
+        )
 
         logger.info(
             "usage processor: %d events, %d turns written for session %s",
