@@ -1,6 +1,6 @@
 """chat channel messages: the members a message mentions
 
-Revision ID: 0352_chat_channel_message_mentions
+Revision ID: 0352_channel_msg_mentions
 Revises: 0351_decision_requests
 Create Date: 2026-10-18
 """
@@ -13,7 +13,7 @@ import sqlalchemy as sa
 from alembic import op
 from sqlalchemy.dialects.postgresql import JSONB
 
-revision: str = "0352_chat_channel_message_mentions"
+revision: str = "0352_channel_msg_mentions"
 down_revision: str | Sequence[str] | None = "0351_decision_requests"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
