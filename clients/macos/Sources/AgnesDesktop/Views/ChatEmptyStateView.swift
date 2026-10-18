@@ -15,49 +15,70 @@ struct ChatEmptyStateView: View {
 
   var body: some View {
     ScrollView {
-      VStack(alignment: .leading, spacing: AgnesTheme.sectionSpacing) {
+      VStack(spacing: AgnesTheme.sectionSpacing) {
         header
+        ChatComposerView(model: chat, app: app, account: account, isHero: true)
         suggestionsBand
         doors
         trustLine
       }
-      .padding(AgnesTheme.spacing)
-      .frame(maxWidth: 640, alignment: .leading)
+      .padding(.horizontal, AgnesTheme.sectionSpacing)
+      .padding(.vertical, 48)
+      .frame(maxWidth: 720)
       .frame(maxWidth: .infinity)
     }
     .frame(maxWidth: .infinity, maxHeight: .infinity)
     .task(id: app.executableURL) {
       guard let executable = app.executableURL else { return }
-      await dashboard.refresh(executable: executable)
+      await dashboard.ensureLoaded(executable: executable)
     }
   }
 
   private var header: some View {
-    VStack(alignment: .leading, spacing: 6) {
+    VStack(spacing: 10) {
       // `dashboard.now` (refreshed on every `refresh(executable:)`,
       // including the spec 3.9 visibility timer), not a `Date()` read at
       // body-evaluation time — a window left open across noon or 18:00
       // now re-evaluates the greeting on the same cadence everything else
       // does.
       Text(ChatDashboardModel.greeting(for: dashboard.now, firstName: firstName))
-        .font(.callout)
+        .font(AgnesTheme.font(size: 14, weight: .medium))
         .foregroundStyle(AgnesTheme.textSecondary)
+      orb
       Text(Vocabulary.chatAskAnything(brand: brand))
-        .font(AgnesTheme.font(size: 24, weight: .bold, relativeTo: .title))
+        .font(AgnesTheme.heroFont)
+        .tracking(AgnesTheme.heroTracking)
         .foregroundStyle(AgnesTheme.text)
+        .multilineTextAlignment(.center)
       Text(Vocabulary.chatAskAnythingLede(brand: brand))
-        .font(.callout)
+        .font(AgnesTheme.font(size: 14))
         .foregroundStyle(AgnesTheme.textSecondary)
+        .multilineTextAlignment(.center)
+        .fixedSize(horizontal: false, vertical: true)
     }
-    .frame(maxWidth: .infinity, alignment: .leading)
+    .frame(maxWidth: .infinity)
+  }
+
+  private var orb: some View {
+    ZStack {
+      Circle()
+        .fill(
+          RadialGradient(
+            colors: [AgnesTheme.assistant.opacity(0.28), AgnesTheme.assistant.opacity(0)],
+            center: .center, startRadius: 0, endRadius: AgnesTheme.orbSize))
+        .frame(width: AgnesTheme.orbSize * 2, height: AgnesTheme.orbSize * 2)
+      AgnesTheme.mark.resizable().scaledToFit()
+        .frame(width: AgnesTheme.orbSize, height: AgnesTheme.orbSize)
+    }
+    .frame(height: AgnesTheme.orbSize + 24)
+    .accessibilityHidden(true)
   }
 
   @ViewBuilder
   private var suggestionsBand: some View {
     VStack(alignment: .leading, spacing: 10) {
       Text(Vocabulary.chatSuggestedForYou)
-        .font(.subheadline.weight(.semibold))
-        .foregroundStyle(AgnesTheme.textMuted)
+        .agnesSectionLabel()
 
       // Spec 3.2: only a `prompt` suggestion this build can send is offered.
       let promptable = dashboard.promptableSuggestions
@@ -111,17 +132,19 @@ struct ChatEmptyStateView: View {
       Task { await chat.sendSuggestionFromEmptyState(text) }
     } label: {
       HStack(spacing: 8) {
-        if let icon = suggestion.icon { Image(systemName: icon) }
+        if let icon = suggestion.icon {
+          Image(systemName: icon).foregroundStyle(AgnesTheme.assistant)
+        }
         Text(suggestion.label)
+          .font(AgnesTheme.bodyFont)
+          .foregroundStyle(AgnesTheme.text)
         Spacer(minLength: 0)
       }
       .padding(.horizontal, 12)
       .frame(minHeight: 38)
       .frame(maxWidth: .infinity, alignment: .leading)
-      .background(AgnesTheme.surface, in: RoundedRectangle(cornerRadius: AgnesTheme.controlRadius))
-      .overlay {
-        RoundedRectangle(cornerRadius: AgnesTheme.controlRadius).stroke(AgnesTheme.border)
-      }
+      .contentShape(Rectangle())
+      .agnesRowHighlight(isSelected: false)
     }
     .buttonStyle(.plain)
     .disabled(blockedReason != nil)
@@ -139,7 +162,7 @@ struct ChatEmptyStateView: View {
       doorCard(
         title: Vocabulary.chatDoorSeeWhatAgnesKnows(brand: brand),
         lede: Vocabulary.chatDoorSeeWhatAgnesKnowsLede,
-        systemImage: "doc.text"
+        systemImage: "books.vertical"
       ) {
         app.selectedDestination = .library
       }
@@ -163,18 +186,15 @@ struct ChatEmptyStateView: View {
           .foregroundStyle(AgnesTheme.action)
         VStack(alignment: .leading, spacing: 2) {
           Text(title)
-            .font(AgnesTheme.font(size: 14, weight: .semibold, relativeTo: .body))
+            .font(AgnesTheme.font(size: 14, weight: .semibold))
             .foregroundStyle(AgnesTheme.text)
           Text(lede).font(.caption).foregroundStyle(AgnesTheme.textMuted)
         }
         Spacer(minLength: 0)
       }
-      .padding(14)
       .frame(maxWidth: .infinity, alignment: .leading)
-      .background(AgnesTheme.surface, in: RoundedRectangle(cornerRadius: AgnesTheme.cardRadius))
-      .overlay {
-        RoundedRectangle(cornerRadius: AgnesTheme.cardRadius).stroke(AgnesTheme.border)
-      }
+      .agnesClickableCard(padding: 14)
+      .contentShape(Rectangle())
     }
     .buttonStyle(.plain)
   }

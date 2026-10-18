@@ -10,9 +10,16 @@ struct ChatTranscriptView: View {
   private static let bottomAnchor = "transcript-bottom"
 
   var body: some View {
+    GeometryReader { geometry in
+      let column = min(AgnesTheme.readingColumnWidth, max(0, geometry.size.width - 48))
+      transcript(column: column)
+    }
+  }
+
+  private func transcript(column: CGFloat) -> some View {
     ScrollViewReader { proxy in
       ScrollView {
-        LazyVStack(alignment: .leading, spacing: 12) {
+        LazyVStack(alignment: .leading, spacing: 18) {
           if model.currentState.items.isEmpty, let card = model.agentScopedIntroAgent {
             agentScopedIntro(card)
           }
@@ -23,7 +30,7 @@ struct ChatTranscriptView: View {
               tint: AgnesTheme.textMuted)
           }
           ForEach(model.currentState.items) { item in
-            row(item).id(item.id)
+            row(item, column: column).id(item.id)
           }
           // A zero-height sentinel: visible exactly when the reader is at the
           // bottom, which is the only time auto-scroll should follow.
@@ -33,7 +40,9 @@ struct ChatTranscriptView: View {
             .onAppear { isPinnedToBottom = true }
             .onDisappear { isPinnedToBottom = false }
         }
-        .padding(18)
+        .frame(width: column)
+        .padding(.vertical, 24)
+        .frame(maxWidth: .infinity)
       }
       .onChange(of: model.currentState.items.count) { _, _ in
         guard isPinnedToBottom else { return }
@@ -62,7 +71,7 @@ struct ChatTranscriptView: View {
         .font(.caption.weight(.semibold))
         .foregroundStyle(AgnesTheme.textMuted)
       Text(Vocabulary.chatAgentIntroHeading(name: card.name ?? card.slug ?? card.id))
-        .font(AgnesTheme.font(size: 20, weight: .bold, relativeTo: .title2))
+        .font(AgnesTheme.font(size: 20, weight: .bold))
         .foregroundStyle(AgnesTheme.text)
       // The web always renders a role line,
       // falling back to a sentence about the ARRANGEMENT rather than the
@@ -79,11 +88,13 @@ struct ChatTranscriptView: View {
   }
 
   @ViewBuilder
-  private func row(_ item: TranscriptItem) -> some View {
+  private func row(_ item: TranscriptItem, column: CGFloat) -> some View {
     switch item.kind {
     case .user:
       VStack(alignment: .trailing, spacing: 4) {
-        bubble(item, alignment: .trailing, background: AgnesTheme.actionTint)
+        bubble(
+          item, alignment: .trailing, background: AgnesTheme.userBubble,
+          maxWidth: column * AgnesTheme.userBubbleWidthFraction)
         messageActionsRow(item, alignment: .trailing, isLatestAssistant: false)
       }
     case .agent:
@@ -94,7 +105,7 @@ struct ChatTranscriptView: View {
     case .activity:
       activityRow(item)
     case .note:
-      noteRow(item)
+      noteRow(item, column: column)
     }
   }
 
@@ -137,9 +148,11 @@ struct ChatTranscriptView: View {
   /// plain bubble plus the same raw-payload disclosure `.activity` rows get,
   /// so it is genuinely "inspectable" rather than a bubble with no way to
   /// see the message it came from.
-  private func noteRow(_ item: TranscriptItem) -> some View {
+  private func noteRow(_ item: TranscriptItem, column: CGFloat) -> some View {
     VStack(alignment: .leading, spacing: 4) {
-      bubble(item, alignment: .leading, background: AgnesTheme.surfaceMuted)
+      bubble(
+        item, alignment: .leading, background: AgnesTheme.surfaceMuted,
+        maxWidth: column * AgnesTheme.userBubbleWidthFraction)
       if let raw = item.raw {
         DisclosureGroup("Inspect \(item.role)") {
           LazyRawJSONView(raw: raw).frame(minHeight: 120)
@@ -149,24 +162,31 @@ struct ChatTranscriptView: View {
     }
   }
 
-  private func bubble(_ item: TranscriptItem, alignment: HorizontalAlignment, background: Color)
-    -> some View
-  {
-    VStack(alignment: alignment, spacing: 4) {
+  private func bubble(
+    _ item: TranscriptItem, alignment: HorizontalAlignment, background: Color, maxWidth: CGFloat
+  ) -> some View {
+    let edge: Alignment = alignment == .trailing ? .trailing : .leading
+    return VStack(alignment: alignment, spacing: 4) {
       Text(item.text)
+        .font(AgnesTheme.font(size: 14))
+        .foregroundStyle(AgnesTheme.text)
         .textSelection(.enabled)
-        .padding(11)
-        .background(background, in: RoundedRectangle(cornerRadius: 11))
+        .fixedSize(horizontal: false, vertical: true)
+        .padding(.horizontal, 14)
+        .padding(.vertical, 8)
+        .background(background, in: RoundedRectangle(cornerRadius: AgnesTheme.bubbleRadius))
+        .frame(maxWidth: maxWidth, alignment: edge)
       tagRow(item)
     }
-    .frame(maxWidth: .infinity, alignment: alignment == .trailing ? .trailing : .leading)
+    .frame(maxWidth: .infinity, alignment: edge)
   }
 
   private func agentBubble(_ item: TranscriptItem) -> some View {
     VStack(alignment: .leading, spacing: 8) {
       if ChatRenderPolicy.rendersAsPlainText(isStreaming: item.isOpen, byteCount: item.byteCount) {
         Text(item.text)
-          .font(AgnesTheme.font(size: 13, weight: .regular, relativeTo: .body))
+          .font(AgnesTheme.font(size: 14))
+          .foregroundStyle(AgnesTheme.text)
           .textSelection(.enabled)
       } else {
         CachedMarkdown(cache: cache, id: item.id, revision: item.revision, text: item.text)
@@ -174,7 +194,7 @@ struct ChatTranscriptView: View {
       if item.contentTruncated {
         Text(Vocabulary.chatMessageTruncated)
           .font(.caption2)
-          .foregroundStyle(.orange)
+          .foregroundStyle(AgnesTheme.warnInk)
       }
       // Approval/question cards (spec 3.7/8) render here once #2489 ships
       // their bodies; this build only gates the capability, per Task 7's
@@ -192,7 +212,6 @@ struct ChatTranscriptView: View {
       tagRow(item)
     }
     .frame(maxWidth: .infinity, alignment: .leading)
-    .agnesCard(padding: 14)
   }
 
   private func activityRow(_ item: TranscriptItem) -> some View {
@@ -215,7 +234,7 @@ struct ChatTranscriptView: View {
             .padding(.horizontal, 7)
             .padding(.vertical, 3)
             .background(AgnesTheme.surfaceMuted, in: Capsule())
-            .foregroundStyle(.orange)
+            .foregroundStyle(AgnesTheme.warnInk)
         }
       }
     }
@@ -249,7 +268,7 @@ private struct CachedMarkdown: View {
       // and upgrades in place once the parse lands.
       if renderedRevision < 0 {
         Text(text)
-          .font(AgnesTheme.font(size: 13, weight: .regular, relativeTo: .body))
+          .font(AgnesTheme.font(size: 13, weight: .regular))
           .textSelection(.enabled)
       } else {
         AgentMarkdownView(blocks: blocks)

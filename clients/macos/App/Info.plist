@@ -8,6 +8,8 @@
     <string>Agnes</string>
     <key>CFBundleExecutable</key>
     <string>AgnesDesktop</string>
+    <key>CFBundleIconFile</key>
+    <string>AppIcon</string>
     <key>CFBundleIdentifier</key>
     <string>com.agnes.desktop</string>
     <key>CFBundleInfoDictionaryVersion</key>

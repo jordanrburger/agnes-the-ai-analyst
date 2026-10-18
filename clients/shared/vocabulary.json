@@ -12,7 +12,19 @@
     "agents_new": "/agents?new=1",
     "build_skill": "/skills?type=skill",
     "build_plugin": "/skills?type=plugin",
-    "build_agent_template": "/skills?type=agent"
+    "build_agent_template": "/skills?type=agent",
+    "inbox": "/inbox",
+    "artifacts": "/artifacts",
+    "apps": "/apps",
+    "wallet": "/wallet",
+    "agents": "/agents",
+    "memories": "/me/memories",
+    "artifact_watches": "/me/artifact-watches",
+    "personal_agent": "/me/personal-agent",
+    "my_reports": "/me/issues",
+    "documentation": "/documentation",
+    "whats_new": "/whats-new",
+    "features_whats_new": "/features/whats-new"
   },
   "keys": {
     "brand.default_name": {
@@ -1023,6 +1035,86 @@
         "selector": null,
         "js": true
       }
+    },
+    "rail.inbox": {
+      "text": "Inbox",
+      "vars": [],
+      "web": {
+        "file": "app/web/templates/_app_rail.html",
+        "selector": "#nav-notifications .rail-i-label"
+      }
+    },
+    "rail.artifacts": {
+      "text": "Artifacts",
+      "vars": [],
+      "web": {
+        "file": "app/web/templates/_app_rail.html",
+        "selector": "#nav-artifacts .rail-i-label"
+      }
+    },
+    "rail.apps": {
+      "text": "Apps",
+      "vars": [],
+      "web": {
+        "file": "app/web/templates/_app_rail.html",
+        "selector": "#nav-apps .rail-i-label"
+      }
+    },
+    "rail.wallet": {
+      "text": "Wallet",
+      "vars": [],
+      "web": {
+        "file": "app/web/templates/_app_rail.html",
+        "selector": "#nav-wallet .rail-i-label"
+      }
+    },
+    "menu.what_agnes_remembers": {
+      "text": "What Agnes remembers",
+      "vars": [],
+      "web": {
+        "file": "app/web/templates/_app_rail.html",
+        "selector": "#userMenu a[href='/me/memories']"
+      }
+    },
+    "menu.my_watches": {
+      "text": "My watches",
+      "vars": [],
+      "web": {
+        "file": "app/web/templates/_app_rail.html",
+        "selector": "#userMenu a[href='/me/artifact-watches']"
+      }
+    },
+    "menu.your_artifact_agent": {
+      "text": "Your artifact agent",
+      "vars": [],
+      "web": {
+        "file": "app/web/templates/_app_rail.html",
+        "selector": "#userMenu a[href='/me/personal-agent']"
+      }
+    },
+    "menu.my_reports": {
+      "text": "My reports",
+      "vars": [],
+      "web": {
+        "file": "app/web/templates/_app_rail.html",
+        "selector": "#userMenu a[href='/me/issues']"
+      }
+    },
+    "menu.documentation": {
+      "text": "Documentation",
+      "vars": [],
+      "web": {
+        "file": "app/web/templates/_app_rail.html",
+        "selector": "#railHelpPanel a[href='/documentation']"
+      }
+    },
+    "menu.whats_new": {
+      "text": "What\u2019s new",
+      "vars": [],
+      "web": {
+        "file": "app/web/templates/_app_rail.html",
+        "selector": "#railHelpPanel a[href='/whats-new']"
+      }
     }
   },
   "desktop_only": {
@@ -1112,14 +1204,14 @@
       "rationale": "NSOpenPanel.prompt for the CLI executable picker."
     },
     "desktop.developer": {
-      "text": "Developer",
+      "text": "Expert",
       "vars": [],
-      "rationale": "Menu-bar menu for the hidden developer surfaces (spec 3.6). Permanent \u2014 no task retires this; the developer surface is intentionally outside the vocabulary migration."
+      "rationale": "Rail section label and menu-bar menu for the Expert tools (CLI log, environment, chat protocol inspector, diagnostics); the web has no equivalent surface."
     },
     "desktop.developer.show_tools": {
-      "text": "Show developer tools",
+      "text": "Expert mode",
       "vars": [],
-      "rationale": "The single switch that reveals the developer surfaces. Permanent, per above."
+      "rationale": "The single switch in Desktop settings that reveals the Expert tools; off by default."
     },
     "desktop.developer.show_chat_inspector": {
       "text": "Show chat inspector",
@@ -1724,6 +1816,351 @@
       "text": "One of your agents, with its own knowledge and permissions.",
       "vars": [],
       "rationale": "Merge with main (2026-09-25): the web chat landing was redesigned after this key was authored (app/web/templates/chat.html no longer renders it at \"#chat-agent-intro-role\"). The desktop landing keeps its current copy until it adopts the new web layout; moved here so the rendered-page guard does not assert a web location that no longer exists."
+    },
+    "desktop.expert_mode_lede": {
+      "text": "Adds Agnes debug tools to the sidebar: a log of every CLI call, the environment, the chat protocol inspector and a diagnostics report. Expert tools never change anything on the server.",
+      "vars": [],
+      "rationale": "Explains the Expert mode switch in Desktop settings."
+    },
+    "desktop.expert_tools": {
+      "text": "Expert tools",
+      "vars": [],
+      "rationale": "Expert tools only; the web has no equivalent surface."
+    },
+    "desktop.expert_tools_menu_item": {
+      "text": "Expert tools\u2026",
+      "vars": [],
+      "rationale": "Expert tools only; the web has no equivalent surface."
+    },
+    "desktop.expert_tab_cli_log": {
+      "text": "CLI log",
+      "vars": [],
+      "rationale": "Expert tools only; the web has no equivalent surface."
+    },
+    "desktop.expert_tab_environment": {
+      "text": "Environment",
+      "vars": [],
+      "rationale": "Expert tools only; the web has no equivalent surface."
+    },
+    "desktop.expert_tab_chat_protocol": {
+      "text": "Chat protocol",
+      "vars": [],
+      "rationale": "Expert tools only; the web has no equivalent surface."
+    },
+    "desktop.expert_tab_diagnostics": {
+      "text": "Diagnostics",
+      "vars": [],
+      "rationale": "Expert tools only; the web has no equivalent surface."
+    },
+    "desktop.expert_log_empty": {
+      "text": "No CLI calls yet.",
+      "vars": [],
+      "rationale": "Expert tools only; the web has no equivalent surface."
+    },
+    "desktop.expert_log_all_outcomes": {
+      "text": "All outcomes",
+      "vars": [],
+      "rationale": "Expert tools only; the web has no equivalent surface."
+    },
+    "desktop.expert_log_filter_placeholder": {
+      "text": "Filter by command",
+      "vars": [],
+      "rationale": "Expert tools only; the web has no equivalent surface."
+    },
+    "desktop.expert_log_capture": {
+      "text": "Capture responses for 5 minutes",
+      "vars": [],
+      "rationale": "Expert tools only; the web has no equivalent surface."
+    },
+    "desktop.expert_log_capturing_until": {
+      "text": "Capturing read responses until {time}",
+      "vars": [
+        "time"
+      ],
+      "rationale": "Expert tools only; the web has no equivalent surface."
+    },
+    "desktop.expert_log_clear": {
+      "text": "Clear log",
+      "vars": [],
+      "rationale": "Expert tools only; the web has no equivalent surface."
+    },
+    "desktop.expert_log_copy_entry": {
+      "text": "Copy entry",
+      "vars": [],
+      "rationale": "Expert tools only; the web has no equivalent surface."
+    },
+    "desktop.expert_log_redaction_note": {
+      "text": "Prompts, message bodies, file paths and tokens are redacted before anything is kept. The log is cleared when you sign out or switch account, and nothing is ever re-run to show its output.",
+      "vars": [],
+      "rationale": "Expert tools only; the web has no equivalent surface."
+    },
+    "desktop.expert_outcome_running": {
+      "text": "Running",
+      "vars": [],
+      "rationale": "Expert tools only; the web has no equivalent surface."
+    },
+    "desktop.expert_outcome_ok": {
+      "text": "OK",
+      "vars": [],
+      "rationale": "Expert tools only; the web has no equivalent surface."
+    },
+    "desktop.expert_outcome_failed": {
+      "text": "Failed",
+      "vars": [],
+      "rationale": "Expert tools only; the web has no equivalent surface."
+    },
+    "desktop.expert_outcome_cancelled": {
+      "text": "Cancelled",
+      "vars": [],
+      "rationale": "Expert tools only; the web has no equivalent surface."
+    },
+    "desktop.expert_outcome_timed_out": {
+      "text": "Timed out",
+      "vars": [],
+      "rationale": "Expert tools only; the web has no equivalent surface."
+    },
+    "desktop.expert_field_arguments": {
+      "text": "Arguments",
+      "vars": [],
+      "rationale": "Expert tools only; the web has no equivalent surface."
+    },
+    "desktop.expert_field_started": {
+      "text": "Started",
+      "vars": [],
+      "rationale": "Expert tools only; the web has no equivalent surface."
+    },
+    "desktop.expert_field_duration": {
+      "text": "Duration",
+      "vars": [],
+      "rationale": "Expert tools only; the web has no equivalent surface."
+    },
+    "desktop.expert_field_exit_status": {
+      "text": "Exit status",
+      "vars": [],
+      "rationale": "Expert tools only; the web has no equivalent surface."
+    },
+    "desktop.expert_field_error_code": {
+      "text": "Error code",
+      "vars": [],
+      "rationale": "Expert tools only; the web has no equivalent surface."
+    },
+    "desktop.expert_field_output": {
+      "text": "Output",
+      "vars": [],
+      "rationale": "Expert tools only; the web has no equivalent surface."
+    },
+    "desktop.expert_field_error_output": {
+      "text": "Error output",
+      "vars": [],
+      "rationale": "Expert tools only; the web has no equivalent surface."
+    },
+    "desktop.expert_field_response": {
+      "text": "Captured response",
+      "vars": [],
+      "rationale": "Expert tools only; the web has no equivalent surface."
+    },
+    "desktop.expert_bytes": {
+      "text": "{count} bytes",
+      "vars": [
+        "count"
+      ],
+      "rationale": "Expert tools only; the web has no equivalent surface."
+    },
+    "desktop.expert_milliseconds": {
+      "text": "{ms} ms",
+      "vars": [
+        "ms"
+      ],
+      "rationale": "Expert tools only; the web has no equivalent surface."
+    },
+    "desktop.expert_env_app_version": {
+      "text": "App version",
+      "vars": [],
+      "rationale": "Expert tools only; the web has no equivalent surface."
+    },
+    "desktop.expert_env_cli_path": {
+      "text": "CLI path",
+      "vars": [],
+      "rationale": "Expert tools only; the web has no equivalent surface."
+    },
+    "desktop.expert_env_cli_version": {
+      "text": "CLI version",
+      "vars": [],
+      "rationale": "Expert tools only; the web has no equivalent surface."
+    },
+    "desktop.expert_env_server": {
+      "text": "Server",
+      "vars": [],
+      "rationale": "Expert tools only; the web has no equivalent surface."
+    },
+    "desktop.expert_env_instance": {
+      "text": "Instance",
+      "vars": [],
+      "rationale": "Expert tools only; the web has no equivalent surface."
+    },
+    "desktop.expert_env_credential": {
+      "text": "Credential",
+      "vars": [],
+      "rationale": "Expert tools only; the web has no equivalent surface."
+    },
+    "desktop.expert_env_account": {
+      "text": "Signed in as",
+      "vars": [],
+      "rationale": "Expert tools only; the web has no equivalent surface."
+    },
+    "desktop.expert_env_capabilities": {
+      "text": "Account capabilities",
+      "vars": [],
+      "rationale": "Expert tools only; the web has no equivalent surface."
+    },
+    "desktop.expert_env_slots": {
+      "text": "Conversation slots",
+      "vars": [],
+      "rationale": "Expert tools only; the web has no equivalent surface."
+    },
+    "desktop.expert_env_slots_value": {
+      "text": "{running} of {limit} running",
+      "vars": [
+        "running",
+        "limit"
+      ],
+      "rationale": "Expert tools only; the web has no equivalent surface."
+    },
+    "desktop.expert_env_last_refresh": {
+      "text": "Last successful refresh",
+      "vars": [],
+      "rationale": "Expert tools only; the web has no equivalent surface."
+    },
+    "desktop.expert_env_pending": {
+      "text": "Pending operations",
+      "vars": [],
+      "rationale": "Expert tools only; the web has no equivalent surface."
+    },
+    "desktop.expert_env_pending_value": {
+      "text": "{count} CLI calls running",
+      "vars": [
+        "count"
+      ],
+      "rationale": "Expert tools only; the web has no equivalent surface."
+    },
+    "desktop.expert_env_never": {
+      "text": "Not loaded yet",
+      "vars": [],
+      "rationale": "Expert tools only; the web has no equivalent surface."
+    },
+    "desktop.expert_env_stale": {
+      "text": "{age} ago, stale",
+      "vars": [
+        "age"
+      ],
+      "rationale": "Expert tools only; the web has no equivalent surface."
+    },
+    "desktop.expert_env_fresh": {
+      "text": "{age} ago",
+      "vars": [
+        "age"
+      ],
+      "rationale": "Expert tools only; the web has no equivalent surface."
+    },
+    "desktop.expert_env_unknown": {
+      "text": "Unknown",
+      "vars": [],
+      "rationale": "Expert tools only; the web has no equivalent surface."
+    },
+    "desktop.expert_env_suggestions": {
+      "text": "Suggestions",
+      "vars": [],
+      "rationale": "Expert tools only; the web has no equivalent surface."
+    },
+    "desktop.expert_capability_on": {
+      "text": "On",
+      "vars": [],
+      "rationale": "Expert tools only; the web has no equivalent surface."
+    },
+    "desktop.expert_capability_off": {
+      "text": "Off",
+      "vars": [],
+      "rationale": "Expert tools only; the web has no equivalent surface."
+    },
+    "desktop.expert_capability_unknown": {
+      "text": "Unknown \u2014 older server",
+      "vars": [],
+      "rationale": "Expert tools only; the web has no equivalent surface."
+    },
+    "desktop.expert_check_connection": {
+      "text": "Check connection",
+      "vars": [],
+      "rationale": "Expert tools only; the web has no equivalent surface."
+    },
+    "desktop.expert_checking": {
+      "text": "Checking\u2026",
+      "vars": [],
+      "rationale": "Expert tools only; the web has no equivalent surface."
+    },
+    "desktop.expert_check_ok": {
+      "text": "OK in {ms} ms",
+      "vars": [
+        "ms"
+      ],
+      "rationale": "Expert tools only; the web has no equivalent surface."
+    },
+    "desktop.expert_check_failed": {
+      "text": "Failed after {ms} ms: {message}",
+      "vars": [
+        "ms",
+        "message"
+      ],
+      "rationale": "Expert tools only; the web has no equivalent surface."
+    },
+    "desktop.expert_no_conversation": {
+      "text": "Open a conversation to inspect its chat protocol.",
+      "vars": [],
+      "rationale": "Expert tools only; the web has no equivalent surface."
+    },
+    "desktop.expert_one_shot_warning": {
+      "text": "A one-shot run is a real agent run with your normal authority: it can read your data, act on your behalf and use billable model tokens.",
+      "vars": [],
+      "rationale": "Labels the Expert one-shot runner so it is never mistaken for a sandbox."
+    },
+    "desktop.expert_diagnostics_lede": {
+      "text": "A report to paste into a support request: versions, capabilities, outcome counts and recent failures with their error codes and durations. It never contains prompts, replies, tool data, document contents, file names, tokens or cookies, and ids are pseudonymized.",
+      "vars": [],
+      "rationale": "Expert tools only; the web has no equivalent surface."
+    },
+    "desktop.expert_copy_diagnostics": {
+      "text": "Copy diagnostics",
+      "vars": [],
+      "rationale": "Expert tools only; the web has no equivalent surface."
+    },
+    "desktop.expert_copied": {
+      "text": "Copied",
+      "vars": [],
+      "rationale": "Expert tools only; the web has no equivalent surface."
+    },
+    "desktop.appearance": {
+      "text": "Appearance",
+      "vars": [],
+      "rationale": "Desktop settings: the app's own light/dark choice; the web follows its own theme setting."
+    },
+    "desktop.appearance_system": {
+      "text": "System",
+      "vars": [],
+      "rationale": "Desktop settings appearance option."
+    },
+    "desktop.appearance_light": {
+      "text": "Light",
+      "vars": [],
+      "rationale": "Desktop settings appearance option."
+    },
+    "desktop.appearance_dark": {
+      "text": "Dark",
+      "vars": [],
+      "rationale": "Desktop settings appearance option."
+    },
+    "desktop.menu_settings": {
+      "text": "Settings",
+      "vars": [],
+      "rationale": "The account menu's entry to Desktop settings; the web menu has no app settings."
     }
   }
 }
