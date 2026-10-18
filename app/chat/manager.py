@@ -1524,6 +1524,7 @@ class ChatManager:
         # belt-and-suspenders (AC-G-resume-legacy).
         self._known_protocol_sessions: set[str] = set()
         self._engine_retire_failures: dict[str, int] = {}
+        self._engine_freshly_retired: set[str] = set()
         self._revocation_checked: dict[str, float] = {}
         # Per-chat_id session lock (Critical-1 fix, wave-2F task 5
         # hardening) — one per chat_id, created on first use. Guards
@@ -3289,6 +3290,7 @@ class ChatManager:
                 try:
                     await retire(chat_id=chat_id)
                     self._engine_retire_failures.pop(chat_id, None)
+                    self._engine_freshly_retired.add(chat_id)
                 except Exception:
                     failures = self._engine_retire_failures.get(chat_id, 0) + 1
                     logger.warning("segment renewal: retiring the engine sandbox of %s failed", chat_id, exc_info=True)
@@ -4543,7 +4545,15 @@ class ChatManager:
             # "never turned" — see _last_turn_marker's docstring.
             live.turn_id = self._last_turn_marker(chat_id)
             live.standing_instructions_version = standing_version
-            live.tool_set_fingerprint = None if chat_id in self._engine_retire_failures else tool_fingerprint
+            engine_may_be_stale = (
+                getattr(self._provider, "sandbox_outlives_handle", False) is True
+                and chat_id not in self._engine_freshly_retired
+                and live.turn_id is not None
+            )
+            self._engine_freshly_retired.discard(chat_id)
+            live.tool_set_fingerprint = (
+                None if engine_may_be_stale or chat_id in self._engine_retire_failures else tool_fingerprint
+            )
             if not channel_seat:
                 await turn_record.on_spawn(live, session, materialized=True)
             await self._durable.adopt(live)
