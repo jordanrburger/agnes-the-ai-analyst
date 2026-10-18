@@ -260,6 +260,46 @@ final class ArtifactsTestCLI: AgnesCLIProviding, @unchecked Sendable {
 final class ArtifactsModelTests: XCTestCase {
   private let executable = URL(fileURLWithPath: "/tmp/agnes")
 
+  func testReadAsTextDropsHTMLCommentsAuthorsLeaveInTheSource() {
+    let source = """
+      Intro.
+
+      <!-- cs:changes -->
+      ## State
+      Hello <!-- note -->world and <!-- first --> kept <!-- second -->
+      Use `a  b` <!-- note --> now
+      <!-- spans
+      two lines -->
+      ````md
+      ```
+      <!-- inside a longer fence -->
+      ````
+      ```html
+      <!-- literal example -->
+      ```
+      End.<!-- after -->
+      """
+    let text = ArtifactText.decode(.object(["content": .string(source)]))
+
+    XCTAssertEqual(
+      text.content,
+      """
+      Intro.
+
+      ## State
+      Hello world and kept\u{20}
+      Use `a  b` now
+      ````md
+      ```
+      <!-- inside a longer fence -->
+      ````
+      ```html
+      <!-- literal example -->
+      ```
+      End.
+      """)
+  }
+
   func testFirstPageCountsTheViewAndLoadMorePagesByOffsetUntilTheTotal() async throws {
     let cli = ArtifactsTestCLI()
     let model = ArtifactsModel(cli: cli, probe: CLIFeatureProbe())

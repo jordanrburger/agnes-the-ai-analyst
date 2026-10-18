@@ -291,21 +291,9 @@ private struct AgentCardView: View {
         )
         .font(AgnesTheme.metaFont)
         .foregroundStyle(AgnesTheme.textMuted)
+        .lineLimit(1)
+        .truncationMode(.tail)
         Spacer(minLength: 0)
-        Button(Vocabulary.agentsDetails, action: onDetails)
-          .buttonStyle(AgnesSecondaryButtonStyle())
-        if let deletePath = AgentsBrowseModel.deleteControl(for: card) {
-          Button {
-            WebLinkOpener.open(webUrl: account.webUrl, path: deletePath)
-          } label: {
-            HStack(spacing: 4) {
-              Text(Vocabulary.agentsDelete)
-              Image(systemName: "arrow.up.forward.square")
-            }
-          }
-          .buttonStyle(AgnesSecondaryButtonStyle())
-          .help(Vocabulary.opensInYourBrowser)
-        }
         if card.canChat, let slug = card.slug {
           Button {
             Task {
@@ -313,13 +301,47 @@ private struct AgentCardView: View {
             }
           } label: {
             Label(Vocabulary.agentsChat, systemImage: "bubble.left")
+              .lineLimit(1)
           }
           .buttonStyle(AgnesSecondaryButtonStyle())
+          .fixedSize()
         }
+        actionsMenu
       }
     }
     .frame(maxWidth: .infinity, minHeight: 158, alignment: .topLeading)
     .agnesCard(padding: 16)
+  }
+
+  private var actionsMenu: some View {
+    Menu {
+      Button(Vocabulary.agentsDetails, action: onDetails)
+      if case .manageInBrowser(let path) = AgentsBrowseModel.trailingControl(for: card) {
+        Button {
+          WebLinkOpener.open(webUrl: account.webUrl, path: path)
+        } label: {
+          Label(Vocabulary.agentsManage, systemImage: "arrow.up.forward.square")
+        }
+        .help(Vocabulary.opensInYourBrowser)
+      }
+      if let deletePath = AgentsBrowseModel.deleteControl(for: card) {
+        Divider()
+        Button(role: .destructive) {
+          WebLinkOpener.open(webUrl: account.webUrl, path: deletePath)
+        } label: {
+          Label(Vocabulary.agentsDelete, systemImage: "arrow.up.forward.square")
+        }
+        .help(Vocabulary.opensInYourBrowser)
+      }
+    } label: {
+      Image(systemName: "ellipsis")
+        .frame(width: 28, height: 28)
+        .contentShape(Rectangle())
+    }
+    .menuStyle(.borderlessButton)
+    .menuIndicator(.hidden)
+    .fixedSize()
+    .accessibilityLabel(Vocabulary.desktopRowMoreActions)
   }
 
   @ViewBuilder
@@ -392,23 +414,16 @@ private struct AgentCardView: View {
       Label(label, systemImage: "lock.fill")
         .font(.caption)
         .foregroundStyle(AgnesTheme.textMuted)
+        .lineLimit(1)
+        .truncationMode(.tail)
+        .help(label)
     case .sharedLabel(let label):
       Label(label, systemImage: "person.2.fill")
         .font(.caption)
         .foregroundStyle(AgnesTheme.textMuted)
-    case .manageInBrowser(let path):
-      Button {
-        WebLinkOpener.open(webUrl: account.webUrl, path: path)
-      } label: {
-        HStack(spacing: 4) {
-          Text(Vocabulary.agentsManage)
-          Image(systemName: "arrow.up.forward.square")
-        }
-      }
-      .buttonStyle(.plain)
-      .foregroundStyle(AgnesTheme.action)
-      .help(Vocabulary.opensInYourBrowser)
-    case .none:
+        .lineLimit(1)
+        .truncationMode(.tail)
+    case .manageInBrowser, .none:
       EmptyView()
     }
   }
