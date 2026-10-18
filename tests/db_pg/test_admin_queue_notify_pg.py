@@ -774,7 +774,8 @@ def test_no_admin_recipients_leaves_every_row_alone(env, monkeypatch):
     sid = env.submission()
     env.run()
     monkeypatch.setattr("app.notifications.admin_recipients", lambda: [])
-    assert env.run() == {"status": "skipped", "reason": "no_admin_recipients"}
+    result = env.run()
+    assert (result["status"], result["reason"]) == ("skipped", "no_admin_recipients")
     assert env.item_row(env.admins[0], "store_submissions", sid)["resolved_at"] is None
 
 

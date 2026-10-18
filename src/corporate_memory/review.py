@@ -31,6 +31,7 @@ from src.repositories.memory_items_pg import (
     new_item_id,
 )
 from src.semantic import annotation_review
+from src.semantic.metric_owner_routes import owner_may_see
 from src.sharepoint_access.dependencies import SubjectKind, record
 from src.sharepoint_access.manifest import memory_revision_subject_id
 
@@ -160,6 +161,7 @@ def decide(
     edits: dict[str, Any] | None = None,
     policy_decision: str = "review",
     curated: set[str] | None = None,
+    owned_metric_ids: frozenset[str] = frozenset(),
 ) -> dict:
     if decision not in ("approve", "reject"):
         raise ReviewError("invalid_decision", 422)
@@ -175,6 +177,9 @@ def decide(
         if proposal is None:
             raise ReviewError("proposal_not_found", 404)
         original = proposal["payload"] or {}
+        as_owner = curated is not None and owner_may_see(owned_metric_ids, proposal)
+        if as_owner:
+            curated = None
         if curated is not None and original.get("admin_only") is True:
             raise ReviewError("not_a_curator", 403)
         _require_curated(curated, original.get("domain_ids") or [])
@@ -236,14 +241,21 @@ def decide(
                 conn=conn,
             )
     if semantic is not None:
-        annotation_review.after_decision(semantic, actor_id=actor_id)
+        annotation_review.after_decision(semantic, actor_id=actor_id, decided_as=_decided_as(actor_id, as_owner))
     if recheck is not None:
         request_item_rechecks([recheck])
     return {
         "proposal": proposals.get(proposal_id, reader=MemoryReader.organisation()),
         "item": item,
         "annotation": semantic.annotation if semantic is not None else None,
+        "decided_as": _decided_as(actor_id, as_owner),
     }
+
+
+def _decided_as(actor_id: str | None, as_owner: bool) -> str:
+    if actor_id is None:
+        return "policy"
+    return "metric_owner" if as_owner else "admin"
 
 
 def _dismiss_source_gap(

@@ -1,0 +1,165 @@
+from __future__ import annotations
+
+import pytest
+
+pytestmark = pytest.mark.pg
+
+
+def _auth(token):
+    return {"Authorization": f"Bearer {token}"}
+
+
+@pytest.fixture
+def owners(pg_engine_with_schema, monkeypatch, tmp_path):
+    from tests.db_pg._parity_sweep_util import build_seeded_client
+
+    client, admin_token = build_seeded_client("pg", tmp_path, monkeypatch, pg_engine_with_schema)
+    from app.auth.jwt import create_access_token
+    from src.repositories import metric_owners_repo, users_repo
+
+    governance = {"on": True}
+    monkeypatch.setattr("app.instance_config.get_metric_governance_enabled", lambda: governance["on"])
+    monkeypatch.setattr("src.semantic.annotation_review.annotations_enabled", lambda: True)
+    monkeypatch.setattr("app.notifications.publish_notification", lambda *a, **kw: None)
+    users_repo().create(id="owner_a", email="owner.a@test.com", name="Owner A")
+    users_repo().create(id="owner_b", email="owner.b@test.com", name="Owner B")
+    metric_owners_repo().set("revenue/a", "owner_a", assigned_by="admin1")
+    metric_owners_repo().set("revenue/b", "owner_b", assigned_by="admin1")
+    return {
+        "client": client,
+        "governance": governance,
+        "admin": _auth(admin_token),
+        "owner_a": _auth(create_access_token("owner_a", "owner.a@test.com")),
+        "owner_b": _auth(create_access_token("owner_b", "owner.b@test.com")),
+        "analyst": _auth(create_access_token("analyst1", "analyst@test.com")),
+    }
+
+
+def _finding(metric_id="revenue/a", **payload):
+    from src.repositories import improvement_proposals_repo
+
+    return improvement_proposals_repo().create(
+        action="update",
+        subject="Refunds are excluded",
+        payload={"model_id": "m1", "address": "m1#metric:a/description", "metric_id": metric_id, **payload},
+        target_kind="semantic_model",
+        created_by="analyst1",
+        evidence=[
+            {
+                "evidence_kind": "signal",
+                "source": "chat",
+                "thread_id": "t1",
+                "user_id": "analyst1",
+                "statement": "Refunds are excluded.",
+                "evidence_quote": "the March export left the refund rows out",
+            }
+        ],
+    )["id"]
+
+
+def _report(metric_id="revenue/a"):
+    from src.repositories import semantic_feedback_repo
+
+    return semantic_feedback_repo().create(
+        question="Why is revenue zero in March?", metric_id=metric_id, created_by="analyst@test.com"
+    )["id"]
+
+
+def _owner_items(user_id):
+    from src.repositories import notifications_inbox_repo
+
+    return [r for r in notifications_inbox_repo().list_for_user(user_id, limit=50) if r["kind"] == "metric_owner"]
+
+
+def test_a_finding_on_an_owned_metric_reaches_its_owner_who_decides_it(owners):
+    from app.services.metric_owner_notify import run_metric_owner_notifications
+
+    c = owners["client"]
+    finding = _finding()
+    report = _report()
+    run_metric_owner_notifications()
+    [item] = _owner_items("owner_a")
+    assert (item["title"], item["resolved_at"]) == ("revenue/a: 2 things wait on you", None)
+    assert _owner_items("owner_b") == []
+
+    waiting = c.get("/api/metric-catalog/revenue/a/waiting", headers=owners["owner_a"])
+    assert waiting.status_code == 200, waiting.text
+    assert [f["id"] for f in waiting.json()["findings"]] == [finding]
+    assert [r["id"] for r in waiting.json()["reports"]] == [report]
+
+    listed = c.get("/api/memory/proposals", params={"target_kind": "semantic_model"}, headers=owners["owner_a"])
+    assert [p["id"] for p in listed.json()["proposals"]] == [finding]
+    detail = c.get(f"/api/memory/proposals/{finding}", headers=owners["owner_a"]).json()
+    assert (detail["evidence"], detail["evidence_withheld"]) == ([], True)
+    assert (detail["evidence_summary"]["conversations"], detail["evidence_summary"]["people"]) == (1, 1)
+    admin_detail = c.get(f"/api/memory/proposals/{finding}", headers=owners["admin"]).json()
+    assert admin_detail["evidence"][0]["evidence_quote"] == "the March export left the refund rows out"
+
+    decided = c.patch(f"/api/memory/proposals/{finding}", json={"decision": "reject"}, headers=owners["owner_a"])
+    assert decided.status_code == 200, decided.text
+    assert decided.json()["proposal"]["decided_by"] == "owner_a"
+    resolved = c.post(
+        f"/api/semantic-feedback/{report}/resolution", json={"resolution_note": "fixed"}, headers=owners["owner_a"]
+    )
+    assert resolved.status_code == 200, resolved.text
+    run_metric_owner_notifications()
+    [item] = _owner_items("owner_a")
+    assert item["resolution"] == "Nothing left"
+
+
+def test_with_governance_off_the_finding_stays_with_admins(owners):
+    from app.services.metric_owner_notify import run_metric_owner_notifications
+
+    finding = _finding()
+    run_metric_owner_notifications()
+    owners["governance"]["on"] = False
+    run_metric_owner_notifications()
+    assert _owner_items("owner_a")[0]["resolution"] == "Metric governance is off"
+    c = owners["client"]
+    assert c.get(f"/api/memory/proposals/{finding}", headers=owners["owner_a"]).status_code == 403
+    assert c.get("/api/metric-catalog/revenue/a/waiting", headers=owners["owner_a"]).status_code == 404
+    assert c.get("/api/metric-catalog/revenue/a/waiting", headers=owners["admin"]).status_code == 404
+
+
+def test_only_the_owner_of_the_metric_or_an_admin_reaches_its_finding_and_reports(owners):
+    c = owners["client"]
+    finding = _finding()
+    narrowed = _finding(scope="group:finance")
+    report = _report()
+    for who in ("analyst", "owner_b"):
+        assert c.get(f"/api/memory/proposals/{finding}", headers=owners[who]).status_code == 403
+        decided = c.patch(f"/api/memory/proposals/{finding}", json={"decision": "reject"}, headers=owners[who])
+        assert decided.status_code == 403
+        assert c.get("/api/metric-catalog/revenue/a/waiting", headers=owners[who]).status_code == 404
+        resolved = c.post(f"/api/semantic-feedback/{report}/resolution", json={}, headers=owners[who])
+        assert resolved.status_code == 404
+    assert c.get(f"/api/memory/proposals/{narrowed}", headers=owners["owner_a"]).status_code == 403
+    listed = c.get("/api/memory/proposals", params={"target_kind": "semantic_model"}, headers=owners["owner_b"])
+    assert listed.json()["proposals"] == []
+    assert (
+        c.get("/api/memory/proposals", params={"target_kind": "source_gap"}, headers=owners["owner_a"]).status_code
+        == 403
+    )
+    assert c.get(f"/api/memory/proposals/{finding}", headers=owners["admin"]).json()["evidence_withheld"] is False
+
+
+def test_the_owner_item_comes_back_as_new_only_when_the_count_grows(owners):
+    from app.services.rolling_notify import announce_count
+    from src.repositories import notifications_inbox_repo
+
+    inbox = notifications_inbox_repo()
+    payload = {"kind": "metric_owner", "event_key": "metric_owner:revenue/a", "title": "t", "target_id": "revenue/a"}
+
+    def read_state():
+        [row] = _owner_items("owner_a")
+        return row["read_at"] is not None, row["resolved_at"] is not None
+
+    assert announce_count("owner_a", payload, 2, resolution="Nothing left")
+    inbox.mark_read("owner_a", _owner_items("owner_a")[0]["id"])
+    announce_count("owner_a", payload, 2, resolution="Nothing left")
+    announce_count("owner_a", payload, 1, resolution="Nothing left")
+    assert read_state() == (True, False)
+    announce_count("owner_a", payload, 2, resolution="Nothing left")
+    assert read_state() == (False, False)
+    announce_count("owner_a", payload, 0, resolution="Nothing left")
+    assert read_state()[1] is True

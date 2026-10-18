@@ -1328,6 +1328,14 @@ _EXEMPT: dict[str, str] = {
     "/api/decision-requests/{request_id}/withdrawal": (
         "person credential only: reached by `agnes decision-request withdraw`; there is no MCP tool"
     ),
+    "/api/metric-catalog/{metric_id}/waiting": (
+        "the metric owner's own queue: reached by `agnes metrics waiting`; what waits on an owner is a person's to "
+        "decide, so there is no MCP tool"
+    ),
+    "/api/semantic-feedback/{feedback_id}/resolution": (
+        "person credential only: the metric owner resolves a report, reached by `agnes metrics reports resolve`; "
+        "there is no MCP tool"
+    ),
     "/api/admin/semantic-layer/page-context": (
         "the /admin/semantic-layer page's own form vocabulary and sync status strip; the data it labels is "
         "already reachable as `agnes admin semantic coverage|health|mutes` and their MCP tools, so it is REST-only"

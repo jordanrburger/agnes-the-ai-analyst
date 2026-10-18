@@ -47135,6 +47135,56 @@
         "title": "MemoryEvidenceOut",
         "type": "object"
       },
+      "MemoryEvidenceSummaryOut": {
+        "properties": {
+          "conversations": {
+            "title": "Conversations",
+            "type": "integer"
+          },
+          "first_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "First At"
+          },
+          "last_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last At"
+          },
+          "people": {
+            "title": "People",
+            "type": "integer"
+          },
+          "signal_kinds": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Signal Kinds",
+            "type": "object"
+          }
+        },
+        "required": [
+          "conversations",
+          "people",
+          "first_at",
+          "last_at",
+          "signal_kinds"
+        ],
+        "title": "MemoryEvidenceSummaryOut",
+        "type": "object"
+      },
       "MemoryItemDetailOut": {
         "properties": {
           "audience": {
@@ -47914,6 +47964,22 @@
             "default": 0,
             "title": "Evidence Count",
             "type": "integer"
+          },
+          "evidence_summary": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MemoryEvidenceSummaryOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "evidence_withheld": {
+            "default": false,
+            "description": "True when the caller reviews this finding as its metric owner: `evidence` is empty and `evidence_summary` says how much evidence there is, from how many people and when.",
+            "title": "Evidence Withheld",
+            "type": "boolean"
           },
           "id": {
             "title": "Id",
@@ -49914,6 +49980,47 @@
           "href"
         ],
         "title": "MetricModelRef",
+        "type": "object"
+      },
+      "MetricWaitingOut": {
+        "properties": {
+          "findings": {
+            "items": {
+              "$ref": "#/components/schemas/WaitingFindingOut"
+            },
+            "title": "Findings",
+            "type": "array"
+          },
+          "metric_id": {
+            "title": "Metric Id",
+            "type": "string"
+          },
+          "owner_user_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Owner User Id"
+          },
+          "reports": {
+            "items": {
+              "$ref": "#/components/schemas/WaitingReportOut"
+            },
+            "title": "Reports",
+            "type": "array"
+          }
+        },
+        "required": [
+          "metric_id",
+          "owner_user_id",
+          "findings",
+          "reports"
+        ],
+        "title": "MetricWaitingOut",
         "type": "object"
       },
       "MigrateRequest": {
@@ -80560,6 +80667,92 @@
           "active_calls"
         ],
         "title": "VoiceUsage",
+        "type": "object"
+      },
+      "WaitingFindingOut": {
+        "properties": {
+          "address": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Address"
+          },
+          "created_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created At"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "address",
+          "created_at"
+        ],
+        "title": "WaitingFindingOut",
+        "type": "object"
+      },
+      "WaitingReportOut": {
+        "properties": {
+          "comment": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Comment"
+          },
+          "created_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created At"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "question": {
+            "title": "Question",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "question",
+          "comment",
+          "created_at"
+        ],
+        "title": "WaitingReportOut",
         "type": "object"
       },
       "WalletCatalogRefresh": {
@@ -148191,7 +148384,7 @@
     },
     "/api/memory/proposals": {
       "get": {
-        "description": "Proposals waiting for or past review, newest first, each with its latest check evaluation.\n\nAdmins see all; a domain curator sees memory proposals in their domains, except one an admin moved over from\nthe semantic layer, whose evidence stays admin-only. `target_kind=semantic_model` lists semantic-layer findings\ninstead, and `target_kind=source_gap` lists the source gaps found in conversations, which never enter Review;\nboth are admin-only. `action` narrows the list to one proposal action, e.g. `resolve_conflict`.",
+        "description": "Proposals waiting for or past review, newest first, each with its latest check evaluation.\n\nAdmins see all; a domain curator sees memory proposals in their domains, except one an admin moved over from\nthe semantic layer, whose evidence stays admin-only. `target_kind=semantic_model` lists semantic-layer findings\ninstead, and `target_kind=source_gap` lists the source gaps found in conversations, which never enter Review;\nboth are admin-only, except that a metric owner sees the organisation-wide semantic-layer findings on the metrics\nthey own. `action` narrows the list to one proposal action, e.g. `resolve_conflict`.",
         "operationId": "list_memory_proposals_api_memory_proposals_get",
         "parameters": [
           {
@@ -148320,7 +148513,7 @@
     },
     "/api/memory/proposals/{proposal_id}": {
       "get": {
-        "description": "One memory proposal with its evidence. Admins, or a curator of one of its domains.",
+        "description": "One memory proposal with its evidence. Admins, or a curator of one of its domains.\n\nThe owner of the metric an organisation-wide semantic-layer finding is about may open it too; they get an\nevidence summary in place of the evidence, which quotes other people's conversations.",
         "operationId": "get_memory_proposal_api_memory_proposals__proposal_id__get",
         "parameters": [
           {
@@ -148383,7 +148576,7 @@
         ]
       },
       "patch": {
-        "description": "Approve (optionally with edits) or reject a memory proposal. Approval applies it to the item store.\n\nA curator rejects only a proposal whose domains are all domains they curate. A curator approves only when they\nalso curate every domain the approval touches: the domains after any edit, and the current domains of the\nitem it updates or retires and of every item a conflict resolution retires. A reject ignores edits.\n\nA semantic-layer finding (`target_kind=semantic_model`) is decided by an admin only: approving it writes a\nsemantic annotation, returned as `annotation`, and `new_text` is the one field an approval may edit.",
+        "description": "Approve (optionally with edits) or reject a memory proposal. Approval applies it to the item store.\n\nA curator rejects only a proposal whose domains are all domains they curate. A curator approves only when they\nalso curate every domain the approval touches: the domains after any edit, and the current domains of the\nitem it updates or retires and of every item a conflict resolution retires. A reject ignores edits.\n\nA semantic-layer finding (`target_kind=semantic_model`) is decided by an admin, or by the owner of the metric\nit is about when it is organisation-wide: approving it writes a semantic annotation, returned as `annotation`,\nand `new_text` is the one field an approval may edit.",
         "operationId": "decide_memory_proposal_api_memory_proposals__proposal_id__patch",
         "parameters": [
           {
@@ -149452,6 +149645,71 @@
         "summary": "Revoke Metric Approval",
         "tags": [
           "metrics"
+        ]
+      }
+    },
+    "/api/metric-catalog/{metric_id}/waiting": {
+      "get": {
+        "description": "What waits on a metric's owner: open organisation-wide semantic-layer findings and open reports of a wrong answer.\n\nThe metric's owner or an admin; 404 for anyone else, and while metric governance is off.",
+        "operationId": "get_metric_waiting_api_metric_catalog__metric_id__waiting_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "metric_id",
+            "required": true,
+            "schema": {
+              "title": "Metric Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MetricWaitingOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Metric Waiting",
+        "tags": [
+          "metric-catalog"
         ]
       }
     },
@@ -151322,6 +151580,81 @@
           }
         },
         "summary": "Submit Semantic Feedback",
+        "tags": [
+          "semantic-feedback"
+        ]
+      }
+    },
+    "/api/semantic-feedback/{feedback_id}/resolution": {
+      "post": {
+        "description": "Close one report of a wrong answer, as the owner of the metric it is about or as an admin.\n\n404 when it does not exist or the caller neither owns its metric nor is an admin, so a report's existence\nnever leaks; 409 when somebody already resolved it.",
+        "operationId": "resolve_owned_semantic_feedback_api_semantic_feedback__feedback_id__resolution_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "feedback_id",
+            "required": true,
+            "schema": {
+              "title": "Feedback Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FeedbackResolve"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SemanticFeedbackItem"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Resolve Owned Semantic Feedback",
         "tags": [
           "semantic-feedback"
         ]

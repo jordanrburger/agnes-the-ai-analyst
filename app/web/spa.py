@@ -131,6 +131,12 @@ def _memory_reviewer_visible(user: dict[str, Any]) -> bool:
     return memory_reviewer_visible(user)
 
 
+def _memory_proposal_reviewer_visible(user: dict[str, Any]) -> bool:
+    from src.corporate_memory.curation import metric_owner_scope
+
+    return _memory_reviewer_visible(user) or bool(metric_owner_scope(user))
+
+
 def _artifacts_available() -> bool:
     from src.repositories import use_pg
 
@@ -217,6 +223,7 @@ ACCESS: dict[str, Callable[[dict[str, Any]], bool]] = {
     "wallet_settings": wallet_settings_visible,
     "user_memory": _user_memory_page_visible,
     "memory_reviewer": _memory_reviewer_visible,
+    "memory_proposal_reviewer": _memory_proposal_reviewer_visible,
 }
 CHROMES: Final = frozenset({"admin", "app", "bare"})
 
@@ -649,11 +656,16 @@ def _memory_proposal_exists(proposal_id: str, user: dict[str, Any]) -> bool:
 
 
 def _memory_proposal_denied(proposal_id: str, user: dict[str, Any]) -> str | None:
-    from src.corporate_memory.curation import curated_domain_ids, sees_proposal
+    from src.corporate_memory.curation import curated_domain_ids, metric_owner_scope, sees_proposal
     from src.repositories import improvement_proposals_repo
+    from src.semantic.metric_owner_routes import owner_may_see
 
     row = improvement_proposals_repo().get(proposal_id, reader=MemoryReader.organisation())
-    return None if row is not None and sees_proposal(curated_domain_ids(user), row) else "not_a_curator"
+    if row is None:
+        return "not_a_curator"
+    if sees_proposal(curated_domain_ids(user), row) or owner_may_see(metric_owner_scope(user), row):
+        return None
+    return "not_a_curator"
 
 
 def _memory_item_exists(item_id: str, user: dict[str, Any]) -> bool:

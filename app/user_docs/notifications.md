@@ -8,7 +8,7 @@ requires: notifications
 
 Your [Inbox](/inbox) holds your notifications in two tabs:
 
-- **Needs you** is work waiting on you: someone asked for access to an artifact you own, a scheduled agent failed or is asking you something, an artifact you own is about to expire, live data on your artifact is held for review, a company decision was recorded in your name and waits for you to confirm it, and, if you are an admin, the admin queues. An item stays here until the work is done, even after you have read it.
+- **Needs you** is work waiting on you: someone asked for access to an artifact you own, a scheduled agent failed or is asking you something, an artifact you own is about to expire, live data on your artifact is held for review, a company decision was recorded in your name and waits for you to confirm it, something waits on a metric you own, and, if you are an admin, the admin queues. An item stays here until the work is done, even after you have read it.
 - **Updates** is everything that asks nothing of you: mentions, shares, news about problems you reported (a support reply, or the report resolved, waiting for you or closed to replies), a SharePoint folder reindex you started that finished or failed, a report action you ran that ended (it opens the run page), store verdicts, Agent Wallet notices and work that has already been handled. A handled item sits at the time it was handled.
 
 Each tab shows its count: how many things need you, and how many updates you have not read. Both tabs are one list, newest first.
@@ -98,6 +98,10 @@ When you are the one who handled it, the name reads "by you": "Approved by you".
 
 An access request that closes on its own, because the artifact was moved to the bin or deleted, the requester's account was deactivated or the requester got access another way, is marked handled too. If the artifact is restored from the bin while the request is still waiting, the notification comes back to Needs you as new.
 
+## If you own a metric
+
+When metric governance is on, each metric you own has at most one notification, such as "Monthly churn: 3 things wait on you" with "2 proposed changes · 1 report of a wrong answer". It opens the metric. The title follows the current count, it counts on the bell as that many, and it comes back as new only when the count grows, so working through the list never makes it new again. It is marked **Handled** ("Nothing left") once nothing waits, "You no longer own this metric" when the owner changes, and "Metric governance is off" when an admin turns governance off. How to decide and resolve is in [Metrics, definitions and the glossary](/documentation/metrics-and-definitions).
+
 ## If you are an admin
 
 Work that waits for an admin is in Needs you too: submissions and verification requests for the store, agent shares to approve, Studio suggestions, open issue reports, proposed changes to the semantic layer, reports that an answer looked wrong, certification requests, and, when Corporate Memory is on, source gaps, open knowledge questions and memory proposals waiting for review. These are the same items as the decisions on [Admin](/admin), and every admin gets the same ones.
@@ -109,6 +113,8 @@ When any admin handles an item, it is marked **Handled** for every admin and sto
 Items that were already waiting when a queue switched to this behaviour do not get a notification each. They are summarised in one notification per queue, such as "120 store submissions from before the Inbox", which opens the queue, gets smaller as the backlog is worked through and is marked **Handled** ("Queue cleared") when none are left. An old item that comes back later, such as a blocked store submission or a reopened issue, gets its own notification. A queue is marked **Handled** when its feature is turned off ("Turned off"), and when it is turned on again whatever is waiting then is summarised in one notification rather than announced item by item.
 
 Three queues are not split into items, because they fill up from conversations and one item each would bury everything else: each admin gets one item for the whole queue. They are **Source gaps** ("7 source gaps found in conversations", which opens [Source gaps](/admin/improvement/source-gaps)), **Open questions** ("4 open questions nobody has answered", which opens [Open knowledge questions](/admin/improvement/questions)) and **Memory review** ("Memory review: 12 waiting", which opens [Improvement](/admin/improvement)). The title follows the current count. The item comes back to Needs you as new only when the count grows past what it last showed, so working through the queue never makes it new again. It is marked **Handled** ("Queue cleared") when nothing is left, and counts on the bell as the number of things waiting, not as one. A decision on any of these pages updates the item within seconds.
+
+A proposed change that applies to the whole organization, or a report that an answer looked wrong, about a metric that has an owner goes to that owner instead (see above); an admin item already waiting for it is marked **Handled** with "Sent to the metric owner". Anything about a metric without an owner stays with the admins.
 
 When an admin decides one of the other new items, it ends as "Approved by …", "Rejected by …", "Moved to memory by …" (a proposed change turned into a memory proposal), "Resolved by …", or for a certification request "Approved by …", "Certified by …", "Marked duplicate by …" or "Declined by …".
 
