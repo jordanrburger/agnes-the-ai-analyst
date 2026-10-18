@@ -203,7 +203,8 @@ class AdminQueueItemsPgRepository:
     def owner_waiting(self, metric_id: str) -> dict[str, list[dict[str, Any]]]:
         findings_sql = (
             "SELECT p.id, COALESCE(NULLIF(p.payload ->> 'title', ''), p.subject) AS title, "
-            "p.payload ->> 'address' AS address, p.created_at FROM improvement_proposals p "
+            "p.payload ->> 'address' AS address, p.payload ->> 'model_id' AS model_id, p.created_at "
+            "FROM improvement_proposals p "
             f"WHERE p.target_kind = 'semantic_model' AND p.status IN {_OPEN_PROPOSAL_STATUSES} AND {_OWNER_FINDING} "
             "AND p.payload ->> 'metric_id' = :metric_id ORDER BY p.created_at DESC, p.id"
         )

@@ -178,6 +178,8 @@ def test_only_the_owner_of_the_metric_or_an_admin_reaches_its_finding_and_report
     assert c.get(f"/api/memory/proposals/{narrowed}", headers=owners["owner_a"]).status_code == 403
     stale = _finding(model="wholesale", metric_id=METRIC_A)
     assert c.get(f"/api/memory/proposals/{stale}", headers=owners["owner_a"]).status_code == 403
+    waiting = c.get(f"/api/metric-catalog/{METRIC_A}/waiting", headers=owners["owner_a"]).json()
+    assert stale not in [f["id"] for f in waiting["findings"]]
     assert c.get(f"/api/memory/proposals/{stale}", headers=owners["owner_b"]).status_code == 200
     page = f"/admin/improvement/proposals/{finding}"
     assert c.get(page, headers=owners["owner_a"]).status_code == 200
