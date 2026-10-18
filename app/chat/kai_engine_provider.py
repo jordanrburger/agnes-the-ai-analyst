@@ -2476,7 +2476,12 @@ class KaiEngineProvider:
         if pending is not None:
             await asyncio.wait([pending])
 
-    async def _close_unattended_sandbox(self, sandbox_id: str, *, token: str | None = None) -> None:
+    async def retire_sandbox(self, *, sandbox_id: str) -> None:
+        await self._close_unattended_sandbox(sandbox_id, any_surface=True)
+
+    async def _close_unattended_sandbox(
+        self, sandbox_id: str, *, token: str | None = None, any_surface: bool = False
+    ) -> None:
         if not sandbox_id.startswith(_SANDBOX_ID_PREFIX):
             return
         chat_id = sandbox_id[len(_SANDBOX_ID_PREFIX) :]
@@ -2484,7 +2489,7 @@ class KaiEngineProvider:
             uuid.UUID(chat_id)
         except ValueError:
             return
-        close = asyncio.ensure_future(self._close_if_api_session(chat_id, token))
+        close = asyncio.ensure_future(self._close_if_api_session(chat_id, token, any_surface))
         self._closing[chat_id] = close
         try:
             await close
@@ -2492,14 +2497,14 @@ class KaiEngineProvider:
             if self._closing.get(chat_id) is close:
                 del self._closing[chat_id]
 
-    async def _close_if_api_session(self, chat_id: str, token: str | None) -> None:
+    async def _close_if_api_session(self, chat_id: str, token: str | None, any_surface: bool = False) -> None:
         try:
             from src.repositories import chat_session_repo
 
             session = await asyncio.to_thread(chat_session_repo().get_session, chat_id)
         except Exception as exc:
             raise RuntimeError(f"kai engine close: could not look up session {chat_id}") from exc
-        if session is None or session.surface != Surface.API:
+        if session is None or (session.surface != Surface.API and not any_surface):
             return
         try:
             bearer = token or await self._prepare_bearer(chat_id, session.user_email)

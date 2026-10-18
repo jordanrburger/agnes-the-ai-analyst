@@ -3265,6 +3265,9 @@ class ChatManager:
             if not tokens_due and not time_due and not tools_due:
                 return False
             sinks = list(live.sinks) if live is not None else []
+            engine_sandbox_id = live.handle.sandbox_id if live is not None and live.handle is not None else None
+            if engine_sandbox_id is None:
+                engine_sandbox_id = session.sandbox_id
             if live is not None:
                 await self._kill_locked(chat_id, reason="segment_renewal")
             elif session.sandbox_id is not None:
@@ -3280,6 +3283,12 @@ class ChatManager:
                         )
                         return False
                     await asyncio.to_thread(self._repo.clear_sandbox_ref, chat_id)
+            retire = getattr(self._provider, "retire_sandbox", None)
+            if retire is not None and engine_sandbox_id is not None:
+                try:
+                    await retire(sandbox_id=engine_sandbox_id)
+                except Exception:
+                    logger.warning("segment renewal: retiring sandbox %s failed", engine_sandbox_id, exc_info=True)
             await asyncio.to_thread(agent_conversation_repo().start_segment, chat_id, total)
             write_audit(
                 user_email=session.user_email,
