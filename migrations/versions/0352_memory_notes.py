@@ -79,6 +79,7 @@ def upgrade() -> None:
                archived_at, activated_at, shared_at, replaces_id, NULL,
                kind, NULL, scope_user, scope_agent
         FROM notes
+        ON CONFLICT (id) DO NOTHING
         """
     )
     op.execute(
@@ -101,8 +102,11 @@ def upgrade() -> None:
                 WHERE s.origin = 'personal_capture' AND s.capture_id = n.id ORDER BY s.created_at LIMIT 1),
                n.client, n.client_session_id
         FROM notes n
+        WHERE EXISTS (SELECT 1 FROM memory_items i WHERE i.id = n.id AND i.provenance = 'note')
+        ON CONFLICT (id) DO NOTHING
         """
     )
+    _abort_unless_every_note_arrived()
     op.execute(
         """
         INSERT INTO user_memory_settings (user_id, mode)
@@ -113,6 +117,25 @@ def upgrade() -> None:
         ORDER BY owner_user_id, created_at
         """
     )
+
+
+_MISSING = """
+    SELECT count(*) FROM agent_memories m JOIN agents a ON a.id = m.agent_id
+    WHERE NOT EXISTS (
+        SELECT 1 FROM memory_items i
+        JOIN memory_item_revisions r ON r.item_id = i.id AND r.revision = 1
+        WHERE i.id = m.id AND i.provenance = 'note' AND i.current_revision = 1 AND r.statement = m.content
+    )
+"""
+
+
+def _abort_unless_every_note_arrived() -> None:
+    missing = op.get_bind().execute(sa.text(_MISSING)).scalar_one()
+    if missing:
+        raise RuntimeError(
+            f"0352_memory_notes: {missing} agent_memories row(s) with a live agent did not arrive in memory_items; "
+            "the upgrade is rolled back and agent_memories is unchanged"
+        )
 
 
 def downgrade() -> None:

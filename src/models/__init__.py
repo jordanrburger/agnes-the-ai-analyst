@@ -19,6 +19,7 @@ from src.models.agent_triggers import AgentTrigger, AgentTriggerDelivery
 from src.models.agents import (
     Agent,
     AgentArtifact,
+    AgentMemory,
     AgentRun,
     AgentSchedule,
     AgentScope,
@@ -278,6 +279,7 @@ __all__ = [
     "AgentJobBinding",
     "AgentJobDelivery",
     "AgentTurnOutcome",
+    "AgentMemory",
     "AgentRun",
     "AgentSchedule",
     "AgentScope",

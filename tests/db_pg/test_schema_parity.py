@@ -40,7 +40,6 @@ DUCKDB_ONLY_TABLES: set[str] = {
     "knowledge_votes",
     "knowledge_item_user_dismissed",
     "knowledge_item_domains",
-    "agent_memories",
 }
 
 

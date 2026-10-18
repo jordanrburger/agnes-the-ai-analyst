@@ -18,5 +18,7 @@
   them. A conversation with several people in it uses only the shared notes.
 
 ### Removed
-- **The agent notebook table and its DuckDB repository.** On the DuckDB
-  app-state backend the notebook routes answer `501 requires_postgres_backend`.
+- **The agent notebook's DuckDB repository.** On the DuckDB app-state backend
+  the notebook routes answer `501 requires_postgres_backend`. On Postgres the old
+  notebook table stays, unused, until a later release drops it; the upgrade
+  stops without changing anything if any note fails to arrive in the memory store.

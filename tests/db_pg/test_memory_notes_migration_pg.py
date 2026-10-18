@@ -116,3 +116,39 @@ def test_notes_move_into_memory_items_with_their_ids_scopes_lineage_and_the_cons
     with pg_engine.connect() as conn:
         assert conn.execute(sa.text("SELECT count(*) FROM memory_items")).scalar_one() == 0
         assert conn.execute(sa.text("SELECT count(*) FROM agent_memories")).scalar_one() == 8
+
+
+def test_the_move_aborts_and_changes_nothing_when_a_note_does_not_arrive(pg_engine):
+    from alembic import command
+
+    cfg = _cfg(str(pg_engine.url))
+    previous = _previous(cfg)
+    command.upgrade(cfg, previous)
+    with pg_engine.begin() as conn:
+        conn.execute(
+            sa.text(
+                "INSERT INTO agents (id, owner_user_id, name, slug, is_default, status) "
+                "VALUES ('dflt','u1','Default','default-1',true,'ready')"
+            )
+        )
+        conn.execute(
+            sa.text(
+                "INSERT INTO agent_memories (id, agent_id, owner_user_id, content, status) VALUES "
+                "('taken','dflt','u1','Litres.','active'),('fine','dflt','u1','Czech.','active')"
+            )
+        )
+        conn.execute(
+            sa.text(
+                "INSERT INTO memory_items (id, status, current_revision, provenance) "
+                "VALUES ('taken','active',1,'proposal')"
+            )
+        )
+
+    with pytest.raises(RuntimeError, match="1 agent_memories row"):
+        command.upgrade(cfg, _THIS)
+
+    with pg_engine.connect() as conn:
+        assert conn.execute(sa.text("SELECT version_num FROM alembic_version")).scalar_one() == previous
+        assert conn.execute(sa.text("SELECT count(*) FROM agent_memories")).scalar_one() == 2
+        assert conn.execute(sa.text("SELECT provenance FROM memory_items")).scalars().all() == ["proposal"]
+        assert sa.inspect(conn).has_table("user_memory_settings") is False
