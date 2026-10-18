@@ -74,7 +74,7 @@ def capture_code_via_browser(
     done = threading.Event()
 
     class _Handler(http.server.BaseHTTPRequestHandler):
-        def log_message(self, *args):
+        def log_message(self, *args):  # silence default stderr access log
             pass
 
         def _respond(self, status: int, body: bytes):
@@ -84,7 +84,7 @@ def capture_code_via_browser(
             self.end_headers()
             self.wfile.write(body)
 
-        def do_GET(self):
+        def do_GET(self):  # noqa: N802 (stdlib casing)
             parsed = urlparse(self.path)
             if parsed.path != "/callback":
                 self._respond(204, b"")
@@ -115,6 +115,7 @@ def capture_code_via_browser(
             self._respond(200, _SUCCESS_HTML)
             done.set()
 
+    # Port 0 → OS assigns a free ephemeral port. Bind to loopback only.
     httpd = http.server.HTTPServer(("127.0.0.1", 0), _Handler)
     port = httpd.server_address[1]
     server_thread = threading.Thread(target=httpd.serve_forever, daemon=True)
@@ -131,6 +132,18 @@ def capture_code_via_browser(
     start_url = server_url.rstrip("/") + "/cli/auth/start?" + query
     try:
         opened = webbrowser.open(start_url) if open_browser else False
+        # ALWAYS print the URL, whether or not the auto-open reported success.
+        # `webbrowser.open()`'s return value is not evidence that a browser
+        # actually surfaced: the macOS backend returns `not rc` from the
+        # `osascript` pipe, so it says True whenever osascript merely
+        # dispatched, and the Unix backends return True on a zero exit from a
+        # launcher that may have gone to a text browser or nowhere at all.
+        # Gating the print on it withheld the one thing the user needs in
+        # exactly the case where the browser did not come up — leaving a
+        # silent wait until the timeout with no URL on screen to click.
+        # `start_url` carries the loopback `port` and `state`, so it is the
+        # only form that can complete the flow; printing it costs one line
+        # when the browser did open.
         print(f"Open this URL in your browser to continue:\n  {start_url}")
         if not opened and open_browser:
             print("(could not launch a browser automatically)")
