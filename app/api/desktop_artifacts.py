@@ -1,5 +1,3 @@
-"""Download of the prebuilt macOS app baked into this server's image."""
-
 from __future__ import annotations
 
 import json

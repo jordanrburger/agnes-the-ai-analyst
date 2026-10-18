@@ -1,5 +1,3 @@
-"""``agnes desktop`` — get the Agnes desktop app from this instance."""
-
 from __future__ import annotations
 
 import hashlib
