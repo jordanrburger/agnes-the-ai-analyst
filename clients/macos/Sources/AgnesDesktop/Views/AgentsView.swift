@@ -228,9 +228,6 @@ private struct NewAgentCardView: View {
   }
 }
 
-/// One card in a band: glyph, name, status pill, role line, counts footer,
-/// Chat (only with a usable slug), and the trailing control from
-/// `AgentsBrowseModel.trailingControl(for:)`.
 private struct AgentCardView: View {
   let card: AgentCard
   @ObservedObject var chat: ChatModel
@@ -245,48 +242,38 @@ private struct AgentCardView: View {
   }
 
   var body: some View {
-    VStack(alignment: .leading, spacing: 8) {
-      HStack(alignment: .top, spacing: AgnesTheme.compactSpacing) {
-        Image(systemName: "person.crop.circle")
-          .foregroundStyle(AgnesTheme.textMuted)
-        VStack(alignment: .leading, spacing: 2) {
+    VStack(alignment: .leading, spacing: 10) {
+      HStack(alignment: .top, spacing: 10) {
+        initialsTile
+        VStack(alignment: .leading, spacing: 3) {
           Text(card.name ?? Vocabulary.agentsUntitled)
-            .font(AgnesTheme.font(size: 14, weight: .medium))
+            .font(AgnesTheme.font(size: 15, weight: .semibold))
             .foregroundStyle(AgnesTheme.text)
-          statusPill
+            .lineLimit(2)
+            .help(card.name ?? Vocabulary.agentsUntitled)
+          statusMark
         }
         Spacer(minLength: 0)
         trailingControl
       }
 
       Text(roleText)
-        .font(.caption)
-        .foregroundStyle(AgnesTheme.textSecondary)
+        .font(AgnesTheme.bodyFont)
+        .foregroundStyle(AgnesTheme.textMuted)
         .lineLimit(2)
 
-      Text(
-        Vocabulary.agentsCounts(
-          knowledge: card.counts.knowledge, tools: card.counts.tools,
-          surfaces: card.counts.surfaces)
-      )
-      .font(.caption)
-      .foregroundStyle(AgnesTheme.textMuted)
+      Spacer(minLength: 0)
 
-      HStack {
+      HStack(alignment: .center, spacing: AgnesTheme.compactSpacing) {
+        Text(
+          Vocabulary.agentsCounts(
+            knowledge: card.counts.knowledge, tools: card.counts.tools,
+            surfaces: card.counts.surfaces)
+        )
+        .font(AgnesTheme.metaFont)
+        .foregroundStyle(AgnesTheme.textMuted)
         Spacer(minLength: 0)
-        // The slug lives behind `card.canChat`, so read it through the same
-        // optional binding rather than force-unwrapping a second property
-        // the compiler cannot tie back to that check.
-        if card.canChat, let slug = card.slug {
-          Button(Vocabulary.agentsChat) {
-            Task { await app.openChat(agentSlug: slug, chat: chat) }
-          }
-          .buttonStyle(AgnesSecondaryButtonStyle())
-        }
         if let deletePath = AgentsBrowseModel.deleteControl(for: card) {
-          // This only opens a web page — it does not delete anything
-          // itself, so it must not carry the destructive (red) role,
-          // which would read as an immediate delete.
           Button {
             WebLinkOpener.open(webUrl: account.webUrl, path: deletePath)
           } label: {
@@ -298,21 +285,80 @@ private struct AgentCardView: View {
           .buttonStyle(AgnesSecondaryButtonStyle())
           .help(Vocabulary.opensInYourBrowser)
         }
+        if card.canChat, let slug = card.slug {
+          Button {
+            Task { await app.openChat(agentSlug: slug, chat: chat) }
+          } label: {
+            Label(Vocabulary.agentsChat, systemImage: "bubble.left")
+          }
+          .buttonStyle(AgnesSecondaryButtonStyle())
+        }
       }
     }
-    .padding(14)
-    .agnesCard(padding: 0)
+    .frame(maxWidth: .infinity, minHeight: 158, alignment: .topLeading)
+    .agnesCard(padding: 16)
   }
 
   @ViewBuilder
-  private var statusPill: some View {
-    switch card.status {
+  private var initialsTile: some View {
+    let tile = RoundedRectangle(cornerRadius: AgnesTheme.cardRadius)
+    if card.ownership.kind == "default" {
+      AgnesTheme.mark.resizable().scaledToFit()
+        .padding(6)
+        .frame(width: AgnesTheme.agentTileSize, height: AgnesTheme.agentTileSize)
+        .background(AgnesTheme.surfaceMuted, in: tile)
+        .accessibilityHidden(true)
+    } else {
+      Text(initials)
+        .font(AgnesTheme.font(size: 14, weight: .semibold))
+        .foregroundStyle(AgnesTheme.agentTileInk)
+        .frame(width: AgnesTheme.agentTileSize, height: AgnesTheme.agentTileSize)
+        .background(AgnesTheme.agentTileBackground, in: tile)
+        .accessibilityHidden(true)
+    }
+  }
+
+  private var initials: String {
+    if let initials = card.initials { return initials }
+    let words = (card.name ?? "").split(separator: " ").prefix(2)
+    return words.compactMap { $0.first.map(String.init) }.joined().uppercased()
+  }
+
+  @ViewBuilder
+  private var statusMark: some View {
+    switch AgentStatusMark(statusRaw: card.statusRaw) {
     case .ready:
-      Text(Vocabulary.agentsStatusReady).font(.caption).foregroundStyle(AgnesTheme.textSecondary)
-    case .draft, nil:
-      Text(card.status == nil ? card.statusLabel : Vocabulary.agentsStatusDraft)
-        .font(.caption)
-        .foregroundStyle(AgnesTheme.textMuted)
+      statusWord(Vocabulary.agentsReady, color: AgnesTheme.successInk)
+    case .needsYou:
+      statusWord(
+        Vocabulary.desktopAgentStatusNeedsYou, color: AgnesTheme.warnInk,
+        systemImage: "exclamationmark.triangle.fill", iconColor: AgnesTheme.warnIcon)
+    case .failed:
+      statusWord(
+        Vocabulary.desktopExpertOutcomeFailed, color: AgnesTheme.dangerInk,
+        systemImage: "xmark.octagon.fill", iconColor: AgnesTheme.dangerInk)
+    case .paused:
+      statusWord(Vocabulary.desktopAgentStatusPaused, color: AgnesTheme.textMuted)
+    case .notPublished:
+      statusWord(Vocabulary.desktopAgentStatusNotPublished, color: AgnesTheme.textMuted)
+    case .other(let label):
+      statusWord(label, color: AgnesTheme.textMuted)
+    }
+  }
+
+  private func statusWord(
+    _ word: String, color: Color, systemImage: String? = nil, iconColor: Color? = nil
+  ) -> some View {
+    HStack(spacing: 4) {
+      if let systemImage {
+        Image(systemName: systemImage)
+          .font(AgnesTheme.font(size: 11))
+          .foregroundStyle(iconColor ?? color)
+          .accessibilityHidden(true)
+      }
+      Text(word)
+        .font(AgnesTheme.metaFont)
+        .foregroundStyle(color)
     }
   }
 

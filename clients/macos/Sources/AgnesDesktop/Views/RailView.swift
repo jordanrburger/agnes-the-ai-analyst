@@ -348,10 +348,10 @@ struct RailView: View {
       {
         onboardingCard(journey)
       }
+      Divider().overlay(AgnesTheme.divider)
       UserMenuView(app: app, account: account)
     }
     .padding(AgnesTheme.compactSpacing)
-    .overlay(alignment: .top) { Divider().overlay(AgnesTheme.divider) }
   }
 
   private func onboardingCard(_ journey: AccountJourney) -> some View {

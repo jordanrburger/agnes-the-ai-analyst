@@ -31,22 +31,30 @@ struct UserMenuView: View {
     } label: {
       HStack(spacing: AgnesTheme.compactSpacing) {
         Text(identity?.initials ?? "")
-          .font(AgnesTheme.font(size: 11, weight: .bold))
-          .foregroundStyle(AgnesTheme.selectedInk)
-          .frame(width: 26, height: 26)
-          .background(AgnesTheme.actionTint, in: Circle())
+          .font(AgnesTheme.font(size: 10, weight: .semibold))
+          .foregroundStyle(AgnesTheme.textSecondary)
+          .frame(width: 24, height: 24)
+          .background(AgnesTheme.surfaceSunken, in: Circle())
         if !app.isRailCollapsed {
           Text(identity?.name ?? Vocabulary.accountSignedOutShort)
             .font(AgnesTheme.railRowFont)
             .foregroundStyle(AgnesTheme.text)
             .lineLimit(1)
           Spacer(minLength: 0)
+          Image(systemName: "chevron.down")
+            .font(AgnesTheme.font(size: 10, weight: .semibold))
+            .foregroundStyle(AgnesTheme.textMuted)
         }
       }
-      .frame(minHeight: AgnesTheme.railRowHeight)
+      .padding(.horizontal, AgnesTheme.compactSpacing)
+      .frame(maxWidth: .infinity, minHeight: AgnesTheme.railRowHeight + 6, alignment: .leading)
+      .contentShape(Rectangle())
+      .agnesRowHighlight(isSelected: false)
     }
-    .menuStyle(.borderlessButton)
+    .menuStyle(.button)
+    .buttonStyle(.plain)
     .menuIndicator(.hidden)
+    .fixedSize(horizontal: false, vertical: true)
     .confirmationDialog(
       Vocabulary.accountSignOut,
       isPresented: $isSignOutConfirmationPresented

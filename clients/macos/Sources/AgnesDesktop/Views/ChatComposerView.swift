@@ -64,9 +64,6 @@ struct ChatComposerView: View {
           .foregroundStyle(AgnesTheme.textMuted)
           .padding(.horizontal, 12)
       }
-
-      agentSelectorRow
-        .padding(.horizontal, 12)
     }
     .task { await model.refreshAgentCards() }
   }
@@ -90,6 +87,9 @@ struct ChatComposerView: View {
       .help(model.canIssueCommand ? Vocabulary.chatAttachFile : SendBlockedReason.notConnected)
       .accessibilityLabel(Vocabulary.chatAttachFile)
       .padding(.bottom, 6)
+
+      agentSelectorButton
+        .padding(.bottom, 6)
 
       ZStack(alignment: .topLeading) {
         if draft.wrappedValue.isEmpty {
@@ -214,7 +214,6 @@ struct ChatComposerView: View {
     pendingUploadURL = url
   }
 
-  // MARK: - Agent selector (spec 3.2/3.7): below the composer, not above it.
 
   /// The current-agent label now lives on `ChatModel`
   /// (`currentAgentSelectorLabel`) so it is directly testable and shares
@@ -244,19 +243,22 @@ struct ChatComposerView: View {
     }
   }
 
-  private var agentSelectorRow: some View {
-    HStack {
-      Button {
-        isAgentMenuPresented = true
-      } label: {
-        Label(currentAgentLabel, systemImage: "person.crop.circle")
-          .font(.caption)
-      }
-      .buttonStyle(.plain)
-      .popover(isPresented: $isAgentMenuPresented, arrowEdge: .top) {
-        agentMenu
-      }
-      Spacer()
+  private var agentSelectorButton: some View {
+    Button {
+      isAgentMenuPresented = true
+    } label: {
+      Image(systemName: "cpu")
+        .font(AgnesTheme.font(size: 14, weight: .medium))
+        .foregroundStyle(AgnesTheme.textSecondary)
+        .frame(width: 32, height: 32)
+        .background(AgnesTheme.hoverWash, in: Circle())
+        .contentShape(Circle())
+    }
+    .buttonStyle(.plain)
+    .help(currentAgentLabel)
+    .accessibilityLabel(currentAgentLabel)
+    .popover(isPresented: $isAgentMenuPresented, arrowEdge: .top) {
+      agentMenu
     }
   }
 

@@ -127,6 +127,7 @@ public struct AgentCard: Decodable, Equatable, Sendable, Identifiable {
   public let counts: AgentCounts
   public let ownership: AgentOwnership
   public let management: AgentManagement
+  public let initials: String?
 
   /// `nil` when `statusRaw` is not one of the cases this build knows —
   /// render `statusLabel` in that case rather than falling back to a known
@@ -147,6 +148,9 @@ public struct AgentCard: Decodable, Equatable, Sendable, Identifiable {
     counts = c.value(.counts, default: .empty)
     ownership = c.value(.ownership, default: .empty)
     management = c.value(.management, default: .empty)
+    initials = (try? c.decodeIfPresent(String.self, forKey: .initials)).flatMap {
+      $0.isEmpty ? nil : $0
+    }
   }
 
   /// Chat is offered only when the agent has a usable slug (spec 3.4).
@@ -156,7 +160,7 @@ public struct AgentCard: Decodable, Equatable, Sendable, Identifiable {
   }
 
   enum CodingKeys: String, CodingKey {
-    case id, slug, name, status, role, counts, ownership, management
+    case id, slug, name, status, role, counts, ownership, management, initials
   }
 }
 
@@ -179,4 +183,24 @@ struct AgentCardEnvelope: Decodable {
   }
 
   enum CodingKeys: String, CodingKey { case data }
+}
+
+public enum AgentStatusMark: Equatable, Sendable {
+  case ready
+  case needsYou
+  case failed
+  case paused
+  case notPublished
+  case other(String)
+
+  public init(statusRaw: String) {
+    switch statusRaw {
+    case "ready": self = .ready
+    case "needs_input", "needs_attention", "needs_you": self = .needsYou
+    case "failed", "error": self = .failed
+    case "paused": self = .paused
+    case "draft": self = .notPublished
+    default: self = .other(statusRaw)
+    }
+  }
 }

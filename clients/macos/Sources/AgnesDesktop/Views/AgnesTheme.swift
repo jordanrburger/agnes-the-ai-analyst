@@ -47,6 +47,10 @@ enum AgnesTheme {
   static let infoBackground = Color(light: "f0f9ff", dark: "7dd3fc", darkOpacity: 0.14)
   static let infoInk = Color(light: "075985", dark: "7dd3fc")
 
+  static let agentTileBackground = Color(light: "ecfdf5", dark: "10b981", darkOpacity: 0.16)
+  static let agentTileInk = Color(light: "047857", dark: "6ee7b7")
+  static let agentTileSize: CGFloat = 38
+
   static let cardRadius: CGFloat = 10
   static let controlRadius: CGFloat = 10
   static let rowRadius: CGFloat = 8

@@ -163,18 +163,27 @@ extension ChatModel {
   /// runs when the composer first appears.
   public func refreshAgentCards() async {
     guard !isTerminating else { return }
-    guard case .success(let executable) = executableLocator() else { return }
+    await agentCardsLoad.run(workspaceEpoch, mode: .share) { isCurrent in
+      await self.loadAgentCards(isCurrent: isCurrent)
+    }
+  }
+
+  private func loadAgentCards(isCurrent: @escaping @MainActor () -> Bool) async -> Bool {
+    guard case .success(let executable) = executableLocator() else { return false }
     let epoch = workspaceEpoch
     do {
       let cards = try await cli.agentCards(executable: executable)
-      guard epoch == workspaceEpoch else { return }
+      guard epoch == workspaceEpoch, isCurrent() else { return false }
       agentCards = cards
       agentCardsError = nil
+      agentCardsLoaded = true
+      return true
     } catch is CancellationError {
-      return
+      return false
     } catch {
-      guard epoch == workspaceEpoch else { return }
+      guard epoch == workspaceEpoch, isCurrent() else { return false }
       agentCardsError = error.localizedDescription
+      return false
     }
   }
 

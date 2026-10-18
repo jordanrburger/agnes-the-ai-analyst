@@ -62,6 +62,10 @@ public final class ChatDashboardModel: ObservableObject {
     return Vocabulary.chatSuggestionsEmptyLede(brand: brand)
   }
 
+  public static func isEvening(_ date: Date, calendar: Calendar = .current) -> Bool {
+    calendar.component(.hour, from: date) >= eveningStartHour
+  }
+
   public static func greeting(for date: Date, firstName: String, calendar: Calendar = .current)
     -> String
   {
@@ -96,8 +100,8 @@ public final class ChatDashboardModel: ObservableObject {
   public var lastLoadedAt: Date? { loads.lastCompletedAt }
 
   public func refresh(executable: URL) async {
-    await loads.run(loadKey(executable), mode: .replace) {
-      await self.performRefresh(executable: executable)
+    await loads.run(loadKey(executable), mode: .replace) { isCurrent in
+      await self.performRefresh(executable: executable, isCurrent: isCurrent)
     }
   }
 
@@ -105,14 +109,14 @@ public final class ChatDashboardModel: ObservableObject {
     now = clock()
     await loads.run(
       loadKey(executable), mode: .ensure(maxAge: RefreshCoordinator.visibleRefreshInterval)
-    ) {
-      await self.performRefresh(executable: executable)
+    ) { isCurrent in
+      await self.performRefresh(executable: executable, isCurrent: isCurrent)
     }
   }
 
   public func refreshSharingInFlight(executable: URL) async {
-    await loads.run(loadKey(executable), mode: .share) {
-      await self.performRefresh(executable: executable)
+    await loads.run(loadKey(executable), mode: .share) { isCurrent in
+      await self.performRefresh(executable: executable, isCurrent: isCurrent)
     }
   }
 
@@ -120,13 +124,15 @@ public final class ChatDashboardModel: ObservableObject {
     LoadKey(epoch: workspaceEpoch, executable: executable)
   }
 
-  private func performRefresh(executable: URL) async -> Bool {
+  private func performRefresh(
+    executable: URL, isCurrent: @escaping @MainActor () -> Bool
+  ) async -> Bool {
     latestRefresh += 1
     let request = latestRefresh
     now = clock()
     do {
       let fetched = try await cli.chatSuggestions(executable: executable)
-      guard request == latestRefresh else { return false }
+      guard request == latestRefresh, isCurrent() else { return false }
       suggestions = fetched
       loadState = .loaded
       needsCLIUpdate = false
@@ -134,7 +140,7 @@ public final class ChatDashboardModel: ObservableObject {
     } catch is CancellationError {
       return false
     } catch {
-      guard request == latestRefresh else { return false }
+      guard request == latestRefresh, isCurrent() else { return false }
       needsCLIUpdate = (error as? AgnesCLIError)?.isCommandUnavailable == true
       suggestions = []
       loadState = .failed

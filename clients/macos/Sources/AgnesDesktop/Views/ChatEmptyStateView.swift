@@ -1,9 +1,5 @@
 import SwiftUI
 
-/// The pre-conversation chat screen (spec 3.2): greeting, "Suggested for
-/// you", the two doors and the trust line. Shown whenever no conversation is
-/// selected — sending a suggestion or picking an agent below the composer
-/// (`ChatComposerView`) is what leaves it.
 struct ChatEmptyStateView: View {
   @ObservedObject var dashboard: ChatDashboardModel
   @ObservedObject var chat: ChatModel
@@ -19,7 +15,6 @@ struct ChatEmptyStateView: View {
         header
         ChatComposerView(model: chat, app: app, account: account, isHero: true)
         suggestionsBand
-        doors
         trustLine
       }
       .padding(.horizontal, AgnesTheme.sectionSpacing)
@@ -41,15 +36,15 @@ struct ChatEmptyStateView: View {
       // body-evaluation time — a window left open across noon or 18:00
       // now re-evaluates the greeting on the same cadence everything else
       // does.
-      Text(ChatDashboardModel.greeting(for: dashboard.now, firstName: firstName))
-        .font(AgnesTheme.font(size: 14, weight: .medium))
-        .foregroundStyle(AgnesTheme.textSecondary)
+      HStack(spacing: 6) {
+        Image(systemName: ChatDashboardModel.isEvening(dashboard.now) ? "moon.fill" : "sun.max.fill")
+          .foregroundStyle(AgnesTheme.warnIcon)
+          .accessibilityHidden(true)
+        Text(ChatDashboardModel.greeting(for: dashboard.now, firstName: firstName))
+          .font(AgnesTheme.font(size: 14, weight: .medium))
+          .foregroundStyle(AgnesTheme.textSecondary)
+      }
       orb
-      Text(Vocabulary.chatAskAnything(brand: brand))
-        .font(AgnesTheme.heroFont)
-        .tracking(AgnesTheme.heroTracking)
-        .foregroundStyle(AgnesTheme.text)
-        .multilineTextAlignment(.center)
       Text(Vocabulary.chatAskAnythingLede(brand: brand))
         .font(AgnesTheme.font(size: 14))
         .foregroundStyle(AgnesTheme.textSecondary)
@@ -131,13 +126,14 @@ struct ChatEmptyStateView: View {
       guard let text = suggestion.promptText else { return }
       Task { await chat.sendSuggestionFromEmptyState(text) }
     } label: {
-      HStack(spacing: 8) {
-        if let icon = suggestion.icon {
-          Image(systemName: icon).foregroundStyle(AgnesTheme.assistant)
-        }
-        Text(suggestion.label)
+      HStack(spacing: 10) {
+        Image(systemName: "bubble.left")
+          .foregroundStyle(AgnesTheme.textMuted)
+          .accessibilityHidden(true)
+        (Text(suggestion.label).foregroundColor(AgnesTheme.text)
+          + Text(suggestion.provenance.map { " " + $0 } ?? "").foregroundColor(AgnesTheme.textMuted))
           .font(AgnesTheme.bodyFont)
-          .foregroundStyle(AgnesTheme.text)
+          .lineLimit(2)
         Spacer(minLength: 0)
       }
       .padding(.horizontal, 12)
@@ -153,50 +149,6 @@ struct ChatEmptyStateView: View {
     // — verbatim `chat_dashboard.js`'s own chip aria-label
     // (`ChatSuggestion.accessibilityValue`).
     .accessibilityValue(suggestion.accessibilityValue)
-  }
-
-  /// The two doors (spec 3.2): Library, and the browser jump to the
-  /// connect-your-tools page.
-  private var doors: some View {
-    VStack(spacing: 10) {
-      doorCard(
-        title: Vocabulary.chatDoorSeeWhatAgnesKnows(brand: brand),
-        lede: Vocabulary.chatDoorSeeWhatAgnesKnowsLede,
-        systemImage: "books.vertical"
-      ) {
-        app.selectedDestination = .library
-      }
-      doorCard(
-        title: Vocabulary.railTakeToYourTools(brand: brand),
-        lede: Vocabulary.opensInYourBrowser,
-        systemImage: "arrow.up.forward.app"
-      ) {
-        WebLinkOpener.open(webUrl: account.webUrl, path: Vocabulary.Path.howItWorksConnect)
-      }
-    }
-    .frame(maxWidth: .infinity, alignment: .leading)
-  }
-
-  private func doorCard(
-    title: String, lede: String, systemImage: String, action: @escaping () -> Void
-  ) -> some View {
-    Button(action: action) {
-      HStack(spacing: 12) {
-        Image(systemName: systemImage)
-          .foregroundStyle(AgnesTheme.action)
-        VStack(alignment: .leading, spacing: 2) {
-          Text(title)
-            .font(AgnesTheme.font(size: 14, weight: .semibold))
-            .foregroundStyle(AgnesTheme.text)
-          Text(lede).font(.caption).foregroundStyle(AgnesTheme.textMuted)
-        }
-        Spacer(minLength: 0)
-      }
-      .frame(maxWidth: .infinity, alignment: .leading)
-      .agnesClickableCard(padding: 14)
-      .contentShape(Rectangle())
-    }
-    .buttonStyle(.plain)
   }
 
   /// Spec 3.9: "Always in sync" is entitled only by a refresh that actually

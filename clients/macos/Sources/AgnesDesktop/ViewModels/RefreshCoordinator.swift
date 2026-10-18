@@ -344,23 +344,24 @@ public final class RefreshCoordinator: ObservableObject {
     }
 
     await account.refresh(executable: executable)
-    await chat.refreshConversations()
-    // The composer's agent selector and the empty state's default agent read
-    // this roster; a workspace change empties it.
-    await chat.refreshAgentCards()
-    // Reconcile against a FRESH, unmerged `--all` fetch, never against
-    // `chat.conversations` (which `refreshConversations` just merged,
-    // deliberately retaining anything the listing didn't mention) — only an
-    // `--all` fetch can tell "archived" apart from "deleted", and only an
-    // unmerged one can prove "absent" rather than "not yet caught up".
-    if let rows = await chat.fetchAllConversationsForReconciliation(executable: executable) {
-      chat.reconcileSelectedConversation(with: rows)
+    let loadsAgents = AppModel.Destination.agents.isVisible(for: account.identity)
+    var loads: [Task<Void, Never>] = [
+      Task {
+        await self.chat.refreshConversations()
+        if let rows = await self.chat.fetchAllConversationsForReconciliation(
+          executable: executable)
+        {
+          self.chat.reconcileSelectedConversation(with: rows)
+        }
+      },
+      Task { await self.chat.refreshAgentCards() },
+      Task { await self.dashboard.refreshSharingInFlight(executable: executable) },
+      Task { await self.library.refreshSharingInFlight(executable: executable) },
+      Task { await self.chats.refreshSharingInFlight(executable: executable) },
+    ]
+    if loadsAgents {
+      loads.append(Task { await self.agents.refreshSharingInFlight(executable: executable) })
     }
-    await dashboard.refreshSharingInFlight(executable: executable)
-    await library.refreshSharingInFlight(executable: executable)
-    if AppModel.Destination.agents.isVisible(for: account.identity) {
-      await agents.refreshSharingInFlight(executable: executable)
-    }
-    await chats.refreshSharingInFlight(executable: executable)
+    for load in loads { await load.value }
   }
 }

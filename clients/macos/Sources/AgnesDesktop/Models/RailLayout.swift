@@ -153,6 +153,13 @@ enum RailLayout {
     if identity?.features.isOn(.canNews) == true {
       help.append(AccountMenuItem(id: "news", title: Vocabulary.menuNews, path: Vocabulary.Path.news))
     }
+    let brand = identity?.brand.short ?? ""
+    help.append(
+      AccountMenuItem(
+        id: "connect",
+        title: Vocabulary.railTakeToYourTools(
+          brand: brand.isEmpty ? Vocabulary.brandDefaultName : brand),
+        path: Vocabulary.Path.howItWorksConnect))
     return [account, work, help]
   }
 }

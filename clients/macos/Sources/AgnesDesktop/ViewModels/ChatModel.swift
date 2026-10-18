@@ -35,6 +35,8 @@ public final class ChatModel: ObservableObject {
   /// account's default — `AgentRow` cannot express that.
   @Published public internal(set) var agentCards: [AgentCard] = []
   @Published public internal(set) var agentCardsError: String?
+  @Published public internal(set) var agentCardsLoaded = false
+  let agentCardsLoad = OwnedLoad<Int>()
   @Published public private(set) var selectedConversationID: String?
   @Published public private(set) var states: [String: ConversationState] = [:]
 
@@ -283,7 +285,7 @@ public final class ChatModel: ObservableObject {
   /// `nil` when Send may open the default agent with it.
   private var firstMessageBlockedReason: String? {
     if isTransitioning { return ChatGateReason.startingConversation }
-    if defaultAgentSlug == nil { return ChatGateReason.noDefaultAgent }
+    if isDefaultAgentKnownMissing { return ChatGateReason.noDefaultAgent }
     if currentState.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
       return SendBlockedReason.emptyDraft
     }
@@ -432,6 +434,8 @@ public final class ChatModel: ObservableObject {
     agents = []
     agentCards = []
     agentCardsError = nil
+    agentCardsLoaded = false
+    agentCardsLoad.cancel()
     states = [:]
     lastRefreshSucceeded = false
     directoryEpoch += 1
@@ -618,11 +622,20 @@ public final class ChatModel: ObservableObject {
     agentCards.first { $0.ownership.kind == "default" }?.slug
   }
 
+  var isDefaultAgentKnownMissing: Bool {
+    defaultAgentSlug == nil && (agentCardsLoaded || agentCardsError != nil)
+  }
+
+  private func resolveDefaultAgentSlug() async -> String? {
+    if defaultAgentSlug == nil { await refreshAgentCards() }
+    return defaultAgentSlug
+  }
+
   /// Why a "Suggested for you" chip cannot be tapped right now; `nil` when
   /// it may be.
   public var suggestionChipBlockedReason: String? {
     if isTransitioning { return ChatGateReason.startingConversation }
-    if defaultAgentSlug == nil { return ChatGateReason.noDefaultAgent }
+    if isDefaultAgentKnownMissing { return ChatGateReason.noDefaultAgent }
     return nil
   }
 
@@ -635,7 +648,10 @@ public final class ChatModel: ObservableObject {
   /// error). A chip inside an already-open conversation keeps using
   /// `sendSuggestion(_:)` instead.
   public func sendSuggestionFromEmptyState(_ text: String) async {
-    guard suggestionChipBlockedReason == nil, let slug = defaultAgentSlug else { return }
+    guard suggestionChipBlockedReason == nil else { return }
+    guard let slug = await resolveDefaultAgentSlug(), suggestionChipBlockedReason == nil else {
+      return
+    }
     await openNew(agentSlug: slug)
     // `canSend` alone would always read `false` here — its own empty-draft
     // check fires before `setDraft` below ever runs. `canIssueCommand` is
@@ -655,7 +671,10 @@ public final class ChatModel: ObservableObject {
   /// retry — a placeholder conversation with no connection could never send
   /// it.
   private func sendFirstMessageFromEmptyState() async {
-    guard firstMessageBlockedReason == nil, let slug = defaultAgentSlug else { return }
+    guard firstMessageBlockedReason == nil else { return }
+    guard let slug = await resolveDefaultAgentSlug(), firstMessageBlockedReason == nil else {
+      return
+    }
     let emptyKey = conversationKey
     let text = currentState.draft
     await openNew(agentSlug: slug)
