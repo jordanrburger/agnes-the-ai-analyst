@@ -22,8 +22,7 @@ const SCHEDULES_KEY = ['agent-schedules'] as const
 const REFRESH_MS = 60_000
 const POLL_FIRST_MS = 1500
 const POLL_MS = 3000
-const POLL_FAST_TRIES = 60
-const POLL_SLOW_MS = 30_000
+const POLL_MAX_ERRORS = 10
 const ACTIVE_REFRESH_MS = 5000
 
 interface LiveRun {
@@ -31,7 +30,10 @@ interface LiveRun {
   status: string
   sessionId: string | null
   at: string | null
+  slug: string
+  name: string
   stale?: boolean
+  stopped?: boolean
 }
 
 const RUN_STATUS_LABEL: Record<string, string> = {
@@ -59,7 +61,12 @@ function effectiveLive(s: ScheduleRow, live: LiveRun | undefined): LiveRun | und
 
 function lastRunView(s: ScheduleRow, live: LiveRun | undefined) {
   if (live)
-    return { status: live.status, sessionId: live.sessionId, at: live.at, unknown: live.stale }
+    return {
+      status: live.status,
+      sessionId: live.sessionId,
+      at: live.at,
+      unknown: live.stopped ? 'stopped' : live.stale ? 'stale' : null,
+    }
   if (s.last_run)
     return {
       status: s.last_run.status,
@@ -77,7 +84,7 @@ function LastRunLine({ schedule, live }: { schedule: ScheduleRow; live: LiveRun 
   if ('unknown' in view && view.unknown)
     return (
       <p className="tw:flex tw:flex-wrap tw:items-center tw:gap-2 tw:text-sm" aria-live="polite">
-        <span>Running · status unknown</span>
+        <span>{view.unknown === 'stopped' ? 'Status unknown' : 'Running · status unknown'}</span>
       </p>
     )
   if (view.status === null)
@@ -141,7 +148,8 @@ function ScheduleItem({
   onRunNow: (s: ScheduleRow) => void
 }) {
   const current = effectiveLive(schedule, live)
-  const busy = isActive(current?.status) || isActive(schedule.last_run?.status)
+  const busy =
+    (isActive(current?.status) && !current?.stopped) || isActive(schedule.last_run?.status)
   const next = nextRunWords(schedule)
   const cadence = schedule.schedule_label || schedule.schedule
   return (
@@ -198,6 +206,10 @@ export function SchedulesTab({
   const [running, setRunning] = useState<readonly string[]>([])
   const [liveRuns, setLiveRuns] = useState<Readonly<Record<string, LiveRun>>>({})
   const alive = useRef(true)
+  const activeRef = useRef(active)
+  const liveRef = useRef(liveRuns)
+  const polling = useRef(new Map<string, string>())
+  const resume = useRef<() => void>(() => undefined)
   useEffect(() => {
     alive.current = true
     return () => {
@@ -236,6 +248,78 @@ export function SchedulesTab({
     onError: (e: Error) => toast('Update failed: ' + e.message, 'error'),
   })
 
+  const patchLive = (id: string, runId: string, patch: Partial<LiveRun>) =>
+    setLiveRuns((now) =>
+      now[id]?.runId === runId ? { ...now, [id]: { ...now[id], ...patch } } : now,
+    )
+
+  const startPoll = (id: string, entry: LiveRun) => {
+    if (polling.current.get(id) === entry.runId) return
+    polling.current.set(id, entry.runId)
+    const { runId, slug, name } = entry
+    const keep = () => alive.current && activeRef.current && polling.current.get(id) === runId
+    void (async () => {
+      let errors = 0
+      let first = true
+      try {
+        while (keep()) {
+          await sleep(first ? POLL_FIRST_MS : POLL_MS)
+          first = false
+          if (!keep()) return
+          try {
+            const run = await api.getRun(slug, runId)
+            errors = 0
+            patchLive(id, runId, {
+              status: run.status,
+              sessionId: run.session_id ?? null,
+              at: run.started_at ?? undefined,
+              stale: false,
+              stopped: false,
+            })
+            if (TERMINAL_RUN_STATUSES.has(run.status)) {
+              const outcome = runOutcomeMessage(name, run)
+              toast(outcome.text, outcome.kind)
+              void invalidate()
+              return
+            }
+          } catch (e) {
+            errors += 1
+            const gone = e instanceof ApiError && e.status === 404
+            if (gone || errors >= POLL_MAX_ERRORS) {
+              patchLive(id, runId, { stale: true, stopped: true })
+              return
+            }
+            patchLive(id, runId, { stale: true })
+          }
+        }
+      } finally {
+        if (polling.current.get(id) === runId) polling.current.delete(id)
+      }
+    })()
+  }
+
+  const resumePolling = () => {
+    for (const [id, entry] of Object.entries(liveRef.current)) {
+      if (TERMINAL_RUN_STATUSES.has(entry.status)) continue
+      if (entry.stopped) patchLive(id, entry.runId, { stopped: false })
+      startPoll(id, { ...entry, stopped: false })
+    }
+  }
+
+  useEffect(() => {
+    liveRef.current = liveRuns
+    activeRef.current = active
+    resume.current = resumePolling
+  })
+
+  useEffect(() => {
+    if (!active) return
+    resume.current()
+    const onFocus = () => resume.current()
+    window.addEventListener('focus', onFocus)
+    return () => window.removeEventListener('focus', onFocus)
+  }, [active])
+
   const runNow = useMutation({
     onMutate: (s: ScheduleRow) => setRunning((now) => [...now, s.id]),
     onSettled: (_r, _e, s: ScheduleRow) => setRunning((now) => now.filter((id) => id !== s.id)),
@@ -245,38 +329,16 @@ export function SchedulesTab({
       const slug = s.agent_slug
       if (result.run_id && slug) {
         const runId = result.run_id
-        const put = (patch: Partial<LiveRun>) =>
-          setLiveRuns((now) => ({
-            ...now,
-            [s.id]: { runId, status: 'queued', sessionId: null, at: null, ...now[s.id], ...patch },
-          }))
-        setLiveRuns((now) => ({
-          ...now,
-          [s.id]: { runId, status: 'queued', sessionId: null, at: new Date().toISOString() },
-        }))
-        void (async () => {
-          for (let tries = 0; ; tries += 1) {
-            if (tries === POLL_FAST_TRIES) put({ stale: true })
-            await sleep(
-              tries === 0 ? POLL_FIRST_MS : tries < POLL_FAST_TRIES ? POLL_MS : POLL_SLOW_MS,
-            )
-            if (!alive.current) return
-            const run = await api.getRun(slug, runId).catch(() => null)
-            if (!run || !alive.current) continue
-            put({
-              status: run.status,
-              sessionId: run.session_id ?? null,
-              at: run.started_at ?? undefined,
-              stale: tries >= POLL_FAST_TRIES,
-            })
-            if (TERMINAL_RUN_STATUSES.has(run.status)) {
-              const outcome = runOutcomeMessage(s.name, run)
-              toast(outcome.text, outcome.kind)
-              void invalidate()
-              return
-            }
-          }
-        })()
+        const entry: LiveRun = {
+          runId,
+          status: 'queued',
+          sessionId: null,
+          at: new Date().toISOString(),
+          slug,
+          name: s.name,
+        }
+        setLiveRuns((now) => ({ ...now, [s.id]: entry }))
+        startPoll(s.id, entry)
       }
       return invalidate()
     },
