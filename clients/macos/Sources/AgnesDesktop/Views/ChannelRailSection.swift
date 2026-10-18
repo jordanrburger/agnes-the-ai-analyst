@@ -104,12 +104,12 @@ struct ChannelRailSection: View {
       .padding(.horizontal, AgnesTheme.compactSpacing)
       .padding(.vertical, 2)
       .contentShape(Rectangle())
+      .accessibilityElement(children: .ignore)
+      .accessibilityLabel(accessibilityLabel(row))
+      .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
     }
     .buttonStyle(.plain)
     .agnesRowHighlight(isSelected: selected)
-    .accessibilityElement(children: .ignore)
-    .accessibilityLabel(accessibilityLabel(row))
-    .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
   }
 
   private func accessibilityLabel(_ row: ChannelRailRow) -> String {
