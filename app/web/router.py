@@ -4930,6 +4930,19 @@ def _wallet_nav_enabled(user: dict | None) -> bool:
         return False
 
 
+def rail_capabilities(user: dict | None) -> dict[str, bool]:
+    return {
+        "can_agent_conversations": bool(_agent_conversations_nav_enabled(user)),
+        "can_agent_topics": bool(_agent_topics_nav_enabled(user)),
+        "can_chat_channels": bool(_chat_channels_nav_enabled(user)),
+        "can_notifications": bool(_notifications_nav_enabled(user)),
+        "can_personal_agent": bool(_personal_agent_nav_enabled(user)),
+        "can_artifacts": bool(_artifacts_nav_enabled()),
+        "can_wallet": bool(_wallet_nav_enabled(user)),
+        "can_user_memory": bool(_chat_user_memory_nav_enabled(user)),
+    }
+
+
 def _chrome_ctx(request: Request, user: dict | None) -> dict:
     """Single owner of every chrome-level template-context key (#996).
 
@@ -5026,23 +5039,13 @@ def _chrome_ctx(request: Request, user: dict | None) -> dict:
         # Publishing external apps — off by default, and its page 404s when it
         # is off, so the row goes with it.
         "can_data_apps": _data_apps_nav_enabled(),
-        # "Artifacts" rail entry visibility (plan Task 11) — same
-        # read-live-not-cached rule as can_data_apps above; the hard gate is
-        # each `/artifacts*` page route's own redirect-to-`/` when the
-        # switch is off.
-        "can_artifacts": _artifacts_nav_enabled(),
-        "can_personal_agent": _personal_agent_nav_enabled(user),
-        "can_agent_conversations": _agent_conversations_nav_enabled(user),
-        "can_agent_topics": _agent_topics_nav_enabled(user),
-        "can_chat_channels": _chat_channels_nav_enabled(user),
+        **rail_capabilities(user),
         "personal_agent_conversation_agent_id": _personal_agent_conversation_agent_id(user),
-        "can_wallet": _wallet_nav_enabled(user),
         # "Report a problem" rail/user-menu entry + dialog — issue reports
         # are a Postgres-only table pair (A3 PG-first ratchet), so a
         # DuckDB-backed instance shows no button rather than one that 501s.
         "can_report_issue": _issue_reporting_available(),
         "can_corporate_memory": delivery_enabled(),
-        "can_user_memory": _chat_user_memory_nav_enabled(user),
         # "My agents" nav entry visibility — instance-level toggle, mirrors
         # can_studio (the hard gate lives on the /agents route + the API
         # routers, this only hides the entry point).
@@ -5056,7 +5059,6 @@ def _chrome_ctx(request: Request, user: dict | None) -> dict:
         # (agent profiles off, `agent_runs` unavailable, or the read failing) —
         # a badge that cannot be trusted to be right is worse than none.
         "agent_attention_count": _agent_attention_count(user),
-        "can_notifications": _notifications_nav_enabled(user),
         "notifications_bell": _notifications_bell(user),
         # MCP connector surface visibility (#1024), same reason as
         # can_agent_profiles above — set independently here so it survives on

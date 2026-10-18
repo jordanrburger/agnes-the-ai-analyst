@@ -120,7 +120,7 @@ async def get_me(
         "is_admin": auth.is_admin,
         "admin_elevated": auth.admin_elevated,
         "credential": auth.credential,
-        "features": auth.features,
+        "features": {**auth.features, **_rail_capabilities(user)},
         "brand": {"name": get_instance_brand(), "short": get_instance_brand_short()},
         "instance": {"id": get_instance_id(), "web_url": _web_url(request)},
         "journey": {
@@ -132,6 +132,16 @@ async def get_me(
         "conversations": _conversation_slots(request, auth.email),
         "telemetry": {"required": _telemetry_required(auth.account_id)},
     }
+
+
+def _rail_capabilities(user: object) -> dict[str, bool]:
+    from app.web.router import rail_capabilities
+
+    try:
+        return rail_capabilities(user if isinstance(user, dict) else None)
+    except Exception:
+        logger.warning("rail capabilities could not be resolved", exc_info=True)
+        return {}
 
 
 def _telemetry_required(account_id: str) -> bool | None:

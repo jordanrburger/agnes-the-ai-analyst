@@ -4827,7 +4827,12 @@ def register_foundation_tools(
         bootstrap read use: your identity (account id, name, email,
         credential kind, admin/elevation state), the rail's own feature
         flags (``can_chat``, ``can_agent_profiles``, ``can_news``,
-        ``can_agnes_features``, ``password_auth``, ``data_apps``), the instance's brand and
+        ``can_agnes_features``, ``password_auth``, ``data_apps``), the
+        destinations the rail offers you (``can_agent_conversations``,
+        ``can_agent_topics``, ``can_chat_channels``, ``can_notifications``,
+        ``can_personal_agent``, ``can_artifacts``, ``can_wallet``,
+        ``can_user_memory``; booleans from the same checks the web rail
+        uses), the instance's brand and
         externally reachable ``web_url``, and your onboarding journey
         progress. Useful for an agent turn that needs to know its own
         authority or which instance it is talking to before acting.
