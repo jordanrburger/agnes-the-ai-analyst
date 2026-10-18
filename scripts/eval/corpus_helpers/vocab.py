@@ -102,7 +102,7 @@ FILLER_INDUSTRIES = [
 ]
 
 FILLER_SERVICE_OFFERINGS = [
-    "AI Value Backlog",
+    "Ops Value Review",
     "Sell-side IT Due Diligence",
     "Buy-side IT Due Diligence",
     "Data Platform Build",
