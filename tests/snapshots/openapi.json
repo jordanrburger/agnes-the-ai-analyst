@@ -46167,6 +46167,7 @@
                 "type": "null"
               }
             ],
+            "description": "Deprecated: the same value as scope; removed in the next release.",
             "title": "Audience"
           },
           "content": {
@@ -46194,6 +46195,17 @@
               }
             ],
             "title": "Revision"
+          },
+          "scope": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scope"
           },
           "status": {
             "anyOf": [
@@ -46534,6 +46546,7 @@
       "MemoryItemDetailOut": {
         "properties": {
           "audience": {
+            "description": "Deprecated: the same value as scope; removed in the next release.",
             "title": "Audience",
             "type": "string"
           },
@@ -46592,6 +46605,10 @@
             "title": "Revisions",
             "type": "array"
           },
+          "scope": {
+            "title": "Scope",
+            "type": "string"
+          },
           "shared_with": {
             "$ref": "#/components/schemas/MemorySharedWithOut"
           },
@@ -46633,6 +46650,7 @@
           "title",
           "statement",
           "entities",
+          "scope",
           "audience",
           "domain_ids",
           "shared_with",
@@ -46663,6 +46681,7 @@
       "MemoryItemOut": {
         "properties": {
           "audience": {
+            "description": "Deprecated: the same value as scope; removed in the next release.",
             "title": "Audience",
             "type": "string"
           },
@@ -46707,6 +46726,10 @@
             "title": "Revision",
             "type": "integer"
           },
+          "scope": {
+            "title": "Scope",
+            "type": "string"
+          },
           "shared_with": {
             "$ref": "#/components/schemas/MemorySharedWithOut"
           },
@@ -46748,6 +46771,7 @@
           "title",
           "statement",
           "entities",
+          "scope",
           "audience",
           "domain_ids",
           "shared_with",
@@ -47052,6 +47076,7 @@
                 "type": "null"
               }
             ],
+            "description": "Deprecated: use scope; removed in the next release.",
             "title": "Audience"
           },
           "decision": {
@@ -47118,6 +47143,18 @@
             ],
             "title": "Note"
           },
+          "scope": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scope"
+          },
           "statement": {
             "anyOf": [
               {
@@ -47172,6 +47209,7 @@
             "type": "string"
           },
           "audience": {
+            "description": "Deprecated: the same value as scope; removed in the next release.",
             "title": "Audience",
             "type": "string"
           },
@@ -47316,6 +47354,10 @@
             ],
             "title": "Retargeted From"
           },
+          "scope": {
+            "title": "Scope",
+            "type": "string"
+          },
           "semantic": {
             "anyOf": [
               {
@@ -47391,6 +47433,7 @@
           "subject",
           "title",
           "statement",
+          "scope",
           "audience",
           "domain_ids",
           "conflict_item_ids",
@@ -47414,6 +47457,7 @@
             "type": "string"
           },
           "audience": {
+            "description": "Deprecated: the same value as scope; removed in the next release.",
             "title": "Audience",
             "type": "string"
           },
@@ -47551,6 +47595,10 @@
             ],
             "title": "Retargeted From"
           },
+          "scope": {
+            "title": "Scope",
+            "type": "string"
+          },
           "semantic": {
             "anyOf": [
               {
@@ -47616,6 +47664,7 @@
           "subject",
           "title",
           "statement",
+          "scope",
           "audience",
           "domain_ids",
           "conflict_item_ids",
@@ -47689,6 +47738,7 @@
       "MemoryRevisionOut": {
         "properties": {
           "audience": {
+            "description": "Deprecated: the same value as scope; removed in the next release.",
             "title": "Audience",
             "type": "string"
           },
@@ -47729,6 +47779,10 @@
             "title": "Revision",
             "type": "integer"
           },
+          "scope": {
+            "title": "Scope",
+            "type": "string"
+          },
           "statement": {
             "title": "Statement",
             "type": "string"
@@ -47742,6 +47796,7 @@
           "revision",
           "title",
           "statement",
+          "scope",
           "audience",
           "proposal_id",
           "created_by",
@@ -57258,6 +57313,7 @@
       "ReceivedItemOut": {
         "properties": {
           "audience": {
+            "description": "Deprecated: the same value as scope; removed in the next release.",
             "title": "Audience",
             "type": "string"
           },
@@ -57291,6 +57347,10 @@
             "title": "Revision",
             "type": "integer"
           },
+          "scope": {
+            "title": "Scope",
+            "type": "string"
+          },
           "statement": {
             "title": "Statement",
             "type": "string"
@@ -57318,6 +57378,7 @@
           "statement",
           "domain_ids",
           "domain_names",
+          "scope",
           "audience",
           "evidence_count",
           "dismissed",

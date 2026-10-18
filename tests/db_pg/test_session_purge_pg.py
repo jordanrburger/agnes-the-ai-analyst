@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from src.corporate_memory.scope import MemoryReader
+
 import json
 import os
 from datetime import UTC, datetime, timedelta
@@ -332,7 +334,7 @@ def _seed_signal(source: str, thread_id: str) -> None:
 
 
 def _signal_threads() -> set[tuple[str, str]]:
-    return {(row["source"], row["thread_id"]) for row in memory_signals_repo().list_signals(limit=50)}
+    return {(row["source"], row["thread_id"]) for row in memory_signals_repo().list_signals(limit=50, reader=MemoryReader.organisation())}
 
 
 def test_purging_a_chat_takes_its_memory_signals(store):
@@ -383,7 +385,7 @@ def _proposal_quoting(*evidence: dict) -> str:
 
 
 def _quoted(proposal_id: str) -> tuple[set[tuple[str, str]], int]:
-    proposal = improvement_proposals_repo().get(proposal_id)
+    proposal = improvement_proposals_repo().get(proposal_id, reader=MemoryReader.organisation())
     return {(e["source"], e["thread_id"]) for e in proposal["evidence"]}, proposal["support_distinct_users"]
 
 

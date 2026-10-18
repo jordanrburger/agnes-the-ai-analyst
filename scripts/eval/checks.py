@@ -20,10 +20,13 @@ from scripts.bench_memory import agnes
 from scripts.bench_memory.budget import Budget, BudgetExceeded
 from scripts.bench_memory.cbb_agnes import Driver
 from scripts.bench_memory.cost import GenerationLedger
-from scripts.eval.arms import ArmExecutionError, ChatSurface
+from scripts.eval.a3r import evidence_block
+from scripts.eval.arms import AnthropicArm, ArmExecutionError, ChatSurface
 from scripts.eval.lock import Lock, LockMismatch, load_lock, verify_lock
+from scripts.eval.prompts import Prompt
 from scripts.eval.records import RunRecord, TokenCounts, Turn
-from scripts.eval.spend import AgnesLedger
+from scripts.eval.spend import AgnesLedger, anthropic_cost_usd
+from scripts.eval.verdict import decide as decide_test
 from scripts.eval.verdict import paired_interval
 from src.corporate_memory.check_expect import CheckExpect, expect_to_json, normalise_text, parse_expect
 from src.corporate_memory.check_grading import grade_attempt
@@ -53,6 +56,11 @@ JUDGE_AGREEMENT_BAR = 0.8
 REGRESSION_DROP_BAR = 0.05
 JUDGE_SAMPLE_SHARE = 0.2
 RESAMPLES = 2000
+TEST_BARS = {"platform": 0.10, "graph": 0.05}
+NEXT_TESTS = {
+    "platform": "double the case count, as a new lock version",
+    "graph": "double the join and aggregation cases, as a new lock version",
+}
 DEFAULT_BASE_URL = "http://127.0.0.1:8765"
 DEFAULT_INSTANCE_DIR = Path(".bench-runs/instance")
 DEFAULT_CACHE_DIR = Path(".eval-cache")
@@ -65,6 +73,8 @@ DEFAULT_ESTIMATE = {
     "answer_output_tokens": 1500,
     "judge_input_tokens": 1500,
     "judge_output_tokens": 120,
+    "improve_input_tokens": 40000,
+    "improve_output_tokens": 4000,
 }
 AGENT_FINGERPRINT_KEYS = (
     "id",
@@ -97,7 +107,7 @@ REGISTRY_KEYS = (
     "size_bytes",
     "md5",
 )
-_CASE_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,119}$")
+_CASE_ID = re.compile(r"^(?=.{1,200}$)[A-Za-z0-9][A-Za-z0-9_.-]*(?:/[A-Za-z0-9][A-Za-z0-9_.-]*)*$")
 _CLAIM = re.compile(r"EXPECTED CLAIM:\n(.*?)\nANSWER:\n(.*)\nEND DATA", re.DOTALL)
 
 
@@ -168,9 +178,11 @@ class CheckResult:
     baseline_fingerprint: str | None = None
     baseline_asked: int = 0
     baseline_cached: int = 0
+    baseline_replayed: int = 0
     candidate_asked: int = 0
     ungraded: int = 0
     grounded: dict[str, float | None] = field(default_factory=dict)
+    test: dict[str, Any] | None = None
     notes: tuple[str, ...] = ()
 
     def to_json(self) -> dict[str, Any]:
@@ -207,12 +219,23 @@ class Settings:
     judge_sample: float
     seed: int
     estimate: dict[str, int]
+    test_bars: dict[str, float] = field(default_factory=lambda: dict(TEST_BARS))
+
+
+BASELINE_STACK = "stack"
+BASELINE_REPLAY = "replay"
+REPLAY_SKIPPED = "the Agnes run failed"
 
 
 class ChangeKind(Protocol):
     name: str
     tiers: tuple[str, ...]
     cacheable_baseline: bool
+    baseline_mode: str
+    default_targets: str | None
+    setup_jobs: int
+
+    def report(self) -> tuple[str, ...]: ...
 
     def prepare(self, driver: Driver, *, eval_agent: str, answer_model: str) -> None: ...
 
@@ -220,7 +243,9 @@ class ChangeKind(Protocol):
 
     def candidate_slug(self, eval_agent: str) -> str: ...
 
-    def apply(self, driver: Driver, candidate: Path | None, *, eval_agent: str, answer_model: str) -> None: ...
+    def apply(
+        self, driver: Driver, candidate: Path | None, *, eval_agent: str, answer_model: str, budget: Budget
+    ) -> None: ...
 
     def revert(self, driver: Driver, *, eval_agent: str) -> None: ...
 
@@ -614,6 +639,7 @@ def settings_from(lock: Lock) -> Settings:
         judge_sample=float(thresholds.get("judge_sample", JUDGE_SAMPLE_SHARE)),
         seed=int(raw.get("seed") or 0),
         estimate={**DEFAULT_ESTIMATE, **{k: int(v) for k, v in (raw.get("estimate") or {}).items()}},
+        test_bars={**TEST_BARS, **{k: float(v) for k, v in (thresholds.get("test_bars") or {}).items()}},
     )
 
 
@@ -624,6 +650,15 @@ def answer_estimate(settings: Settings) -> float:
         input_tokens=e["answer_input_tokens"],
         cache_read_tokens=e["answer_cache_read_tokens"],
         output_tokens=e["answer_output_tokens"],
+    )
+
+
+def improve_estimate(settings: Settings) -> float:
+    e = settings.estimate
+    return cost_usd(
+        model=settings.answer_model,
+        input_tokens=e["improve_input_tokens"],
+        output_tokens=e["improve_output_tokens"],
     )
 
 
@@ -650,6 +685,49 @@ class Plan:
         return [(c, i) for c, i in out if chosen is None or c.id in chosen]
 
 
+def targets_for(request: CheckRequest, lock: Lock, kind: ChangeKind) -> Path:
+    if request.targets is not None:
+        return request.targets
+    pinned = lock.raw.get("files") or {}
+    for name in ("targets", kind.default_targets):
+        if name and name in pinned:
+            return lock.file(name)
+    wanted = f"files.targets or files.{kind.default_targets}" if kind.default_targets else "files.targets"
+    raise CheckRefused(f"no target cases for kind {kind.name}: pass --targets or pin {wanted} in {lock.path.name}")
+
+
+def standing_verdict(
+    cases: Iterable[Case],
+    grouped: Mapping[tuple[str, str], Sequence[Answer]],
+    leaks: Sequence[str],
+    *,
+    runs: int,
+    agreement: float | None,
+    agreement_bar: float,
+    bar: float,
+    seed: int,
+    next_test: str,
+) -> dict[str, Any]:
+    diffs = []
+    missing = []
+    for case in cases:
+        arms = [grouped.get((case.id, arm), []) for arm in (ARM_BASELINE, ARM_CANDIDATE)]
+        rates = [_rate(answers) for answers in arms]
+        if any(len(answers) < runs for answers in arms) or rates[0] is None or rates[1] is None:
+            missing.append(case.id)
+            continue
+        diffs.append(rates[1] - rates[0])
+    comparison = decide_test(diffs, bar=bar, resamples=RESAMPLES, seed=seed, next_test=next_test)
+    verdict: str = comparison.verdict
+    if leaks:
+        verdict = "failed_leak"
+    elif agreement is None or agreement < agreement_bar:
+        verdict = "inconclusive_judge"
+    elif missing:
+        verdict = "inconclusive"
+    return asdict(comparison) | {"verdict": verdict, "bar": bar, "missing": sorted(missing)}
+
+
 def plan_cases(tier: str, targets: Sequence[Case], pool: Sequence[Case], runs: int) -> Plan:
     if tier == TIER_PROPOSAL:
         if len(targets) > PROPOSAL_MAX_TARGETS:
@@ -659,10 +737,15 @@ def plan_cases(tier: str, targets: Sequence[Case], pool: Sequence[Case], runs: i
     return Plan(tuple(targets), tuple(c for c in pool if c.id not in target_ids), runs, runs)
 
 
-def estimate_cost(settings: Settings, *, new_answers: int, judge_calls: int, second_judge_calls: int) -> float:
+def estimate_cost(
+    settings: Settings, *, new_answers: int, judge_calls: int, second_judge_calls: int, setup_jobs: int = 0
+) -> float:
     second = judge_estimate(settings, settings.second_judge_model) if settings.second_judge_model else 0.0
     return round(
-        new_answers * answer_estimate(settings) + judge_calls * judge_estimate(settings) + second_judge_calls * second,
+        new_answers * answer_estimate(settings)
+        + judge_calls * judge_estimate(settings)
+        + second_judge_calls * second
+        + setup_jobs * improve_estimate(settings),
         4,
     )
 
@@ -813,6 +896,85 @@ class ArmRun:
         )
 
 
+class Replayer(Protocol):
+    def __call__(self, *, case: Case, system: str, run_index: int) -> tuple[str, float, str | None]: ...
+
+
+def replay_context(system_prompt: str, tool_results: Sequence[dict]) -> str:
+    blocks = [f"<agent_instructions>\n{system_prompt}\n</agent_instructions>"]
+    blocks += [evidence_block(r) for r in tool_results]
+    return "\n\n".join(blocks)
+
+
+def scripted_replayer(*, case: Case, system: str, run_index: int) -> tuple[str, float, str | None]:
+    return "scripted replay: no model was called", 0.0, None
+
+
+def anthropic_replayer(model: str, api_key_env: str) -> Replayer:
+    def replay(*, case: Case, system: str, run_index: int) -> tuple[str, float, str | None]:
+        arm = AnthropicArm(arm="A3r", model=model, api_key_env=api_key_env, system=system, cache_system=False)
+        prompt = Prompt(
+            id=case.id,
+            category=case.template or "",
+            service_line="",
+            text=case.question,
+            tests="",
+            why_baselines_struggle="",
+            traps="",
+            key_elements="",
+            source_ref="",
+            gradeable=True,
+            built_by="change-check",
+            date_built="",
+        )
+        record = arm.run(prompt, persona=None, run_index=run_index, round_id="check")
+        return record.answer or "", anthropic_cost_usd(record, model), "; ".join(record.errors) or None
+
+    return replay
+
+
+def replay_baseline(
+    candidate: Sequence[Answer],
+    cases: Mapping[str, Case],
+    *,
+    system_prompt: str,
+    replayer: Replayer,
+    budget: Budget,
+) -> list[Answer]:
+    out: list[Answer] = []
+    for source in candidate:
+        started = _now()
+        if source.error:
+            out.append(
+                Answer(
+                    source.case_id,
+                    ARM_BASELINE,
+                    source.run_index,
+                    "",
+                    created_at=started,
+                    error=f"{REPLAY_SKIPPED} ({source.error}), so there is no evidence to replay",
+                )
+            )
+            continue
+        estimate = budget.reserve("answer")
+        system = replay_context(system_prompt, source.tool_results)
+        text, cost, error = replayer(case=cases[source.case_id], system=system, run_index=source.run_index)
+        budget.settle("answer", estimate, cost)
+        out.append(
+            Answer(
+                case_id=source.case_id,
+                arm=ARM_BASELINE,
+                run_index=source.run_index,
+                answer=text,
+                model=None,
+                cost_usd=cost,
+                created_at=started,
+                error=error,
+            )
+        )
+    return out
+
+
 @dataclass(frozen=True)
 class CandidateArm:
     answers: tuple[Answer, ...]
@@ -828,11 +990,12 @@ def run_candidate_arm(
     arm_run: ArmRun | None,
     eval_agent: str,
     answer_model: str,
+    budget: Budget,
 ) -> CandidateArm:
     answers: list[Answer] = []
     error: str | None = None
     try:
-        kind.apply(driver, candidate, eval_agent=eval_agent, answer_model=answer_model)
+        kind.apply(driver, candidate, eval_agent=eval_agent, answer_model=answer_model, budget=budget)
         if arm_run is not None and slots:
             answers = arm_run.run(slots, arm=ARM_CANDIDATE, slug=kind.candidate_slug(eval_agent))
     except BudgetExceeded:
@@ -889,6 +1052,13 @@ def _by_case(answers: Iterable[Answer]) -> dict[tuple[str, str], list[Answer]]:
     return out
 
 
+def standing_line(test: Mapping[str, Any]) -> str:
+    return (
+        f"- **Test verdict:** `{test['verdict']}`, mean {test['mean_diff']:+.3f} "
+        f"interval [{test['low']:+.3f}, {test['high']:+.3f}] over {test['n_questions']} cases, bar {test['bar']:+.2f}"
+    )
+
+
 def summary_markdown(result: CheckResult) -> str:
     target = result.target
     lines = [
@@ -899,10 +1069,12 @@ def summary_markdown(result: CheckResult) -> str:
         f"- **Leaks:** {', '.join(result.leaks) or 'none'}",
         f"- **Regression drop:** {result.regression_drop} interval {result.regression_interval}",
         f"- **Judge agreement:** {result.judge_agreement}",
+        *([standing_line(result.test)] if result.test else []),
         f"- **Grounded:** {result.grounded}",
         (
             f"- **Answers:** {result.candidate_asked} candidate, {result.baseline_asked} baseline asked, "
-            f"{result.baseline_cached} baseline from cache, {result.ungraded} ungraded"
+            f"{result.baseline_replayed} baseline replayed, {result.baseline_cached} baseline from cache, "
+            f"{result.ungraded} ungraded"
         ),
         f"- **Cost:** ${result.cost_usd:.2f} (estimate ${result.estimate_usd:.2f})",
         f"- **Lock:** `{result.lock_sha256}`",
@@ -972,14 +1144,14 @@ def run_check(
     kind = KINDS.get(request.kind)
     if kind is None:
         raise CheckRefused(f"kind {request.kind!r} is not one of {', '.join(sorted(KINDS))}")
+    if kind.baseline_mode == BASELINE_REPLAY and request.provider == "vertex":
+        raise CheckRefused(f"kind {kind.name} replays its baseline through the Anthropic API; use --provider anthropic")
     if request.tier not in kind.tiers:
         raise CheckRefused(f"kind {kind.name} runs only in the {', '.join(kind.tiers)} tier")
     lock = load_lock(request.lock)
     verify_lock(lock)
     settings = settings_from(lock)
-    targets_path = request.targets or (lock.file("targets") if "targets" in (lock.raw.get("files") or {}) else None)
-    if targets_path is None:
-        raise CheckRefused("no target cases: pass --targets or pin files.targets in the lock")
+    targets_path = targets_for(request, lock, kind)
     targets = load_cases(targets_path)
     pool = load_cases(lock.file("regression"))
     plan = plan_cases(request.tier, targets, pool, settings.runs)
@@ -1039,23 +1211,29 @@ def run_check(
     judge_calls = len(to_ask) + len(slots) + sum(1 for a in cached if a.graded is None)
     second_calls = round(2 * len(slots) * settings.judge_sample) if comparison else 0
     estimate = estimate_cost(
-        settings, new_answers=len(to_ask) + len(slots), judge_calls=judge_calls, second_judge_calls=second_calls
+        settings,
+        new_answers=len(to_ask) + len(slots),
+        judge_calls=judge_calls,
+        second_judge_calls=second_calls,
+        setup_jobs=kind.setup_jobs,
     )
     log(_status_line(request, settings, plan, len(to_ask) + len(slots), len(cached), estimate))
     if estimate > request.max_usd and not scripted:
         raise CheckRefused(f"the estimate ${estimate:.2f} is over the cap ${request.max_usd:.2f}; raise --max-usd")
-    estimates: dict[str, float] = dict.fromkeys(("relay", "answer", "judge", "judge2"), 0.0)
+    estimates: dict[str, float] = dict.fromkeys(("relay", "answer", "judge", "judge2", "improve"), 0.0)
     if not scripted:
         estimates |= {
             "relay": answer_estimate(settings),
+            "answer": answer_estimate(settings),
             "judge": judge_estimate(settings),
             "judge2": judge_estimate(settings, settings.second_judge_model),
+            "improve": improve_estimate(settings),
         }
     budget = FixedBudget(max_usd=request.max_usd, ledger=GenerationLedger(), estimates=estimates)
     arm_run = ArmRun(driver, tokens, budget, settings, scripted, transport=transport, sleep=sleep, log=log)
     grader = _Grader(judge, budget, settings, cases)
     baseline: list[Answer] = list(cached)
-    if to_ask:
+    if kind.baseline_mode == BASELINE_STACK and to_ask:
         fresh = [grader.grade(a) for a in arm_run.run(to_ask, arm=ARM_BASELINE, slug=baseline_slug)]
         if fingerprint:
             for a in fresh:
@@ -1076,7 +1254,24 @@ def run_check(
         arm_run=arm_run,
         eval_agent=settings.eval_agent,
         answer_model=settings.answer_model,
+        budget=budget,
     )
+    if kind.baseline_mode == BASELINE_REPLAY:
+        replayer = (
+            scripted_replayer if scripted else anthropic_replayer(settings.answer_model, str(request.api_key_env))
+        )
+        baseline = replay_baseline(
+            candidate_arm.answers,
+            cases,
+            system_prompt=str(agent.get("system_prompt") or ""),
+            replayer=replayer,
+            budget=budget,
+        )
+        skipped = sum(1 for a in baseline if a.error and a.error.startswith(REPLAY_SKIPPED))
+        if skipped:
+            notes.append(f"{skipped} baseline replay(s) skipped because the matching Agnes run failed")
+    baseline = [grader.grade(a) for a in baseline]
+    notes += list(kind.report())
     if candidate_arm.error:
         notes.append(f"candidate arm: {candidate_arm.error}")
     candidate = [grader.grade(a) for a in candidate_arm.answers]
@@ -1133,6 +1328,21 @@ def run_check(
             agreement_bar=settings.agreement_bar,
             regression_errors=regression_errors,
         )
+        if kind.name in settings.test_bars:
+            verdict = replace(
+                verdict,
+                test=standing_verdict(
+                    plan.targets,
+                    grouped,
+                    leaks,
+                    runs=plan.target_runs,
+                    agreement=agreement,
+                    agreement_bar=settings.agreement_bar,
+                    bar=settings.test_bars[kind.name],
+                    seed=settings.seed,
+                    next_test=NEXT_TESTS.get(kind.name, NEXT_TESTS["platform"]),
+                ),
+            )
     else:
         verdict = decide_proposal(results, leaks, margin=settings.margin)
     if candidate_arm.error:
@@ -1145,8 +1355,13 @@ def run_check(
         lock_sha256=lock.sha256,
         estimate_usd=estimate,
         baseline_fingerprint=fingerprint,
-        baseline_asked=len(to_ask),
+        baseline_asked=len(to_ask) if kind.baseline_mode == BASELINE_STACK else 0,
         baseline_cached=len(cached),
+        baseline_replayed=(
+            sum(1 for a in baseline if not (a.error or "").startswith(REPLAY_SKIPPED))
+            if kind.baseline_mode == BASELINE_REPLAY
+            else 0
+        ),
         candidate_asked=len(candidate),
         ungraded=ungraded,
         grounded={

@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from src.corporate_memory.scope import MemoryReader
+
 import hashlib
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -82,7 +84,9 @@ def _question(row: dict[str, Any]) -> OpenQuestion:
 
 def _topics_by_key(keys: list[str]) -> dict[str, list[dict[str, Any]]]:
     by_key: dict[str, list[dict[str, Any]]] = {}
-    for row in memory_open_questions_repo().topics(keys, prompt_version=SIGNALS_PROMPT_VERSION):
+    for row in memory_open_questions_repo().topics(
+        keys, prompt_version=SIGNALS_PROMPT_VERSION, reader=MemoryReader.organisation()
+    ):
         by_key.setdefault(row["k"], []).append(
             {"topic_id": row["topic_id"], "topic_name": row["topic_name"], "conversations": int(row["conversations"])}
         )
@@ -115,7 +119,10 @@ def paraphrase_groups(questions: list[OpenQuestion]) -> dict[str, list[OpenQuest
 
 def _enrich(questions: list[OpenQuestion]) -> dict[str, list[OpenQuestion]]:
     pool_rows = memory_open_questions_repo().groups(
-        prompt_version=SIGNALS_PROMPT_VERSION, include_decided=True, limit=PARAPHRASE_POOL
+        prompt_version=SIGNALS_PROMPT_VERSION,
+        include_decided=True,
+        limit=PARAPHRASE_POOL,
+        reader=MemoryReader.organisation(),
     )
     pool = {row["k"]: _question(row) for row in pool_rows}
     for question in questions:
@@ -134,7 +141,10 @@ def _enrich(questions: list[OpenQuestion]) -> dict[str, list[OpenQuestion]]:
 
 def list_open_questions(*, include_decided: bool, limit: int) -> list[OpenQuestion]:
     rows = memory_open_questions_repo().groups(
-        prompt_version=SIGNALS_PROMPT_VERSION, include_decided=include_decided, limit=limit
+        prompt_version=SIGNALS_PROMPT_VERSION,
+        include_decided=include_decided,
+        limit=limit,
+        reader=MemoryReader.organisation(),
     )
     questions = [_question(row) for row in rows]
     _enrich(questions)
@@ -145,7 +155,9 @@ def get_open_question(question_id: str) -> OpenQuestionDetail:
     question = _find(question_id)
     group = _enrich([question])[question.question_key]
     ids = {member.question_key: member.question_id for member in group}
-    rows = memory_open_questions_repo().conversations(list(ids), prompt_version=SIGNALS_PROMPT_VERSION)
+    rows = memory_open_questions_repo().conversations(
+        list(ids), prompt_version=SIGNALS_PROMPT_VERSION, reader=MemoryReader.organisation()
+    )
     seen: set[tuple[str, str]] = set()
     own = []
     for row in rows:
@@ -174,15 +186,14 @@ def get_open_question(question_id: str) -> OpenQuestionDetail:
 
 def _find(question_id: str) -> OpenQuestion:
     rows = memory_open_questions_repo().groups(
-        prompt_version=SIGNALS_PROMPT_VERSION, include_decided=True, limit=1, question_id=question_id
-    )
+        prompt_version=SIGNALS_PROMPT_VERSION, include_decided=True, limit=1, question_id=question_id, reader=MemoryReader.organisation())
     if not rows:
         raise OpenQuestionError("question_not_found", 404)
     return _question(rows[0])
 
 
 def _threads(question: OpenQuestion) -> list[str]:
-    return memory_open_questions_repo().threads(question.question_key, prompt_version=SIGNALS_PROMPT_VERSION)
+    return memory_open_questions_repo().threads(question.question_key, prompt_version=SIGNALS_PROMPT_VERSION, reader=MemoryReader.organisation())
 
 
 def _decide(
