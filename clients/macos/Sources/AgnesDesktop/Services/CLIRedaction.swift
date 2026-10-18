@@ -3,6 +3,8 @@ import Foundation
 enum CLIRedaction {
   static let commandPaths: [[String]] = [
     ["agent", "instructions", "add"], ["agent", "instructions", "edit"],
+    ["agent", "instructions", "list"], ["agent", "instructions", "remove"],
+    ["agent", "instructions", "undo"],
     ["agent", "instructions"], ["agent", "list"], ["agent", "usage"],
     ["artifact", "comment"], ["artifact", "list"], ["artifact", "read"], ["artifact", "show"],
     ["auth", "login"], ["auth", "logout"], ["auth", "status"],
@@ -12,12 +14,14 @@ enum CLIRedaction {
     ["chat", "sessions", "files", "download"], ["chat", "sessions", "files"],
     ["chat", "sessions", "pin"], ["chat", "sessions", "rename"],
     ["chat", "sessions", "unarchive"], ["chat", "sessions", "unpin"],
-    ["chat", "sessions"], ["chat", "suggestions"], ["chat", "topic", "new"],
-    ["chat", "topic", "read"], ["chat", "topic", "rename"],
+    ["chat", "sessions"], ["chat", "suggestions"], ["chat", "topic", "close"],
+    ["chat", "topic", "new"], ["chat", "topic", "read"], ["chat", "topic", "rename"],
+    ["chat", "topic", "reopen"], ["chat", "topics"],
     ["chat", "transcript"],
     ["library", "add"], ["library", "list"], ["library", "remove"], ["library", "show"],
     ["library", "upload"],
-    ["notifications", "count"], ["notifications", "seen"],
+    ["notifications", "count"], ["notifications", "list"], ["notifications", "read"],
+    ["notifications", "seen"], ["notifications", "unread"],
     ["search"], ["status"], ["whoami"], ["chat"],
   ]
 
@@ -35,10 +39,12 @@ enum CLIRedaction {
   static let mutatingOperations: Set<String> = [
     "agent instructions", "agent instructions add", "agent instructions edit", "artifact comment",
     "auth login", "auth logout", "channel post", "chat", "chat conversation read",
-    "chat topic new", "chat topic rename",
+    "chat topic new", "chat topic rename", "chat topic close", "chat topic reopen",
+    "agent instructions remove", "agent instructions undo",
     "chat sessions archive", "chat sessions delete", "chat sessions files download",
     "chat sessions pin", "chat sessions rename", "chat sessions unarchive", "chat sessions unpin",
-    "chat topic read", "library add", "library remove", "library upload", "notifications seen",
+    "chat topic read", "library add", "library remove", "library upload", "notifications read",
+    "notifications seen", "notifications unread",
   ]
 
   private static let tokenPrefixes = ["agnes_", "sk-", "ghp_", "gho_", "xoxb-", "xoxp-", "eyJ"]
@@ -79,18 +85,18 @@ enum CLIRedaction {
         output.append(argument)
         continue
       }
-      if afterTerminator || redactNext {
+      if redactNext || (afterTerminator && keptPositionals == nil) {
         redactNext = false
         output.append(placeholder(for: argument))
         secrets.append(argument)
         continue
       }
-      if argument == "--" {
+      if argument == "--", !afterTerminator {
         afterTerminator = true
         output.append(argument)
         continue
       }
-      if argument.hasPrefix("--"), let equals = argument.firstIndex(of: "=") {
+      if !afterTerminator, argument.hasPrefix("--"), let equals = argument.firstIndex(of: "=") {
         let flag = String(argument[..<equals])
         let value = String(argument[argument.index(after: equals)...])
         if contentFlags.contains(flag) || looksSensitive(value) {
@@ -101,7 +107,7 @@ enum CLIRedaction {
         }
         continue
       }
-      if argument.hasPrefix("-") {
+      if !afterTerminator, argument.hasPrefix("-") {
         output.append(argument)
         redactNext = contentFlags.contains(argument)
         continue

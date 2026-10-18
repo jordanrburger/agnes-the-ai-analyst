@@ -370,6 +370,76 @@ final class CLIArgumentTests: XCTestCase {
       Case(name: "search", expected: ["search", "--limit", "10", "--json", "--", "term"]) {
         _ = try await $0.search(executable: executable, term: "term", limit: 10)
       },
+      Case(name: "commandAvailable", expected: ["chat", "conversations", "--help"]) {
+        _ = try await $0.commandAvailable(executable: executable, path: ["chat", "conversations"])
+      },
+      Case(name: "agentConversations", expected: ["chat", "conversations", "--json"]) {
+        _ = try await $0.agentConversations(executable: executable)
+      },
+      Case(
+        name: "agentThreads",
+        expected: ["chat", "topics", "--closed", "--cursor", "c1", "--json", "--", "bot"]
+      ) {
+        _ = try await $0.agentThreads(
+          executable: executable, agentSlug: "bot", closed: true, cursor: "c1")
+      },
+      Case(
+        name: "createTopic", expected: ["chat", "topic", "new", "--json", "--", "bot", "-Plans"]
+      ) {
+        _ = try await $0.createTopic(executable: executable, agentSlug: "bot", title: "-Plans")
+      },
+      Case(
+        name: "renameTopic", expected: ["chat", "topic", "rename", "--json", "--", "t1", "Q3"]
+      ) {
+        try await $0.renameTopic(executable: executable, topicID: "t1", title: "Q3")
+      },
+      Case(name: "setTopicClosed", expected: ["chat", "topic", "reopen", "--json", "--", "t1"]) {
+        try await $0.setTopicClosed(executable: executable, topicID: "t1", closed: false)
+      },
+      Case(
+        name: "markThreadRead(main)",
+        expected: ["chat", "conversation", "read", "--seq", "7", "--json", "--", "bot"]
+      ) {
+        try await $0.markThreadRead(executable: executable, target: .main(agentSlug: "bot"), seq: 7)
+      },
+      Case(
+        name: "markThreadRead(topic)",
+        expected: ["chat", "topic", "read", "--seq", "3", "--json", "--", "t1"]
+      ) {
+        try await $0.markThreadRead(executable: executable, target: .topic(topicID: "t1"), seq: 3)
+      },
+      Case(
+        name: "notifications",
+        expected: ["notifications", "list", "--updates", "--limit", "50", "--before", "c", "--json"]
+      ) {
+        _ = try await $0.notifications(
+          executable: executable, section: .updates, before: "c", limit: 50)
+      },
+      Case(name: "notificationCounts", expected: ["notifications", "count", "--json"]) {
+        _ = try await $0.notificationCounts(executable: executable)
+      },
+      Case(
+        name: "markAllNotificationsRead",
+        expected: ["notifications", "read", "--all", "--needs-you", "--json"]
+      ) {
+        try await $0.markAllNotificationsRead(executable: executable, section: .needsYou)
+      },
+      Case(name: "markNotificationsSeen", expected: ["notifications", "seen", "--json"]) {
+        try await $0.markNotificationsSeen(executable: executable)
+      },
+      Case(
+        name: "editStandingInstruction",
+        expected: ["agent", "instructions", "edit", "--json", "--", "bot", "i1", "Be brief"]
+      ) {
+        _ = try await $0.editStandingInstruction(
+          executable: executable, agentSlug: "bot", instructionID: "i1", text: "Be brief")
+      },
+      Case(
+        name: "undoStandingInstruction",
+        expected: ["agent", "instructions", "undo", "--json", "--", "bot", "r1"]
+      ) {
+        try await $0.undoStandingInstruction(executable: executable, agentSlug: "bot", revisionID: "r1")
+      },
     ]
 
     for testCase in cases {

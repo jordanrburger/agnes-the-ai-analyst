@@ -34,6 +34,22 @@ final class CLIInvocationLogTests: XCTestCase {
     let show = CLIRedaction.redact(arguments: ["library", "show", "skill", "s_1", "--json"])
     XCTAssertEqual(show.arguments, ["library", "show", "skill", "s_1", "--json"])
     XCTAssertEqual(CLIRedaction.operation(for: show.arguments), "library show")
+
+    let topic = CLIRedaction.redact(
+      arguments: ["chat", "topic", "new", "--json", "--", "sales", "Layoffs"])
+    XCTAssertEqual(
+      topic.arguments, ["chat", "topic", "new", "--json", "--", "sales", "<redacted:7 chars>"])
+
+    let dashTitle = CLIRedaction.redact(
+      arguments: ["chat", "topic", "rename", "--json", "--", "t_1", "-draft"])
+    XCTAssertEqual(
+      dashTitle.arguments, ["chat", "topic", "rename", "--json", "--", "t_1", "<redacted:6 chars>"])
+
+    let terminated = CLIRedaction.redact(
+      arguments: ["agent", "instructions", "edit", "--json", "--", "sales", "i_1", "Brief"])
+    XCTAssertEqual(
+      terminated.arguments,
+      ["agent", "instructions", "edit", "--json", "--", "sales", "i_1", "<redacted:5 chars>"])
   }
 
   func testStandardErrorIsRedactedAndCappedBeforeItIsKept() throws {
