@@ -73,6 +73,8 @@ DEFAULT_ESTIMATE = {
     "answer_output_tokens": 1500,
     "judge_input_tokens": 1500,
     "judge_output_tokens": 120,
+    "improve_input_tokens": 40000,
+    "improve_output_tokens": 4000,
 }
 AGENT_FINGERPRINT_KEYS = (
     "id",
@@ -176,6 +178,7 @@ class CheckResult:
     baseline_fingerprint: str | None = None
     baseline_asked: int = 0
     baseline_cached: int = 0
+    baseline_replayed: int = 0
     candidate_asked: int = 0
     ungraded: int = 0
     grounded: dict[str, float | None] = field(default_factory=dict)
@@ -221,6 +224,7 @@ class Settings:
 
 BASELINE_STACK = "stack"
 BASELINE_REPLAY = "replay"
+REPLAY_SKIPPED = "the Agnes run failed"
 
 
 class ChangeKind(Protocol):
@@ -229,6 +233,7 @@ class ChangeKind(Protocol):
     cacheable_baseline: bool
     baseline_mode: str
     default_targets: str | None
+    setup_jobs: int
 
     def report(self) -> tuple[str, ...]: ...
 
@@ -238,7 +243,9 @@ class ChangeKind(Protocol):
 
     def candidate_slug(self, eval_agent: str) -> str: ...
 
-    def apply(self, driver: Driver, candidate: Path | None, *, eval_agent: str, answer_model: str) -> None: ...
+    def apply(
+        self, driver: Driver, candidate: Path | None, *, eval_agent: str, answer_model: str, budget: Budget
+    ) -> None: ...
 
     def revert(self, driver: Driver, *, eval_agent: str) -> None: ...
 
@@ -646,6 +653,15 @@ def answer_estimate(settings: Settings) -> float:
     )
 
 
+def improve_estimate(settings: Settings) -> float:
+    e = settings.estimate
+    return cost_usd(
+        model=settings.answer_model,
+        input_tokens=e["improve_input_tokens"],
+        output_tokens=e["improve_output_tokens"],
+    )
+
+
 def judge_estimate(settings: Settings, model: str | None = None) -> float:
     e = settings.estimate
     return cost_usd(
@@ -685,19 +701,31 @@ def standing_verdict(
     grouped: Mapping[tuple[str, str], Sequence[Answer]],
     leaks: Sequence[str],
     *,
+    runs: int,
+    agreement: float | None,
+    agreement_bar: float,
     bar: float,
     seed: int,
     next_test: str,
 ) -> dict[str, Any]:
     diffs = []
+    missing = []
     for case in cases:
-        base = _rate(grouped.get((case.id, ARM_BASELINE), []))
-        cand = _rate(grouped.get((case.id, ARM_CANDIDATE), []))
-        if base is not None and cand is not None:
-            diffs.append(cand - base)
+        arms = [grouped.get((case.id, arm), []) for arm in (ARM_BASELINE, ARM_CANDIDATE)]
+        rates = [_rate(answers) for answers in arms]
+        if any(len(answers) < runs for answers in arms) or rates[0] is None or rates[1] is None:
+            missing.append(case.id)
+            continue
+        diffs.append(rates[1] - rates[0])
     comparison = decide_test(diffs, bar=bar, resamples=RESAMPLES, seed=seed, next_test=next_test)
-    verdict = "failed_leak" if leaks else comparison.verdict
-    return asdict(comparison) | {"verdict": verdict, "bar": bar}
+    verdict: str = comparison.verdict
+    if leaks:
+        verdict = "failed_leak"
+    elif agreement is None or agreement < agreement_bar:
+        verdict = "inconclusive_judge"
+    elif missing:
+        verdict = "inconclusive"
+    return asdict(comparison) | {"verdict": verdict, "bar": bar, "missing": sorted(missing)}
 
 
 def plan_cases(tier: str, targets: Sequence[Case], pool: Sequence[Case], runs: int) -> Plan:
@@ -709,10 +737,15 @@ def plan_cases(tier: str, targets: Sequence[Case], pool: Sequence[Case], runs: i
     return Plan(tuple(targets), tuple(c for c in pool if c.id not in target_ids), runs, runs)
 
 
-def estimate_cost(settings: Settings, *, new_answers: int, judge_calls: int, second_judge_calls: int) -> float:
+def estimate_cost(
+    settings: Settings, *, new_answers: int, judge_calls: int, second_judge_calls: int, setup_jobs: int = 0
+) -> float:
     second = judge_estimate(settings, settings.second_judge_model) if settings.second_judge_model else 0.0
     return round(
-        new_answers * answer_estimate(settings) + judge_calls * judge_estimate(settings) + second_judge_calls * second,
+        new_answers * answer_estimate(settings)
+        + judge_calls * judge_estimate(settings)
+        + second_judge_calls * second
+        + setup_jobs * improve_estimate(settings),
         4,
     )
 
@@ -919,7 +952,7 @@ def replay_baseline(
                     source.run_index,
                     "",
                     created_at=started,
-                    error=f"the Agnes run failed ({source.error}), so there is no evidence to replay",
+                    error=f"{REPLAY_SKIPPED} ({source.error}), so there is no evidence to replay",
                 )
             )
             continue
@@ -957,11 +990,12 @@ def run_candidate_arm(
     arm_run: ArmRun | None,
     eval_agent: str,
     answer_model: str,
+    budget: Budget,
 ) -> CandidateArm:
     answers: list[Answer] = []
     error: str | None = None
     try:
-        kind.apply(driver, candidate, eval_agent=eval_agent, answer_model=answer_model)
+        kind.apply(driver, candidate, eval_agent=eval_agent, answer_model=answer_model, budget=budget)
         if arm_run is not None and slots:
             answers = arm_run.run(slots, arm=ARM_CANDIDATE, slug=kind.candidate_slug(eval_agent))
     except BudgetExceeded:
@@ -1039,7 +1073,8 @@ def summary_markdown(result: CheckResult) -> str:
         f"- **Grounded:** {result.grounded}",
         (
             f"- **Answers:** {result.candidate_asked} candidate, {result.baseline_asked} baseline asked, "
-            f"{result.baseline_cached} baseline from cache, {result.ungraded} ungraded"
+            f"{result.baseline_replayed} baseline replayed, {result.baseline_cached} baseline from cache, "
+            f"{result.ungraded} ungraded"
         ),
         f"- **Cost:** ${result.cost_usd:.2f} (estimate ${result.estimate_usd:.2f})",
         f"- **Lock:** `{result.lock_sha256}`",
@@ -1176,18 +1211,23 @@ def run_check(
     judge_calls = len(to_ask) + len(slots) + sum(1 for a in cached if a.graded is None)
     second_calls = round(2 * len(slots) * settings.judge_sample) if comparison else 0
     estimate = estimate_cost(
-        settings, new_answers=len(to_ask) + len(slots), judge_calls=judge_calls, second_judge_calls=second_calls
+        settings,
+        new_answers=len(to_ask) + len(slots),
+        judge_calls=judge_calls,
+        second_judge_calls=second_calls,
+        setup_jobs=kind.setup_jobs,
     )
     log(_status_line(request, settings, plan, len(to_ask) + len(slots), len(cached), estimate))
     if estimate > request.max_usd and not scripted:
         raise CheckRefused(f"the estimate ${estimate:.2f} is over the cap ${request.max_usd:.2f}; raise --max-usd")
-    estimates: dict[str, float] = dict.fromkeys(("relay", "answer", "judge", "judge2"), 0.0)
+    estimates: dict[str, float] = dict.fromkeys(("relay", "answer", "judge", "judge2", "improve"), 0.0)
     if not scripted:
         estimates |= {
             "relay": answer_estimate(settings),
             "answer": answer_estimate(settings),
             "judge": judge_estimate(settings),
             "judge2": judge_estimate(settings, settings.second_judge_model),
+            "improve": improve_estimate(settings),
         }
     budget = FixedBudget(max_usd=request.max_usd, ledger=GenerationLedger(), estimates=estimates)
     arm_run = ArmRun(driver, tokens, budget, settings, scripted, transport=transport, sleep=sleep, log=log)
@@ -1214,6 +1254,7 @@ def run_check(
         arm_run=arm_run,
         eval_agent=settings.eval_agent,
         answer_model=settings.answer_model,
+        budget=budget,
     )
     if kind.baseline_mode == BASELINE_REPLAY:
         replayer = (
@@ -1226,6 +1267,9 @@ def run_check(
             replayer=replayer,
             budget=budget,
         )
+        skipped = sum(1 for a in baseline if a.error and a.error.startswith(REPLAY_SKIPPED))
+        if skipped:
+            notes.append(f"{skipped} baseline replay(s) skipped because the matching Agnes run failed")
     baseline = [grader.grade(a) for a in baseline]
     notes += list(kind.report())
     if candidate_arm.error:
@@ -1291,6 +1335,9 @@ def run_check(
                     plan.targets,
                     grouped,
                     leaks,
+                    runs=plan.target_runs,
+                    agreement=agreement,
+                    agreement_bar=settings.agreement_bar,
                     bar=settings.test_bars[kind.name],
                     seed=settings.seed,
                     next_test=NEXT_TESTS.get(kind.name, NEXT_TESTS["platform"]),
@@ -1308,8 +1355,13 @@ def run_check(
         lock_sha256=lock.sha256,
         estimate_usd=estimate,
         baseline_fingerprint=fingerprint,
-        baseline_asked=len(to_ask),
+        baseline_asked=len(to_ask) if kind.baseline_mode == BASELINE_STACK else 0,
         baseline_cached=len(cached),
+        baseline_replayed=(
+            sum(1 for a in baseline if not (a.error or "").startswith(REPLAY_SKIPPED))
+            if kind.baseline_mode == BASELINE_REPLAY
+            else 0
+        ),
         candidate_asked=len(candidate),
         ungraded=ungraded,
         grounded={

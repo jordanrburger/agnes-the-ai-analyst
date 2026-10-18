@@ -7,8 +7,10 @@ import zipfile
 from pathlib import Path
 from typing import Any
 
+import httpx
 import yaml
 
+from scripts.bench_memory.budget import Budget
 from scripts.bench_memory.cbb_agnes import OPEN_PROPOSALS, REVIEWER, Driver
 from scripts.eval.checks import (
     BASELINE_REPLAY,
@@ -81,12 +83,20 @@ def scope_body(agent: dict[str, Any]) -> dict[str, Any]:
 
 
 def configure_clone(
-    driver: Driver, token: str, agent_id: str, source: dict[str, Any], overrides: dict[str, Any]
+    driver: Driver,
+    token: str,
+    agent_id: str,
+    source: dict[str, Any],
+    overrides: dict[str, Any],
+    extra_scope: tuple[dict[str, str], ...] = (),
 ) -> None:
     settings = {k: source[k] for k in CLONED_SETTINGS if source.get(k) is not None}
     graph = {"graph_mode": source.get("graph_mode") or "all"}
     driver.call("PUT", f"/api/v1/agents/{agent_id}", json=settings | graph | overrides)
-    driver.admin.request("PUT", f"/api/v1/agents/{agent_id}/scope", token=token, json=scope_body(source))
+    scope = scope_body(source)
+    items = {(r["item_type"], r["item_id"]) for r in [*scope["items"], *extra_scope]}
+    scope["items"] = [{"item_type": t, "item_id": i} for t, i in sorted(items)]
+    driver.admin.request("PUT", f"/api/v1/agents/{agent_id}/scope", token=token, json=scope)
     share_with_askers(driver, agent_id)
 
 
@@ -109,6 +119,17 @@ def require_eval_agent(driver: Driver, eval_agent: str, *, model: str) -> dict[s
             raise KindError(f"created {eval_agent!r} but cannot read it back")
     share_with_askers(driver, str(agent["id"]))
     return agent
+
+
+def job_cost(driver: Driver, job: dict[str, Any], estimate: float) -> float:
+    if not job.get("id"):
+        return estimate
+    try:
+        params = {"job_id": str(job["id"]), "limit": 1000}
+        rows = driver.call("GET", "/api/admin/telemetry/llm-calls", params=params)["rows"]
+        return round(sum(float(r.get("cost_usd") or 0) for r in rows), 6)
+    except (httpx.HTTPError, KeyError, TypeError, ValueError):
+        return estimate
 
 
 def reviewer_token(driver: Driver) -> str | None:
@@ -147,6 +168,7 @@ class PromptKind:
     cacheable_baseline: bool = True
     baseline_mode: str = BASELINE_STACK
     default_targets: str | None = None
+    setup_jobs: int = 0
 
     def report(self) -> tuple[str, ...]:
         return ()
@@ -164,7 +186,9 @@ class PromptKind:
     def prepare(self, driver: Driver, *, eval_agent: str, answer_model: str) -> None:
         require_eval_agent(driver, eval_agent, model=answer_model)
 
-    def apply(self, driver: Driver, candidate: Path | None, *, eval_agent: str, answer_model: str) -> None:
+    def apply(
+        self, driver: Driver, candidate: Path | None, *, eval_agent: str, answer_model: str, budget: Budget
+    ) -> None:
         self.run_slug = f"{CANDIDATE_SLUG}-{uuid.uuid4().hex[:8]}"
         self.created_id = None
         if candidate is None:
@@ -191,6 +215,7 @@ class GraphKind:
     cacheable_baseline: bool = True
     baseline_mode: str = BASELINE_STACK
     default_targets: str | None = "graph"
+    setup_jobs: int = 0
 
     def report(self) -> tuple[str, ...]:
         return ()
@@ -226,7 +251,9 @@ class GraphKind:
                 "; ".join(problems) + "; delete the graph arm agents so the next check clones them from the eval agent"
             )
 
-    def apply(self, driver: Driver, candidate: Path | None, *, eval_agent: str, answer_model: str) -> None:
+    def apply(
+        self, driver: Driver, candidate: Path | None, *, eval_agent: str, answer_model: str, budget: Budget
+    ) -> None:
         return None
 
     def revert(self, driver: Driver, *, eval_agent: str) -> None:
@@ -239,6 +266,7 @@ class MemoryItemKind:
     cacheable_baseline: bool = True
     baseline_mode: str = BASELINE_STACK
     default_targets: str | None = None
+    setup_jobs: int = IMPROVE_ROUNDS
 
     def __init__(self) -> None:
         self.item_id: str | None = None
@@ -257,7 +285,9 @@ class MemoryItemKind:
     def prepare(self, driver: Driver, *, eval_agent: str, answer_model: str) -> None:
         require_eval_agent(driver, eval_agent, model=answer_model)
 
-    def apply(self, driver: Driver, candidate: Path | None, *, eval_agent: str, answer_model: str) -> None:
+    def apply(
+        self, driver: Driver, candidate: Path | None, *, eval_agent: str, answer_model: str, budget: Budget
+    ) -> None:
         self.item_id = self.proposal_id = None
         self.notes = []
         if candidate is None:
@@ -270,8 +300,9 @@ class MemoryItemKind:
         if audience not in domains:
             raise KindError(f"audience {audience!r} is not a memory domain; known: {', '.join(sorted(domains))}")
         started = time.monotonic()
+        before = {str(p["id"]) for status in OPEN_PROPOSALS for p in driver.proposals(status=status)}
         driver.call("POST", "/api/me/memory/notes", json={"content": statement, "scope": "organization"})
-        self.proposal_id = self._await_proposal(driver, statement)
+        self.proposal_id = self._await_proposal(driver, statement, before, budget)
         body = {"decision": "approve", "note": CURATOR_NOTE, "statement": statement, "domain_ids": [domains[audience]]}
         decided = driver.decide(self.proposal_id, body, token=reviewer_token(driver))
         item = decided.get("item") or {}
@@ -283,18 +314,37 @@ class MemoryItemKind:
             "through the improvement pipeline"
         )
 
-    def _await_proposal(self, driver: Driver, statement: str) -> str:
+    def _await_proposal(self, driver: Driver, statement: str, before: set[str], budget: Budget) -> str:
         wanted = normalise_text(statement)
         for _ in range(IMPROVE_ROUNDS):
-            job = driver.run_job(IMPROVE_JOB)
+            job = self._run_improve(driver, budget)
             if job.get("status") != "done":
                 raise KindError(f"{IMPROVE_JOB} ended {job.get('status')}: {job.get('error')}")
             for status in OPEN_PROPOSALS:
                 for summary in driver.proposals(status=status):
+                    if str(summary["id"]) in before:
+                        continue
                     detail = driver.proposal(str(summary["id"]))
-                    if any(normalise_text(e.get("statement") or "") == wanted for e in detail.get("evidence") or []):
-                        return str(detail["id"])
-        raise KindError(f"no proposal carries the note after {IMPROVE_ROUNDS} {IMPROVE_JOB} runs")
+                    if not any(
+                        normalise_text(e.get("statement") or "") == wanted for e in detail.get("evidence") or []
+                    ):
+                        continue
+                    if detail.get("action") != "create":
+                        raise KindError(
+                            f"the note became a {detail.get('action')!r} proposal {detail['id']}, which would change "
+                            "existing memory; the memory_item kind only approves a new item"
+                        )
+                    return str(detail["id"])
+        raise KindError(f"no new proposal carries the note after {IMPROVE_ROUNDS} {IMPROVE_JOB} runs")
+
+    def _run_improve(self, driver: Driver, budget: Budget) -> dict[str, Any]:
+        estimate = budget.reserve("improve")
+        job: dict[str, Any] = {}
+        try:
+            job = driver.run_job(IMPROVE_JOB)
+        finally:
+            budget.settle("improve", estimate, job_cost(driver, job, estimate))
+        return job
 
     def revert(self, driver: Driver, *, eval_agent: str) -> None:
         if self.item_id:
@@ -309,6 +359,7 @@ class SkillKind:
     cacheable_baseline: bool = True
     baseline_mode: str = BASELINE_STACK
     default_targets: str | None = None
+    setup_jobs: int = 0
 
     def __init__(self) -> None:
         self.run_slug = CANDIDATE_SLUG
@@ -329,7 +380,9 @@ class SkillKind:
     def prepare(self, driver: Driver, *, eval_agent: str, answer_model: str) -> None:
         require_eval_agent(driver, eval_agent, model=answer_model)
 
-    def apply(self, driver: Driver, candidate: Path | None, *, eval_agent: str, answer_model: str) -> None:
+    def apply(
+        self, driver: Driver, candidate: Path | None, *, eval_agent: str, answer_model: str, budget: Budget
+    ) -> None:
         self.run_slug = f"{CANDIDATE_SLUG}-{uuid.uuid4().hex[:8]}"
         self.created_id = self.entity_id = None
         self.installed = False
@@ -347,7 +400,9 @@ class SkillKind:
         self.installed = True
         token = session_token(driver)
         self.created_id = create_clone(driver, token, source, self.run_slug, answer_model)
-        configure_clone(driver, token, self.created_id, source, plugin_overrides(source, self.entity_id))
+        overrides = plugin_overrides(source, self.entity_id)
+        extra = ({"item_type": "plugin", "item_id": self.entity_id},) if overrides else ()
+        configure_clone(driver, token, self.created_id, source, overrides, extra)
         self.notes.append(f"skill: {candidate.name} uploaded as store entity {self.entity_id} and installed")
 
     def revert(self, driver: Driver, *, eval_agent: str) -> None:
@@ -378,6 +433,7 @@ class PlatformKind:
     cacheable_baseline: bool = False
     baseline_mode: str = BASELINE_REPLAY
     default_targets: str | None = "regression"
+    setup_jobs: int = 0
 
     def report(self) -> tuple[str, ...]:
         return (PLATFORM_NOTE,)
@@ -391,7 +447,9 @@ class PlatformKind:
     def prepare(self, driver: Driver, *, eval_agent: str, answer_model: str) -> None:
         require_eval_agent(driver, eval_agent, model=answer_model)
 
-    def apply(self, driver: Driver, candidate: Path | None, *, eval_agent: str, answer_model: str) -> None:
+    def apply(
+        self, driver: Driver, candidate: Path | None, *, eval_agent: str, answer_model: str, budget: Budget
+    ) -> None:
         return None
 
     def revert(self, driver: Driver, *, eval_agent: str) -> None:

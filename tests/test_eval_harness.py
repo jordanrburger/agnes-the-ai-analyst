@@ -1630,8 +1630,11 @@ SEEN_ANSWERS = {
 
 
 class FakeStack:
-    def __init__(self, *, fail_put: bool = False) -> None:
+    def __init__(self, *, fail_put: bool = False, proposal_action: str = "create", improve_cost: float = 0.0) -> None:
         self.fail_put = fail_put
+        self.proposal_action = proposal_action
+        self.improve_cost = improve_cost
+        self.scopes: list[list[dict]] = []
         self.agents: dict[str, dict] = {
             "a-eval": {"id": "a-eval", "slug": "eval-agent", "model": "claude-sonnet-5-5", "graph_mode": "all"}
         }
@@ -1683,7 +1686,8 @@ class FakeStack:
             drafted = request.url.params.get("status") == "drafted" and self.notes and not self.decisions
             return httpx.Response(200, json={"proposals": [{"id": "p1"}] if drafted else []})
         if path == "/api/memory/proposals/p1" and method == "GET":
-            return httpx.Response(200, json={"id": "p1", "evidence": [{"statement": n} for n in self.notes]})
+            evidence = [{"statement": n} for n in self.notes]
+            return httpx.Response(200, json={"id": "p1", "action": self.proposal_action, "evidence": evidence})
         if path == "/api/memory/proposals/p1" and method == "PATCH":
             self.decisions.append(json.loads(request.content))
             self.items["i1"] = {"id": "i1", "status": "active", "updated_at": "t1"}
@@ -1719,6 +1723,7 @@ class FakeStack:
             return httpx.Response(200, json={"answer": self.answer(slug, question), "session_id": f"s{self.sessions}"})
         if path.startswith("/api/v1/agents/") and path.endswith("/scope"):
             self.agents[path.split("/")[4]]["scope"] = json.loads(request.content)["items"]
+            self.scopes.append(json.loads(request.content)["items"])
             return httpx.Response(200, json={})
         if path.startswith("/api/v1/agents/"):
             agent_id = path.split("/")[4]
@@ -1757,7 +1762,8 @@ class FakeStack:
         if path.startswith("/api/chat/sessions/"):
             return httpx.Response(200, json={"messages": [], "next_cursor": None})
         if path == "/api/admin/telemetry/llm-calls":
-            return httpx.Response(200, json={"rows": []})
+            cost = self.improve_cost if request.url.params.get("job_id") else 0.0
+            return httpx.Response(200, json={"rows": [{"cost_usd": cost}] if cost else []})
         return httpx.Response(404, json={"detail": f"unrouted {method} {path}"})
 
 
@@ -1907,6 +1913,47 @@ def test_check_memory_item_goes_through_review_and_is_retired(tmp_path):
     assert any("approved" in note for note in result.notes)
 
 
+def test_check_memory_item_never_approves_a_change_to_existing_memory(tmp_path):
+    item = tmp_path / "item.yaml"
+    item.write_text("statement: Northpeak Gear supplies the Ridgeline 2 tent.\naudience: sales\n")
+    stack = FakeStack(proposal_action="update")
+
+    result = _check(tmp_path, stack, item, kind="memory_item")
+
+    assert result.status == "unverified" and result.reason == "error"
+    assert stack.decisions == [] and stack.items == {}
+
+
+def test_check_memory_item_improvement_spend_counts_against_the_cap(tmp_path):
+    from scripts.bench_memory.budget import BudgetExceeded
+
+    item = tmp_path / "item.yaml"
+    item.write_text("statement: Northpeak Gear supplies the Ridgeline 2 tent.\naudience: sales\n")
+    stack = FakeStack(improve_cost=0.4)
+
+    with pytest.raises(BudgetExceeded):
+        _check(tmp_path, stack, item, kind="memory_item")
+    assert stack.items["i1"]["status"] == "retired"
+
+
+def test_standing_verdict_is_never_a_win_with_a_target_missing_or_judges_apart():
+    from scripts.eval.checks import Answer, Graded, standing_verdict
+
+    cases = [replace(_case(must_contain=["Northpeak"]), id=f"c{i}") for i in range(30)]
+    grouped = {
+        (c.id, arm): [Answer(c.id, arm, 1, "", graded=Graded(arm == "candidate", None))]
+        for c in cases
+        for arm in ("baseline", "candidate")
+    }
+    common = {"runs": 1, "agreement_bar": 0.8, "bar": 0.1, "seed": 1, "next_test": "double n"}
+
+    assert standing_verdict(cases, grouped, [], agreement=1.0, **common)["verdict"] == "earns"
+    grouped[("c0", "candidate")] = [Answer("c0", "candidate", 1, "", error="relay failed")]
+    missing = standing_verdict(cases, grouped, [], agreement=1.0, **common)
+    assert missing["verdict"] == "inconclusive" and missing["missing"] == ["c0"]
+    assert standing_verdict(cases, grouped, [], agreement=0.5, **common)["verdict"] == "inconclusive_judge"
+
+
 def test_check_platform_replays_the_baseline_from_the_agnes_runs(tmp_path):
     stack = FakeStack()
 
@@ -1917,6 +1964,7 @@ def test_check_platform_replays_the_baseline_from_the_agnes_runs(tmp_path):
     assert result.judge_agreement == 1.0
     assert result.regression_drop is not None
     assert result.test is not None and result.test["bar"] == 0.10
+    assert result.baseline_asked == 0 and result.baseline_replayed == 3 * 3 + 10 * 3
 
 
 def test_check_skill_is_uploaded_scoped_to_a_clone_and_archived(tmp_path):
@@ -1934,6 +1982,7 @@ def test_check_skill_is_uploaded_scoped_to_a_clone_and_archived(tmp_path):
     assert not any(slug.startswith("eval-candidate-") for slug in (a["slug"] for a in stack.agents.values()))
     clone = next(body for body in stack.puts if "plugins" in body)
     assert clone["plugins"] == ["store/existing", "e1"] and clone["plugins_mode"] == "selected"
+    assert {"item_type": "plugin", "item_id": "e1"} in stack.scopes[-1]
 
 
 def test_outfitters_protocol_lock_matches_committed_files():
