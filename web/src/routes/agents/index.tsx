@@ -89,6 +89,7 @@ import { applyFacets } from '../../patterns/facets'
 
 type AgentsSearch = {
   q?: string
+  ask?: string
   open?: string
   session?: string
   run?: string
@@ -115,6 +116,7 @@ function validateSearch(raw: Record<string, unknown>): AgentsSearch {
   const out: AgentsSearch = {}
   for (const key of [
     'q',
+    'ask',
     'open',
     'session',
     'run',
@@ -968,6 +970,7 @@ function AgentsRoute() {
         agentId={openAgent.id}
         agentName={agentDisplayName(openAgent, brand)}
         sessionId={search.session}
+        question={search.ask}
         fullScreen={narrow}
         panelOpen={agentPanel.open}
         onPanel={agentPanel.set}

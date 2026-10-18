@@ -1036,13 +1036,6 @@ def test_the_definitions_glyph_is_in_both_sources():
 
 
 def test_definitions_link_avoids_a_tab_with_nothing_in_it(seeded_app):
-    """Metrics is the default landing, not the unconditional one.
-
-    An instance whose semantic layer holds glossary terms and no metrics was
-    told "0 metrics, 3 glossary terms" and then sent to the metrics tab — the
-    one empty list on the page (Devin Review on #2069). The link follows the
-    counts it just stated.
-    """
     _seed_definitions(metrics=0, terms=3)
     c = seeded_app["client"]
     r = c.get("/library", headers=_auth(seeded_app["admin_token"]))

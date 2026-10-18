@@ -803,8 +803,6 @@ def test_the_strip_says_which_window_it_covers():
 
 
 def test_a_text_answer_with_no_source_shows_no_sources_row():
-    """A "Sources · none declared" row under a plain text answer read as jargon. The
-    absence is still said under a figure, the case it exists for."""
     rows = _render({"declared": True, "claims": [_ASSUMPTION]})
     assert [r["cls"] for r in rows] == ["msg-sources is-assumptions is-collapsed"]
     assert not _find({"children": rows}, "is-none")

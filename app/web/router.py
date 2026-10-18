@@ -12664,6 +12664,10 @@ def _bound_artifact_chat_url(ref: str, version: int | None) -> str:
     return url if version is None else f"{url}&v={int(version)}"
 
 
+def _ask_param(question: str | None) -> str:
+    return f"&ask={quote(question, safe='')}" if question else ""
+
+
 def _agent_conversation_redirect(request: Request, user: dict) -> str | None:
     from app.middleware.frame_embedding import embedded_page
 
@@ -12679,7 +12683,7 @@ def _agent_conversation_redirect(request: Request, user: dict) -> str | None:
         if agent_ref:
             row = agents_repo().get_runnable_by_slug(user["id"], agent_ref)
             if row and not row.get("is_default"):
-                return f"/agents?open={quote(str(row['id']), safe='')}"
+                return f"/agents?open={quote(str(row['id']), safe='')}" + _ask_param(params.get("q"))
             return None
         session_id = params.get("session")
         if not session_id:
@@ -12700,7 +12704,7 @@ def _agent_conversation_redirect(request: Request, user: dict) -> str | None:
         live = _live_conversation(rows)
         if live is None or live.id != session.id:
             target += f"&session={quote(session.id, safe='')}"
-        return target
+        return target + _ask_param(params.get("q"))
     except Exception:
         logger.warning("chat: could not decide whether this link opens an agent conversation", exc_info=True)
         return None

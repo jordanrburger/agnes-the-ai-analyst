@@ -127,6 +127,8 @@ def build_chat_rows(app: Any, user: dict) -> list[dict]:
         pinned = owned and s.pinned_at is not None and not archived
         shared = bool(s.is_co_session) or not owned
         status = ["all", "archived" if archived else "active"]
+        if s.agent_id and s.agent_id not in agent_display:
+            continue
         agent_label, agent_initials, agent_kind = _agent_identity(agent_display.get(s.agent_id or ""), brand_short)
         if agent_kind != "default":
             continue

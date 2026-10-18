@@ -632,7 +632,6 @@ def _wire_kind_for(type_key: str) -> str:
 #: Backing service per wire kind — normative for `agnes library add|remove`
 #: (spec 5.1) and for this extraction. `add`/`remove` are (method,
 #: path-template) or None when the kind has no membership action at all.
-#: Keyed by the WIRE kind (`_wire_kind_for`).
 LIBRARY_DISPATCH: dict[str, dict] = {
     "data_package": {
         "service": "stack",
@@ -1833,7 +1832,6 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
     except Exception as e:
         _lost("skills and plugins", e)
 
-    # Resolved ONCE for both sweeps — one grant read per request.
     try:
         _granted_entity_ids = _granted_store_entity_ids(auth)
     except Exception as e:  # noqa: BLE001 — a lost grant read must not lose the sweep

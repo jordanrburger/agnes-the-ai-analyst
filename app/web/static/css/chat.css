@@ -7448,11 +7448,6 @@ span.cloud-chat-cite-ref.is-dead {
 .msg-image-link { overflow-wrap: anywhere; }
 .chat-page-body .vc-bar { top: 16px; bottom: auto; }
 
-/* ---- Agent conversation (named agent = one ongoing conversation) -----------
-   One slot the agent-conversation island fills: a header above the thread.
-   The agent panel is docked by the Agents page, outside this frame. The slot
-   is empty until chat.js sets body[data-agent-conversation], so a plain chat
-   is unchanged. */
 #agent-conv-header:empty { display: none; }
 body[data-agent-conversation] .cloud-chat-thread-header { display: none; }
 html[data-ui-layout="rail"] .cloud-chat-shell.has-thread #agent-conv-header {

@@ -267,11 +267,6 @@ def test_remove_a_files_row_not_in_stack_is_idempotent_200(client):
     assert r.json()["row"]["access"]["member"] is False
 
 
-# ---------------------------------------------------------------------------
-# `skill` — store install/uninstall
-# ---------------------------------------------------------------------------
-
-
 def test_add_then_remove_a_store_entity(client):
     store_kind = wire_kind = "skill"
     entity_id = _seed_store_entity(store_kind, "analyst1")

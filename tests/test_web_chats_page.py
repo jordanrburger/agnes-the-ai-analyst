@@ -165,8 +165,11 @@ class TestTheAgentCell:
         _enable_chat(web_client, monkeypatch)
         self._agent(web_client, id="agt_dh", name="Delivery Health", slug="delivery-health")
         sid = _seed(web_client, title="Q3 churn", agent_id="agt_dh")
+        orphan = _seed(web_client, title="Lost agent", agent_id="agt_missing")
 
-        assert f'data-item-id="{sid}"' not in web_client.get("/_legacy/chats", cookies=admin_cookie).text
+        page = web_client.get("/_legacy/chats", cookies=admin_cookie).text
+        assert f'data-item-id="{sid}"' not in page
+        assert f'data-item-id="{orphan}"' not in page
 
     def test_a_named_agent_link_opens_on_the_agents_page(self, web_client, admin_cookie, monkeypatch):
         _enable_chat(web_client, monkeypatch)
@@ -175,9 +178,13 @@ class TestTheAgentCell:
 
         by_agent = web_client.get("/chat?agent=delivery-health", cookies=admin_cookie, follow_redirects=False)
         by_session = web_client.get(f"/chat?session={sid}", cookies=admin_cookie, follow_redirects=False)
+        asking = web_client.get(
+            "/chat?agent=delivery-health&q=Why%20did%20churn%20rise%3F", cookies=admin_cookie, follow_redirects=False
+        )
 
         assert by_agent.headers["location"] == "/agents?open=agt_dh"
         assert by_session.headers["location"] == "/agents?open=agt_dh"
+        assert asking.headers["location"] == "/agents?open=agt_dh&ask=Why%20did%20churn%20rise%3F"
 
     def test_an_earlier_conversation_carries_its_session_to_the_agents_page(
         self, web_client, admin_cookie, monkeypatch
@@ -1360,7 +1367,6 @@ class TestMutationResponsesAreTyped:
 
 
 class TestChatsPageScript:
-
     def test_every_mutation_refreshes_the_rail(self):
         """The rail sits BESIDE this page and lists the same conversations, so
         anything that moves here has to move there. It did not: an archived
@@ -1446,7 +1452,6 @@ class TestChatsPageScript:
 
 
 class TestNothingIsUnreachable:
-
     def test_the_count_has_a_control_behind_it(self):
         """ "7 of 27" is a filter's readout; without something to click it reads
         as a fault. The way into the archived view sits beside the number that
@@ -1476,7 +1481,6 @@ class TestNothingIsUnreachable:
 
 
 class TestRailWorkingSet:
-
     def test_chats_row_is_active_on_the_page_it_leads_to(self, web_client, admin_cookie, monkeypatch):
         """`.on` in the rail means "you are looking at this". /chats is a
         destination like Library or Agents, so it takes the tint there — and only
