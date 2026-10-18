@@ -271,7 +271,7 @@ def library_list(
 def library_show(
     kind: str = typer.Argument(
         ...,
-        help="data_package | memory_domain | files | data_app | data_app_table | recipe | skill | plugin | agent_template | mcp_source",
+        help="data_package | memory_domain | files | data_app | data_app_table | recipe | skill | plugin | mcp_source",
     ),
     item_id: str = typer.Argument(..., help="The row id from `agnes library list`"),
     as_json: bool = typer.Option(False, "--json", help="Emit the server body verbatim"),

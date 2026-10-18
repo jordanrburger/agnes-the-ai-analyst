@@ -11,6 +11,7 @@ struct RailItem: Identifiable, Equatable {
   let title: String
   let systemImage: String
   let target: RailTarget
+  var hint: String? = nil
 
   var opensInBrowser: Bool {
     if case .browser = target { return true }
@@ -19,6 +20,7 @@ struct RailItem: Identifiable, Equatable {
 }
 
 enum RailSection: String, Identifiable, Equatable {
+  case agents
   case chats
 
   var id: String { rawValue }
@@ -41,24 +43,21 @@ enum RailLayout {
     return identity.features.state(capability) != .off
   }
 
-  static func primary(for identity: AccountIdentity?) -> [RailItem] {
+  static func primary(
+    for identity: AccountIdentity?, inboxAvailability: CLIFeatureAvailability = .unknown,
+    artifacts: CLIFeatureAvailability = .unknown
+  ) -> [RailItem] {
     var items: [RailItem] = []
     if AppModel.Destination.chat.isVisible(for: identity) {
       items.append(
         RailItem(
           id: "new-chat", title: Vocabulary.railNewChat, systemImage: "plus", target: .newChat))
     }
-    if browserLinkVisible(.canNotifications, for: identity) {
-      items.append(
-        RailItem(
-          id: "inbox", title: Vocabulary.railInbox, systemImage: "bell",
-          target: .browser(path: Vocabulary.Path.inbox)))
+    if let inbox = inboxItem(for: identity, availability: inboxAvailability) {
+      items.append(inbox)
     }
-    if browserLinkVisible(.canArtifacts, for: identity) {
-      items.append(
-        RailItem(
-          id: "artifacts", title: Vocabulary.railArtifacts, systemImage: artifactsSymbol,
-          target: .browser(path: Vocabulary.Path.artifacts)))
+    if let artifactsItem = artifactsItem(for: identity, cli: artifacts) {
+      items.append(artifactsItem)
     }
     if let agents = agentsItem(for: identity) {
       items.append(agents)
@@ -82,6 +81,49 @@ enum RailLayout {
     return items
   }
 
+  static let inboxItemID = "inbox"
+
+  private static func inboxItem(
+    for identity: AccountIdentity?, availability: CLIFeatureAvailability
+  ) -> RailItem? {
+    guard let identity else { return nil }
+    switch identity.features.state(.canNotifications) {
+    case .on where availability == .needsUpdate:
+      return RailItem(
+        id: inboxItemID, title: Vocabulary.railInbox, systemImage: "bell",
+        target: .browser(path: Vocabulary.Path.inbox), hint: Vocabulary.railInboxCliUpdateHint)
+    case .on:
+      return RailItem(
+        id: inboxItemID, title: Vocabulary.railInbox, systemImage: "bell", target: .native(.inbox))
+    case .unknown:
+      return RailItem(
+        id: inboxItemID, title: Vocabulary.railInbox, systemImage: "bell",
+        target: .browser(path: Vocabulary.Path.inbox))
+    case .off:
+      return nil
+    }
+  }
+
+  static let artifactsItemID = "artifacts"
+
+  private static func artifactsItem(
+    for identity: AccountIdentity?, cli: CLIFeatureAvailability
+  ) -> RailItem? {
+    guard let identity else { return nil }
+    switch identity.features.state(.canArtifacts) {
+    case .on where cli == .available:
+      return RailItem(
+        id: artifactsItemID, title: Vocabulary.railArtifacts, systemImage: artifactsSymbol,
+        target: .native(.artifacts))
+    case .on, .unknown:
+      return RailItem(
+        id: artifactsItemID, title: Vocabulary.railArtifacts, systemImage: artifactsSymbol,
+        target: .browser(path: Vocabulary.Path.artifacts))
+    case .off:
+      return nil
+    }
+  }
+
   private static func agentsItem(for identity: AccountIdentity?) -> RailItem? {
     guard let identity else { return nil }
     switch identity.features.state(.canAgentProfiles) {
@@ -99,7 +141,11 @@ enum RailLayout {
   }
 
   static func sections(for identity: AccountIdentity?) -> [RailSection] {
-    AppModel.Destination.chats.isVisible(for: identity) ? [.chats] : []
+    guard AppModel.Destination.chats.isVisible(for: identity) else { return [] }
+    guard let identity, identity.features.state(.canAgentConversations) != .off else {
+      return [.chats]
+    }
+    return [.agents, .chats]
   }
 
   static func accountMenu(for identity: AccountIdentity?) -> [[AccountMenuItem]] {

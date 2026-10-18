@@ -37,8 +37,6 @@ public final class ChatSessionController {
     case failed(String)
   }
 
-  /// `HELLO.capabilities` this client depends on. Availability of an op, not a
-  /// claim that this client implements it (approvals stay off in this revision).
   static let requiredCapabilities: Set<String> = ["send", "cancel", "exit"]
   static let supportedProtocolMajor = 1
 

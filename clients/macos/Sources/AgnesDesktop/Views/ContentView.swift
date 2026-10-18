@@ -12,6 +12,9 @@ struct ContentView: View {
   @ObservedObject private var agents: AgentsBrowseModel
   @ObservedObject private var chats: ChatsBrowseModel
   @ObservedObject private var chatDashboard: ChatDashboardModel
+  @ObservedObject private var agentConversations: AgentConversationsModel
+  @ObservedObject private var inbox: InboxModel
+  @ObservedObject private var artifacts: ArtifactsModel
   @StateObject private var coordinator: RefreshCoordinator
   /// The actual `NSWindow` hosting this view, captured via
   /// `WindowAccessor` below — never assumed from the window's `id`/title
@@ -29,6 +32,9 @@ struct ContentView: View {
     agents = workspace.agents
     chats = workspace.chats
     chatDashboard = workspace.dashboard
+    agentConversations = workspace.agentConversations
+    inbox = workspace.inbox
+    artifacts = workspace.artifacts
     // Spec 3.9: one coordinator owns every refresh trigger (foreground, the
     // visible timer, a mutation, a browser jump returning focus, a
     // workspace change) so no screen has to invent its own — see
@@ -36,12 +42,16 @@ struct ContentView: View {
     _coordinator = StateObject(
       wrappedValue: RefreshCoordinator(
         account: account, library: workspace.library, agents: workspace.agents,
-        chats: workspace.chats, dashboard: workspace.dashboard, chat: chat, app: model))
+        chats: workspace.chats, dashboard: workspace.dashboard, chat: chat, app: model,
+        agentConversations: workspace.agentConversations, inbox: workspace.inbox,
+        artifacts: workspace.artifacts))
   }
 
   var body: some View {
     HStack(spacing: 0) {
-      RailView(app: model, chat: chat, account: account, coordinator: coordinator)
+      RailView(
+        app: model, chat: chat, account: account, coordinator: coordinator,
+        agentConversations: agentConversations, inbox: inbox, artifacts: artifacts)
       Divider().overlay(AgnesTheme.border)
 
       Group {
@@ -63,6 +73,9 @@ struct ContentView: View {
       chats.onAuthenticationFailure = { error in account.handle(error) }
       // The fourth browse model gets the same wiring.
       chatDashboard.onAuthenticationFailure = { error in account.handle(error) }
+      agentConversations.onAuthenticationFailure = { error in account.handle(error) }
+      inbox.onAuthenticationFailure = { error in account.handle(error) }
+      artifacts.onAuthenticationFailure = { error in account.handle(error) }
       coordinator.attach()
       await model.bootstrap()
       await account.bootstrap(executable: model.executableURL)
@@ -114,13 +127,23 @@ struct ContentView: View {
   private var detail: some View {
     switch model.selectedDestination {
     case .chat:
-      ChatView(model: chat, app: model, account: account, dashboard: chatDashboard)
+      ChatView(
+        model: chat, app: model, account: account, dashboard: chatDashboard,
+        agentConversations: agentConversations)
     case .library:
       LibraryView(model: library, app: model, account: account)
     case .agents:
-      AgentsView(model: agents, app: model, chat: chat, account: account)
+      AgentsView(
+        model: agents, app: model, chat: chat, account: account,
+        agentConversations: agentConversations)
     case .chats:
       ChatsView(model: chats, app: model, chat: chat, account: account)
+    case .inbox:
+      InboxView(
+        model: inbox, app: model, chat: chat, account: account,
+        agentConversations: agentConversations)
+    case .artifacts:
+      ArtifactsView(model: artifacts, app: model, account: account)
     }
   }
 }

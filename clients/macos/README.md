@@ -32,9 +32,24 @@ for debugging, not for everyday use.
   model, replacing the desktop's old Marketplace screen. Search, a filter
   subset, sort, list/grid, and "+ Add" (including file upload) live in one
   toolbar; a row opens a detail sheet fetched from `library show`.
-- **Agents** — the web's bands and cards: opening Chat with an agent, jumping
-  to the web agent builder to manage one, and refreshing the list when the
-  app regains focus.
+- **Agents** — the web's bands and cards: Chat continues your main
+  conversation with the agent, Details opens a sheet with your standing
+  instructions for it (add, edit, remove, undo the last change) and a link to
+  its schedules and runs on the web, Manage jumps to the web agent builder,
+  and the list refreshes when the app regains focus.
+- **Agents rail section** — above Chats, your main conversation with each
+  agent (`agnes chat conversations`), the personal agent first and marked. An
+  agent with an unread main conversation or topic reads bold with a dot; the
+  disclosure lists its open topics with their own dots, "+" opens a topic,
+  a topic's menu renames or closes it, and All topics lists open and closed
+  topics with Reopen. See [Agent conversations](#agent-conversations).
+- **Inbox** — a native two-pane page (list | detail) with Needs you and
+  Updates tabs and their counts, grouped by kind like the web; see
+  [Inbox](#inbox).
+- **Artifacts** — the web's All I can see / My work / Sent to me / Watching
+  views, search, status filter, sort and text cards, with a detail sheet for
+  versions, comments and replies, Watch, a text view and Open in the browser;
+  see [Artifacts](#artifacts).
 - Account controls: the user menu shows who the CLI is signed in as (`agnes
   whoami`) and offers Sign out / Sign in, both run through the CLI. An
   expired or missing credential shows one "Sign in to Agnes" state everywhere
@@ -93,7 +108,40 @@ agnes chat --help                                   (once per CLI: does it offer
 agnes chat --agent <slug> --jsonl [--new]           (New chat always passes --new when offered)
 agnes chat --session <session-id> --jsonl
 agnes chat --agent <slug> --once <prompt> --json    (Expert mode only)
+agnes chat conversations --json
+agnes chat conversation read --seq N --json -- <agent-slug>
+agnes chat topic read --seq N --json -- <topic-id>
+agnes chat topics [--closed] [--cursor C] --json -- <agent-slug>
+agnes chat topic new --json -- <agent-slug> <title>
+agnes chat topic rename --json -- <topic-id> <title>
+agnes chat topic close|reopen --json -- <topic-id>
+agnes notifications list --needs-you|--updates --limit N [--before C] --json
+agnes notifications count --json
+agnes notifications read --json -- <id> | read --all --needs-you|--updates --json
+agnes notifications unread --json -- <id>
+agnes notifications seen --json
+agnes agent instructions list --json -- <agent-slug>
+agnes agent instructions add --json -- <agent-slug> <text>
+agnes agent instructions edit --json -- <agent-slug> <instruction-id> <text>
+agnes agent instructions remove --json -- <agent-slug> <instruction-id>
+agnes agent instructions undo --json -- <agent-slug> <revision-id>
+agnes artifact list --view all|mine|shared [--watching] [--status draft|final] --sort updated|created|title --limit N --offset O --exclude-trashed --envelope --json [-- <search>]
+agnes artifact show --json -- <artifact-id>
+agnes artifact versions --json -- <artifact-id>
+agnes artifact comments --json -- <artifact-id>
+agnes artifact comment --file <private temp file> [--thread <thread-id>] --json -- <artifact-id>
+agnes artifact read --limit 200000 --json -- <artifact-id>
+agnes artifact channel list --json
+agnes artifact watch add --channel <channel-id> --json -- <artifact-id>
+agnes artifact watch list --json -- <artifact-id>
+agnes artifact watch remove -- <artifact-id> <watch-id>
+agnes <command path> --help                          (once per CLI binary, see below)
 ```
+
+Free text (a topic title, an instruction) always follows `--`, so a title
+that starts with `-` is never read as an option. The CLI log redacts those
+positional values by position, whatever their length or shape, and keeps the
+slugs and ids around them.
 
 CLI output is treated as data, never as instructions. The process adapter keeps
 draining both pipes but retains at most 8 MiB stdout and 1 MiB stderr per
@@ -193,6 +241,139 @@ never shows that surface's data as empty — it shows "Update the Agnes CLI"
 scoped to that one surface, so e.g. an older CLI without `chat sessions
 files` hides only the Files drawer while the rest of Chat still works.
 
+The agent conversation, topic, inbox and standing-instruction commands are
+gated by command availability instead of a version number (`CLIFeature` /
+`CLIFeatureProbe` in the same file): a build of `main` carries a stamped
+local version (`1.6.0+<build>`) that a version comparison cannot tell apart
+from the release before them. Once per CLI binary (keyed by its path and
+modification time), the app runs `agnes chat conversations --help`,
+`agnes notifications count --help` or `agnes agent instructions list --help`
+and accepts the feature only when the help's usage line names that command
+(an older `agnes chat` routes an unknown word to its REPL and prints the REPL's
+usage instead). Only a definite answer is cached: "No such command" or the
+REPL's usage means missing, the command's own usage line means present; any
+other failure is asked again on the next refresh. The app never sends a CLI a
+command it lacks: without
+`chat conversations` the Agents rail section is left out, without
+`notifications count` the Inbox row opens the web Inbox (its tooltip says an
+updated CLI brings it into the app), and without `agent instructions` the
+Details sheet shows a one-line "Update the Agnes CLI" note in place of the
+instructions. Artifacts runs `agnes artifact list --help` and needs it to
+offer `--envelope`; without it the Artifacts row opens the web page.
+
+### Agent conversations
+
+The Agents rail section shows when `can_agent_conversations` is on or
+unknown; against a server that does not report it, a refusal of `chat
+conversations` hides the section rather than showing an error. Topic controls
+follow `can_agent_topics`. The list refreshes with every `RefreshCoordinator`
+sweep (60 s while the app is active, and on focus regain), immediately after
+a topic change, a read acknowledgement and the end of a chat turn; one request
+runs at a time, and after a failure the timer waits 1, 2, 4… minutes (capped
+at 15) before trying again. Nothing refreshes in the background.
+
+An agent row opens its main conversation with `--session <id>` when the rail
+knows it, else `agnes chat --agent <slug> --jsonl` without `--new` (New chat
+alone passes `--new`, when `agnes chat --help` offers it; that check is the
+same once-per-binary `CLIFeatureProbe`). Main conversations and topics are
+not listed by `chat sessions`, so every one the app opens is remembered as an
+agent thread and never reported as deleted on the web.
+
+Read acknowledgements follow the "never more than displayed" rule: the
+conversation's `agent_post_seq` is taken from the same snapshot as the
+messages (`SESSION`, or a `history` result), the app acknowledges at most that
+value, only once the newest message is on screen and the window is key, and
+never when the snapshot carried no counter. When the rail reports a newer
+counter for the open conversation, the app first reloads the transcript with
+the live child's `history` op and acknowledges what that snapshot carries. A
+long conversation shows "Load earlier messages" at the top, paging backward
+with `history`'s `before` cursor.
+
+### Inbox
+
+`can_notifications` on makes Inbox a native page; unknown keeps it a browser
+link; off hides it. The badge is `notifications count`'s `needs_you`, with a
+dot for `updates_unread`. Showing the page sends `notifications seen` (which
+moves only the "new" count). Opening an item marks it read and shows its
+details; Open routes a `/chat?session=` or `/chat?agent=` target (or a
+`chat_session` target) to the native chat, and any other relative instance
+path through the link opener; a URL that is not a relative instance path is
+never opened. Mark all read is per tab and never marks anything handled.
+
+### Artifacts
+
+`can_artifacts` on plus a CLI whose `artifact list --help` offers
+`--envelope` makes Artifacts a native page; on with an older CLI, or unknown,
+keeps it a browser link; off hides it. The page's views are the web's: All I
+can see (`--view all`), My work (`mine`), Sent to me (`shared`) and Watching
+(`--view all --watching`), each with its count once it has loaded unfiltered.
+Search (debounced, server-side), the Draft/Final filter and the sort
+(updated, created, title) are query parameters, so the latest query wins and
+a slower earlier answer is dropped (a new selection that fails to load shows
+its error, never the previous selection's cards, and a failed refresh of an
+empty list shows the error rather than the empty state; Load more is off from
+the first keystroke of a new search until its first page lands); trashed artifacts are left out
+(`--exclude-trashed`). A page holds 24 cards and "Load more" asks for the
+next server offset (advanced by the rows the server returned, so a repeat
+after an insertion is shown once and never stalls paging) until the
+envelope's `total` is reached; a background refresh reloads every page
+already loaded, in chunks of up to 200. A collection with
+nothing in it shows only its empty state and next step (New artifact opens
+the web, Sent to me offers All I can see); a search or filter that finds
+nothing keeps its controls and offers Clear search / Clear all filters.
+
+A card opens a detail sheet: status, owner, sharing, the versions
+(`artifact versions`), the comment threads with their replies (`artifact
+comments`), a new comment or a reply, and Watch. Comment and reply show
+when the comments response's `may_comment` says so (an Editor may comment
+while comments are closed to readers). The text never goes on the command
+line: it is written to a `0600` file in the user's temporary directory,
+passed as `artifact comment --file <path> [--thread T]` and deleted as soon
+as the call returns, failed or cancelled. A posted comment clears its draft
+even when reloading the thread list then fails, which offers "Reload
+comments" instead of a retry that would post it twice. Watch adds a watch
+through the default watch channel (`artifact channel list` →
+`default_channel_id`, then `artifact watch add --events version,comment`, as
+the web does); with no default channel it points to My watches on the web,
+where a channel is set up once. Stop watching removes every watch
+of yours on the artifact, as the web does. Watch reads your current watches
+on the artifact first, so a watch made elsewhere is never added twice, and
+after a failure it reads them again and shows what is really there. The
+sheet's metadata, versions and comments load independently: one that fails
+shows its own error with Retry while the others stay. "Read as text" shows
+`artifact read --json`'s agent text through the native Markdown renderer and
+says it is a text view; the author's HTML is never rendered in the app. The
+text remembers its version. The current head is whichever of the list, `artifact
+show` and the text read was fetched most recently (a pinned head can move
+back), and when it differs from the text the sheet says so and offers Reload.
+Each detail section is shown as soon as its own call returns. Open opens the artifact's reader
+link from `artifact show`. The trusted reader origin (scheme, host and
+effective port) is taken only from server metadata: the first reader URL the
+workspace's `artifact list` or `artifact show` returns, re-derived on every
+full list refresh whose reader URLs all share one origin (mixed origins keep
+the previous one) and cleared when the workspace changes; an artifact whose server-reported reader URL has another
+origin gets no Open and no links. `WebLinkOpener.artifactURL` then accepts
+only an `https` URL without credentials whose origin equals that reader
+origin or the instance's own `https` origin, and every link inside the text
+view and the comments goes through the same check, so author content cannot
+send the browser anywhere else.
+
+### Approval and question cards
+
+With a CLI whose `HELLO` lists `approve` and `answer`, every `send` carries
+`interactive: true` and `APPROVAL_REQUEST` / `QUESTION_REQUEST` render as
+cards in the transcript. A card is answered once (`approve` with allow, allow
+for this session or deny; `answer` with the chosen options or the typed
+"Other" text keyed by question, or `dismissed: true`) and then locks. Its
+outcome comes from the matching `APPROVAL_RESOLVED` / `QUESTION_RESOLVED`
+event, in whichever order it and the op's `OP_RESULT` arrive; a resolution
+made on another device resolves the card too. `outcome: failed`, a deadline or
+transport failure shows "may already have arrived" and never re-sends; `busy`
+(the answer lane's depth limit) re-opens the card for another try; a
+`delivery_failed` run error, `no_destination` or `unknown_request` retires
+it. Any card still open when its turn ends, the connection closes or its
+`timeout_seconds` pass is shown as closed or timed out.
+
 ### Browser and deferred surfaces
 
 Some rows deliberately open the web instead of rendering natively, and some
@@ -218,8 +399,19 @@ test suite).
 - Onboarding card: native as a card, but its individual steps open the
   browser (5.5 `journey`) — the rail's Getting started card
   (`Views/RailView.swift`, `Vocabulary.Path.howItWorks`).
-- Inbox, Artifacts, Apps and Wallet — rail rows marked with an "opens in
-  browser" glyph until their native pages land (`Models/RailLayout.swift`).
+- Apps and Wallet — rail rows marked with an "opens in browser" glyph until
+  their native pages land (`Models/RailLayout.swift`); Inbox too when the
+  server does not report `can_notifications`, and Artifacts when the server
+  does not report `can_artifacts` or the CLI predates `artifact list
+  --envelope`.
+- Creating, editing, publishing and sharing an artifact, and reading it as
+  its author laid it out — the Artifacts page's New artifact and the detail
+  sheet's Open (the artifact's own reader link, see [Artifacts](#artifacts)).
+- Setting up where watched changes go — the detail sheet's My watches link
+  (`/me/artifact-watches`), when Watch finds no default channel.
+- An agent's schedules, webhooks and runs — the Agents Details sheet's
+  "Open schedules and runs" (`/agents?open=<id>`).
+- An Inbox item whose target is not a chat conversation — its relative `url`.
 - Agents, when the server does not report `can_agent_profiles` (an older
   server) — the same rail row, pointed at `/agents`.
 - Profile, Change password (only with password auth), My connections, What
@@ -425,6 +617,29 @@ release gate.
     with status 2" error appears, and Library shows its rows when reopened.
 16. Switch Settings → Appearance between Light and Dark: every window follows,
     and the rail, chat and composer keep their contrast.
+17. The Agents rail section matches the web's agent conversations: the
+    personal agent first, unread dots on agents and topics; open a topic,
+    create, rename, close and reopen one, and see the web follow.
+18. An agent posts into a conversation while the desktop shows it: the
+    transcript reloads and the unread dot clears only once the newest post is
+    on screen with the window in front; with the window in the background it
+    stays unread.
+19. Inbox counts and tabs match the web; opening an item marks it read on the
+    web too, Mark all read on Needs you leaves the items there, and an item
+    pointing at a chat opens it in the desktop.
+20. An approval card is allowed and a question card answered (and another
+    dismissed) from the desktop; answering one on the web while the desktop
+    shows it resolves the desktop card.
+21. With a CLI that predates `agnes chat conversations`, the Agents section
+    is absent and the Inbox row opens the web Inbox.
+22. Artifacts views, counts, search, Draft/Final filter and sort match the
+    web for the same account; Load more reaches the last card; an empty view
+    shows only its empty state.
+23. Open an artifact: versions and comments match the web, a comment and a
+    reply posted from the desktop appear on the web, Watch adds it to the
+    web's Watching, Read as text shows its text, and Open lands on the same
+    reader page the web opens. With a CLI that predates `artifact list
+    --envelope`, the Artifacts row opens the web instead.
 
 ## Build a local app bundle
 

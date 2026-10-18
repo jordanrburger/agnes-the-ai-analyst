@@ -85,7 +85,7 @@ final class ChatParitySurfaceTests: XCTestCase {
     await model.askAgain()
     await waitUntil { self.model.turn.isActive }
     let sends = runner.sentCommands().compactMap { command -> String? in
-      if case .send(_, let input) = command { return input } else { return nil }
+      if case .send(_, let input, _) = command { return input } else { return nil }
     }
     XCTAssertEqual(sends, ["what is revenue", "what is revenue"])
     XCTAssertTrue(
@@ -282,7 +282,7 @@ final class ChatParitySurfaceTests: XCTestCase {
 
     XCTAssertEqual(model.selectedConversationID, "s1")
     let sends = runner.sentCommands().compactMap { command -> String? in
-      if case .send(_, let input) = command { return input } else { return nil }
+      if case .send(_, let input, _) = command { return input } else { return nil }
     }
     XCTAssertEqual(sends, ["Show revenue"])
   }
@@ -312,7 +312,7 @@ final class ChatParitySurfaceTests: XCTestCase {
     XCTAssertEqual(cli.agentCardsCallCount, 1)
     XCTAssertEqual(model.selectedConversationID, "s1")
     let sends = runner.sentCommands().compactMap { command -> String? in
-      if case .send(_, let input) = command { return input } else { return nil }
+      if case .send(_, let input, _) = command { return input } else { return nil }
     }
     XCTAssertEqual(sends, ["Show revenue"])
   }
@@ -339,7 +339,7 @@ final class ChatParitySurfaceTests: XCTestCase {
 
     XCTAssertEqual(runner.startCount, 1, "only the selected conversation started")
     let sends = runner.sentCommands().compactMap { command -> String? in
-      if case .send(_, let input) = command { return input } else { return nil }
+      if case .send(_, let input, _) = command { return input } else { return nil }
     }
     XCTAssertEqual(sends, [], "the waiting first message must not land in the other conversation")
     XCTAssertEqual(model.selectedConversationID, "s1")
@@ -376,7 +376,7 @@ final class ChatParitySurfaceTests: XCTestCase {
 
     XCTAssertEqual(model.selectedConversationID, "s1")
     let sends = runner.sentCommands().compactMap { command -> String? in
-      if case .send(_, let input) = command { return input } else { return nil }
+      if case .send(_, let input, _) = command { return input } else { return nil }
     }
     XCTAssertEqual(sends, ["How did revenue do?"])
     XCTAssertEqual(model.currentState.draft, "")

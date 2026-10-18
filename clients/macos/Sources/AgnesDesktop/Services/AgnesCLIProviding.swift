@@ -71,6 +71,43 @@ public protocol AgnesCLIProviding: Sendable {
   func agentCards(executable: URL) async throws -> [AgentCard]
   func chatHelpText(executable: URL) async throws -> String
   func search(executable: URL, term: String, limit: Int) async throws -> SearchResponse
+
+  func commandAvailable(executable: URL, path: [String]) async throws -> Bool
+  func agentConversations(executable: URL) async throws -> [AgentConversationRow]
+  func agentThreads(executable: URL, agentSlug: String, closed: Bool, cursor: String?) async throws
+    -> AgentThreadPage
+  func createTopic(executable: URL, agentSlug: String, title: String) async throws -> AgentThreadRow
+  func renameTopic(executable: URL, topicID: String, title: String) async throws
+  func setTopicClosed(executable: URL, topicID: String, closed: Bool) async throws
+  func markThreadRead(executable: URL, target: AgentThreadTarget, seq: Int) async throws
+  func notifications(executable: URL, section: InboxSection, before: String?, limit: Int)
+    async throws -> NotificationPage
+  func notificationCounts(executable: URL) async throws -> NotificationCounts
+  func markNotificationRead(executable: URL, id: String) async throws
+  func markNotificationUnread(executable: URL, id: String) async throws
+  func markAllNotificationsRead(executable: URL, section: InboxSection) async throws
+  func markNotificationsSeen(executable: URL) async throws
+  func standingInstructions(executable: URL, agentSlug: String) async throws
+    -> StandingInstructionList
+  func addStandingInstruction(executable: URL, agentSlug: String, text: String) async throws
+    -> StandingInstructionChange
+  func editStandingInstruction(executable: URL, agentSlug: String, instructionID: String, text: String)
+    async throws -> StandingInstructionChange
+  func removeStandingInstruction(executable: URL, agentSlug: String, instructionID: String)
+    async throws -> StandingInstructionChange
+  func undoStandingInstruction(executable: URL, agentSlug: String, revisionID: String) async throws
+
+  func commandHelpText(executable: URL, path: [String]) async throws -> String
+  func artifactList(executable: URL, query: ArtifactQuery) async throws -> ArtifactPage
+  func artifactShow(executable: URL, id: String) async throws -> ArtifactDetail
+  func artifactVersions(executable: URL, id: String) async throws -> [ArtifactVersionRow]
+  func artifactComments(executable: URL, id: String) async throws -> ArtifactComments
+  func postArtifactComment(executable: URL, id: String, body: String, thread: String?) async throws
+  func artifactText(executable: URL, id: String) async throws -> ArtifactText
+  func artifactDefaultWatchChannel(executable: URL) async throws -> String?
+  func watchArtifact(executable: URL, id: String, channelID: String) async throws
+  func artifactWatchIDs(executable: URL, id: String) async throws -> [String]
+  func unwatchArtifact(executable: URL, id: String, watchID: String) async throws
 }
 
 extension AgnesCLIProviding {
@@ -494,6 +531,231 @@ public final class AgnesCLIClient: AgnesCLIProviding, @unchecked Sendable {
     return try AgnesCLIOutputParser.parseSearch(output.standardOutput)
   }
 
+  public func commandAvailable(executable: URL, path: [String]) async throws -> Bool {
+    let output: AgnesCLIProcessOutput
+    do {
+      output = try await run(executable: executable, arguments: path + ["--help"])
+    } catch AgnesCLIError.typed(let code, let message)
+      where code == AgnesCLIError.commandUnavailableCode && message.contains("No such command")
+    {
+      return false
+    }
+    let usageLines = output.standardOutput.split(separator: "\n").filter { $0.contains("Usage:") }
+    let usage = " " + path.joined(separator: " ") + " "
+    if usageLines.contains(where: { ($0 + " ").contains(usage) }) { return true }
+    if usageLines.contains(where: { $0.contains(" _repl ") }) { return false }
+    throw AgnesCLIError.typed(
+      code: Self.probeInconclusiveCode, message: "The help output named no command.")
+  }
+
+  static let probeInconclusiveCode = "probe_inconclusive"
+
+  public func agentConversations(executable: URL) async throws -> [AgentConversationRow] {
+    let output = try await run(
+      executable: executable, arguments: ["chat", "conversations", "--json"])
+    return try AgnesCLIOutputParser.parseAgentConversations(output.standardOutput)
+  }
+
+  public func agentThreads(
+    executable: URL, agentSlug: String, closed: Bool, cursor: String?
+  ) async throws -> AgentThreadPage {
+    var arguments = ["chat", "topics"]
+    if closed { arguments.append("--closed") }
+    if let cursor { arguments += ["--cursor", cursor] }
+    arguments += ["--json", "--", agentSlug]
+    let output = try await run(executable: executable, arguments: arguments)
+    return try AgnesCLIOutputParser.parseAgentThreads(output.standardOutput)
+  }
+
+  public func createTopic(executable: URL, agentSlug: String, title: String) async throws
+    -> AgentThreadRow
+  {
+    let output = try await run(
+      executable: executable,
+      arguments: ["chat", "topic", "new", "--json", "--", agentSlug, title])
+    return try AgnesCLIOutputParser.parseAgentThread(output.standardOutput)
+  }
+
+  public func renameTopic(executable: URL, topicID: String, title: String) async throws {
+    _ = try await run(
+      executable: executable,
+      arguments: ["chat", "topic", "rename", "--json", "--", topicID, title])
+  }
+
+  public func setTopicClosed(executable: URL, topicID: String, closed: Bool) async throws {
+    _ = try await run(
+      executable: executable,
+      arguments: ["chat", "topic", closed ? "close" : "reopen", "--json", "--", topicID])
+  }
+
+  public func markThreadRead(executable: URL, target: AgentThreadTarget, seq: Int) async throws {
+    precondition(seq >= 0, "markThreadRead(seq:) must not be negative, got \(seq)")
+    let arguments: [String]
+    switch target {
+    case .main(let slug):
+      arguments = ["chat", "conversation", "read", "--seq", String(seq), "--json", "--", slug]
+    case .topic(let topicID):
+      arguments = ["chat", "topic", "read", "--seq", String(seq), "--json", "--", topicID]
+    }
+    _ = try await run(executable: executable, arguments: arguments)
+  }
+
+  public func notifications(
+    executable: URL, section: InboxSection, before: String?, limit: Int
+  ) async throws -> NotificationPage {
+    precondition(limit > 0, "notifications(limit:) must be positive, got \(limit)")
+    var arguments = ["notifications", "list", section.cliFlag, "--limit", String(limit)]
+    if let before { arguments += ["--before", before] }
+    arguments.append("--json")
+    let output = try await run(executable: executable, arguments: arguments)
+    return try AgnesCLIOutputParser.parseNotifications(output.standardOutput)
+  }
+
+  public func notificationCounts(executable: URL) async throws -> NotificationCounts {
+    let output = try await run(
+      executable: executable, arguments: ["notifications", "count", "--json"])
+    return NotificationCounts.decode(try AgnesCLIOutputParser.parseValue(output.standardOutput))
+  }
+
+  public func markNotificationRead(executable: URL, id: String) async throws {
+    _ = try await run(
+      executable: executable, arguments: ["notifications", "read", "--json", "--", id])
+  }
+
+  public func markNotificationUnread(executable: URL, id: String) async throws {
+    _ = try await run(
+      executable: executable, arguments: ["notifications", "unread", "--json", "--", id])
+  }
+
+  public func markAllNotificationsRead(executable: URL, section: InboxSection) async throws {
+    _ = try await run(
+      executable: executable,
+      arguments: ["notifications", "read", "--all", section.cliFlag, "--json"])
+  }
+
+  public func markNotificationsSeen(executable: URL) async throws {
+    _ = try await run(executable: executable, arguments: ["notifications", "seen", "--json"])
+  }
+
+  public func standingInstructions(executable: URL, agentSlug: String) async throws
+    -> StandingInstructionList
+  {
+    let output = try await run(
+      executable: executable,
+      arguments: ["agent", "instructions", "list", "--json", "--", agentSlug])
+    return StandingInstructionList.decode(
+      try AgnesCLIOutputParser.parseValue(output.standardOutput))
+  }
+
+  public func addStandingInstruction(executable: URL, agentSlug: String, text: String) async throws
+    -> StandingInstructionChange
+  {
+    let output = try await run(
+      executable: executable,
+      arguments: ["agent", "instructions", "add", "--json", "--", agentSlug, text])
+    return try AgnesCLIOutputParser.parseInstructionChange(output.standardOutput)
+  }
+
+  public func editStandingInstruction(
+    executable: URL, agentSlug: String, instructionID: String, text: String
+  ) async throws -> StandingInstructionChange {
+    let output = try await run(
+      executable: executable,
+      arguments: ["agent", "instructions", "edit", "--json", "--", agentSlug, instructionID, text])
+    return try AgnesCLIOutputParser.parseInstructionChange(output.standardOutput)
+  }
+
+  public func removeStandingInstruction(
+    executable: URL, agentSlug: String, instructionID: String
+  ) async throws -> StandingInstructionChange {
+    let output = try await run(
+      executable: executable,
+      arguments: ["agent", "instructions", "remove", "--json", "--", agentSlug, instructionID])
+    return try AgnesCLIOutputParser.parseInstructionChange(output.standardOutput)
+  }
+
+  public func undoStandingInstruction(executable: URL, agentSlug: String, revisionID: String)
+    async throws
+  {
+    _ = try await run(
+      executable: executable,
+      arguments: ["agent", "instructions", "undo", "--json", "--", agentSlug, revisionID])
+  }
+
+  public func commandHelpText(executable: URL, path: [String]) async throws -> String {
+    try await run(executable: executable, arguments: path + ["--help"]).standardOutput
+  }
+
+  public func artifactList(executable: URL, query: ArtifactQuery) async throws -> ArtifactPage {
+    let output = try await run(executable: executable, arguments: query.cliArguments)
+    return try ArtifactPage.decode(AgnesCLIOutputParser.parseValue(output.standardOutput))
+  }
+
+  public func artifactShow(executable: URL, id: String) async throws -> ArtifactDetail {
+    let output = try await run(
+      executable: executable, arguments: ["artifact", "show", "--json", "--", id])
+    return try ArtifactDetail.decode(AgnesCLIOutputParser.parseValue(output.standardOutput))
+  }
+
+  public func artifactVersions(executable: URL, id: String) async throws -> [ArtifactVersionRow] {
+    let output = try await run(
+      executable: executable, arguments: ["artifact", "versions", "--json", "--", id])
+    return ArtifactVersionRow.decodeList(try AgnesCLIOutputParser.parseValue(output.standardOutput))
+  }
+
+  public func artifactComments(executable: URL, id: String) async throws -> ArtifactComments {
+    let output = try await run(
+      executable: executable, arguments: ["artifact", "comments", "--json", "--", id])
+    return ArtifactComments.decode(try AgnesCLIOutputParser.parseValue(output.standardOutput))
+  }
+
+  public func postArtifactComment(executable: URL, id: String, body: String, thread: String?)
+    async throws
+  {
+    let file = try PrivateTemporaryFile(contents: Data(body.utf8), suffix: ".md")
+    defer { file.remove() }
+    var arguments = ["artifact", "comment", "--file", file.url.path]
+    if let thread { arguments += ["--thread", thread] }
+    arguments += ["--json", "--", id]
+    _ = try await run(executable: executable, arguments: arguments)
+  }
+
+  public func artifactText(executable: URL, id: String) async throws -> ArtifactText {
+    let output = try await run(
+      executable: executable,
+      arguments: ["artifact", "read", "--limit", "200000", "--json", "--", id])
+    return ArtifactText.decode(try AgnesCLIOutputParser.parseValue(output.standardOutput))
+  }
+
+  public func artifactDefaultWatchChannel(executable: URL) async throws -> String? {
+    let output = try await run(
+      executable: executable, arguments: ["artifact", "channel", "list", "--json"])
+    let value = try AgnesCLIOutputParser.parseValue(output.standardOutput)
+    guard let id = value["default_channel_id"]?.stringValue, !id.isEmpty else { return nil }
+    return id
+  }
+
+  public func watchArtifact(executable: URL, id: String, channelID: String) async throws {
+    _ = try await run(
+      executable: executable,
+      arguments: [
+        "artifact", "watch", "add", "--channel", channelID, "--events", "version,comment", "--json",
+        "--", id,
+      ])
+  }
+
+  public func artifactWatchIDs(executable: URL, id: String) async throws -> [String] {
+    let output = try await run(
+      executable: executable, arguments: ["artifact", "watch", "list", "--json", "--", id])
+    let value = try AgnesCLIOutputParser.parseValue(output.standardOutput)
+    return (value["data"]?.arrayValue ?? []).compactMap { $0["id"]?.stringValue }
+  }
+
+  public func unwatchArtifact(executable: URL, id: String, watchID: String) async throws {
+    _ = try await run(
+      executable: executable, arguments: ["artifact", "watch", "remove", "--", id, watchID])
+  }
+
   /// Cancelling the awaiting task cancels this exact child. The one-shot
   /// read commands have no caller-owned request id to `cancel(requestID:)`
   /// with, so task cancellation is their only handle — without it, quitting
@@ -715,6 +977,60 @@ enum AgnesCLIOutputParser {
       pinned: value["pinned"]?.boolValue,
       archived: value["archived"]?.boolValue
     )
+  }
+
+  static func parseValue(_ text: String) throws -> JSONValue {
+    do {
+      return try JSONDecoder().decode(JSONValue.self, from: Data(text.utf8))
+    } catch {
+      throw AgnesCLIError.invalidJSON(error.localizedDescription)
+    }
+  }
+
+  static func parseAgentConversations(_ text: String) throws -> [AgentConversationRow] {
+    let value = try parseValue(text)
+    guard let rows = value["data"]?.arrayValue ?? value.arrayValue else {
+      throw AgnesCLIError.invalidJSON("expected {data: [...]} of agent conversations")
+    }
+    return AgentConversationRow.ordered(rows.compactMap(AgentConversationRow.decode))
+  }
+
+  static func parseAgentThreads(_ text: String) throws -> AgentThreadPage {
+    let value = try parseValue(text)
+    guard let rows = value["data"]?.arrayValue else {
+      throw AgnesCLIError.invalidJSON("expected {data: [...]} of topics")
+    }
+    let hasMore = value["has_more"]?.boolValue ?? false
+    return AgentThreadPage(
+      rows: rows.compactMap(AgentThreadRow.decode),
+      nextCursor: hasMore ? value["next_cursor"]?.stringValue : nil)
+  }
+
+  static func parseAgentThread(_ text: String) throws -> AgentThreadRow {
+    guard let row = AgentThreadRow.decode(try parseValue(text)) else {
+      throw AgnesCLIError.invalidJSON("topic has no session_id")
+    }
+    return row
+  }
+
+  static func parseNotifications(_ text: String) throws -> NotificationPage {
+    let value = try parseValue(text)
+    guard let items = value["items"]?.arrayValue else {
+      throw AgnesCLIError.invalidJSON("expected {items: [...]} of notifications")
+    }
+    return NotificationPage(
+      items: items.compactMap(NotificationItem.decode),
+      nextCursor: value["next_cursor"].flatMap { $0.isNull ? nil : $0.stringValue })
+  }
+
+  static func parseInstructionChange(_ text: String) throws -> StandingInstructionChange {
+    let value = try parseValue(text)
+    guard let id = value["instruction_id"]?.stringValue ?? value["id"]?.stringValue,
+      let revision = value["revision_id"]?.stringValue
+    else {
+      throw AgnesCLIError.invalidJSON("instruction change has no id or revision_id")
+    }
+    return StandingInstructionChange(instructionID: id, revisionID: revision)
   }
 
   static func parseAgentUsage(_ text: String) throws -> AgentUsage {

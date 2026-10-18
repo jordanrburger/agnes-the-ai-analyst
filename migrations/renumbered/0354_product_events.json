@@ -1,0 +1,7 @@
+{
+  "apply": [
+    "0354_agent_run_report",
+    "0355_agent_runs_stuck_dismissed"
+  ],
+  "stamp": "0356_product_events"
+}

@@ -8571,9 +8571,15 @@ def admin_agents_page(
     pool instead of blocking the event loop (Tier-1 convention,
     `tests/test_event_loop_offload_guard.py`).
     """
-    from app.services.admin_agents_inventory import build_inventory
+    from app.services.admin_agents_inventory import REACH_FACETS, build_inventory, reach_words
 
-    ctx = _build_context(request, user=user, inventory=build_inventory())
+    ctx = _build_context(
+        request,
+        user=user,
+        inventory=build_inventory(),
+        reach_words=reach_words,
+        reach_facets=list(REACH_FACETS.values()),
+    )
     return templates.TemplateResponse(request, "admin_agents.html", ctx)
 
 

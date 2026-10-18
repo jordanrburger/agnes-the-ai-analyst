@@ -1,7 +1,7 @@
 """product events: the outbox table, its delivery state and the MCP client names
 
-Revision ID: 0354_product_events
-Revises: 0353_channel_msg_mentions
+Revision ID: 0356_product_events
+Revises: 0355_agent_runs_stuck_dismissed
 Create Date: 2026-10-18
 """
 
@@ -13,8 +13,8 @@ import sqlalchemy as sa
 from alembic import op
 from sqlalchemy.dialects.postgresql import JSONB
 
-revision: str = "0354_product_events"
-down_revision: str | Sequence[str] | None = "0353_channel_msg_mentions"
+revision: str = "0356_product_events"
+down_revision: str | Sequence[str] | None = "0355_agent_runs_stuck_dismissed"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

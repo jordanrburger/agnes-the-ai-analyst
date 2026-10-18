@@ -38,6 +38,9 @@ public final class RefreshCoordinator: ObservableObject {
   private let chats: ChatsBrowseModel
   private let dashboard: ChatDashboardModel
   private let chat: ChatModel
+  private let agentConversations: AgentConversationsModel?
+  private let inbox: InboxModel?
+  private let artifacts: ArtifactsModel?
   /// The rail search's owner. Optional only so a test that does not care
   /// about search can leave it out; production always passes it.
   private let app: AppModel?
@@ -103,6 +106,9 @@ public final class RefreshCoordinator: ObservableObject {
     account: AccountModel, library: LibraryBrowseModel, agents: AgentsBrowseModel,
     chats: ChatsBrowseModel, dashboard: ChatDashboardModel, chat: ChatModel,
     app: AppModel? = nil,
+    agentConversations: AgentConversationsModel? = nil,
+    inbox: InboxModel? = nil,
+    artifacts: ArtifactsModel? = nil,
     processes: CLIProcessRegistry = .shared,
     scheduler: any RefreshScheduling = SystemRefreshScheduler(),
     log: CLIInvocationLog = .shared
@@ -116,6 +122,9 @@ public final class RefreshCoordinator: ObservableObject {
     self.chats = chats
     self.dashboard = dashboard
     self.chat = chat
+    self.agentConversations = agentConversations
+    self.inbox = inbox
+    self.artifacts = artifacts
     self.scheduler = scheduler
   }
 
@@ -195,6 +204,54 @@ public final class RefreshCoordinator: ObservableObject {
     chats.onConversationPinnedOrArchived = { [weak self] row in
       self?.spliceConversationUpdate(row)
     }
+    chat.onTurnFinished = { [weak self] in
+      guard let self else { return }
+      Task { await self.refreshAgentSurfaces(respectingBackoff: false) }
+    }
+    chat.onReadAckCandidate = { [weak self] sessionID, seq in
+      self?.acknowledge(sessionID: sessionID, seq: seq)
+    }
+    agentConversations?.onRowsChanged = { [weak self] in
+      self?.reconcileOpenConversation()
+    }
+  }
+
+  private var currentExecutable: URL? { app?.executableURL ?? lastExecutable }
+
+  public func refreshAgentSurfaces(respectingBackoff: Bool) async {
+    guard !processes.isTerminating, account.state != .signedOut,
+      let executable = currentExecutable
+    else { return }
+    let conversationsState = account.identity?.features.state(.canAgentConversations) ?? .unknown
+    if conversationsState != .off {
+      await agentConversations?.refresh(
+        executable: executable, respectingBackoff: respectingBackoff, capability: conversationsState)
+    }
+    if account.identity?.features.state(.canNotifications) == .on, let inbox {
+      await inbox.refreshCounts(executable: executable, respectingBackoff: respectingBackoff)
+      if app?.selectedDestination == .inbox, inbox.loadedSections.contains(inbox.section) {
+        await inbox.load(inbox.section, executable: executable)
+      }
+    }
+  }
+
+  private func acknowledge(sessionID: String, seq: Int) {
+    guard let agentConversations, let executable = currentExecutable else {
+      chat.readAckFailed(sessionID: sessionID, seq: seq)
+      return
+    }
+    Task { [weak self] in
+      let acknowledged = await agentConversations.acknowledge(
+        sessionID: sessionID, seq: seq, executable: executable)
+      if !acknowledged { self?.chat.readAckFailed(sessionID: sessionID, seq: seq) }
+    }
+  }
+
+  private func reconcileOpenConversation() {
+    guard let agentConversations, let sessionID = chat.sessionInfo?.sessionID else { return }
+    chat.evaluateReadAck()
+    guard let railSeq = agentConversations.agentPostSeq(forSession: sessionID) else { return }
+    Task { await chat.reconcileWatermark(sessionID: sessionID, railSeq: railSeq) }
   }
 
   /// Merges a mutation's real, minimal server row (see
@@ -254,6 +311,9 @@ public final class RefreshCoordinator: ObservableObject {
     agents.cancelLoads()
     chats.cancelLoads()
     dashboard.cancelLoads()
+    agentConversations?.cancelLoads()
+    inbox?.cancelLoads()
+    artifacts?.cancelLoads()
   }
 
   /// Drops every cached list — the chat directory included, not just
@@ -264,6 +324,9 @@ public final class RefreshCoordinator: ObservableObject {
     agents.invalidate()
     chats.invalidate()
     dashboard.invalidate()
+    agentConversations?.invalidate()
+    inbox?.invalidate()
+    artifacts?.invalidate()
     chat.invalidateWorkspace()
   }
 
@@ -364,5 +427,15 @@ public final class RefreshCoordinator: ObservableObject {
       loads.append(Task { await self.agents.refreshSharingInFlight(executable: executable) })
     }
     for load in loads { await load.value }
+    await refreshAgentSurfaces(respectingBackoff: reason == .timer)
+    await refreshArtifacts(executable: executable)
+  }
+
+  private func refreshArtifacts(executable: URL) async {
+    guard let artifacts, account.identity?.features.state(.canArtifacts) == .on else { return }
+    await artifacts.probeAvailability(executable: executable)
+    if app?.selectedDestination == .artifacts, artifacts.hasLoaded {
+      await artifacts.refreshSharingInFlight(executable: executable)
+    }
   }
 }

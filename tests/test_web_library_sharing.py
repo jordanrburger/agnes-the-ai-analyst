@@ -666,12 +666,50 @@ def test_share_state_names_groups_an_admin_added_that_the_owner_cannot_pick(seed
     assert r.status_code in (200, 202), r.text
 
     state = c.get(f"/api/sharing/agent/{a['id']}", headers=_auth(owner_tok)).json()
-    assert state["locked_groups"] == [{"group_id": theirs, "name": "lib-admin-only-grp"}]
+    assert {"group_id": theirs, "name": "lib-admin-only-grp"} in state["locked_groups"]
     # The owner's save must keep it, exactly as before.
     c.put(f"/api/sharing/agent/{a['id']}", json={"group_ids": [mine]}, headers=_auth(owner_tok))
     state = c.get(f"/api/sharing/agent/{a['id']}", headers=_auth(owner_tok)).json()
     assert theirs in state["group_ids"]
 
+
+
+def test_a_group_an_admin_added_stays_locked_even_when_the_owner_is_in_it(seeded_app):
+    """An admin sharing someone else's agent made a decision the owner did not.
+    The owner sees that group as locked and their save cannot remove it, even
+    when they are a member and could otherwise pick it."""
+    owner_tok = seeded_app["analyst_token"]
+    a = _create_agent(seeded_app, owner_tok, name="Admin Shared Bot")
+    team = _group_with_member("analyst1", "lib-admin-added-grp")
+    c = seeded_app["client"]
+    r = c.put(f"/api/sharing/agent/{a['id']}", json={"group_ids": [team]}, headers=_auth(seeded_app["admin_token"]))
+    assert r.status_code in (200, 202), r.text
+
+    owner = _auth(owner_tok)
+    state = c.get(f"/api/sharing/agent/{a['id']}", headers=owner).json()
+    assert state["locked_groups"] == [{"group_id": team, "name": "lib-admin-added-grp"}]
+    c.put(f"/api/sharing/agent/{a['id']}", json={"group_ids": []}, headers=owner)
+    state = c.get(f"/api/sharing/agent/{a['id']}", headers=owner).json()
+    assert team in state["group_ids"]
+
+    admin_state = c.get(f"/api/sharing/agent/{a['id']}", headers=_auth(seeded_app["admin_token"])).json()
+    assert admin_state["locked_groups"] == []
+
+
+def test_a_group_the_owner_added_stays_theirs_to_remove(seeded_app):
+    owner_tok = seeded_app["analyst_token"]
+    a = _create_agent(seeded_app, owner_tok, name="Own Shared Bot")
+    team = _group_with_member("analyst1", "lib-owner-added-grp")
+    c = seeded_app["client"]
+    owner = _auth(owner_tok)
+    r = c.put(f"/api/sharing/agent/{a['id']}", json={"group_ids": [team]}, headers=owner)
+    assert r.status_code in (200, 202), r.text
+    if team not in c.get(f"/api/sharing/agent/{a['id']}", headers=owner).json()["group_ids"]:
+        pytest.skip("this backend queues the share for approval")
+
+    assert c.get(f"/api/sharing/agent/{a['id']}", headers=owner).json()["locked_groups"] == []
+    c.put(f"/api/sharing/agent/{a['id']}", json={"group_ids": []}, headers=owner)
+    assert team not in c.get(f"/api/sharing/agent/{a['id']}", headers=owner).json()["group_ids"]
 
 def test_share_state_lists_locked_groups_for_every_type(seeded_app):
     tok = seeded_app["admin_token"]

@@ -153,35 +153,41 @@ class ShareRequestsPgRepository:
             )
         return [dict(r) for r in rows]
 
+    _LIVE_RESOURCE_JOINS = {
+        "agent": "JOIN agents a ON a.id = sr.resource_id AND a.deleted_at IS NULL",
+        "store_entity": "JOIN store_entities a ON a.id = sr.resource_id AND a.type = 'agent' "
+        "AND a.visibility_status <> 'archived'",
+    }
+
+    def _live_join(self, resource_type: str) -> str:
+        try:
+            return self._LIVE_RESOURCE_JOINS[resource_type]
+        except KeyError:
+            raise ValueError("only 'agent' and 'store_entity' requests have a live resource") from None
+
     def count_pending_for_live_resources(self, resource_type: str) -> int:
-        """Exact number of pending requests whose resource is a live
-        (non-deleted) agent — one query, no per-row lookups."""
-        if resource_type != "agent":
-            raise ValueError("count_pending_for_live_resources supports only 'agent'")
+        join = self._live_join(resource_type)
         with self._engine.connect() as conn:
             return int(
                 conn.execute(
                     sa.text(
-                        """SELECT COUNT(*) FROM share_requests sr
-                             JOIN agents a ON a.id = sr.resource_id
-                            WHERE sr.resource_type = 'agent' AND sr.status = 'pending'
-                              AND a.deleted_at IS NULL"""
-                    )
+                        f"SELECT COUNT(*) FROM share_requests sr {join} "
+                        "WHERE sr.resource_type = :rt AND sr.status = 'pending'"
+                    ),
+                    {"rt": resource_type},
                 ).scalar()
                 or 0
             )
 
     def oldest_pending_at(self, resource_type: str) -> Optional[datetime]:
-        if resource_type != "agent":
-            raise ValueError("oldest_pending_at supports only 'agent'")
+        join = self._live_join(resource_type)
         with self._engine.connect() as conn:
             return conn.execute(
                 sa.text(
-                    """SELECT MIN(sr.created_at) FROM share_requests sr
-                         JOIN agents a ON a.id = sr.resource_id
-                        WHERE sr.resource_type = 'agent' AND sr.status = 'pending'
-                          AND a.deleted_at IS NULL"""
-                )
+                    f"SELECT MIN(sr.created_at) FROM share_requests sr {join} "
+                    "WHERE sr.resource_type = :rt AND sr.status = 'pending'"
+                ),
+                {"rt": resource_type},
             ).scalar()
 
     def list_for_admin(
