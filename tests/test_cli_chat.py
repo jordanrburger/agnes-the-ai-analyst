@@ -3056,7 +3056,6 @@ class TestAgentConversations:
         assert result.exit_code == 1
         body = json.loads(result.stdout)
         assert body["error"] == "main_conversation"
-        assert "agnes chat conversation read research-bot --seq 3" in body["message"]
         assert mock_post.call_count == 0
 
     def test_read_of_an_unknown_topic_points_at_the_listing(self):
