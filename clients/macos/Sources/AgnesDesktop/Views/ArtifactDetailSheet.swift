@@ -271,13 +271,11 @@ struct ArtifactDetailSheet: View {
       .frame(width: 90, alignment: .leading)
   }
 
-  private var canComment: Bool {
-    (model.comments?.mayComment ?? false) && (model.detail?.commentsOpen ?? false)
-  }
+  private var canComment: Bool { model.canComment }
 
   @ViewBuilder
   private var commentsTab: some View {
-    if model.detail?.commentsOpen == false {
+    if model.detail?.commentsOpen == false, !canComment {
       Text(Vocabulary.artifactsCommentsClosed)
         .font(AgnesTheme.bodyFont)
         .foregroundStyle(AgnesTheme.textMuted)
@@ -305,6 +303,18 @@ struct ArtifactDetailSheet: View {
       Text(error)
         .font(AgnesTheme.metaFont)
         .foregroundStyle(AgnesTheme.warnInk)
+    }
+    if model.commentsReloadFailed {
+      HStack(spacing: 8) {
+        Text(Vocabulary.artifactsCommentsReloadFailed)
+          .font(AgnesTheme.metaFont)
+          .foregroundStyle(AgnesTheme.warnInk)
+        Button(Vocabulary.artifactsCommentsReload) {
+          guard let executable else { return }
+          Task { await model.reloadComments(executable: executable) }
+        }
+        .buttonStyle(AgnesSecondaryButtonStyle())
+      }
     }
     let threads = model.comments?.threads ?? []
     if threads.isEmpty {

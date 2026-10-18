@@ -129,7 +129,7 @@ agnes artifact list --view all|mine|shared [--watching] [--status draft|final] -
 agnes artifact show --json -- <artifact-id>
 agnes artifact versions --json -- <artifact-id>
 agnes artifact comments --json -- <artifact-id>
-agnes artifact comment --body=<text> [--thread <thread-id>] --json -- <artifact-id>
+agnes artifact comment --file <private temp file> [--thread <thread-id>] --json -- <artifact-id>
 agnes artifact read --limit 200000 --json -- <artifact-id>
 agnes artifact channel list --json
 agnes artifact watch add --channel <channel-id> --json -- <artifact-id>
@@ -306,7 +306,8 @@ can see (`--view all`), My work (`mine`), Sent to me (`shared`) and Watching
 (`--view all --watching`), each with its count once it has loaded unfiltered.
 Search (debounced, server-side), the Draft/Final filter and the sort
 (updated, created, title) are query parameters, so the latest query wins and
-a slower earlier answer is dropped; trashed artifacts are left out
+a slower earlier answer is dropped (a new selection that fails to load shows
+its error, never the previous selection's cards); trashed artifacts are left out
 (`--exclude-trashed`). A page holds 24 cards and "Load more" asks for the
 next server offset (advanced by the rows the server returned, so a repeat
 after an insertion is shown once and never stalls paging) until the
@@ -318,11 +319,18 @@ nothing keeps its controls and offers Clear search / Clear all filters.
 
 A card opens a detail sheet: status, owner, sharing, the versions
 (`artifact versions`), the comment threads with their replies (`artifact
-comments`), a new comment or a reply (`artifact comment --body=… [--thread
-T]`, both redacted in the CLI log), and Watch. Watch adds a watch through
-the default watch channel (`artifact channel list` → `default_channel_id`,
-then `artifact watch add --events version,comment`, as the web does); with no default channel it points to My watches
-on the web, where a channel is set up once. Stop watching removes every watch
+comments`), a new comment or a reply, and Watch. Comment and reply show
+when the comments response's `may_comment` says so (an Editor may comment
+while comments are closed to readers). The text never goes on the command
+line: it is written to a `0600` file in the user's temporary directory,
+passed as `artifact comment --file <path> [--thread T]` and deleted as soon
+as the call returns, failed or cancelled. A posted comment clears its draft
+even when reloading the thread list then fails, which offers "Reload
+comments" instead of a retry that would post it twice. Watch adds a watch
+through the default watch channel (`artifact channel list` →
+`default_channel_id`, then `artifact watch add --events version,comment`, as
+the web does); with no default channel it points to My watches on the web,
+where a channel is set up once. Stop watching removes every watch
 of yours on the artifact, as the web does. "Read as text" shows `artifact
 read --json`'s agent text through the native Markdown renderer and says it is
 a text view; the author's HTML is never rendered in the app. Open opens the

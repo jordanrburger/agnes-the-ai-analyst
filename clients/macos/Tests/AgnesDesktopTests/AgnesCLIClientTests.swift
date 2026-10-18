@@ -29,6 +29,23 @@ final class AgnesCLIClientTests: XCTestCase {
     XCTAssertEqual(arguments.suffix(2), ["--", "a_1"])
   }
 
+  func testACommentBodyTravelsInAPrivateFileThatIsGoneAfterTheCall() async throws {
+    for exitCode: Int32 in [0, 1] {
+      let runner = CommentFileRunner(exitCode: exitCode)
+      let client = AgnesCLIClient(runner: runner)
+
+      _ = try? await client.postArtifactComment(
+        executable: executable, id: "a_1", body: "secret review -- note", thread: "t_1")
+
+      let seen = try XCTUnwrap(runner.seen)
+      XCTAssertFalse(seen.arguments.contains { $0.contains("secret") || $0.hasPrefix("--body") })
+      XCTAssertEqual(Array(seen.arguments.suffix(5)), ["--thread", "t_1", "--json", "--", "a_1"])
+      XCTAssertEqual(seen.contents, "secret review -- note")
+      XCTAssertEqual(seen.permissions, 0o600)
+      XCTAssertFalse(FileManager.default.fileExists(atPath: seen.path), "exit \(exitCode)")
+    }
+  }
+
   func testVersionUsesDirectVersionArgument() async throws {
     let runner = StubRunner(outputs: [
       .success(.init(exitCode: 0, standardOutput: "agnes 1.2.3\n", standardError: ""))
@@ -546,6 +563,42 @@ private final class StubRunner: AgnesCLIProcessRunning, @unchecked Sendable {
   func capturedInvocations() -> [Invocation] {
     lock.withLock { invocations }
   }
+}
+
+private final class CommentFileRunner: AgnesCLIProcessRunning, @unchecked Sendable {
+  struct Seen {
+    let arguments: [String]
+    let path: String
+    let contents: String?
+    let permissions: Int?
+  }
+
+  private let lock = NSLock()
+  private let exitCode: Int32
+  private var _seen: Seen?
+
+  init(exitCode: Int32) { self.exitCode = exitCode }
+
+  var seen: Seen? { lock.withLock { _seen } }
+
+  func run(
+    requestID: UUID, executable: URL, arguments: [String], environment: [String: String]
+  ) async throws -> AgnesCLIProcessOutput {
+    let index = arguments.firstIndex(of: "--file").map { $0 + 1 } ?? arguments.endIndex
+    let path = index < arguments.endIndex ? arguments[index] : ""
+    let attributes = try? FileManager.default.attributesOfItem(atPath: path)
+    let seen = Seen(
+      arguments: arguments, path: path,
+      contents: try? String(contentsOfFile: path, encoding: .utf8),
+      permissions: (attributes?[.posixPermissions] as? NSNumber)?.intValue)
+    lock.withLock { _seen = seen }
+    return AgnesCLIProcessOutput(
+      exitCode: exitCode, standardOutput: "{}", standardError: exitCode == 0 ? "" : "Error: boom",
+      standardOutputTruncated: false, standardErrorTruncated: false)
+  }
+
+  func cancel(requestID: UUID) {}
+  func cancelAll() {}
 }
 
 private final class BlockingRunner: AgnesCLIProcessRunning, @unchecked Sendable {

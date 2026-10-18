@@ -665,6 +665,8 @@ public enum Vocabulary {
   public static let artifactsWatch = "Watch"
   public static let artifactsWatchHelp = "Hear about its new versions and comments where your watches go."
   public static let artifactsWatchNeedsChannel = "Choose where changes go first. You set that up once, on My watches."
+  public static let artifactsCommentsReload = "Reload comments"
+  public static let artifactsCommentsReloadFailed = "Your comment was posted, but the comments could not be reloaded."
 
   /// Spec section 4: the registry a review reads on every addition.
   public static let exceptions: [VocabularyException] = [
@@ -1047,5 +1049,7 @@ public enum Vocabulary {
     VocabularyException(key: "artifacts.watch", text: "Watch", rationale: "The native artifact detail sheet; the web reads an artifact on its reader host, which has no catalogued string."),
     VocabularyException(key: "artifacts.watch_help", text: "Hear about its new versions and comments where your watches go.", rationale: "The native artifact detail sheet; the web reads an artifact on its reader host, which has no catalogued string."),
     VocabularyException(key: "artifacts.watch_needs_channel", text: "Choose where changes go first. You set that up once, on My watches.", rationale: "The native artifact detail sheet; the web reads an artifact on its reader host, which has no catalogued string."),
+    VocabularyException(key: "artifacts.comments_reload", text: "Reload comments", rationale: "The native artifact detail sheet; the web reads an artifact on its reader host, which has no catalogued string."),
+    VocabularyException(key: "artifacts.comments_reload_failed", text: "Your comment was posted, but the comments could not be reloaded.", rationale: "The native artifact detail sheet; the web reads an artifact on its reader host, which has no catalogued string."),
   ]
 }

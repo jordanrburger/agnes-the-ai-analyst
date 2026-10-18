@@ -3201,6 +3201,16 @@
       "text": "Choose where changes go first. You set that up once, on My watches.",
       "vars": [],
       "rationale": "The native artifact detail sheet; the web reads an artifact on its reader host, which has no catalogued string."
+    },
+    "artifacts.comments_reload": {
+      "text": "Reload comments",
+      "vars": [],
+      "rationale": "The native artifact detail sheet; the web reads an artifact on its reader host, which has no catalogued string."
+    },
+    "artifacts.comments_reload_failed": {
+      "text": "Your comment was posted, but the comments could not be reloaded.",
+      "vars": [],
+      "rationale": "The native artifact detail sheet; the web reads an artifact on its reader host, which has no catalogued string."
     }
   }
 }

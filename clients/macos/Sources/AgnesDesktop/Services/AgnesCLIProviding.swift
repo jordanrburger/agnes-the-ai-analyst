@@ -707,7 +707,9 @@ public final class AgnesCLIClient: AgnesCLIProviding, @unchecked Sendable {
   public func postArtifactComment(executable: URL, id: String, body: String, thread: String?)
     async throws
   {
-    var arguments = ["artifact", "comment", "--body=" + body]
+    let file = try PrivateTemporaryFile(contents: Data(body.utf8), suffix: ".md")
+    defer { file.remove() }
+    var arguments = ["artifact", "comment", "--file", file.url.path]
     if let thread { arguments += ["--thread", thread] }
     arguments += ["--json", "--", id]
     _ = try await run(executable: executable, arguments: arguments)

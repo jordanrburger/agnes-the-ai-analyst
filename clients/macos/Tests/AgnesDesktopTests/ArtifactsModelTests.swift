@@ -13,6 +13,41 @@ final class ArtifactsTestCLI: AgnesCLIProviding, @unchecked Sendable {
   private var _shift: (fromOffset: Int, by: Int)?
   private var _heldTextID: String?
   private var _heldText: CheckedContinuation<Void, Never>?
+  private var _failure: [String: AgnesCLIError] = [:]
+  private var _commentsOpen = true
+  private var _mayComment = true
+  private var _posts = 0
+
+  func fail(_ command: String, with error: AgnesCLIError?) {
+    lock.withLock { _failure[command] = error }
+  }
+  private func failure(_ command: String) -> AgnesCLIError? { lock.withLock { _failure[command] } }
+  var commentsOpen: Bool {
+    get { lock.withLock { _commentsOpen } }
+    set { lock.withLock { _commentsOpen = newValue } }
+  }
+  var mayComment: Bool {
+    get { lock.withLock { _mayComment } }
+    set { lock.withLock { _mayComment = newValue } }
+  }
+  var posts: Int { lock.withLock { _posts } }
+
+  func artifactShow(executable: URL, id: String) async throws -> ArtifactDetail {
+    if let error = failure("show") { throw error }
+    return ArtifactDetail(id: id, title: id, commentsOpen: commentsOpen)
+  }
+
+  func artifactComments(executable: URL, id: String) async throws -> ArtifactComments {
+    if let error = failure("comments") { throw error }
+    return ArtifactComments(threads: [], mayComment: mayComment)
+  }
+
+  func postArtifactComment(executable: URL, id: String, body: String, thread: String?)
+    async throws
+  {
+    if let error = failure("comment") { throw error }
+    lock.withLock { _posts += 1 }
+  }
 
   var helpText: String {
     get { lock.withLock { _helpText } }
@@ -47,6 +82,7 @@ final class ArtifactsTestCLI: AgnesCLIProviding, @unchecked Sendable {
         lock.withLock { _heldText = continuation }
       }
     }
+    if let error = failure("read") { throw error }
     return ArtifactText(content: "text of \(id)", version: 1, truncated: false)
   }
 
@@ -81,6 +117,10 @@ final class ArtifactsTestCLI: AgnesCLIProviding, @unchecked Sendable {
   func commandHelpText(executable: URL, path: [String]) async throws -> String { helpText }
 
   func artifactList(executable: URL, query: ArtifactQuery) async throws -> ArtifactPage {
+    if let error = failure("list") {
+      lock.withLock { _queries.append(query) }
+      throw error
+    }
     let (shouldHold, total, shift) = lock.withLock { () -> (Bool, Int, Int) in
       _queries.append(query)
       let shift = _shift.map { query.offset >= $0.fromOffset ? $0.by : 0 } ?? 0
@@ -225,5 +265,75 @@ final class ArtifactsModelTests: XCTestCase {
     await slow.value
     XCTAssertEqual(model.text?.content, "text of a_2", "the first artifact's late text never lands")
     XCTAssertFalse(model.isLoadingText)
+  }
+
+  func testAnEditorMayCommentEvenWhenCommentsAreClosedToReaders() async throws {
+    let cli = ArtifactsTestCLI()
+    cli.commentsOpen = false
+    let model = ArtifactsModel(cli: cli, probe: CLIFeatureProbe())
+    await model.present(ArtifactRow(id: "a_1", title: "Plan"), executable: executable)
+    XCTAssertEqual(model.detail?.commentsOpen, false)
+    XCTAssertTrue(model.canComment, "may_comment from the server decides, not comments_open")
+
+    cli.mayComment = false
+    await model.reloadComments(executable: executable)
+    XCTAssertFalse(model.canComment)
+  }
+
+  func testAPostedCommentCountsAsPostedEvenWhenTheReloadFails() async throws {
+    let cli = ArtifactsTestCLI()
+    let model = ArtifactsModel(cli: cli, probe: CLIFeatureProbe())
+    await model.present(ArtifactRow(id: "a_1", title: "Plan"), executable: executable)
+    cli.fail("comments", with: .commandFailed(exitCode: 1, standardError: "timeout"))
+
+    let posted = await model.postComment("Looks good", thread: nil, executable: executable)
+
+    XCTAssertTrue(posted, "the draft is cleared, so a retry cannot post it twice")
+    XCTAssertEqual(cli.posts, 1)
+    XCTAssertNil(model.commentError)
+    XCTAssertTrue(model.commentsReloadFailed)
+    cli.fail("comments", with: nil)
+    await model.reloadComments(executable: executable)
+    XCTAssertFalse(model.commentsReloadFailed)
+    XCTAssertEqual(cli.posts, 1)
+  }
+
+  func testDetailActionsHandAnExpiredSignInToTheAccount() async throws {
+    let cli = ArtifactsTestCLI()
+    let model = ArtifactsModel(cli: cli, probe: CLIFeatureProbe())
+    var forwarded: [String] = []
+    model.onAuthenticationFailure = { error in
+      if case AgnesCLIError.typed(let code, _) = error { forwarded.append(code) }
+    }
+    await model.present(ArtifactRow(id: "a_1", title: "Plan"), executable: executable)
+    let expired = AgnesCLIError.typed(code: AgnesCLIError.credentialExpiredCode, message: "expired")
+    cli.fail("read", with: expired)
+    cli.fail("comment", with: expired)
+
+    await model.loadText(executable: executable)
+    _ = await model.postComment("Hi", thread: nil, executable: executable)
+    await model.toggleWatch(executable: executable)
+
+    XCTAssertEqual(forwarded.count, 2)
+    cli.fail("comment", with: nil)
+    cli.fail("comments", with: expired)
+    _ = await model.postComment("Hi", thread: nil, executable: executable)
+    XCTAssertEqual(forwarded.count, 3)
+  }
+
+  func testAFailedLoadOfANewSelectionDropsTheOldSelectionsCards() async throws {
+    let cli = ArtifactsTestCLI()
+    let model = ArtifactsModel(cli: cli, probe: CLIFeatureProbe())
+    await model.ensureLoaded(executable: executable)
+    cli.fail("list", with: .commandFailed(exitCode: 1, standardError: "boom"))
+
+    await model.refresh(executable: executable)
+    XCTAssertEqual(model.rows.count, ArtifactsModel.pageSize, "the same query keeps its cards")
+    XCTAssertTrue(model.hasLoaded)
+
+    await model.setView(.mine, executable: executable)
+    XCTAssertTrue(model.rows.isEmpty, "All I can see cards never show under My work")
+    XCTAssertFalse(model.hasLoaded)
+    XCTAssertNotNil(model.errorMessage)
   }
 }

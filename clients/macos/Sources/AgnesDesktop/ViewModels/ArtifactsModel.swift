@@ -32,6 +32,7 @@ public final class ArtifactsModel: ObservableObject {
   @Published public private(set) var textError: String?
   @Published public private(set) var isPostingComment = false
   @Published public private(set) var commentError: String?
+  @Published public private(set) var commentsReloadFailed = false
   @Published public private(set) var isChangingWatch = false
   @Published public private(set) var watchNeedsChannel = false
   @Published public private(set) var watchError: String?
@@ -81,6 +82,8 @@ public final class ArtifactsModel: ObservableObject {
   }
 
   public var isEmptyCollection: Bool { hasLoaded && rows.isEmpty && !isNarrowed }
+
+  public var canComment: Bool { comments?.mayComment ?? false }
 
   @discardableResult
   public func probeAvailability(executable: URL) async -> CLIFeatureAvailability {
@@ -204,9 +207,19 @@ public final class ArtifactsModel: ObservableObject {
       return false
     } catch {
       guard sequence == listSequence, isCurrent() else { return false }
+      if requested != loadedQuery { clearRows() }
       apply(error)
       return false
     }
+  }
+
+  private func clearRows() {
+    rows = []
+    total = nil
+    nextOffset = 0
+    reachedEnd = false
+    loadedQuery = nil
+    hasLoaded = false
   }
 
   public func loadMore(executable: URL) async {
@@ -246,6 +259,7 @@ public final class ArtifactsModel: ObservableObject {
     textBlocks = []
     textError = nil
     commentError = nil
+    commentsReloadFailed = false
     watchError = nil
     watchNeedsChannel = false
     let cli = self.cli
@@ -262,9 +276,7 @@ public final class ArtifactsModel: ObservableObject {
       return
     } catch {
       guard sequence == detailSequence, epoch == workspaceEpoch else { return }
-      if (error as? AgnesCLIError)?.isAuthenticationFailure == true {
-        onAuthenticationFailure?(error)
-      }
+      forwardAuthenticationFailure(error)
       detailError = error.localizedDescription
     }
   }
@@ -309,6 +321,7 @@ public final class ArtifactsModel: ObservableObject {
           sequence == self.detailSequence, epoch == self.workspaceEpoch,
           self.presentedRow?.id == id
         else { return }
+        self.forwardAuthenticationFailure(error)
         self.textError = error.localizedDescription
       }
     }
@@ -332,14 +345,31 @@ public final class ArtifactsModel: ObservableObject {
     do {
       try await cli.postArtifactComment(
         executable: executable, id: row.id, body: trimmed, thread: thread)
-      let fresh = try await cli.artifactComments(executable: executable, id: row.id)
-      guard sequence == detailSequence, epoch == workspaceEpoch else { return true }
-      comments = fresh
-      return true
     } catch {
       guard sequence == detailSequence, epoch == workspaceEpoch else { return false }
+      forwardAuthenticationFailure(error)
       commentError = error.localizedDescription
       return false
+    }
+    await reloadComments(executable: executable)
+    return true
+  }
+
+  public func reloadComments(executable: URL) async {
+    guard let row = presentedRow else { return }
+    let sequence = detailSequence
+    let epoch = workspaceEpoch
+    do {
+      let fresh = try await cli.artifactComments(executable: executable, id: row.id)
+      guard sequence == detailSequence, epoch == workspaceEpoch else { return }
+      comments = fresh
+      commentsReloadFailed = false
+    } catch is CancellationError {
+      return
+    } catch {
+      guard sequence == detailSequence, epoch == workspaceEpoch else { return }
+      forwardAuthenticationFailure(error)
+      commentsReloadFailed = true
     }
   }
 
@@ -373,7 +403,14 @@ public final class ArtifactsModel: ObservableObject {
       if view == .watching { await refresh(executable: executable) }
     } catch {
       guard sequence == detailSequence, epoch == workspaceEpoch else { return }
+      forwardAuthenticationFailure(error)
       watchError = error.localizedDescription
+    }
+  }
+
+  private func forwardAuthenticationFailure(_ error: Error) {
+    if (error as? AgnesCLIError)?.isAuthenticationFailure == true {
+      onAuthenticationFailure?(error)
     }
   }
 
@@ -436,6 +473,7 @@ public final class ArtifactsModel: ObservableObject {
     textError = nil
     isPostingComment = false
     commentError = nil
+    commentsReloadFailed = false
     isChangingWatch = false
     watchNeedsChannel = false
     watchError = nil
