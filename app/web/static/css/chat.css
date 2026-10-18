@@ -7201,6 +7201,8 @@ span.cloud-chat-cite-ref.is-dead {
      link in the foot, which read as a call to action rather than the way
      out it is. */
   display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
   margin: 0;
   padding: var(--space-2) 0 0;
   text-align: left;
