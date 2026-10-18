@@ -6,9 +6,7 @@ competition" community section.
 ``app/services/usage_stats.py`` and ``app/api/me_stats.py``.
 
 **Governance.** Nothing here reads or returns prompt text, session titles, or
-a per-session row for anyone but the caller. The community section carries
-only the counts ``summary_active_days_by_user`` already aggregates per user
-plus display names and team labels. Counts are
+a per-session row for anyone but the caller. Counts are
 operational telemetry (``src/observability/content_policy.py`` draws exactly
 that line); there is no text to export, so ``observability.content_export``
 is not consulted here.
@@ -397,10 +395,7 @@ def _team_stats(name: str, member_ids: list[str], activity_by_user: dict[str, di
 
 
 def build_activity_leaderboard(current_user_id: str, period_days: int) -> dict | None:
-    """The "A little friendly competition" section: a top-10 leaderboard
-    plus a per-team roll-up.
-
-    Returns ``None`` when the ``activity_leaderboard`` switch is off — the
+    """Returns ``None`` when the ``activity_leaderboard`` switch is off — the
     caller must not render the section at all in that case, not even a
     placeholder. Otherwise returns one of three states:
 

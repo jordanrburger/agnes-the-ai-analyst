@@ -402,7 +402,7 @@ const leaderboardColumns: Column<ActivityLeaderboard['rows'][number]>[] = [
       </div>
     ),
   },
-  { id: 'tokens', header: 'Tokens', cell: (row) => <strong>{formatCount(row.tokens)}</strong> },
+  { id: 'tokens', header: 'Tokens', cell: (row) => <strong>{number.format(row.tokens)}</strong> },
   { id: 'prompts', header: 'Prompts', cell: (row) => number.format(row.prompts) },
   { id: 'active_days', header: 'Active days', cell: (row) => number.format(row.active_days) },
 ]
@@ -420,7 +420,7 @@ const teamColumns: Column<ActivityLeaderboard['teams'][number]>[] = [
       </div>
     ),
   },
-  { id: 'tokens', header: 'Tokens', cell: (team) => <strong>{formatCount(team.tokens)}</strong> },
+  { id: 'tokens', header: 'Tokens', cell: (team) => <strong>{number.format(team.tokens)}</strong> },
   { id: 'participation', header: 'Participation', cell: (team) => `${team.participation_pct}%` },
   {
     id: 'active',

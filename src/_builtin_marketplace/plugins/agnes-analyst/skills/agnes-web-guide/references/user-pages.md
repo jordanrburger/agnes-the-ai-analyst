@@ -194,7 +194,7 @@ user sees there, and when to send them.
   prompt counts — over 7/30/90 days (`?days=`), then the Sessions, Token
   usage, Data access and Sync activity tabs. When the admin has turned on
   `activity_leaderboard`, a "friendly competition" section ranks people by
-  tokens used (prompts and active days shown for context) with per-team
+  tokens used (then prompts, then active days) with per-team
   tokens and participation; it never shows anyone's prompt text.
 - `/me/memories` — see, add, edit, remove and restore the notes Agnes remembers about them, and turn memory on or off.
 - `/me/personal-agent` — Your artifact agent (account menu, when the personal artifact agent is on): whether the agent is waking or paused, this month's spend against its allowance, the standing rules it follows, its latest wakes, and the daily digests of what it parked and what it left alone, each with Report a missed change. Also the digest time, time zone, automatic following and pause or resume. `?digest=<id>` opens one digest.

@@ -6384,7 +6384,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "default": False,
             "hint": (
                 "Add a top-10 leaderboard and per-team participation panel to the "
-                "bottom of /me/activity, ranked by active days in the selected "
+                "bottom of /me/activity, ranked by tokens used in the selected "
                 "period. Off by default: it names colleagues and their teams."
             ),
         },

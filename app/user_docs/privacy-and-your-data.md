@@ -167,8 +167,8 @@ Otherwise, other people can't open your conversations.
 
 If your admin has turned on the friendly-competition section of the
 [Activity center](/me/activity), people there are ranked by the tokens their
-sessions used in the selected period, with their prompt count and active days
-shown for context. It never shows anyone's prompt text.
+sessions used in the selected period, then by their prompt count, then by
+their active days. It never shows anyone's prompt text.
 
 ## Your conversations and shared knowledge
 
