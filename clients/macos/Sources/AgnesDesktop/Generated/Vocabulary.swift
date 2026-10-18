@@ -669,7 +669,7 @@ public enum Vocabulary {
   public static let artifactsCommentsReloadFailed = "Your comment was posted, but the comments could not be reloaded."
   public static let artifactsVersionsLoadFailed = "The versions could not be loaded."
   public static let artifactsCommentsLoadFailed = "The comments could not be loaded."
-  public static let artifactsTextNewerVersion = "A newer version is available."
+  public static let artifactsTextNewerVersion = "The current version of this artifact has changed."
   public static let artifactsReloadText = "Reload"
 
   /// Spec section 4: the registry a review reads on every addition.
@@ -1057,7 +1057,7 @@ public enum Vocabulary {
     VocabularyException(key: "artifacts.comments_reload_failed", text: "Your comment was posted, but the comments could not be reloaded.", rationale: "The native artifact detail sheet; the web reads an artifact on its reader host, which has no catalogued string."),
     VocabularyException(key: "artifacts.versions_load_failed", text: "The versions could not be loaded.", rationale: "The native artifact detail sheet; the web reads an artifact on its reader host, which has no catalogued string."),
     VocabularyException(key: "artifacts.comments_load_failed", text: "The comments could not be loaded.", rationale: "The native artifact detail sheet; the web reads an artifact on its reader host, which has no catalogued string."),
-    VocabularyException(key: "artifacts.text_newer_version", text: "A newer version is available.", rationale: "The native artifact detail sheet; the web reads an artifact on its reader host, which has no catalogued string."),
+    VocabularyException(key: "artifacts.text_newer_version", text: "The current version of this artifact has changed.", rationale: "The native artifact detail sheet; the web reads an artifact on its reader host, which has no catalogued string."),
     VocabularyException(key: "artifacts.reload_text", text: "Reload", rationale: "The native artifact detail sheet; the web reads an artifact on its reader host, which has no catalogued string."),
   ]
 }

@@ -340,12 +340,15 @@ sheet's metadata, versions and comments load independently: one that fails
 shows its own error with Retry while the others stay. "Read as text" shows
 `artifact read --json`'s agent text through the native Markdown renderer and
 says it is a text view; the author's HTML is never rendered in the app. The
-text remembers its version, and when the list or `artifact show` reports a
-newer head it says so and offers Reload. Open opens the artifact's reader
+text remembers its version. The current head is whichever of the list, `artifact
+show` and the text read was fetched most recently (a pinned head can move
+back), and when it differs from the text the sheet says so and offers Reload.
+Each detail section is shown as soon as its own call returns. Open opens the artifact's reader
 link from `artifact show`. The trusted reader origin (scheme, host and
 effective port) is taken only from server metadata: the first reader URL the
-workspace's `artifact list` or `artifact show` returns, kept until the
-workspace changes; an artifact whose server-reported reader URL has another
+workspace's `artifact list` or `artifact show` returns, re-derived on every
+full list refresh whose reader URLs all share one origin (mixed origins keep
+the previous one) and cleared when the workspace changes; an artifact whose server-reported reader URL has another
 origin gets no Open and no links. `WebLinkOpener.artifactURL` then accepts
 only an `https` URL without credentials whose origin equals that reader
 origin or the instance's own `https` origin, and every link inside the text

@@ -27,6 +27,23 @@ final class ArtifactsTestCLI: AgnesCLIProviding, @unchecked Sendable {
   private var _headVersion = 1
   private var _readerURL: String? = "https://reader.example.com/p/s_1"
   private var _rowURL: String? = "https://reader.example.com/p/s_0"
+  private var _oddRowURL: String?
+  private var _holdVersions = false
+  private var _heldVersions: CheckedContinuation<Void, Never>?
+
+  var oddRowURL: String? {
+    get { lock.withLock { _oddRowURL } }
+    set { lock.withLock { _oddRowURL = newValue } }
+  }
+  var isHoldingVersions: Bool { lock.withLock { _heldVersions != nil } }
+  func holdVersions() { lock.withLock { _holdVersions = true } }
+  func releaseVersions() {
+    let held = lock.withLock { () -> CheckedContinuation<Void, Never>? in
+      defer { _heldVersions = nil }
+      return _heldVersions
+    }
+    held?.resume()
+  }
 
   var watchIDs: [String] {
     get { lock.withLock { _watchIDs } }
@@ -68,8 +85,17 @@ final class ArtifactsTestCLI: AgnesCLIProviding, @unchecked Sendable {
     if failing { throw AgnesCLIError.commandFailed(exitCode: 1, standardError: "boom") }
   }
   func artifactVersions(executable: URL, id: String) async throws -> [ArtifactVersionRow] {
+    let (hold, head) = lock.withLock { () -> (Bool, Int) in
+      defer { _holdVersions = false }
+      return (_holdVersions, _headVersion)
+    }
+    if hold {
+      await withCheckedContinuation { continuation in
+        lock.withLock { _heldVersions = continuation }
+      }
+    }
     if let error = failure("versions") { throw error }
-    return [ArtifactVersionRow(number: headVersion)]
+    return [ArtifactVersionRow(number: head)]
   }
 
   var commentThreadIDs: [String] {
@@ -202,11 +228,14 @@ final class ArtifactsTestCLI: AgnesCLIProviding, @unchecked Sendable {
       lock.withLock { _queries.append(query) }
       throw error
     }
-    let (shouldHold, total, shift, url, head) = lock.withLock {
-      () -> (Bool, Int, Int, String?, Int) in
+    let (shouldHold, total, shift, url, oddURL, head) = lock.withLock {
+      () -> (Bool, Int, Int, String?, String?, Int) in
       _queries.append(query)
       let shift = _shift.map { query.offset >= $0.fromOffset ? $0.by : 0 } ?? 0
-      return (_heldSearch != nil && _heldSearch == query.search, _total, shift, _rowURL, _headVersion)
+      return (
+        _heldSearch != nil && _heldSearch == query.search, _total, shift, _rowURL, _oddRowURL,
+        _headVersion
+      )
     }
     if shouldHold {
       await withCheckedContinuation { continuation in
@@ -219,7 +248,8 @@ final class ArtifactsTestCLI: AgnesCLIProviding, @unchecked Sendable {
     let end = min(total, query.offset + query.limit)
     let rows = (query.offset..<max(query.offset, end)).map { index in
       ArtifactRow(
-        id: "a\(index - shift)", title: "\(query.search) \(index - shift)", url: url,
+        id: "a\(index - shift)", title: "\(query.search) \(index - shift)",
+        url: index % 2 == 1 ? (oddURL ?? url) : url,
         headVersion: head)
     }
     return ArtifactPage(rows: rows, total: total, offset: query.offset)
@@ -431,6 +461,66 @@ final class ArtifactsModelTests: XCTestCase {
     cli.readerURL = "https://reader.example.com:8443/p/s_2"
     await model.reloadDetail(executable: executable)
     XCTAssertNil(model.linkReaderURL, "a reader origin other than the workspace's is never trusted")
+
+    cli.rowURL = "https://reader2.example.com/p/s_0"
+    cli.readerURL = "https://reader2.example.com/p/s_3"
+    await model.refresh(executable: executable)
+    await model.reloadDetail(executable: executable)
+    XCTAssertEqual(
+      model.linkReaderURL, "https://reader2.example.com/p/s_3",
+      "a server list that agrees on a new reader origin moves the trust there")
+
+    cli.rowURL = "https://reader3.example.com/p/s_0"
+    cli.oddRowURL = "https://elsewhere.example.org/p/s_0"
+    cli.readerURL = "https://reader3.example.com/p/s_4"
+    await model.refresh(executable: executable)
+    await model.reloadDetail(executable: executable)
+    XCTAssertNil(model.linkReaderURL, "mixed reader origins keep the previous trust")
+  }
+
+  func testEachDetailSectionShowsAsSoonAsItsOwnCallReturns() async throws {
+    let cli = ArtifactsTestCLI()
+    cli.holdVersions()
+    let model = ArtifactsModel(cli: cli, probe: CLIFeatureProbe())
+    let opening = Task {
+      await model.present(ArtifactRow(id: "a_1", title: "Plan"), executable: executable)
+    }
+    await waitUntil(
+      { model.detail != nil && model.comments != nil && cli.isHoldingVersions },
+      "metadata and comments waited for the versions call")
+    XCTAssertFalse(model.versionsLoaded)
+    cli.releaseVersions()
+    await opening.value
+    XCTAssertTrue(model.versionsLoaded)
+  }
+
+  func testTheMostRecentlyFetchedHeadWinsEvenWhenItMovesBack() async throws {
+    let cli = ArtifactsTestCLI()
+    let model = ArtifactsModel(cli: cli, probe: CLIFeatureProbe())
+    await model.ensureLoaded(executable: executable)
+    await model.present(model.rows[0], executable: executable)
+    await model.loadText(executable: executable)
+    XCTAssertFalse(model.isTextStale)
+
+    cli.headVersion = 5
+    cli.hold(search: "")
+    let slowList = Task { await model.refresh(executable: executable) }
+    await waitUntil({ cli.isHolding }, "the list refresh never reached the CLI")
+    cli.headVersion = 2
+    await model.reloadDetail(executable: executable)
+    cli.release()
+    await slowList.value
+    XCTAssertEqual(model.currentHeadVersion, 2, "an older list answer never outranks a newer detail")
+    XCTAssertTrue(model.isTextStale)
+    await model.reloadNewerVersion(executable: executable)
+    XCTAssertFalse(model.isTextStale)
+
+    cli.headVersion = 1
+    await model.refresh(executable: executable)
+    XCTAssertEqual(model.currentHeadVersion, 1, "a pinned head may move back")
+    XCTAssertTrue(model.isTextStale)
+    await model.loadText(executable: executable)
+    XCTAssertFalse(model.isTextStale, "the warning clears once the text matches the head")
   }
 
   func testAPostedCommentCountsAsPostedEvenWhenTheReloadFails() async throws {

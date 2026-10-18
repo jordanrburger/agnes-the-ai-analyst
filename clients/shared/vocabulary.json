@@ -3223,7 +3223,7 @@
       "rationale": "The native artifact detail sheet; the web reads an artifact on its reader host, which has no catalogued string."
     },
     "artifacts.text_newer_version": {
-      "text": "A newer version is available.",
+      "text": "The current version of this artifact has changed.",
       "vars": [],
       "rationale": "The native artifact detail sheet; the web reads an artifact on its reader host, which has no catalogued string."
     },
