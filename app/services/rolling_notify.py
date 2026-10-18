@@ -27,4 +27,8 @@ def announce_count(user_id: str, payload: Mapping[str, Any], count: int, *, reso
         target_id=payload.get("target_id"),
     )
     counts.set(user_id, event_key, count)
+    if announced:
+        from app.notifications import publish_notification
+
+        publish_notification(user_id, dict(payload), inbox=False)
     return announced

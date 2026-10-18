@@ -618,6 +618,8 @@ def list_memory_proposals(
         metric_ids=sorted(reviewer.owned) if owner_list else None,
         reader=MemoryReader.organisation(),
     )
+    if owner_list:
+        rows = [r for r in rows if owner_may_see(reviewer.owned, r)]
     ids = [r["id"] for r in rows]
     evaluations = memory_checks_repo().latest_evaluations(ids, reader=MemoryReader.organisation())
     evidence = improvement_proposals_repo().evidence_summary(ids, reader=MemoryReader.organisation())

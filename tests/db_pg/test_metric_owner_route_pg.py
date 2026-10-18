@@ -1,12 +1,49 @@
 from __future__ import annotations
 
+import copy
+import hashlib
+from datetime import UTC, datetime
+
 import pytest
+import yaml
+
+from tests.test_semantic_addresses import DOC
 
 pytestmark = pytest.mark.pg
+
+METRIC_A = "git/repo-a/retail/revenue"
+METRIC_B = "git/repo-a/wholesale/revenue"
 
 
 def _auth(token):
     return {"Authorization": f"Bearer {token}"}
+
+
+def _model(name):
+    from src.repositories import metric_repo, semantic_model_repo
+    from src.semantic.document_validation import SPEC_VERSION
+
+    document = copy.deepcopy(DOC)
+    document["semantic_model"][0]["name"] = name
+    text = yaml.safe_dump(document, sort_keys=False)
+    semantic_model_repo().upsert(
+        id=f"git/repo-a/{name}",
+        slug=name,
+        name=name,
+        description=None,
+        document=text,
+        document_json=document,
+        spec_version=SPEC_VERSION,
+        content_hash=hashlib.sha256(text.encode()).hexdigest(),
+        source="git",
+        source_ref="repo-a",
+        status="valid",
+        validation_errors=None,
+        validated_at=datetime.now(UTC),
+    )
+    metric_repo().create(
+        id=f"git/repo-a/{name}/revenue", name="revenue", display_name="Revenue", category="sales", sql="SELECT 1"
+    )
 
 
 @pytest.fixture
@@ -15,16 +52,20 @@ def owners(pg_engine_with_schema, monkeypatch, tmp_path):
 
     client, admin_token = build_seeded_client("pg", tmp_path, monkeypatch, pg_engine_with_schema)
     from app.auth.jwt import create_access_token
+    from app.web import spa
     from src.repositories import metric_owners_repo, users_repo
 
     governance = {"on": True}
     monkeypatch.setattr("app.instance_config.get_metric_governance_enabled", lambda: governance["on"])
     monkeypatch.setattr("src.semantic.annotation_review.annotations_enabled", lambda: True)
     monkeypatch.setattr("app.notifications.publish_notification", lambda *a, **kw: None)
+    monkeypatch.setitem(spa.GUARDS, "corporate_memory_v2", lambda: True)
+    _model("retail")
+    _model("wholesale")
     users_repo().create(id="owner_a", email="owner.a@test.com", name="Owner A")
     users_repo().create(id="owner_b", email="owner.b@test.com", name="Owner B")
-    metric_owners_repo().set("revenue/a", "owner_a", assigned_by="admin1")
-    metric_owners_repo().set("revenue/b", "owner_b", assigned_by="admin1")
+    metric_owners_repo().set(METRIC_A, "owner_a", assigned_by="admin1")
+    metric_owners_repo().set(METRIC_B, "owner_b", assigned_by="admin1")
     return {
         "client": client,
         "governance": governance,
@@ -35,13 +76,14 @@ def owners(pg_engine_with_schema, monkeypatch, tmp_path):
     }
 
 
-def _finding(metric_id="revenue/a", **payload):
+def _finding(model="retail", **payload):
     from src.repositories import improvement_proposals_repo
 
+    model_id = f"git/repo-a/{model}"
     return improvement_proposals_repo().create(
         action="update",
         subject="Refunds are excluded",
-        payload={"model_id": "m1", "address": "m1#metric:a/description", "metric_id": metric_id, **payload},
+        payload={"model_id": model_id, "address": f"{model_id}#metric:revenue/description", **payload},
         target_kind="semantic_model",
         created_by="analyst1",
         evidence=[
@@ -57,7 +99,7 @@ def _finding(metric_id="revenue/a", **payload):
     )["id"]
 
 
-def _report(metric_id="revenue/a"):
+def _report(metric_id=METRIC_A):
     from src.repositories import semantic_feedback_repo
 
     return semantic_feedback_repo().create(
@@ -72,17 +114,17 @@ def _owner_items(user_id):
 
 
 def test_a_finding_on_an_owned_metric_reaches_its_owner_who_decides_it(owners):
-    from app.services.metric_owner_notify import run_metric_owner_notifications
+    from app.services.metric_owner_notify import NOTHING_LEFT, run_metric_owner_notifications
 
     c = owners["client"]
     finding = _finding()
     report = _report()
     run_metric_owner_notifications()
     [item] = _owner_items("owner_a")
-    assert (item["title"], item["resolved_at"]) == ("revenue/a: 2 things wait on you", None)
+    assert (item["target_id"], item["resolved_at"]) == (METRIC_A, None)
     assert _owner_items("owner_b") == []
 
-    waiting = c.get("/api/metric-catalog/revenue/a/waiting", headers=owners["owner_a"])
+    waiting = c.get(f"/api/metric-catalog/{METRIC_A}/waiting", headers=owners["owner_a"])
     assert waiting.status_code == 200, waiting.text
     assert [f["id"] for f in waiting.json()["findings"]] == [finding]
     assert [r["id"] for r in waiting.json()["reports"]] == [report]
@@ -104,21 +146,21 @@ def test_a_finding_on_an_owned_metric_reaches_its_owner_who_decides_it(owners):
     assert resolved.status_code == 200, resolved.text
     run_metric_owner_notifications()
     [item] = _owner_items("owner_a")
-    assert item["resolution"] == "Nothing left"
+    assert item["resolution"] == NOTHING_LEFT
 
 
 def test_with_governance_off_the_finding_stays_with_admins(owners):
-    from app.services.metric_owner_notify import run_metric_owner_notifications
+    from app.services.metric_owner_notify import GOVERNANCE_OFF, run_metric_owner_notifications
 
     finding = _finding()
     run_metric_owner_notifications()
     owners["governance"]["on"] = False
     run_metric_owner_notifications()
-    assert _owner_items("owner_a")[0]["resolution"] == "Metric governance is off"
+    assert _owner_items("owner_a")[0]["resolution"] == GOVERNANCE_OFF
     c = owners["client"]
     assert c.get(f"/api/memory/proposals/{finding}", headers=owners["owner_a"]).status_code == 403
-    assert c.get("/api/metric-catalog/revenue/a/waiting", headers=owners["owner_a"]).status_code == 404
-    assert c.get("/api/metric-catalog/revenue/a/waiting", headers=owners["admin"]).status_code == 404
+    assert c.get(f"/api/metric-catalog/{METRIC_A}/waiting", headers=owners["owner_a"]).status_code == 404
+    assert c.get(f"/api/metric-catalog/{METRIC_A}/waiting", headers=owners["admin"]).status_code == 404
 
 
 def test_only_the_owner_of_the_metric_or_an_admin_reaches_its_finding_and_reports(owners):
@@ -130,10 +172,20 @@ def test_only_the_owner_of_the_metric_or_an_admin_reaches_its_finding_and_report
         assert c.get(f"/api/memory/proposals/{finding}", headers=owners[who]).status_code == 403
         decided = c.patch(f"/api/memory/proposals/{finding}", json={"decision": "reject"}, headers=owners[who])
         assert decided.status_code == 403
-        assert c.get("/api/metric-catalog/revenue/a/waiting", headers=owners[who]).status_code == 404
+        assert c.get(f"/api/metric-catalog/{METRIC_A}/waiting", headers=owners[who]).status_code == 404
         resolved = c.post(f"/api/semantic-feedback/{report}/resolution", json={}, headers=owners[who])
         assert resolved.status_code == 404
     assert c.get(f"/api/memory/proposals/{narrowed}", headers=owners["owner_a"]).status_code == 403
+    stale = _finding(model="wholesale", metric_id=METRIC_A)
+    assert c.get(f"/api/memory/proposals/{stale}", headers=owners["owner_a"]).status_code == 403
+    assert c.get(f"/api/memory/proposals/{stale}", headers=owners["owner_b"]).status_code == 200
+    page = f"/admin/improvement/proposals/{finding}"
+    assert c.get(page, headers=owners["owner_a"]).status_code == 200
+    for who in ("analyst", "owner_b"):
+        assert c.get(page, headers=owners[who]).status_code == 403
+    assert c.get(f"/admin/improvement/proposals/{narrowed}", headers=owners["owner_a"]).status_code == 403
+    assert c.get("/admin/improvement", headers=owners["owner_a"]).status_code == 403
+    assert c.get("/api/metric-catalog/no/such/metric/waiting", headers=owners["admin"]).status_code == 404
     listed = c.get("/api/memory/proposals", params={"target_kind": "semantic_model"}, headers=owners["owner_b"])
     assert listed.json()["proposals"] == []
     assert (
@@ -148,7 +200,7 @@ def test_the_owner_item_comes_back_as_new_only_when_the_count_grows(owners):
     from src.repositories import notifications_inbox_repo
 
     inbox = notifications_inbox_repo()
-    payload = {"kind": "metric_owner", "event_key": "metric_owner:revenue/a", "title": "t", "target_id": "revenue/a"}
+    payload = {"kind": "metric_owner", "event_key": f"metric_owner:{METRIC_A}", "title": "t", "target_id": METRIC_A}
 
     def read_state():
         [row] = _owner_items("owner_a")
