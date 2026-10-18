@@ -80,6 +80,7 @@ from app.library_model import (
     _library_child_row,
     _library_type_map,
 )
+from app.library_page import _library_child_row_context
 from app.services.activity_summary import (
     ACTIVITY_VIEWS,
     PERIOD_DAYS_CHOICES,
@@ -4181,72 +4182,6 @@ _CORPUS_FILE_STATUSES = ("indexed", "processing", "pending", "needs_review", "re
 #: Higher than the unfiltered peek: there the ten rows are an arbitrary
 #: sample, here every row is an answer to what the reader typed.
 _LIBRARY_MATCH_LIMIT = 25
-
-
-def _library_child_row_context(col: dict, uid: str) -> dict:
-    """The folder-level facts every child row of ``col`` inherits, resolved
-    once per fragment request — shared by ``library_folder_peek_rows`` and
-    ``library_matching_file_rows`` so the two child-row fragment endpoints
-    cannot derive ownership/sharing/stack state differently. Each failure
-    falls to the conservative value rather than taking the fragment down — a
-    row that says "Private" when it cannot prove otherwise is safe; the
-    opposite is not.
-
-    Returns ``owned``, ``ownership``, ``owner_label``, ``in_stack``, and a
-    ``visibility(file_id)`` callable for that file's OWN (independent)
-    sharing state.
-    """
-    from app.resource_types import ResourceType
-    from src.db import SYSTEM_EVERYONE_GROUP
-
-    owned = col.get("created_by") == uid
-    try:
-        shared_ids = set(resource_grants_repo().list_resource_ids_for_user(uid, ResourceType.COLLECTION.value))
-    except Exception:
-        shared_ids = set()
-    ownership = "mine" if owned and col["id"] not in shared_ids else ("shared_by_me" if owned else "shared_with_me")
-    owner_label = "You"
-    if not owned:
-        try:
-            from app.api.store import _resolve_owner_display
-
-            owner_label = _resolve_owner_display(col.get("created_by")) or "Someone"
-        except Exception:
-            owner_label = "Someone"
-    try:
-        in_stack = col["id"] in set(user_stack_subscriptions_repo().list_for_user(uid, ResourceType.COLLECTION.value))
-    except Exception:
-        in_stack = False
-
-    # Each file's OWN sharing, batched — one grant read for the whole
-    # fragment rather than one per row.
-    file_groups: dict[str, set] = {}
-    try:
-        for g in resource_grants_repo().list_all(resource_type=ResourceType.CORPUS_FILE.value):
-            file_groups.setdefault(g["resource_id"], set()).add(g["group_id"])
-    except Exception:
-        file_groups = {}
-    try:
-        _everyone = user_groups_repo().get_by_name(SYSTEM_EVERYONE_GROUP)
-        everyone_id = _everyone["id"] if _everyone else None
-    except Exception:
-        everyone_id = None
-
-    def visibility(file_id: str) -> str:
-        groups = file_groups.get(file_id)
-        if not groups:
-            return "private"
-        if everyone_id and everyone_id in groups:
-            return "workspace"
-        return "shared"
-
-    return {
-        "owned": owned,
-        "ownership": ownership,
-        "owner_label": owner_label,
-        "in_stack": in_stack,
-        "visibility": visibility,
-    }
 
 
 def _library_child_rows_response(request: Request, user: dict, conn, col: dict, files: list) -> HTMLResponse:
