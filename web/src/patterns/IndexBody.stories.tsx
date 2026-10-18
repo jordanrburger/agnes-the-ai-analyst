@@ -1,7 +1,9 @@
 import { Badge, Button } from '@keboola/design'
+import { Pin } from '@keboola/design/icons'
 import type { Meta, StoryObj } from '@storybook/react-vite'
 import { fn } from 'storybook/test'
-import { IndexBody, IndexResults, type Column } from './IndexBody'
+import { IndexBody, IndexResults, type CardContext, type Column } from './IndexBody'
+import { ResourceName } from './ResourceName'
 import { DATASETS, formatRows, type Dataset } from './fixtures/catalog'
 
 const MODE_COLOR = { local: 'green', remote: 'blue', materialized: 'purple' } as const
@@ -65,6 +67,85 @@ export const WithRowActions: Story = {
       </Button>
     ),
     pinnedActions: true,
+  },
+}
+
+export const QuietRowActions: Story = {
+  args: {
+    rowActions: {
+      label: (d) => `Actions for ${d.name}`,
+      quick: (d) => (
+        <Button variant="invisible" size="small" aria-label={`Preview ${d.name}`}>
+          Preview
+        </Button>
+      ),
+      menu: (d) => [
+        { label: 'Details', onSelect: fn() },
+        { label: 'Copy link', onSelect: fn() },
+        { label: `Delete ${d.name}`, onSelect: fn(), danger: true },
+      ],
+    },
+  },
+}
+
+export const QuietRowActionsInCards: Story = {
+  args: {
+    view: 'cards',
+    card: DatasetCard,
+    rowActions: {
+      label: (d) => `Actions for ${d.name}`,
+      menu: () => [{ label: 'Details', onSelect: fn() }],
+    },
+  },
+}
+
+export const QuietRowActionsBesideTheCardTitle: Story = {
+  args: {
+    view: 'cards',
+    card: (d: Dataset, { actions }: CardContext) => (
+      <ResourceName
+        variant="card"
+        kind="data"
+        title={d.name}
+        meta={`Owned by ${d.owner}`}
+        detail={`${d.mode} · ${formatRows(d.rows)} rows`}
+        actions={actions}
+      />
+    ),
+    rowActions: {
+      label: (d) => `Actions for ${d.name}`,
+      quick: (_d, view) =>
+        view === 'cards' ? (
+          <Button variant="invisible" size="icon-xs" aria-label="Pin">
+            <Pin aria-hidden size={16} />
+          </Button>
+        ) : null,
+      menu: () => [{ label: 'Details', onSelect: fn() }],
+    },
+  },
+}
+
+export const GroupWithHint: Story = {
+  args: {
+    rows: undefined,
+    groups: [
+      {
+        key: 'g',
+        label: 'Data packages',
+        hint: 'Governed data you can query',
+        end: <a href="#">Manage →</a>,
+        rows: DATASETS.slice(0, 3),
+      },
+    ],
+  },
+}
+
+export const CompactHidesColumns: Story = {
+  args: {
+    compact: true,
+    columns: DATASET_COLUMNS.map((c) =>
+      c.id === 'owner' || c.id === 'updated' ? { ...c, compact: 'hide' as const } : c,
+    ),
   },
 }
 

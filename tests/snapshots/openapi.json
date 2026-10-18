@@ -24318,6 +24318,28 @@
             "title": "Skill Md",
             "type": "string"
           },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          },
+          "try_asking": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Try Asking"
+          },
           "type": {
             "default": "skill",
             "enum": [
@@ -24326,6 +24348,17 @@
             ],
             "title": "Type",
             "type": "string"
+          },
+          "what_it_does": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "What It Does"
           }
         },
         "required": [
@@ -32251,8 +32284,18 @@
             "title": "Skill Md",
             "type": "string"
           },
+          "try_asking": {
+            "default": "",
+            "title": "Try Asking",
+            "type": "string"
+          },
           "type": {
             "title": "Type",
+            "type": "string"
+          },
+          "what_it_does": {
+            "default": "",
+            "title": "What It Does",
             "type": "string"
           }
         },
@@ -42316,6 +42359,524 @@
         "title": "LedgerPage",
         "type": "object"
       },
+      "LibraryAgentRef": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ],
+        "title": "LibraryAgentRef",
+        "type": "object"
+      },
+      "LibraryFacetResponse": {
+        "properties": {
+          "values": {
+            "items": {
+              "$ref": "#/components/schemas/LibraryFacetValue"
+            },
+            "title": "Values",
+            "type": "array"
+          }
+        },
+        "required": [
+          "values"
+        ],
+        "title": "LibraryFacetResponse",
+        "type": "object"
+      },
+      "LibraryFacetValue": {
+        "properties": {
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "value": {
+            "title": "Value",
+            "type": "string"
+          }
+        },
+        "required": [
+          "value",
+          "label",
+          "count"
+        ],
+        "title": "LibraryFacetValue",
+        "type": "object"
+      },
+      "LibraryFolderFile": {
+        "properties": {
+          "detail_path": {
+            "title": "Detail Path",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "page": {
+            "$ref": "#/components/schemas/LibraryRowPage"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "detail_path",
+          "page"
+        ],
+        "title": "LibraryFolderFile",
+        "type": "object"
+      },
+      "LibraryFolderFilesResponse": {
+        "properties": {
+          "collection_id": {
+            "title": "Collection Id",
+            "type": "string"
+          },
+          "files": {
+            "items": {
+              "$ref": "#/components/schemas/LibraryFolderFile"
+            },
+            "title": "Files",
+            "type": "array"
+          },
+          "hidden": {
+            "title": "Hidden",
+            "type": "integer"
+          },
+          "slug": {
+            "title": "Slug",
+            "type": "string"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "collection_id",
+          "slug",
+          "files",
+          "total",
+          "hidden"
+        ],
+        "title": "LibraryFolderFilesResponse",
+        "type": "object"
+      },
+      "LibraryPageAddMenu": {
+        "properties": {
+          "agent": {
+            "title": "Agent",
+            "type": "boolean"
+          },
+          "apps": {
+            "title": "Apps",
+            "type": "boolean"
+          },
+          "build": {
+            "title": "Build",
+            "type": "boolean"
+          },
+          "package": {
+            "title": "Package",
+            "type": "boolean"
+          },
+          "source": {
+            "title": "Source",
+            "type": "boolean"
+          },
+          "tools": {
+            "title": "Tools",
+            "type": "boolean"
+          },
+          "upload": {
+            "title": "Upload",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "source",
+          "tools",
+          "package",
+          "apps",
+          "build",
+          "upload",
+          "agent"
+        ],
+        "title": "LibraryPageAddMenu",
+        "type": "object"
+      },
+      "LibraryPageBandLink": {
+        "properties": {
+          "href": {
+            "title": "Href",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          }
+        },
+        "required": [
+          "href",
+          "label"
+        ],
+        "title": "LibraryPageBandLink",
+        "type": "object"
+      },
+      "LibraryPageDefinitions": {
+        "properties": {
+          "browse_href": {
+            "default": "/semantic-layer",
+            "title": "Browse Href",
+            "type": "string"
+          },
+          "glossary_count": {
+            "default": 0,
+            "title": "Glossary Count",
+            "type": "integer"
+          },
+          "glossary_count_label": {
+            "default": "",
+            "title": "Glossary Count Label",
+            "type": "string"
+          },
+          "metric_count": {
+            "default": 0,
+            "title": "Metric Count",
+            "type": "integer"
+          },
+          "model_count": {
+            "default": 0,
+            "title": "Model Count",
+            "type": "integer"
+          }
+        },
+        "title": "LibraryPageDefinitions",
+        "type": "object"
+      },
+      "LibraryPageEntityFacet": {
+        "properties": {
+          "key": {
+            "title": "Key",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          }
+        },
+        "required": [
+          "key",
+          "label"
+        ],
+        "title": "LibraryPageEntityFacet",
+        "type": "object"
+      },
+      "LibraryPageResponse": {
+        "properties": {
+          "add_menu": {
+            "$ref": "#/components/schemas/LibraryPageAddMenu"
+          },
+          "connected": {
+            "title": "Connected",
+            "type": "boolean"
+          },
+          "counts": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Counts",
+            "type": "object"
+          },
+          "definitions": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LibraryPageDefinitions"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "entity_facets": {
+            "items": {
+              "$ref": "#/components/schemas/LibraryPageEntityFacet"
+            },
+            "title": "Entity Facets",
+            "type": "array"
+          },
+          "folder_peek": {
+            "title": "Folder Peek",
+            "type": "integer"
+          },
+          "grantable_exists": {
+            "title": "Grantable Exists",
+            "type": "boolean"
+          },
+          "is_admin": {
+            "title": "Is Admin",
+            "type": "boolean"
+          },
+          "lede": {
+            "title": "Lede",
+            "type": "string"
+          },
+          "load_errors": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Load Errors",
+            "type": "array"
+          },
+          "narrowed": {
+            "title": "Narrowed",
+            "type": "boolean"
+          },
+          "sections": {
+            "items": {
+              "$ref": "#/components/schemas/LibraryPageSection"
+            },
+            "title": "Sections",
+            "type": "array"
+          },
+          "show_unverified_trust": {
+            "title": "Show Unverified Trust",
+            "type": "boolean"
+          },
+          "tabs": {
+            "items": {
+              "$ref": "#/components/schemas/LibraryPageTab"
+            },
+            "title": "Tabs",
+            "type": "array"
+          },
+          "user_id": {
+            "title": "User Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "tabs",
+          "counts",
+          "sections",
+          "load_errors",
+          "grantable_exists",
+          "connected",
+          "show_unverified_trust",
+          "entity_facets",
+          "add_menu",
+          "narrowed",
+          "lede",
+          "folder_peek",
+          "is_admin",
+          "user_id"
+        ],
+        "title": "LibraryPageResponse",
+        "type": "object"
+      },
+      "LibraryPageRow": {
+        "properties": {
+          "access": {
+            "additionalProperties": true,
+            "title": "Access",
+            "type": "object"
+          },
+          "backing": {
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "title": "Backing",
+            "type": "object"
+          },
+          "connection": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Connection"
+          },
+          "description": {
+            "default": "",
+            "title": "Description",
+            "type": "string"
+          },
+          "detail_path": {
+            "title": "Detail Path",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "key": {
+            "title": "Key",
+            "type": "string"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "owner": {
+            "additionalProperties": true,
+            "title": "Owner",
+            "type": "object"
+          },
+          "page": {
+            "$ref": "#/components/schemas/LibraryRowPage"
+          },
+          "sharing": {
+            "additionalProperties": true,
+            "title": "Sharing",
+            "type": "object"
+          },
+          "used_by": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/LibraryAgentRef"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The caller's own agents that have this item attached, by name. Null for a kind an agent cannot be given.",
+            "title": "Used By"
+          }
+        },
+        "required": [
+          "key",
+          "kind",
+          "id",
+          "backing",
+          "name",
+          "owner",
+          "sharing",
+          "access",
+          "detail_path",
+          "page"
+        ],
+        "title": "LibraryPageRow",
+        "type": "object"
+      },
+      "LibraryPageSection": {
+        "properties": {
+          "band_link": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LibraryPageBandLink"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          },
+          "glyph": {
+            "default": "",
+            "title": "Glyph",
+            "type": "string"
+          },
+          "hint": {
+            "default": "",
+            "title": "Hint",
+            "type": "string"
+          },
+          "key": {
+            "title": "Key",
+            "type": "string"
+          },
+          "kind": {
+            "default": "",
+            "title": "Kind",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "rows": {
+            "items": {
+              "$ref": "#/components/schemas/LibraryPageRow"
+            },
+            "title": "Rows",
+            "type": "array"
+          },
+          "tab": {
+            "title": "Tab",
+            "type": "string"
+          }
+        },
+        "required": [
+          "key",
+          "tab",
+          "label",
+          "count",
+          "rows"
+        ],
+        "title": "LibraryPageSection",
+        "type": "object"
+      },
+      "LibraryPageTab": {
+        "properties": {
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          },
+          "key": {
+            "title": "Key",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          }
+        },
+        "required": [
+          "key",
+          "label",
+          "count"
+        ],
+        "title": "LibraryPageTab",
+        "type": "object"
+      },
       "LibraryPreviewItem": {
         "description": "One row of a person's Library, as the Simulate lens previews it.",
         "properties": {
@@ -42406,6 +42967,311 @@
           "items"
         ],
         "title": "LibraryPreviewSection",
+        "type": "object"
+      },
+      "LibraryRowPage": {
+        "properties": {
+          "added_iso": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Added Iso"
+          },
+          "children_hidden": {
+            "default": 0,
+            "title": "Children Hidden",
+            "type": "integer"
+          },
+          "entity_client": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Entity Client",
+            "type": "array"
+          },
+          "entity_doctype": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Entity Doctype",
+            "type": "array"
+          },
+          "entity_industry": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Entity Industry",
+            "type": "array"
+          },
+          "entity_offering": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Entity Offering",
+            "type": "array"
+          },
+          "file_count": {
+            "default": 0,
+            "title": "File Count",
+            "type": "integer"
+          },
+          "file_format": {
+            "default": "",
+            "title": "File Format",
+            "type": "string"
+          },
+          "file_id": {
+            "default": "",
+            "title": "File Id",
+            "type": "string"
+          },
+          "file_kind": {
+            "default": "",
+            "title": "File Kind",
+            "type": "string"
+          },
+          "file_name": {
+            "default": "",
+            "title": "File Name",
+            "type": "string"
+          },
+          "format_keys": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Format Keys",
+            "type": "array"
+          },
+          "glyph": {
+            "default": "",
+            "title": "Glyph",
+            "type": "string"
+          },
+          "ingest_label": {
+            "default": "",
+            "title": "Ingest Label",
+            "type": "string"
+          },
+          "is_folder": {
+            "default": false,
+            "title": "Is Folder",
+            "type": "boolean"
+          },
+          "marketplace_builtin": {
+            "default": false,
+            "title": "Marketplace Builtin",
+            "type": "boolean"
+          },
+          "marketplace_key": {
+            "default": "",
+            "title": "Marketplace Key",
+            "type": "string"
+          },
+          "marketplace_label": {
+            "default": "",
+            "title": "Marketplace Label",
+            "type": "string"
+          },
+          "match_terms": {
+            "default": "",
+            "title": "Match Terms",
+            "type": "string"
+          },
+          "meta_text": {
+            "default": "",
+            "title": "Meta Text",
+            "type": "string"
+          },
+          "origin": {
+            "default": "",
+            "title": "Origin",
+            "type": "string"
+          },
+          "origin_label": {
+            "default": "",
+            "title": "Origin Label",
+            "type": "string"
+          },
+          "own_description": {
+            "default": "",
+            "title": "Own Description",
+            "type": "string"
+          },
+          "owner_label": {
+            "default": "",
+            "title": "Owner Label",
+            "type": "string"
+          },
+          "ownership": {
+            "default": "",
+            "title": "Ownership",
+            "type": "string"
+          },
+          "parent_id": {
+            "default": "",
+            "title": "Parent Id",
+            "type": "string"
+          },
+          "publisher_kind": {
+            "default": "",
+            "title": "Publisher Kind",
+            "type": "string"
+          },
+          "requirement": {
+            "default": "optional",
+            "title": "Requirement",
+            "type": "string"
+          },
+          "requirement_label": {
+            "default": "",
+            "title": "Requirement Label",
+            "type": "string"
+          },
+          "share_type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Share Type"
+          },
+          "shareable": {
+            "default": false,
+            "title": "Shareable",
+            "type": "boolean"
+          },
+          "skill_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Skill Count"
+          },
+          "slug": {
+            "default": "",
+            "title": "Slug",
+            "type": "string"
+          },
+          "stack_action": {
+            "default": "",
+            "title": "Stack Action",
+            "type": "string"
+          },
+          "stack_locked": {
+            "default": false,
+            "title": "Stack Locked",
+            "type": "boolean"
+          },
+          "stack_pill": {
+            "default": "",
+            "title": "Stack Pill",
+            "type": "string"
+          },
+          "stack_state": {
+            "default": "",
+            "title": "Stack State",
+            "type": "string"
+          },
+          "stack_title": {
+            "default": "",
+            "title": "Stack Title",
+            "type": "string"
+          },
+          "stack_undo": {
+            "default": "",
+            "title": "Stack Undo",
+            "type": "string"
+          },
+          "status_label": {
+            "default": "",
+            "title": "Status Label",
+            "type": "string"
+          },
+          "tab": {
+            "default": "",
+            "title": "Tab",
+            "type": "string"
+          },
+          "tags": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Tags",
+            "type": "array"
+          },
+          "trust_level": {
+            "default": "",
+            "title": "Trust Level",
+            "type": "string"
+          },
+          "try_asking": {
+            "default": "",
+            "title": "Try Asking",
+            "type": "string"
+          },
+          "type_key": {
+            "default": "",
+            "title": "Type Key",
+            "type": "string"
+          },
+          "type_label": {
+            "default": "",
+            "title": "Type Label",
+            "type": "string"
+          },
+          "usage": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "integer"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Usage"
+          },
+          "usage_text": {
+            "default": "",
+            "title": "Usage Text",
+            "type": "string"
+          },
+          "verified": {
+            "default": false,
+            "title": "Verified",
+            "type": "boolean"
+          },
+          "visibility": {
+            "default": "",
+            "title": "Visibility",
+            "type": "string"
+          },
+          "visibility_label": {
+            "default": "",
+            "title": "Visibility Label",
+            "type": "string"
+          },
+          "what_it_does": {
+            "default": "",
+            "title": "What It Does",
+            "type": "string"
+          }
+        },
+        "title": "LibraryRowPage",
         "type": "object"
       },
       "LimitsOut": {
@@ -77984,6 +78850,28 @@
           "skill_md": {
             "title": "Skill Md",
             "type": "string"
+          },
+          "try_asking": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Try Asking"
+          },
+          "what_it_does": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "What It Does"
           }
         },
         "required": [
@@ -140846,6 +141734,241 @@
           }
         },
         "summary": "Get Library",
+        "tags": [
+          "library"
+        ]
+      }
+    },
+    "/api/library/facets/{facet}": {
+      "get": {
+        "description": "Typed JSON alias of the `/library/facets/{facet}` typeahead.",
+        "operationId": "get_library_facet_values_api_library_facets__facet__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "facet",
+            "required": true,
+            "schema": {
+              "title": "Facet",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "Q",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LibraryFacetResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Library Facet Values",
+        "tags": [
+          "library"
+        ]
+      }
+    },
+    "/api/library/folders/{collection_id}/files": {
+      "get": {
+        "description": "Files of one collection as Library child rows: the peek when `q` is\nempty, the matching files when it is set. 404 for a missing collection and\nfor one the caller cannot access, admins exempt.",
+        "operationId": "get_library_folder_files_api_library_folders__collection_id__files_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "collection_id",
+            "required": true,
+            "schema": {
+              "title": "Collection Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "Q",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Limit"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LibraryFolderFilesResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Library Folder Files",
+        "tags": [
+          "library"
+        ]
+      }
+    },
+    "/api/library/page": {
+      "get": {
+        "description": "The data the `/library` page renders, for the same caller and the same\nauthorization context as the server-rendered page. Interactive session\nonly: a personal access token is refused (403).",
+        "operationId": "get_library_page_api_library_page_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LibraryPageResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Library Page",
         "tags": [
           "library"
         ]

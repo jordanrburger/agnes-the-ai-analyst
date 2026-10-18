@@ -170,6 +170,11 @@ agnes store mine                         # download a copy of what you have publ
   load a skill by reading its description. "Use when preparing the monthly
   board pack from finance data" works; "Finance helpers" does not. Aim for
   one or two sentences.
+- **Say what it does for people.** A skill has two optional fields beside
+  its description: **What it does**, one sentence about the outcome (up to
+  120 characters), and **Try asking**, one example question someone could ask
+  an agent. They are written for the people choosing a skill, not for the
+  agent.
 - **Keep the body lean.** Give the steps, the rules and one good example.
   Very long skills are flagged by the review; move background material into
   reference files beside `SKILL.md` and upload the folder as a `.zip` (see

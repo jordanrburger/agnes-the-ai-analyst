@@ -10,10 +10,22 @@ export interface KindStyle {
 }
 
 export const TONES: Record<KindTone, { background: string; color: string }> = {
-  library: { background: 'var(--ds-kind-library-soft)', color: 'var(--ds-kind-library)' },
-  plugin: { background: 'var(--ds-kind-plugin-soft)', color: 'var(--ds-kind-plugin)' },
-  memory: { background: 'var(--ds-kind-memory-soft)', color: 'var(--ds-kind-memory)' },
-  agent: { background: 'var(--ds-kind-agent-soft)', color: 'var(--ds-kind-agent)' },
+  library: {
+    background: 'var(--ds-kind-library-soft)',
+    color: 'var(--ds-kind-library-mark, var(--ds-kind-library))',
+  },
+  plugin: {
+    background: 'var(--ds-kind-plugin-soft)',
+    color: 'var(--ds-kind-plugin-mark, var(--ds-kind-plugin))',
+  },
+  memory: {
+    background: 'var(--ds-kind-memory-soft)',
+    color: 'var(--ds-kind-memory-mark, var(--ds-kind-memory))',
+  },
+  agent: {
+    background: 'var(--ds-kind-agent-soft)',
+    color: 'var(--ds-kind-agent-mark, var(--ds-kind-agent))',
+  },
   neutral: { background: 'var(--ds-surface-sunken)', color: 'var(--ds-text-secondary)' },
 }
 
