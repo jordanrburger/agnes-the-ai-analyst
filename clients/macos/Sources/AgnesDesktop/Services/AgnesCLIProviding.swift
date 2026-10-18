@@ -520,18 +520,23 @@ public final class AgnesCLIClient: AgnesCLIProviding, @unchecked Sendable {
   }
 
   public func commandAvailable(executable: URL, path: [String]) async throws -> Bool {
+    let output: AgnesCLIProcessOutput
     do {
-      let output = try await run(executable: executable, arguments: path + ["--help"])
-      let usage = " " + path.joined(separator: " ") + " "
-      return output.standardOutput.split(separator: "\n").contains { line in
-        line.contains("Usage:") && (line + " ").contains(usage)
-      }
-    } catch let error as AgnesCLIError where error.isCommandUnavailable {
-      return false
-    } catch AgnesCLIError.commandFailed(let status, _) where status == 2 {
+      output = try await run(executable: executable, arguments: path + ["--help"])
+    } catch AgnesCLIError.typed(let code, let message)
+      where code == AgnesCLIError.commandUnavailableCode && message.contains("No such command")
+    {
       return false
     }
+    let usageLines = output.standardOutput.split(separator: "\n").filter { $0.contains("Usage:") }
+    let usage = " " + path.joined(separator: " ") + " "
+    if usageLines.contains(where: { ($0 + " ").contains(usage) }) { return true }
+    if usageLines.contains(where: { $0.contains(" _repl ") }) { return false }
+    throw AgnesCLIError.typed(
+      code: Self.probeInconclusiveCode, message: "The help output named no command.")
   }
+
+  static let probeInconclusiveCode = "probe_inconclusive"
 
   public func agentConversations(executable: URL) async throws -> [AgentConversationRow] {
     let output = try await run(

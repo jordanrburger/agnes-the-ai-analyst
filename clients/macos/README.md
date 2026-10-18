@@ -236,7 +236,10 @@ modification time), the app runs `agnes chat conversations --help`,
 `agnes notifications count --help` or `agnes agent instructions list --help`
 and accepts the feature only when the help's usage line names that command
 (an older `agnes chat` routes an unknown word to its REPL and prints the REPL's
-usage instead). The app never sends a CLI a command it lacks: without
+usage instead). Only a definite answer is cached: "No such command" or the
+REPL's usage means missing, the command's own usage line means present; any
+other failure is asked again on the next refresh. The app never sends a CLI a
+command it lacks: without
 `chat conversations` the Agents rail section is left out, without
 `notifications count` the Inbox row opens the web Inbox (its tooltip says an
 updated CLI brings it into the app), and without `agent instructions` the
