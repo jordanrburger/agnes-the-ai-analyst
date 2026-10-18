@@ -1891,6 +1891,11 @@ function _ensureThreadMoreMenu(header) {
           label: "Agent settings",
           run: () => _openAgentPanel(_currentMainConversation().row.agent_id, "/me/personal-agent"),
         },
+        !_currentMainConversation()?.row?.is_personal_agent && $("chat-thread-agent")?.dataset.agentPanel && {
+          id: "agent-panel",
+          label: "Agent panel",
+          run: () => _openAgentPanel($("chat-thread-agent").dataset.agentPanel),
+        },
       ];
     },
   });
@@ -1916,6 +1921,7 @@ function setThreadTitle(title) {
   if (title) {
     node.textContent = title;
     header.hidden = false;
+    if (typeof _syncTitleOpener === "function") _syncTitleOpener();
     _ensureThreadMoreMenu(header);
     if (typeof _syncThreadMoreVisibility === "function") _syncThreadMoreVisibility();
   } else {
@@ -6253,6 +6259,7 @@ function _syncAgentIdentity() {
     _paintAgentPanelOpener(badge, null);
     badge.hidden = false;
     badge.classList.remove("is-plain", "is-gone");
+    _syncTitleOpener();
     return;
   }
   const agent = _namedAgentForSession();
@@ -6265,7 +6272,7 @@ function _syncAgentIdentity() {
   // at all. The fix is not to make the common case louder but to give it its
   // own register: a neutral glyph and the instance's name, against the agent
   // accent and a monogram for one you built. See agent_mark.css.
-  const meta = _sessionsCache.find(s => s.id === currentChatId);
+  const meta = _agentIdentityMeta(_sessionsCache.find(s => s.id === currentChatId));
   _paintAgentPanelOpener(badge, meta);
   badge.textContent = "";
   // Cleared on EVERY pass, not only in the branch that sets them: switching
@@ -6296,6 +6303,44 @@ function _syncAgentIdentity() {
     badge.title = agent ? `This conversation runs as ${name} — start a new chat to talk to someone else` : "";
     badge.hidden = !agent;
   }
+  _syncTitleOpener();
+}
+
+function _agentIdentityMeta(meta) {
+  if (!meta || !meta.agent_id || meta.agent_name || meta.agent_is_default || meta.agent_unresolved) return meta;
+  const row = window.railAgents ? window.railAgents.rowForSession(meta.id) : null;
+  const agent = _agentById(meta.agent_id);
+  const name = (row && row.agent_name) || (agent && agent.name) || "";
+  if (!name) return meta;
+  return {
+    ...meta,
+    agent_name: name,
+    agent_initials: (row && row.agent_initials) || (agent && agent.initials) || "",
+    agent_is_default: !!((row && row.is_default) || (agent && agent.is_default)),
+  };
+}
+
+function _syncTitleOpener() {
+  const badge = $("chat-thread-agent");
+  const title = $("chat-thread-title");
+  if (!badge || !title) return;
+  const agentId = badge.dataset.agentPanel || "";
+  const nameNode = badge.querySelector(".cloud-chat-thread-agent-name");
+  const who = nameNode ? nameNode.textContent.trim() : "";
+  const same = !!agentId && !!who && title.textContent.trim() === who;
+  if (same) {
+    title.dataset.agentPanel = agentId;
+    title.setAttribute("role", "button");
+    title.tabIndex = 0;
+    badge.hidden = true;
+    badge.dataset.titleOpener = "1";
+    return;
+  }
+  delete title.dataset.agentPanel;
+  title.removeAttribute("role");
+  title.removeAttribute("tabindex");
+  if (badge.dataset.titleOpener === "1" && who) badge.hidden = false;
+  delete badge.dataset.titleOpener;
 }
 
 const AGENT_PANEL_ISLAND = '[data-agnes-island="agent-panel"]';
@@ -6355,17 +6400,19 @@ function _paintAgentPanelOpener(badge, meta) {
 }
 
 (function _wireAgentPanelOpener() {
-  const badge = document.getElementById("chat-thread-agent");
-  if (!badge) return;
-  const open = () => _openAgentPanel(badge.dataset.agentPanel);
-  badge.addEventListener("click", () => {
-    if (badge.dataset.agentPanel) open();
-  });
-  badge.addEventListener("keydown", (e) => {
-    if (!badge.dataset.agentPanel || (e.key !== "Enter" && e.key !== " ")) return;
-    e.preventDefault();
-    open();
-  });
+  for (const id of ["chat-thread-agent", "chat-thread-title"]) {
+    const node = document.getElementById(id);
+    if (!node) continue;
+    const open = () => _openAgentPanel(node.dataset.agentPanel);
+    node.addEventListener("click", () => {
+      if (node.dataset.agentPanel) open();
+    });
+    node.addEventListener("keydown", (e) => {
+      if (!node.dataset.agentPanel || (e.key !== "Enter" && e.key !== " ")) return;
+      e.preventDefault();
+      open();
+    });
+  }
 })();
 
 /** The caller's named agents, most recently talked to first.

@@ -293,6 +293,9 @@
     if (window.railAgents && typeof window.railAgents.markActiveChannel === "function") {
       window.railAgents.markActiveChannel(null);
     }
+    const settings = el("cc-settings");
+    settings.hidden = true;
+    settings.removeAttribute("href");
     syncUrl();
   }
 
