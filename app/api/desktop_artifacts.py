@@ -14,6 +14,7 @@ from pydantic import BaseModel, Field
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app.auth.dependencies import require_person_credential
+from app.file_response import DisconnectAwareFileResponse
 from app.switches import switch_value
 
 logger = logging.getLogger(__name__)
@@ -163,7 +164,7 @@ def macos_download(sha256: str, filename: str, _user: dict = Depends(require_per
         raise HTTPException(status_code=404, detail="desktop_app_unavailable")
     if sha256 != release.sha256 or filename != release.filename:
         raise HTTPException(status_code=404, detail="desktop_app_build_not_found")
-    return FileResponse(
+    return DisconnectAwareFileResponse(
         path=str(_dist_dir() / ZIP_NAME),
         filename=release.filename,
         media_type="application/zip",
