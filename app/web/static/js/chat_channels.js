@@ -15,6 +15,7 @@
   const LIST_VISIBLE_MS = 15000;
   const LIST_HIDDEN_MS = 60000;
   const MAX_BACKOFF = 20;
+  const MEMBERS_REFRESH_MS = 15000;
 
   const LOCKED = new Set([
     "channel_not_found",
@@ -119,6 +120,10 @@
     listTimer: null,
     railTimer: null,
     stopping: false,
+    members: [],
+    membersGen: -1,
+    membersAt: 0,
+    menu: { open: false, items: [], selected: 0, start: 0 },
   };
 
   class ApiFailure extends Error {
@@ -272,7 +277,7 @@
     show(el("cc-working"), false);
     setText(el("cc-error"), "");
     el("cc-input").value = "";
-    el("cc-ask").checked = false;
+    closeMenu();
     el("cc-rename-input").value = "";
     closeRename();
   }
@@ -285,6 +290,9 @@
     resetThreadState();
     S.channelId = null;
     S.channel = null;
+    S.members = [];
+    S.membersGen = -1;
+    closeMenu();
     S.threads = [];
     S.closedThreads = null;
     S.closedOpen = false;
@@ -751,16 +759,12 @@
       : S.threadClosed
         ? "This team topic is done. Reopen it to post."
         : "Write a message";
-    const ask = el("cc-ask");
     const state = askState();
-    ask.disabled = !state.allowed || archived;
-    if (ask.disabled) ask.checked = false;
-    el("cc-ask-label").textContent = `Ask ${agentName()}`;
     const slug = channel.agent_slug;
     el("cc-ask-help").textContent = state.allowed
       ? slug
-        ? `Writing @${slug} in a message always asks ${agentName()}, whatever this switch says.`
-        : ""
+        ? `Type @ to ask ${agentName()} or to mention a teammate.`
+        : "Type @ to mention a teammate."
       : state.reason;
     el("cc-send").disabled = !!S.sending || archived || S.threadClosed;
     show(composer, true);
@@ -917,6 +921,7 @@
       if (!freshChannel(tok)) return;
       S.channel = channel;
       paintHeader();
+      loadMembers(tok);
       const loaded = await loadThreads(tok);
       if (!loaded) return;
       scheduleList();
@@ -1006,18 +1011,14 @@
     const text = input.value.trim();
     if (!text) return;
     const tok = token();
-    const ask = el("cc-ask");
     S.sending = tok.t;
     paintComposer();
     setText(el("cc-error"), "");
     try {
-      const result = await api("POST", `/api/v1/chat-channel-threads/${enc(S.threadId)}/messages`, {
-        text,
-        mention_agent: ask.checked && !ask.disabled,
-      });
+      const result = await api("POST", `/api/v1/chat-channel-threads/${enc(S.threadId)}/messages`, { text });
       if (!fresh(tok)) return;
       input.value = "";
-      ask.checked = false;
+      closeMenu();
       addMessages([savedMessage(result.message)]);
       if (result.turn) {
         S.turn = { ...result.turn, actor_name: null };
@@ -1030,7 +1031,7 @@
       const saved = err instanceof ApiFailure && err.detail && err.detail.message;
       if (saved) {
         input.value = "";
-        ask.checked = false;
+        closeMenu();
         addMessages([savedMessage(err.detail.message)]);
         pollSoon();
       }
@@ -1040,6 +1041,187 @@
       if (fresh(tok)) {
         paintComposer();
         paintWorking();
+      }
+    }
+  }
+
+  const MENTION_TOKEN = /(^|\s)@([\w.+@-]{0,64})$/;
+
+  function localPart(email) {
+    return String(email || "").split("@", 1)[0].toLowerCase();
+  }
+
+  async function loadMembers(tok) {
+    try {
+      const page = await api("GET", `/api/v1/chat-channels/${enc(S.channelId)}/members`);
+      if (!freshChannel(tok)) return;
+      S.members = Array.isArray(page && page.data) ? page.data : [];
+      S.membersGen = S.channelGen;
+      S.membersAt = Date.now();
+    } catch (_) {
+      if (freshChannel(tok)) S.members = [];
+    }
+  }
+
+  function memberOptions() {
+    const reserved = String((S.channel && S.channel.agent_slug) || "").toLowerCase();
+    const counts = new Map();
+    S.members.forEach((m) => {
+      const key = localPart(m.email);
+      counts.set(key, (counts.get(key) || 0) + 1);
+    });
+    return S.members
+      .filter((m) => m.email && m.user_id !== viewerId())
+      .map((m) => {
+        const local = localPart(m.email);
+        const handle = counts.get(local) > 1 || local === reserved ? String(m.email).toLowerCase() : local;
+        return { kind: "member", handle, label: m.name || local, detail: m.email, disabled: false, reason: "" };
+      });
+  }
+
+  function agentOption() {
+    const channel = S.channel;
+    if (!channel || !channel.agent_slug) return null;
+    const state = askState();
+    const archived = channel.status === "archived";
+    const blocked = archived || S.threadClosed || channel.can_ask_agent === false;
+    return {
+      kind: "agent",
+      handle: channel.agent_slug,
+      label: agentName(),
+      detail: "agent",
+      disabled: blocked,
+      reason: archived ? "This channel is archived." : blocked ? state.reason : "",
+    };
+  }
+
+  function mentionContext() {
+    const input = el("cc-input");
+    if (input.disabled || S.locked) return null;
+    const caret = input.selectionStart;
+    if (caret !== input.selectionEnd) return null;
+    const found = MENTION_TOKEN.exec(input.value.slice(0, caret));
+    if (!found) return null;
+    return { query: found[2].toLowerCase(), start: caret - found[2].length - 1, end: caret };
+  }
+
+  function matches(option, query) {
+    if (!query) return true;
+    const label = option.label.toLowerCase();
+    return (
+      option.handle.startsWith(query) ||
+      label.startsWith(query) ||
+      label.split(/\s+/).some((word) => word.startsWith(query))
+    );
+  }
+
+  function closeMenu() {
+    S.menu.open = false;
+    S.menu.items = [];
+    show(el("cc-menu"), false);
+  }
+
+  function firstEnabled(items) {
+    const index = items.findIndex((item) => !item.disabled);
+    return index < 0 ? 0 : index;
+  }
+
+  function paintMenu() {
+    const list = el("cc-menu-results");
+    clearChildren(list);
+    if (!S.menu.items.length) {
+      const empty = document.createElement("li");
+      empty.className = "cloud-chat-slash-menu-empty";
+      empty.textContent = "Nobody here matches.";
+      list.appendChild(empty);
+      return;
+    }
+    S.menu.items.forEach((item, index) => {
+      const row = document.createElement("li");
+      row.setAttribute("role", "option");
+      row.setAttribute("aria-selected", index === S.menu.selected ? "true" : "false");
+      if (index === S.menu.selected) row.classList.add("is-selected");
+      if (item.disabled) row.setAttribute("aria-disabled", "true");
+      const name = document.createElement("span");
+      name.className = "cloud-chat-slash-menu-name";
+      name.textContent = `@${item.handle}`;
+      row.appendChild(name);
+      const detail = document.createElement("span");
+      detail.className = "cloud-chat-slash-menu-desc";
+      detail.textContent = item.disabled && item.reason ? `${item.label}: ${item.reason}` : `${item.label} (${item.detail})`;
+      row.appendChild(detail);
+      row.addEventListener("mouseenter", () => {
+        if (item.disabled) return;
+        S.menu.selected = index;
+        paintMenu();
+      });
+      row.addEventListener("click", () => chooseOption(item));
+      list.appendChild(row);
+    });
+    const selected = list.querySelector(".is-selected");
+    if (selected && typeof selected.scrollIntoView === "function") selected.scrollIntoView({ block: "nearest" });
+  }
+
+  function refreshMenu() {
+    const context = mentionContext();
+    if (!context) return closeMenu();
+    const stale = S.members.length !== (S.channel && S.channel.member_count);
+    if (stale && S.membersGen === S.channelGen && Date.now() - S.membersAt > MEMBERS_REFRESH_MS) {
+      S.membersAt = Date.now();
+      loadMembers(token());
+    }
+    const options = [agentOption(), ...memberOptions()].filter(Boolean);
+    S.menu.items = options.filter((option) => matches(option, context.query));
+    S.menu.start = context.start;
+    if (!S.menu.open || S.menu.selected >= S.menu.items.length || (S.menu.items[S.menu.selected] || {}).disabled) {
+      S.menu.selected = firstEnabled(S.menu.items);
+    }
+    S.menu.open = true;
+    show(el("cc-menu"), true);
+    paintMenu();
+  }
+
+  function chooseOption(item) {
+    if (!item || item.disabled) return false;
+    const input = el("cc-input");
+    const context = mentionContext();
+    if (!context) {
+      closeMenu();
+      return false;
+    }
+    const insert = `@${item.handle} `;
+    input.value = input.value.slice(0, context.start) + insert + input.value.slice(context.end);
+    const caret = context.start + insert.length;
+    input.focus();
+    input.setSelectionRange(caret, caret);
+    closeMenu();
+    return true;
+  }
+
+  function stepMenu(direction) {
+    const items = S.menu.items;
+    if (!items.some((item) => !item.disabled)) return;
+    let index = S.menu.selected;
+    do {
+      index = (index + direction + items.length) % items.length;
+    } while (items[index].disabled);
+    S.menu.selected = index;
+    paintMenu();
+  }
+
+  function onMenuKey(event) {
+    if (!S.menu.open || event.isComposing || event.keyCode === 229) return;
+    if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+      event.preventDefault();
+      stepMenu(event.key === "ArrowDown" ? 1 : -1);
+    } else if (event.key === "Escape") {
+      event.preventDefault();
+      closeMenu();
+    } else if ((event.key === "Enter" || event.key === "Tab") && !event.metaKey && !event.ctrlKey) {
+      const item = S.menu.items[S.menu.selected];
+      if (item && !item.disabled) {
+        event.preventDefault();
+        chooseOption(item);
       }
     }
   }
@@ -1101,11 +1283,23 @@
 
   el("cc-composer").addEventListener("submit", send);
   el("cc-input").addEventListener("keydown", (event) => {
+    onMenuKey(event);
+    if (event.defaultPrevented) return;
     if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
       event.preventDefault();
       el("cc-composer").requestSubmit();
     }
   });
+  el("cc-input").addEventListener("input", refreshMenu);
+  el("cc-input").addEventListener("click", refreshMenu);
+  el("cc-input").addEventListener("keyup", (event) => {
+    if (event.key === "ArrowLeft" || event.key === "ArrowRight" || event.key === "Home" || event.key === "End") {
+      refreshMenu();
+    }
+  });
+  el("cc-input").addEventListener("blur", closeMenu);
+  el("cc-input").addEventListener("compositionstart", closeMenu);
+  el("cc-menu").addEventListener("mousedown", (event) => event.preventDefault());
   el("cc-new-thread").addEventListener("submit", createThread);
   el("cc-closed-toggle").addEventListener("click", toggleClosed);
   el("cc-earlier").addEventListener("click", loadEarlier);
