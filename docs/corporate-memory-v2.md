@@ -18,7 +18,8 @@ and [`archive/ADR-corporate-memory-v1.md`](archive/ADR-corporate-memory-v1.md).
 ## What M2a ships
 
 - **`memory_items`** — approved organizational knowledge, one row per item,
-  with a status (`active` / `retired`), an audience, a set of domains, and an
+  with a status (`active` / `retired`), a Memory Scope (`scope`: `all` or
+  `group:<group id>`; `audience` is its deprecated name), a set of domains, and an
   append-only revision history where every revision traces back to the
   proposal that produced it.
 - **`improvement_proposals`** — proposed creates, updates, retires and
@@ -33,7 +34,7 @@ and [`archive/ADR-corporate-memory-v1.md`](archive/ADR-corporate-memory-v1.md).
   memory proposals ...`) where an admin, or a curator holding the
   `memory_domain_curation` grant for every domain the decision touches (see
   [Who can decide a proposal](#who-can-decide-a-proposal)), approves
-  (optionally editing the title, statement, entities, audience or domains
+  (optionally editing the title, statement, entities, scope or domains
   first) or rejects it. Approving applies the proposal to the item store in
   one step.
 - **Item browsing and retirement** (`GET /api/memory/items`, `agnes admin
@@ -117,7 +118,7 @@ account or scheduler credential gets `403`.
 - The grant exposes content, not just decisions: a curator reads every
   proposal and item touching their domains, including other users' verbatim
   conversation quotes with their user and thread ids in proposal evidence,
-  and items whose audience is a group the curator is not in.
+  and items whose scope is a group the curator is not in.
 - The `memory_domain_curation` grant is one of the withheld resource types:
   it can never be given to the `Everyone` group, only to a named group.
 
@@ -277,12 +278,12 @@ descriptions that say what each team owns sharpen the choice. Domains
 shared with no group are not offered at all, so a domain the model names that
 no one receives is dropped like an unknown id.
 
-The agent cannot choose a group, so every proposal it writes has `audience:
+The agent cannot choose a group, so every proposal it writes has `scope:
 all` and carries the signal's `audience_hint` in its payload (`org-wide`,
 `team` or `personal`; signals captured before 2026-10 may also carry
 `engagement`, which is treated like `team`). A lesson whose hint is anything
 but `org-wide` is never auto-applied, whatever the approval
-policy: the reviewer narrows its audience to the right `group:<id>` when
+policy: the reviewer narrows its scope to the right `group:<id>` when
 approving it, or rejects it.
 
 An identical lesson already recorded in an open proposal is attached to it as
@@ -642,11 +643,12 @@ off, or on the DuckDB backend, nothing is delivered — the bundle is empty,
 the per-domain bundles carry no items and `knowledge_search` returns no
 memory hits.
 
-**Who receives an item.** Every active item whose audience includes the
-caller: its audience is `all` or a group the caller belongs to, and it sits in
+**Who receives an item.** Every active item whose scope includes the
+caller: its scope is `all` or a group the caller belongs to (matched by
+group id, so a renamed group keeps receiving it), and it sits in
 at least one memory domain the caller is granted. Admins are granted every
-domain but still need group membership for a group audience. An item with no
-domain reaches every unrestricted caller in its audience. A scoped agent or a
+domain but still need group membership for a group scope. An item with no
+domain reaches every unrestricted caller in its scope. A scoped agent or a
 co-session receives only items in its own domain scope (never a domainless
 item), with the groups shared by every person it acts for. There is no vote,
 no "required" flag and no `distribution_mode`: approved means delivered, except
@@ -678,7 +680,7 @@ sandbox). Analyst sessions on a laptop are not attributed yet.
 **Domain views and counts.** `/memory/d/<slug>`, `GET
 /api/memory/domains/{slug}` and `GET /api/library/memory_domain/{id}` list the
 active items in the domain that reach the caller (an admin sees every active
-item), each as `{id, title, content, status, revision, audience}`; `GET
+item), each as `{id, title, content, status, revision, scope, audience}`; `GET
 /api/memory/overview` counts the same per domain. The Library's and the
 agent builder's domain counts are every active item in the domain. All of
 them read `src/corporate_memory/domain_items.py`, which is empty while the

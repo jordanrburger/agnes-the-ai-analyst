@@ -7727,7 +7727,7 @@ list|show|add|remove` is the CLI façade, and `library_list`/`library_show`/
   cases/inner skills-agents-commands-MCP-servers, a data package's tables
   with per-table `sync_state`/`last_synced_at` and sync state, a memory
   domain's active items that reach the caller (`{id, title, content, status,
-  revision, audience}`, empty while `corporate_memory_v2` is off), a hosted
+  revision, scope, audience}`, `audience` deprecated, empty while `corporate_memory_v2` is off), a hosted
   app's state and URL, a connection's `scope`, `auth_kind`, `state` and
   `tools: [{name, description, mutating, allowed}]` (`allowed` is `false`
   for a tool that changes data when no group of the caller is allowed to
@@ -8035,7 +8035,8 @@ the page is `/me/profile`.
 - /api/memory/domains/{slug}
   The domain's metadata and the active memory items in it that reach the
   caller (an admin sees every active item), each
-  `{id, title, content, status, revision, audience}`. Empty while
+  `{id, title, content, status, revision, scope, audience}` (`audience` is the
+  deprecated name of `scope`, kept for one release). Empty while
   `corporate_memory_v2` is off.
 - /api/memory/impact
 - /api/memory/items
@@ -8063,7 +8064,8 @@ the page is `/me/profile`.
 `GET /api/memory/received` lists the memory items that reach the signed-in
 person (any person's session or own PAT; an agent or co-session token gets
 `403`): `{items: [{id, revision, title, statement, domain_ids, domain_names,
-audience, evidence_count, dismissed, updated_at}]}`, where `evidence_count` is
+scope, audience, evidence_count, dismissed, updated_at}]}` (`audience` is the
+deprecated name of `scope`, kept for one release), where `evidence_count` is
 the number of conversations whose evidence taught the item. It is the same
 selection their chat rules, `agnes pull` bundles and `knowledge_search` use.
 `include_dismissed=true` also lists the items they dismissed, with `dismissed:
@@ -8160,9 +8162,13 @@ also curate every domain an edit sets, every current domain of the item an
 Each proposal carries `audience_hint`, the scope the improvement agent's
 signal suggested (`org-wide`, `team` or `engagement`; `null` when the proposal
 did not come from the agent): a `team` or `engagement` proposal arrives with
-audience `all` and is never auto-applied, so the reviewer sets the
-`group:<id>` audience when approving it. A reject ignores edits. PATCH takes `{"decision": "approve" | "reject", "note"?,
-"title"?, "statement"?, "entities"?, "audience"?, "domain_ids"?}` and returns
+scope `all` and is never auto-applied, so the reviewer sets the
+`group:<id>` scope when approving it. Every proposal, item and revision carries `scope`, the
+Memory Scope: `all` or `group:<group id>` (a group by its id). `audience` is its deprecated
+name: it is returned with the same value and still accepted on input for one more release.
+A scope that does not parse, names an unknown group, or names a person or an agent is
+refused with `422 invalid_scope`. A reject ignores edits. PATCH takes `{"decision": "approve" | "reject", "note"?,
+"title"?, "statement"?, "entities"?, "scope"?, "domain_ids"?}` (or the deprecated `audience`) and returns
 `{proposal, item}`; an approval applies the proposal in one transaction, and a
 decided proposal answers `409 proposal_not_open`. An unknown body field is a
 `422`, and `entities` and `domain_ids` take at most 50 entries. Errors are
@@ -8176,7 +8182,7 @@ evaluation in short (`{status, reason, baseline_rate, candidate_rate,
 finished_at}`, `null` when never evaluated), and `retargeted_from`, the id of
 the semantic-layer proposal it was moved over from (`null` otherwise). An
 approval records on the proposal's payload `edited_fields`, the sorted list of
-`title`, `statement`, `entities`, `audience` and `domain_ids` whose approved
+`title`, `statement`, `entities`, `scope` and `domain_ids` whose approved
 value differs from the proposed one (empty when approved as proposed). A
 proposal moved over from the semantic layer is admin-only: a curator neither
 lists, reads nor decides it, even in a domain they curate, because its evidence
@@ -9178,10 +9184,13 @@ A `shared` ownership (a row the caller does not own) is `{kind: "shared", owner_
 
 `GET /api/v1/agents/{agent_id}/reach` — what the agent can reach, phrased for the caller. Owner, grantee or admin (anyone else gets the usual `404 agent_not_found`). `200 {agent_id, owner_name, areas: [{area: "data"|"skills"|"connections"|"memory", open_ended, items: [{type, name}], hidden_count, hidden_label}], acts_as_owner: [{name}], acts_as_owner_hidden}`. It reuses the resolution behind `GET /api/admin/agents/{agent_id}/share-preview` (owner access intersected with the agent's scope). An item is named only if the caller could see it themselves (their own grants; an admin and the owner see every name); every other attached item is counted in `hidden_count` with a server-built `hidden_label` ("1 data package you can’t see") and never named, the same withholding rule as `tools_unavailable`. `open_ended` marks an area whose mode is `all` (everything the owner can reach; the listed items are capped). `acts_as_owner` lists the visible connections that run under the owner's login; `acts_as_owner_hidden` counts such connections the caller cannot see (never named; always 0 for the owner and admins). Connections whose sign-in the owner kept to themselves are omitted. Tables count as visible only through the caller's real table access (data packages), and a memory domain only when the caller holds a grant on it or can read at least one note in it. An area that cannot be resolved comes back with `items: []` rather than failing the call.
 
+`GET /api/v1/agents/{agent_id}/panel` — what the agent panel shows, scoped to the caller's relationship to the agent. `200 {agent_id, slug, name, kind: "default"|"personal"|"built"|"system", relation: "owner"|"recipient"|"admin", role, description, owner_name, can_manage, builder_path, personal_settings_path, reach, channels: [{id, name}], other_channel_count, tabs}`. `relation` and `tabs` are decided by the server: the owner gets `builder_path`, the names of the team channels they belong to with the agent (`channels`; every other channel is only counted in `other_channel_count`) and, for a personal agent, `personal_settings_path`; someone the agent is shared with gets the details and `reach` only; an admin gets the inspection rights `GET /api/v1/agents/{agent_id}` already gives (`can_manage` only for the admin-manageable system profiles). A caller who may not see the agent, a channel-only member included, gets the usual `404 agent_not_found`. A person's own session or personal access token only; an agent credential gets `403`.
+
 When an agent grant for a named group takes effect (an approved share request, a grant on the Access page, an instant share by an admin), each active member of that group receives an `agent_shared_with_you` notification (`/agents?open=<id>`), except the owner, the person who did it, and anyone who could already use the agent through another grant. Everyone grants, removals and later group joins send nothing.
 
 - /api/v1/agents
 - /api/v1/agents/{agent_id}
+- /api/v1/agents/{agent_id}/panel
 - /api/v1/agents/{agent_id}/reach
 - /api/v1/agents/{agent_id}/scope
 - /api/v1/agents/{agent_id}/tokens
@@ -9584,7 +9593,11 @@ A team keeps one conversation space with one shared agent. Behind the `chat_chan
 
 `GET /api/v1/chat-channels` — `{source: "server", data: [channel]}` for the channels the caller belongs to; `include_archived` adds archived ones.
 
-`GET /api/v1/chat-channels/{channel_id}` — one channel with its live `status`: `open`; `blocked` (a member no longer reaches part of the scope: the agent is paused for everyone and that member cannot read); `sealed` (a row-level policy or per-document access was added to a scope item: history is hidden from every member until the previous rule is restored); `agent_unavailable` (the agent was deleted, its owner is inactive or it stopped being allowed in channels); `archived`. Owners and managers also get `problems` (who lost what) and `sealed_items`; members get the status only.
+`GET /api/v1/chat-channels/rail` — `{source: "server", data: [{agent_id, agent_name, channels: [{id, name, unread, blocked, sealed}]}]}`: the caller's channels grouped by the agent they share, for the navigation rail. `unread` counts the messages after the caller's read position in the open threads the caller can read right now, and is `0` while the channel is sealed or the caller lost part of its data; `blocked` means the agent is paused for everyone and `sealed` that the history is hidden. A channel the caller left or was removed from never appears. A new member's read position starts at each thread's last message, closed threads included, and a rejoin starts over.
+
+`GET /api/v1/chat-channels/agent-options` — `{source, data: [{id, slug, name, description}]}`: the agents the caller may seat in a new channel (owned or shared with them, available, and allowed in channels by their owner). `GET /api/v1/chat-channels/agent-options/{agent_ref}/scope` — `{source, data_packages: [{id, name, table_count}], tables: [{id, name}], collections: [{id, name}]}`: what the caller may declare as the scope of a channel with that agent, limited to data both the caller and the agent reach and free of row-level policies and per-document access; a package is listed only when every table in it qualifies.
+
+`GET /api/v1/chat-channels/{channel_id}` — one channel with its live `status`: `open`; `blocked` (a member no longer reaches part of the scope: the agent is paused for everyone and that member cannot read); `sealed` (a row-level policy or per-document access was added to a scope item: history is hidden from every member until the previous rule is restored); `agent_unavailable` (the agent was deleted, its owner is inactive or it stopped being allowed in channels); `archived`. Owners and managers also get `problems` (who lost what) and `sealed_items`; members get the status only. `viewer_user_id` names the caller, and `can_ask_agent` says whether the caller may @mention the agent right now, with the reason in `ask_agent_refusal` when not.
 
 `PATCH /api/v1/chat-channels/{channel_id}` — `{name?, description?, archived?}` (owners and managers). `archived: true` is final: the channel becomes read-only and its running turn is cancelled; `archived: false` is `422 unarchive_not_supported`.
 
@@ -9596,21 +9609,28 @@ A team keeps one conversation space with one shared agent. Behind the `chat_chan
 
 `GET /api/v1/chat-channels/{channel_id}/scope` — the concrete tables and collections with the declared item each came from.
 
-`GET /api/v1/chat-channels/{channel_id}/threads`, `POST` — `{title}` → `201` (any member); `409 thread_limit_reached` at `chat_channels.max_open_threads`. `GET /api/v1/chat-channel-threads/{thread_id}` returns the thread with its running turn, if any; `PATCH` — `{title?, closed?}` renames, closes or reopens it (`409 turn_running` while the agent is answering).
+`GET /api/v1/chat-channels/{channel_id}/threads`, `POST` — `{title}` → `201` (any member); `409 thread_limit_reached` at `chat_channels.max_open_threads`. `GET /api/v1/chat-channel-threads/{thread_id}` returns the thread with its running turn, if any, and the caller's `read_seq` and `unread`; `PATCH` — `{title?, closed?}` renames, closes or reopens it (`409 turn_running` while the agent is answering).
 
-`GET /api/v1/chat-channel-threads/{thread_id}/messages` — `?after_seq=&limit=` (1 to 200) → `{source, data, has_more, next_after_seq}`. A member reads a thread only while they reach every scope item and the channel is not sealed (`409 channel_scope_not_shared`, `409 channel_sealed`); this is checked on every read. Messages are `person`, `agent` (the agent's answers) or `system` (typed notes `turn_failed:<code>`, `turn_cancelled:<code>`, `answer_withheld:<code>` that carry no content).
+`GET /api/v1/chat-channel-threads/{thread_id}/messages` — `?after_seq=&limit=` (1 to 200) → `{source, data, has_more, next_after_seq, last_seq, read_seq, thread_closed, turn}`; `turn` is the content-free state of the turn running in the thread (id, status, who started it), which is what a client polling with `after_seq` uses to show that the agent is working. A member reads a thread only while they reach every scope item and the channel is not sealed (`409 channel_scope_not_shared`, `409 channel_sealed`); this is checked on every read. Messages are `person`, `agent` (the agent's answers) or `system` (typed notes `turn_failed:<code>`, `turn_cancelled:<code>`, `answer_withheld:<code>` that carry no content).
+
+`GET /api/v1/chat-channel-threads/{thread_id}/state` — `{source, last_seq, read_seq, thread_closed, turn}`: the content-free state of a thread for a client that polls, with `turn` the running turn's `{id, kind, status, actor_user_id}` or `null`. It checks the switch, the person credential and the caller's live membership on every call (`404 thread_not_found` for anyone who is not a member), and answers whether the caller may read the channel's data right now from a per-person cache of at most one minute (`409 channel_scope_not_shared`, `409 channel_sealed`), so a client reads `messages` only when `last_seq`, `turn` or `thread_closed` moved; `messages` always checks live.
 
 `POST /api/v1/chat-channel-threads/{thread_id}/messages` — `{text, mention_agent?}` → `201 {message, turn}`. A message mentioning the channel's agent (`@<agent-slug>` in the text, or `mention_agent`) starts one turn when the poster is a member who may run the agent. There is no queue and nothing is streamed: the answer is stored as a later `agent` message once it is finished and has been checked against the current members. The message is stored whatever happens to the turn; refusals carry it as `detail.message`: `409 channel_thread_busy`, `403 mention_requires_agent_access`, `403 agent_not_allowed_in_channels`, `409 channel_scope_not_shared`, `409 channel_sealed`, `409 channel_agent_unavailable`, `429 concurrency_cap`, `503 chat_disabled` (a process without agent runtime). `422 message_too_long` at `chat_channels.message_max_chars`; `409 thread_closed`.
 
+`POST /api/v1/chat-channel-threads/{thread_id}/read` — `{seq}` → `{thread_id, read_seq, last_seq, unread}`. Records that the caller read the thread up to message `seq`; only a member who can read the thread may, the mark never moves backwards (an older `seq` leaves it where it is) and a `seq` beyond the thread's last message is `422 read_beyond_thread`. Posting a message moves the author's mark to it.
+
 `GET /api/v1/chat-channel-turns/{turn_id}` — `{id, thread_id, channel_id, kind, status, actor_user_id, refusal_code, created_at, ended_at}` with `status` `running`, `done`, `failed`, `cancelled` or `refused`; never any content. `POST /api/v1/chat-channel-turns/{turn_id}/stop` stops a running turn (its actor, owners and managers); nothing it produced is published.
 
-`PUT /api/v1/agents/{agent_slug}/allow-in-channels` — `{allowed}` (the agent's owner). Allowing permits use in shared context and on members' budgets; withdrawing cancels the agent's running channel turns at once and pauses every channel it sits in. `GET` on the same path returns `{agent_id, allowed, channel_count}`.
+`PUT /api/v1/agents/{agent_slug}/allow-in-channels` — `{allowed}` (the agent's owner). Allowing permits use in shared context and on members' budgets; withdrawing cancels the agent's running channel turns at once and pauses every channel it sits in. `GET` on the same path returns `{agent_id, allowed, channel_count, channels}`: `channel_count` is every open channel the agent sits in and `channels` (`[{id, name}]`) only those the owner currently belongs to.
 
 Admin: `GET /api/admin/chat-channels` lists every channel without content, `POST /api/admin/chat-channels/{channel_id}/archive` archives one and `DELETE /api/admin/chat-channels/{channel_id}` erases one (admins).
 
 Covered by the path list:
 
 - /api/v1/chat-channels
+- /api/v1/chat-channels/rail
+- /api/v1/chat-channels/agent-options
+- /api/v1/chat-channels/agent-options/{agent_ref}/scope
 - /api/v1/chat-channels/{channel_id}
 - /api/v1/chat-channels/{channel_id}/members
 - /api/v1/chat-channels/{channel_id}/members/{member_user_id}
@@ -9618,6 +9638,8 @@ Covered by the path list:
 - /api/v1/chat-channels/{channel_id}/threads
 - /api/v1/chat-channel-threads/{thread_id}
 - /api/v1/chat-channel-threads/{thread_id}/messages
+- /api/v1/chat-channel-threads/{thread_id}/state
+- /api/v1/chat-channel-threads/{thread_id}/read
 - /api/v1/chat-channel-turns/{turn_id}
 - /api/v1/chat-channel-turns/{turn_id}/stop
 - /api/v1/agents/{agent_slug}/allow-in-channels

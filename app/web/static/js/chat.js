@@ -1889,7 +1889,7 @@ function _ensureThreadMoreMenu(header) {
         _currentMainConversation()?.row?.is_personal_agent && {
           id: "agent-settings",
           label: "Agent settings",
-          run: () => window.location.assign("/me/personal-agent"),
+          run: () => _openAgentPanel(_currentMainConversation().row.agent_id, "/me/personal-agent"),
         },
       ];
     },
@@ -6245,11 +6245,19 @@ function _syncAgentIdentity() {
     const sharedNow = _boundDiscussMeta() ? null : _namedAgentForSession();
     sharedMeta.hidden = !(sharedNow && _paintSharedAgentLine(sharedMeta, sharedNow));
   }
+  const schedulesLink = $("chat-thread-schedules");
+  if (schedulesLink) {
+    const own = _boundDiscussMeta() ? null : _namedAgentForSession();
+    const show = !!own && own.mine !== false;
+    if (show) schedulesLink.href = `/agents?open=${encodeURIComponent(own.id)}&section=schedules`;
+    schedulesLink.hidden = !show;
+  }
   const badge = $("chat-thread-agent");
   if (!badge) return;
   if (_boundDiscussMeta()) {
     badge.textContent = ARTIFACT_BOUND_AGENT_LABEL;
     badge.title = "This conversation answers from the artifact's own instructions";
+    _paintAgentPanelOpener(badge, null);
     badge.hidden = false;
     badge.classList.remove("is-plain", "is-gone");
     return;
@@ -6265,6 +6273,7 @@ function _syncAgentIdentity() {
   // own register: a neutral glyph and the instance's name, against the agent
   // accent and a monogram for one you built. See agent_mark.css.
   const meta = _sessionsCache.find(s => s.id === currentChatId);
+  _paintAgentPanelOpener(badge, meta);
   badge.textContent = "";
   // Cleared on EVERY pass, not only in the branch that sets them: switching
   // from a removed agent's conversation into one the fallback below handles
@@ -6295,6 +6304,76 @@ function _syncAgentIdentity() {
     badge.hidden = !agent;
   }
 }
+
+const AGENT_PANEL_ISLAND = '[data-agnes-island="agent-panel"]';
+
+function _agentPanelReady() {
+  return !!document.querySelector(AGENT_PANEL_ISLAND + "[data-ready]");
+}
+
+let _pendingAgentPanel = null;
+
+function _cancelPendingAgentPanel() {
+  if (!_pendingAgentPanel) return;
+  clearInterval(_pendingAgentPanel.timer);
+  _pendingAgentPanel = null;
+}
+
+function _openAgentPanel(agentId, fallbackHref) {
+  if (!agentId) return;
+  const send = () => document.dispatchEvent(new CustomEvent("agnes:agent-panel-open", { detail: { agentId } }));
+  const fallBack = () => window.location.assign(fallbackHref || `/agents?open=${encodeURIComponent(agentId)}`);
+  if (_agentPanelReady()) {
+    send();
+    return;
+  }
+  if (!document.querySelector(AGENT_PANEL_ISLAND) || !document.querySelector('script[src*="agent-panel"]')) {
+    fallBack();
+    return;
+  }
+  _cancelPendingAgentPanel();
+  let waited = 0;
+  const timer = setInterval(() => {
+    waited += 100;
+    if (_agentPanelReady()) {
+      _cancelPendingAgentPanel();
+      send();
+    } else if (waited >= 3000) {
+      _cancelPendingAgentPanel();
+      fallBack();
+    }
+  }, 100);
+  _pendingAgentPanel = { agentId, timer };
+}
+
+function _paintAgentPanelOpener(badge, meta) {
+  const agentId = meta && meta.agent_id && !meta.agent_is_default && !meta.agent_deleted ? meta.agent_id : null;
+  if (agentId) {
+    badge.dataset.agentPanel = agentId;
+    badge.setAttribute("role", "button");
+    badge.tabIndex = 0;
+  } else {
+    delete badge.dataset.agentPanel;
+    badge.removeAttribute("role");
+    badge.removeAttribute("tabindex");
+  }
+  if (_pendingAgentPanel && _pendingAgentPanel.agentId !== agentId) _cancelPendingAgentPanel();
+  document.dispatchEvent(new CustomEvent("agnes:agent-panel-context", { detail: { agentId } }));
+}
+
+(function _wireAgentPanelOpener() {
+  const badge = document.getElementById("chat-thread-agent");
+  if (!badge) return;
+  const open = () => _openAgentPanel(badge.dataset.agentPanel);
+  badge.addEventListener("click", () => {
+    if (badge.dataset.agentPanel) open();
+  });
+  badge.addEventListener("keydown", (e) => {
+    if (!badge.dataset.agentPanel || (e.key !== "Enter" && e.key !== " ")) return;
+    e.preventDefault();
+    open();
+  });
+})();
 
 /** The caller's named agents, most recently talked to first.
  *
@@ -15078,6 +15157,7 @@ function _ensurePreviewPane() {
   // One right-hand pane at a time: the deck preview island yields to an app
   // preview, on every activation — a reused pane included.
   document.dispatchEvent(new CustomEvent("agnes:deck-preview-close"));
+  document.dispatchEvent(new CustomEvent("agnes:agent-panel-close"));
   if (previewPaneEl) return previewPaneEl;
   const shell = document.querySelector(".cloud-chat-shell");
   if (!shell) return null;
@@ -15131,6 +15211,17 @@ function _deckPaneOpen() {
   return !!document.querySelector('[data-agnes-island="deck-preview"]:not([hidden])');
 }
 
+function _agentPanelOpen() {
+  return !!document.querySelector(AGENT_PANEL_ISLAND + ":not([hidden])");
+}
+
+function _syncAgentPanelTrack(showing) {
+  const shell = document.querySelector(".cloud-chat-shell");
+  if (!shell) return;
+  if (showing) shell.classList.add("has-preview-pane");
+  else if (!previewPaneEl && !_deckPaneOpen()) shell.classList.remove("has-preview-pane");
+}
+
 /** The island only says whether it shows a deck (agnes:deck-preview-shown);
  *  the grid track is the page's to open and close. */
 function _syncDeckPaneTrack(showing) {
@@ -15138,7 +15229,7 @@ function _syncDeckPaneTrack(showing) {
   if (!shell) return;
   if (showing) shell.classList.add("has-preview-pane");
   // The app pane shares the track; keep it while that pane is up.
-  else if (!previewPaneEl) shell.classList.remove("has-preview-pane");
+  else if (!previewPaneEl && !_agentPanelOpen()) shell.classList.remove("has-preview-pane");
 }
 
 function _teardownPreviewPane({ keepGrid = false } = {}) {
@@ -15150,7 +15241,7 @@ function _teardownPreviewPane({ keepGrid = false } = {}) {
   if (previewPaneEl) previewPaneEl.remove();
   const shell = document.querySelector(".cloud-chat-shell");
   // Keep the track while the deck pane holds it, or it collapses under the deck.
-  if (shell && !keepGrid && !_deckPaneOpen()) shell.classList.remove("has-preview-pane");
+  if (shell && !keepGrid && !_deckPaneOpen() && !_agentPanelOpen()) shell.classList.remove("has-preview-pane");
   previewPaneEl = null;
   previewIframeEl = null;
   previewSlug = null;
@@ -15159,7 +15250,9 @@ function _teardownPreviewPane({ keepGrid = false } = {}) {
 document.addEventListener("chat:side-panel-open", (e) => {
   // The deck is taking the track but has not unhidden its mount yet: keep the
   // class, or the track collapses for a frame until the island re-adds it.
-  if (e.detail === "deck-preview" && previewPaneEl) _teardownPreviewPane({ keepGrid: true });
+  if ((e.detail === "deck-preview" || e.detail === "agent-panel") && previewPaneEl) {
+    _teardownPreviewPane({ keepGrid: true });
+  }
 });
 
 /** Install the preview cookie on the (same-site) app origin by hitting the
@@ -19952,6 +20045,9 @@ if (_recoveredDraftAttachments.length) {
       }
     }
   }
+  document.addEventListener("agnes:agent-panel-shown", (e) => {
+    _syncAgentPanelTrack(!!(e.detail && e.detail.docked));
+  });
   document.addEventListener("agnes:deck-preview-shown", (e) => {
     _previewing = e.detail || null;
     _syncDeckPaneTrack(!!_previewing);

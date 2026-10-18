@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from src.corporate_memory.scope import MemoryReader
+
 import json
 from datetime import UTC, datetime
 from pathlib import Path
@@ -255,14 +257,14 @@ def test_evidence_stranded_by_a_failed_withdrawal_is_withdrawn_on_the_next_sync(
     with pytest.raises(RuntimeError):
         _sync(FakeClient(_without(SECOND)))
     assert {r["external_id"]: r["withdrawn_at"] is not None for r in _rows(env["engine"])}[SECOND] is True
-    assert proposals.get(item["proposal_id"])["evidence"][0]["withdrawn_at"] is None
+    assert proposals.get(item["proposal_id"], reader=MemoryReader.organisation())["evidence"][0]["withdrawn_at"] is None
 
     monkeypatch.setattr(external_kb, "withdraw_evidence", real)
     healed = _sync(FakeClient(_without(SECOND)))
     assert healed["withdrawn"] == 0
     assert healed["retire_proposals"] == 1
-    assert proposals.get(item["proposal_id"])["evidence"][0]["withdrawn_at"] is not None
-    (retire,) = [p for p in proposals.list(limit=None) if p["action"] == "retire"]
+    assert proposals.get(item["proposal_id"], reader=MemoryReader.organisation())["evidence"][0]["withdrawn_at"] is not None
+    (retire,) = [p for p in proposals.list(limit=None, reader=MemoryReader.organisation()) if p["action"] == "retire"]
     assert retire["target_id"] == item["id"]
 
 
@@ -278,7 +280,7 @@ def _approve_with_kai_evidence(external_id):
             "title": "active customer",
             "statement": statement,
             "entities": [],
-            "audience": "all",
+            "scope": "all",
             "domain_ids": ["md_finance"],
             "conflict_item_ids": [],
         },
@@ -310,9 +312,9 @@ def test_a_deleted_note_opens_a_retire_and_reading_it_again_restores_the_evidenc
     assert withdrawn["retire_proposals"] == 1
     assert withdrawn["update_proposals"] == 0
     assert withdrawn["recheck_items"] == 0
-    (retire,) = [p for p in proposals.list(limit=None) if p["action"] == "retire"]
+    (retire,) = [p for p in proposals.list(limit=None, reader=MemoryReader.organisation()) if p["action"] == "retire"]
     assert retire["target_id"] == item["id"]
-    assert proposals.get(item["proposal_id"])["evidence"][0]["withdrawn_at"] is not None
+    assert proposals.get(item["proposal_id"], reader=MemoryReader.organisation())["evidence"][0]["withdrawn_at"] is not None
 
     restored = _sync(FakeClient(FIXTURE["data"]))
     assert restored["created"] == 0
@@ -322,8 +324,8 @@ def test_a_deleted_note_opens_a_retire_and_reading_it_again_restores_the_evidenc
     assert restored["restored"] == 1
     assert restored["superseded"] == 1
     assert env["enqueues"] == 1
-    assert proposals.get(item["proposal_id"])["evidence"][0]["withdrawn_at"] is None
-    closed = proposals.get(retire["id"])
+    assert proposals.get(item["proposal_id"], reader=MemoryReader.organisation())["evidence"][0]["withdrawn_at"] is None
+    closed = proposals.get(retire["id"], reader=MemoryReader.organisation())
     assert closed["status"] == "rejected"
     assert closed["decision_note"] == "the Kai note was read again; its evidence is restored"
     signal = {r["external_id"]: r for r in _rows(env["engine"])}[SECOND]
@@ -353,15 +355,15 @@ def test_a_returning_note_with_new_text_is_changed_and_restores_nothing(env):
     _sync(FakeClient(FIXTURE["data"]))
     item = _approve_with_kai_evidence(SECOND)
     _sync(FakeClient(_without(SECOND)))
-    (retire,) = [p for p in proposals.list(limit=None) if p["action"] == "retire"]
+    (retire,) = [p for p in proposals.list(limit=None, reader=MemoryReader.organisation()) if p["action"] == "retire"]
     result = _sync(FakeClient(_edited(SECOND, "An active customer ordered in the last 60 days.")))
     assert result["changed"] == 1
     assert result["returned"] == 1
     assert result["restored"] == 0
     assert result["superseded"] == 0
     assert env["enqueues"] == 2
-    assert proposals.get(item["proposal_id"])["evidence"][0]["withdrawn_at"] is not None
-    assert proposals.get(retire["id"])["status"] == "drafted"
+    assert proposals.get(item["proposal_id"], reader=MemoryReader.organisation())["evidence"][0]["withdrawn_at"] is not None
+    assert proposals.get(retire["id"], reader=MemoryReader.organisation())["status"] == "drafted"
 
 
 def test_an_edited_note_withdraws_its_old_text_and_opens_a_changed_upstream_retire(env):
@@ -380,8 +382,8 @@ def test_an_edited_note_withdraws_its_old_text_and_opens_a_changed_upstream_reti
     assert result["changed"] == 1
     assert result["withdrawn"] == 0
     assert result["retire_proposals"] == 1
-    assert proposals.get(item["proposal_id"])["evidence"][0]["withdrawn_at"] is not None
-    (retire,) = [p for p in proposals.list(limit=None) if p["action"] == "retire"]
+    assert proposals.get(item["proposal_id"], reader=MemoryReader.organisation())["evidence"][0]["withdrawn_at"] is not None
+    (retire,) = [p for p in proposals.list(limit=None, reader=MemoryReader.organisation()) if p["action"] == "retire"]
     assert retire["target_id"] == item["id"]
     assert retire["payload"]["reason"] == RETIRE_REASON_CHANGED
     signal = {r["external_id"]: r for r in _rows(env["engine"])}[SECOND]
@@ -398,13 +400,13 @@ def test_a_note_edited_away_and_back_restores_its_evidence_and_closes_the_retire
     _sync(FakeClient(FIXTURE["data"]))
     item = _approve_with_kai_evidence(SECOND)
     _sync(FakeClient(_edited(SECOND, "An active customer ordered in the last 60 days.")))
-    (retire,) = [p for p in proposals.list(limit=None) if p["action"] == "retire"]
+    (retire,) = [p for p in proposals.list(limit=None, reader=MemoryReader.organisation()) if p["action"] == "retire"]
     back = _sync(FakeClient(FIXTURE["data"]))
     assert back["changed"] == 1
     assert back["restored"] == 1
     assert back["superseded"] == 1
-    assert proposals.get(item["proposal_id"])["evidence"][0]["withdrawn_at"] is None
-    assert proposals.get(retire["id"])["status"] == "rejected"
+    assert proposals.get(item["proposal_id"], reader=MemoryReader.organisation())["evidence"][0]["withdrawn_at"] is None
+    assert proposals.get(retire["id"], reader=MemoryReader.organisation())["status"] == "rejected"
 
 
 def test_a_changed_note_that_was_never_withdrawn_restores_nothing(env):

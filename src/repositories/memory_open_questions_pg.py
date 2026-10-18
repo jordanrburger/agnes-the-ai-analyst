@@ -9,6 +9,7 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.engine import Connection, Engine
 
 from src.models.memory_signals import MemoryOpenQuestion
+from src.corporate_memory.scope import MemoryReader
 
 QUESTION_ANSWERED = "answered"
 QUESTION_DISMISSED = "dismissed"
@@ -23,7 +24,9 @@ def question_key_sql(column: str) -> str:
 _SIGNALS = (
     "SELECT source, thread_id, user_id, subject, conversation_end, created_at, "
     f"{question_key_sql('subject')} AS k FROM memory_signals "
-    "WHERE signal_kind = 'knowledge_missing' AND prompt_version = :pv AND withdrawn_at IS NULL"
+    "WHERE signal_kind = 'knowledge_missing' AND prompt_version = :pv AND withdrawn_at IS NULL "
+    "AND owner_user_id IS NULL "
+    "AND origin NOT IN ('personal_capture', 'personal_decline', 'agent_capture', 'agent_decline')"
 )
 _OPEN_COUNT = sa.text(
     f"WITH s AS ({_SIGNALS}), g AS (SELECT DISTINCT k FROM s) "
@@ -59,17 +62,21 @@ class MemoryOpenQuestionsPgRepository:
         self._table = MemoryOpenQuestion.__table__
 
     def groups(
-        self, *, prompt_version: int, include_decided: bool, limit: int, question_id: str | None = None
+        self, *, prompt_version: int, include_decided: bool, limit: int, question_id: str | None = None,
+        reader: MemoryReader,
     ) -> list[dict[str, Any]]:
+        reader.require_organisation()
         params = {"pv": prompt_version, "include_decided": include_decided, "limit": limit, "question_id": question_id}
         with self._engine.connect() as conn:
             return [dict(r._mapping) for r in conn.execute(_GROUPS, params)]
 
-    def count_open(self, prompt_version: int) -> int:
+    def count_open(self, prompt_version: int, *, reader: MemoryReader) -> int:
+        reader.require_organisation()
         with self._engine.connect() as conn:
             return int(conn.execute(_OPEN_COUNT, {"pv": prompt_version}).scalar() or 0)
 
-    def threads(self, question_key: str, *, prompt_version: int) -> list[str]:
+    def threads(self, question_key: str, *, prompt_version: int, reader: MemoryReader) -> list[str]:
+        reader.require_organisation()
         with self._engine.connect() as conn:
             return [r[0] for r in conn.execute(_THREADS, {"pv": prompt_version, "k": question_key})]
 

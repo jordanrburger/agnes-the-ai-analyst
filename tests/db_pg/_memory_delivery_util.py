@@ -64,7 +64,7 @@ class MemoryWorld:
                 "title": title or "memory note",
                 "statement": statement,
                 "entities": [],
-                "audience": audience,
+                "scope": audience,
                 "domain_ids": list(domains),
                 "conflict_item_ids": [],
             },

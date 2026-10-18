@@ -12,6 +12,20 @@ A **channel** is a conversation space that belongs to a team rather than to one 
 
 Private conversations are never merged into a channel, and sharing an agent keeps meaning "you may run it privately".
 
+## Finding and reading your channels
+
+Your channels are listed under their agent in the **Agents** section of the navigation, in a **Channels** group, each marked with a channel icon and with a dot while it holds messages you have not read. **New channel** in the group's header starts a channel with that agent. An agent you only meet through a channel appears there with just that group: being in a channel never lets you run the agent yourself, and gives you no private conversation or topics with it. If you may run the agent anyway, its name opens your private conversation with it; if you may not, the name is only a label. Open a channel to see its threads on the left, the open ones first and the closed ones behind **Closed threads**, and the selected thread on the right. A code block in an answer, such as the list of sources it used, wraps inside the message instead of running past the edge of the screen. Any member can start a thread, rename it, close it when its matter is done and reopen it.
+
+A message counts as read only once it is on your screen while the tab is in front of you, and the dot only counts threads you can currently open: if you lose access to part of the channel's data, or the channel is sealed, its dot and its history disappear for you. When you join a channel, everything said before is already counted as read.
+
+New messages appear by themselves, but not instantly: Agnes checks for them every few seconds while the tab is in front of you and every fifteen seconds while it is in the background, and straight away when you come back to it. So a message from a colleague, or the moment someone else asks the agent a question, can show up about three seconds late, or up to fifteen when you were away from the tab.
+
+## Asking the agent
+
+Write a message and send it with the **Send** button or Ctrl or Cmd with Enter. To ask the agent, switch on the **Ask** switch under the message box, which carries the agent's name, or write its @name in the message. Writing the @name always asks the agent, whatever the switch says. The switch is greyed out, with the reason, when you cannot run the agent, when it is answering, when the channel is paused or sealed, or when the agent's owner no longer allows it in channels.
+
+While the agent works, the thread says who asked and that an answer is on its way; the person who asked, and the channel's owners and managers, can stop it. If something refuses the question, for example because the agent is busy, your message is still posted and the page tells you what was refused. It never sends your message a second time by itself.
+
 ## The data a channel uses
 
 When you create a channel you declare its **scope**: the data packages, tables and collections the agent may use. Agnes expands them once into the concrete tables and collections they hold, and the scope never changes afterwards; a table added to a package later is not in the channel. Only data you can read yourself, and the agent can read, may be declared, and data with a row-level policy or per-document access cannot, because it looks different to each person.
@@ -24,7 +38,7 @@ The agent never uses memory, personal notes, standing instructions, connections 
 
 | | |
 |---|---|
-| Create a channel | Anyone with chat access who can run the agent, once the agent's owner has allowed it in channels |
+| Create a channel at [New channel](/channels/new) | Anyone with chat access who can run the agent, once the agent's owner has allowed it in channels |
 | Rename, add or remove members, archive | Owners and managers |
 | Change a role | Owners |
 | Open a thread, post, close or reopen a thread | Any member |
@@ -39,6 +53,16 @@ The agent's owner decides whether the agent may take part at all: allowing it pe
 
 The agent answers one question at a time in a thread. While it works the thread shows that it is answering and nothing else: nothing is streamed. When it finishes, Agnes checks the answer against the members as they are at that moment, and only then does the answer appear as a message. If a member was removed or lost access while it worked, the answer is dropped and the thread says so without showing any of it. Whoever @mentioned the agent pays for the answer, and a second @mention while it is answering is refused with a clear message; the message itself is kept. In a channel the agent can only read data: it can run queries, look up tables, metrics, documentation and the collections the channel covers, and nothing else. If this instance runs the agent on a chat engine that cannot keep it to those reads, @mentioning it is refused with `channel_engine_unsupported`, and with `channel_tools_unavailable` while the engine's tool broker is switched off.
 
+## Creating and managing a channel
+
+Open [New channel](/channels/new), choose the agent, name the channel and tick the data it may use. Only agents you may run and whose owner allows channels are offered, and only data both you and the agent can read, without row-level or per-document restrictions. The data cannot be changed afterwards: for different data, create a new channel.
+
+In a private conversation with one of your own agents, **Schedules** in the conversation's header opens that agent's schedules.
+
+A channel's **Settings** page, opened from the channel, lists its members and the fixed data. Owners and managers add people by email, remove them, rename the channel and archive it; only owners change a role or erase the channel. Anyone can leave a channel from there; the last owner has to name another owner first.
+
+To let your own agent take part in channels, open the agent on [Agents](/agents) and switch on **Allow this agent in team channels** in its **Team channels** section. It also lists the channels you belong to that have this agent. Switching it off stops the agent in every channel at once.
+
 ## From the command line
 
 ```bash
@@ -49,6 +73,8 @@ agnes channel thread create <channel id> "Weekly numbers"
 agnes channel post <thread id> "@revenue-analyst how did we do last week?"
 agnes channel messages <thread id>
 agnes channel show <channel id>
+agnes channel rail
+agnes channel read <thread id>
 ```
 
-`agnes channel show` tells you whether the channel is open, blocked, sealed or paused, and owners and managers also see why. There is no web page for channels yet.
+`agnes channel show` tells you whether the channel is open, blocked, sealed or paused, and owners and managers also see why. `agnes channel rail` lists your channels with their unread counts, and `agnes channel read` marks a thread read.

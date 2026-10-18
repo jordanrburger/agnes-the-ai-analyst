@@ -71,13 +71,29 @@ class TestOverviewEndpointExists:
 
 class TestOverviewShape:
     def test_tables_and_sharing_and_delivery(self, seeded_app):
-        from src.repositories import data_packages_repo, resource_grants_repo, user_groups_repo
+        from src.repositories import (
+            data_packages_repo,
+            resource_grants_repo,
+            table_registry_repo,
+            user_groups_repo,
+        )
 
         c = seeded_app["client"]
         auth = _auth(seeded_app["admin_token"])
         pkg_id = _mk_pkg(seeded_app, "Overview Shape")
         table_id = _register_table("overview_shape_tbl")
         data_packages_repo().add_table(pkg_id, table_id, added_by="test")
+        upload_id = "collection_col_overview_quarterly_sales_ab12cd34"
+        table_registry_repo().register(
+            id=upload_id,
+            name=upload_id,
+            source_type="collection",
+            bucket="col_overview",
+            source_table=upload_id,
+            query_mode="local",
+            description="Uploaded file quarterly_sales in collection col_overview",
+        )
+        data_packages_repo().add_table(pkg_id, upload_id, added_by="test")
         everyone = next(g for g in user_groups_repo().list_all() if g["name"] == "Everyone")
         grant_id = resource_grants_repo().create(
             group_id=everyone["id"],
@@ -92,9 +108,12 @@ class TestOverviewShape:
             body = r.json()
             assert body["package"]["id"] == pkg_id
             assert body["package"]["name"] == "Overview Shape"
-            assert len(body["tables"]) == 1
+            assert len(body["tables"]) == 2
             assert body["tables"][0]["name"] == "overview_shape_tbl"
+            assert body["tables"][0]["display_name"] == "overview_shape_tbl"
             assert body["tables"][0]["mode"] == {"label": "Synced copy", "word": "local"}
+            assert body["tables"][1]["name"] == upload_id
+            assert body["tables"][1]["display_name"] == "quarterly_sales"
             assert len(body["sharing"]) == 1
             assert body["sharing"][0]["group_name"] == "Everyone"
             assert body["sharing"][0]["requirement"] == "required"
