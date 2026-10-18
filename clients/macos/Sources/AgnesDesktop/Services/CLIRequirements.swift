@@ -104,12 +104,23 @@ public enum CLIFeature: String, CaseIterable, Sendable {
   case agentConversations
   case inbox
   case standingInstructions
+  case newChatSession
 
   public var probePath: [String] {
     switch self {
     case .agentConversations: ["chat", "conversations"]
     case .inbox: ["notifications", "count"]
     case .standingInstructions: ["agent", "instructions", "list"]
+    case .newChatSession: ["chat"]
+    }
+  }
+
+  func probe(executable: URL, cli: any AgnesCLIProviding) async throws -> Bool {
+    switch self {
+    case .newChatSession:
+      return try await cli.chatHelpText(executable: executable).contains("--new")
+    case .agentConversations, .inbox, .standingInstructions:
+      return try await cli.commandAvailable(executable: executable, path: probePath)
     }
   }
 }
@@ -144,7 +155,7 @@ public final class CLIFeatureProbe {
     if let running = inFlight[key] {
       task = running
     } else {
-      task = Task { try? await cli.commandAvailable(executable: executable, path: feature.probePath) }
+      task = Task { try? await feature.probe(executable: executable, cli: cli) }
       inFlight[key] = task
     }
     let result = await task.value

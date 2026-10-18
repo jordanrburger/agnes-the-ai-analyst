@@ -324,7 +324,11 @@ struct InboxView: View {
   private func follow(_ item: NotificationItem) async {
     switch route(for: item) {
     case .chatSession(let id):
-      await app.openConversation(id, chat: chat)
+      if agentConversations.target(forSession: id) != nil {
+        await app.openAgentThread(id, chat: chat)
+      } else {
+        await app.openConversation(id, chat: chat)
+      }
     case .agentConversation(let agentID):
       if let row = agentConversations.rows.first(where: { $0.agentID == agentID }) {
         await app.openAgentConversation(agentSlug: row.agentSlug, sessionID: row.sessionID, chat: chat)

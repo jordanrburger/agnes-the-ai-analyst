@@ -19,9 +19,9 @@ extension ChatModel {
 
   public func openAgentConversation(agentSlug: String, sessionID: String?) async {
     if let sessionID, !sessionID.isEmpty {
-      await select(conversationID: sessionID)
+      await openAgentThread(sessionID: sessionID)
     } else {
-      await openNew(agentSlug: agentSlug)
+      await openAgentMainConversation(agentSlug: agentSlug)
     }
   }
 

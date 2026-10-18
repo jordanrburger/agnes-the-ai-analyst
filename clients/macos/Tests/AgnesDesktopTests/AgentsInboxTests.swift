@@ -214,6 +214,40 @@ final class AgentsInboxTests: XCTestCase {
       "no watermark in the snapshot, no acknowledgement")
   }
 
+  func testAgentThreadsResumeWithoutNewAndAreNeverReportedDeleted() async throws {
+    let cli = ChatTestCLI()
+    cli.chatHelp = "  --new   opens a fresh session instead."
+    let freshRunner = FakeChatSessionRunner()
+    runner = freshRunner
+    model = ChatModel(
+      runnerFactory: { freshRunner }, cli: cli,
+      executableLocator: { .success(URL(fileURLWithPath: "/tmp/agnes")) })
+    let hello = try fixtureLines("approval_allow")[0]
+
+    async let opened: Void = model.openAgentConversation(agentSlug: "bot", sessionID: nil)
+    await runner.waitUntilStarted()
+    runner.emitLine(hello)
+    runner.emitLine(
+      #"{"type":"SESSION","op_id":null,"session_id":"main_1","agent_id":"a1","agent_slug":"bot","state":"active","resumed":true,"messages":[],"history_truncated":false}"#
+    )
+    await opened
+    XCTAssertEqual(model.lastLaunch?.arguments, ["chat", "--agent", "bot", "--jsonl"])
+
+    model.reconcileSelectedConversation(with: [], listedAt: model.selectionTicket)
+    XCTAssertNil(model.deletedElsewhereNotice, "chat sessions never lists an agent's main conversation")
+
+    async let topic: Void = model.openAgentConversation(agentSlug: "bot", sessionID: "topic_1")
+    await runner.waitUntilStartCount(atLeast: 2)
+    runner.emitLine(hello)
+    runner.emitLine(
+      #"{"type":"SESSION","op_id":null,"session_id":"topic_1","agent_id":"a1","agent_slug":null,"state":"active","resumed":true,"messages":[],"history_truncated":false}"#
+    )
+    await topic
+    XCTAssertEqual(model.lastLaunch?.arguments, ["chat", "--session", "topic_1", "--jsonl"])
+    model.reconcileSelectedConversation(with: [], listedAt: model.selectionTicket)
+    XCTAssertNil(model.deletedElsewhereNotice, "nor a topic")
+  }
+
   func testUnreadAggregatesTopicsButReadingMainLeavesTopicsUnread() throws {
     let rows = try AgnesCLIOutputParser.parseAgentConversations(
       #"""

@@ -216,7 +216,7 @@ struct AgentRailSection: View {
     let selected = isSelected(topic.sessionID)
     let unread = topic.isUnread
     return Button {
-      Task { await app.openConversation(topic.sessionID, chat: chat) }
+      Task { await app.openAgentThread(topic.sessionID, chat: chat) }
     } label: {
       HStack(spacing: 6) {
         Text(topic.displayTitle)
@@ -284,7 +284,7 @@ struct AgentRailSection: View {
         if let row = model.rows.first(where: { $0.agentSlug == slug }) {
           model.expandedAgentIDs.insert(row.agentID)
         }
-        await app.openConversation(created.sessionID, chat: chat)
+        await app.openAgentThread(created.sessionID, chat: chat)
         return true
       }
     case .rename(let topicID, let title):
@@ -419,7 +419,7 @@ struct AllTopicsSheet: View {
         } else {
           Button(Vocabulary.inboxOpen) {
             Task {
-              await app.openConversation(row.sessionID, chat: chat)
+              await app.openAgentThread(row.sessionID, chat: chat)
               dismiss()
             }
           }

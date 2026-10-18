@@ -41,7 +41,7 @@ public final class ChatModel: ObservableObject {
     didSet { if oldValue != selectedConversationID { selectionTicket &+= 1 } }
   }
   public private(set) var selectionTicket: UInt64 = 0
-  private var newSessionFlagSupport: [URL: Bool] = [:]
+  private let featureProbe = CLIFeatureProbe()
   private(set) var agentThreadIDs: Set<String> = []
   @Published public private(set) var states: [String: ConversationState] = [:]
 
@@ -183,6 +183,7 @@ public final class ChatModel: ObservableObject {
 
   private enum Transition: Equatable {
     case new(agentSlug: String)
+    case agentConversation(agentSlug: String)
     case resume(conversationID: String)
     /// "New chat" lands on the empty chat state rather than immediately
     /// spawning a child for a picked agent — this transition detaches the
@@ -956,6 +957,9 @@ public final class ChatModel: ObservableObject {
       // `--agent` never a positional slug: a slug equal to a subcommand name
       // (`sessions`, `skills`, `upload`) would be dispatched as the subcommand.
       arguments = ["chat", "--agent", slug, "--jsonl"]
+    case .agentConversation(let slug):
+      key = "new:\(UUID().uuidString)"
+      arguments = ["chat", "--agent", slug, "--jsonl"]
     case .resume(let conversationID):
       key = conversationID
       // `--session` must be the LEADING option for the dispatcher's early
@@ -1060,11 +1064,16 @@ public final class ChatModel: ObservableObject {
   }
 
   private func supportsNewSessionFlag(_ executable: URL) async -> Bool {
-    if let known = newSessionFlagSupport[executable] { return known }
-    let help = (try? await cli.chatHelpText(executable: executable)) ?? ""
-    let supported = help.contains("--new")
-    newSessionFlagSupport[executable] = supported
-    return supported
+    await featureProbe.availability(.newChatSession, executable: executable, cli: cli) == .available
+  }
+
+  public func openAgentThread(sessionID: String) async {
+    agentThreadIDs.insert(sessionID)
+    await select(conversationID: sessionID)
+  }
+
+  public func openAgentMainConversation(agentSlug: String) async {
+    await transition(.agentConversation(agentSlug: agentSlug))
   }
 
   private func adopt(_ info: ChatSessionInfo, key: String) {

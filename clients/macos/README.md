@@ -250,6 +250,13 @@ a topic change, a read acknowledgement and the end of a chat turn; one request
 runs at a time, and after a failure the timer waits 1, 2, 4… minutes (capped
 at 15) before trying again. Nothing refreshes in the background.
 
+An agent row opens its main conversation with `--session <id>` when the rail
+knows it, else `agnes chat --agent <slug> --jsonl` without `--new` (New chat
+alone passes `--new`, when `agnes chat --help` offers it; that check is the
+same once-per-binary `CLIFeatureProbe`). Main conversations and topics are
+not listed by `chat sessions`, so every one the app opens is remembered as an
+agent thread and never reported as deleted on the web.
+
 Read acknowledgements follow the "never more than displayed" rule: the
 conversation's `agent_post_seq` is taken from the same snapshot as the
 messages (`SESSION`, or a `history` result), the app acknowledges at most that

@@ -547,6 +547,11 @@ final class AppModel: ObservableObject {
     await chat.select(conversationID: sessionID)
   }
 
+  func openAgentThread(_ sessionID: String, chat: ChatModel) async {
+    selectedDestination = .chat
+    await chat.openAgentThread(sessionID: sessionID)
+  }
+
   func openInstancePath(_ path: String, webUrl: String?) {
     guard InboxRoute.isRelativeInstancePath(path) else { return }
     linkOpener(webUrl, path)
