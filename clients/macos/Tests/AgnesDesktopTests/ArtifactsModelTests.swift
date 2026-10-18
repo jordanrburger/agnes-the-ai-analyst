@@ -10,6 +10,9 @@ final class ArtifactsTestCLI: AgnesCLIProviding, @unchecked Sendable {
   private var _queries: [ArtifactQuery] = []
   private var _heldSearch: String?
   private var _held: CheckedContinuation<Void, Never>?
+  private var _shift: (fromOffset: Int, by: Int)?
+  private var _heldTextID: String?
+  private var _heldText: CheckedContinuation<Void, Never>?
 
   var helpText: String {
     get { lock.withLock { _helpText } }
@@ -21,6 +24,31 @@ final class ArtifactsTestCLI: AgnesCLIProviding, @unchecked Sendable {
   }
   var queries: [ArtifactQuery] { lock.withLock { _queries } }
   var isHolding: Bool { lock.withLock { _held != nil } }
+  var isHoldingText: Bool { lock.withLock { _heldText != nil } }
+
+  func shift(fromOffset: Int, by: Int) { lock.withLock { _shift = (fromOffset, by) } }
+  func holdText(id: String) { lock.withLock { _heldTextID = id } }
+
+  func releaseText() {
+    let held = lock.withLock { () -> CheckedContinuation<Void, Never>? in
+      defer { _heldText = nil }
+      return _heldText
+    }
+    held?.resume()
+  }
+
+  func artifactText(executable: URL, id: String) async throws -> ArtifactText {
+    let shouldHold = lock.withLock { () -> Bool in
+      defer { if _heldTextID == id { _heldTextID = nil } }
+      return _heldTextID == id
+    }
+    if shouldHold {
+      await withCheckedContinuation { continuation in
+        lock.withLock { _heldText = continuation }
+      }
+    }
+    return ArtifactText(content: "text of \(id)", version: 1, truncated: false)
+  }
 
   func hold(search: String) { lock.withLock { _heldSearch = search } }
 
@@ -53,9 +81,10 @@ final class ArtifactsTestCLI: AgnesCLIProviding, @unchecked Sendable {
   func commandHelpText(executable: URL, path: [String]) async throws -> String { helpText }
 
   func artifactList(executable: URL, query: ArtifactQuery) async throws -> ArtifactPage {
-    let (shouldHold, total) = lock.withLock { () -> (Bool, Int) in
+    let (shouldHold, total, shift) = lock.withLock { () -> (Bool, Int, Int) in
       _queries.append(query)
-      return (_heldSearch != nil && _heldSearch == query.search, _total)
+      let shift = _shift.map { query.offset >= $0.fromOffset ? $0.by : 0 } ?? 0
+      return (_heldSearch != nil && _heldSearch == query.search, _total, shift)
     }
     if shouldHold {
       await withCheckedContinuation { continuation in
@@ -67,7 +96,7 @@ final class ArtifactsTestCLI: AgnesCLIProviding, @unchecked Sendable {
     }
     let end = min(total, query.offset + query.limit)
     let rows = (query.offset..<max(query.offset, end)).map { index in
-      ArtifactRow(id: "a\(index)", title: "\(query.search) \(index)")
+      ArtifactRow(id: "a\(index - shift)", title: "\(query.search) \(index - shift)")
     }
     return ArtifactPage(rows: rows, total: total, offset: query.offset)
   }
@@ -142,5 +171,59 @@ final class ArtifactsModelTests: XCTestCase {
     XCTAssertEqual(model.rows.first?.title, "new 0")
     XCTAssertNil(model.viewCounts[.all], "a searched total is not the view's count")
     XCTAssertFalse(model.isLoading)
+  }
+
+  func testARefreshKeepsThePagesLoadMoreAlreadyBrought() async throws {
+    let cli = ArtifactsTestCLI()
+    cli.total = 60
+    let model = ArtifactsModel(cli: cli, probe: CLIFeatureProbe())
+    await model.ensureLoaded(executable: executable)
+    await model.loadMore(executable: executable)
+    XCTAssertEqual(model.rows.count, 48)
+
+    await model.refreshSharingInFlight(executable: executable)
+
+    XCTAssertEqual(model.rows.count, 48, "a background refresh must not drop loaded pages")
+    XCTAssertEqual(cli.queries.last.map { [$0.offset, $0.limit] }, [0, 48])
+    XCTAssertEqual(model.nextOffset, 48)
+    XCTAssertTrue(model.hasMore)
+  }
+
+  func testLoadMoreAdvancesByServerRowsEvenWhenAnInsertionRepeatsThem() async throws {
+    let cli = ArtifactsTestCLI()
+    cli.total = 48
+    cli.shift(fromOffset: ArtifactsModel.pageSize, by: ArtifactsModel.pageSize)
+    let model = ArtifactsModel(cli: cli, probe: CLIFeatureProbe())
+    await model.ensureLoaded(executable: executable)
+
+    await model.loadMore(executable: executable)
+
+    XCTAssertEqual(model.rows.count, ArtifactsModel.pageSize, "repeated rows are not shown twice")
+    XCTAssertEqual(model.nextOffset, 48)
+    XCTAssertFalse(model.hasMore, "a page of repeats must not keep Load more alive")
+    await model.loadMore(executable: executable)
+    XCTAssertEqual(cli.queries.map(\.offset), [0, ArtifactsModel.pageSize])
+  }
+
+  func testASlowTextReadForOneArtifactDoesNotBlockTheNext() async throws {
+    let cli = ArtifactsTestCLI()
+    let model = ArtifactsModel(cli: cli, probe: CLIFeatureProbe())
+    let first = ArtifactRow(id: "a_1", title: "First")
+    let second = ArtifactRow(id: "a_2", title: "Second")
+    cli.holdText(id: "a_1")
+    await model.present(first, executable: executable)
+    let slow = Task { await model.loadText(executable: executable) }
+    await waitUntil({ cli.isHoldingText }, "the first read never reached the CLI")
+    XCTAssertTrue(model.isLoadingText)
+
+    await model.present(second, executable: executable)
+    XCTAssertFalse(model.isLoadingText)
+    await model.loadText(executable: executable)
+    XCTAssertEqual(model.text?.content, "text of a_2")
+
+    cli.releaseText()
+    await slow.value
+    XCTAssertEqual(model.text?.content, "text of a_2", "the first artifact's late text never lands")
+    XCTAssertFalse(model.isLoadingText)
   }
 }

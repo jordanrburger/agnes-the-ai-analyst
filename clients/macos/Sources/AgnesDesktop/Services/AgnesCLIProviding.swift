@@ -731,7 +731,10 @@ public final class AgnesCLIClient: AgnesCLIProviding, @unchecked Sendable {
   public func watchArtifact(executable: URL, id: String, channelID: String) async throws {
     _ = try await run(
       executable: executable,
-      arguments: ["artifact", "watch", "add", "--channel", channelID, "--json", "--", id])
+      arguments: [
+        "artifact", "watch", "add", "--channel", channelID, "--events", "version,comment", "--json",
+        "--", id,
+      ])
   }
 
   public func artifactWatchIDs(executable: URL, id: String) async throws -> [String] {

@@ -15,6 +15,20 @@ final class AgnesCLIClientTests: XCTestCase {
       .appendingPathComponent("ChatFakeChild")
   }
 
+  func testWatchingAnArtifactAsksForNewVersionsAndCommentsLikeTheWeb() async throws {
+    let runner = StubRunner(outputs: [
+      .success(.init(exitCode: 0, standardOutput: "{}", standardError: ""))
+    ])
+    let client = AgnesCLIClient(runner: runner)
+
+    try await client.watchArtifact(executable: executable, id: "a_1", channelID: "awc_1")
+
+    let arguments = try XCTUnwrap(runner.capturedInvocations().first?.arguments)
+    let events = try XCTUnwrap(arguments.firstIndex(of: "--events"))
+    XCTAssertEqual(arguments[events + 1], "version,comment")
+    XCTAssertEqual(arguments.suffix(2), ["--", "a_1"])
+  }
+
   func testVersionUsesDirectVersionArgument() async throws {
     let runner = StubRunner(outputs: [
       .success(.init(exitCode: 0, standardOutput: "agnes 1.2.3\n", standardError: ""))

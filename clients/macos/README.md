@@ -308,7 +308,10 @@ Search (debounced, server-side), the Draft/Final filter and the sort
 (updated, created, title) are query parameters, so the latest query wins and
 a slower earlier answer is dropped; trashed artifacts are left out
 (`--exclude-trashed`). A page holds 24 cards and "Load more" asks for the
-next offset until the envelope's `total` is reached. A collection with
+next server offset (advanced by the rows the server returned, so a repeat
+after an insertion is shown once and never stalls paging) until the
+envelope's `total` is reached; a background refresh reloads every page
+already loaded, in chunks of up to 200. A collection with
 nothing in it shows only its empty state and next step (New artifact opens
 the web, Sent to me offers All I can see); a search or filter that finds
 nothing keeps its controls and offers Clear search / Clear all filters.
@@ -318,7 +321,7 @@ A card opens a detail sheet: status, owner, sharing, the versions
 comments`), a new comment or a reply (`artifact comment --body=… [--thread
 T]`, both redacted in the CLI log), and Watch. Watch adds a watch through
 the default watch channel (`artifact channel list` → `default_channel_id`,
-then `artifact watch add`); with no default channel it points to My watches
+then `artifact watch add --events version,comment`, as the web does); with no default channel it points to My watches
 on the web, where a channel is set up once. Stop watching removes every watch
 of yours on the artifact, as the web does. "Read as text" shows `artifact
 read --json`'s agent text through the native Markdown renderer and says it is

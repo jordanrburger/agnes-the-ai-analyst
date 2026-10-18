@@ -3,6 +3,7 @@ import Foundation
 @MainActor
 public final class ArtifactsModel: ObservableObject {
   public static let pageSize = 24
+  public static let maxPageLimit = 200
   public static let searchDebounceSeconds: TimeInterval = 0.3
 
   @Published public private(set) var availability: CLIFeatureAvailability = .unknown
@@ -12,6 +13,7 @@ public final class ArtifactsModel: ObservableObject {
   @Published public private(set) var sort: ArtifactSort = .updated
   @Published public private(set) var rows: [ArtifactRow] = []
   @Published public private(set) var total: Int?
+  @Published public private(set) var nextOffset = 0
   @Published public private(set) var viewCounts: [ArtifactView: Int] = [:]
   @Published public private(set) var hasLoaded = false
   @Published public private(set) var isLoading = false
@@ -26,7 +28,7 @@ public final class ArtifactsModel: ObservableObject {
   @Published public private(set) var detailError: String?
   @Published public private(set) var text: ArtifactText?
   @Published private(set) var textBlocks: [AgentMarkdownBlock] = []
-  @Published public private(set) var isLoadingText = false
+  @Published private var textLoadingID: String?
   @Published public private(set) var textError: String?
   @Published public private(set) var isPostingComment = false
   @Published public private(set) var commentError: String?
@@ -49,6 +51,9 @@ public final class ArtifactsModel: ObservableObject {
   private var listSequence = 0
   private var detailSequence = 0
   private var searchDebounce: Task<Void, Never>?
+  private var loadedQuery: ArtifactQuery?
+  private var reachedEnd = false
+  private var textTask: Task<Void, Never>?
 
   public var lastLoadedAt: Date? { loads.lastCompletedAt }
 
@@ -66,8 +71,13 @@ public final class ArtifactsModel: ObservableObject {
   public var isNarrowed: Bool { query().isNarrowed }
 
   public var hasMore: Bool {
-    guard let total else { return false }
-    return rows.count < total
+    guard let total, !reachedEnd else { return false }
+    return nextOffset < total
+  }
+
+  public var isLoadingText: Bool {
+    guard let textLoadingID else { return false }
+    return textLoadingID == presentedRow?.id
   }
 
   public var isEmptyCollection: Bool { hasLoaded && rows.isEmpty && !isNarrowed }
@@ -154,17 +164,38 @@ public final class ArtifactsModel: ObservableObject {
     listSequence += 1
     let sequence = listSequence
     let requested = query()
+    let window = requested == loadedQuery ? max(Self.pageSize, nextOffset) : Self.pageSize
     isLoading = true
     isLoadingMore = false
     defer { if sequence == listSequence { isLoading = false } }
     guard await probeAvailability(executable: executable) == .available else { return false }
     guard sequence == listSequence, isCurrent() else { return false }
     do {
-      let page = try await cli.artifactList(executable: executable, query: requested)
-      guard sequence == listSequence, isCurrent() else { return false }
-      rows = page.rows
-      total = page.total
-      if !requested.isNarrowed { viewCounts[requested.view] = page.total }
+      var fresh: [ArtifactRow] = []
+      var seen: Set<String> = []
+      var consumed = 0
+      var freshTotal = 0
+      var ended = false
+      while consumed < window {
+        var chunk = requested
+        chunk.offset = consumed
+        chunk.limit = min(Self.maxPageLimit, window - consumed)
+        let page = try await cli.artifactList(executable: executable, query: chunk)
+        guard sequence == listSequence, isCurrent() else { return false }
+        fresh += page.rows.filter { seen.insert($0.id).inserted }
+        consumed += page.rows.count
+        freshTotal = page.total
+        if page.rows.count < chunk.limit {
+          ended = page.rows.isEmpty
+          break
+        }
+      }
+      rows = fresh
+      total = freshTotal
+      nextOffset = consumed
+      reachedEnd = ended
+      loadedQuery = requested
+      if !requested.isNarrowed { viewCounts[requested.view] = freshTotal }
       hasLoaded = true
       errorMessage = nil
       isDisabledOnServer = false
@@ -182,7 +213,7 @@ public final class ArtifactsModel: ObservableObject {
     guard hasMore, !isLoading, !isLoadingMore else { return }
     let sequence = listSequence
     let epoch = workspaceEpoch
-    let requested = query(offset: rows.count)
+    let requested = query(offset: nextOffset)
     isLoadingMore = true
     defer { if sequence == listSequence { isLoadingMore = false } }
     do {
@@ -190,7 +221,9 @@ public final class ArtifactsModel: ObservableObject {
       guard sequence == listSequence, epoch == workspaceEpoch else { return }
       let known = Set(rows.map(\.id))
       rows += page.rows.filter { !known.contains($0.id) }
-      total = page.rows.isEmpty ? rows.count : page.total
+      nextOffset += page.rows.count
+      total = page.total
+      reachedEnd = page.rows.isEmpty
     } catch is CancellationError {
       return
     } catch {
@@ -203,6 +236,7 @@ public final class ArtifactsModel: ObservableObject {
     detailSequence += 1
     let sequence = detailSequence
     let epoch = workspaceEpoch
+    cancelTextLoad()
     presentedRow = row
     detail = nil
     versions = []
@@ -237,28 +271,52 @@ public final class ArtifactsModel: ObservableObject {
 
   public func dismissDetail() {
     detailSequence += 1
+    cancelTextLoad()
     presentedRow = nil
   }
 
+  private func cancelTextLoad() {
+    textTask?.cancel()
+    textTask = nil
+    textLoadingID = nil
+  }
+
   public func loadText(executable: URL) async {
-    guard let row = presentedRow, !isLoadingText else { return }
+    guard let row = presentedRow else { return }
+    if textLoadingID == row.id, let running = textTask {
+      await running.value
+      return
+    }
+    cancelTextLoad()
     let sequence = detailSequence
     let epoch = workspaceEpoch
-    isLoadingText = true
+    let id = row.id
+    let cli = self.cli
+    textLoadingID = id
     textError = nil
-    defer { isLoadingText = false }
-    do {
-      let fresh = try await cli.artifactText(executable: executable, id: row.id)
-      let content = fresh.content
-      let blocks = await Task.detached { AgentMarkdownParser.parse(content) }.value
-      guard sequence == detailSequence, epoch == workspaceEpoch else { return }
-      textBlocks = blocks
-      text = fresh
-    } catch is CancellationError {
-      return
-    } catch {
-      guard sequence == detailSequence, epoch == workspaceEpoch else { return }
-      textError = error.localizedDescription
+    let task = Task { @MainActor [weak self] in
+      do {
+        let fresh = try await cli.artifactText(executable: executable, id: id)
+        let content = fresh.content
+        let blocks = await Task.detached { AgentMarkdownParser.parse(content) }.value
+        guard let self, !Task.isCancelled, sequence == self.detailSequence,
+          epoch == self.workspaceEpoch, self.presentedRow?.id == id
+        else { return }
+        self.textBlocks = blocks
+        self.text = fresh
+      } catch {
+        guard let self, !Task.isCancelled, !(error is CancellationError),
+          sequence == self.detailSequence, epoch == self.workspaceEpoch,
+          self.presentedRow?.id == id
+        else { return }
+        self.textError = error.localizedDescription
+      }
+    }
+    textTask = task
+    await task.value
+    if textLoadingID == id, sequence == detailSequence {
+      textLoadingID = nil
+      textTask = nil
     }
   }
 
@@ -348,6 +406,7 @@ public final class ArtifactsModel: ObservableObject {
     searchDebounce?.cancel()
     searchDebounce = nil
     loads.cancel()
+    cancelTextLoad()
   }
 
   public func invalidate() {
@@ -358,6 +417,9 @@ public final class ArtifactsModel: ObservableObject {
     availability = .unknown
     rows = []
     total = nil
+    nextOffset = 0
+    reachedEnd = false
+    loadedQuery = nil
     viewCounts = [:]
     hasLoaded = false
     isLoading = false
@@ -371,7 +433,6 @@ public final class ArtifactsModel: ObservableObject {
     detailError = nil
     text = nil
     textBlocks = []
-    isLoadingText = false
     textError = nil
     isPostingComment = false
     commentError = nil
