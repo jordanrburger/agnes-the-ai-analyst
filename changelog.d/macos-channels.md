@@ -16,3 +16,10 @@
   screen, and a message counts as read only once it has been shown. Channel
   settings open on the web. With an Agnes CLI that predates `agnes channel`,
   the section is not shown.
+- **`agnes channel post --file PATH`** reads the message from a UTF-8 file
+  instead of the command line, so the text stays out of the process list and
+  shell history; it cannot be combined with the text argument. Under
+  `--json`, a post the server refused after storing the message (the agent
+  is busy, paused, or you may not ask it) now always prints the stored
+  message as `message`, so a client can tell "posted, but the agent did not
+  answer" from "not posted".
