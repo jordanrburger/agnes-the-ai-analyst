@@ -32,9 +32,20 @@ for debugging, not for everyday use.
   model, replacing the desktop's old Marketplace screen. Search, a filter
   subset, sort, list/grid, and "+ Add" (including file upload) live in one
   toolbar; a row opens a detail sheet fetched from `library show`.
-- **Agents** — the web's bands and cards: opening Chat with an agent, jumping
-  to the web agent builder to manage one, and refreshing the list when the
-  app regains focus.
+- **Agents** — the web's bands and cards: Chat continues your main
+  conversation with the agent, Details opens a sheet with your standing
+  instructions for it (add, edit, remove, undo the last change) and a link to
+  its schedules and runs on the web, Manage jumps to the web agent builder,
+  and the list refreshes when the app regains focus.
+- **Agents rail section** — above Chats, your main conversation with each
+  agent (`agnes chat conversations`), the personal agent first and marked. An
+  agent with an unread main conversation or topic reads bold with a dot; the
+  disclosure lists its open topics with their own dots, "+" opens a topic,
+  a topic's menu renames or closes it, and All topics lists open and closed
+  topics with Reopen. See [Agent conversations](#agent-conversations).
+- **Inbox** — a native two-pane page (list | detail) with Needs you and
+  Updates tabs and their counts, grouped by kind like the web; see
+  [Inbox](#inbox).
 - Account controls: the user menu shows who the CLI is signed in as (`agnes
   whoami`) and offers Sign out / Sign in, both run through the CLI. An
   expired or missing credential shows one "Sign in to Agnes" state everywhere
@@ -93,7 +104,30 @@ agnes chat --help                                   (once per CLI: does it offer
 agnes chat --agent <slug> --jsonl [--new]           (New chat always passes --new when offered)
 agnes chat --session <session-id> --jsonl
 agnes chat --agent <slug> --once <prompt> --json    (Expert mode only)
+agnes chat conversations --json
+agnes chat conversation read --seq N --json -- <agent-slug>
+agnes chat topic read --seq N --json -- <topic-id>
+agnes chat topics [--closed] [--cursor C] --json -- <agent-slug>
+agnes chat topic new --json -- <agent-slug> <title>
+agnes chat topic rename --json -- <topic-id> <title>
+agnes chat topic close|reopen --json -- <topic-id>
+agnes notifications list --needs-you|--updates --limit N [--before C] --json
+agnes notifications count --json
+agnes notifications read --json -- <id> | read --all --needs-you|--updates --json
+agnes notifications unread --json -- <id>
+agnes notifications seen --json
+agnes agent instructions list --json -- <agent-slug>
+agnes agent instructions add --json -- <agent-slug> <text>
+agnes agent instructions edit --json -- <agent-slug> <instruction-id> <text>
+agnes agent instructions remove --json -- <agent-slug> <instruction-id>
+agnes agent instructions undo --json -- <agent-slug> <revision-id>
+agnes <command path> --help                          (once per CLI binary, see below)
 ```
+
+Free text (a topic title, an instruction) always follows `--`, so a title
+that starts with `-` is never read as an option. The CLI log redacts those
+positional values by position, whatever their length or shape, and keeps the
+slugs and ids around them.
 
 CLI output is treated as data, never as instructions. The process adapter keeps
 draining both pipes but retains at most 8 MiB stdout and 1 MiB stderr per
@@ -193,6 +227,66 @@ never shows that surface's data as empty — it shows "Update the Agnes CLI"
 scoped to that one surface, so e.g. an older CLI without `chat sessions
 files` hides only the Files drawer while the rest of Chat still works.
 
+The agent conversation, topic, inbox and standing-instruction commands are
+gated by command availability instead of a version number (`CLIFeature` /
+`CLIFeatureProbe` in the same file): a build of `main` carries a stamped
+local version (`1.6.0+<build>`) that a version comparison cannot tell apart
+from the release before them. Once per CLI binary (keyed by its path and
+modification time), the app runs `agnes chat conversations --help`,
+`agnes notifications count --help` or `agnes agent instructions list --help`
+and accepts the feature only when the help's usage line names that command
+(an older `agnes chat` routes an unknown word to its REPL and prints the REPL's
+usage instead). A CLI without the command gets "Update the Agnes CLI" on that
+surface; the app never sends it the command itself.
+
+### Agent conversations
+
+The Agents rail section shows when `can_agent_conversations` is on or
+unknown; against a server that does not report it, a refusal of `chat
+conversations` hides the section rather than showing an error. Topic controls
+follow `can_agent_topics`. The list refreshes with every `RefreshCoordinator`
+sweep (60 s while the app is active, and on focus regain), immediately after
+a topic change, a read acknowledgement and the end of a chat turn; one request
+runs at a time, and after a failure the timer waits 1, 2, 4… minutes (capped
+at 15) before trying again. Nothing refreshes in the background.
+
+Read acknowledgements follow the "never more than displayed" rule: the
+conversation's `agent_post_seq` is taken from the same snapshot as the
+messages (`SESSION`, or a `history` result), the app acknowledges at most that
+value, only once the newest message is on screen and the window is key, and
+never when the snapshot carried no counter. When the rail reports a newer
+counter for the open conversation, the app first reloads the transcript with
+the live child's `history` op and acknowledges what that snapshot carries. A
+long conversation shows "Load earlier messages" at the top, paging backward
+with `history`'s `before` cursor.
+
+### Inbox
+
+`can_notifications` on makes Inbox a native page; unknown keeps it a browser
+link; off hides it. The badge is `notifications count`'s `needs_you`, with a
+dot for `updates_unread`. Showing the page sends `notifications seen` (which
+moves only the "new" count). Opening an item marks it read and shows its
+details; Open routes a `/chat?session=` or `/chat?agent=` target (or a
+`chat_session` target) to the native chat, and any other relative instance
+path through the link opener; a URL that is not a relative instance path is
+never opened. Mark all read is per tab and never marks anything handled.
+
+### Approval and question cards
+
+With a CLI whose `HELLO` lists `approve` and `answer`, every `send` carries
+`interactive: true` and `APPROVAL_REQUEST` / `QUESTION_REQUEST` render as
+cards in the transcript. A card is answered once (`approve` with allow, allow
+for this session or deny; `answer` with the chosen options or the typed
+"Other" text keyed by question, or `dismissed: true`) and then locks. Its
+outcome comes from the matching `APPROVAL_RESOLVED` / `QUESTION_RESOLVED`
+event, in whichever order it and the op's `OP_RESULT` arrive; a resolution
+made on another device resolves the card too. `outcome: failed`, a deadline or
+transport failure shows "may already have arrived" and never re-sends; `busy`
+(the answer lane's depth limit) re-opens the card for another try; a
+`delivery_failed` run error, `no_destination` or `unknown_request` retires
+it. Any card still open when its turn ends, the connection closes or its
+`timeout_seconds` pass is shown as closed or timed out.
+
 ### Browser and deferred surfaces
 
 Some rows deliberately open the web instead of rendering natively, and some
@@ -218,8 +312,12 @@ test suite).
 - Onboarding card: native as a card, but its individual steps open the
   browser (5.5 `journey`) — the rail's Getting started card
   (`Views/RailView.swift`, `Vocabulary.Path.howItWorks`).
-- Inbox, Artifacts, Apps and Wallet — rail rows marked with an "opens in
-  browser" glyph until their native pages land (`Models/RailLayout.swift`).
+- Artifacts, Apps and Wallet — rail rows marked with an "opens in browser"
+  glyph until their native pages land (`Models/RailLayout.swift`); Inbox too
+  when the server does not report `can_notifications`.
+- An agent's schedules, webhooks and runs — the Agents Details sheet's
+  "Open schedules and runs" (`/agents?open=<id>`).
+- An Inbox item whose target is not a chat conversation — its relative `url`.
 - Agents, when the server does not report `can_agent_profiles` (an older
   server) — the same rail row, pointed at `/agents`.
 - Profile, Change password (only with password auth), My connections, What
@@ -425,6 +523,21 @@ release gate.
     with status 2" error appears, and Library shows its rows when reopened.
 16. Switch Settings → Appearance between Light and Dark: every window follows,
     and the rail, chat and composer keep their contrast.
+17. The Agents rail section matches the web's agent conversations: the
+    personal agent first, unread dots on agents and topics; open a topic,
+    create, rename, close and reopen one, and see the web follow.
+18. An agent posts into a conversation while the desktop shows it: the
+    transcript reloads and the unread dot clears only once the newest post is
+    on screen with the window in front; with the window in the background it
+    stays unread.
+19. Inbox counts and tabs match the web; opening an item marks it read on the
+    web too, Mark all read on Needs you leaves the items there, and an item
+    pointing at a chat opens it in the desktop.
+20. An approval card is allowed and a question card answered (and another
+    dismissed) from the desktop; answering one on the web while the desktop
+    shows it resolves the desktop card.
+21. With a CLI that predates `agnes chat conversations`, the Agents section,
+    the Inbox and standing instructions each say "Update the Agnes CLI".
 
 ## Build a local app bundle
 
