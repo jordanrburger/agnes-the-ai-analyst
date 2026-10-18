@@ -3398,6 +3398,7 @@ async def artefacts_redirect():
 # Both links are guarded by `tests/test_web_nav_agents.py`; don't drop them.
 # Kept as a comment rather than a docstring: FastAPI copies docstrings into the
 # OpenAPI description, and internal nav notes don't belong in the public schema.
+@router.get(f"{LEGACY_MIRROR_PREFIX}/agents", response_class=HTMLResponse, include_in_schema=False)
 @router.get("/agents", response_class=HTMLResponse)
 async def agents_page(
     request: Request,

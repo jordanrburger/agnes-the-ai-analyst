@@ -1028,10 +1028,13 @@ def asset_tags(manifest: dict[str, Any] | None, dev_server: str | None = None) -
 ISLAND_ENTRIES: Final = frozenset(
     {
         "src/islands/deck-preview/main.tsx",
+        "src/islands/agent-conversation/main.tsx",
         "src/islands/share-request-review/main.tsx",
         "src/islands/share-dialog/main.tsx",
+        "src/islands/agent-avatar/main.ts",
         "src/islands/decision-panel/main.tsx",
         "src/islands/transcript-items/main.tsx",
+        "src/islands/run-cards/main.tsx",
         "src/islands/agent-panel/main.tsx",
     }
 )
@@ -1115,6 +1118,8 @@ def _route_entry(route: SpaRoute, siblings: Mapping[str, list[str]]) -> dict[str
         entry["detail_back"] = _detail_back(route.detail_back, "/library", "Library")
     if route.spa and route.stylesheets:
         entry["stylesheets"] = [_static_url(sheet) for sheet in route.stylesheets]
+    if route.app_screen:
+        entry["app_screen"] = True
     return entry
 
 

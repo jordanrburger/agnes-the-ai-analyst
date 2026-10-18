@@ -19,10 +19,25 @@ export const handoff = { go: (url: string) => window.location.assign(url) }
 // would see the new page at a URL a reload takes straight back to the old one.
 // Anything the list does not mark `spa: true` goes to the server.
 function ServerGate() {
-  const { bootstrap } = Route.useRouteContext()
+  const { bootstrap, embedded } = Route.useRouteContext()
   const { pathname } = useLocation()
   if (!servedAsSpa(bootstrap.routes, pathname)) return <LegacyHandoff />
+  if (!embedded && shellSection(pathname) !== shellSection(bootstrap.route))
+    return <SectionHandoff />
   return <Outlet />
+}
+
+export function shellSection(path: string): string {
+  const parts = (path.split('?')[0] ?? '').split('/').filter(Boolean)
+  return (parts[0] === 'admin' ? parts.slice(0, 2) : parts.slice(0, 1)).join('/')
+}
+
+function SectionHandoff() {
+  const { pathname } = useLocation()
+  useEffect(() => {
+    handoff.go(legacyHandoffUrl(pathname, window.location.search, window.location.hash))
+  }, [pathname])
+  return null
 }
 
 // The URL to hand the server: the whole address bar, not just the path. A
