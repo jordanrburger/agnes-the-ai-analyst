@@ -44,11 +44,11 @@ def test_org_unit_is_the_team_else_the_tribe_else_the_empty_label():
         "c": {"team": None, "tribe": None},
     }
     users = [{"id": uid} for uid in ("a", "b", "c", "d")]
-    assert act._org_unit_teams(members, users) == {
-        "Data Platform": ["a"],
-        "Engineering": ["b"],
-        act.ORG_UNIT_EMPTY_LABEL: ["c", "d"],
-    }
+    assert act._org_unit_teams(members, users) == [
+        ("Data Platform", ["a"]),
+        ("Engineering", ["b"]),
+        (act.ORG_UNIT_EMPTY_LABEL, ["c", "d"]),
+    ]
 
 
 @pytest.fixture

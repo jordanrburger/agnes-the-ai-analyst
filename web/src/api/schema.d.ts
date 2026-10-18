@@ -5727,7 +5727,7 @@ export interface paths {
         put?: never;
         /**
          * Push Org Snapshot
-         * @description Replace the org snapshot of `source` with `rows`. Each row is matched to an Agnes user by email; rows that match nobody are counted and listed in `unmatched_emails`, never stored. When a person appears twice, the last row wins. While any snapshot is stored, the Activity center leaderboard groups people by team (or tribe when the team is empty) instead of by group.
+         * @description Replace the org snapshot of `source` with `rows`. Each row is matched to an Agnes user by email; rows that match nobody are counted and listed in `unmatched_emails`, never stored. When a person appears twice, the last row wins. A person holds one row across all sources: a push from another source takes them over, and the earlier source's counts stay as they were imported. While any snapshot is stored, the Activity center leaderboard groups people by team (or tribe when the team is empty) instead of by group.
          */
         post: operations["push_org_snapshot_api_admin_org_snapshot_post"];
         delete?: never;

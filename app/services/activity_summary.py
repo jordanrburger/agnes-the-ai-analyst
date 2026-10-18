@@ -410,40 +410,29 @@ def _org_unit(member: dict | None) -> str:
     return member.get("team") or member.get("tribe") or ORG_UNIT_EMPTY_LABEL
 
 
-def _org_unit_teams(org_members: dict[str, dict], all_users: list[dict]) -> dict[str, list[str]]:
+def _org_unit_teams(org_members: dict[str, dict], all_users: list[dict]) -> list[tuple[str, list[str]]]:
     teams: dict[str, list[str]] = {}
     for u in all_users:
         teams.setdefault(_org_unit(org_members.get(u["id"])), []).append(u["id"])
-    return teams
+    return list(teams.items())
 
 
 def _group_teams(
     groups: list[dict], members_by_group: dict[str, list[dict]], all_users: list[dict]
-) -> dict[str, list[str]]:
-    teams: dict[str, list[str]] = {}
-    for g in groups:
-        member_ids = [m["id"] for m in members_by_group.get(g["id"], [])]
-        if member_ids:
-            teams.setdefault(g["name"], []).extend(member_ids)
-    grouped_user_ids = {uid for ids in teams.values() for uid in ids}
+) -> list[tuple[str, list[str]]]:
+    teams = [
+        (g["name"], [m["id"] for m in members_by_group.get(g["id"], [])])
+        for g in groups
+        if members_by_group.get(g["id"])
+    ]
+    grouped_user_ids = {uid for _, ids in teams for uid in ids}
     no_team_ids = [u["id"] for u in all_users if u["id"] not in grouped_user_ids]
     if no_team_ids:
-        teams["No team"] = no_team_ids
+        teams.append(("No team", no_team_ids))
     return teams
 
 
 def build_activity_leaderboard(current_user_id: str, period_days: int) -> dict | None:
-    """Returns ``None`` when the ``activity_leaderboard`` switch is off — the
-    caller must not render the section at all in that case, not even a
-    placeholder. Otherwise returns one of three states:
-
-    - ``"unavailable"`` — a read failed; no totals or rankings are shown.
-      Deliberately distinct from ``"empty"``: a read failure is not the same
-      claim as "no one has been active".
-    - ``"empty"`` — no user has any session in the selected period.
-    - ``"ready"`` — ``rows`` (the leaderboard, with the caller's own row
-      always present even when outside the top 10) and ``teams``.
-    """
     from app.switches import switch_value
 
     if not switch_value("activity_leaderboard"):
@@ -472,7 +461,7 @@ def build_activity_leaderboard(current_user_id: str, period_days: int) -> dict |
         _org_unit_teams(org_members, all_users) if org_members else _group_teams(groups, members_by_group, all_users)
     )
     teams_for_user: dict[str, list[str]] = {}
-    for name, member_ids in teams.items():
+    for name, member_ids in teams:
         for uid in member_ids:
             teams_for_user.setdefault(uid, []).append(name)
 
@@ -499,7 +488,7 @@ def build_activity_leaderboard(current_user_id: str, period_days: int) -> dict |
         mine = next(r for r in ranked_all if r["user_id"] == current_user_id)
         leaderboard_rows.append(_row_payload(mine))
 
-    team_rollup = [_team_stats(name, member_ids, activity_by_user) for name, member_ids in teams.items()]
+    team_rollup = [_team_stats(name, member_ids, activity_by_user) for name, member_ids in teams]
 
     return {
         "state": "ready",

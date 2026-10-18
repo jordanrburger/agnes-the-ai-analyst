@@ -1,9 +1,10 @@
 from __future__ import annotations
 
 from datetime import datetime
+from typing import Annotated
 
 from fastapi import APIRouter, Depends
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, StringConstraints
 
 from app.auth.access import require_admin
 from src.audit_helpers import log_safe
@@ -37,7 +38,9 @@ class OrgSnapshotRowIn(BaseModel):
 class OrgSnapshotPush(BaseModel):
     """A full org snapshot from one source. It replaces every row an earlier push from the same source stored."""
 
-    source: str = Field(min_length=1, max_length=64, description="Free-text name of the directory, e.g. `brain`.")
+    source: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=64)] = Field(
+        description="Free-text name of the directory, e.g. `brain`."
+    )
     generated_at: datetime = Field(description="When the source produced the snapshot.")
     rows: list[OrgSnapshotRowIn] = Field(max_length=_MAX_ROWS)
 
@@ -84,7 +87,7 @@ def push_org_snapshot(
     user: dict = Depends(require_admin),
     _pg: None = Depends(_org_snapshot_pg_gate),
 ) -> OrgSnapshotPushResult:
-    """Replace the org snapshot of `source` with `rows`. Each row is matched to an Agnes user by email; rows that match nobody are counted and listed in `unmatched_emails`, never stored. When a person appears twice, the last row wins. While any snapshot is stored, the Activity center leaderboard groups people by team (or tribe when the team is empty) instead of by group."""
+    """Replace the org snapshot of `source` with `rows`. Each row is matched to an Agnes user by email; rows that match nobody are counted and listed in `unmatched_emails`, never stored. When a person appears twice, the last row wins. A person holds one row across all sources: a push from another source takes them over, and the earlier source's counts stay as they were imported. While any snapshot is stored, the Activity center leaderboard groups people by team (or tribe when the team is empty) instead of by group."""
     by_email = _users_by_email()
     members: dict[str, dict] = {}
     unmatched: list[str] = []
@@ -103,7 +106,7 @@ def push_org_snapshot(
             "leader": _clean(row.leader),
             "title": _clean(row.title),
         }
-    source = body.source.strip()
+    source = body.source
     header = org_snapshot_repo().replace(
         source=source,
         generated_at=body.generated_at,

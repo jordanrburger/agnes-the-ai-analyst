@@ -4143,7 +4143,9 @@ An admin pushes the company's reporting structure from an outside directory: per
 email plus optional `manager_email`, `manager_name`, `tribe`, `team`, `leader` (the STeam leader)
 and `title`. `POST` replaces every row an earlier push from the same `source` stored; each row is
 matched to an Agnes user by email, case-insensitively, and rows that match nobody are counted and
-returned in `unmatched_emails`, never stored. `GET` lists the stored snapshots (source, generated
+returned in `unmatched_emails`, never stored. A person holds one row across all sources, so the
+latest push that contains them wins, and an earlier source's counts stay as they were imported.
+`GET` lists the stored snapshots (source, generated
 and imported times, row, matched and unmatched counts). Both are audited (`org_snapshot.push`,
 `org_snapshot.read`). Admin only; Postgres app-state only (`501 requires_postgres_backend`
 otherwise). CLI: `agnes admin org-snapshot push <file.json|file.csv> --source <name>` and
