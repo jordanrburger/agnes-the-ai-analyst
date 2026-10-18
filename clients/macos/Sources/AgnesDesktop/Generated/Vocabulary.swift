@@ -348,6 +348,7 @@ public enum Vocabulary {
   public static let chatAgentIntroEyebrow = "You’re chatting with"
   public static let chatAgentIntroRoleFallback = "One of your agents, with its own knowledge and permissions."
   public static let desktopExpertModeLede = "Adds Agnes debug tools to the sidebar: a log of every CLI call, the environment, the chat protocol inspector and a diagnostics report. Expert tools never change anything on the server."
+  public static let desktopExpertServerUnreachable = "The server did not answer; the CLI reported cached details instead."
   public static let desktopExpertTools = "Expert tools"
   public static let desktopExpertToolsMenuItem = "Expert tools…"
   public static let desktopExpertTabCliLog = "CLI log"
@@ -569,6 +570,7 @@ public enum Vocabulary {
     VocabularyException(key: "chat.agent_intro_eyebrow", text: "You’re chatting with", rationale: "Merge with main (2026-09-25): the web chat landing was redesigned after this key was authored (app/web/templates/chat.html no longer renders it at \"#chat-agent-intro .cld-agent-intro-eyebrow\"). The desktop landing keeps its current copy until it adopts the new web layout; moved here so the rendered-page guard does not assert a web location that no longer exists."),
     VocabularyException(key: "chat.agent_intro_role_fallback", text: "One of your agents, with its own knowledge and permissions.", rationale: "Merge with main (2026-09-25): the web chat landing was redesigned after this key was authored (app/web/templates/chat.html no longer renders it at \"#chat-agent-intro-role\"). The desktop landing keeps its current copy until it adopts the new web layout; moved here so the rendered-page guard does not assert a web location that no longer exists."),
     VocabularyException(key: "desktop.expert_mode_lede", text: "Adds Agnes debug tools to the sidebar: a log of every CLI call, the environment, the chat protocol inspector and a diagnostics report. Expert tools never change anything on the server.", rationale: "Explains the Expert mode switch in Desktop settings."),
+    VocabularyException(key: "desktop.expert_server_unreachable", text: "The server did not answer; the CLI reported cached details instead.", rationale: "Expert tools only; the web has no equivalent surface."),
     VocabularyException(key: "desktop.expert_tools", text: "Expert tools", rationale: "Expert tools only; the web has no equivalent surface."),
     VocabularyException(key: "desktop.expert_tools_menu_item", text: "Expert tools…", rationale: "Expert tools only; the web has no equivalent surface."),
     VocabularyException(key: "desktop.expert_tab_cli_log", text: "CLI log", rationale: "Expert tools only; the web has no equivalent surface."),

@@ -146,6 +146,7 @@ enum CLIRedaction {
   static let sensitiveKeys: Set<String> = [
     "token", "secret", "password", "api_key", "apikey", "authorization", "cookie", "content",
     "text", "body", "prompt", "message", "delta", "answer", "markdown", "html", "value",
+    "path", "name", "filename", "file_name", "title", "snippet", "query",
   ]
 
   static func redact(json: JSONValue, secrets: [String]) -> JSONValue {

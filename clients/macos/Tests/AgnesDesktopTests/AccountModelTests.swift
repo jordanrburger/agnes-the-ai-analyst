@@ -181,6 +181,24 @@ final class AccountModelTests: XCTestCase {
       "a degenerate body must never announce a workspace change")
   }
 
+  func testConnectionCheckDuringAnOutageReportsBothCommandsAsFailed() async throws {
+    let cli = ChatTestCLI()
+    cli.whoamiResult = .success(
+      try AgnesCLIOutputParser.parseWhoami(
+        CLIFixture.text("handauthored_whoami_cached_token")))
+    cli.statusResult = .success(
+      try AgnesCLIOutputParser.parseStatus(
+        #"{"api_url": "https://agnes.example.com", "account_id": "", "instance_id": ""}"#))
+    let model = AccountModel(cli: cli)
+
+    let check = await model.checkConnection(executable: executable)
+
+    guard case .failure = check.status, case .failure = check.whoami else {
+      return XCTFail("an unreachable server must not read as a passing connection check")
+    }
+    XCTAssertNil(model.statusReport)
+  }
+
   func testSignOutRunsLogoutAndLandsInTheSignedOutState() async throws {
     let cli = ChatTestCLI()
     cli.whoamiResult = .success(try identity())

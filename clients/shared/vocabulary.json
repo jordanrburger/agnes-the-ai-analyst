@@ -1822,6 +1822,11 @@
       "vars": [],
       "rationale": "Explains the Expert mode switch in Desktop settings."
     },
+    "desktop.expert_server_unreachable": {
+      "text": "The server did not answer; the CLI reported cached details instead.",
+      "vars": [],
+      "rationale": "Expert tools only; the web has no equivalent surface."
+    },
     "desktop.expert_tools": {
       "text": "Expert tools",
       "vars": [],

@@ -55,6 +55,22 @@ final class CLIInvocationLogTests: XCTestCase {
     XCTAssertEqual(entries.last?.arguments[3], "s_\(CLIInvocationLog.maxEntries + 4)")
   }
 
+  func testCapturedResponsesDropFileNamesAndPaths() throws {
+    let log = CLIInvocationLog()
+    log.setCapturingResponses(true)
+    let token = log.begin(arguments: ["chat", "sessions", "files", "chat_1", "--json"])
+    log.finish(
+      token, outcome: .ok, exitStatus: 0,
+      standardOutput: #"{"data": [{"id": "f_1", "path": "workspace/orders.csv", "name": "orders.csv", "size": 12}], "results": [{"filename": "q3-payroll.xlsx"}]}"#)
+
+    let captured = try XCTUnwrap(log.snapshot().first?.capturedResponse)
+
+    for leaked in ["orders.csv", "workspace/orders", "q3-payroll"] {
+      XCTAssertFalse(captured.contains(leaked), "captured response leaked \(leaked)")
+    }
+    XCTAssertTrue(captured.contains("f_1"))
+  }
+
   func testDiagnosticsCarryOnlyAllowlistedFields() throws {
     let log = CLIInvocationLog()
     log.setCapturingResponses(true)

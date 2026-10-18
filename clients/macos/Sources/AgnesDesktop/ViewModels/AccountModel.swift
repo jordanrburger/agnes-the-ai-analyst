@@ -219,18 +219,27 @@ public final class AccountModel: ObservableObject {
 
   public func checkConnection(executable: URL) async -> ConnectionCheck {
     let clock = ContinuousClock()
+    let workspace = lastWorkspaceKey
     var status: Result<Void, ConnectionCheckFailure> = .success(())
     var whoami: Result<Void, ConnectionCheckFailure> = .success(())
     let statusStart = clock.now
     do {
-      statusReport = try await cli.status(executable: executable)
+      let report = try await cli.status(executable: executable)
+      if report.workspaceKey == nil {
+        status = .failure(ConnectionCheckFailure(message: Vocabulary.desktopExpertServerUnreachable))
+      } else if lastWorkspaceKey == workspace, report.workspaceKey == workspace {
+        statusReport = report
+      }
     } catch {
       status = .failure(ConnectionCheckFailure(message: error.localizedDescription))
     }
     let statusDuration = clock.now - statusStart
     let whoamiStart = clock.now
     do {
-      _ = try await cli.whoami(executable: executable)
+      let identity = try await cli.whoami(executable: executable)
+      if identity.isCachedTokenFallback {
+        whoami = .failure(ConnectionCheckFailure(message: Vocabulary.desktopExpertServerUnreachable))
+      }
     } catch {
       whoami = .failure(ConnectionCheckFailure(message: error.localizedDescription))
     }
