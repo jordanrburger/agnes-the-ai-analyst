@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from src.corporate_memory.scope import MemoryReader
+
 import logging
 import time
 from typing import Any
@@ -78,6 +80,7 @@ def _evidence(signal: dict) -> dict[str, Any]:
         "conversation_end": signal.get("conversation_end"),
         "confirmed_by_user": signal.get("confirmed_by_user"),
         "approved_upstream": signal.get("approved_upstream"),
+        "agent_id": signal.get("agent_id"),
     }
 
 
@@ -182,7 +185,7 @@ class _Run:
             "title": decision.title,
             "statement": decision.statement,
             "entities": _entities(signal),
-            "audience": "all",
+            "scope": "all",
             "audience_hint": signal.get("audience_hint"),
             "domain_ids": domain_ids,
             "conflict_item_ids": list(decision.conflict_item_ids),
@@ -221,7 +224,7 @@ class _Run:
         self._after_write(proposal["id"])
 
     def _states_a_rule(self, proposal_id: str) -> bool:
-        proposal = self.proposals.get(proposal_id) or {}
+        proposal = self.proposals.get(proposal_id, reader=MemoryReader.organisation()) or {}
         payload = proposal.get("payload") or {}
         return (
             proposal.get("action") in RULE_ACTIONS
@@ -247,7 +250,7 @@ class _Run:
         return candidate, score
 
     def _reopening(self, proposal_id: str, new_users: int, deliberate: bool) -> dict[str, str]:
-        proposal = self.proposals.get(proposal_id) or {}
+        proposal = self.proposals.get(proposal_id, reader=MemoryReader.organisation()) or {}
         decided = proposal.get("decided_at")
         when = f" on {decided.date().isoformat()}" if decided else ""
         why = (
@@ -271,7 +274,7 @@ class _Run:
         if belongs_to_semantic_layer(signal, self.semantic_coverage):
             self.stats["held_source_gaps"] += 1
             return None
-        existing = self.proposals.open_proposal_with_statement(norm, target_kind=_target_kind(signal))
+        existing = self.proposals.open_proposal_with_statement(norm, target_kind=_target_kind(signal), reader=MemoryReader.organisation())
         if existing is not None and signal.get("signal_kind") == SOURCE_GAP and not self._states_a_rule(existing):
             existing = None
         if existing is not None and self._attach(existing, signal):
@@ -342,8 +345,7 @@ class _Run:
                 (kind, norm)
                 for kind in (TARGET_KIND_MEMORY, TARGET_KIND_SOURCE_GAP)
                 for norm in self.proposals.handled_statements(
-                    source=source, thread_id=thread_id, include_unconfirmed=False, target_kind=kind
-                )
+                    source=source, thread_id=thread_id, include_unconfirmed=False, target_kind=kind, reader=MemoryReader.organisation())
             }
             for signal in signals:
                 proposal_ids[signal["id"]] = self.handle(
@@ -422,8 +424,7 @@ class _Run:
         left_unconsumed = 0
         while budget > 0:
             page = signals_repo.unconsumed_conversations(
-                prompt_version=SIGNALS_PROMPT_VERSION, limit=CONVERSATION_PAGE_SIZE + left_unconsumed
-            )
+                prompt_version=SIGNALS_PROMPT_VERSION, limit=CONVERSATION_PAGE_SIZE + left_unconsumed, reader=MemoryReader.organisation())
             fresh = [c for c in page if (c["source"], c["thread_id"]) not in attempted]
             if not fresh:
                 return
@@ -434,8 +435,7 @@ class _Run:
                 signals = signals_repo.signals_for_conversation(
                     source=conversation["source"],
                     thread_id=conversation["thread_id"],
-                    prompt_version=SIGNALS_PROMPT_VERSION,
-                )
+                    prompt_version=SIGNALS_PROMPT_VERSION, reader=MemoryReader.organisation())
                 if len(signals) > budget and budget < max_signals:
                     return
                 attempted.add((conversation["source"], conversation["thread_id"]))
@@ -471,6 +471,9 @@ def run_improvement(
         logger.warning("memory-improvement: stopped by an account-level model error after %s", run.snapshot())
         raise
     stats = run.snapshot()
+    from src.corporate_memory.agent_capture import route_pending_agents
+
     stats["personal_notes_routed"] = route_pending_personal()["written"]
+    stats["agent_lessons_routed"] = route_pending_agents()["written"]
     logger.info("memory-improvement: %s", stats)
     return stats

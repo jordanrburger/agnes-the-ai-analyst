@@ -618,6 +618,10 @@ however you reached it (an explicit read, a collection search, the fact graph):
   (`memory: mem_…`, on the line under the item's heading in your
   `.claude/rules/km_*.md` files or in a `knowledge_search` result), whether or
   not you searched for it.
+- `decision:` — every company decision the answer relied on, by its id
+  (`decision: dec_…`, on the line under the decision's heading in
+  `.claude/rules/km_decisions.md`, or in a `knowledge_search` or
+  `decision_get` result).
 - `assumption:` — anything the number depends on that you chose rather than
   read, one per line, and never a source: a file you read is a `document:`
   and a term you looked up is a `glossary:`, and filing either here shows the

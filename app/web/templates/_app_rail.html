@@ -547,7 +547,7 @@
         <div class="rail-history-panel" id="rail-history-panel">
             <div class="rail-history-body" id="rail-history-body">
                 {% if can_agent_conversations %}
-                <section class="rail-chatsec rail-agentsec" id="rail-agents"{% if can_agent_topics %} data-topics="1"{% endif %} hidden>
+                <section class="rail-chatsec rail-agentsec" id="rail-agents"{% if can_agent_topics %} data-topics="1"{% endif %}{% if can_chat_channels %} data-channels="1"{% endif %} hidden>
                     <div class="rail-chatsec-hd"><h2 class="rail-chatsec-title"><span class="rail-agentsec-label">Agents</span></h2><a class="rail-history-all" href="/agents"{% if _path.startswith('/agents') %} aria-current="page"{% endif %}>View all</a></div>
                     <ul id="agent-conversation-list" class="cloud-chat-list" role="list" aria-label="Agents"></ul>
                 </section>

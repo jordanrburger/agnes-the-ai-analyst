@@ -664,7 +664,7 @@ flowchart LR
   e_spaArtifacts -->|"Deck island reads a session's deck file [HTTPS]"| e_gwChatApi
   e_spaArtifacts -->|"Page patterns [in-process]"| e_spaPatterns
   e_spaArtifacts -->|"Sharing [HTTPS]"| e_apiStackApi
-  e_spaPersonal -->|"Agent memories and schedules [HTTPS]"| e_apiAgentsApi
+  e_spaPersonal -->|"Agent memories, schedules and the agent panel read model [HTTPS]"| e_apiAgentsApi
   e_spaPersonal -->|"Issue reports [HTTPS]"| e_apiIssues
   e_spaPersonal -->|"Personal artifact agent status, settings, digests and missed-change reports…"| e_apiArtifacts
   e_spaPersonal -->|"Notification inbox [HTTPS]"| e_apiOnboarding
@@ -1500,7 +1500,7 @@ flowchart LR
   e_spaAdminData -->|"MCP sources and tool grants [HTTPS]"| e_apiMcpSources
   e_spaAdminData -->|"Agent inventory, token revocation and deletion [HTTPS]"| e_apiAgentsApi
   e_spaCatalog -->|"MCP sources and passthrough [HTTPS]"| e_apiMcpSources
-  e_spaPersonal -->|"Agent memories and schedules [HTTPS]"| e_apiAgentsApi
+  e_spaPersonal -->|"Agent memories, schedules and the agent panel read model [HTTPS]"| e_apiAgentsApi
   classDef component fill:#85bbf0,stroke:#5d82a8,color:#000000
   classDef datastore fill:#4a6fa5,stroke:#33507a,color:#ffffff
   classDef ephemeral fill:#6a1b9a,stroke:#4a126b,color:#ffffff,stroke-dasharray:5 4

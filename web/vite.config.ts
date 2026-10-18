@@ -36,6 +36,7 @@ export default defineConfig({
         'share-dialog': 'src/islands/share-dialog/main.tsx',
         'decision-panel': 'src/islands/decision-panel/main.tsx',
         'transcript-items': 'src/islands/transcript-items/main.tsx',
+        'agent-panel': 'src/islands/agent-panel/main.tsx',
       },
     },
   },

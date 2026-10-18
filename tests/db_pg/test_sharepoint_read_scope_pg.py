@@ -173,7 +173,7 @@ def world(state_backend, seeded_app_both, monkeypatch, tmp_path):
             title=item_id,
             statement=f"{item_id} statement",
             entities=[],
-            audience="all",
+            scope="all",
             domain_ids=[],
             provenance="proposal",
             proposal_id=None,

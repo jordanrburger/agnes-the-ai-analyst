@@ -2552,6 +2552,14 @@ _EXEMPT: dict[str, str] = {
         "the approver sees the whole picture in one call; nothing here is "
         "reachable only through this route"
     ),
+    "/api/v1/agents/{agent_id}/panel": (
+        "read model for the agent panel docked beside a conversation and opened from "
+        "an agent card on /agents — the agent's role, description and reach as the "
+        "caller's relationship to it allows, the owner's own team-channel names and "
+        "the tabs that relationship may open. Every figure is served by the agent, "
+        "reach and channel routes that already have CLI and MCP surfaces; nothing "
+        "here is reachable only through this route"
+    ),
     "/api/v1/agents/{agent_id}/reach": (
         "read model for the About page of an agent someone shared with you on "
         "/agents — what the agent can reach, phrased for the caller (named items "
@@ -2623,6 +2631,11 @@ _EXEMPT: dict[str, str] = {
     "/api/v1/agent-threads/{session_id}/read": _AGENT_TOPIC_REASON,
     "/api/v1/agent-posts": _AGENT_POST_REASON,
     "/api/v1/chat-channels": _CHAT_CHANNEL_REASON,
+    "/api/v1/chat-channels/rail": _CHAT_CHANNEL_REASON,
+    "/api/v1/chat-channels/agent-options": _CHAT_CHANNEL_REASON,
+    "/api/v1/chat-channels/agent-options/{agent_ref}/scope": _CHAT_CHANNEL_REASON,
+    "/api/v1/chat-channel-threads/{thread_id}/read": _CHAT_CHANNEL_REASON,
+    "/api/v1/chat-channel-threads/{thread_id}/state": _CHAT_CHANNEL_REASON,
     "/api/v1/chat-channels/{channel_id}": _CHAT_CHANNEL_REASON,
     "/api/v1/chat-channels/{channel_id}/members": _CHAT_CHANNEL_REASON,
     "/api/v1/chat-channels/{channel_id}/members/{member_user_id}": _CHAT_CHANNEL_REASON,

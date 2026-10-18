@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from src.corporate_memory.scope import MemoryReader
+
 import time
 
 import pytest
@@ -129,8 +131,8 @@ def test_suggest_for_everyone_reaches_the_review_queue_with_a_run_check(instance
     [proposal_id] = result["proposal_ids"]
     assert result["checks"]["status"] == "queued" and result["checks"]["proposal_ids"] == [proposal_id]
     assert _run_requested_checks(result["checks"]["job_id"])["claimed"] == 1
-    proposal = improvement_proposals_repo().get(proposal_id)
-    evaluation = memory_checks_repo().latest_evaluation(proposal_id)
+    proposal = improvement_proposals_repo().get(proposal_id, reader=MemoryReader.organisation())
+    evaluation = memory_checks_repo().latest_evaluation(proposal_id, reader=MemoryReader.organisation())
     assert proposal["status"] == "verified"
     assert (evaluation["status"], evaluation["finished_at"] is not None) == ("verified", True)
     assert [(e["source"], e["thread_id"], e["user_id"]) for e in proposal["evidence"]] == [("chat", "s1", "u1")]
@@ -174,5 +176,5 @@ def test_without_a_line_the_signal_is_unconfirmed_and_carries_no_support(instanc
     out = _remember("Our fiscal year starts in July.", confirm_line=False)
     assert out["status"] == "queued_for_review" and queued == [1]
     result = _run_fast_path(monkeypatch, _create("Our fiscal year starts in July."))
-    proposal = improvement_proposals_repo().get(result["proposal_ids"][0])
+    proposal = improvement_proposals_repo().get(result["proposal_ids"][0], reader=MemoryReader.organisation())
     assert proposal["support_distinct_users"] == 0

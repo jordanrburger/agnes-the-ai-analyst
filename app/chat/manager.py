@@ -2313,6 +2313,12 @@ class ChatManager:
         cited = attach_record_sources(sources, reader, live.chat_id)
         if cited and owner:
             record_cited(str(live.chat_id), cited, user_id=owner.get("id"), source=CHAT_SOURCE)
+        decisions = [claim["ref"] for claim in sources.get("claims") or [] if claim.get("kind") == "decision"]
+        if decisions and owner:
+            from src.company_decisions.usage import record_retrieved
+            from src.repositories.company_decision_usage_pg import SOURCE_CHAT
+
+            record_retrieved(decisions, user_id=owner.get("id"), source=SOURCE_CHAT, thread_id=str(live.chat_id))
 
     def _done_completion(self, frame: dict) -> str:
         if getattr(self._provider, "done_provenance", False) is not True:

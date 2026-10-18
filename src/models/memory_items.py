@@ -40,8 +40,21 @@ class MemoryItem(Base):
     retired_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     recheck_requested_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     last_checked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    scope_kind: Mapped[str] = mapped_column(String, nullable=False, server_default="all")
+    scope_group_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    scope_user_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    scope_agent_id: Mapped[str | None] = mapped_column(String, nullable=True)
 
-    __table_args__ = (Index("idx_memory_items_status", "status"),)
+    __table_args__ = (
+        Index("idx_memory_items_status", "status"),
+        Index("idx_memory_items_scope", "scope_kind", "scope_group_id"),
+        Index(
+            "idx_memory_items_scope_owner",
+            "scope_user_id",
+            "scope_agent_id",
+            postgresql_where=text("scope_kind <> 'all' AND scope_kind <> 'group'"),
+        ),
+    )
 
 
 class MemoryItemRevision(Base):
@@ -53,7 +66,7 @@ class MemoryItemRevision(Base):
     title: Mapped[str] = mapped_column(String, nullable=False)
     statement: Mapped[str] = mapped_column(Text, nullable=False)
     entities: Mapped[list | None] = mapped_column(JSON, nullable=True)
-    audience: Mapped[str] = mapped_column(String, nullable=False, server_default="all")
+    scope: Mapped[str] = mapped_column(String, nullable=False, server_default="all")
     domain_ids: Mapped[list[str]] = mapped_column(JSONB, nullable=False, server_default=text("'[]'::jsonb"))
     proposal_id: Mapped[str | None] = mapped_column(String, nullable=True)
     created_by: Mapped[str | None] = mapped_column(String, nullable=True)

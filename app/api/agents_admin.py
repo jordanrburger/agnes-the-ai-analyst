@@ -1539,6 +1539,7 @@ def _cascade_delete_agent_resources(agent_id: str) -> None:
     memory_count = len(agent_memories_repo().list_for_agent(agent_id))
     if memory_count:
         agent_memories_repo().delete_for_agent(agent_id)
+    _erase_agent_lessons(agent_id)
 
     # Schedules die with the agent (agent-schedules design, v119) — without
     # this the rows sit orphaned forever, invisibly: the run-due sweep skips
@@ -1933,18 +1934,32 @@ def _serialize_memory(row: dict[str, Any], in_budget_ids: set) -> dict[str, Any]
     return out
 
 
+def _erase_agent_lessons(agent_id: str) -> None:
+    from src.corporate_memory.agent_capture import erase_lessons_of_agent
+
+    try:
+        erase_lessons_of_agent(agent_id)
+    except RequiresPostgresBackend:
+        return
+    except Exception:
+        logger.exception("agent memory: captured lessons not erased for deleted agent %s", agent_id)
+
+
 def _record_personal_decline(agent_id: str, note: dict) -> None:
     from src.corporate_memory.personal_capture import content_hash
 
     agent = agents_repo().get_by_id(agent_id)
-    if not agent or not agent.get("is_default"):
+    if not agent:
         return
+    digest = content_hash(str(note.get("content") or ""))
     try:
         signals = memory_signals_repo()
-        signals.record_personal_decline(
-            owner_user_id=str(agent["owner_user_id"]), content_hash=content_hash(str(note.get("content") or ""))
-        )
-        signals.delete_personal_for_note(str(note.get("id") or ""))
+        if agent.get("is_default"):
+            signals.record_personal_decline(owner_user_id=str(agent["owner_user_id"]), content_hash=digest)
+            signals.delete_personal_for_note(str(note.get("id") or ""))
+        else:
+            signals.record_agent_decline(agent_id=agent_id, content_hash=digest)
+            signals.delete_agent_signal_for_note(str(note.get("id") or ""))
     except RequiresPostgresBackend:
         return
     except Exception:

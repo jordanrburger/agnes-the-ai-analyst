@@ -19,7 +19,7 @@ from typing import Literal
 
 import duckdb
 from fastapi import APIRouter, Depends, HTTPException, Query
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from app.api.table_docs import TableGotcha, normalize_gotchas, normalize_platforms
 from app.auth.access import _allowed_ids_for_user, can_access, is_unrestricted_admin, is_user_admin
@@ -29,6 +29,7 @@ from app.instance_config import get_stack_auto_membership
 from app.resource_types import ResourceType
 from app.services.stack_resolver import UNDELIVERABLE_STATUSES, StackResolver
 from src.rbac import get_accessible_ids
+from src.registry_view_name import display_name_for_registry_row
 from src.repositories import (
     data_packages_repo,
     memory_domains_repo,
@@ -51,7 +52,8 @@ class MemoryDomainItemSummary(BaseModel):
     content: str | None = None
     status: str | None = None
     revision: int | None = None
-    audience: str | None = None
+    scope: str | None = None
+    audience: str | None = Field(None, description="Deprecated: the same value as scope; removed in the next release.")
 
 
 class MemoryDomainDetailResponse(BaseModel):
@@ -177,6 +179,7 @@ async def view_data_package(
 class DataPackageDetailTable(BaseModel):
     id: str
     name: str
+    display_name: str | None = None
     description: str | None = None
     query_mode: str = "local"
     source_type: str | None = None
@@ -231,6 +234,7 @@ def _package_detail(pkg: dict, user: dict, conn) -> DataPackageDetail:
             {
                 "id": tr["id"],
                 "name": tr["name"],
+                "display_name": display_name_for_registry_row(full or tr),
                 "description": full.get("description"),
                 "query_mode": full.get("query_mode") or "local",
                 "source_type": full.get("source_type"),
@@ -245,6 +249,8 @@ def _package_detail(pkg: dict, user: dict, conn) -> DataPackageDetail:
                 "sample_questions": full.get("sample_questions") or [],
             }
         )
+
+    tables.sort(key=lambda t: t["display_name"])
 
     badges: list[str] = []
     created_at = pkg.get("created_at")
@@ -343,7 +349,8 @@ def domain_detail_payload(domain_id: str, user, conn=None) -> dict | None:
             "content": item.get("statement"),
             "status": item.get("status"),
             "revision": item.get("revision"),
-            "audience": item.get("audience"),
+            "scope": item.get("scope"),
+            "audience": item.get("scope"),
         }
         for item in sorted(
             items_in_domain(domain_id, domain_item_audience(user, conn)),

@@ -56,9 +56,18 @@ You can reach a conversation from:
 - the Agents section in the navigation;
 - the **Chat** button on an agent in [Agents](/agents), which opens your main conversation with that agent;
 - a link of the form `/chat?agent=<agent>`;
-- your artifact agent entry in the account menu, when you have one, which opens its conversation. Its settings stay at [Your artifact agent](/me/personal-agent), which also has an **Open conversation** button, and are linked from the conversation's menu as **Agent settings**.
+- your artifact agent entry in the account menu, when you have one, which opens its conversation. Its settings stay at [Your artifact agent](/me/personal-agent), which also has an **Open conversation** button; the conversation's menu item **Agent settings** opens the agent panel, which links on to that page.
 
 Open the conversation's menu in the header and choose **Open as a separate chat** to start a fresh chat with the same agent that is listed among your chats. When you open a long conversation you see its latest messages first; scroll up to load earlier ones.
+
+## The agent panel
+
+Choose the agent's name in the conversation header to open the agent panel beside the conversation. You can also open it without a conversation, from the menu of an agent's card in [Agents](/agents). Its **About** tab shows what the agent does, who owns it and what it can reach. What you see depends on your relation to the agent:
+
+- If it is your agent, you also get a link to the agent builder and the names of the team channels you belong to with it; any other channels are only counted. For your artifact agent there is a link to its settings page too.
+- If the agent was shared with you, you see its details and what it can reach, and nothing of the owner's schedules, notes or other people's activity.
+- If you only know the agent from a team channel, there is no panel: being in the channel does not give you the agent itself.
+- An admin sees what admins can already inspect, and nothing more.
 
 ## Your artifact agent writes to you here
 

@@ -8,6 +8,7 @@ from concurrent.futures import ThreadPoolExecutor
 from types import SimpleNamespace
 
 import pytest
+import sqlalchemy as sa
 
 PASSWORD_DOMAIN = "test.com"
 
@@ -1092,3 +1093,307 @@ def test_a_seat_on_the_kai_engine_is_served_only_the_channel_tools(world, monkey
     assert rpc("tools/list").status_code == 401
     after = world.client.post("/api/kai/tickets", headers=_auth(credential))
     assert after.status_code == 403 and after.json()["detail"] == "channel_turn_not_running"
+
+
+def _rail(world, who: str = "alice"):
+    return _call(world, "GET", "/api/v1/chat-channels/rail", who)
+
+
+def _rail_channel(world, channel_id: str, who: str = "alice") -> dict | None:
+    response = _rail(world, who)
+    assert response.status_code == 200, response.text
+    for group in response.json()["data"]:
+        for row in group["channels"]:
+            if row["id"] == channel_id:
+                return row
+    return None
+
+
+def _post(world, thread_id: str, who: str = "alice", text: str = "hello") -> dict:
+    response = _call(world, "POST", f"/api/v1/chat-channel-threads/{thread_id}/messages", who, json={"text": text})
+    assert response.status_code == 201, response.text
+    return response.json()["message"]
+
+
+def _read(world, thread_id: str, who: str, seq: int):
+    return _call(world, "POST", f"/api/v1/chat-channel-threads/{thread_id}/read", who, json={"seq": seq})
+
+
+def test_the_rail_groups_channels_by_agent_and_unread_follows_read_marks(world):
+    channel = _make_channel(world)
+    channel_id = channel["id"]
+    _add_member(world, channel_id, "bob")
+    thread = _thread(world, channel_id)
+    for text in ("one", "two", "three"):
+        _post(world, thread["id"], "alice", text)
+
+    rail = _rail(world, "bob").json()
+    assert rail["source"] == "server"
+    assert len(rail["data"]) == 1
+    group = rail["data"][0]
+    assert group["agent_id"] == world.agent_id and group["agent_name"] == "Analyst"
+    assert group["channels"] == [{"id": channel_id, "name": "Pricing", "unread": 3, "blocked": False, "sealed": False}]
+    assert _rail_channel(world, channel_id, "alice")["unread"] == 0
+
+    marked = _read(world, thread["id"], "bob", 2)
+    assert marked.status_code == 200 and marked.json()["read_seq"] == 2 and marked.json()["unread"] == 1
+    assert _read(world, thread["id"], "bob", 1).json()["read_seq"] == 2
+    assert _rail_channel(world, channel_id, "bob")["unread"] == 1
+
+    beyond = _read(world, thread["id"], "bob", 99)
+    assert beyond.status_code == 422
+    assert beyond.json()["detail"] == {"code": "read_beyond_thread", "last_seq": 3}
+    assert _read(world, thread["id"], "carol", 1).status_code == 404
+
+    page = _call(world, "GET", f"/api/v1/chat-channel-threads/{thread['id']}/messages", "bob").json()
+    assert page["last_seq"] == 3 and page["read_seq"] == 2 and page["thread_closed"] is False and page["turn"] is None
+    listed = _call(world, "GET", f"/api/v1/chat-channels/{channel_id}/threads", "bob").json()["data"][0]
+    assert listed["unread"] == 1 and listed["read_seq"] == 2
+
+
+def test_a_new_member_starts_at_every_threads_last_message_and_a_rejoin_starts_over(world):
+    from src.repositories import chat_channel_repo
+
+    channel = _make_channel(world)
+    channel_id = channel["id"]
+    open_thread = _thread(world, channel_id)
+    closed_thread = _thread(world, channel_id)
+    _post(world, open_thread["id"], "alice", "a")
+    _post(world, open_thread["id"], "alice", "b")
+    _post(world, closed_thread["id"], "alice", "c")
+    closed = _call(world, "PATCH", f"/api/v1/chat-channel-threads/{closed_thread['id']}", json={"closed": True})
+    assert closed.status_code == 200, closed.text
+
+    _add_member(world, channel_id, "bob")
+    bob = world.people["bob"].id
+    baseline = chat_channel_repo().get_member(channel_id, bob)["joined_seq_by_thread"]
+    assert baseline == {open_thread["id"]: 2, closed_thread["id"]: 1}
+    assert _rail_channel(world, channel_id, "bob")["unread"] == 0
+
+    _post(world, open_thread["id"], "alice", "d")
+    assert _rail_channel(world, channel_id, "bob")["unread"] == 1
+    assert _add_member(world, channel_id, "bob").status_code == 201
+    assert chat_channel_repo().get_member(channel_id, bob)["joined_seq_by_thread"] == baseline
+    assert _rail_channel(world, channel_id, "bob")["unread"] == 1
+
+    removed = _call(world, "DELETE", f"/api/v1/chat-channels/{channel_id}/members/{bob}")
+    assert removed.status_code == 204
+    _post(world, open_thread["id"], "alice", "e")
+    assert _add_member(world, channel_id, "bob").status_code == 201
+    assert chat_channel_repo().get_member(channel_id, bob)["joined_seq_by_thread"][open_thread["id"]] == 4
+    assert _rail_channel(world, channel_id, "bob")["unread"] == 0
+
+    later = _thread(world, channel_id)
+    _post(world, later["id"], "alice", "f")
+    assert _rail_channel(world, channel_id, "bob")["unread"] == 1
+
+
+def test_a_join_that_races_a_post_gets_an_exact_baseline(world):
+    import threading
+
+    from src.repositories import chat_channel_repo
+    from tests._wait import wait_until
+
+    channel = _make_channel(world)
+    channel_id = channel["id"]
+    thread = _thread(world, channel_id)
+    _post(world, thread["id"], "alice", "before")
+    repo = chat_channel_repo()
+    holding = threading.Event()
+    release = threading.Event()
+
+    def hold_the_lock(*_args) -> None:
+        holding.set()
+        assert release.wait(timeout=10)
+
+    def post() -> dict:
+        return repo.post_message(
+            thread["id"],
+            author_user_id=world.people["alice"].id,
+            body="during",
+            mentions_agent=False,
+            precheck=hold_the_lock,
+        )
+
+    def join() -> dict:
+        return repo.add_member(
+            channel_id, world.people["bob"].id, role="member", added_by_user_id=world.people["alice"].id, max_members=50
+        )
+
+    def join_is_waiting_for_the_lock() -> bool:
+        with repo._engine.connect() as conn:
+            return bool(
+                conn.execute(
+                    sa.text(
+                        "SELECT 1 FROM pg_stat_activity WHERE wait_event_type = 'Lock' "
+                        "AND query LIKE '%FROM chat_channels WHERE id%FOR UPDATE%'"
+                    )
+                ).first()
+            )
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        posting = pool.submit(post)
+        assert holding.wait(timeout=10)
+        joining = pool.submit(join)
+        wait_until(join_is_waiting_for_the_lock)
+        release.set()
+        posted = posting.result(timeout=10)
+        joining.result(timeout=10)
+
+    assert posted["seq"] == 2
+    joined = repo.get_member(channel_id, world.people["bob"].id)
+    assert joined["joined_seq_by_thread"] == {thread["id"]: 2}
+    assert _rail_channel(world, channel_id, "bob")["unread"] == 0
+
+
+def test_unread_and_thread_content_follow_what_each_person_may_read(world):
+    from src.repositories import table_registry_repo, user_group_members_repo, user_groups_repo
+
+    _grant_scope(world, "carol")
+    channel = _make_channel(world)
+    channel_id = channel["id"]
+    for who in ("bob", "carol"):
+        _add_member(world, channel_id, who)
+    thread = _thread(world, channel_id)
+    path = f"/api/v1/chat-channel-threads/{thread['id']}/messages"
+    _post(world, thread["id"], "alice", "first")
+
+    user_group_members_repo().remove_member(world.people["bob"].id, world.data_group_id)
+    _post(world, thread["id"], "alice", "second")
+
+    bob_row = _rail_channel(world, channel_id, "bob")
+    assert bob_row["blocked"] is True and bob_row["unread"] == 0
+    for denied in (
+        _call(world, "GET", path, "bob"),
+        _call(world, "GET", f"/api/v1/chat-channels/{channel_id}/threads", "bob"),
+        _read(world, thread["id"], "bob", 1),
+    ):
+        assert denied.status_code == 409 and denied.json()["detail"]["code"] == "channel_scope_not_shared"
+    carol_row = _rail_channel(world, channel_id, "carol")
+    assert carol_row["blocked"] is True and carol_row["unread"] == 2
+    assert _read(world, thread["id"], "carol", 2).json()["unread"] == 0
+    assert _rail_channel(world, channel_id, "carol")["unread"] == 0
+
+    removed = _call(world, "DELETE", f"/api/v1/chat-channels/{channel_id}/members/{world.people['carol'].id}")
+    assert removed.status_code == 204
+    assert _rail_channel(world, channel_id, "carol") is None
+    assert _call(world, "GET", path, "carol").status_code == 404
+    assert _read(world, thread["id"], "carol", 2).status_code == 404
+
+    everyone = next(g for g in user_groups_repo().list_all() if g["name"] == "Everyone")
+    user_group_members_repo().add_member(world.people["bob"].id, world.data_group_id, source="admin", added_by="admin1")
+    user_group_members_repo().remove_member(world.people["bob"].id, everyone["id"])
+    assert _rail(world, "bob").status_code == 403
+    assert _call(world, "GET", path, "bob").status_code == 403
+
+    user_group_members_repo().add_member(world.people["bob"].id, everyone["id"], source="system_seed")
+    table_registry_repo().set_access_policy("t_sales", "user_email = $user_email", None, "admin1")
+    for who in ("alice", "bob"):
+        sealed = _rail_channel(world, channel_id, who)
+        assert sealed["sealed"] is True and sealed["unread"] == 0
+        assert _call(world, "GET", path, who).json()["detail"]["code"] == "channel_sealed"
+        assert _read(world, thread["id"], who, 1).json()["detail"]["code"] == "channel_sealed"
+
+
+def test_a_post_moves_the_authors_mark_even_when_the_mention_is_refused(world, monkeypatch):
+    _install_manager(monkeypatch, FakeManager())
+    _grant_scope(world, "carol")
+    channel = _make_channel(world)
+    channel_id = channel["id"]
+    _add_member(world, channel_id, "carol")
+    thread = _thread(world, channel_id)
+    _post(world, thread["id"], "alice", "one")
+    _post(world, thread["id"], "alice", "two")
+    assert _rail_channel(world, channel_id, "carol")["unread"] == 2
+
+    refused = _mention(world, thread["id"], "carol", "@analyst may I ask?")
+
+    assert refused.status_code == 403 and refused.json()["detail"]["code"] == "mention_requires_agent_access"
+    assert _rail_channel(world, channel_id, "carol")["unread"] == 0
+    page = _call(world, "GET", f"/api/v1/chat-channel-threads/{thread['id']}/messages", "carol").json()
+    assert page["read_seq"] == 3 and page["last_seq"] == 3
+
+
+def test_the_agent_and_scope_options_offer_only_what_the_caller_and_the_agent_may_use(world):
+    from src.repositories import table_registry_repo
+
+    _allow_agent(world)
+    mine = _call(world, "GET", "/api/v1/chat-channels/agent-options", "alice").json()["data"]
+    assert [a["slug"] for a in mine] == ["analyst"] and mine[0]["id"] == world.agent_id
+    assert [a["slug"] for a in _call(world, "GET", "/api/v1/chat-channels/agent-options", "bob").json()["data"]] == [
+        "analyst"
+    ]
+    assert _call(world, "GET", "/api/v1/chat-channels/agent-options", "carol").json()["data"] == []
+    assert _call(world, "GET", "/api/v1/chat-channels/agent-options/analyst/scope", "carol").status_code == 404
+
+    options = _call(world, "GET", f"/api/v1/chat-channels/agent-options/{world.agent_id}/scope", "bob").json()
+    assert [p["id"] for p in options["data_packages"]] == [world.package_id]
+    assert {t["id"] for t in options["tables"]} == {"t_sales", "t_margin"}
+
+    table_registry_repo().set_access_policy("t_margin", "user_email = $user_email", None, "admin1")
+    restricted = _call(world, "GET", "/api/v1/chat-channels/agent-options/analyst/scope", "alice").json()
+    assert restricted["data_packages"] == []
+    assert {t["id"] for t in restricted["tables"]} == {"t_sales"}
+
+    _allow_agent(world, False)
+    assert _call(world, "GET", "/api/v1/chat-channels/agent-options", "alice").json()["data"] == []
+    off = _call(world, "GET", "/api/v1/chat-channels/agent-options/analyst/scope", "alice")
+    assert off.status_code == 403 and off.json()["detail"]["code"] == "agent_not_allowed_in_channels"
+
+
+def test_the_agent_owner_sees_the_names_of_only_the_channels_they_belong_to(world):
+    _allow_agent(world)
+    mine = _make_channel(world, name="Pricing")
+    bob_channel = _call(
+        world,
+        "POST",
+        "/api/v1/chat-channels",
+        "bob",
+        json={"name": "Bobs", "agent": world.agent_id, "scope": [{"type": "data_package", "id": world.package_id}]},
+    )
+    assert bob_channel.status_code == 201, bob_channel.text
+
+    view = _call(world, "GET", "/api/v1/agents/analyst/allow-in-channels", "alice").json()
+
+    assert view["channel_count"] == 2
+    assert view["channels"] == [{"id": mine["id"], "name": "Pricing"}]
+
+
+def test_thread_state_is_content_free_and_goes_dark_for_anyone_who_is_not_a_live_member(world):
+    channel = _make_channel(world)
+    channel_id = channel["id"]
+    _add_member(world, channel_id, "bob")
+    thread = _thread(world, channel_id)
+    _post(world, thread["id"], "alice", "secret plan")
+    path = f"/api/v1/chat-channel-threads/{thread['id']}/state"
+
+    seen = _call(world, "GET", path, "bob")
+    assert seen.status_code == 200
+    assert seen.json() == {"source": "server", "last_seq": 1, "read_seq": 0, "thread_closed": False, "turn": None}
+    assert "secret plan" not in seen.text
+
+    outsider = _call(world, "GET", path, "carol")
+    assert outsider.status_code == 404 and outsider.json()["detail"]["code"] == "thread_not_found"
+
+    removed = _call(world, "DELETE", f"/api/v1/chat-channels/{channel_id}/members/{world.people['bob'].id}")
+    assert removed.status_code == 204
+    gone = _call(world, "GET", path, "bob")
+    assert gone.status_code == 404 and gone.json() == outsider.json()
+    assert "secret plan" not in gone.text
+
+
+def test_a_refused_thread_state_is_not_remembered_once_access_is_back(world):
+    from src.repositories import user_group_members_repo
+
+    channel = _make_channel(world)
+    channel_id = channel["id"]
+    _add_member(world, channel_id, "bob")
+    thread = _thread(world, channel_id)
+    path = f"/api/v1/chat-channel-threads/{thread['id']}/state"
+    user_group_members_repo().remove_member(world.people["bob"].id, world.data_group_id)
+
+    refused = _call(world, "GET", path, "bob")
+    assert refused.status_code == 409 and refused.json()["detail"]["code"] == "channel_scope_not_shared"
+
+    _grant_scope(world, "bob")
+    assert _call(world, "GET", path, "bob").status_code == 200

@@ -153,7 +153,12 @@ def purge_user(user_id: str, user_email: str, chat_ids: Sequence[str]) -> PurgeR
         usage_turns_repo,
     )
 
+    erased_lessons = PurgeReport()
+    erased_lessons.memory_signals += _attempt(
+        erased_lessons, "memory_signals", lambda: _erase_agent_lessons_from(user_id)
+    )
     report = purge_chat_sessions(chat_ids, owner_user_id=user_id)
+    report.add(erased_lessons)
     dir_names = _listing(report, "transcript_files", lambda: _dir_names_owned_by(report, user_id, user_email))
 
     on_disk = _listing(report, "transcript_files", lambda: _transcripts_in(dir_names))
@@ -183,6 +188,12 @@ def purge_user(user_id: str, user_email: str, chat_ids: Sequence[str]) -> PurgeR
         report, "company_decision_usage", lambda: company_decision_usage_repo().delete_for_user(user_id)
     )
     return report
+
+
+def _erase_agent_lessons_from(user_id: str) -> int:
+    from src.corporate_memory.agent_capture import erase_agent_lessons_from
+
+    return erase_agent_lessons_from(user_id)
 
 
 def purge_session_analysis(thread_ids: Sequence[str]) -> PurgeReport:
