@@ -464,6 +464,136 @@ public enum Vocabulary {
     "\(step) · \(seconds)s"
   }
   public static let chatStepResult = "Result"
+  public static let commonSave = "Save"
+  public static func commonTimeExact(local: CustomStringConvertible, utc: CustomStringConvertible) -> String {
+    "\(local) · UTC \(utc)"
+  }
+  public static let agentsDetails = "Details"
+  public static let agentsInstructionActions = "Instruction actions"
+  public static let agentsInstructionAdd = "Add"
+  public static let agentsInstructionAddPlaceholder = "An instruction, in your own words"
+  public static let agentsInstructionRemoveConfirm = "Remove this standing instruction?"
+  public static let agentsInstructionUndo = "Undo last change"
+  public static let agentsInstructionsEmpty = "No standing instructions yet. Tell the agent in a chat, type /remember, or add one here."
+  public static let agentsInstructionsFull = "You have reached the limit of standing instructions for this agent."
+  public static let agentsInstructionsHeading = "Standing instructions"
+  public static let agentsInstructionsLede = "What this agent keeps in mind every time you work with it. Only you see these."
+  public static let agentsInstructionsShared = "Shared by the agent's owner"
+  public static let agentsOpenSchedules = "Open schedules and runs"
+  public static let agentsSchedulesHeading = "Schedules and runs"
+  public static let agentsSchedulesLede = "Schedules, webhooks and past runs are managed on the web."
+  public static let agentsTopicMainConversation = "Main conversation"
+  public static let agentsTopicUntitled = "Untitled topic"
+  public static let chatApprovalAllow = "Allow"
+  public static let chatApprovalAllowSession = "Allow for this session"
+  public static func chatApprovalContinue(brand: CustomStringConvertible) -> String {
+    "Allow \(brand) to continue?"
+  }
+  public static let chatApprovalDeny = "Deny"
+  public static func chatApprovalEyebrow(brand: CustomStringConvertible) -> String {
+    "\(brand) needs your OK"
+  }
+  public static let chatApprovalPlanQuestion = "Start working from this plan?"
+  public static func chatApprovalResolved(outcome: CustomStringConvertible, question: CustomStringConvertible) -> String {
+    "\(outcome): \(question)"
+  }
+  public static let chatApprovalRunCommand = "Run this command?"
+  public static let chatApprovalUnattended = "Denied, nobody could answer"
+  public static func chatApprovalUseTool(brand: CustomStringConvertible, tool: CustomStringConvertible) -> String {
+    "Allow \(brand) to use “\(tool)”?"
+  }
+  public static let chatApprovalYouAllowed = "You allowed"
+  public static let chatApprovalYouAllowedSession = "You allowed for this session"
+  public static let chatApprovalYouDeclined = "You declined"
+  public static let chatCardAlreadyClosed = "This request was already answered or closed."
+  public static let chatCardBusy = "Too many answers are on their way. Try again in a moment."
+  public static let chatCardDelivered = "Sent. Waiting for the agent to continue."
+  public static let chatCardDeliveryFailed = "Your answer could not be handed to the agent. This request is closed."
+  public static let chatCardDeliveryUnconfirmed = "Your answer may already have arrived. Waiting for the result; do not answer again."
+  public static let chatCardExpired = "No answer in time"
+  public static let chatCardNobodyWaiting = "Nobody is waiting for this answer any more."
+  public static let chatCardNotSent = "Your answer was not sent. Try again."
+  public static let chatCardRetired = "Closed without an answer"
+  public static let chatCardSending = "Sending your answer…"
+  public static let chatLoadEarlier = "Load earlier messages"
+  public static let chatQuestionAnswered = "Answered"
+  public static let chatQuestionDismiss = "Dismiss"
+  public static let chatQuestionDismissed = "Dismissed"
+  public static func chatQuestionEyebrow(brand: CustomStringConvertible) -> String {
+    "\(brand) has a question"
+  }
+  public static func chatQuestionsEyebrow(brand: CustomStringConvertible) -> String {
+    "\(brand) has some questions"
+  }
+  public static let chatQuestionOther = "Other"
+  public static let chatQuestionOtherPlaceholder = "Type your own answer…"
+  public static let chatQuestionSelectAll = "Select all that apply"
+  public static let chatQuestionSubmit = "Submit"
+  public static let inboxHandled = "Handled"
+  public static let inboxKindAccessRequest = "Access request"
+  public static let inboxKindAdminQueue = "Admin queue"
+  public static let inboxKindAgentSharing = "Agent sharing"
+  public static let inboxKindCorporateMemory = "Corporate Memory"
+  public static let inboxKindExpiry = "Expiry"
+  public static let inboxKindFallback = "Notification"
+  public static let inboxKindFolderReindex = "Folder reindex"
+  public static let inboxKindLiveDataReview = "Live data review"
+  public static let inboxKindMention = "Mention"
+  public static let inboxKindScheduledAgent = "Scheduled agent"
+  public static let inboxKindSharepointCrawl = "SharePoint crawl"
+  public static let inboxKindStore = "Store"
+  public static let inboxKindWallet = "Agent Wallet"
+  public static let inboxKindWatch = "Watch"
+  public static let inboxKindYourReport = "Your report"
+  public static let inboxLoadFailed = "The inbox could not be loaded."
+  public static let inboxLoadOlder = "Load older notifications"
+  public static let inboxMarkAllRead = "Mark all read"
+  public static let inboxMarkAllReadHelp = "Marks every update in this list as read."
+  public static let inboxMarkAllReadNeedsYouHelp = "Marks these as read. Work that waits on you stays here until it is handled."
+  public static let inboxMarkUnread = "Mark as unread"
+  public static let inboxNeedsYouEmpty = "Nothing needs you right now"
+  public static let inboxNeedsYouEmptyLede = "Reviews, approvals and questions that wait on you show up here."
+  public static let inboxOpen = "Open"
+  public static let inboxSeeUpdates = "See updates"
+  public static let inboxSelectPrompt = "Select a notification to see what happened and where to act."
+  public static let inboxStillNeedsYou = "Still needs you"
+  public static let inboxUnavailable = "This server keeps no inbox"
+  public static let inboxUnavailableLede = "Notifications need the server's Postgres app-state backend. Ask your administrator."
+  public static let railInboxCliUpdateHint = "Opens in your browser. Update the Agnes CLI to see the Inbox in the app."
+  public static let inboxUpdates = "Updates"
+  public static let inboxUpdatesEmpty = "No updates yet"
+  public static let inboxUpdatesEmptyLede = "News about your work, such as shares, mentions and finished runs, shows up here."
+  public static let railAgentConversationsError = "Couldn't load your agent conversations."
+  public static let railAllTopics = "All topics"
+  public static func railAllTopicsHeading(agent: CustomStringConvertible) -> String {
+    "Topics with \(agent)"
+  }
+  public static func railBadgeAccessibility(title: CustomStringConvertible, detail: CustomStringConvertible) -> String {
+    "\(title), \(detail)"
+  }
+  public static func railBadgeNeedsYou(count: CustomStringConvertible) -> String {
+    "\(count) need you"
+  }
+  public static let railBadgeOverflow = "99+"
+  public static let railBadgeUpdates = "unread updates"
+  public static let railCloseTopic = "Close topic"
+  public static let railClosedTopics = "Closed topics"
+  public static let railCreateTopic = "Create topic"
+  public static let railHideTopics = "Hide topics"
+  public static let railNewTopic = "New topic"
+  public static func railNewTopicHeading(agent: CustomStringConvertible) -> String {
+    "New topic with \(agent)"
+  }
+  public static let railNoAgentConversations = "No agent conversations yet. Find an agent to chat with on Agents."
+  public static let railNoClosedTopics = "No closed topics."
+  public static let railNoOpenTopics = "No open topics."
+  public static let railOpenTopics = "Open topics"
+  public static let railPersonalAgent = "Your personal agent"
+  public static let railRenameTopic = "Rename topic"
+  public static let railReopenTopic = "Reopen"
+  public static let railShowTopics = "Show topics"
+  public static let railTopicTitlePlaceholder = "Topic title"
+  public static let railUnread = "Unread"
 
   /// Spec section 4: the registry a review reads on every addition.
   public static let exceptions: [VocabularyException] = [
@@ -678,5 +808,113 @@ public enum Vocabulary {
     VocabularyException(key: "chat.steps_one", text: "1 step", rationale: "Built by chat.js from a template literal, so no static text exists to verify against."),
     VocabularyException(key: "chat.step_running", text: "{step} · {seconds}s", rationale: "Built by chat.js from a template literal, so no static text exists to verify against."),
     VocabularyException(key: "chat.step_result", text: "Result", rationale: "Labels a tool step's collapsed result in the desktop transcript; the web shows the result inside the step card without a label."),
+    VocabularyException(key: "common.save", text: "Save", rationale: "A generic save action in desktop sheets."),
+    VocabularyException(key: "common.time_exact", text: "{local} · UTC {utc}", rationale: "Exact local and UTC time on hover, per docs/ux-principles/dates.md."),
+    VocabularyException(key: "agents.details", text: "Details", rationale: "The desktop agent detail sheet (standing instructions; schedules and runs link to the web)."),
+    VocabularyException(key: "agents.instruction_actions", text: "Instruction actions", rationale: "The desktop agent detail sheet (standing instructions; schedules and runs link to the web)."),
+    VocabularyException(key: "agents.instruction_add", text: "Add", rationale: "The desktop agent detail sheet (standing instructions; schedules and runs link to the web)."),
+    VocabularyException(key: "agents.instruction_add_placeholder", text: "An instruction, in your own words", rationale: "The desktop agent detail sheet (standing instructions; schedules and runs link to the web)."),
+    VocabularyException(key: "agents.instruction_remove_confirm", text: "Remove this standing instruction?", rationale: "The desktop agent detail sheet (standing instructions; schedules and runs link to the web)."),
+    VocabularyException(key: "agents.instruction_undo", text: "Undo last change", rationale: "The desktop agent detail sheet (standing instructions; schedules and runs link to the web)."),
+    VocabularyException(key: "agents.instructions_empty", text: "No standing instructions yet. Tell the agent in a chat, type /remember, or add one here.", rationale: "The desktop agent detail sheet (standing instructions; schedules and runs link to the web)."),
+    VocabularyException(key: "agents.instructions_full", text: "You have reached the limit of standing instructions for this agent.", rationale: "The desktop agent detail sheet (standing instructions; schedules and runs link to the web)."),
+    VocabularyException(key: "agents.instructions_heading", text: "Standing instructions", rationale: "The desktop agent detail sheet (standing instructions; schedules and runs link to the web)."),
+    VocabularyException(key: "agents.instructions_lede", text: "What this agent keeps in mind every time you work with it. Only you see these.", rationale: "The desktop agent detail sheet (standing instructions; schedules and runs link to the web)."),
+    VocabularyException(key: "agents.instructions_shared", text: "Shared by the agent's owner", rationale: "The desktop agent detail sheet (standing instructions; schedules and runs link to the web)."),
+    VocabularyException(key: "agents.open_schedules", text: "Open schedules and runs", rationale: "The desktop agent detail sheet (standing instructions; schedules and runs link to the web)."),
+    VocabularyException(key: "agents.schedules_heading", text: "Schedules and runs", rationale: "The desktop agent detail sheet (standing instructions; schedules and runs link to the web)."),
+    VocabularyException(key: "agents.schedules_lede", text: "Schedules, webhooks and past runs are managed on the web.", rationale: "The desktop agent detail sheet (standing instructions; schedules and runs link to the web)."),
+    VocabularyException(key: "agents.topic_main_conversation", text: "Main conversation", rationale: "The desktop rail's Agents section (agent conversations and topics); the web rail renders it from JS without a catalogued string."),
+    VocabularyException(key: "agents.topic_untitled", text: "Untitled topic", rationale: "The desktop rail's Agents section (agent conversations and topics); the web rail renders it from JS without a catalogued string."),
+    VocabularyException(key: "chat.approval_allow", text: "Allow", rationale: "Inline approval/question card in the desktop transcript, mirroring app/web/static/js/chat.js card copy."),
+    VocabularyException(key: "chat.approval_allow_session", text: "Allow for this session", rationale: "Inline approval/question card in the desktop transcript, mirroring app/web/static/js/chat.js card copy."),
+    VocabularyException(key: "chat.approval_continue", text: "Allow {brand} to continue?", rationale: "Inline approval/question card in the desktop transcript, mirroring app/web/static/js/chat.js card copy."),
+    VocabularyException(key: "chat.approval_deny", text: "Deny", rationale: "Inline approval/question card in the desktop transcript, mirroring app/web/static/js/chat.js card copy."),
+    VocabularyException(key: "chat.approval_eyebrow", text: "{brand} needs your OK", rationale: "Inline approval/question card in the desktop transcript, mirroring app/web/static/js/chat.js card copy."),
+    VocabularyException(key: "chat.approval_plan_question", text: "Start working from this plan?", rationale: "Inline approval/question card in the desktop transcript, mirroring app/web/static/js/chat.js card copy."),
+    VocabularyException(key: "chat.approval_resolved", text: "{outcome}: {question}", rationale: "Inline approval/question card in the desktop transcript, mirroring app/web/static/js/chat.js card copy."),
+    VocabularyException(key: "chat.approval_run_command", text: "Run this command?", rationale: "Inline approval/question card in the desktop transcript, mirroring app/web/static/js/chat.js card copy."),
+    VocabularyException(key: "chat.approval_unattended", text: "Denied, nobody could answer", rationale: "Inline approval/question card in the desktop transcript, mirroring app/web/static/js/chat.js card copy."),
+    VocabularyException(key: "chat.approval_use_tool", text: "Allow {brand} to use “{tool}”?", rationale: "Inline approval/question card in the desktop transcript, mirroring app/web/static/js/chat.js card copy."),
+    VocabularyException(key: "chat.approval_you_allowed", text: "You allowed", rationale: "Inline approval/question card in the desktop transcript, mirroring app/web/static/js/chat.js card copy."),
+    VocabularyException(key: "chat.approval_you_allowed_session", text: "You allowed for this session", rationale: "Inline approval/question card in the desktop transcript, mirroring app/web/static/js/chat.js card copy."),
+    VocabularyException(key: "chat.approval_you_declined", text: "You declined", rationale: "Inline approval/question card in the desktop transcript, mirroring app/web/static/js/chat.js card copy."),
+    VocabularyException(key: "chat.card_already_closed", text: "This request was already answered or closed.", rationale: "Inline approval/question card in the desktop transcript, mirroring app/web/static/js/chat.js card copy."),
+    VocabularyException(key: "chat.card_busy", text: "Too many answers are on their way. Try again in a moment.", rationale: "Inline approval/question card in the desktop transcript, mirroring app/web/static/js/chat.js card copy."),
+    VocabularyException(key: "chat.card_delivered", text: "Sent. Waiting for the agent to continue.", rationale: "Inline approval/question card in the desktop transcript, mirroring app/web/static/js/chat.js card copy."),
+    VocabularyException(key: "chat.card_delivery_failed", text: "Your answer could not be handed to the agent. This request is closed.", rationale: "Inline approval/question card in the desktop transcript, mirroring app/web/static/js/chat.js card copy."),
+    VocabularyException(key: "chat.card_delivery_unconfirmed", text: "Your answer may already have arrived. Waiting for the result; do not answer again.", rationale: "Inline approval/question card in the desktop transcript, mirroring app/web/static/js/chat.js card copy."),
+    VocabularyException(key: "chat.card_expired", text: "No answer in time", rationale: "Inline approval/question card in the desktop transcript, mirroring app/web/static/js/chat.js card copy."),
+    VocabularyException(key: "chat.card_nobody_waiting", text: "Nobody is waiting for this answer any more.", rationale: "Inline approval/question card in the desktop transcript, mirroring app/web/static/js/chat.js card copy."),
+    VocabularyException(key: "chat.card_not_sent", text: "Your answer was not sent. Try again.", rationale: "Inline approval/question card in the desktop transcript, mirroring app/web/static/js/chat.js card copy."),
+    VocabularyException(key: "chat.card_retired", text: "Closed without an answer", rationale: "Inline approval/question card in the desktop transcript, mirroring app/web/static/js/chat.js card copy."),
+    VocabularyException(key: "chat.card_sending", text: "Sending your answer…", rationale: "Inline approval/question card in the desktop transcript, mirroring app/web/static/js/chat.js card copy."),
+    VocabularyException(key: "chat.load_earlier", text: "Load earlier messages", rationale: "The transcript's backward paging control (history before cursor)."),
+    VocabularyException(key: "chat.question_answered", text: "Answered", rationale: "Inline approval/question card in the desktop transcript, mirroring app/web/static/js/chat.js card copy."),
+    VocabularyException(key: "chat.question_dismiss", text: "Dismiss", rationale: "Inline approval/question card in the desktop transcript, mirroring app/web/static/js/chat.js card copy."),
+    VocabularyException(key: "chat.question_dismissed", text: "Dismissed", rationale: "Inline approval/question card in the desktop transcript, mirroring app/web/static/js/chat.js card copy."),
+    VocabularyException(key: "chat.question_eyebrow", text: "{brand} has a question", rationale: "Inline approval/question card in the desktop transcript, mirroring app/web/static/js/chat.js card copy."),
+    VocabularyException(key: "chat.questions_eyebrow", text: "{brand} has some questions", rationale: "Inline approval/question card in the desktop transcript, mirroring app/web/static/js/chat.js card copy."),
+    VocabularyException(key: "chat.question_other", text: "Other", rationale: "Inline approval/question card in the desktop transcript, mirroring app/web/static/js/chat.js card copy."),
+    VocabularyException(key: "chat.question_other_placeholder", text: "Type your own answer…", rationale: "Inline approval/question card in the desktop transcript, mirroring app/web/static/js/chat.js card copy."),
+    VocabularyException(key: "chat.question_select_all", text: "Select all that apply", rationale: "Inline approval/question card in the desktop transcript, mirroring app/web/static/js/chat.js card copy."),
+    VocabularyException(key: "chat.question_submit", text: "Submit", rationale: "Inline approval/question card in the desktop transcript, mirroring app/web/static/js/chat.js card copy."),
+    VocabularyException(key: "inbox.handled", text: "Handled", rationale: "The native Inbox page (web: web/src/features/notifications)."),
+    VocabularyException(key: "inbox.kind_access_request", text: "Access request", rationale: "Inbox kind label, mirroring web/src/features/notifications/kinds.ts."),
+    VocabularyException(key: "inbox.kind_admin_queue", text: "Admin queue", rationale: "Inbox kind label, mirroring web/src/features/notifications/kinds.ts."),
+    VocabularyException(key: "inbox.kind_agent_sharing", text: "Agent sharing", rationale: "Inbox kind label, mirroring web/src/features/notifications/kinds.ts."),
+    VocabularyException(key: "inbox.kind_corporate_memory", text: "Corporate Memory", rationale: "Inbox kind label, mirroring web/src/features/notifications/kinds.ts."),
+    VocabularyException(key: "inbox.kind_expiry", text: "Expiry", rationale: "Inbox kind label, mirroring web/src/features/notifications/kinds.ts."),
+    VocabularyException(key: "inbox.kind_fallback", text: "Notification", rationale: "Inbox kind label, mirroring web/src/features/notifications/kinds.ts."),
+    VocabularyException(key: "inbox.kind_folder_reindex", text: "Folder reindex", rationale: "Inbox kind label, mirroring web/src/features/notifications/kinds.ts."),
+    VocabularyException(key: "inbox.kind_live_data_review", text: "Live data review", rationale: "Inbox kind label, mirroring web/src/features/notifications/kinds.ts."),
+    VocabularyException(key: "inbox.kind_mention", text: "Mention", rationale: "Inbox kind label, mirroring web/src/features/notifications/kinds.ts."),
+    VocabularyException(key: "inbox.kind_scheduled_agent", text: "Scheduled agent", rationale: "Inbox kind label, mirroring web/src/features/notifications/kinds.ts."),
+    VocabularyException(key: "inbox.kind_sharepoint_crawl", text: "SharePoint crawl", rationale: "Inbox kind label, mirroring web/src/features/notifications/kinds.ts."),
+    VocabularyException(key: "inbox.kind_store", text: "Store", rationale: "Inbox kind label, mirroring web/src/features/notifications/kinds.ts."),
+    VocabularyException(key: "inbox.kind_wallet", text: "Agent Wallet", rationale: "Inbox kind label, mirroring web/src/features/notifications/kinds.ts."),
+    VocabularyException(key: "inbox.kind_watch", text: "Watch", rationale: "Inbox kind label, mirroring web/src/features/notifications/kinds.ts."),
+    VocabularyException(key: "inbox.kind_your_report", text: "Your report", rationale: "Inbox kind label, mirroring web/src/features/notifications/kinds.ts."),
+    VocabularyException(key: "inbox.load_failed", text: "The inbox could not be loaded.", rationale: "The native Inbox page (web: web/src/features/notifications)."),
+    VocabularyException(key: "inbox.load_older", text: "Load older notifications", rationale: "The native Inbox page (web: web/src/features/notifications)."),
+    VocabularyException(key: "inbox.mark_all_read", text: "Mark all read", rationale: "The native Inbox page (web: web/src/features/notifications)."),
+    VocabularyException(key: "inbox.mark_all_read_help", text: "Marks every update in this list as read.", rationale: "The native Inbox page (web: web/src/features/notifications)."),
+    VocabularyException(key: "inbox.mark_all_read_needs_you_help", text: "Marks these as read. Work that waits on you stays here until it is handled.", rationale: "The native Inbox page (web: web/src/features/notifications)."),
+    VocabularyException(key: "inbox.mark_unread", text: "Mark as unread", rationale: "The native Inbox page (web: web/src/features/notifications)."),
+    VocabularyException(key: "inbox.needs_you_empty", text: "Nothing needs you right now", rationale: "The native Inbox page (web: web/src/features/notifications)."),
+    VocabularyException(key: "inbox.needs_you_empty_lede", text: "Reviews, approvals and questions that wait on you show up here.", rationale: "The native Inbox page (web: web/src/features/notifications)."),
+    VocabularyException(key: "inbox.open", text: "Open", rationale: "The native Inbox page (web: web/src/features/notifications)."),
+    VocabularyException(key: "inbox.see_updates", text: "See updates", rationale: "The native Inbox page (web: web/src/features/notifications)."),
+    VocabularyException(key: "inbox.select_prompt", text: "Select a notification to see what happened and where to act.", rationale: "The native Inbox page (web: web/src/features/notifications)."),
+    VocabularyException(key: "inbox.still_needs_you", text: "Still needs you", rationale: "The native Inbox page (web: web/src/features/notifications)."),
+    VocabularyException(key: "inbox.unavailable", text: "This server keeps no inbox", rationale: "The native Inbox page (web: web/src/features/notifications)."),
+    VocabularyException(key: "inbox.unavailable_lede", text: "Notifications need the server's Postgres app-state backend. Ask your administrator.", rationale: "The native Inbox page (web: web/src/features/notifications)."),
+    VocabularyException(key: "rail.inbox_cli_update_hint", text: "Opens in your browser. Update the Agnes CLI to see the Inbox in the app.", rationale: "Tooltip of the Inbox rail row when the installed CLI lacks the inbox commands, so it falls back to the web page."),
+    VocabularyException(key: "inbox.updates", text: "Updates", rationale: "The native Inbox page (web: web/src/features/notifications)."),
+    VocabularyException(key: "inbox.updates_empty", text: "No updates yet", rationale: "The native Inbox page (web: web/src/features/notifications)."),
+    VocabularyException(key: "inbox.updates_empty_lede", text: "News about your work, such as shares, mentions and finished runs, shows up here.", rationale: "The native Inbox page (web: web/src/features/notifications)."),
+    VocabularyException(key: "rail.agent_conversations_error", text: "Couldn't load your agent conversations.", rationale: "The desktop rail's Agents section (agent conversations and topics); the web rail renders it from JS without a catalogued string."),
+    VocabularyException(key: "rail.all_topics", text: "All topics", rationale: "The desktop rail's Agents section (agent conversations and topics); the web rail renders it from JS without a catalogued string."),
+    VocabularyException(key: "rail.all_topics_heading", text: "Topics with {agent}", rationale: "The desktop rail's Agents section (agent conversations and topics); the web rail renders it from JS without a catalogued string."),
+    VocabularyException(key: "rail.badge_accessibility", text: "{title}, {detail}", rationale: "Accessibility label of a rail row that carries a badge."),
+    VocabularyException(key: "rail.badge_needs_you", text: "{count} need you", rationale: "Accessibility text of the Inbox rail badge."),
+    VocabularyException(key: "rail.badge_overflow", text: "99+", rationale: "The Inbox rail badge above 99, as the web caps it."),
+    VocabularyException(key: "rail.badge_updates", text: "unread updates", rationale: "Accessibility text of the Inbox rail updates dot."),
+    VocabularyException(key: "rail.close_topic", text: "Close topic", rationale: "The desktop rail's Agents section (agent conversations and topics); the web rail renders it from JS without a catalogued string."),
+    VocabularyException(key: "rail.closed_topics", text: "Closed topics", rationale: "The desktop rail's Agents section (agent conversations and topics); the web rail renders it from JS without a catalogued string."),
+    VocabularyException(key: "rail.create_topic", text: "Create topic", rationale: "The desktop rail's Agents section (agent conversations and topics); the web rail renders it from JS without a catalogued string."),
+    VocabularyException(key: "rail.hide_topics", text: "Hide topics", rationale: "The desktop rail's Agents section (agent conversations and topics); the web rail renders it from JS without a catalogued string."),
+    VocabularyException(key: "rail.new_topic", text: "New topic", rationale: "The desktop rail's Agents section (agent conversations and topics); the web rail renders it from JS without a catalogued string."),
+    VocabularyException(key: "rail.new_topic_heading", text: "New topic with {agent}", rationale: "The desktop rail's Agents section (agent conversations and topics); the web rail renders it from JS without a catalogued string."),
+    VocabularyException(key: "rail.no_agent_conversations", text: "No agent conversations yet. Find an agent to chat with on Agents.", rationale: "The desktop rail's Agents section (agent conversations and topics); the web rail renders it from JS without a catalogued string."),
+    VocabularyException(key: "rail.no_closed_topics", text: "No closed topics.", rationale: "The desktop rail's Agents section (agent conversations and topics); the web rail renders it from JS without a catalogued string."),
+    VocabularyException(key: "rail.no_open_topics", text: "No open topics.", rationale: "The desktop rail's Agents section (agent conversations and topics); the web rail renders it from JS without a catalogued string."),
+    VocabularyException(key: "rail.open_topics", text: "Open topics", rationale: "The desktop rail's Agents section (agent conversations and topics); the web rail renders it from JS without a catalogued string."),
+    VocabularyException(key: "rail.personal_agent", text: "Your personal agent", rationale: "The desktop rail's Agents section (agent conversations and topics); the web rail renders it from JS without a catalogued string."),
+    VocabularyException(key: "rail.rename_topic", text: "Rename topic", rationale: "The desktop rail's Agents section (agent conversations and topics); the web rail renders it from JS without a catalogued string."),
+    VocabularyException(key: "rail.reopen_topic", text: "Reopen", rationale: "The desktop rail's Agents section (agent conversations and topics); the web rail renders it from JS without a catalogued string."),
+    VocabularyException(key: "rail.show_topics", text: "Show topics", rationale: "The desktop rail's Agents section (agent conversations and topics); the web rail renders it from JS without a catalogued string."),
+    VocabularyException(key: "rail.topic_title_placeholder", text: "Topic title", rationale: "The desktop rail's Agents section (agent conversations and topics); the web rail renders it from JS without a catalogued string."),
+    VocabularyException(key: "rail.unread", text: "Unread", rationale: "The desktop rail's Agents section (agent conversations and topics); the web rail renders it from JS without a catalogued string."),
   ]
 }

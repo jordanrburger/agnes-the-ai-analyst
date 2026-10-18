@@ -4,10 +4,12 @@ import SwiftUI
 struct ChatTranscriptView: View {
   @ObservedObject var model: ChatModel
   let cache: ChatMarkdownCache
+  var brand: String = Vocabulary.brandDefaultName
 
   @State private var isPinnedToBottom = true
   @State private var expandedSteps: Set<String> = []
   @State private var expandedAssumptions: Set<String> = []
+  @State private var earlierAnchor: String?
 
   private static let bottomAnchor = "transcript-bottom"
 
@@ -25,7 +27,9 @@ struct ChatTranscriptView: View {
           if model.currentState.items.isEmpty, let card = model.agentScopedIntroAgent {
             agentScopedIntro(card)
           }
-          if model.currentState.historyTruncated {
+          if model.currentState.earlierCursor != nil {
+            loadEarlierRow()
+          } else if model.currentState.historyTruncated {
             banner(
               Vocabulary.chatHistoryTruncatedNotice,
               icon: "clock.arrow.circlepath",
@@ -48,12 +52,32 @@ struct ChatTranscriptView: View {
           Color.clear
             .frame(height: 1)
             .id(Self.bottomAnchor)
-            .onAppear { isPinnedToBottom = true }
-            .onDisappear { isPinnedToBottom = false }
+            .onAppear {
+              isPinnedToBottom = true
+              model.setTranscriptBottomVisible(true)
+            }
+            .onDisappear {
+              isPinnedToBottom = false
+              model.setTranscriptBottomVisible(false)
+            }
         }
         .frame(width: column)
         .padding(.vertical, 24)
         .frame(maxWidth: .infinity)
+      }
+      .defaultScrollAnchor(.bottom)
+      .id(model.selectedConversationID)
+      .onChange(of: model.snapshotGeneration) { _, generation in
+        guard isPinnedToBottom else { return }
+        Task { @MainActor in
+          proxy.scrollTo(Self.bottomAnchor, anchor: .bottom)
+          model.reportTranscriptBottomVisible(generation: generation)
+        }
+      }
+      .onChange(of: model.isLoadingEarlier) { wasLoading, isLoading in
+        guard wasLoading, !isLoading, let anchor = earlierAnchor else { return }
+        earlierAnchor = nil
+        proxy.scrollTo(anchor, anchor: .top)
       }
       .onChange(of: model.currentState.items.count) { _, _ in
         guard isPinnedToBottom else { return }
@@ -117,6 +141,26 @@ struct ChatTranscriptView: View {
       activityRow(item)
     case .note:
       noteRow(item, column: column)
+    case .card:
+      if let card = item.card {
+        InteractiveCardView(card: card, model: model, brand: brand)
+      }
+    }
+  }
+
+  private func loadEarlierRow() -> some View {
+    HStack(spacing: 8) {
+      Spacer()
+      if model.isLoadingEarlier {
+        ProgressView().controlSize(.small)
+      }
+      Button(Vocabulary.chatLoadEarlier) {
+        earlierAnchor = model.currentState.items.first?.id
+        Task { await model.loadEarlier() }
+      }
+      .buttonStyle(AgnesSecondaryButtonStyle())
+      .disabled(!model.canLoadEarlier)
+      Spacer()
     }
   }
 
@@ -211,10 +255,6 @@ struct ChatTranscriptView: View {
           .font(.caption2)
           .foregroundStyle(AgnesTheme.warnInk)
       }
-      // Approval/question cards (spec 3.7/8) render here once #2489 ships
-      // their bodies; this build only gates the capability, per Task 7's
-      // scope — the composer keeps #2488's behaviour when the ops are
-      // absent.
       if !item.actions.isEmpty {
         HStack(spacing: 8) {
           ForEach(item.actions, id: \.self) { action in

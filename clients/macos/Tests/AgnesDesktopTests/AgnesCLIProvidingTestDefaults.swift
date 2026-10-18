@@ -80,4 +80,44 @@ extension AgnesCLIProviding {
   func search(executable: URL, term: String, limit: Int) async throws -> SearchResponse {
     SearchResponse()
   }
+  func commandAvailable(executable: URL, path: [String]) async throws -> Bool { true }
+  func agentConversations(executable: URL) async throws -> [AgentConversationRow] { [] }
+  func agentThreads(executable: URL, agentSlug: String, closed: Bool, cursor: String?) async throws
+    -> AgentThreadPage
+  { AgentThreadPage(rows: [], nextCursor: nil) }
+  func createTopic(executable: URL, agentSlug: String, title: String) async throws -> AgentThreadRow {
+    throw AgnesCLIError.invalidJSON("not used")
+  }
+  func renameTopic(executable: URL, topicID: String, title: String) async throws {}
+  func setTopicClosed(executable: URL, topicID: String, closed: Bool) async throws {}
+  func markThreadRead(executable: URL, target: AgentThreadTarget, seq: Int) async throws {}
+  func notifications(executable: URL, section: InboxSection, before: String?, limit: Int)
+    async throws -> NotificationPage
+  { NotificationPage(items: [], nextCursor: nil) }
+  func notificationCounts(executable: URL) async throws -> NotificationCounts {
+    NotificationCounts()
+  }
+  func markNotificationRead(executable: URL, id: String) async throws {}
+  func markNotificationUnread(executable: URL, id: String) async throws {}
+  func markAllNotificationsRead(executable: URL, section: InboxSection) async throws {}
+  func markNotificationsSeen(executable: URL) async throws {}
+  func standingInstructions(executable: URL, agentSlug: String) async throws
+    -> StandingInstructionList
+  { StandingInstructionList(items: []) }
+  func addStandingInstruction(executable: URL, agentSlug: String, text: String) async throws
+    -> StandingInstructionChange
+  {
+    throw AgnesCLIError.invalidJSON("not used")
+  }
+  func editStandingInstruction(
+    executable: URL, agentSlug: String, instructionID: String, text: String
+  ) async throws -> StandingInstructionChange {
+    throw AgnesCLIError.invalidJSON("not used")
+  }
+  func removeStandingInstruction(executable: URL, agentSlug: String, instructionID: String)
+    async throws -> StandingInstructionChange
+  {
+    throw AgnesCLIError.invalidJSON("not used")
+  }
+  func undoStandingInstruction(executable: URL, agentSlug: String, revisionID: String) async throws {}
 }

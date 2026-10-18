@@ -39,6 +39,8 @@ struct RailView: View {
   @ObservedObject var chat: ChatModel
   @ObservedObject var account: AccountModel
   @ObservedObject var coordinator: RefreshCoordinator
+  @ObservedObject var agentConversations: AgentConversationsModel
+  @ObservedObject var inbox: InboxModel
   @Environment(\.openWindow) private var openWindow
 
   private var identity: AccountIdentity? { account.identity }
@@ -53,11 +55,17 @@ struct RailView: View {
       ScrollView {
         VStack(alignment: .leading, spacing: 2) {
           if isCollapsed { collapsedSearchRow }
-          ForEach(RailLayout.primary(for: identity)) { item in
+          ForEach(RailLayout.primary(for: identity, inboxAvailability: inbox.availability)) { item in
             primaryRow(item)
           }
           ForEach(RailLayout.sections(for: identity)) { section in
             switch section {
+            case .agents:
+              if !isCollapsed {
+                AgentRailSection(
+                  model: agentConversations, app: app, chat: chat, account: account,
+                  topicsEnabled: identity?.features.state(.canAgentTopics) != .off)
+              }
             case .chats: chatsSection
             }
           }
@@ -192,11 +200,17 @@ struct RailView: View {
     } label: {
       rowLabel(
         systemImage: item.systemImage, title: item.title, isSelected: selected,
-        opensInBrowser: item.opensInBrowser)
+        opensInBrowser: item.opensInBrowser, badge: badge(for: item))
     }
     .buttonStyle(.plain)
     .agnesRowHighlight(isSelected: selected)
-    .help(item.opensInBrowser ? Vocabulary.opensInYourBrowser : item.title)
+    .help(item.hint ?? (item.opensInBrowser ? Vocabulary.opensInYourBrowser : item.title))
+  }
+
+  private func badge(for item: RailItem) -> RailBadge? {
+    guard item.id == RailLayout.inboxItemID, case .native = item.target, let counts = inbox.counts
+    else { return nil }
+    return RailBadge(count: counts.needsYou, hasUpdates: counts.updatesUnread > 0)
   }
 
   private func activate(_ item: RailItem) {
@@ -312,17 +326,26 @@ struct RailView: View {
   }
 
   private func rowLabel(
-    systemImage: String, title: String, isSelected: Bool, opensInBrowser: Bool
+    systemImage: String, title: String, isSelected: Bool, opensInBrowser: Bool,
+    badge: RailBadge? = nil
   ) -> some View {
     HStack(spacing: 10) {
       Image(systemName: systemImage)
         .font(AgnesTheme.font(size: 14))
         .frame(width: 18)
+        .overlay(alignment: .topTrailing) {
+          if isCollapsed, let badge, badge.isVisible {
+            Circle().fill(AgnesTheme.assistant).frame(width: 7, height: 7).offset(x: 3, y: -2)
+          }
+        }
       if !isCollapsed {
         Text(title)
           .font(isSelected ? AgnesTheme.railRowSelectedFont : AgnesTheme.railRowFont)
           .lineLimit(1)
         Spacer(minLength: 0)
+        if let badge {
+          RailBadgeView(badge: badge)
+        }
         if opensInBrowser {
           Image(systemName: "arrow.up.right")
             .font(AgnesTheme.font(size: 10, weight: .semibold))
@@ -335,7 +358,7 @@ struct RailView: View {
     .padding(.horizontal, AgnesTheme.compactSpacing)
     .contentShape(Rectangle())
     .accessibilityElement(children: .ignore)
-    .accessibilityLabel(title)
+    .accessibilityLabel(badge.map { Vocabulary.railBadgeAccessibility(title: title, detail: $0.accessibilityText) } ?? title)
     .accessibilityHint(opensInBrowser ? Vocabulary.opensInYourBrowser : "")
     .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
   }

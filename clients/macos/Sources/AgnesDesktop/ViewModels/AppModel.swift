@@ -49,6 +49,7 @@ final class AppModel: ObservableObject {
     case chats
     case library
     case agents
+    case inbox
 
     var id: String { rawValue }
 
@@ -59,6 +60,7 @@ final class AppModel: ObservableObject {
       case .chats: Vocabulary.railViewAllChats
       case .library: Vocabulary.railLibrary
       case .agents: Vocabulary.railAgents
+      case .inbox: Vocabulary.railInbox
       }
     }
 
@@ -68,6 +70,7 @@ final class AppModel: ObservableObject {
       case .chats: "bubble.left.and.bubble.right"
       case .library: "books.vertical"
       case .agents: "cpu"
+      case .inbox: "bell"
       }
     }
 
@@ -77,6 +80,7 @@ final class AppModel: ObservableObject {
     func isVisible(for identity: AccountIdentity?) -> Bool {
       switch self {
       case .agents: identity?.features.state(.canAgentProfiles) == .on
+      case .inbox: identity?.features.state(.canNotifications) == .on
       case .chat, .chats: identity?.features.state(.canChat) != .off
       case .library: true
       }
@@ -531,6 +535,26 @@ final class AppModel: ObservableObject {
   func openChat(agentSlug: String, chat: ChatModel) async {
     selectedDestination = .chat
     await chat.openNew(agentSlug: agentSlug)
+  }
+
+  func openAgentConversation(agentSlug: String, sessionID: String?, chat: ChatModel) async {
+    selectedDestination = .chat
+    await chat.openAgentConversation(agentSlug: agentSlug, sessionID: sessionID)
+  }
+
+  func openConversation(_ sessionID: String, chat: ChatModel) async {
+    selectedDestination = .chat
+    await chat.select(conversationID: sessionID)
+  }
+
+  func openAgentThread(_ sessionID: String, chat: ChatModel) async {
+    selectedDestination = .chat
+    await chat.openAgentThread(sessionID: sessionID)
+  }
+
+  func openInstancePath(_ path: String, webUrl: String?) {
+    guard InboxRoute.isRelativeInstancePath(path) else { return }
+    linkOpener(webUrl, path)
   }
 
   func submitRun() {
