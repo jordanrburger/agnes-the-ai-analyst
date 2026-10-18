@@ -142,12 +142,14 @@ export function StandingInstructions({
   agentId,
   inPanel = false,
   canShare = false,
+  active = true,
   onEditing,
 }: {
   api: StandingApi
   agentId: string | null
   inPanel?: boolean
   canShare?: boolean
+  active?: boolean
   onEditing?: (editing: boolean) => void
 }) {
   const queryClient = useQueryClient()
@@ -174,6 +176,12 @@ export function StandingInstructions({
     queryFn: () => api.list(agentId ?? ''),
     enabled: agentId !== null,
   })
+  const refetchList = list.refetch
+  const wasActive = useRef(active)
+  useEffect(() => {
+    if (active && !wasActive.current && agentId !== null) void refetchList()
+    wasActive.current = active
+  }, [active, agentId, refetchList])
   const refresh = () => queryClient.invalidateQueries({ queryKey: key })
   const fail = (e: Error) => toast.error(standingFailure(e))
 

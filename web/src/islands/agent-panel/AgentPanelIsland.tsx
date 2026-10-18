@@ -173,7 +173,12 @@ function Body({
           {t === 'schedules' ? (
             <SchedulesTab api={schedules} agentId={panel.agent_id} active={t === tab} />
           ) : t === 'instructions' ? (
-            <InstructionsTab api={standing} panel={panel} onEditing={onEditing} />
+            <InstructionsTab
+              api={standing}
+              panel={panel}
+              active={t === tab}
+              onEditing={onEditing}
+            />
           ) : (
             <AboutTab panel={panel} />
           )}

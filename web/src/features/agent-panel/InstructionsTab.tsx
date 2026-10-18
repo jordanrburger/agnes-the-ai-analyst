@@ -5,10 +5,12 @@ import type { AgentPanel } from './api'
 export function InstructionsTab({
   api,
   panel,
+  active,
   onEditing,
 }: {
   api: StandingApi
   panel: AgentPanel
+  active: boolean
   onEditing: (editing: boolean) => void
 }) {
   return (
@@ -16,6 +18,7 @@ export function InstructionsTab({
       api={api}
       agentId={panel.agent_id}
       inPanel
+      active={active}
       onEditing={onEditing}
       canShare={panel.relation === 'owner' && panel.kind !== 'personal'}
     />
