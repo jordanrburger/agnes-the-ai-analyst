@@ -234,12 +234,40 @@ class ActivityLeaderboard(BaseModel):
     teams: list[LeaderboardTeam]
 
 
+class SkillUsageRow(BaseModel):
+    skill: str
+    author: str
+    invocations: int
+    users: int
+
+
+class SkillContributionWeek(BaseModel):
+    week_start: str
+    label: str
+    new: int
+    updates: int
+
+
+class SkillContributor(BaseModel):
+    author: str
+    new: int
+    updates: int
+
+
+class ActivitySkills(BaseModel):
+    state: Literal["unavailable", "empty", "ready"]
+    top_skills: list[SkillUsageRow]
+    weeks: list[SkillContributionWeek]
+    contributors: list[SkillContributor]
+
+
 class ActivitySummaryResponse(BaseModel):
     days: int
     period_days_choices: list[int]
     last_session_upload_at: str | None = None
     strip: ActivityStrip
     leaderboard: ActivityLeaderboard | None = None
+    skills: ActivitySkills | None = None
 
 
 def _uploaded_sessions_dir(user_id: str) -> Path:
@@ -419,6 +447,7 @@ def get_activity_summary(
     from app.services.activity_summary import (
         PERIOD_DAYS_CHOICES,
         build_activity_leaderboard,
+        build_activity_skills,
         build_activity_strip,
         last_session_upload_at,
         record_leaderboard_view,
@@ -429,7 +458,8 @@ def get_activity_summary(
     user_id: str = user["id"]
     strip = build_activity_strip(user_id, period_days, username=(user.get("email") or "").split("@")[0] or None)
     leaderboard = build_activity_leaderboard(user_id, period_days)
-    record_leaderboard_view(user_id, period_days, leaderboard)
+    skills = build_activity_skills(period_days)
+    record_leaderboard_view(user_id, period_days, leaderboard, skills)
     stamp = last_session_upload_at(user_id)
     return {
         "days": period_days,
@@ -437,6 +467,7 @@ def get_activity_summary(
         "last_session_upload_at": stamp.isoformat() if hasattr(stamp, "isoformat") else stamp,
         "strip": strip,
         "leaderboard": leaderboard,
+        "skills": skills,
     }
 
 

@@ -5,6 +5,7 @@ import type { components } from '../../api/schema'
 export type ActivitySummary = components['schemas']['ActivitySummaryResponse']
 export type ActivityStrip = components['schemas']['ActivityStrip']
 export type ActivityLeaderboard = components['schemas']['ActivityLeaderboard']
+export type ActivitySkills = components['schemas']['ActivitySkills']
 export type SelfTokens = components['schemas']['SelfTokensResponse']
 export type SelfSessions = components['schemas']['SelfSessionsResponse']
 export type SelfSessionRow = components['schemas']['SelfSessionRow']

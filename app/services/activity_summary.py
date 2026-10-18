@@ -19,7 +19,10 @@ from app.services.usage_stats import period_start as _period_start
 from src.repositories import (
     RequiresPostgresBackend,
     audit_repo,
+    marketplace_plugins_repo,
+    marketplace_registry_repo,
     org_snapshot_repo,
+    store_entities_repo,
     usage_repo,
     user_group_members_repo,
     user_groups_repo,
@@ -71,6 +74,10 @@ _TOOLS_SCAN_LIMIT = 200
 #: every tied row (competition ranking — see ``_ranked``), so the rendered
 #: list can be slightly longer than this.
 _LEADERBOARD_TOP_N = 10
+
+_SKILLS_TOP_N = 10
+_CONTRIBUTORS_TOP_N = 10
+UNKNOWN_AUTHOR = "Unknown"
 
 
 #: Re-exported: the one window boundary every ``days`` read shares — see
@@ -503,6 +510,136 @@ def build_activity_leaderboard(current_user_id: str, period_days: int) -> dict |
     }
 
 
+def _aware(value: Any) -> datetime | None:
+    if value is None:
+        return None
+    if isinstance(value, datetime):
+        moment = value
+    else:
+        try:
+            moment = datetime.fromisoformat(str(value))
+        except (TypeError, ValueError):
+            return None
+    return moment if moment.tzinfo else moment.replace(tzinfo=UTC)
+
+
+def _curated_authors(plugins: list[dict], marketplace_names: dict[str, str]) -> dict[str, str]:
+    labels: dict[str, set[str]] = {}
+    for plugin in plugins:
+        label = (plugin.get("author_name") or "").strip() or marketplace_names.get(plugin["marketplace_id"], "")
+        labels.setdefault(plugin["name"], set()).add(label.strip())
+    return {name: next(iter(found)) for name, found in labels.items() if len(found) == 1 and "" not in found}
+
+
+def _skill_author(row: dict, store_by_synthetic: dict[str, dict], curated: dict[str, str], person) -> str:
+    source, ref_id = row.get("source"), row.get("ref_id")
+    if source == "curated" and ref_id:
+        return curated.get(ref_id, UNKNOWN_AUTHOR)
+    if source == "flea":
+        entity = store_by_synthetic.get(ref_id or str(row["skill_name"]).split(":", 1)[-1])
+        if entity:
+            return person(entity["owner_user_id"], entity["owner_username"])
+    return UNKNOWN_AUTHOR
+
+
+def _contributions(
+    since: datetime, entities: list[dict], plugins: list[dict], registries: list[dict], person
+) -> list[tuple[datetime, str, str, str]]:
+    events: list[tuple[datetime, str, str, str]] = []
+    for entity in entities:
+        owner = entity["owner_user_id"]
+        created = _aware(entity.get("created_at"))
+        if created and created >= since:
+            events.append((created, f"user:{owner}", person(owner, entity["owner_username"]), "new"))
+        for version in entity.get("version_history") or []:
+            try:
+                is_update = int(version.get("n") or 0) >= 2
+            except (TypeError, ValueError):
+                continue
+            uploaded = _aware(version.get("created_at"))
+            if not is_update or uploaded is None or uploaded < since:
+                continue
+            uploader = version.get("created_by") or owner
+            fallback = entity["owner_username"] if uploader == owner else uploader
+            events.append((uploaded, f"user:{uploader}", person(uploader, fallback), "updates"))
+    registry_by_id = {r["id"]: r for r in registries}
+    for plugin in plugins:
+        created = _aware(plugin.get("created_at"))
+        if created is None or created < since:
+            continue
+        registry = registry_by_id.get(plugin["marketplace_id"]) or {}
+        registered = _aware(registry.get("registered_at"))
+        if registered and registered.date() == created.date():
+            continue
+        label = (plugin.get("author_name") or "").strip() or (registry.get("name") or "").strip() or UNKNOWN_AUTHOR
+        events.append((created, f"marketplace:{label}", label, "new"))
+    return events
+
+
+def build_activity_skills(period_days: int) -> dict | None:
+    from app.switches import switch_value
+
+    if not switch_value("activity_leaderboard"):
+        return None
+
+    since = period_start(period_days)
+    try:
+        top = usage_repo().activity_top_skills(since, limit=_SKILLS_TOP_N)
+        entities = store_entities_repo().list_contribution_facts()
+        plugins = marketplace_plugins_repo().list_all()
+        registries = marketplace_registry_repo().list_all()
+        info_by_id = {u["id"]: {"email": u.get("email"), "name": u.get("name")} for u in users_repo().list_all()}
+    except Exception:
+        logger.warning("could not build the activity skills section", exc_info=True)
+        return {"state": "unavailable", "top_skills": [], "weeks": [], "contributors": []}
+
+    def person(user_id: str, fallback: str) -> str:
+        return _display_name(info_by_id.get(user_id), fallback or user_id)
+
+    store_by_synthetic = {e["synthetic_name"]: e for e in entities if e.get("synthetic_name")}
+    curated = _curated_authors(plugins, {r["id"]: r.get("name") or "" for r in registries})
+    top_skills = [
+        {
+            "skill": row["skill_name"],
+            "author": _skill_author(row, store_by_synthetic, curated, person),
+            "invocations": row["invocations"],
+            "users": row["distinct_users"],
+        }
+        for row in top
+    ]
+
+    events = _contributions(since, entities, plugins, registries, person)
+    today = datetime.now(UTC).date()
+    week = since.date() - timedelta(days=since.date().weekday())
+    weeks: dict[date, dict[str, Any]] = {}
+    while week <= today:
+        weeks[week] = {
+            "week_start": week.isoformat(),
+            "label": f"{week.day} {week.strftime('%b')}",
+            "new": 0,
+            "updates": 0,
+        }
+        week += timedelta(days=7)
+    contributors: dict[str, dict[str, Any]] = {}
+    for moment, key, label, kind in events:
+        day = moment.astimezone(UTC).date()
+        bucket = weeks.get(day - timedelta(days=day.weekday()))
+        if bucket is not None:
+            bucket[kind] += 1
+        row = contributors.setdefault(key, {"author": label, "new": 0, "updates": 0})
+        row[kind] += 1
+
+    if not top_skills and not events:
+        return {"state": "empty", "top_skills": [], "weeks": list(weeks.values()), "contributors": []}
+    ranked = sorted(contributors.values(), key=lambda r: (-(r["new"] + r["updates"]), -r["new"], r["author"]))
+    return {
+        "state": "ready",
+        "top_skills": top_skills,
+        "weeks": list(weeks.values()),
+        "contributors": ranked[:_CONTRIBUTORS_TOP_N],
+    }
+
+
 def last_session_upload_at(user_id: str) -> Any:
     try:
         rows, _ = audit_repo().query(user_id=user_id, action="session.upload", limit=1)
@@ -512,8 +649,12 @@ def last_session_upload_at(user_id: str) -> Any:
     return rows[0].get("timestamp") if rows else None
 
 
-def record_leaderboard_view(user_id: str, period_days: int, leaderboard: dict | None) -> None:
-    if not leaderboard or leaderboard.get("state") != "ready":
+def record_leaderboard_view(
+    user_id: str, period_days: int, leaderboard: dict | None, skills: dict | None = None
+) -> None:
+    leaderboard_ready = bool(leaderboard) and leaderboard.get("state") == "ready"
+    skills_ready = bool(skills) and skills.get("state") == "ready"
+    if not leaderboard_ready and not skills_ready:
         return
     from src.audit_helpers import log_safe
 
@@ -521,6 +662,10 @@ def record_leaderboard_view(user_id: str, period_days: int, leaderboard: dict | 
         user_id=str(user_id),
         action="usage.leaderboard_view",
         resource="activity_leaderboard",
-        params={"days": period_days, "people": len(leaderboard.get("rows") or [])},
+        params={
+            "days": period_days,
+            "people": len(leaderboard.get("rows") or []) if leaderboard_ready else 0,
+            "skill_contributors": len(skills.get("contributors") or []) if skills_ready else 0,
+        },
         result="success",
     )

@@ -1040,3 +1040,12 @@ class StoreEntitiesRepository:
             " WHERE visibility_status IN ('approved', 'hidden', 'archived') ORDER BY id"
         ).fetchall()
         return [(r[0], r[1], r[2]) for r in rows]
+
+    def list_contribution_facts(self) -> list[dict[str, Any]]:
+        cur = self.conn.execute(
+            "SELECT id, type, synthetic_name, owner_user_id, owner_username, created_at, version_history"
+            " FROM store_entities"
+            " WHERE visibility_status IN ('approved', 'hidden', 'archived') ORDER BY id"
+        )
+        columns = [d[0] for d in cur.description]
+        return [self._row_to_dict(columns, r) for r in cur.fetchall()]

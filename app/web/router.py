@@ -84,6 +84,7 @@ from app.services.activity_summary import (
     ACTIVITY_VIEWS,
     PERIOD_DAYS_CHOICES,
     build_activity_leaderboard,
+    build_activity_skills,
     build_activity_strip,
     last_session_upload_at,
     record_leaderboard_view,
@@ -2095,7 +2096,8 @@ async def me_activity_page(
         user["id"], period_days, username=(user.get("email") or "").split("@")[0] or None
     )
     activity_leaderboard = build_activity_leaderboard(user["id"], period_days)
-    record_leaderboard_view(user["id"], period_days, activity_leaderboard)
+    activity_skills = build_activity_skills(period_days)
+    record_leaderboard_view(user["id"], period_days, activity_leaderboard, activity_skills)
 
     ctx = _build_context(
         request,
@@ -2105,6 +2107,7 @@ async def me_activity_page(
         last_session_upload_at=last_upload_label,
         activity_strip=activity_strip,
         activity_leaderboard=activity_leaderboard,
+        activity_skills=activity_skills,
         period_days=period_days,
         period_days_choices=PERIOD_DAYS_CHOICES,
         # Which detail view opens — `?view=` (or the older `?tab=`), validated

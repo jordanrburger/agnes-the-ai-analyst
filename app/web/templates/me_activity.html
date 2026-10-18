@@ -625,6 +625,97 @@
   </div>
   {% endif %}
 
+  {% if activity_skills %}
+  <div class="act-sec-head">
+    <div>
+      <h2>{{ ico.icon('sparkle', 16) }}Skills</h2>
+      <p>What people reach for, who wrote it, and who is adding to the shelf.</p>
+    </div>
+    <span class="act-range">Everyone in the workspace · last {{ period_days }} days</span>
+  </div>
+  <div class="act-community">
+    <section class="dsec act-flush" aria-labelledby="act-skills-h">
+      <div class="dsec-head">
+        <span class="dsec-ico">{{ ico.icon('sparkle', 14) }}</span>
+        <div class="dsec-grow">
+          <h3 id="act-skills-h">Skills used</h3>
+          <div class="dsec-sub">The top 10 skills by invocations in the selected period.</div>
+        </div>
+      </div>
+      <div class="dsec-body">
+        {% if activity_skills.state == 'unavailable' %}
+        <div class="dsec-empty" style="padding: 18px;"><strong>Skills are unavailable right now</strong>
+          Something went wrong reading this period's skill activity. Try again in a moment.</div>
+        {% elif not activity_skills.top_skills %}
+        <div class="dsec-empty" style="padding: 18px;"><strong>No skill has been used yet</strong>
+          No session called a skill in the last {{ period_days }} days.</div>
+        {% else %}
+        <div class="act-tablewrap">
+          <table class="data-table act-lb">
+            <thead><tr>
+              <th>Skill</th><th>Author</th>
+              <th class="num">Invocations</th><th class="num">Users</th>
+            </tr></thead>
+            <tbody>
+            {% for row in activity_skills.top_skills %}
+            <tr>
+              <td><strong>{{ row.skill }}</strong></td>
+              <td>{{ row.author }}</td>
+              <td class="num">{{ "{:,}".format(row.invocations) }}</td>
+              <td class="num">{{ row.users }}</td>
+            </tr>
+            {% endfor %}
+            </tbody>
+          </table>
+        </div>
+        <p class="act-lb-note">Author is the store publisher, or the plugin author (else its marketplace) for git marketplaces; "Unknown" when the skill cannot be traced to one.</p>
+        {% endif %}
+      </div>
+    </section>
+
+    <section class="dsec" aria-labelledby="act-contrib-h">
+      <div class="dsec-head">
+        <span class="dsec-ico">{{ ico.icon('users', 14) }}</span>
+        <div class="dsec-grow">
+          <h3 id="act-contrib-h">Contribution</h3>
+          <div class="dsec-sub">New and updated skills per week.</div>
+        </div>
+      </div>
+      <div class="dsec-body">
+        {% if activity_skills.state == 'ready' and activity_skills.contributors %}
+        {% set _wtop = namespace(v=1) %}
+        {% for week in activity_skills.weeks %}{% if week.new + week.updates > _wtop.v %}{% set _wtop.v = week.new + week.updates %}{% endif %}{% endfor %}
+        <div class="act-team-list">
+          {% for week in activity_skills.weeks %}
+          <div class="act-team">
+            <div class="act-team__top">
+              <span class="act-team__name"><strong>Week of {{ week.label }}</strong></span>
+              <span class="act-team__avg">{{ week.new }}<small>new</small> {{ week.updates }}<small>updates</small></span>
+            </div>
+            <div class="act-team__bar" aria-hidden="true"><span style="width: {{ (((week.new + week.updates) / _wtop.v) * 100) | round(0) | int }}%"></span></div>
+          </div>
+          {% endfor %}
+        </div>
+        <div class="act-tablewrap">
+          <table class="data-table act-lb">
+            <thead><tr><th>Author</th><th class="num">New</th><th class="num">Updates</th></tr></thead>
+            <tbody>
+            {% for row in activity_skills.contributors %}
+            <tr><td>{{ row.author }}</td><td class="num">{{ row.new }}</td><td class="num">{{ row.updates }}</td></tr>
+            {% endfor %}
+            </tbody>
+          </table>
+        </div>
+        <p class="act-team-note">{{ ico.icon('info', 13) }}New counts store items (skills, agents, plugins) first published, and plugins added to a git marketplace after the day it was registered; updates count new versions uploaded to the store. Weeks start on Monday.</p>
+        {% else %}
+        <div class="dsec-empty"><strong>No new or updated skills in this period</strong>
+          Publishing a skill to the store, or a new plugin landing in a marketplace, shows here.</div>
+        {% endif %}
+      </div>
+    </section>
+  </div>
+  {% endif %}
+
   {# ── 3. The record behind the numbers ────────────────────────────── #}
   <div class="act-sec-head">
     <div>

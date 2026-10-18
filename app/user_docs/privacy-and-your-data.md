@@ -172,6 +172,10 @@ their active days. Each person's team there is their team or tribe from your
 organization's directory when an admin has imported it, otherwise their groups.
 It never shows anyone's prompt text.
 
+The same section lists the most used skills with each skill's author and how
+many people used it, and who published or updated skills in the store each
+week. It shows names and counts, never what a skill contains.
+
 ## Your conversations and shared knowledge
 
 When your admin has turned on corporate memory, session analysis notes the

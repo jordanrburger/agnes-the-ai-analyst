@@ -365,6 +365,25 @@ def test_list_deliverable_identities_covers_every_deliverable_status(store_repos
     ]
 
 
+def test_list_contribution_facts_carries_owner_and_version_uploads(store_repos):
+    repos, _, _ = store_repos
+    repos["users"].create(id="user-1", email="alice@x.com", name="Alice")
+    _make_entity(repos["entities"], id="entity-live", name="live", visibility_status="approved")
+    _make_entity(repos["entities"], id="entity-pending", name="pending", visibility_status="pending")
+    repos["entities"].append_version_history(
+        "entity-live", version_hash="v2", sha256=None, size=None, submission_id=None, created_by="user-2"
+    )
+
+    rows = repos["entities"].list_contribution_facts()
+
+    assert [(r["id"], r["type"], r["synthetic_name"], r["owner_user_id"], r["owner_username"]) for r in rows] == [
+        ("entity-live", "skill", "live-by-alice", "user-1", "alice")
+    ]
+    assert rows[0]["created_at"] is not None
+    assert [(v["n"], v["created_by"]) for v in rows[0]["version_history"]] == [(1, "user-1"), (2, "user-2")]
+    assert all(v["created_at"] for v in rows[0]["version_history"])
+
+
 def test_install_plugin_creates_row(store_repos):
     repos, _, _ = store_repos
     repos["users"].create(id="user-1", email="alice@x.com", name="Alice")

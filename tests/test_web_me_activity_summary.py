@@ -418,6 +418,79 @@ class TestBuildActivityLeaderboard:
         assert teams["No team"]["active_members"] == 1
 
 
+def _seed_skill_event(conn, n, skill, source, ref_id, user_id, occurred_at):
+    conn.execute(
+        "INSERT INTO usage_events (id, session_id, session_file, username, event_type, skill_name, source, ref_id,"
+        " occurred_at, processor_version, user_id) VALUES (?, 's', 's.jsonl', ?, 'tool_use', ?, ?, ?, ?, 2, ?)",
+        [f"e{n}", user_id, skill, source, ref_id, occurred_at, user_id],
+    )
+
+
+class TestBuildActivitySkills:
+
+    def test_switch_off_returns_none(self, conn, monkeypatch):
+        monkeypatch.delenv("AGNES_ACTIVITY_LEADERBOARD", raising=False)
+        assert act.build_activity_skills(30) is None
+
+    def test_authors_come_from_the_store_or_the_marketplace_and_unknown_otherwise(self, conn, monkeypatch):
+        monkeypatch.setenv("AGNES_ACTIVITY_LEADERBOARD", "1")
+        now = datetime.now(UTC).replace(tzinfo=None)
+        old = now - timedelta(days=60)
+        _seed_user(conn, "u1", "alice@example.com", "Alice")
+        _seed_user(conn, "u2", "bob@example.com", "Bob")
+        for mid, name in (("mk", "Team Market"), ("mk2", "Other Market")):
+            conn.execute(
+                "INSERT INTO marketplace_registry (id, name, url, registered_at) VALUES (?, ?, 'https://x', ?)",
+                [mid, name, old],
+            )
+        for mid, plugin, author, created in (
+            ("mk", "grpn", None, old),
+            ("mk", "shared", "Dana", old),
+            ("mk2", "shared", "Eve", old),
+            ("mk", "fresh", "Carol", now - timedelta(days=1)),
+        ):
+            conn.execute(
+                "INSERT INTO marketplace_plugins (marketplace_id, name, author_name, created_at) VALUES (?, ?, ?, ?)",
+                [mid, plugin, author, created],
+            )
+        history = (
+            f'[{{"n": 1, "created_at": "{(now - timedelta(days=2)).isoformat()}", "created_by": "u1"}},'
+            f' {{"n": 2, "created_at": "{(now - timedelta(days=1)).isoformat()}", "created_by": "u2"}}]'
+        )
+        conn.execute(
+            "INSERT INTO store_entities (id, owner_user_id, owner_username, type, name, version, visibility_status,"
+            " version_no, version_history, title, synthetic_name, created_at, updated_at)"
+            " VALUES ('e1', 'u1', 'alice', 'skill', 'xlsx', 'h2', 'approved', 2, ?, 'Xlsx', 'xlsx-by-alice', ?, ?)",
+            [history, now - timedelta(days=2), now - timedelta(days=1)],
+        )
+        events = [
+            ("grpn:design", "curated", "grpn", "u1", now),
+            ("grpn:design", "curated", "grpn", "u2", now),
+            ("grpn:design", "builtin", None, "u2", now),
+            ("grpn:design", "curated", "grpn", "u1", now - timedelta(days=40)),
+            ("flea:xlsx-by-alice", "flea", None, "u2", now),
+            ("shared:x", "curated", "shared", "u1", now),
+            ("mystery", "builtin", None, "u1", now),
+        ]
+        for n, event in enumerate(events):
+            _seed_skill_event(conn, n, *event)
+
+        result = act.build_activity_skills(30)
+
+        assert result["state"] == "ready"
+        skills = {r["skill"]: (r["author"], r["invocations"], r["users"]) for r in result["top_skills"]}
+        assert skills == {
+            "grpn:design": ("Team Market", 3, 2),
+            "flea:xlsx-by-alice": ("Alice", 1, 1),
+            "shared:x": ("Unknown", 1, 1),
+            "mystery": ("Unknown", 1, 1),
+        }
+        contributors = {r["author"]: (r["new"], r["updates"]) for r in result["contributors"]}
+        assert contributors == {"Alice": (1, 0), "Bob": (0, 1), "Carol": (1, 0)}
+        assert sum(w["new"] for w in result["weeks"]) == 2
+        assert sum(w["updates"] for w in result["weeks"]) == 1
+
+
 # ---------------------------------------------------------------------------
 # Page-level rendering — through the real route.
 # ---------------------------------------------------------------------------

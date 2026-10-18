@@ -24,6 +24,7 @@ import {
   meActivityApi,
   SESSIONS_PAGE,
   type ActivityLeaderboard,
+  type ActivitySkills,
   type ActivityStrip,
   type ActivitySummary,
   type AuditCursor,
@@ -862,12 +863,107 @@ function RecordBody({
   )
 }
 
+const skillColumns: Column<ActivitySkills['top_skills'][number]>[] = [
+  { id: 'skill', header: 'Skill', cell: (row) => <strong>{row.skill}</strong> },
+  { id: 'author', header: 'Author', cell: (row) => row.author },
+  {
+    id: 'invocations',
+    header: 'Invocations',
+    cell: (row) => <strong>{number.format(row.invocations)}</strong>,
+  },
+  { id: 'users', header: 'Users', cell: (row) => number.format(row.users) },
+]
+
+const contributorColumns: Column<ActivitySkills['contributors'][number]>[] = [
+  { id: 'author', header: 'Author', cell: (row) => <strong>{row.author}</strong> },
+  { id: 'new', header: 'New', cell: (row) => number.format(row.new) },
+  { id: 'updates', header: 'Updates', cell: (row) => number.format(row.updates) },
+]
+
+function skillsSections(skills: ActivitySkills, days: number): DetailSection[] {
+  const meta = `What people reach for, who wrote it, and who is adding to the shelf. Everyone in the workspace · last ${days} days`
+  if (skills.state === 'unavailable')
+    return [
+      {
+        id: 'skills',
+        title: 'Skills',
+        meta,
+        body: (
+          <Note tone="warn" heading="Skills are unavailable right now">
+            Something went wrong reading this period&apos;s skill activity. Try again in a moment.
+          </Note>
+        ),
+      },
+    ]
+  return [
+    {
+      id: 'skills',
+      title: 'Skills used',
+      meta,
+      body:
+        skills.top_skills.length === 0 ? (
+          <Note tone="neutral" heading="No skill has been used yet">
+            {`No session called a skill in the last ${days} days.`}
+          </Note>
+        ) : (
+          <IndexBody
+            columns={skillColumns}
+            rows={skills.top_skills}
+            rowKey={(row) => row.skill}
+            state="ready"
+            tableClassName="ds-table"
+            messages={{ loading: 'Loading skills…', empty: 'No skill has been used yet.' }}
+          />
+        ),
+      footer:
+        'The top 10 skills by invocations. Author is the store publisher, or the plugin author (else its marketplace) for git marketplaces; "Unknown" when the skill cannot be traced to one.',
+    },
+    {
+      id: 'skill-contribution',
+      title: 'Contribution',
+      meta: 'New and updated skills per week.',
+      body:
+        skills.contributors.length === 0 ? (
+          <Note tone="neutral" heading="No new or updated skills in this period">
+            Publishing a skill to the store, or a new plugin landing in a marketplace, shows here.
+          </Note>
+        ) : (
+          <>
+            <Chart
+              kind="bar"
+              data={skills.weeks}
+              xKey="label"
+              stacked
+              series={[
+                { dataKey: 'new', name: 'New', color: 1 },
+                { dataKey: 'updates', name: 'Updates', color: 2 },
+              ]}
+              empty="No new or updated skills in any week of this period."
+            />
+            <IndexBody
+              columns={contributorColumns}
+              rows={skills.contributors}
+              rowKey={(row) => row.author}
+              state="ready"
+              tableClassName="ds-table"
+              messages={{ loading: 'Loading contributors…', empty: 'No contributors yet.' }}
+            />
+          </>
+        ),
+      footer:
+        'New counts store items (skills, agents, plugins) first published, and plugins added to a git marketplace after the day it was registered; updates count new versions uploaded to the store. Weeks start on Monday.',
+    },
+  ]
+}
+
 export function activitySections(summary: ActivitySummary, ctx: ActivityContext): DetailSection[] {
   const sections = personalSections(summary, ctx)
   const board = summary.leaderboard ? leaderboardSections(summary.leaderboard, summary.days) : []
+  const skills = summary.skills ? skillsSections(summary.skills, summary.days) : []
   return [
     ...sections,
     ...board,
+    ...skills,
     {
       id: 'record',
       title: 'The record behind the numbers',
