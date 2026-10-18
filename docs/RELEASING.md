@@ -772,7 +772,8 @@ an image.
   `release.yml` has this path (an older tag would run its old workflow and
   publish a dev image, so it gets a warning and no build). The run refuses a
   tag whose `:vX.Y.Z` already exists in either registry, so the image is
-  never replaced;
+  never replaced (a run that landed the GHCR tag but not the mirror's is
+  therefore not re-runnable: cut the next version);
   `gh workflow run release.yml --ref vX.Y.Z` only builds a missing one, and
   only for a tag whose own `release.yml` has this path. Runs
   on a version tag queue instead of cancelling each other. The image carries
