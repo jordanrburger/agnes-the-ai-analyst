@@ -82,4 +82,4 @@ jobs:
       - name: Build the universal app bundle the release ships
         run: |
           scripts/build-app.sh --universal
-          lipo -info dist/Agnes.app/Contents/MacOS/AgnesDesktop | grep -q "x86_64 arm64\|arm64 x86_64"
+          lipo -info dist/Agnes.app/Contents/MacOS/AgnesDesktop | grep -Eq "x86_64 arm64|arm64 x86_64"
