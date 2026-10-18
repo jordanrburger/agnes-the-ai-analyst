@@ -396,13 +396,12 @@ def org_unit_empty_label(source: str) -> str:
 
 def _org_snapshot() -> tuple[list[dict], dict[str, dict]] | None:
     try:
-        repo = org_snapshot_repo()
+        snapshots, members = org_snapshot_repo().read_snapshot()
     except RequiresPostgresBackend:
         return None
-    snapshots = repo.list_snapshots()
     if not snapshots:
         return None
-    return snapshots, repo.members_by_user()
+    return snapshots, members
 
 
 def _org_unit_teams(

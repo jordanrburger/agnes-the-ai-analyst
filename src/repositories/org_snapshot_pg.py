@@ -95,14 +95,26 @@ class OrgSnapshotPgRepository:
 
     def members_by_user(self) -> dict[str, dict[str, Any]]:
         with self._engine.connect() as conn:
-            rows = (
-                conn.execute(
-                    sa.text(
-                        "SELECT user_id, source, manager_email, manager_name, tribe, team, leader, title, generated_at "
-                        "FROM org_snapshot_members"
-                    )
+            return self._members_by_user(conn)
+
+    def read_snapshot(self) -> tuple[list[dict[str, Any]], dict[str, dict[str, Any]]]:
+        with self._engine.connect() as conn:
+            conn.execution_options(isolation_level="REPEATABLE READ")
+            with conn.begin():
+                headers = conn.execute(sa.text(f"SELECT {_HEADER_COLUMNS} FROM org_snapshots")).mappings().all()
+                members = self._members_by_user(conn) if headers else {}
+        return [dict(h) for h in headers], members
+
+    @staticmethod
+    def _members_by_user(conn) -> dict[str, dict[str, Any]]:
+        rows = (
+            conn.execute(
+                sa.text(
+                    "SELECT user_id, source, manager_email, manager_name, tribe, team, leader, title, generated_at "
+                    "FROM org_snapshot_members"
                 )
-                .mappings()
-                .all()
             )
+            .mappings()
+            .all()
+        )
         return {r["user_id"]: dict(r) for r in rows}
