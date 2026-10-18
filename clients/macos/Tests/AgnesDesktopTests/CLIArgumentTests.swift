@@ -278,7 +278,11 @@ final class CLIArgumentTests: XCTestCase {
     do {
       _ = try await client.commandAvailable(executable: executable, path: path)
       XCTFail("another exit 2 is not proof the command is missing")
-    } catch {}
+    } catch {
+      XCTAssertEqual(
+        error as? AgnesCLIError,
+        .commandFailed(exitCode: 2, standardError: "Error: Got unexpected extra argument (x)"))
+    }
 
     runner.exitCode = 0
     runner.stderr = ""
@@ -286,7 +290,11 @@ final class CLIArgumentTests: XCTestCase {
     do {
       _ = try await client.commandAvailable(executable: executable, path: path)
       XCTFail("help output without a usage line is not an answer")
-    } catch {}
+    } catch {
+      XCTAssertEqual(
+        error as? AgnesCLIError,
+        .typed(code: AgnesCLIClient.probeInconclusiveCode, message: "The help output named no command."))
+    }
   }
 
   func testEveryArgumentArrayIsBuiltExactly() async throws {
