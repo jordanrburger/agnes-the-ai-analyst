@@ -204,6 +204,8 @@ def _argument(name, world, conn):
         "external_id": "missing",
         "include_decided": True,
         "question_key": "missing",
+        "question_keys": [SECRET],
+        "topic_ids": ["missing"],
         "statement_norm": f"the analyst keeps {SECRET} private.",
         "target_id": "mi_personal",
         "action": "create",
