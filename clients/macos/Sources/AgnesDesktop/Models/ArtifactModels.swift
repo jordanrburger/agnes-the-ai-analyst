@@ -327,13 +327,20 @@ public struct ArtifactText: Equatable, Sendable {
       let trimmed = line.drop(while: { $0 == " " || $0 == "\t" })
       if !inComment, let marker = fence {
         output.append(line)
-        if trimmed.hasPrefix(marker) { fence = nil }
+        if trimmed.hasPrefix(marker),
+          trimmed.dropFirst(marker.count).allSatisfy({ $0 == " " || $0 == "\t" })
+        {
+          fence = nil
+        }
         continue
       }
-      if !inComment, trimmed.hasPrefix("```") || trimmed.hasPrefix("~~~") {
-        fence = trimmed.prefix(3)
-        output.append(line)
-        continue
+      if !inComment, let first = trimmed.first, first == "`" || first == "~" {
+        let run = trimmed.prefix(while: { $0 == first })
+        if run.count >= 3 {
+          fence = run
+          output.append(line)
+          continue
+        }
       }
       var kept = ""
       var removedAny = false
@@ -344,20 +351,19 @@ public struct ArtifactText: Equatable, Sendable {
           guard let close = rest.range(of: "-->") else { rest = ""; break }
           rest = rest[close.upperBound...]
           inComment = false
+          if kept.hasSuffix(" ") || kept.isEmpty, rest.first == " " { rest = rest.dropFirst() }
         } else if let open = rest.range(of: "<!--") {
           kept += rest[..<open.lowerBound]
           rest = rest[open.upperBound...]
           inComment = true
           removedAny = true
+          continue
         } else {
           kept += rest
           rest = ""
         }
       }
       if removedAny && kept.allSatisfy({ $0 == " " || $0 == "\t" }) { continue }
-      if removedAny {
-        while kept.contains("  ") { kept = kept.replacingOccurrences(of: "  ", with: " ") }
-      }
       output.append(Substring(kept))
     }
     return output.joined(separator: "\n")

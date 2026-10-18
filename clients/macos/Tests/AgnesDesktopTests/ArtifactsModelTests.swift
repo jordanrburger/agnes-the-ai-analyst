@@ -267,12 +267,17 @@ final class ArtifactsModelTests: XCTestCase {
       <!-- cs:changes -->
       ## State
       Hello <!-- note -->world and <!-- first --> kept <!-- second -->
+      Use `a  b` <!-- note --> now
       <!-- spans
       two lines -->
+      ````md
+      ```
+      <!-- inside a longer fence -->
+      ````
       ```html
       <!-- literal example -->
       ```
-      End.
+      End.<!-- after -->
       """
     let text = ArtifactText.decode(.object(["content": .string(source)]))
 
@@ -283,6 +288,11 @@ final class ArtifactsModelTests: XCTestCase {
 
       ## State
       Hello world and kept\u{20}
+      Use `a  b` now
+      ````md
+      ```
+      <!-- inside a longer fence -->
+      ````
       ```html
       <!-- literal example -->
       ```
