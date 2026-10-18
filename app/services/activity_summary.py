@@ -4,12 +4,6 @@ competition" community section.
 
 **Identity.** Every read keys on ``users.id``, same rule as
 ``app/services/usage_stats.py`` and ``app/api/me_stats.py``.
-
-**Governance.** Nothing here reads or returns prompt text, session titles, or
-a per-session row for anyone but the caller. Counts are
-operational telemetry (``src/observability/content_policy.py`` draws exactly
-that line); there is no text to export, so ``observability.content_export``
-is not consulted here.
 """
 
 from __future__ import annotations
