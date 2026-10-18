@@ -208,7 +208,7 @@ public final class RefreshCoordinator: ObservableObject {
     var updated = chat.conversations
     updated[index] = updated[index].merging(row)
     chat.conversations = updated
-    chat.reconcileSelectedConversation(with: updated)
+    chat.reconcileSelectedConversation(with: updated, listedAt: nil)
   }
 
   /// Starts the visible-while-active timer. Always stops any previous loop
@@ -348,10 +348,11 @@ public final class RefreshCoordinator: ObservableObject {
     var loads: [Task<Void, Never>] = [
       Task {
         await self.chat.refreshConversations()
+        let ticket = self.chat.selectionTicket
         if let rows = await self.chat.fetchAllConversationsForReconciliation(
           executable: executable)
         {
-          self.chat.reconcileSelectedConversation(with: rows)
+          self.chat.reconcileSelectedConversation(with: rows, listedAt: ticket)
         }
       },
       Task { await self.chat.refreshAgentCards() },

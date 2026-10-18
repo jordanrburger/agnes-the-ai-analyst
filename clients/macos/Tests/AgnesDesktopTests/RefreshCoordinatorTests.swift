@@ -299,6 +299,21 @@ final class RefreshCoordinatorTests: XCTestCase {
     await waitUntil { !chat.isConnected }
   }
 
+  func testAListingStartedBeforeTheConversationOpenedNeverReportsItDeleted() async throws {
+    let cli = ChatTestCLI()
+    let runner = FakeChatSessionRunner()
+    let chat = ChatModel(
+      runnerFactory: { runner }, cli: cli, executableLocator: { .success(self.executable) })
+    let ticketBeforeOpening = chat.selectionTicket
+    await connectChat(chat, runner: runner)
+
+    chat.reconcileSelectedConversation(with: [], listedAt: ticketBeforeOpening)
+    chat.reconcileSelectedConversation(with: [], listedAt: nil)
+
+    XCTAssertNil(chat.deletedElsewhereNotice)
+    XCTAssertTrue(chat.isConnected)
+  }
+
   // MARK: - Reconciliation against a fresh `--all` fetch
 
   private func coordinator(cli: ChatTestCLI, chat: ChatModel) -> RefreshCoordinator {

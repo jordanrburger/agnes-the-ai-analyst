@@ -37,7 +37,10 @@ public final class ChatModel: ObservableObject {
   @Published public internal(set) var agentCardsError: String?
   @Published public internal(set) var agentCardsLoaded = false
   let agentCardsLoad = OwnedLoad<Int>()
-  @Published public private(set) var selectedConversationID: String?
+  @Published public private(set) var selectedConversationID: String? {
+    didSet { if oldValue != selectedConversationID { selectionTicket &+= 1 } }
+  }
+  public private(set) var selectionTicket: UInt64 = 0
   @Published public private(set) var states: [String: ConversationState] = [:]
 
   // Live-connection state.
@@ -471,9 +474,13 @@ public final class ChatModel: ObservableObject {
   /// (each of which would otherwise flip `isShuttingDown` again and spawn
   /// another no-op `disconnect` `Task`).
   public func reconcileSelectedConversation(with rows: [ConversationRow]) {
+    reconcileSelectedConversation(with: rows, listedAt: selectionTicket)
+  }
+
+  public func reconcileSelectedConversation(with rows: [ConversationRow], listedAt ticket: UInt64?) {
     guard let id = selectedConversationID, !id.hasPrefix("new:") else { return }
     guard let fresh = rows.first(where: { $0.id == id }) else {
-      guard deletedElsewhereNotice == nil else { return }
+      guard ticket == selectionTicket, deletedElsewhereNotice == nil else { return }
       deletedElsewhereNotice = Vocabulary.chatDeletedOnTheWeb
       disconnectIfStillConnected(to: controller)
       return
@@ -559,8 +566,9 @@ public final class ChatModel: ObservableObject {
       guard let self else { return }
       await self.refreshConversations()
       guard case .success(let executable) = self.executableLocator() else { return }
+      let ticket = self.selectionTicket
       if let rows = await self.fetchAllConversationsForReconciliation(executable: executable) {
-        self.reconcileSelectedConversation(with: rows)
+        self.reconcileSelectedConversation(with: rows, listedAt: ticket)
       }
     }
   }
