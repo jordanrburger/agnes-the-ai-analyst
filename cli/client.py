@@ -444,9 +444,11 @@ def _check_version_headers(response: "httpx.Response") -> None:
         # as one error row and carried on running every remaining convergence
         # step against a server that had just declared this binary too old.
         # Refusing to proceed is the entire point of the check.
+        from cli.commands.self_upgrade import is_app_bundle_install
+
+        remedy = "Update the Agnes app" if is_app_bundle_install() else "Run: agnes self-upgrade"
         sys.stderr.write(
-            f"error: agnes {local} is incompatible with server {latest} "
-            f"(min required: {minv}). Run: agnes self-upgrade\n"
+            f"error: agnes {local} is incompatible with server {latest} (min required: {minv}). {remedy}\n"
         )
         sys.exit(2)
 
@@ -475,6 +477,16 @@ def get_client(timeout: float = 30.0) -> httpx.Client:
         headers={**headers, "User-Agent": _USER_AGENT},
         timeout=timeout,
         event_hooks={"response": [_check_moved_server, _check_version_headers]},
+    )
+
+
+def get_unauthenticated_client(server_url: str, timeout: float = 30.0) -> httpx.Client:
+    return httpx.Client(
+        base_url=server_url.rstrip("/"),
+        headers={"User-Agent": _USER_AGENT},
+        timeout=timeout,
+        follow_redirects=False,
+        event_hooks={"response": [_check_version_headers]},
     )
 
 

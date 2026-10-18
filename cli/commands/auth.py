@@ -157,31 +157,28 @@ class ExchangeCodeError(Exception):
         self.status_code = status_code
 
 
-def exchange_cli_auth_code(code: str, *, server_url: str, token_name: str) -> dict:
-    """POST *code* to ``{server_url}/cli/auth/exchange`` and persist the PAT.
+def _post_exchange(server_url: str, body: dict) -> httpx.Response:
+    from cli import client as _client
 
-    Shared storage/request logic between the browser-loopback ``agnes auth
-    login`` flow and the single-use setup code minted by the web app for
-    ``agnes onboard --setup-code`` / ``agnes init --setup-code`` — both trade
-    a code for a token the exact same way (``{"code", "name"}`` in, `save_token`
-    out), so this is the ONE place either path calls, never duplicated.
+    with _client.get_unauthenticated_client(server_url) as http:
+        return http.post("/cli/auth/exchange", json=body)
 
-    Raises `ExchangeCodeError` on any non-200 response or connection failure
-    — never a bare unhandled exception. On success the PAT is ALREADY
-    persisted to ``~/.config/agnes/token.json`` (via `save_token`) before
-    this returns; the server URL is NOT persisted here (that policy differs
-    between callers — see `_persist_server`), only the credential is.
-    """
-    # Honour the caller's server, the same way `_require_server` does for
-    # `agnes auth login`: `api_post` resolves its base URL from AGNES_SERVER /
-    # saved config / the localhost:8000 default, so without this export
-    # `agnes onboard --server-url X --setup-code …` on a fresh machine (no
-    # config yet) would send the exchange to the wrong host.
+
+def exchange_cli_auth_code(
+    code: str,
+    *,
+    server_url: str,
+    token_name: str,
+    code_verifier: str | None = None,
+) -> dict:
     import os
 
     os.environ["AGNES_SERVER"] = server_url.rstrip("/")
+    body = {"code": code, "name": token_name}
+    if code_verifier is not None:
+        body["code_verifier"] = code_verifier
     try:
-        resp = api_post("/cli/auth/exchange", json={"code": code, "name": token_name})
+        resp = _post_exchange(server_url, body)
     except Exception as e:
         raise ExchangeCodeError(str(e), status_code=None) from e
 
@@ -230,7 +227,7 @@ def browser_login(
         typer.echo("Sign in and approve the request — waiting for it to complete.")
 
     try:
-        code = capture_code_via_browser(server_url, open_browser=not no_browser, timeout=login_timeout)
+        captured = capture_code_via_browser(server_url, open_browser=not no_browser, timeout=login_timeout)
     except TimeoutError as e:
         typer.echo(f"Login timed out: {e}", err=True)
         _manual_token_hint()
@@ -241,7 +238,12 @@ def browser_login(
         raise typer.Exit(1)
 
     try:
-        return exchange_cli_auth_code(code, server_url=server_url, token_name=name)
+        return exchange_cli_auth_code(
+            captured.code,
+            server_url=server_url,
+            token_name=name,
+            code_verifier=captured.code_verifier,
+        )
     except ExchangeCodeError as e:
         if e.status_code == 404:
             typer.echo(
@@ -312,6 +314,15 @@ def login(
 
     from cli.lib.login_profile import choose_login_profile, print_profile_usage
     from cli.profile import activated
+
+    if server:
+        from cli.lib.server_origin import validate_login_server
+
+        try:
+            server = validate_login_server(server)
+        except ValueError as e:
+            typer.echo(f"Invalid --server: {e}", err=True)
+            raise typer.Exit(1)
 
     switched_to = choose_login_profile(server, replace)
     with activated(switched_to) if switched_to else nullcontext():
@@ -787,7 +798,7 @@ def auth_status(as_json: bool = typer.Option(False, "--json", help="Machine-read
     """
     from cli.profile import active_profile
 
-    payload = {**_auth_status_payload(), "profile": active_profile()}
+    payload = {**_auth_status_payload(), "profile": active_profile(), "server": resolve_server_url(None)}
     if as_json:
         import json as _json
 

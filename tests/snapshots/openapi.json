@@ -15803,6 +15803,28 @@
       },
       "AuthorizeLoopbackRequest": {
         "properties": {
+          "code_challenge": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Code Challenge"
+          },
+          "code_challenge_method": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Code Challenge Method"
+          },
           "port": {
             "title": "Port",
             "type": "integer"
@@ -86470,6 +86492,17 @@
           "code": {
             "title": "Code",
             "type": "string"
+          },
+          "code_verifier": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Code Verifier"
           },
           "name": {
             "anyOf": [
@@ -179687,7 +179720,7 @@
     },
     "/cli/auth/exchange": {
       "post": {
-        "description": "Trade a single-use code for a real Personal Access Token.\n\nNo session required \u2014 the code itself is the bearer of authority, and it\nwas minted only after an authenticated browser confirmation.",
+        "description": "Trade a single-use code for a real Personal Access Token.\n\nNo session required \u2014 the code itself is the bearer of authority, and it\nwas minted only after an authenticated browser confirmation. A browser\nlogin code is redeemable only together with the PKCE ``code_verifier``\nwhose S256 challenge it was minted for; a setup code is redeemable only\nwithout one.",
         "operationId": "exchange_cli_auth_exchange_post",
         "requestBody": {
           "content": {
@@ -179779,7 +179812,7 @@
     },
     "/cli/auth/start": {
       "post": {
-        "description": "Mint a single-use code and return the CLI loopback URL that carries it.",
+        "description": "Mint a single-use code bound to a PKCE challenge and return the CLI loopback URL that carries it.",
         "operationId": "confirm_cli_auth_start_post",
         "parameters": [
           {

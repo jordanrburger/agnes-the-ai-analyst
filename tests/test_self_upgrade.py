@@ -492,6 +492,56 @@ def test_classify_editable_wins(monkeypatch):
     assert su._classify_install_method() == ("editable", {})
 
 
+def _as_app_bundle(monkeypatch, tmp_path):
+    prefix = tmp_path / "bundle"
+    prefix.mkdir()
+    (prefix / "agnes-app-bundle.json").write_text("{}")
+    monkeypatch.setattr("cli.commands.self_upgrade.sys.prefix", str(prefix))
+
+
+@pytest.mark.no_routing_override
+def test_app_bundle_marker_wins_the_classification(monkeypatch, tmp_path):
+    from cli.commands import self_upgrade as su
+
+    monkeypatch.setattr("cli.commands.self_upgrade._is_editable_install", lambda: True)
+    _as_app_bundle(monkeypatch, tmp_path)
+    assert su._classify_install_method() == ("app-bundle", {})
+
+
+@pytest.mark.parametrize("flags", [[], ["--force"], ["--quiet"]])
+def test_app_bundle_is_never_upgraded_by_self_upgrade(monkeypatch, tmp_path, flags):
+    _as_app_bundle(monkeypatch, tmp_path)
+    with (
+        patch("cli.commands.self_upgrade.check", return_value=_outdated_info()),
+        patch("cli.commands.self_upgrade.subprocess.run") as mock_run,
+        patch("cli.commands.self_upgrade._install_with_uv") as mock_uv,
+        patch("cli.commands.self_upgrade._install_with_pip") as mock_pip,
+    ):
+        result = runner.invoke(app, ["self-upgrade", *flags])
+    assert result.exit_code == 0, result.output
+    mock_run.assert_not_called()
+    mock_uv.assert_not_called()
+    mock_pip.assert_not_called()
+    if "--quiet" not in flags:
+        assert "update the app" in result.output
+
+
+def test_app_bundle_install_boundary_reports_a_typed_skip(monkeypatch, tmp_path):
+    from cli.commands import self_upgrade as su
+    from cli.commands.update import _step_cli
+
+    _as_app_bundle(monkeypatch, tmp_path)
+    assert su._do_install_with_smoke_and_rollback(_outdated_info(), quiet=True, force=True) == su._INSTALL_APP_BUNDLE
+
+    report = []
+    with patch("cli.commands.self_upgrade.check", return_value=_outdated_info()):
+        _step_cli(quiet=True, report=report)
+    assert len(report) == 1
+    assert report[0]["stage"] == "cli"
+    assert report[0]["status"] == "skipped"
+    assert report[0]["reason"] == "app_bundle"
+
+
 def test_self_upgrade_refuses_editable(monkeypatch):
     """An editable install is refused: exit 1, no install subprocess runs."""
     with (
