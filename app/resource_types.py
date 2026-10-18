@@ -534,8 +534,9 @@ def _memory_item_blocks() -> list[Block]:
     a per-group grant on a single memory item. Empty while corporate memory
     is off or on the DuckDB backend."""
     from src.corporate_memory.domain_items import active_items
+    from src.corporate_memory.scope import MemoryReader
 
-    rows = active_items()
+    rows = active_items(MemoryReader.organisation())
     if not rows:
         return []
     rows = sorted(rows, key=lambda r: r.get("title") or r["id"])

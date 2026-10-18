@@ -19,7 +19,7 @@ from typing import Literal
 
 import duckdb
 from fastapi import APIRouter, Depends, HTTPException, Query
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from app.api.table_docs import TableGotcha, normalize_gotchas, normalize_platforms
 from app.auth.access import _allowed_ids_for_user, can_access, is_unrestricted_admin, is_user_admin
@@ -52,7 +52,8 @@ class MemoryDomainItemSummary(BaseModel):
     content: str | None = None
     status: str | None = None
     revision: int | None = None
-    audience: str | None = None
+    scope: str | None = None
+    audience: str | None = Field(None, description="Deprecated: the same value as scope; removed in the next release.")
 
 
 class MemoryDomainDetailResponse(BaseModel):
@@ -348,7 +349,8 @@ def domain_detail_payload(domain_id: str, user, conn=None) -> dict | None:
             "content": item.get("statement"),
             "status": item.get("status"),
             "revision": item.get("revision"),
-            "audience": item.get("audience"),
+            "scope": item.get("scope"),
+            "audience": item.get("scope"),
         }
         for item in sorted(
             items_in_domain(domain_id, domain_item_audience(user, conn)),

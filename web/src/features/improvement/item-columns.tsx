@@ -10,10 +10,6 @@ export const ITEM_VIEWS: readonly { id: ItemView; label: string }[] = [
   { id: 'retired', label: 'Retired' },
 ]
 
-export function audienceLabel(audience: string): string {
-  return audience === 'all' ? 'Everyone' : audience
-}
-
 export function domainNames(domains: Domain[], ids: readonly string[]): string {
   const names = new Map(domains.map((d) => [d.id, d.name]))
   return ids.map((id) => names.get(id) ?? id).join(', ')
