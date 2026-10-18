@@ -8,7 +8,7 @@ import sqlalchemy as sa
 pytestmark = pytest.mark.pg
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-_THIS = "0351_memory_notes"
+_THIS = "0352_memory_notes"
 
 
 def _cfg(db_url: str):

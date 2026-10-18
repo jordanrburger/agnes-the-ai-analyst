@@ -1,7 +1,7 @@
 """drop agent_memories: every note now lives in memory_items
 
-Revision ID: 0352_drop_agent_memories
-Revises: 0351_memory_notes
+Revision ID: 0353_drop_agent_memories
+Revises: 0352_memory_notes
 Create Date: 2026-10-18
 """
 
@@ -12,8 +12,8 @@ from collections.abc import Sequence
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = "0352_drop_agent_memories"
-down_revision: str | Sequence[str] | None = "0351_memory_notes"
+revision: str = "0353_drop_agent_memories"
+down_revision: str | Sequence[str] | None = "0352_memory_notes"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

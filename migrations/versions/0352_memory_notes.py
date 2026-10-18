@@ -1,7 +1,7 @@
 """memory notes: every notebook note becomes a memory item in a personal or agent scope
 
-Revision ID: 0351_memory_notes
-Revises: 0350_memory_scope
+Revision ID: 0352_memory_notes
+Revises: 0351_decision_requests
 Create Date: 2026-10-18
 """
 
@@ -12,8 +12,8 @@ from collections.abc import Sequence
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = "0351_memory_notes"
-down_revision: str | Sequence[str] | None = "0350_memory_scope"
+revision: str = "0352_memory_notes"
+down_revision: str | Sequence[str] | None = "0351_decision_requests"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
