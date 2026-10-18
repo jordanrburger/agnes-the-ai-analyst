@@ -464,39 +464,19 @@ struct ChannelView: View {
     .frame(maxWidth: .infinity, alignment: .leading)
   }
 
-  private static let composerLineHeight: CGFloat = 18
-  private static let composerMinLines: CGFloat = 2
-  private static let composerMaxLines: CGFloat = 8
 
   private var composer: some View {
     VStack(alignment: .leading, spacing: 4) {
-      ZStack(alignment: .topLeading) {
-        Text(model.draft.isEmpty ? " " : model.draft + " ")
-          .font(AgnesTheme.font(size: 14))
-          .padding(.horizontal, 5)
-          .lineLimit(Int(Self.composerMaxLines))
-          .fixedSize(horizontal: false, vertical: true)
-          .frame(
-            maxWidth: .infinity,
-            minHeight: Self.composerLineHeight * Self.composerMinLines, alignment: .topLeading
-          )
-          .hidden()
-          .accessibilityHidden(true)
-        if model.draft.isEmpty {
-          Text(Vocabulary.channelsWriteMessage)
-            .font(AgnesTheme.font(size: 14))
-            .foregroundStyle(AgnesTheme.textDisabled)
-            .padding(.horizontal, 5)
-            .allowsHitTesting(false)
-        }
-        TextEditor(text: $model.draft)
-          .font(AgnesTheme.font(size: 14))
-          .foregroundStyle(AgnesTheme.text)
-          .scrollContentBackground(.hidden)
-          .focused($isComposerFocused)
-          .frame(maxHeight: Self.composerLineHeight * Self.composerMaxLines)
-          .accessibilityLabel(Vocabulary.channelsWriteMessage)
-      }
+      TextField(Vocabulary.channelsWriteMessage, text: $model.draft, axis: .vertical)
+        .textFieldStyle(.plain)
+        .font(AgnesTheme.font(size: 14))
+        .foregroundStyle(AgnesTheme.text)
+        .lineLimit(2...8)
+        .focused($isComposerFocused)
+        .onSubmit { Task { await model.send() } }
+        .padding(.horizontal, 5)
+        .padding(.top, 4)
+        .accessibilityLabel(Vocabulary.channelsWriteMessage)
       HStack(alignment: .center, spacing: 10) {
         if model.channel?.agentSlug?.isEmpty == false {
           Toggle(isOn: $model.askAgent) {
