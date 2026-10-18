@@ -2,6 +2,7 @@ import XCTest
 
 @testable import AgnesDesktop
 
+@MainActor
 final class ConnectLinkModelTests: XCTestCase {
   private func status(_ json: String) throws -> AuthStatus {
     try AgnesCLIOutputParser.parseAuthStatus(json)
@@ -44,5 +45,54 @@ final class ConnectLinkModelTests: XCTestCase {
       ConnectLinkModel.decide(
         origin: proposed, status: try status(#"{"signed_in": false}"#), accountLabel: ""),
       .cliTooOld)
+  }
+
+  func testALinkArrivingDuringAnAccountRefreshIsKeptAndShownOnceItEnds() async throws {
+    let executable = URL(fileURLWithPath: "/tmp/agnes")
+    let cli = ChatTestCLI()
+    cli.whoamiResult = .failure(
+      AgnesCLIError.typed(code: "not_signed_in", message: "Not signed in."))
+    cli.authStatusResult = .success(try status(#"{"signed_in": false, "server": null}"#))
+    let account = AccountModel(cli: cli)
+    let connect = ConnectLinkModel(account: account)
+    cli.blockNext("whoami")
+
+    let refresh = Task { await account.refresh(executable: executable) }
+    await cli.waitUntilBlocked("whoami")
+    XCTAssertTrue(account.isBusy)
+
+    let first = try XCTUnwrap(URL(string: "agnes://connect?server=https%3A%2F%2Fa.example.com"))
+    let second = try XCTUnwrap(URL(string: "agnes://connect?server=https%3A%2F%2Fb.example.com"))
+    await connect.receive(first, executable: executable)
+    await connect.receive(second, executable: executable)
+    XCTAssertNil(connect.proposal)
+
+    cli.resume("whoami")
+    await refresh.value
+    await waitUntil({ connect.proposal != nil }, "the pending link is evaluated after the refresh")
+    XCTAssertEqual(connect.proposal, .connect(try origin("https://b.example.com")))
+  }
+
+  func testCancelDropsAPendingLink() async throws {
+    let executable = URL(fileURLWithPath: "/tmp/agnes")
+    let cli = ChatTestCLI()
+    cli.whoamiResult = .failure(
+      AgnesCLIError.typed(code: "not_signed_in", message: "Not signed in."))
+    cli.authStatusResult = .success(try status(#"{"signed_in": false, "server": null}"#))
+    let account = AccountModel(cli: cli)
+    let connect = ConnectLinkModel(account: account)
+    cli.blockNext("whoami")
+
+    let refresh = Task { await account.refresh(executable: executable) }
+    await cli.waitUntilBlocked("whoami")
+    await connect.receive(
+      try XCTUnwrap(URL(string: "agnes://connect?server=https%3A%2F%2Fa.example.com")),
+      executable: executable)
+    connect.cancel()
+
+    cli.resume("whoami")
+    await refresh.value
+    for _ in 0..<50 { await Task.yield() }
+    XCTAssertNil(connect.proposal)
   }
 }

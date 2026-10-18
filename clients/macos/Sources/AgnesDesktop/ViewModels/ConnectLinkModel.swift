@@ -40,6 +40,8 @@ public final class ConnectLinkModel: ObservableObject {
   private var isEvaluating = false
   private var profile: String?
   private var signInTask: Task<Void, Never>?
+  private var pendingLink: (url: URL, executable: URL?)?
+  private var pendingTask: Task<Void, Never>?
 
   public init(account: AccountModel) {
     self.account = account
@@ -65,7 +67,29 @@ public final class ConnectLinkModel: ObservableObject {
   }
 
   public func receive(_ url: URL, executable: URL?) async {
-    guard !isWaiting, !isEvaluating, !account.isBusy else { return }
+    guard !isWaiting, !isEvaluating else { return }
+    if account.isBusy {
+      pendingLink = (url, executable)
+      waitForIdleAccount()
+      return
+    }
+    await process(url, executable: executable)
+  }
+
+  private func waitForIdleAccount() {
+    guard pendingTask == nil else { return }
+    pendingTask = Task { [weak self] in
+      guard let self else { return }
+      for await busy in self.account.$isBusy.values where !busy { break }
+      self.pendingTask = nil
+      guard !Task.isCancelled, let link = self.pendingLink else { return }
+      self.pendingLink = nil
+      guard !self.isWaiting, !self.isEvaluating else { return }
+      await self.process(link.url, executable: link.executable)
+    }
+  }
+
+  private func process(_ url: URL, executable: URL?) async {
     failure = nil
     proposalChanged = false
     guard case .success(let origin) = ConnectLink.parse(url) else {
@@ -112,6 +136,9 @@ public final class ConnectLinkModel: ObservableObject {
   }
 
   public func cancel() {
+    pendingLink = nil
+    pendingTask?.cancel()
+    pendingTask = nil
     signInTask?.cancel()
     proposal = nil
     proposalChanged = false

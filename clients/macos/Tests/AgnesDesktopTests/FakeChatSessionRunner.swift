@@ -736,6 +736,7 @@ final class ChatTestCLI: AgnesCLIProviding, @unchecked Sendable {
   func version(executable: URL) async throws -> String { versionResult }
   func whoami(executable: URL) async throws -> AccountIdentity {
     lock.withLock { _whoamiCallCount += 1 }
+    await gate("whoami")
     return try whoamiResult.get()
   }
   func status(executable: URL) async throws -> CLIStatusReport {
