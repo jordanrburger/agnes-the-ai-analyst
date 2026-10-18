@@ -24,8 +24,10 @@
   (`400 agent_not_ready_to_publish`); a shared agent can't go back to draft
   (`409 agent_is_shared`). A group an admin added to someone else's agent stays
   locked for its owner, and a declined share keeps the admin's reason.
-- Admin › Agents describes each agent with the same status and reach words as
-  the agent pages, and counts agent and template share requests together.
+- **Admin › Agents** reads each agent's status, reach and sharing with the
+  same words as the agent pages, explains why an agent failed, offers
+  **Transfer ownership…**, and Requests counts agent and template share
+  requests together, naming the people a group would give access to.
 
 ### Removed
 - **BREAKING:** `POST /api/chat/agents/{agent_ref}/conversation/fresh` and
