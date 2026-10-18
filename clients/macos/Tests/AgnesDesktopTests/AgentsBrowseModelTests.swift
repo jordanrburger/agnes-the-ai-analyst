@@ -27,6 +27,16 @@ final class AgentsBrowseModelTests: XCTestCase {
   }
 
   /// Spec 3.4: Chat "only when the agent has a usable slug".
+  func testServerShapedCardsReadOwnershipAndCountsFromTheNestedCard() throws {
+    let cards = try AgnesCLIOutputParser.parseAgentCards(
+      CLIFixture.text("handauthored_agent_list_server_shape"))
+
+    XCTAssertEqual(cards.map(\.ownership.kind), ["default", "mine"])
+    XCTAssertEqual(cards[1].counts.knowledge, 2)
+    XCTAssertEqual(cards[1].counts.tools, 3)
+    XCTAssertEqual(cards.first { $0.ownership.kind == "default" }?.slug, "default")
+  }
+
   func testChatIsOfferedOnlyWithASlug() throws {
     let all = try cards()
     XCTAssertTrue(all[0].canChat)

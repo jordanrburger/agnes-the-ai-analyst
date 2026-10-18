@@ -140,14 +140,19 @@ public struct AgentCard: Decodable, Equatable, Sendable, Identifiable {
 
   public init(from decoder: Decoder) throws {
     let c = try decoder.container(keyedBy: CodingKeys.self)
+    let card = try? c.nestedContainer(keyedBy: CodingKeys.self, forKey: .card)
+    func cardFirst<T: Decodable>(_ key: CodingKeys, _ fallback: T) -> T {
+      if let card, let value = try? card.decodeIfPresent(T.self, forKey: key) { return value }
+      return c.value(key, default: fallback)
+    }
     id = try c.requiredID(.id)
     slug = try? c.decodeIfPresent(String.self, forKey: .slug)
     name = try? c.decodeIfPresent(String.self, forKey: .name)
-    statusRaw = c.value(.status, default: "draft")
-    role = try? c.decodeIfPresent(String.self, forKey: .role)
-    counts = c.value(.counts, default: .empty)
-    ownership = c.value(.ownership, default: .empty)
-    management = c.value(.management, default: .empty)
+    statusRaw = cardFirst(.status, "draft")
+    role = cardFirst(.role, String?.none)
+    counts = cardFirst(.counts, AgentCounts.empty)
+    ownership = cardFirst(.ownership, AgentOwnership.empty)
+    management = cardFirst(.management, AgentManagement.empty)
     initials = (try? c.decodeIfPresent(String.self, forKey: .initials)).flatMap {
       $0.isEmpty ? nil : $0
     }
@@ -160,7 +165,7 @@ public struct AgentCard: Decodable, Equatable, Sendable, Identifiable {
   }
 
   enum CodingKeys: String, CodingKey {
-    case id, slug, name, status, role, counts, ownership, management, initials
+    case id, slug, name, status, role, counts, ownership, management, initials, card
   }
 }
 
