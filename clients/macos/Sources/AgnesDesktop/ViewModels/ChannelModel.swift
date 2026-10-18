@@ -43,8 +43,11 @@ public final class ChannelModel: ObservableObject {
   private let cli: any AgnesCLIProviding
   private let scheduler: any RefreshScheduling
   private let clock: () -> Date
+  private let probe: CLIFeatureProbe
   private var executable: URL?
   private var generation = 0
+  private var visit = 0
+  private var immediatePollTask: Task<Void, Never>?
   private var fetchedTo = 0
   private var trackedTurnID: String?
   private var trackedSince: Date?
@@ -62,11 +65,13 @@ public final class ChannelModel: ObservableObject {
   public init(
     cli: any AgnesCLIProviding = AgnesCLIClient(),
     scheduler: any RefreshScheduling = SystemRefreshScheduler(),
-    clock: @escaping () -> Date = Date.init
+    clock: @escaping () -> Date = Date.init,
+    probe: CLIFeatureProbe = .shared
   ) {
     self.cli = cli
     self.scheduler = scheduler
     self.clock = clock
+    self.probe = probe
   }
 
   public var selectedThread: ChannelThread? {
@@ -257,7 +262,11 @@ public final class ChannelModel: ObservableObject {
 
   public func toggleDoneThreads() async {
     showsDoneThreads.toggle()
-    guard showsDoneThreads, let channelID, let executable else { return }
+    guard showsDoneThreads else {
+      doneThreads = nil
+      return
+    }
+    guard let channelID, let executable else { return }
     let gen = generation
     topicError = nil
     do {
@@ -299,13 +308,15 @@ public final class ChannelModel: ObservableObject {
     }
   }
 
-  private func fetchNew(executable: URL, generation gen: Int) async throws {
+  private func fetchNew(
+    executable: URL, generation gen: Int, isCurrent: @escaping @MainActor () -> Bool = { true }
+  ) async throws {
     guard let threadID else { return }
     var more = true
     while more {
       let page = try await cli.channelMessages(
         executable: executable, threadID: threadID, afterSeq: fetchedTo, limit: Self.fetchLimit)
-      guard gen == generation else { return }
+      guard gen == generation, isCurrent() else { return }
       apply(page: page)
       more = page.hasMore && !page.messages.isEmpty
     }
@@ -352,16 +363,21 @@ public final class ChannelModel: ObservableObject {
     guard !isPolling, lockedReason == nil, threadID != nil, let executable else { return }
     isPolling = true
     let gen = generation
+    let visitAtStart = visit
+    let isCurrent: @MainActor () -> Bool = { [weak self] in
+      guard let self else { return false }
+      return gen == self.generation && visitAtStart == self.visit
+    }
     defer { if gen == generation { isPolling = false } }
     do {
-      try await fetchNew(executable: executable, generation: gen)
-      guard gen == generation else { return }
+      try await fetchNew(executable: executable, generation: gen, isCurrent: isCurrent)
+      guard isCurrent() else { return }
       pollFailures = 0
       showsRefreshNotice = false
     } catch is CancellationError {
       return
     } catch {
-      guard gen == generation else { return }
+      guard isCurrent() else { return }
       if handleLock(error) { return }
       pollFailures += 1
       if pollFailures >= Self.pollFailuresBeforeNotice {
@@ -369,6 +385,7 @@ public final class ChannelModel: ObservableObject {
         if trackedTurnID == nil { runningTurn = nil }
       }
     }
+    guard isCurrent() else { return }
     await checkTrackedTurn(executable: executable, generation: gen)
   }
 
@@ -435,12 +452,15 @@ public final class ChannelModel: ObservableObject {
     let ask = ChannelComposer.asksAgent(
       text: text, agentSlug: channel?.agentSlug, askToggle: askAgent && askBlockedReason == nil)
     let gen = generation
+    let seqBeforeSend = max(fetchedTo, messages.last?.seq ?? 0)
     isSending = true
     actionError = nil
     defer { if gen == generation { isSending = false } }
+    let viaFile = await probe.availability(.channelPostFile, executable: executable, cli: cli) == .available
+    guard gen == generation else { return }
     do {
       let result = try await cli.postChannelMessage(
-        executable: executable, threadID: threadID, text: text, ask: ask)
+        executable: executable, threadID: threadID, text: text, ask: ask, viaFile: viaFile)
       guard gen == generation else { return }
       clearSubmitted(submitted)
       if let message = result.message { merge([message]) }
@@ -461,12 +481,35 @@ public final class ChannelModel: ObservableObject {
       guard gen == generation else { return }
       if (error as? AgnesCLIError)?.isAuthenticationFailure == true {
         onAuthenticationFailure?(error)
+        actionError = Vocabulary.channelsSendFailed
+        return
       }
       if case .typed(let code, _) = error as? AgnesCLIError, let known = ChannelText.knownReason(code) {
         actionError = Vocabulary.channelsNotPosted(reason: known)
-      } else {
-        actionError = Vocabulary.channelsSendFailed
+        return
       }
+      await resolveUncertainPost(
+        text: text, submitted: submitted, after: seqBeforeSend, executable: executable, generation: gen)
+    }
+  }
+
+  private func resolveUncertainPost(
+    text: String, submitted: String, after seq: Int, executable: URL, generation gen: Int
+  ) async {
+    try? await fetchNew(executable: executable, generation: gen)
+    guard gen == generation else { return }
+    let viewer = channel?.viewerUserID
+    let landed = messages.contains {
+      $0.seq > seq && $0.authorKind == .person && viewer != nil && $0.authorUserID == viewer
+        && $0.body == text
+    }
+    if landed {
+      clearSubmitted(submitted)
+      actionError = nil
+      fastUntil = clock().addingTimeInterval(Self.fastPollWindow)
+      restartPolling()
+    } else {
+      actionError = Vocabulary.channelsMayHavePosted
     }
   }
 
@@ -566,8 +609,9 @@ public final class ChannelModel: ObservableObject {
     isVisible = visible
     if visible {
       restartPolling()
-      Task { await poll() }
+      immediatePollTask = Task { [weak self] in await self?.poll() }
     } else {
+      visit += 1
       stopPolling()
       seenThrough = 0
     }
@@ -639,6 +683,8 @@ public final class ChannelModel: ObservableObject {
   }
 
   private func stopPolling() {
+    immediatePollTask?.cancel()
+    immediatePollTask = nil
     pollTask?.cancel()
     pollTask = nil
   }

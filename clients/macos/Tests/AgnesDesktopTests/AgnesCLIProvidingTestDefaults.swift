@@ -157,7 +157,9 @@ extension AgnesCLIProviding {
   func channelMessages(executable: URL, threadID: String, afterSeq: Int, limit: Int) async throws
     -> ChannelMessagePage
   { ChannelMessagePage(messages: []) }
-  func postChannelMessage(executable: URL, threadID: String, text: String, ask: Bool) async throws
+  func postChannelMessage(
+    executable: URL, threadID: String, text: String, ask: Bool, viaFile: Bool
+  ) async throws
     -> ChannelPostResult
   { throw AgnesCLIError.invalidJSON("not used") }
   func markChannelThreadRead(executable: URL, threadID: String, seq: Int) async throws

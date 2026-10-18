@@ -774,6 +774,7 @@ public enum Vocabulary {
   public static func channelsNotPosted(reason: CustomStringConvertible) -> String {
     "Your message was not posted. \(reason)"
   }
+  public static let channelsMayHavePosted = "Your message may have been posted. Check the team topic before you send it again."
 
   /// Spec section 4: the registry a review reads on every addition.
   public static let exceptions: [VocabularyException] = [
@@ -1164,5 +1165,6 @@ public enum Vocabulary {
     VocabularyException(key: "channels.cli_update", text: "Update the Agnes CLI to open channels in the app.", rationale: "Shown only by the desktop when the installed CLI predates `agnes channel`; the web has no CLI."),
     VocabularyException(key: "rail.channels_error", text: "Channels could not be loaded.", rationale: "The web's rail drops a failed channel list silently; the desktop says so, like its Agents section."),
     VocabularyException(key: "channels.not_posted", text: "Your message was not posted. {reason}", rationale: "The web keeps the text in the box and shows only the reason; the desktop says outright that nothing was stored, so a refusal is never mistaken for a posted message."),
+    VocabularyException(key: "channels.may_have_posted", text: "Your message may have been posted. Check the team topic before you send it again.", rationale: "The web posts over one HTTP request and learns the outcome; the desktop posts through a CLI process whose answer can be lost after the server stored the message, so it says the outcome is unknown instead of resending."),
   ]
 }

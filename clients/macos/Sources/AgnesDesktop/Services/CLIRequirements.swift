@@ -107,6 +107,7 @@ public enum CLIFeature: String, CaseIterable, Sendable {
   case newChatSession
   case artifacts
   case channels
+  case channelPostFile
 
   public var probePath: [String] {
     switch self {
@@ -116,6 +117,7 @@ public enum CLIFeature: String, CaseIterable, Sendable {
     case .newChatSession: ["chat"]
     case .artifacts: ["artifact", "list"]
     case .channels: ["channel", "rail"]
+    case .channelPostFile: ["channel", "post"]
     }
   }
 
@@ -126,6 +128,9 @@ public enum CLIFeature: String, CaseIterable, Sendable {
     case .artifacts:
       return try await cli.commandHelpText(executable: executable, path: probePath)
         .contains("--envelope")
+    case .channelPostFile:
+      return try await cli.commandHelpText(executable: executable, path: probePath)
+        .contains("--file")
     case .agentConversations, .inbox, .standingInstructions, .channels:
       return try await cli.commandAvailable(executable: executable, path: probePath)
     }

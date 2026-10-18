@@ -145,7 +145,7 @@ agnes channel thread list [--closed] --json -- <channel-id>
 agnes channel thread create --json -- <channel-id> <title>
 agnes channel thread close|reopen --json -- <thread-id>
 agnes channel messages <thread-id> --after-seq N --limit N --json
-agnes channel post --json [--ask] -- <thread-id> <text>
+agnes channel post [--file <0600 temp file>] --json [--ask] -- <thread-id> [<text>]
 agnes channel read <thread-id> --seq N --json
 agnes channel turn [--stop] --json -- <turn-id>
 agnes <command path> --help                          (once per CLI binary, see below)
@@ -371,7 +371,9 @@ A channel view loads `channel show` and the open topics (`channel thread
 list`; Done team topics adds `--closed`). A topic loads its last 100 messages
 (`--after-seq` = message count − 100, pages of 200 until `has_more` is
 false); "Load earlier messages" reads the 100 before the first one shown.
-A failed load of the channel or its topics shows the error with Try again;
+Collapsing Done team topics drops their list, so expanding it again reads
+it fresh. Leaving the channel cancels a refresh still in flight, and its
+answer is discarded. A failed load of the channel or its topics shows the error with Try again;
 "No team topics yet" appears only after a list that loaded empty. A topic
 that another member marks done while it is open stays selected, read-only
 with Reopen, even with Done team topics collapsed.
@@ -400,7 +402,15 @@ person who asked and to owners and managers. A refused post counts as posted
 only when the CLI's error carries the stored message (its `message` object
 with a `seq`): then the message is shown, the draft is cleared and the topic
 says "Your message was posted." with the reason. Any other refusal keeps the
-draft and says the message was not posted. Only the submitted text is
+draft and says the message was not posted. A failure that is not a server
+refusal (a lost answer, a timeout, a crashed process) is uncertain: the app
+re-reads the newest messages at once, and if a message from you with exactly
+the submitted text appeared after the last one it had, the post counts as
+done; otherwise the draft stays with "may have been posted — check before
+sending again". The app never re-sends by itself. When `agnes channel post
+--help` offers `--file`, the text travels in a private (0600) temporary file
+that is deleted after the call, never on the command line; an older CLI
+gets it as an argument. Only the submitted text is
 cleared, so whatever was typed while the post was in flight stays in the box.
 The message box starts at two lines and grows to eight, with the "Ask
 <agent>" choice, the @ hint and the round Send button on one row under it.

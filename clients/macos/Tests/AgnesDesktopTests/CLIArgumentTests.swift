@@ -465,13 +465,13 @@ final class CLIArgumentTests: XCTestCase {
         name: "postChannelMessage(ask: false)",
         expected: ["channel", "post", "--json", "--", "th_1", "-see above"]
       ) {
-        _ = try await $0.postChannelMessage(executable: executable, threadID: "th_1", text: "-see above", ask: false)
+        _ = try await $0.postChannelMessage(executable: executable, threadID: "th_1", text: "-see above", ask: false, viaFile: false)
       },
       Case(
         name: "postChannelMessage(ask: true)",
         expected: ["channel", "post", "--json", "--ask", "--", "th_1", "Totals?"]
       ) {
-        _ = try await $0.postChannelMessage(executable: executable, threadID: "th_1", text: "Totals?", ask: true)
+        _ = try await $0.postChannelMessage(executable: executable, threadID: "th_1", text: "Totals?", ask: true, viaFile: false)
       },
       Case(name: "markChannelThreadRead", expected: ["channel", "read", "th_1", "--seq", "7", "--json"]) {
         _ = try await $0.markChannelThreadRead(executable: executable, threadID: "th_1", seq: 7)

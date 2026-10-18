@@ -118,7 +118,9 @@ public protocol AgnesCLIProviding: Sendable {
     -> ChannelThread
   func channelMessages(executable: URL, threadID: String, afterSeq: Int, limit: Int) async throws
     -> ChannelMessagePage
-  func postChannelMessage(executable: URL, threadID: String, text: String, ask: Bool) async throws
+  func postChannelMessage(
+    executable: URL, threadID: String, text: String, ask: Bool, viaFile: Bool
+  ) async throws
     -> ChannelPostResult
   func markChannelThreadRead(executable: URL, threadID: String, seq: Int) async throws
     -> ChannelReadResult
@@ -822,12 +824,17 @@ public final class AgnesCLIClient: AgnesCLIProviding, @unchecked Sendable {
     return ChannelMessagePage.decode(try AgnesCLIOutputParser.parseValue(output.standardOutput))
   }
 
-  public func postChannelMessage(executable: URL, threadID: String, text: String, ask: Bool)
-    async throws -> ChannelPostResult
-  {
-    var arguments = ["channel", "post", "--json"]
+  public func postChannelMessage(
+    executable: URL, threadID: String, text: String, ask: Bool, viaFile: Bool
+  ) async throws -> ChannelPostResult {
+    var arguments = ["channel", "post"]
+    let file = viaFile ? try PrivateTemporaryFile(contents: Data(text.utf8), suffix: ".txt") : nil
+    defer { file?.remove() }
+    if let file { arguments += ["--file", file.url.path] }
+    arguments.append("--json")
     if ask { arguments.append("--ask") }
-    arguments += ["--", threadID, text]
+    arguments += ["--", threadID]
+    if file == nil { arguments.append(text) }
     let output = try await run(executable: executable, arguments: arguments, acceptingFailure: true)
     guard output.exitCode == 0 else {
       if let refusal = ChannelPostRefusal.decode(output.standardOutput)

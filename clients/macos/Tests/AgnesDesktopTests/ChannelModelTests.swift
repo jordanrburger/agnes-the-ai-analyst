@@ -20,7 +20,10 @@ final class ChannelTestCLI: AgnesCLIProviding, @unchecked Sendable {
   private var _pages: [ChannelMessagePage] = []
   private var _postResult = ChannelPostResult(message: nil, turn: nil)
   private var _turnResults: [Result<ChannelTurn, AgnesCLIError>] = []
-  private var _posts: [(text: String, ask: Bool)] = []
+  private var _posts: [(text: String, ask: Bool, viaFile: Bool)] = []
+  private var _helpText = ""
+  private var _messagesDelay: UInt64 = 0
+  private var _messageCalls = 0
   private var _reads: [Int] = []
   private var _railCalls = 0
 
@@ -62,7 +65,16 @@ final class ChannelTestCLI: AgnesCLIProviding, @unchecked Sendable {
     get { locked { _turnResults } }
     set { locked { _turnResults = newValue } }
   }
-  var posts: [(text: String, ask: Bool)] { locked { _posts } }
+  var posts: [(text: String, ask: Bool, viaFile: Bool)] { locked { _posts } }
+  var messageCalls: Int { locked { _messageCalls } }
+  var helpText: String {
+    get { locked { _helpText } }
+    set { locked { _helpText = newValue } }
+  }
+  var messagesDelay: UInt64 {
+    get { locked { _messagesDelay } }
+    set { locked { _messagesDelay = newValue } }
+  }
   var reads: [Int] { locked { _reads } }
   var railCalls: Int { locked { _railCalls } }
 
@@ -83,6 +95,7 @@ final class ChannelTestCLI: AgnesCLIProviding, @unchecked Sendable {
   ) async throws -> ConversationPage { ConversationPage(rows: [], nextCursor: nil) }
   func listAgents(executable: URL) async throws -> [AgentRow] { [] }
   func commandAvailable(executable: URL, path: [String]) async throws -> Bool { available }
+  func commandHelpText(executable: URL, path: [String]) async throws -> String { helpText }
   func notifications(executable: URL, section: InboxSection, before: String?, limit: Int)
     async throws -> NotificationPage
   { NotificationPage(items: [], nextCursor: nil) }
@@ -107,18 +120,25 @@ final class ChannelTestCLI: AgnesCLIProviding, @unchecked Sendable {
   func channelMessages(executable: URL, threadID: String, afterSeq: Int, limit: Int) async throws
     -> ChannelMessagePage
   {
-    locked {
+    let delay = locked { () -> UInt64 in
+      _messageCalls += 1
+      return _messagesDelay
+    }
+    if delay > 0 { try? await Task.sleep(nanoseconds: delay) }
+    return locked {
       guard !_pages.isEmpty else { return ChannelMessagePage(messages: []) }
       return _pages.count > 1 ? _pages.removeFirst() : _pages[0]
     }
   }
-  func postChannelMessage(executable: URL, threadID: String, text: String, ask: Bool) async throws
+  func postChannelMessage(
+    executable: URL, threadID: String, text: String, ask: Bool, viaFile: Bool
+  ) async throws
     -> ChannelPostResult
   {
     let delay = postDelay
     if delay > 0 { try? await Task.sleep(nanoseconds: delay) }
     let (result, error) = locked { () -> (ChannelPostResult, Error?) in
-      _posts.append((text, ask))
+      _posts.append((text, ask, viaFile))
       return (_postResult, _postError)
     }
     if let error { throw error }
@@ -295,7 +315,7 @@ final class ChannelModelTests: XCTestCase {
       #"{"error": "channel_thread_busy", "message": {"id": "m5", "seq": 5, "author_kind": "person", "body": "hi"}}"#
     let client = AgnesCLIClient(runner: runner)
     do {
-      _ = try await client.postChannelMessage(executable: executable, threadID: "th_1", text: "hi", ask: true)
+      _ = try await client.postChannelMessage(executable: executable, threadID: "th_1", text: "hi", ask: true, viaFile: false)
       XCTFail("a refused post must throw")
     } catch let refusal as ChannelPostRefusal {
       XCTAssertEqual(refusal.code, "channel_thread_busy")
@@ -306,7 +326,7 @@ final class ChannelModelTests: XCTestCase {
 
     runner.stdout = #"{"error": "channel_sealed", "message": "channel_sealed"}"#
     do {
-      _ = try await client.postChannelMessage(executable: executable, threadID: "th_1", text: "hi", ask: true)
+      _ = try await client.postChannelMessage(executable: executable, threadID: "th_1", text: "hi", ask: true, viaFile: false)
       XCTFail("a refused post must throw")
     } catch let error as AgnesCLIError {
       XCTAssertEqual(error, .typed(code: "channel_sealed", message: "channel_sealed"))
@@ -356,5 +376,93 @@ final class ChannelModelTests: XCTestCase {
     XCTAssertNil(model.listingError)
     XCTAssertTrue(model.hasLoadedThreads)
     XCTAssertTrue(model.openThreads.isEmpty)
+  }
+
+  private func mine(_ seq: Int, _ body: String) -> ChannelMessage {
+    ChannelMessage(seq: seq, authorKind: .person, authorUserID: "me", authorName: "Me", body: body)
+  }
+
+  func testALostAnswerIsResolvedFromTheTopicAndNeverResent() async {
+    let cli = ChannelTestCLI()
+    cli.pages = [
+      ChannelMessagePage(messages: [message(1)], lastSeq: 1),
+      ChannelMessagePage(messages: [mine(2, "Totals?")], lastSeq: 2),
+    ]
+    let model = await openedModel(cli)
+    cli.postError = AgnesCLIError.commandFailed(exitCode: 1, standardError: "timed out")
+    model.draft = "Totals?"
+    await model.send()
+    XCTAssertEqual(cli.posts.count, 1)
+    XCTAssertEqual(model.draft, "")
+    XCTAssertNil(model.actionError)
+
+    cli.pages = [ChannelMessagePage(messages: [], lastSeq: 2)]
+    model.draft = "Second question?"
+    await model.send()
+    XCTAssertEqual(cli.posts.count, 2)
+    XCTAssertEqual(model.draft, "Second question?")
+    XCTAssertEqual(model.actionError, Vocabulary.channelsMayHavePosted)
+  }
+
+  func testCollapsingDoneTopicsDropsTheirCache() async {
+    let cli = ChannelTestCLI()
+    cli.pages = [ChannelMessagePage(messages: [message(1)], lastSeq: 1)]
+    let model = await openedModel(cli)
+    cli.threads = [
+      ChannelThread(id: "th_1", title: "Open", messageCount: 1),
+      ChannelThread(id: "th_2", title: "Done", closedAt: "2026-10-18T10:00:00Z"),
+    ]
+    await model.toggleDoneThreads()
+    XCTAssertEqual(model.doneThreads?.map(\.id), ["th_2"])
+    await model.toggleDoneThreads()
+    XCTAssertNil(model.doneThreads)
+
+    cli.threads = [
+      ChannelThread(id: "th_1", title: "Open", messageCount: 1),
+      ChannelThread(id: "th_2", title: "Reopened"),
+    ]
+    await model.toggleDoneThreads()
+    XCTAssertEqual(model.doneThreads?.map(\.id), [])
+    XCTAssertEqual(model.openThreads.map(\.id), ["th_1", "th_2"])
+  }
+
+  func testAFetchStillRunningWhenTheViewLeavesPublishesNothing() async {
+    let cli = ChannelTestCLI()
+    cli.pages = [ChannelMessagePage(messages: [message(1)], lastSeq: 1)]
+    let model = await openedModel(cli)
+    cli.pages = [ChannelMessagePage(messages: [message(1), message(2)], lastSeq: 2)]
+    cli.messagesDelay = 100_000_000
+    let callsBefore = cli.messageCalls
+    model.setVisible(true)
+    await waitUntil { cli.messageCalls > callsBefore }
+    model.setVisible(false)
+    try? await Task.sleep(nanoseconds: 250_000_000)
+    XCTAssertEqual(model.messages.map(\.seq), [1])
+  }
+
+  func testThePostTextTravelsInAPrivateFileWhenTheCLIAcceptsOne() async throws {
+    let cli = ChannelTestCLI()
+    cli.pages = [ChannelMessagePage(messages: [message(1)], lastSeq: 1)]
+    cli.helpText = "Usage: agnes channel post [OPTIONS] THREAD_ID [TEXT]\n  --file PATH"
+    let model = ChannelModel(cli: cli, scheduler: ParkedScheduler(), probe: CLIFeatureProbe())
+    cli.threads = [ChannelThread(id: "th_1", title: "AWS vs GCP", messageCount: 1)]
+    await model.open(channelID: "ch_1", executable: executable)
+    model.draft = "Board numbers"
+    await model.send()
+    XCTAssertEqual(cli.posts.map(\.viaFile), [true])
+
+    for exitCode: Int32 in [0, 1] {
+      let runner = RecordingProcessRunner()
+      runner.exitCode = exitCode
+      runner.stdout = exitCode == 0 ? #"{"message": null, "turn": null}"# : #"{"error": "boom", "message": "boom"}"#
+      let client = AgnesCLIClient(runner: runner)
+      _ = try? await client.postChannelMessage(
+        executable: executable, threadID: "th_1", text: "Board numbers", ask: false, viaFile: true)
+      let arguments = try XCTUnwrap(runner.invocations.first)
+      XCTAssertFalse(arguments.contains("Board numbers"))
+      let index = try XCTUnwrap(arguments.firstIndex(of: "--file"))
+      XCTAssertFalse(FileManager.default.fileExists(atPath: arguments[index + 1]))
+      XCTAssertEqual(Array(arguments.suffix(2)), ["--", "th_1"])
+    }
   }
 }
