@@ -17,6 +17,24 @@ final class ArtifactsTestCLI: AgnesCLIProviding, @unchecked Sendable {
   private var _commentsOpen = true
   private var _mayComment = true
   private var _posts = 0
+  private var _commentCalls = 0
+  private var _holdCommentCall: Int?
+  private var _heldComments: CheckedContinuation<Void, Never>?
+  private var _commentThreadIDs: [String] = []
+
+  var commentThreadIDs: [String] {
+    get { lock.withLock { _commentThreadIDs } }
+    set { lock.withLock { _commentThreadIDs = newValue } }
+  }
+  var isHoldingComments: Bool { lock.withLock { _heldComments != nil } }
+  func holdCommentCall(_ number: Int) { lock.withLock { _holdCommentCall = number } }
+  func releaseComments() {
+    let held = lock.withLock { () -> CheckedContinuation<Void, Never>? in
+      defer { _heldComments = nil }
+      return _heldComments
+    }
+    held?.resume()
+  }
 
   func fail(_ command: String, with error: AgnesCLIError?) {
     lock.withLock { _failure[command] = error }
@@ -38,8 +56,20 @@ final class ArtifactsTestCLI: AgnesCLIProviding, @unchecked Sendable {
   }
 
   func artifactComments(executable: URL, id: String) async throws -> ArtifactComments {
+    let (shouldHold, ids) = lock.withLock { () -> (Bool, [String]) in
+      _commentCalls += 1
+      return (_holdCommentCall == _commentCalls, _commentThreadIDs)
+    }
+    if shouldHold {
+      await withCheckedContinuation { continuation in
+        lock.withLock { _heldComments = continuation }
+      }
+    }
     if let error = failure("comments") { throw error }
-    return ArtifactComments(threads: [], mayComment: mayComment)
+    let threads = ids.compactMap { threadID in
+      ArtifactCommentThread.decode(.object(["id": .string(threadID), "body": .string(threadID)]))
+    }
+    return ArtifactComments(threads: threads, mayComment: mayComment)
   }
 
   func postArtifactComment(executable: URL, id: String, body: String, thread: String?)
@@ -335,5 +365,30 @@ final class ArtifactsModelTests: XCTestCase {
     XCTAssertTrue(model.rows.isEmpty, "All I can see cards never show under My work")
     XCTAssertFalse(model.hasLoaded)
     XCTAssertNotNil(model.errorMessage)
+  }
+
+  func testASlowerEarlierCommentReloadNeverOverwritesANewerOne() async throws {
+    let cli = ArtifactsTestCLI()
+    let model = ArtifactsModel(cli: cli, probe: CLIFeatureProbe())
+    await model.present(ArtifactRow(id: "a_1", title: "Plan"), executable: executable)
+    cli.commentThreadIDs = ["old"]
+    cli.fail("comments", with: .commandFailed(exitCode: 1, standardError: "slow"))
+    cli.holdCommentCall(2)
+    let slow = Task { await model.reloadComments(executable: executable) }
+    await waitUntil({ cli.isHoldingComments }, "the first reload never reached the CLI")
+    XCTAssertTrue(model.isReloadingComments)
+
+    cli.fail("comments", with: nil)
+    cli.commentThreadIDs = ["old", "new"]
+    let newer = Task { await model.reloadComments(executable: executable) }
+    await waitUntil({ !model.isReloadingComments }, "the newer reload never finished")
+    await newer.value
+    cli.fail("comments", with: .commandFailed(exitCode: 1, standardError: "slow"))
+    cli.releaseComments()
+    await slow.value
+
+    XCTAssertEqual(model.comments?.threads.map(\.id), ["old", "new"])
+    XCTAssertFalse(model.commentsReloadFailed, "a stale failure never brings the banner back")
+    XCTAssertFalse(model.isReloadingComments)
   }
 }

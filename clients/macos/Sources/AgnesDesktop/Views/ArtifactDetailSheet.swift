@@ -314,6 +314,7 @@ struct ArtifactDetailSheet: View {
           Task { await model.reloadComments(executable: executable) }
         }
         .buttonStyle(AgnesSecondaryButtonStyle())
+        .disabled(model.isReloadingComments)
       }
     }
     let threads = model.comments?.threads ?? []

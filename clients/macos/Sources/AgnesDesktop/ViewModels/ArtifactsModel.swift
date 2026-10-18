@@ -33,6 +33,7 @@ public final class ArtifactsModel: ObservableObject {
   @Published public private(set) var isPostingComment = false
   @Published public private(set) var commentError: String?
   @Published public private(set) var commentsReloadFailed = false
+  @Published public private(set) var isReloadingComments = false
   @Published public private(set) var isChangingWatch = false
   @Published public private(set) var watchNeedsChannel = false
   @Published public private(set) var watchError: String?
@@ -51,6 +52,7 @@ public final class ArtifactsModel: ObservableObject {
   private var workspaceEpoch = 0
   private var listSequence = 0
   private var detailSequence = 0
+  private var commentsSequence = 0
   private var searchDebounce: Task<Void, Never>?
   private var loadedQuery: ArtifactQuery?
   private var reachedEnd = false
@@ -260,6 +262,7 @@ public final class ArtifactsModel: ObservableObject {
     textError = nil
     commentError = nil
     commentsReloadFailed = false
+    isReloadingComments = false
     watchError = nil
     watchNeedsChannel = false
     let cli = self.cli
@@ -267,11 +270,13 @@ public final class ArtifactsModel: ObservableObject {
       async let shown = cli.artifactShow(executable: executable, id: row.id)
       async let listed = cli.artifactVersions(executable: executable, id: row.id)
       async let threads = cli.artifactComments(executable: executable, id: row.id)
+      commentsSequence += 1
+      let commentsRequest = commentsSequence
       let (fresh, freshVersions, freshComments) = try await (shown, listed, threads)
       guard sequence == detailSequence, epoch == workspaceEpoch else { return }
       detail = fresh
       versions = freshVersions
-      comments = freshComments
+      if commentsRequest == commentsSequence { comments = freshComments }
     } catch is CancellationError {
       return
     } catch {
@@ -359,15 +364,21 @@ public final class ArtifactsModel: ObservableObject {
     guard let row = presentedRow else { return }
     let sequence = detailSequence
     let epoch = workspaceEpoch
+    commentsSequence += 1
+    let request = commentsSequence
+    isReloadingComments = true
+    defer { if request == commentsSequence { isReloadingComments = false } }
     do {
       let fresh = try await cli.artifactComments(executable: executable, id: row.id)
-      guard sequence == detailSequence, epoch == workspaceEpoch else { return }
+      guard request == commentsSequence, sequence == detailSequence, epoch == workspaceEpoch
+      else { return }
       comments = fresh
       commentsReloadFailed = false
     } catch is CancellationError {
       return
     } catch {
-      guard sequence == detailSequence, epoch == workspaceEpoch else { return }
+      guard request == commentsSequence, sequence == detailSequence, epoch == workspaceEpoch
+      else { return }
       forwardAuthenticationFailure(error)
       commentsReloadFailed = true
     }
@@ -474,6 +485,8 @@ public final class ArtifactsModel: ObservableObject {
     isPostingComment = false
     commentError = nil
     commentsReloadFailed = false
+    isReloadingComments = false
+    commentsSequence += 1
     isChangingWatch = false
     watchNeedsChannel = false
     watchError = nil
