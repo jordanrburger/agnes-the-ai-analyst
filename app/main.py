@@ -648,6 +648,7 @@ from app.api.admin_mcp import router as admin_mcp_router
 from app.api.admin_mcp_member_access import router as admin_mcp_member_access_router
 from app.api.admin_otlp_headers import router as admin_otlp_headers_router
 from app.api.admin_processes import router as admin_processes_router
+from app.api.admin_product_events import router as admin_product_events_router
 from app.api.admin_reports import router as admin_reports_router
 from app.api.admin_service_accounts import router as admin_service_accounts_router
 from app.api.admin_session_analysis import router as admin_session_analysis_router
@@ -785,6 +786,7 @@ from app.api.me import router as me_router
 from app.api.me_memory import router as me_memory_router
 from app.api.me_phone_numbers import router as me_phone_numbers_router
 from app.api.me_preferences import router as me_preferences_router
+from app.api.me_product_events import router as me_product_events_router
 from app.api.me_stats import router as me_stats_router
 from app.api.memory import router as memory_router
 from app.api.memory_domain_suggestions import (
@@ -3930,6 +3932,8 @@ def create_app() -> FastAPI:
     app.include_router(content_system_examples_router)
     app.include_router(artifacts_admin_router)
     app.include_router(artifacts_usage_telemetry_admin_router)
+    app.include_router(admin_product_events_router)
+    app.include_router(me_product_events_router)
     app.include_router(artifacts_store_credentials_admin_router)
     app.include_router(admin_otlp_headers_router)
     app.include_router(admin_kai_e2b_key_router)

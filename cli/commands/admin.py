@@ -32,6 +32,7 @@ from cli.commands.admin_memory_domain import admin_memory_domain_app
 from cli.commands.admin_metrics import admin_metrics_app
 from cli.commands.admin_news import admin_news_app
 from cli.commands.admin_process import admin_process_app
+from cli.commands.admin_product_events import admin_product_events_app
 from cli.commands.admin_semantic import admin_semantic_app
 from cli.commands.admin_service_account import service_account_app as admin_service_account_app
 from cli.commands.admin_sessions import sessions_app as admin_sessions_app
@@ -71,6 +72,7 @@ admin_app.add_typer(admin_memory_domain_app, name="memory-domain", help="Memory 
 admin_app.add_typer(admin_digest_app, name="digest", help="Maintained digest CRUD (K4)")
 admin_app.add_typer(admin_channel_app, name="channel", help="Team channels on the instance: list, archive, delete")
 admin_app.add_typer(admin_artifacts_app, name="artifacts", help="Artifacts usage, ownership, GC")
+admin_app.add_typer(admin_product_events_app, name="product-events", help="Admin: product-event reporting")
 admin_app.add_typer(admin_user_app, name="user", help="One user's data: personal memory counts and erase")
 knowledge_app = typer.Typer(help="Knowledge-artifact packaging + digests (K3/K4)")
 knowledge_app.add_typer(

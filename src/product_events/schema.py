@@ -28,6 +28,8 @@ CLIENT_KINDS = (
     "system",
 )
 
+CLIENT_ERROR_TYPES = ("tool_error", "timeout", "cancelled", "transport_error", "other")
+
 MAX_ATTR_CHARS = 120
 
 MAX_CLIENT_NAME_CHARS = 60
