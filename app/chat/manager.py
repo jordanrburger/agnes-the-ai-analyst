@@ -431,6 +431,7 @@ def _agent_uses_git_broker(agent_id: object) -> bool:
 
 
 _ENGINE_RETIRE_MAX_FAILURES = 3
+_ENGINE_TOOL_FINGERPRINTS_MAX = 10_000
 
 
 #: Sentinel for ``LiveSession.native_exec_fingerprint`` before the first
@@ -1524,6 +1525,7 @@ class ChatManager:
         # belt-and-suspenders (AC-G-resume-legacy).
         self._known_protocol_sessions: set[str] = set()
         self._engine_retire_failures: dict[str, int] = {}
+        self._engine_tool_fingerprint: dict[str, str | None] = {}
         self._revocation_checked: dict[str, float] = {}
         # Per-chat_id session lock (Critical-1 fix, wave-2F task 5
         # hardening) — one per chat_id, created on first use. Guards
@@ -3289,6 +3291,7 @@ class ChatManager:
                 try:
                     await retire(chat_id=chat_id)
                     self._engine_retire_failures.pop(chat_id, None)
+                    self._remember_engine_tools(chat_id, _current_tool_fingerprint())
                 except Exception:
                     failures = self._engine_retire_failures.get(chat_id, 0) + 1
                     logger.warning("segment renewal: retiring the engine sandbox of %s failed", chat_id, exc_info=True)
@@ -4335,6 +4338,13 @@ class ChatManager:
             return None
         return msgs[0].turn_id or msgs[0].id
 
+    def _remember_engine_tools(self, chat_id: str, fingerprint: str | None) -> None:
+        known = self._engine_tool_fingerprint
+        known.pop(chat_id, None)
+        while len(known) >= _ENGINE_TOOL_FINGERPRINTS_MAX:
+            known.pop(next(iter(known)))
+        known[chat_id] = fingerprint
+
     async def _spawn_live(self, session: ChatSession) -> LiveSession:
         """Spawn a fresh sandbox, register refs, start pump/wait tasks.
 
@@ -4543,7 +4553,16 @@ class ChatManager:
             # "never turned" — see _last_turn_marker's docstring.
             live.turn_id = self._last_turn_marker(chat_id)
             live.standing_instructions_version = standing_version
-            live.tool_set_fingerprint = None if chat_id in self._engine_retire_failures else tool_fingerprint
+            recorded = tool_fingerprint
+            if (
+                getattr(self._provider, "sandbox_outlives_handle", False) is True
+                and live.turn_id is not None
+            ):
+                recorded = self._engine_tool_fingerprint.get(chat_id)
+            if chat_id in self._engine_retire_failures:
+                recorded = None
+            self._remember_engine_tools(chat_id, recorded)
+            live.tool_set_fingerprint = recorded
             if not channel_seat:
                 await turn_record.on_spawn(live, session, materialized=True)
             await self._durable.adopt(live)

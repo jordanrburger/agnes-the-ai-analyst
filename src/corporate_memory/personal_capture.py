@@ -9,7 +9,7 @@ from datetime import UTC, datetime, timedelta
 from app.switches import switch_value
 from src.audit_helpers import log_safe
 from src.corporate_memory.retrieval import lexical_score
-from src.repositories import agent_memories_repo, agents_repo, chat_session_repo, memory_signals_repo
+from src.repositories import agents_repo, chat_session_repo, memory_notes_repo, memory_signals_repo
 from src.repositories.improvement_proposals_pg import normalise_statement
 from src.session_analysis.record import ConversationRecord
 
@@ -39,10 +39,9 @@ def _lookback_start() -> datetime:
 
 
 def _setting_allows(user_id: str) -> bool:
-    from app.chat.user_memory import default_agent_of
+    from app.chat.user_memory import personal_mode
 
-    agent = default_agent_of(user_id)
-    return agent is None or (agent.get("memory_write_mode") or "propose") != "off"
+    return personal_mode(user_id) != "off"
 
 
 def _typed_by_its_owner(session) -> bool:
@@ -73,15 +72,12 @@ def personal_owner(record: ConversationRecord, *, arrived_at: datetime | None) -
     return record.user_id if _setting_allows(record.user_id) else None
 
 
-def _duplicate(statement: str, agent_id: str) -> bool:
-    repo = agent_memories_repo()
-    notes = (
-        repo.list_active(agent_id)
-        + repo.list_for_agent(agent_id, status="pending")
-        + repo.list_for_agent(agent_id, status="archived")
-    )
+def _duplicate(statement: str, owner_user_id: str) -> bool:
+    notes = memory_notes_repo().list(reader=MemoryReader.notebook_of_user(owner_user_id))
     wanted = normalise_statement(statement)
     for note in notes:
+        if note.get("status") not in ("active", "pending", "archived"):
+            continue
         content = str(note.get("content") or "")
         if normalise_statement(content) == wanted or lexical_score(statement, content) >= NEAR_DUPLICATE_SCORE:
             return True
@@ -136,7 +132,7 @@ def _route_batch(signals, pending, agent, cfg, owner_user_id, counts) -> bool:
 
     for row in pending:
         statement = str(row.get("statement") or "")
-        if _duplicate(statement, agent["id"]):
+        if _duplicate(statement, owner_user_id):
             counts["duplicate"] += 1
             signals.mark_personal_routed(row["id"], note_id=None)
             continue

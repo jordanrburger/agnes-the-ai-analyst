@@ -44,9 +44,14 @@ class MemoryItem(Base):
     scope_group_id: Mapped[str | None] = mapped_column(String, nullable=True)
     scope_user_id: Mapped[str | None] = mapped_column(String, nullable=True)
     scope_agent_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    replaces_item_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    activated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    shared_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    auto_applied_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
     __table_args__ = (
         Index("idx_memory_items_status", "status"),
+        Index("idx_memory_items_replaces", "replaces_item_id"),
         Index("idx_memory_items_scope", "scope_kind", "scope_group_id"),
         Index(
             "idx_memory_items_scope_owner",
@@ -73,8 +78,20 @@ class MemoryItemRevision(Base):
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=text("CURRENT_TIMESTAMP"), nullable=False
     )
+    origin: Mapped[str | None] = mapped_column(String, nullable=True)
+    reason: Mapped[str | None] = mapped_column(String, nullable=True)
+    observed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    source_session_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    source_turn_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    source_message_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    captured_signal_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    client: Mapped[str | None] = mapped_column(String, nullable=True)
+    client_session_id: Mapped[str | None] = mapped_column(String, nullable=True)
 
-    __table_args__ = (UniqueConstraint("item_id", "revision", name="uq_memory_item_revisions_item_revision"),)
+    __table_args__ = (
+        UniqueConstraint("item_id", "revision", name="uq_memory_item_revisions_item_revision"),
+        Index("idx_memory_item_revisions_session", "source_session_id"),
+    )
 
 
 class MemoryItemDomain(Base):

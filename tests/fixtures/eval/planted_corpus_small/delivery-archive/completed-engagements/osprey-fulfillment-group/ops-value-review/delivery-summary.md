@@ -1,10 +1,10 @@
 <!-- corpus_gen fallback: intended .pptx, python-pptx unavailable -->
 
-# Osprey Fulfillment — AI Value Backlog Delivery
+# Osprey Fulfillment — Ops Value Review Delivery
 
 ## Slide 1
 
-Meridian Peak Advisors kicked off the AI Value Backlog engagement for Osprey Fulfillment Group in February 2026.
+Meridian Peak Advisors kicked off the Ops Value Review engagement for Osprey Fulfillment Group in February 2026.
 
 ## Slide 2
 
@@ -12,7 +12,7 @@ Osprey Fulfillment Group operates in the Logistics industry.
 
 ## Slide 3
 
-This work follows Meridian Peak Advisors' standard AI Value Backlog service offering.
+This work follows Meridian Peak Advisors' standard Ops Value Review service offering.
 
 ## Slide 4
 

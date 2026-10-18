@@ -1,15 +1,18 @@
 import { Badge, Button, FormGroup, Label, Textarea } from '@keboola/design'
 import { useEffect, useState } from 'react'
-import { RowActions, Timestamp, type Column, type RowAction } from '../../patterns'
+import { AppLink, RowActions, Timestamp, type Column, type RowAction } from '../../patterns'
+import { newRequestPath } from '../decisions/requests'
+import { decisionPath } from '../decisions/types'
 import { DialogShell } from '../../patterns/DialogShell'
 import type { OpenQuestion } from './types'
 
-export type QuestionView = 'open' | 'answered' | 'dismissed'
+export type QuestionView = 'open' | 'answered' | 'dismissed' | 'decided'
 
 export const QUESTION_VIEWS: readonly { id: QuestionView; label: string }[] = [
   { id: 'open', label: 'Open' },
   { id: 'answered', label: 'Answered' },
   { id: 'dismissed', label: 'Dismissed' },
+  { id: 'decided', label: 'Decided' },
 ]
 
 export function questionSearchText(row: OpenQuestion): string {
@@ -27,6 +30,14 @@ export const QUESTION_COLUMNS: Column<OpenQuestion>[] = [
           <Badge variant="pill" color="orange-inverse" title="Asked again after it was decided">
             Reopened
           </Badge>
+        )}
+        {row.status === 'decided' && row.decision_id && (
+          <>
+            {' · '}
+            <AppLink href={decisionPath(row.decision_id)}>
+              Decided: {row.decision_title ?? 'a company decision'}
+            </AppLink>
+          </>
         )}
       </>
     ),
@@ -48,11 +59,16 @@ export function questionActions(
     dismiss: (row: OpenQuestion) => void
     reopen: (row: OpenQuestion) => void
   },
+  decisionsOn = false,
 ) {
+  if (row.status === 'decided') return null
   const actions: RowAction[] =
     row.status === 'open'
       ? [
           { label: 'Answer', tone: 'primary', onClick: () => handlers.answer(row) },
+          ...(decisionsOn
+            ? [{ label: 'Request a decision', href: newRequestPath(row.question_id) }]
+            : []),
           { label: 'Dismiss', onClick: () => handlers.dismiss(row) },
         ]
       : [{ label: 'Reopen', onClick: () => handlers.reopen(row) }]
