@@ -25,9 +25,14 @@ this document departs from them it says so.
 - Dashboards (Keboola side).
 - Cost or token metrics (`llm_calls`, `usage_turns` keep them; events carry
   token counts in `attrs` only).
-- Coding-agent sessions received over OTLP (session telemetry): a different
-  stream, exported through `usage_events` today. A `session.ended` product
-  event is a follow-up.
+- The per-event detail of coding-agent sessions (every tool use inside a
+  Claude Code or Codex session): that stays in `usage_events` /
+  `usage_turns`. A session is one product event, `session.ended` (§1.2), and
+  it counts toward the active person, because on a live instance the people
+  who work with Agnes data from a coding agent on their own computer
+  outnumber the chat users four to one (measured 2026-10-17: 434 people with
+  coding-agent turns against 113 with a chat answer in one week on the
+  largest instance).
 - Telegram as a chat source: it is notifications only — no `Surface` value in
   `app/chat/types.py`, no `send_user_message` caller — so no chat event comes
   from it; `telegram` stays in `client_kind` only because audit rows carry it.
@@ -50,7 +55,7 @@ this document departs from them it says so.
 | Sink | One admin-configured HTTPS endpoint, JSON array batches, vault-held secret, retry with backoff — the `artifact_usage_events` outbox mechanics. |
 | Receiver | Keboola Stream (HTTP source → Storage table); pull through `GET /api/admin/product-events/export` stays supported. |
 | Idempotency | `event_id` is deterministic from the source row; re-runs and the backfill never duplicate. |
-| Active person | §7, one SQL statement; `actor_kind='person'` only; tool calls alone never count. |
+| Active person | §7, one SQL statement over five signals (chat answer, artifact created or edited, own agent run, coding-agent session with a turn, own MCP tool call); `actor_kind='person'` only, so schedules, scripts and agent-driven calls never count. |
 | Backend | Postgres-only (A3): on DuckDB the emitter is a no-op and the routes answer the typed `501 requires_postgres_backend`. |
 | Switch | `product_events.enabled`, default off, `category="product"`, `effect="live"`. |
 
@@ -71,7 +76,7 @@ same columns.
 | `person_id` | text null | `sha256(email.strip().lower())[:16]`; null when no person acted |
 | `email_domain` | text null | the part after `@`, lower-cased |
 | `actor_kind` | text | `person` / `schedule` / `agent` / `system` / `anonymous` |
-| `section` | text | `users` / `chat` / `artifacts` / `agents` / `tools` / `system` |
+| `section` | text | `users` / `chat` / `artifacts` / `agents` / `tools` / `sessions` / `system` |
 | `event` | text | §1.2 |
 | `client_kind` | text | `web` / `cli` / `mcp` / `slack` / `teams` / `telegram` / `api` / `scheduler` / `agent` / `broker` / `webhook` / `system` |
 | `client_name` | text null | `claude_code` / `claude_ai` / `claude_desktop` / `cursor` / `codex` / `vscode` / `agnes_cli` / `other:<name>`; MCP and API calls only |
@@ -110,6 +115,7 @@ Every seam below is a one-call addition next to an existing audit write.
 | `agent.run_ended` | the module-level `src/repositories/agent_runs_pg.py::close_run_row_on`, called with `conn` and the closed row it returns. The repository layer calls the emitter here, deliberately: it is the one funnel for every closing path, and the emitter resolves the person itself. The builder confirms the other closing paths reach it or calls the emitter beside them: `cancel_preamble_on` and `_close_reaped_run` (same file), the two `close_run_on` calls in `src/repositories/agent_job_protocol_pg.py`, and `src/personal_agent/batches.py` | `triggered_by_user_id` → `person`; else by `trigger_kind`: `schedule`→`schedule`, `delegation`→`agent`, `webhook`/`event`/other→`system` | by trigger: `chat`→the session surface, `api`→`api`, `schedule`→`scheduler`, `webhook`→`webhook`, `delegation`→`agent`, `manual`→request | run id | `ok` = status `succeeded`; `error_type` = `error_code`, or the terminal status (`failed` / `needs_attention` / `cancelled` / `expired`, `src/agent_runs.py::TERMINAL_STATUSES`) | `agent_runs.duration_ms` | `agent_id`, `status`, `tokens_in`, `tokens_out`, `cost_usd` |
 | `agent.proposal_decided` | builder: `app/api/agent_builder.py::builder_turn` when `patch and payload.apply` (decision `approve`; §9e). memory: `app/api/agents_admin.py::update_agent_memory` (`PATCH …/memories/{id}`) with `action='approve'` on a `pending` note → `approve`; `delete_agent_memory` (`DELETE …/memories/{id}`) of a note whose status is `pending` → `reject`. `edit`, `restore`, `revert` and `undo` are not decisions; the writer's own auto-approve and `remove_note` in `app/api/me_memory.py` are not seams | the deciding person | request | agent id | — | — | `decision` (`approve` / `reject`), `kind` (`builder` / `memory`) |
 | `tool.called` | `app/api/mcp/tools_generator.py::install_tool_call_audit._audited_call_tool`, in the `finally` beside the `mcp.tool_call` audit (both transports and the chat sandbox); stdio bridge calls through `POST /api/me/product-events` (§5, §9b) | the caller; `driven_by` set → `actor_kind='agent'`, `person_id` of the driver | `mcp` | `tool_name` | `ok` false on an exception or an error payload (§9c); `error_type` = exception class or `tool_error` | measured around the tool | `args_hash`, `driven_by` (hashed) |
+| `session.ended` (section `sessions`) | the session processors, where a `usage_session_summary` row is written or updated for a coding-agent session (`services/session_processors/usage.py`; the row's `ended_at`, `user_id`/`username`) — one event per session, re-recorded under the same `event_id` when a later upload extends the session | the session's person (`user_id`, else the e-mail in `username`); a claimed owner with no account → no person, `system` | `cli`; `client_name` = `client_sessions.client` (`claude_code` / `codex`) when the session also arrived as telemetry, else `claude_code` | `session_id` | — | `active_seconds × 1000` | `turns` (`user_messages`), `tool_calls`, `tool_errors`, `mcp_calls`, `model`, `origin`, `tokens_in`, `tokens_out` |
 | `product.test` (section `system`) | the `send-test` handler in `app/api/admin_product_events.py` (§5) | none, `system` | request | — | — | — | — |
 
 Corporate-memory improvement proposals (`memory.proposal_decide`) are not
@@ -125,7 +131,8 @@ recorded in v1.
 `tokens_in`, `tokens_out`, `cost_usd`, `model`, `verdict`, `data_mode`,
 `version_number`, `route`, `share_kind`, `groups_count`, `people_count`,
 `comment_action`, `auto`, `agent_id`, `status`, `decision`, `kind`,
-`args_hash`, `driven_by`, `user_agent`. `record` drops any other key and any
+`args_hash`, `driven_by`, `user_agent`, `turns`, `tool_calls`, `tool_errors`,
+`mcp_calls`, `origin`. `record` drops any other key and any
 string value containing `@` or longer than 120 characters. A `scripts/verify_syncmap.py`
 check over added lines (`check_product_event_attrs`) fails a `record(` call
 whose literal `attrs` keys are outside `ATTR_KEYS`.
@@ -169,7 +176,12 @@ def record(event: str, *, actor=None, occurred_at=None, object_id=None, ok=True,
   `("artifact_comment", thread or reply id)`; `artifact.shared`
   `("artifact_share", f"{artifact_id}:{share_generation}")`;
   `artifact.data_refreshed` `("artifact_refresh", f"{artifact_id}:{data_generation}:{attempt timestamp to the second}")`;
-  `user.*` `("user", id)` per event; `agent.proposal_decided`
+  `user.*` `("user", id)` per event; `session.ended`
+  `("usage_session", session_file)` — the same key on every re-record, so a
+  session extended by a later upload updates its row in place (the
+  repository's `append` is an upsert on `event_id` for this event, resetting
+  `sent_at` so the receiver gets the final figures, and the Keboola-side
+  `DISTINCT ON (event_id)` keeps the latest by `recorded_at`); `agent.proposal_decided`
   `("agent_memory", memory_id)` or `("agent_builder", f"{agent_id}:{turn id}")`;
   `tool.called` `("tool_call", f"{person or credential_key}:{tool}:{perf-counter start ns}")`
   live and `("audit_log", id)` in the backfill, which is what the
@@ -404,13 +416,24 @@ FROM agnes_event
 WHERE actor_kind = 'person' AND person_id IS NOT NULL
   AND (   (event = 'chat.answer_ended' AND ok)
        OR  event IN ('artifact.created', 'artifact.edited')
-       OR (event = 'agent.run_ended' AND ok AND trigger IN ('manual', 'chat', 'api')))
+       OR (event = 'agent.run_ended' AND ok AND trigger IN ('manual', 'chat', 'api'))
+       OR (event = 'session.ended' AND (attrs->>'turns')::int >= 1)
+       OR  event = 'tool.called')
 GROUP BY 1, 2;
 ```
 
-`actor_kind <> 'person'` never counts; `tool.called` alone never counts (a
-script); `chat.message_sent` alone never counts (no answer); a schedule run
-started by hand (`trigger='schedule'` with a person) does not count.
+A person is active in a week when they got an answer in chat, created or
+edited an artifact, had an agent run they started finish without error,
+worked with Agnes in a coding agent on their own computer (a session with at
+least one turn), or called an Agnes MCP tool themselves. The request's
+wording named the first three only; the last two were added after the
+one-off export measured the gap on the largest instance (113 people by the
+first three against 468 by all five in the same week — the coding-agent
+sessions alone covered 434). The first three remain derivable as a stricter
+reading. `actor_kind <> 'person'` never counts, which is what keeps
+schedules, scripts, service accounts and agent-driven tool calls out;
+`chat.message_sent` alone never counts (no answer); a schedule run started by
+hand (`trigger='schedule'` with a person) does not count.
 
 It supersedes (rewired in a follow-up): DAU as distinct `usage_events.username`
 per day (`src/repositories/usage_pg.py::summary_dau`); adoption as distinct
@@ -449,6 +472,7 @@ job holds a lease.
 | `artifact_comment_threads`, `_replies` | `artifact.commented` | author | — |
 | `artifact_reads`, `artifact_usage_events` (reads) | `artifact.opened` | reader where recorded | opens before readership or telemetry was on |
 | `agent_runs` | `agent.run_ended` (every column) | all | — |
+| `usage_session_summary` (+ `client_sessions.client` by `session_id`) | `session.ended` per `session_file` (`ended_at`, `user_id` or the e-mail in `username`, `active_seconds`, `user_messages`, `tool_calls`, `tool_errors`, `mcp_calls`, `primary_model`, `origin`) | all | `client_name` for sessions that arrived only as an upload (defaults to `claude_code`) |
 | `audit_log` `mcp.tool_call` | `tool.called` (`params.tool`, `result`, `duration_ms`, `driven_by`), `source_ref=("audit_log", id)` — distinct from the live key, hence the `live_since` bound; `ok` is `NULL` for rows with no `result` and no `params.status` (written before the audit carried a result, 2026-09-08) | person, `client_kind='mcp'` | `client_name`, error payloads (§9c) |
 | not backfillable | `agent.proposal_decided`, `artifact.data_refreshed` failures and durations, `client_name` | | |
 
@@ -566,7 +590,7 @@ One thing a person or an agent did in Agnes, kept as metadata: what, when, by wh
 _Avoid_: telemetry (that is how coding-agent sessions arrive), usage event (the session telemetry table), analytics event, beacon, tracking
 
 **Active Person**:
-A person who, in one ISO week, got at least one answer in chat, created or edited an artifact, or had an agent run they started finish without error. A schedule, a script or a tool call alone never makes anyone active.
+A person who, in one ISO week, got at least one answer in chat, created or edited an artifact, had an agent run they started finish without error, worked with Agnes in a coding agent on their own computer, or called an Agnes MCP tool themselves. A schedule, a script, a service account or an agent acting on its own never makes anyone active.
 _Avoid_: active user, DAU/WAU (as a definition), engaged user
 
 **Instance (as reported)**:
