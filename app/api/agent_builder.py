@@ -58,6 +58,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import uuid
 from typing import Any
 
 import duckdb
@@ -95,7 +96,9 @@ from app.auth.access import require_agent_profiles_enabled
 from app.auth.dependencies import _get_db, get_current_user
 from app.chat.session_principal_guard import deny_principal
 from app.services.agent_ingredients import knowledge_sources_for
+from src.audit_helpers import log_safe
 from src.next_actions import extract_next_actions
+from src.product_events import emit as product_events
 
 logger = logging.getLogger(__name__)
 
@@ -793,6 +796,20 @@ async def builder_turn(
     agent: dict[str, Any] | None = None
     if patch and payload.apply:
         agent = await update_agent(agent_id, UpdateAgentRequest(**patch), user, conn)
+        log_safe(
+            user_id=user["id"],
+            action="agent.builder.proposal_decided",
+            resource=f"agent:{agent_id}",
+            params={"decision": "approve"},
+        )
+        product_events.record(
+            "agent.proposal_decided",
+            actor=user,
+            object_id=agent_id,
+            agent_slug=row.get("slug"),
+            source_ref=("agent_builder", f"{agent_id}:{uuid.uuid4().hex}"),
+            attrs={"decision": "approve", "kind": "builder"},
+        )
 
     return turn_response(
         result,

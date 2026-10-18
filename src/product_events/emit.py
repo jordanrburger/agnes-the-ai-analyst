@@ -325,3 +325,64 @@ def record(
     except Exception:
         logger.warning("product events: could not record %s", event, exc_info=True)
         return None
+
+
+_AGENT_RUN_ACTOR_KINDS = {"schedule": "schedule", "delegation": "agent"}
+
+_AGENT_RUN_CLIENT_KINDS = {
+    "api": "api",
+    "schedule": "scheduler",
+    "webhook": "webhook",
+    "delegation": "agent",
+}
+
+
+def _chat_surface_client_kind(session_id: str | None) -> str:
+    from src.product_events.schema import client_kind_for_surface
+
+    if not session_id:
+        return "web"
+    from src.repositories import chat_session_repo
+
+    session = chat_session_repo().get_session(str(session_id))
+    if session is None:
+        return "web"
+    return client_kind_for_surface(str(getattr(session.surface, "value", session.surface)))
+
+
+def record_agent_run(row: Mapping[str, Any], *, conn: Any) -> str | None:
+    try:
+        if not enabled():
+            return None
+        trigger_kind = row.get("trigger_kind")
+        if trigger_kind == "chat":
+            client_kind = _chat_surface_client_kind(row.get("session_id"))
+        else:
+            client_kind = _AGENT_RUN_CLIENT_KINDS.get(str(trigger_kind))
+        triggered_by = row.get("triggered_by_user_id")
+        ok = row.get("status") == "succeeded"
+        return record(
+            "agent.run_ended",
+            actor={"id": str(triggered_by)} if triggered_by else None,
+            actor_kind=_AGENT_RUN_ACTOR_KINDS.get(str(trigger_kind), "system"),
+            occurred_at=row.get("finished_at"),
+            object_id=row.get("id"),
+            ok=ok,
+            error_type=row.get("error_code") or (None if ok else row.get("status")),
+            duration_ms=row.get("duration_ms"),
+            agent_slug=_agent_slug(row.get("agent_id")),
+            trigger=trigger_kind,
+            client_kind=client_kind,
+            attrs={
+                "agent_id": row.get("agent_id"),
+                "status": row.get("status"),
+                "tokens_in": row.get("tokens_input"),
+                "tokens_out": row.get("tokens_output"),
+                "cost_usd": row.get("cost_usd"),
+            },
+            source_ref=("agent_run", str(row.get("id"))),
+            conn=conn,
+        )
+    except Exception:
+        logger.warning("product events: could not record the end of agent run %s", row.get("id"), exc_info=True)
+        return None
