@@ -292,8 +292,6 @@ def write_memory(
             session_id=audit_session_id,
         )
         raise MemoryWriteRefused(403, "companion_memory_writes_disabled")
-    if not use_pg():
-        raise RequiresPostgresBackend("memory notes")
     from app.chat.user_memory import write_mode_of
 
     mode = write_mode_of(agent)
@@ -329,6 +327,8 @@ def write_memory(
         raise refuse(400, "reason_required")
 
     replaced = (replaces or "").strip() or None
+    if not use_pg():
+        raise RequiresPostgresBackend("memory notes")
     repo = memory_notes_repo()
     reader = notebook_reader(agent, user_id)
     if not reader.admits(notebook_scope(agent, user_id)):

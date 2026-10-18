@@ -67,3 +67,22 @@ def notes(agent: dict[str, Any] | str, status: str | None = None) -> list[dict[s
     from src.repositories import memory_notes_repo
 
     return memory_notes_repo().list(reader=reader_of(agent), status=status)
+
+
+def stored_note(id: str) -> dict[str, Any] | None:
+    import sqlalchemy as sa
+
+    from src.db_pg import get_engine
+    from src.repositories import memory_notes_repo
+
+    with get_engine().connect() as conn:
+        row = conn.execute(
+            sa.text("SELECT scope_kind, scope_user_id, scope_agent_id FROM memory_items WHERE id = :id"), {"id": id}
+        ).first()
+    if row is None:
+        return None
+    if row.scope_kind == "user":
+        reader = MemoryReader.notebook_of_user(row.scope_user_id)
+    else:
+        reader = MemoryReader.notebook_of_agent(row.scope_agent_id)
+    return memory_notes_repo().get(id, reader=reader)

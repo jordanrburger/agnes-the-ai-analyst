@@ -208,7 +208,7 @@ class MemoryNotesPgRepository:
             conn.execute(
                 sa.insert(_items).values(
                     id=id,
-                    status=status,
+                    status=_stored_status(status),
                     current_revision=1,
                     provenance=NOTE_PROVENANCE,
                     verification="unverified",
@@ -216,6 +216,7 @@ class MemoryNotesPgRepository:
                     created_at=now,
                     updated_at=now,
                     activated_at=now if status == "active" else None,
+                    retired_at=now if status in (STATUS_ARCHIVED, STATUS_RETIRED, "suggested") else None,
                     replaces_item_id=replaces_id,
                     auto_applied_at=auto_applied_at,
                     shared_at=now if parsed.kind == KIND_AGENT else None,
