@@ -127,14 +127,17 @@ class ProductEventsPgRepository:
             ).first()
         return row is not None
 
-    def mark_sent(self, ids: Collection[str]) -> None:
+    def mark_sent(self, ids: Collection[str], *, claimed_at: datetime | None = None) -> None:
         ids = list(ids)
         if not ids:
             return
         with self._engine.begin() as conn:
             conn.execute(
-                sa.text("UPDATE product_events SET sent_at = current_timestamp WHERE event_id = ANY(:ids)"),
-                {"ids": ids},
+                sa.text(
+                    "UPDATE product_events SET sent_at = current_timestamp WHERE event_id = ANY(:ids) "
+                    "AND (CAST(:claimed_at AS timestamptz) IS NULL OR recorded_at <= :claimed_at)"
+                ),
+                {"ids": ids, "claimed_at": claimed_at},
             )
 
     def defer(self, ids: Collection[str], *, error: str, next_at: datetime) -> None:

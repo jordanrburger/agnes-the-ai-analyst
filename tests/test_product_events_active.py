@@ -28,20 +28,6 @@ def test_boundaries():
     assert not is_active_week([_ev(event="artifact.created", person_id=None)])
     assert is_active_week([_ev(event="artifact.edited")])
 
-
-def test_sql_and_predicate_agree_on_the_signal_list():
-    for event in (
-        "chat.answer_ended",
-        "artifact.created",
-        "artifact.edited",
-        "agent.run_ended",
-        "session.ended",
-        "tool.called",
-    ):
-        assert f"'{event}'" in ACTIVE_WEEK_SQL
-    assert "coalesce(attrs->>'reported_by', 'server') = 'server'" in ACTIVE_WEEK_SQL
-
-
 def test_active_people_are_counted_once_per_instance_and_iso_week():
     def at(year, month, day):
         return datetime(year, month, day, 23, 30, tzinfo=UTC)

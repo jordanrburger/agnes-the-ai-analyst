@@ -2182,6 +2182,12 @@ def _validate_product_events_section(sections: dict[str, dict[str, Any]]) -> Non
     if endpoint:
         try:
             validate_and_resolve(endpoint)
+            parts = _urlsplit(endpoint)
+            if parts.username or parts.password or parts.query or parts.fragment:
+                raise ValueError(
+                    "no credentials, query or fragment in the URL; a receiver secret goes to the vault "
+                    "(PUT /api/admin/product-events/endpoint-secret)"
+                )
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=f"product_events.endpoint is not acceptable: {exc}") from exc
     slug = (patch.get("instance_slug") or "").strip()

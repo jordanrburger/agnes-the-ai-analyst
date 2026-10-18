@@ -950,9 +950,9 @@ POSTURE: dict[str, str] = {
     "DELETE /api/users/{user_id}": "user.delete",
     "PATCH /api/users/{user_id}": "user.update",
     "POST /api/users": "user.create",
-    "POST /api/users/{user_id}/activate": "user.update",
+    "POST /api/users/{user_id}/activate": "user.activate",
     "POST /api/users/{user_id}/identity-relink": "user.identity_relink",
-    "POST /api/users/{user_id}/deactivate": "user.update",
+    "POST /api/users/{user_id}/deactivate": "user.deactivate",
     "POST /api/users/{user_id}/reset-password": "user.reset_password",
     "POST /api/users/{user_id}/set-password": "user.set_password",
     # -- app.api.v2_scan -------------------------------------------------------

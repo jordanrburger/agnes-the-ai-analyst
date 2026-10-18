@@ -102,6 +102,8 @@ def record_client_tool_call(
     if body.tool_name not in known_tool_names(request):
         raise HTTPException(status_code=422, detail={"error": "unknown_tool"})
     client_name = normalise_client(body.client_name)
+    if client_name is not None and client_name.startswith("other:"):
+        client_name = None
     client_version = normalise_client_version(body.client_version)
     raw_token = bearer_token(request.headers.get("authorization") or "")
     if client_name and raw_token:

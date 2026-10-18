@@ -29,7 +29,7 @@ PAUSED_PROBE_INTERVAL_S = 3600
 MAX_BODY_BYTES = 1 << 20
 MAX_RESPONSE_BYTES_READ = 8 * 1024
 MIN_REDACTED_LENGTH = 4
-RETRYABLE_CLIENT_STATUSES = frozenset({408, 429})
+RETRYABLE_CLIENT_STATUSES = frozenset({401, 403, 408, 429})
 
 INSTANCE_SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,62}$")
 CONTROL_CHARS_RE = re.compile(r"[\x00-\x1f\x7f]")
@@ -406,7 +406,7 @@ def flush(*, now: datetime | None = None, rand: Any = random.random) -> dict[str
         result = send_rows([wire_row(by_id[event_id], include_person=include_person) for event_id in ids])
         status_code = result.get("status_code")
         if result["ok"]:
-            repo.mark_sent(ids)
+            repo.mark_sent(ids, claimed_at=now)
             repo.set_state(last_success_at=now, clear_error=True, consecutive_exhausted_batches=0, paused=False)
             sent += len(ids)
             continue
