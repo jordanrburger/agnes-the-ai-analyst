@@ -8189,7 +8189,9 @@ class ChatManager:
         try:
             if session is None or handle is None:
                 raise ValueError("session runtime unavailable")
-            await asyncio.to_thread(self._workdir_mgr.require_session_marketplace_snapshot, session, handle.sandbox_id)
+            await asyncio.to_thread(
+                self._workdir_mgr.require_session_marketplace_snapshot, session, getattr(handle, "sandbox_id", None)
+            )
             if live.handle is not handle:
                 raise ValueError("session runtime changed during verification")
         except Exception as exc:

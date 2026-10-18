@@ -953,7 +953,7 @@ class WorkdirManager:
                 pass
             os.close(parent_fd)
 
-    def require_session_marketplace_snapshot(self, session, sandbox_id: str) -> None:
+    def require_session_marketplace_snapshot(self, session, sandbox_id: str | None) -> None:
         if self._marketplace_fingerprint is None:
             return
         validate_chat_session_id(session.id)
