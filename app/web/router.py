@@ -2759,6 +2759,7 @@ def _library_redirect_when_named(request: Request) -> RedirectResponse | None:
     return None
 
 
+@router.get(f"{LEGACY_MIRROR_PREFIX}/library", response_class=HTMLResponse, include_in_schema=False)
 @router.get("/library", response_class=HTMLResponse)
 async def library_page(
     request: Request,
