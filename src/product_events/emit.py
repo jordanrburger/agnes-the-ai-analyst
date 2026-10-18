@@ -239,6 +239,7 @@ def _utc(moment: datetime | None) -> datetime:
 
 
 def _client_kind(explicit: str | None, actor: Any) -> str:
+    from app.auth.session_principal import PRINCIPAL_TYPES
     from src.audit_context import auto_client_kind
     from src.audit_helpers import client_kind_from_user
 
@@ -246,6 +247,7 @@ def _client_kind(explicit: str | None, actor: Any) -> str:
         explicit
         or auto_client_kind()
         or (client_kind_from_user(actor) if isinstance(actor, Mapping) else None)
+        or ("agent" if isinstance(actor, PRINCIPAL_TYPES) else None)
         or "system"
     )
     return candidate if candidate in CLIENT_KINDS else "system"
