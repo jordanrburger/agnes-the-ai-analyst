@@ -5,7 +5,15 @@ from collections.abc import Iterable
 
 MAX_TOKENS = 64
 
-_TOKEN = re.compile(r"(?<![\w@.])@([\w.+-]{1,64}(?:@[\w-]{1,63}(?:\.[\w-]{1,63})+)?)")
+HANDLE_END = r"(?![\w@\uff20+-]|\.\w)"
+
+_TOKEN = re.compile(r"(?<![\w@.])@([\w.+-]{1,64}(?:@[\w-]{1,63}(?:\.[\w-]{1,63})+)?)" + HANDLE_END)
+
+
+def agent_mentioned(text: str, slug: str | None) -> bool:
+    if not slug:
+        return False
+    return re.search(rf"(?<![\w@.]){re.escape('@' + slug)}{HANDLE_END}", text, re.IGNORECASE) is not None
 
 
 def _local_part(email: str) -> str:

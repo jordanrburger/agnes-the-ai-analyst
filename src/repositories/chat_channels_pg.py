@@ -713,7 +713,7 @@ class ChatChannelsPgRepository:
         author_user_id: str,
         body: str,
         mentions_agent: bool,
-        mention_candidates: list[str] | None = None,
+        resolve_mentions: Callable[[dict, list[dict]], list[str]] | None = None,
         precheck: Callable[[dict, dict, list[dict]], None] | None = None,
     ) -> dict:
         with self._engine.begin() as conn:
@@ -732,7 +732,7 @@ class ChatChannelsPgRepository:
                 author_user_id=author_user_id,
                 body=body,
                 mentions_agent=mentions_agent,
-                mentioned_user_ids=[m["user_id"] for m in members if m["user_id"] in set(mention_candidates or [])],
+                mentioned_user_ids=resolve_mentions(channel, members) if resolve_mentions is not None else [],
             )
             self._advance_mark(conn, thread_id, author_user_id, int(message["seq"]))
             return message

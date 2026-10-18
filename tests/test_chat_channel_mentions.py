@@ -25,3 +25,4 @@ def test_only_other_members_at_a_word_start_are_mentioned():
     assert resolve("@bob is me", author="u3") == []
     assert resolve("mail me at x@bob and foo@analyst@one.example") == []
     assert resolve("@nobody and @bob.", author="u1") == ["u3"]
+    assert resolve("@bob@invalid and @bob.x and @bob-y and @bob+z", author="u1") == []

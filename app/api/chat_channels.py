@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import re
 import threading
 import time
 from datetime import datetime
@@ -1050,36 +1049,29 @@ def mark_thread_read(thread_id: str, body: ChatChannelReadBody, user: dict = Dep
 
 
 def _mentions(text: str, slug: str | None) -> bool:
-    if not slug:
-        return False
-    return re.search(rf"(?<![\w@.]){re.escape('@' + slug)}(?![\w@\uff20+-]|\.\w)", text, re.IGNORECASE) is not None
+    return person_mentions.agent_mentioned(text, slug)
 
 
-def _member_rows(channel_id: str) -> list[dict]:
+def _readable_mentions(
+    text: str, author_id: str, agent_slug: str | None, channel: dict, members: list[dict]
+) -> list[str]:
     users = users_repo()
-    rows = []
-    for member in chat_channel_repo().list_members(channel_id):
-        row = users.get_by_id(member["user_id"]) or {}
-        rows.append({"user_id": member["user_id"], "email": row.get("email"), "name": row.get("name")})
-    return rows
+    rows = [{"user_id": m["user_id"], "email": (users.get_by_id(m["user_id"]) or {}).get("email")} for m in members]
+    candidates = person_mentions.resolve_person_mentions(text, rows, author_user_id=author_id, agent_slug=agent_slug)
+    if not candidates:
+        return []
+    items = chat_channel_repo().list_scope_items(channel["id"])
+    return [uid for uid in candidates if rules.readable_refusal(channel, uid, items) is None]
 
 
-def _notify_mentioned(
-    user: dict, channel: dict, thread: dict, stored: dict, text: str, recipients: list[str], members: list[dict]
-) -> None:
+def _notify_mentioned(user: dict, channel: dict, thread: dict, stored: dict, text: str, recipients: list[str]) -> None:
     from app.notifications import clip_text, publish_notification
     from src.notification_wording import row_body
 
-    items = chat_channel_repo().list_scope_items(channel["id"])
     sender = user.get("name") or (user.get("email") or "").split("@", 1)[0] or "Someone"
     excerpt = clip_text(" ".join(text.split()), 140)
     url = f"/chat?channel={channel['id']}&channel_thread={thread['id']}"
-    known = {m["user_id"] for m in members}
     for recipient in recipients:
-        if recipient == user["id"] or recipient not in known:
-            continue
-        if rules.readable_refusal(channel, recipient, items) is not None:
-            continue
         publish_notification(
             recipient,
             {
@@ -1098,10 +1090,9 @@ def _store_message(thread_id: str, user: dict, text: str, mention_flag: bool) ->
     thread, channel, _member, _items = _thread_ctx(thread_id, user)
     agent = agents_repo().get_by_id(channel["agent_id"]) or {}
     mentions = mention_flag or _mentions(text, agent.get("slug"))
-    members = _member_rows(channel["id"])
-    candidates = person_mentions.resolve_person_mentions(
-        text, members, author_user_id=user["id"], agent_slug=agent.get("slug")
-    )
+
+    def resolve_mentions(locked_channel: dict, current: list[dict]) -> list[str]:
+        return _readable_mentions(text, user["id"], agent.get("slug"), locked_channel, current)
 
     def precheck(_channel: dict, _thread_row: dict, current: list[dict]) -> None:
         if all(m["user_id"] != user["id"] for m in current):
@@ -1113,7 +1104,7 @@ def _store_message(thread_id: str, user: dict, text: str, mention_flag: bool) ->
             author_user_id=user["id"],
             body=text,
             mentions_agent=mentions,
-            mention_candidates=candidates,
+            resolve_mentions=resolve_mentions,
             precheck=precheck,
         )
     except pg.ThreadClosed as exc:
@@ -1135,7 +1126,7 @@ def _store_message(thread_id: str, user: dict, text: str, mention_flag: bool) ->
     )
     if stored["mentioned_user_ids"]:
         try:
-            _notify_mentioned(user, channel, thread, stored, text, list(stored["mentioned_user_ids"]), members)
+            _notify_mentioned(user, channel, thread, stored, text, list(stored["mentioned_user_ids"]))
         except Exception:
             logger.warning("channel mention notification failed for message %s", stored["id"], exc_info=True)
     return channel, _message_view(stored, names), mentions
