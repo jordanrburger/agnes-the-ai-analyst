@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import json
 
+import httpx
 import pytest
 import yaml
 from typer.testing import CliRunner
@@ -111,29 +112,36 @@ def test_another_builds_digest_is_never_served(client, headers, dist, monkeypatc
     assert (other.status_code, other.json()["detail"]) == (404, "desktop_app_build_not_found")
 
 
-def _cli_against(monkeypatch, client, headers) -> None:
+def _cli_against(monkeypatch, client, token: str, config_dir) -> None:
     import cli.client
 
-    def api_get(path, **_kwargs):
-        return client.get(path, headers=headers)
+    def forward(request: httpx.Request) -> httpx.Response:
+        upstream = client.request(
+            request.method, request.url.raw_path.decode(), headers=dict(request.headers), content=request.read()
+        )
+        headers = [(k, v) for k, v in upstream.headers.items() if k not in ("content-encoding", "content-length")]
+        return httpx.Response(upstream.status_code, headers=headers, content=upstream.content)
 
-    def stream_download(path, target_path, *_args, **_kwargs):
-        response = client.get(path, headers=headers)
-        response.raise_for_status()
-        with open(target_path, "wb") as handle:
-            handle.write(response.content)
-        return len(response.content)
+    real_init = httpx.Client.__init__
 
-    monkeypatch.setattr(cli.client, "api_get", api_get)
-    monkeypatch.setattr(cli.client, "stream_download", stream_download)
+    def init_with_app_transport(self, *args, **kwargs):
+        kwargs["transport"] = httpx.MockTransport(forward)
+        real_init(self, *args, **kwargs)
+
+    monkeypatch.setattr(httpx.Client, "__init__", init_with_app_transport)
+    monkeypatch.setattr(cli.client, "_SHARED_CLIENT", None)
+    monkeypatch.setenv("AGNES_CONFIG_DIR", str(config_dir))
+    monkeypatch.setenv("AGNES_SERVER", "http://testserver")
+    monkeypatch.setenv("AGNES_TOKEN", token)
+    monkeypatch.setenv("AGNES_NO_UPDATE_CHECK", "1")
 
 
-def test_the_cli_saves_a_verified_download(client, headers, dist, monkeypatch, tmp_path):
+def test_the_cli_saves_a_verified_download(client, seeded_app, dist, monkeypatch, tmp_path):
     from cli.main import app
 
     _switch(monkeypatch, True)
     _bundle(dist)
-    _cli_against(monkeypatch, client, headers)
+    _cli_against(monkeypatch, client, seeded_app["analyst_token"], tmp_path / "cli-config")
     target = tmp_path / "out"
     target.mkdir()
 
@@ -146,12 +154,12 @@ def test_the_cli_saves_a_verified_download(client, headers, dist, monkeypatch, t
     assert sorted(p.name for p in target.iterdir()) == ["Agnes-1.6.0-macOS.zip"]
 
 
-def test_a_checksum_mismatch_keeps_the_existing_file(client, headers, dist, monkeypatch, tmp_path):
+def test_a_checksum_mismatch_keeps_the_existing_file(client, seeded_app, dist, monkeypatch, tmp_path):
     from cli.main import app
 
     _switch(monkeypatch, True)
     _bundle(dist, payload=bytes(reversed(ZIP_BYTES)), sha256=SHA)
-    _cli_against(monkeypatch, client, headers)
+    _cli_against(monkeypatch, client, seeded_app["analyst_token"], tmp_path / "cli-config")
     destination = tmp_path / "Agnes.zip"
     destination.write_bytes(b"the copy already on this computer")
 

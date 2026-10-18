@@ -459,7 +459,7 @@ the Actions run id split into two integers (run id div 1,000,000 and mod
 each component stays small. The image build downloads both files into
 `desktop-dist/` at the repository root, the image's `COPY . .` places them at
 `/app/desktop-dist/`, and an official image is not published when the macOS
-build fails. A feature-branch image and a local `docker build` carry no app.
+build fails. A feature-branch image, a local `docker build` and an `image-rich.yml` build of a ref older than `scripts/package-app.sh` carry no app.
 
 Downloading is off until an admin turns on the `desktop_app_download` switch
 in `/admin/server-config`. Then a signed-in person gets it from the
