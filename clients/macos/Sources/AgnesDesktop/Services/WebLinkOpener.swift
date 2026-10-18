@@ -47,7 +47,7 @@ public enum WebLinkOpener {
     return opener(url)
   }
 
-  public struct Origin: Equatable, Sendable {
+  public struct Origin: Hashable, Sendable {
     public let scheme: String
     public let host: String
     public let port: Int

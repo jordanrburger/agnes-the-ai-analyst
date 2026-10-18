@@ -73,6 +73,10 @@ public final class ArtifactsModel: ObservableObject {
   private var awaitingFirstPage = false
   private var textTask: Task<Void, Never>?
   private var trustedReaderOrigin: WebLinkOpener.Origin?
+  private var fetchClock = 0
+  private var listTick = 0
+  private var headTick = 0
+  @Published private var reportedHeadVersion: Int?
 
   public var lastLoadedAt: Date? { loads.lastCompletedAt }
 
@@ -119,12 +123,23 @@ public final class ArtifactsModel: ObservableObject {
   }
 
   public var currentHeadVersion: Int? {
-    [detail?.headVersion, presentedRow?.headVersion].compactMap { $0 }.max()
+    reportedHeadVersion ?? detail?.headVersion ?? presentedRow?.headVersion
   }
 
   public var isTextStale: Bool {
     guard let shown = text?.version, let head = currentHeadVersion else { return false }
-    return head > shown
+    return head != shown
+  }
+
+  private func nextTick() -> Int {
+    fetchClock += 1
+    return fetchClock
+  }
+
+  private func report(head: Int?, tick: Int) {
+    guard let head, tick > headTick else { return }
+    headTick = tick
+    reportedHeadVersion = head
   }
 
   @discardableResult
@@ -213,6 +228,7 @@ public final class ArtifactsModel: ObservableObject {
   ) async -> Bool {
     listSequence += 1
     let sequence = listSequence
+    let tick = nextTick()
     let requested = query()
     let sameQuery = requested == loadedQuery
     let window = sameQuery ? max(Self.pageSize, nextOffset) : Self.pageSize
@@ -252,7 +268,9 @@ public final class ArtifactsModel: ObservableObject {
       hasLoaded = true
       errorMessage = nil
       isDisabledOnServer = false
-      absorb(fresh)
+      listTick = tick
+      adoptReaderOrigin(from: fresh)
+      absorb(fresh, tick: tick)
       return true
     } catch is CancellationError {
       return false
@@ -264,13 +282,21 @@ public final class ArtifactsModel: ObservableObject {
     }
   }
 
-  private func absorb(_ fresh: [ArtifactRow]) {
+  private func adoptReaderOrigin(from fresh: [ArtifactRow]) {
+    let origins = Set(
+      fresh.compactMap { WebLinkOpener.Origin($0.url) }.filter { $0.scheme == "https" })
+    guard origins.count == 1, let origin = origins.first else { return }
+    trustedReaderOrigin = origin
+  }
+
+  private func absorb(_ fresh: [ArtifactRow], tick: Int) {
     if trustedReaderOrigin == nil {
       trustedReaderOrigin = fresh.lazy.compactMap { WebLinkOpener.Origin($0.url) }
         .first { $0.scheme == "https" }
     }
     if let id = presentedRow?.id, let newer = fresh.first(where: { $0.id == id }) {
       presentedRow = newer
+      report(head: newer.headVersion, tick: tick)
     }
   }
 
@@ -289,6 +315,7 @@ public final class ArtifactsModel: ObservableObject {
     else { return }
     requested.offset = nextOffset
     let sequence = listSequence
+    let tick = nextTick()
     let epoch = workspaceEpoch
     isLoadingMore = true
     defer { if sequence == listSequence { isLoadingMore = false } }
@@ -300,7 +327,7 @@ public final class ArtifactsModel: ObservableObject {
       nextOffset += page.rows.count
       total = page.total
       reachedEnd = page.rows.isEmpty
-      absorb(page.rows)
+      absorb(page.rows, tick: tick)
     } catch is CancellationError {
       return
     } catch {
@@ -346,20 +373,41 @@ public final class ArtifactsModel: ObservableObject {
     let showRequest = showSequence
     let versionsRequest = versionsSequence
     let commentsRequest = commentsSequence
+    reportedHeadVersion = row.headVersion
+    headTick = listTick
+    let tick = nextTick()
     let cli = self.cli
     let id = row.id
-    async let shown = Self.capture { try await cli.artifactShow(executable: executable, id: id) }
-    async let listed = Self.capture {
-      try await cli.artifactVersions(executable: executable, id: id)
+    await withTaskGroup(of: DetailPart.self) { group in
+      group.addTask {
+        .show(await Self.capture { try await cli.artifactShow(executable: executable, id: id) })
+      }
+      group.addTask {
+        .versions(
+          await Self.capture { try await cli.artifactVersions(executable: executable, id: id) })
+      }
+      group.addTask {
+        .comments(
+          await Self.capture { try await cli.artifactComments(executable: executable, id: id) })
+      }
+      for await part in group {
+        guard sequence == detailSequence, epoch == workspaceEpoch else { continue }
+        switch part {
+        case .show(let result):
+          if showRequest == showSequence { applyDetail(result, tick: tick) }
+        case .versions(let result):
+          if versionsRequest == versionsSequence { applyVersions(result) }
+        case .comments(let result):
+          if commentsRequest == commentsSequence { applyComments(result, afterPost: false) }
+        }
+      }
     }
-    async let threads = Self.capture {
-      try await cli.artifactComments(executable: executable, id: id)
-    }
-    let (showResult, versionsResult, commentsResult) = await (shown, listed, threads)
-    guard sequence == detailSequence, epoch == workspaceEpoch else { return }
-    if showRequest == showSequence { applyDetail(showResult) }
-    if versionsRequest == versionsSequence { applyVersions(versionsResult) }
-    if commentsRequest == commentsSequence { applyComments(commentsResult, afterPost: false) }
+  }
+
+  private enum DetailPart: Sendable {
+    case show(Result<ArtifactDetail, any Error>)
+    case versions(Result<[ArtifactVersionRow], any Error>)
+    case comments(Result<ArtifactComments, any Error>)
   }
 
   public func reloadDetail(executable: URL) async {
@@ -368,10 +416,11 @@ public final class ArtifactsModel: ObservableObject {
     let epoch = workspaceEpoch
     showSequence += 1
     let request = showSequence
+    let tick = nextTick()
     let cli = self.cli
     let result = await Self.capture { try await cli.artifactShow(executable: executable, id: row.id) }
     guard request == showSequence, sequence == detailSequence, epoch == workspaceEpoch else { return }
-    applyDetail(result)
+    applyDetail(result, tick: tick)
   }
 
   public func reloadVersions(executable: URL) async {
@@ -395,11 +444,12 @@ public final class ArtifactsModel: ObservableObject {
     await loadText(executable: executable)
   }
 
-  private func applyDetail(_ result: Result<ArtifactDetail, any Error>) {
+  private func applyDetail(_ result: Result<ArtifactDetail, any Error>, tick: Int) {
     switch result {
     case .success(let fresh):
       detail = fresh
       detailError = nil
+      report(head: fresh.headVersion, tick: tick)
       if trustedReaderOrigin == nil, let origin = WebLinkOpener.Origin(fresh.url),
         origin.scheme == "https"
       {
@@ -465,6 +515,7 @@ public final class ArtifactsModel: ObservableObject {
     let epoch = workspaceEpoch
     let id = row.id
     let cli = self.cli
+    let tick = nextTick()
     textLoadingID = id
     textError = nil
     let task = Task { @MainActor [weak self] in
@@ -477,6 +528,7 @@ public final class ArtifactsModel: ObservableObject {
         else { return }
         self.textBlocks = blocks
         self.text = fresh
+        self.report(head: fresh.version, tick: tick)
       } catch {
         guard let self, !Task.isCancelled, !(error is CancellationError),
           sequence == self.detailSequence, epoch == self.workspaceEpoch,
@@ -625,6 +677,9 @@ public final class ArtifactsModel: ObservableObject {
     versionsSequence += 1
     commentsSequence += 1
     trustedReaderOrigin = nil
+    reportedHeadVersion = nil
+    headTick = 0
+    listTick = 0
     availability = .unknown
     rows = []
     total = nil
