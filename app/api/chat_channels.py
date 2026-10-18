@@ -1053,23 +1053,20 @@ def _mentions(text: str, slug: str | None) -> bool:
 
 
 def _mention_resolver(text: str, author_id: str, agent_slug: str | None, channel: dict) -> Any:
-    emails: dict[str, str] = {}
-    readable: set[str] = set()
+    allowed: set[str] = set()
     if "@" in text:
         users = users_repo()
         members = chat_channel_repo().list_members(channel["id"])
         emails = {m["user_id"]: email for m in members if (email := (users.get_by_id(m["user_id"]) or {}).get("email"))}
         rows = [{"user_id": uid, "email": email} for uid, email in emails.items()]
-        if person_mentions.resolve_person_mentions(text, rows, author_user_id=author_id, agent_slug=agent_slug):
+        found = person_mentions.resolve_person_mentions(text, rows, author_user_id=author_id, agent_slug=agent_slug)
+        if found:
             items = chat_channel_repo().list_scope_items(channel["id"])
-            readable = {uid for uid in emails if rules.readable_refusal(channel, uid, items) is None}
+            allowed = {uid for uid in found if rules.readable_refusal(channel, uid, items) is None}
 
     def resolve(_locked_channel: dict, current: list[dict]) -> list[str]:
-        if not readable or any(m["user_id"] not in emails for m in current):
-            return []
-        rows = [{"user_id": m["user_id"], "email": emails[m["user_id"]]} for m in current]
-        found = person_mentions.resolve_person_mentions(text, rows, author_user_id=author_id, agent_slug=agent_slug)
-        return [uid for uid in found if uid in readable]
+        still_members = {m["user_id"] for m in current}
+        return [uid for uid in allowed if uid in still_members]
 
     return resolve
 

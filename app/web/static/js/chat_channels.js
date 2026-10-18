@@ -1049,7 +1049,7 @@
   }
 
   const MENTION_TOKEN = /(^|\s)@([\p{L}\p{N}_.+@' -]{0,64})$/u;
-  const RESOLVABLE_HANDLE = /^(?:[\w.+-]|(?<=\w)'(?=\w))+(?:@[\w-]+(?:\.[\w-]+)+)?$/;
+  const RESOLVABLE_HANDLE = /^(?:[\p{L}\p{N}_.+-]|(?<=[\p{L}\p{N}_])'(?=[\p{L}\p{N}_]))+(?:@[\p{L}\p{N}_-]+(?:\.[\p{L}\p{N}_-]+)+)?$/u;
 
   function localPart(email) {
     return String(email || "").split("@", 1)[0].toLowerCase();
