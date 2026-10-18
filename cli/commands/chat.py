@@ -2592,6 +2592,125 @@ def chat_topic_reopen(
     )
 
 
+@topic_app.command("read")
+def chat_topic_read(
+    topic_id: str = typer.Argument(..., help="Topic id"),
+    seq: int = typer.Option(..., "--seq", min=0, help="The agent_post_seq you displayed; required, never 'latest'"),
+    as_json: bool = typer.Option(False, "--json"),
+) -> None:
+    """Mark a topic read up to the agent post `--seq` you showed the user; the main conversation is not touched."""
+    try:
+        body = api_post_json(f"/api/v1/agent-threads/{encode_segment(topic_id)}/read", {"seq": seq})
+    except (V2ClientError, AuthError) as exc:
+        _render_read_error(exc, as_json=as_json, hint=f"No topic {topic_id} of yours. See: agnes chat conversations")
+        return
+    _print_read(body, as_json=as_json, what=f"topic {topic_id}")
+
+
+conversation_app = typer.Typer(
+    help=(
+        "Your main conversation with an agent — mark what you have read. "
+        "Server-only: conversations are server app-state. Where agent conversations are off the server answers "
+        "`agent_conversations_disabled`."
+    ),
+)
+chat_app.add_typer(conversation_app, name="conversation")
+
+
+def _render_read_error(exc: V2ClientError | AuthError, *, as_json: bool, hint: str) -> None:
+    if isinstance(exc, V2ClientError) and exc.status_code == 404:
+        code, _message, _reason = _unwrap_chat_error(exc)
+        _typed_error(code, hint, as_json=as_json)
+    _render_chat_error(exc, as_json=as_json)
+
+
+def _print_read(body: dict, *, as_json: bool, what: str) -> None:
+    if as_json:
+        typer.echo(json.dumps(body, indent=2, default=str))
+        return
+    newer = " Newer agent posts are still unread." if body.get("unread") else ""
+    typer.echo(f"Marked {what} read up to {body.get('read_seq')}.{newer}")
+
+
+@conversation_app.command("read")
+def chat_conversation_read(
+    slug: str = typer.Argument(..., help="Agent slug"),
+    seq: int = typer.Option(..., "--seq", min=0, help="The agent_post_seq you displayed; required, never 'latest'"),
+    as_json: bool = typer.Option(False, "--json"),
+) -> None:
+    """Mark your main conversation with an agent read up to the agent post `--seq` you showed the user; topics are not touched."""
+    try:
+        body = api_post_json(f"/api/v1/agents/{encode_segment(slug)}/conversation/read", {"seq": seq})
+    except (V2ClientError, AuthError) as exc:
+        _render_read_error(
+            exc, as_json=as_json, hint=f"No conversation with {slug} to mark read. See: agnes chat conversations"
+        )
+        return
+    _print_read(body, as_json=as_json, what=f"your conversation with {slug}")
+
+
+def _with_link(row: dict, url: str) -> dict:
+    return {**row, "url": url}
+
+
+def _conversation_rows(body: object) -> list[dict]:
+    rows: list[dict] = []
+    for row in body if isinstance(body, list) else []:
+        if not isinstance(row, dict):
+            continue
+        topics = [
+            _with_link(topic, f"/chat?session={quote(str(topic.get('session_id', '')), safe='')}")
+            for topic in row.get("topics") or []
+            if isinstance(topic, dict)
+        ]
+        main_unread = int(row.get("agent_post_seq") or 0) > int(row.get("read_seq") or 0)
+        rows.append(
+            {
+                **_with_link(row, f"/chat?agent={quote(str(row.get('agent_id', '')), safe='')}"),
+                "main_unread": main_unread,
+                "topics": topics,
+            }
+        )
+    return rows
+
+
+@chat_app.command("conversations")
+def chat_conversations(
+    as_json: bool = typer.Option(
+        False, "--json", help="Emit {data: [...], source: server}; each row adds main_unread and a relative url"
+    ),
+) -> None:
+    """Your main conversation with each agent you can run, with its open topics; `*` marks unread.
+
+    Server-only: conversations are server app-state, never pulled locally, so
+    there is no --scope; the output ends with `source: server`. A row's
+    `unread` covers the main conversation and its open topics, `main_unread`
+    the main conversation alone.
+    """
+    try:
+        body = api_get_json("/api/v1/agent-conversations")
+    except (V2ClientError, AuthError) as exc:
+        _render_chat_error(exc, as_json=as_json)
+        return
+    rows = _conversation_rows(body)
+    if as_json:
+        typer.echo(json.dumps({"data": rows, "source": "server"}, indent=2, default=str))
+        return
+    if not rows:
+        typer.echo("No agent conversations yet. Start one: agnes chat <agent>  (agents: agnes agent list)")
+        typer.echo("source: server")
+        return
+    for row in rows:
+        mark = "*" if row.get("unread") else " "
+        personal = "  (personal agent)" if row.get("is_personal_agent") else ""
+        typer.echo(f"{mark} {row.get('agent_slug', '')}  {row.get('agent_name', '')}{personal}")
+        for topic in row["topics"]:
+            topic_mark = "*" if topic.get("unread") else " "
+            typer.echo(f"    {topic_mark} {topic.get('session_id', '')}  {topic.get('title') or 'Untitled topic'}")
+    typer.echo("Open one: agnes chat <agent>  ·  a topic: agnes chat <agent> --topic <id>")
+    typer.echo("source: server")
+
+
 def _paged_rows(body: object, key: str) -> tuple[list[dict], str | None]:
     """`(rows, next_cursor)` out of one paged-envelope response body,
     tolerating a legacy bare array from a server that predates this
@@ -3179,11 +3298,14 @@ def chat_transcript(
     rather than reading it as "empty, keep paging" and printing nothing
     (task-5-review Important 2).
 
-    `--json` emits `{"messages": [...]}` only — no title, no header — so it
-    never pages the session list to resolve one (task-13 brief parked item):
-    `_find_session_row`'s exhaustive lookup is real network work (up to
-    `_SESSION_LOOKUP_PAGE_SIZE`-row pages until a match or exhaustion) spent
-    purely on a field the JSON body doesn't carry.
+    `--json` emits `{"messages": [...], "agent_post_seq": N}` only — no
+    title, no header — so it never pages the session list to resolve one
+    (task-13 brief parked item): `_find_session_row`'s exhaustive lookup is
+    real network work (up to `_SESSION_LOOKUP_PAGE_SIZE`-row pages until a
+    match or exhaustion) spent purely on a field the JSON body doesn't carry.
+    `agent_post_seq` is the agent-post counter the server read before the
+    first page, the value to pass to `agnes chat conversation read` or
+    `agnes chat topic read`; `null` from a server that does not report it.
     """
     title = UNTITLED_CHAT_LABEL
     if not as_json:
@@ -3200,6 +3322,8 @@ def chat_transcript(
 
     messages: list[dict] = []
     cursor: str | None = None
+    agent_post_seq: int | None = None
+    first_page = True
     while True:
         params: dict = {"limit": _TRANSCRIPT_PAGE_SIZE}
         if cursor:
@@ -3209,12 +3333,15 @@ def chat_transcript(
         except (V2ClientError, AuthError) as exc:
             _render_chat_error(exc, as_json=as_json)
             return
+        if first_page and isinstance(body, dict) and isinstance(body.get("agent_post_seq"), int):
+            agent_post_seq = body["agent_post_seq"]
+        first_page = False
         page, cursor = _paged_rows(body, "messages")
         messages.extend(page)
         if not cursor:
             break
     if as_json:
-        typer.echo(json.dumps({"messages": messages}, indent=2, default=str))
+        typer.echo(json.dumps({"messages": messages, "agent_post_seq": agent_post_seq}, indent=2, default=str))
         return
     exported_at = datetime.now(UTC).isoformat()
     typer.echo(render_transcript(messages, title=title, chat_id=chat_id, exported_at=exported_at), nl=False)
