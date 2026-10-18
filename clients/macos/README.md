@@ -432,6 +432,44 @@ release gate.
 scripts/build-app.sh
 ```
 
-The script writes an unsigned local `.app` bundle under `clients/macos/dist/`.
-It is intended for development and manual evaluation only; signing,
-notarization, installer packaging, and distribution remain out of scope.
+The script writes `Agnes.app` under `clients/macos/dist/` for the host
+architecture and ad-hoc signs the finished bundle. `--universal` builds arm64
+and x86_64 into one binary; `--version X.Y.Z` and `--bundle-version N[.N[.N]]`
+set `CFBundleShortVersionString` and `CFBundleVersion`.
+
+## Distribution
+
+Every official server image (a push to `main`, a version tag, a manual run of
+`release.yml`, and every `image-rich.yml` build) carries the app. The
+reusable workflow `.github/workflows/macos-app.yml` runs
+`scripts/package-app.sh` on `macos-15`, which builds the universal bundle,
+checks both architectures with `lipo`, zips it with
+`ditto -c -k --keepParent` into `Agnes-macOS.zip` and writes
+`Agnes-macOS.json`:
+
+```json
+{"version": "1.6.0", "build_id": "2026.10.18765432109", "bundle_version": "18765.432109",
+ "source_sha": "<commit>", "sha256": "<zip digest>", "size": 6015082,
+ "architectures": ["arm64", "x86_64"], "min_macos": "14.0"}
+```
+
+`version` is the release version from `pyproject.toml`. `CFBundleVersion` is
+the Actions run id split into two integers (run id div 1,000,000 and mod
+1,000,000), so it grows with every build of every publishing workflow and
+each component stays small. The image build downloads both files into
+`desktop-dist/` at the repository root, the image's `COPY . .` places them at
+`/app/desktop-dist/`, and an official image is not published when the macOS
+build fails. A feature-branch image and a local `docker build` carry no app.
+
+Downloading is off until an admin turns on the `desktop_app_download` switch
+in `/admin/server-config`. Then a signed-in person gets it from the
+**macOS app** block on `/how-it-works#cli` or with `agnes desktop download`,
+which checks the SHA-256 and size before saving. `GET
+/api/desktop/macos/latest` describes the build and `GET
+/desktop/macos/{sha256}/Agnes-<version>-macOS.zip` serves only that digest.
+An image without the app reports `available: false`.
+
+The app is ad-hoc signed only: it is not Developer ID signed or notarized, so
+macOS asks the person to allow it once in System Settings → Privacy &
+Security. Any CLI that satisfies [Minimum CLI version](#minimum-cli-version)
+works with it; the CLI from the same instance always does.

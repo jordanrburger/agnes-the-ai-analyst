@@ -2028,8 +2028,18 @@ def how_it_works_page(
         connect_agents=connect_agents(),
         session_telemetry_available=session_telemetry_available,
         cli_profile_name=profile_name_from_server(server_url) or "<name>",
+        macos_app=_macos_app_for_page(),
     )
     return templates.TemplateResponse(request, "how_it_works.html", ctx)
+
+
+def _macos_app_for_page():
+    from app.api.desktop_artifacts import download_enabled, macos_app_release
+
+    if not download_enabled():
+        return None
+    release = macos_app_release()
+    return release if release.available else None
 
 
 @router.get("/me/ai-connector", response_class=HTMLResponse)

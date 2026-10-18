@@ -1777,6 +1777,8 @@ READ_POSTURE: dict[str, str] = {
     # -- app.api.db_state --
     "GET /api/admin/db/job/{job_id}": "exempt:noise",
     "GET /api/admin/db/state": "exempt:noise",
+    "GET /api/desktop/macos/latest": "exempt:static",
+    "GET /desktop/macos/{sha256}/{filename}": "exempt:static",
     # -- app.api.graph --
     # Retired `/api/facts/*` read aliases — see the mutating block above.
     "GET /api/facts/corrections": "exempt:ui_support",

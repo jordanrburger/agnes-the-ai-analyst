@@ -18542,6 +18542,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/desktop/macos/latest": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Macos Latest
+         * @description Describe the macOS app this server ships: version, size, architectures,
+         *     minimum macOS, SHA-256 and the digest-qualified download path.
+         *
+         *     404 `desktop_app_download_disabled` while the `desktop_app_download` switch
+         *     is off; `available: false` with a reason when this image carries no app.
+         */
+        get: operations["macos_latest_api_desktop_macos_latest_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/documentation": {
         parameters: {
             query?: never;
@@ -30875,6 +30899,30 @@ export interface paths {
          *     to preserve.
          */
         get: operations["data_packages_listing_data_packages_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/desktop/macos/{sha256}/{filename}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Macos Download
+         * @description Download the macOS app zip named by `/api/desktop/macos/latest`.
+         *
+         *     Only the digest and file name of the build this server carries are served;
+         *     any other digest answers 404 `desktop_app_build_not_found`, never a
+         *     different build.
+         */
+        get: operations["macos_download_desktop_macos__sha256___filename__get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -47552,6 +47600,43 @@ export interface components {
             tool_id: string;
             /** Updated At */
             updated_at?: string | null;
+        };
+        /**
+         * MacosAppRelease
+         * @description The macOS app this server can hand out, or why it cannot.
+         */
+        MacosAppRelease: {
+            /** Architectures */
+            architectures?: string[];
+            /** Available */
+            available: boolean;
+            /** Build Id */
+            build_id?: string | null;
+            /**
+             * Download Path
+             * @description Same-origin path of this exact build; it answers 404 once the server runs another.
+             */
+            download_path?: string | null;
+            /** Filename */
+            filename?: string | null;
+            /** Min Macos */
+            min_macos?: string | null;
+            /**
+             * Reason
+             * @description Why no app is available: this image carries none, or its metadata is unusable.
+             */
+            reason?: ("not_bundled" | "invalid_metadata") | null;
+            /** Sha256 */
+            sha256?: string | null;
+            /**
+             * Size
+             * @description Size of the zip in bytes.
+             */
+            size?: number | null;
+            /** Source Sha */
+            source_sha?: string | null;
+            /** Version */
+            version?: string | null;
         };
         /** MagicLinkRequest */
         MagicLinkRequest: {
@@ -96978,6 +97063,51 @@ export interface operations {
             };
         };
     };
+    macos_latest_api_desktop_macos_latest_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MacosAppRelease"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     list_documentation_api_documentation_get: {
         parameters: {
             query?: {
@@ -122676,6 +122806,38 @@ export interface operations {
                 content: {
                     "text/html": string;
                 };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    macos_download_desktop_macos__sha256___filename__get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                sha256: string;
+                filename: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Validation Error */
             422: {
