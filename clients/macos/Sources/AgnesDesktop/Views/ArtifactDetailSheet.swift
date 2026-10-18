@@ -33,15 +33,32 @@ struct ArtifactDetailSheet: View {
 
   private var readerURL: URL? {
     WebLinkOpener.artifactURL(
-      model.detail?.url ?? row?.url, readerHost: model.detail?.readerHost, webUrl: account.webUrl)
+      model.linkReaderURL, readerURL: model.linkReaderURL, webUrl: account.webUrl)
   }
 
   private var guardedLinks: OpenURLAction {
-    let readerHost = model.detail?.readerHost
+    let trusted = model.linkReaderURL
     let webUrl = account.webUrl
     return OpenURLAction { url in
-      WebLinkOpener.openArtifact(url.absoluteString, readerHost: readerHost, webUrl: webUrl)
+      WebLinkOpener.openArtifact(url.absoluteString, readerURL: trusted, webUrl: webUrl)
         ? .handled : .discarded
+    }
+  }
+
+  private func sectionError(_ title: String, _ message: String, retry: @escaping () async -> Void)
+    -> some View
+  {
+    VStack(alignment: .leading, spacing: 6) {
+      Text(title)
+        .font(AgnesTheme.font(size: 13, weight: .semibold))
+        .foregroundStyle(AgnesTheme.text)
+      Text(message)
+        .font(AgnesTheme.metaFont)
+        .foregroundStyle(AgnesTheme.warnInk)
+      Button(Vocabulary.retryButton) {
+        Task { await retry() }
+      }
+      .buttonStyle(AgnesSecondaryButtonStyle())
     }
   }
 
@@ -64,21 +81,10 @@ struct ArtifactDetailSheet: View {
       Divider().overlay(AgnesTheme.divider)
       ScrollView {
         VStack(alignment: .leading, spacing: AgnesTheme.spacing) {
-          if let error = model.detailError {
-            Text(Vocabulary.artifactsDetailLoadFailed)
-              .font(AgnesTheme.font(size: 14, weight: .semibold))
-              .foregroundStyle(AgnesTheme.text)
-            Text(error)
-              .font(AgnesTheme.metaFont)
-              .foregroundStyle(AgnesTheme.warnInk)
-          } else if model.detail == nil {
-            ProgressView().frame(maxWidth: .infinity, minHeight: 160)
-          } else {
-            switch tab {
-            case .overview: overview
-            case .comments: commentsTab
-            case .text: textTab
-            }
+          switch tab {
+          case .overview: overview
+          case .comments: commentsTab
+          case .text: textTab
           }
         }
         .frame(maxWidth: AgnesTheme.readingColumnWidth, alignment: .leading)
@@ -127,7 +133,7 @@ struct ArtifactDetailSheet: View {
         Button {
           guard let readerURL else { return }
           WebLinkOpener.openArtifact(
-            readerURL.absoluteString, readerHost: model.detail?.readerHost, webUrl: account.webUrl)
+            readerURL.absoluteString, readerURL: model.linkReaderURL, webUrl: account.webUrl)
         } label: {
           HStack(spacing: 4) {
             Text(Vocabulary.inboxOpen)
@@ -204,10 +210,25 @@ struct ArtifactDetailSheet: View {
     if let row {
       ArtifactChips(values: row.tags + row.topics)
     }
+    if let error = model.detailError {
+      sectionError(Vocabulary.artifactsDetailLoadFailed, error) {
+        guard let executable else { return }
+        await model.reloadDetail(executable: executable)
+      }
+    } else if model.detail == nil {
+      ProgressView().frame(maxWidth: .infinity, minHeight: 60)
+    }
     Text(Vocabulary.artifactsVersions)
       .agnesSectionLabel()
       .padding(.top, 8)
-    if model.versions.isEmpty {
+    if let error = model.versionsError {
+      sectionError(Vocabulary.artifactsVersionsLoadFailed, error) {
+        guard let executable else { return }
+        await model.reloadVersions(executable: executable)
+      }
+    } else if !model.versionsLoaded {
+      ProgressView().frame(maxWidth: .infinity, minHeight: 60)
+    } else if model.versions.isEmpty {
       Text(Vocabulary.artifactsNoVersions)
         .font(AgnesTheme.bodyFont)
         .foregroundStyle(AgnesTheme.textMuted)
@@ -318,7 +339,14 @@ struct ArtifactDetailSheet: View {
       }
     }
     let threads = model.comments?.threads ?? []
-    if threads.isEmpty {
+    if let error = model.commentsError, model.comments == nil {
+      sectionError(Vocabulary.artifactsCommentsLoadFailed, error) {
+        guard let executable else { return }
+        await model.reloadComments(executable: executable)
+      }
+    } else if model.comments == nil {
+      ProgressView().frame(maxWidth: .infinity, minHeight: 60)
+    } else if threads.isEmpty {
       Text(Vocabulary.artifactsCommentsEmpty)
         .font(AgnesTheme.bodyFont)
         .foregroundStyle(AgnesTheme.textMuted)
@@ -441,6 +469,18 @@ struct ArtifactDetailSheet: View {
       .padding(10)
       .frame(maxWidth: .infinity, alignment: .leading)
       .background(AgnesTheme.infoBackground, in: RoundedRectangle(cornerRadius: AgnesTheme.rowRadius))
+    if model.isTextStale, !model.isLoadingText {
+      HStack(spacing: 8) {
+        Text(Vocabulary.artifactsTextNewerVersion)
+          .font(AgnesTheme.metaFont)
+          .foregroundStyle(AgnesTheme.warnInk)
+        Button(Vocabulary.artifactsReloadText) {
+          guard let executable else { return }
+          Task { await model.reloadNewerVersion(executable: executable) }
+        }
+        .buttonStyle(AgnesSecondaryButtonStyle())
+      }
+    }
     if model.isLoadingText {
       ProgressView().frame(maxWidth: .infinity, minHeight: 120)
     } else if let error = model.textError {

@@ -1,5 +1,14 @@
 import Foundation
 
+public enum ArtifactsListState: Equatable, Sendable {
+  case needsUpdate
+  case unavailable
+  case loading
+  case failed(String)
+  case empty
+  case rows
+}
+
 @MainActor
 public final class ArtifactsModel: ObservableObject {
   public static let pageSize = 24
@@ -23,9 +32,12 @@ public final class ArtifactsModel: ObservableObject {
 
   @Published public var presentedRow: ArtifactRow?
   @Published public private(set) var detail: ArtifactDetail?
-  @Published public private(set) var versions: [ArtifactVersionRow] = []
-  @Published public private(set) var comments: ArtifactComments?
   @Published public private(set) var detailError: String?
+  @Published public private(set) var versions: [ArtifactVersionRow] = []
+  @Published public private(set) var versionsLoaded = false
+  @Published public private(set) var versionsError: String?
+  @Published public private(set) var comments: ArtifactComments?
+  @Published public private(set) var commentsError: String?
   @Published public private(set) var text: ArtifactText?
   @Published private(set) var textBlocks: [AgentMarkdownBlock] = []
   @Published private var textLoadingID: String?
@@ -52,11 +64,15 @@ public final class ArtifactsModel: ObservableObject {
   private var workspaceEpoch = 0
   private var listSequence = 0
   private var detailSequence = 0
+  private var showSequence = 0
+  private var versionsSequence = 0
   private var commentsSequence = 0
   private var searchDebounce: Task<Void, Never>?
   private var loadedQuery: ArtifactQuery?
   private var reachedEnd = false
+  private var awaitingFirstPage = false
   private var textTask: Task<Void, Never>?
+  private var trustedReaderOrigin: WebLinkOpener.Origin?
 
   public var lastLoadedAt: Date? { loads.lastCompletedAt }
 
@@ -74,8 +90,16 @@ public final class ArtifactsModel: ObservableObject {
   public var isNarrowed: Bool { query().isNarrowed }
 
   public var hasMore: Bool {
-    guard let total, !reachedEnd else { return false }
+    guard let total, !reachedEnd, !awaitingFirstPage else { return false }
     return nextOffset < total
+  }
+
+  public var listState: ArtifactsListState {
+    if availability == .needsUpdate { return .needsUpdate }
+    if isDisabledOnServer { return .unavailable }
+    if rows.isEmpty, let errorMessage { return .failed(errorMessage) }
+    if !hasLoaded { return .loading }
+    return rows.isEmpty ? .empty : .rows
   }
 
   public var isLoadingText: Bool {
@@ -83,9 +107,25 @@ public final class ArtifactsModel: ObservableObject {
     return textLoadingID == presentedRow?.id
   }
 
-  public var isEmptyCollection: Bool { hasLoaded && rows.isEmpty && !isNarrowed }
+  public var isEmptyCollection: Bool { listState == .empty && !isNarrowed }
 
   public var canComment: Bool { comments?.mayComment ?? false }
+
+  public var linkReaderURL: String? {
+    guard let url = detail?.url, let origin = WebLinkOpener.Origin(url),
+      origin == trustedReaderOrigin
+    else { return nil }
+    return url
+  }
+
+  public var currentHeadVersion: Int? {
+    [detail?.headVersion, presentedRow?.headVersion].compactMap { $0 }.max()
+  }
+
+  public var isTextStale: Bool {
+    guard let shown = text?.version, let head = currentHeadVersion else { return false }
+    return head > shown
+  }
 
   @discardableResult
   public func probeAvailability(executable: URL) async -> CLIFeatureAvailability {
@@ -149,6 +189,11 @@ public final class ArtifactsModel: ObservableObject {
 
   public func searchTermChanged(executable: URL) {
     searchDebounce?.cancel()
+    loads.cancel()
+    listSequence += 1
+    isLoading = false
+    isLoadingMore = false
+    awaitingFirstPage = query() != loadedQuery
     searchDebounce = Task { [weak self] in
       do {
         try await Task.sleep(nanoseconds: UInt64(Self.searchDebounceSeconds * 1_000_000_000))
@@ -169,7 +214,9 @@ public final class ArtifactsModel: ObservableObject {
     listSequence += 1
     let sequence = listSequence
     let requested = query()
-    let window = requested == loadedQuery ? max(Self.pageSize, nextOffset) : Self.pageSize
+    let sameQuery = requested == loadedQuery
+    let window = sameQuery ? max(Self.pageSize, nextOffset) : Self.pageSize
+    if !sameQuery { awaitingFirstPage = true }
     isLoading = true
     isLoadingMore = false
     defer { if sequence == listSequence { isLoading = false } }
@@ -199,19 +246,31 @@ public final class ArtifactsModel: ObservableObject {
       total = freshTotal
       nextOffset = consumed
       reachedEnd = ended
+      awaitingFirstPage = false
       loadedQuery = requested
       if !requested.isNarrowed { viewCounts[requested.view] = freshTotal }
       hasLoaded = true
       errorMessage = nil
       isDisabledOnServer = false
+      absorb(fresh)
       return true
     } catch is CancellationError {
       return false
     } catch {
       guard sequence == listSequence, isCurrent() else { return false }
-      if requested != loadedQuery { clearRows() }
+      if !sameQuery { clearRows() }
       apply(error)
       return false
+    }
+  }
+
+  private func absorb(_ fresh: [ArtifactRow]) {
+    if trustedReaderOrigin == nil {
+      trustedReaderOrigin = fresh.lazy.compactMap { WebLinkOpener.Origin($0.url) }
+        .first { $0.scheme == "https" }
+    }
+    if let id = presentedRow?.id, let newer = fresh.first(where: { $0.id == id }) {
+      presentedRow = newer
     }
   }
 
@@ -220,15 +279,17 @@ public final class ArtifactsModel: ObservableObject {
     total = nil
     nextOffset = 0
     reachedEnd = false
+    awaitingFirstPage = false
     loadedQuery = nil
     hasLoaded = false
   }
 
   public func loadMore(executable: URL) async {
-    guard hasMore, !isLoading, !isLoadingMore else { return }
+    guard hasMore, !isLoading, !isLoadingMore, var requested = loadedQuery, requested == query()
+    else { return }
+    requested.offset = nextOffset
     let sequence = listSequence
     let epoch = workspaceEpoch
-    let requested = query(offset: nextOffset)
     isLoadingMore = true
     defer { if sequence == listSequence { isLoadingMore = false } }
     do {
@@ -239,11 +300,22 @@ public final class ArtifactsModel: ObservableObject {
       nextOffset += page.rows.count
       total = page.total
       reachedEnd = page.rows.isEmpty
+      absorb(page.rows)
     } catch is CancellationError {
       return
     } catch {
       guard sequence == listSequence, epoch == workspaceEpoch else { return }
       apply(error)
+    }
+  }
+
+  private nonisolated static func capture<T: Sendable>(
+    _ body: @Sendable () async throws -> T
+  ) async -> Result<T, any Error> {
+    do {
+      return .success(try await body())
+    } catch {
+      return .failure(error)
     }
   }
 
@@ -254,9 +326,12 @@ public final class ArtifactsModel: ObservableObject {
     cancelTextLoad()
     presentedRow = row
     detail = nil
-    versions = []
-    comments = nil
     detailError = nil
+    versions = []
+    versionsLoaded = false
+    versionsError = nil
+    comments = nil
+    commentsError = nil
     text = nil
     textBlocks = []
     textError = nil
@@ -265,24 +340,105 @@ public final class ArtifactsModel: ObservableObject {
     isReloadingComments = false
     watchError = nil
     watchNeedsChannel = false
+    showSequence += 1
+    versionsSequence += 1
+    commentsSequence += 1
+    let showRequest = showSequence
+    let versionsRequest = versionsSequence
+    let commentsRequest = commentsSequence
     let cli = self.cli
-    do {
-      async let shown = cli.artifactShow(executable: executable, id: row.id)
-      async let listed = cli.artifactVersions(executable: executable, id: row.id)
-      async let threads = cli.artifactComments(executable: executable, id: row.id)
-      commentsSequence += 1
-      let commentsRequest = commentsSequence
-      let (fresh, freshVersions, freshComments) = try await (shown, listed, threads)
-      guard sequence == detailSequence, epoch == workspaceEpoch else { return }
+    let id = row.id
+    async let shown = Self.capture { try await cli.artifactShow(executable: executable, id: id) }
+    async let listed = Self.capture {
+      try await cli.artifactVersions(executable: executable, id: id)
+    }
+    async let threads = Self.capture {
+      try await cli.artifactComments(executable: executable, id: id)
+    }
+    let (showResult, versionsResult, commentsResult) = await (shown, listed, threads)
+    guard sequence == detailSequence, epoch == workspaceEpoch else { return }
+    if showRequest == showSequence { applyDetail(showResult) }
+    if versionsRequest == versionsSequence { applyVersions(versionsResult) }
+    if commentsRequest == commentsSequence { applyComments(commentsResult, afterPost: false) }
+  }
+
+  public func reloadDetail(executable: URL) async {
+    guard let row = presentedRow else { return }
+    let sequence = detailSequence
+    let epoch = workspaceEpoch
+    showSequence += 1
+    let request = showSequence
+    let cli = self.cli
+    let result = await Self.capture { try await cli.artifactShow(executable: executable, id: row.id) }
+    guard request == showSequence, sequence == detailSequence, epoch == workspaceEpoch else { return }
+    applyDetail(result)
+  }
+
+  public func reloadVersions(executable: URL) async {
+    guard let row = presentedRow else { return }
+    let sequence = detailSequence
+    let epoch = workspaceEpoch
+    versionsSequence += 1
+    let request = versionsSequence
+    let cli = self.cli
+    let result = await Self.capture {
+      try await cli.artifactVersions(executable: executable, id: row.id)
+    }
+    guard request == versionsSequence, sequence == detailSequence, epoch == workspaceEpoch
+    else { return }
+    applyVersions(result)
+  }
+
+  public func reloadNewerVersion(executable: URL) async {
+    await reloadDetail(executable: executable)
+    await reloadVersions(executable: executable)
+    await loadText(executable: executable)
+  }
+
+  private func applyDetail(_ result: Result<ArtifactDetail, any Error>) {
+    switch result {
+    case .success(let fresh):
       detail = fresh
-      versions = freshVersions
-      if commentsRequest == commentsSequence { comments = freshComments }
-    } catch is CancellationError {
-      return
-    } catch {
-      guard sequence == detailSequence, epoch == workspaceEpoch else { return }
+      detailError = nil
+      if trustedReaderOrigin == nil, let origin = WebLinkOpener.Origin(fresh.url),
+        origin.scheme == "https"
+      {
+        trustedReaderOrigin = origin
+      }
+    case .failure(let error):
+      guard !(error is CancellationError) else { return }
       forwardAuthenticationFailure(error)
       detailError = error.localizedDescription
+    }
+  }
+
+  private func applyVersions(_ result: Result<[ArtifactVersionRow], any Error>) {
+    switch result {
+    case .success(let fresh):
+      versions = fresh
+      versionsLoaded = true
+      versionsError = nil
+    case .failure(let error):
+      guard !(error is CancellationError) else { return }
+      forwardAuthenticationFailure(error)
+      versionsError = error.localizedDescription
+    }
+  }
+
+  private func applyComments(_ result: Result<ArtifactComments, any Error>, afterPost: Bool) {
+    switch result {
+    case .success(let fresh):
+      comments = fresh
+      commentsError = nil
+      commentsReloadFailed = false
+    case .failure(let error):
+      guard !(error is CancellationError) else { return }
+      forwardAuthenticationFailure(error)
+      if afterPost {
+        commentsReloadFailed = true
+      } else {
+        commentsError = error.localizedDescription
+      }
     }
   }
 
@@ -356,11 +512,15 @@ public final class ArtifactsModel: ObservableObject {
       commentError = error.localizedDescription
       return false
     }
-    await reloadComments(executable: executable)
+    await loadComments(executable: executable, afterPost: true)
     return true
   }
 
   public func reloadComments(executable: URL) async {
+    await loadComments(executable: executable, afterPost: false)
+  }
+
+  private func loadComments(executable: URL, afterPost: Bool) async {
     guard let row = presentedRow else { return }
     let sequence = detailSequence
     let epoch = workspaceEpoch
@@ -368,36 +528,27 @@ public final class ArtifactsModel: ObservableObject {
     let request = commentsSequence
     isReloadingComments = true
     defer { if request == commentsSequence { isReloadingComments = false } }
-    do {
-      let fresh = try await cli.artifactComments(executable: executable, id: row.id)
-      guard request == commentsSequence, sequence == detailSequence, epoch == workspaceEpoch
-      else { return }
-      comments = fresh
-      commentsReloadFailed = false
-    } catch is CancellationError {
-      return
-    } catch {
-      guard request == commentsSequence, sequence == detailSequence, epoch == workspaceEpoch
-      else { return }
-      forwardAuthenticationFailure(error)
-      commentsReloadFailed = true
+    let cli = self.cli
+    let result = await Self.capture {
+      try await cli.artifactComments(executable: executable, id: row.id)
     }
+    guard request == commentsSequence, sequence == detailSequence, epoch == workspaceEpoch
+    else { return }
+    applyComments(result, afterPost: afterPost || commentsReloadFailed)
   }
 
   public func toggleWatch(executable: URL) async {
     guard let row = presentedRow, !isChangingWatch else { return }
     let sequence = detailSequence
     let epoch = workspaceEpoch
+    let wantsWatched = !row.isWatched
     isChangingWatch = true
     watchError = nil
     watchNeedsChannel = false
     defer { isChangingWatch = false }
     do {
-      if row.isWatched {
-        for watchID in try await cli.artifactWatchIDs(executable: executable, id: row.id) {
-          try await cli.unwatchArtifact(executable: executable, id: row.id, watchID: watchID)
-        }
-      } else {
+      let existing = try await cli.artifactWatchIDs(executable: executable, id: row.id)
+      if wantsWatched, existing.isEmpty {
         guard
           let channel = try await cli.artifactDefaultWatchChannel(executable: executable)
         else {
@@ -406,28 +557,36 @@ public final class ArtifactsModel: ObservableObject {
           return
         }
         try await cli.watchArtifact(executable: executable, id: row.id, channelID: channel)
+      } else if !wantsWatched {
+        for watchID in existing {
+          try await cli.unwatchArtifact(executable: executable, id: row.id, watchID: watchID)
+        }
       }
       guard sequence == detailSequence, epoch == workspaceEpoch else { return }
-      setWatched(row.id, !row.isWatched)
-      loads.markStale()
-      viewCounts[.watching] = nil
-      if view == .watching { await refresh(executable: executable) }
+      await watchChanged(row.id, watched: wantsWatched, executable: executable)
     } catch {
       guard sequence == detailSequence, epoch == workspaceEpoch else { return }
       forwardAuthenticationFailure(error)
       watchError = error.localizedDescription
+      guard let current = try? await cli.artifactWatchIDs(executable: executable, id: row.id),
+        sequence == detailSequence, epoch == workspaceEpoch
+      else { return }
+      await watchChanged(row.id, watched: !current.isEmpty, executable: executable)
     }
+  }
+
+  private func watchChanged(_ id: String, watched: Bool, executable: URL) async {
+    if let index = rows.firstIndex(where: { $0.id == id }) { rows[index].isWatched = watched }
+    if presentedRow?.id == id { presentedRow?.isWatched = watched }
+    loads.markStale()
+    viewCounts[.watching] = nil
+    if view == .watching { await refresh(executable: executable) }
   }
 
   private func forwardAuthenticationFailure(_ error: Error) {
     if (error as? AgnesCLIError)?.isAuthenticationFailure == true {
       onAuthenticationFailure?(error)
     }
-  }
-
-  private func setWatched(_ id: String, _ watched: Bool) {
-    if let index = rows.firstIndex(where: { $0.id == id }) { rows[index].isWatched = watched }
-    if presentedRow?.id == id { presentedRow?.isWatched = watched }
   }
 
   private func apply(_ error: Error) {
@@ -462,11 +621,16 @@ public final class ArtifactsModel: ObservableObject {
     workspaceEpoch += 1
     listSequence += 1
     detailSequence += 1
+    showSequence += 1
+    versionsSequence += 1
+    commentsSequence += 1
+    trustedReaderOrigin = nil
     availability = .unknown
     rows = []
     total = nil
     nextOffset = 0
     reachedEnd = false
+    awaitingFirstPage = false
     loadedQuery = nil
     viewCounts = [:]
     hasLoaded = false
@@ -476,9 +640,12 @@ public final class ArtifactsModel: ObservableObject {
     isDisabledOnServer = false
     presentedRow = nil
     detail = nil
-    versions = []
-    comments = nil
     detailError = nil
+    versions = []
+    versionsLoaded = false
+    versionsError = nil
+    comments = nil
+    commentsError = nil
     text = nil
     textBlocks = []
     textError = nil
@@ -486,7 +653,6 @@ public final class ArtifactsModel: ObservableObject {
     commentError = nil
     commentsReloadFailed = false
     isReloadingComments = false
-    commentsSequence += 1
     isChangingWatch = false
     watchNeedsChannel = false
     watchError = nil

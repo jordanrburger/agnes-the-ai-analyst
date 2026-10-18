@@ -21,6 +21,56 @@ final class ArtifactsTestCLI: AgnesCLIProviding, @unchecked Sendable {
   private var _holdCommentCall: Int?
   private var _heldComments: CheckedContinuation<Void, Never>?
   private var _commentThreadIDs: [String] = []
+  private var _watchIDs: [String] = []
+  private var _failingUnwatch: String?
+  private var _watchMutations = 0
+  private var _headVersion = 1
+  private var _readerURL: String? = "https://reader.example.com/p/s_1"
+  private var _rowURL: String? = "https://reader.example.com/p/s_0"
+
+  var watchIDs: [String] {
+    get { lock.withLock { _watchIDs } }
+    set { lock.withLock { _watchIDs = newValue } }
+  }
+  var failingUnwatch: String? {
+    get { lock.withLock { _failingUnwatch } }
+    set { lock.withLock { _failingUnwatch = newValue } }
+  }
+  var watchMutations: Int { lock.withLock { _watchMutations } }
+  var headVersion: Int {
+    get { lock.withLock { _headVersion } }
+    set { lock.withLock { _headVersion = newValue } }
+  }
+  var readerURL: String? {
+    get { lock.withLock { _readerURL } }
+    set { lock.withLock { _readerURL = newValue } }
+  }
+  var rowURL: String? {
+    get { lock.withLock { _rowURL } }
+    set { lock.withLock { _rowURL = newValue } }
+  }
+
+  func artifactWatchIDs(executable: URL, id: String) async throws -> [String] { watchIDs }
+  func artifactDefaultWatchChannel(executable: URL) async throws -> String? { "awc_1" }
+  func watchArtifact(executable: URL, id: String, channelID: String) async throws {
+    lock.withLock {
+      _watchMutations += 1
+      _watchIDs.append("w_new")
+    }
+  }
+  func unwatchArtifact(executable: URL, id: String, watchID: String) async throws {
+    let failing = lock.withLock { () -> Bool in
+      _watchMutations += 1
+      guard _failingUnwatch != watchID else { return true }
+      _watchIDs.removeAll { $0 == watchID }
+      return false
+    }
+    if failing { throw AgnesCLIError.commandFailed(exitCode: 1, standardError: "boom") }
+  }
+  func artifactVersions(executable: URL, id: String) async throws -> [ArtifactVersionRow] {
+    if let error = failure("versions") { throw error }
+    return [ArtifactVersionRow(number: headVersion)]
+  }
 
   var commentThreadIDs: [String] {
     get { lock.withLock { _commentThreadIDs } }
@@ -52,7 +102,8 @@ final class ArtifactsTestCLI: AgnesCLIProviding, @unchecked Sendable {
 
   func artifactShow(executable: URL, id: String) async throws -> ArtifactDetail {
     if let error = failure("show") { throw error }
-    return ArtifactDetail(id: id, title: id, commentsOpen: commentsOpen)
+    return ArtifactDetail(
+      id: id, title: id, url: readerURL, headVersion: headVersion, commentsOpen: commentsOpen)
   }
 
   func artifactComments(executable: URL, id: String) async throws -> ArtifactComments {
@@ -113,7 +164,7 @@ final class ArtifactsTestCLI: AgnesCLIProviding, @unchecked Sendable {
       }
     }
     if let error = failure("read") { throw error }
-    return ArtifactText(content: "text of \(id)", version: 1, truncated: false)
+    return ArtifactText(content: "text of \(id) v\(headVersion)", version: headVersion, truncated: false)
   }
 
   func hold(search: String) { lock.withLock { _heldSearch = search } }
@@ -151,10 +202,11 @@ final class ArtifactsTestCLI: AgnesCLIProviding, @unchecked Sendable {
       lock.withLock { _queries.append(query) }
       throw error
     }
-    let (shouldHold, total, shift) = lock.withLock { () -> (Bool, Int, Int) in
+    let (shouldHold, total, shift, url, head) = lock.withLock {
+      () -> (Bool, Int, Int, String?, Int) in
       _queries.append(query)
       let shift = _shift.map { query.offset >= $0.fromOffset ? $0.by : 0 } ?? 0
-      return (_heldSearch != nil && _heldSearch == query.search, _total, shift)
+      return (_heldSearch != nil && _heldSearch == query.search, _total, shift, _rowURL, _headVersion)
     }
     if shouldHold {
       await withCheckedContinuation { continuation in
@@ -166,7 +218,9 @@ final class ArtifactsTestCLI: AgnesCLIProviding, @unchecked Sendable {
     }
     let end = min(total, query.offset + query.limit)
     let rows = (query.offset..<max(query.offset, end)).map { index in
-      ArtifactRow(id: "a\(index - shift)", title: "\(query.search) \(index - shift)")
+      ArtifactRow(
+        id: "a\(index - shift)", title: "\(query.search) \(index - shift)", url: url,
+        headVersion: head)
     }
     return ArtifactPage(rows: rows, total: total, offset: query.offset)
   }
@@ -241,6 +295,20 @@ final class ArtifactsModelTests: XCTestCase {
     XCTAssertEqual(model.rows.first?.title, "new 0")
     XCTAssertNil(model.viewCounts[.all], "a searched total is not the view's count")
     XCTAssertFalse(model.isLoading)
+
+    cli.hold(search: "new")
+    let olderPage = Task { await model.loadMore(executable: executable) }
+    await waitUntil({ cli.isHolding }, "the load more never reached the CLI")
+    model.searchTerm = "newer"
+    model.searchTermChanged(executable: executable)
+    XCTAssertFalse(model.hasMore, "Load more waits for the new term's first page")
+    cli.release()
+    await olderPage.value
+    XCTAssertEqual(model.rows.count, ArtifactsModel.pageSize, "the old term's page never lands")
+    let calls = cli.queries.count
+    await model.loadMore(executable: executable)
+    XCTAssertEqual(cli.queries.count, calls, "the new term is never paged from the old offset")
+    model.cancelLoads()
   }
 
   func testARefreshKeepsThePagesLoadMoreAlreadyBrought() async throws {
@@ -289,25 +357,80 @@ final class ArtifactsModelTests: XCTestCase {
     await model.present(second, executable: executable)
     XCTAssertFalse(model.isLoadingText)
     await model.loadText(executable: executable)
-    XCTAssertEqual(model.text?.content, "text of a_2")
+    XCTAssertEqual(model.text?.content, "text of a_2 v1")
 
     cli.releaseText()
     await slow.value
-    XCTAssertEqual(model.text?.content, "text of a_2", "the first artifact's late text never lands")
+    XCTAssertEqual(model.text?.content, "text of a_2 v1", "the first artifact's late text never lands")
     XCTAssertFalse(model.isLoadingText)
+    XCTAssertFalse(model.isTextStale)
+
+    await model.refresh(executable: executable)
+    await model.present(model.rows[0], executable: executable)
+    await model.loadText(executable: executable)
+    XCTAssertFalse(model.isTextStale)
+    cli.headVersion = 2
+    await model.refresh(executable: executable)
+    XCTAssertTrue(model.isTextStale, "a newer head reported by the list makes the text stale")
+    await model.reloadNewerVersion(executable: executable)
+    XCTAssertEqual(model.text?.version, 2)
+    XCTAssertFalse(model.isTextStale)
   }
 
-  func testAnEditorMayCommentEvenWhenCommentsAreClosedToReaders() async throws {
+  func testDetailSectionsLoadAndFailIndependentlyAndCommentingFollowsMayComment() async throws {
     let cli = ArtifactsTestCLI()
     cli.commentsOpen = false
+    cli.fail("show", with: .commandFailed(exitCode: 1, standardError: "show failed"))
     let model = ArtifactsModel(cli: cli, probe: CLIFeatureProbe())
     await model.present(ArtifactRow(id: "a_1", title: "Plan"), executable: executable)
-    XCTAssertEqual(model.detail?.commentsOpen, false)
+    XCTAssertNotNil(model.detailError)
+    XCTAssertTrue(model.versionsLoaded, "versions still show when the metadata failed")
+    XCTAssertNotNil(model.comments)
     XCTAssertTrue(model.canComment, "may_comment from the server decides, not comments_open")
+
+    cli.fail("show", with: nil)
+    await model.reloadDetail(executable: executable)
+    XCTAssertNil(model.detailError)
+    XCTAssertEqual(model.detail?.commentsOpen, false)
+
+    cli.fail("versions", with: .commandFailed(exitCode: 1, standardError: "versions failed"))
+    await model.reloadVersions(executable: executable)
+    XCTAssertNotNil(model.versionsError)
+    XCTAssertNotNil(model.detail, "a failing section never blanks the others")
 
     cli.mayComment = false
     await model.reloadComments(executable: executable)
     XCTAssertFalse(model.canComment)
+  }
+
+  func testWatchFollowsTheServerAndReconcilesAPartialUnwatch() async throws {
+    let cli = ArtifactsTestCLI()
+    cli.watchIDs = ["w_1"]
+    let model = ArtifactsModel(cli: cli, probe: CLIFeatureProbe())
+    await model.present(ArtifactRow(id: "a_1", title: "Plan", isWatched: false), executable: executable)
+
+    await model.toggleWatch(executable: executable)
+    XCTAssertEqual(cli.watchMutations, 0, "already watched on the server, nothing is added")
+    XCTAssertEqual(model.presentedRow?.isWatched, true)
+
+    cli.watchIDs = ["w_1", "w_2"]
+    cli.failingUnwatch = "w_2"
+    await model.toggleWatch(executable: executable)
+    XCTAssertNotNil(model.watchError)
+    XCTAssertEqual(cli.watchIDs, ["w_2"])
+    XCTAssertEqual(model.presentedRow?.isWatched, true, "one watch is left, so it is still watched")
+  }
+
+  func testLinksOpenOnlyOnTheWorkspacesReaderOrigin() async throws {
+    let cli = ArtifactsTestCLI()
+    let model = ArtifactsModel(cli: cli, probe: CLIFeatureProbe())
+    await model.ensureLoaded(executable: executable)
+    await model.present(model.rows[0], executable: executable)
+    XCTAssertEqual(model.linkReaderURL, "https://reader.example.com/p/s_1")
+
+    cli.readerURL = "https://reader.example.com:8443/p/s_2"
+    await model.reloadDetail(executable: executable)
+    XCTAssertNil(model.linkReaderURL, "a reader origin other than the workspace's is never trusted")
   }
 
   func testAPostedCommentCountsAsPostedEvenWhenTheReloadFails() async throws {
@@ -364,7 +487,18 @@ final class ArtifactsModelTests: XCTestCase {
     await model.setView(.mine, executable: executable)
     XCTAssertTrue(model.rows.isEmpty, "All I can see cards never show under My work")
     XCTAssertFalse(model.hasLoaded)
-    XCTAssertNotNil(model.errorMessage)
+    guard case .failed = model.listState else { return XCTFail("\(model.listState)") }
+
+    cli.fail("list", with: nil)
+    cli.total = 0
+    await model.refresh(executable: executable)
+    XCTAssertEqual(model.listState, .empty)
+    cli.fail("list", with: .commandFailed(exitCode: 1, standardError: "boom"))
+    await model.refresh(executable: executable)
+    guard case .failed = model.listState else {
+      return XCTFail("a failed refresh of an empty list shows the error, not \(model.listState)")
+    }
+    XCTAssertFalse(model.isEmptyCollection)
   }
 
   func testASlowerEarlierCommentReloadNeverOverwritesANewerOne() async throws {
@@ -389,6 +523,7 @@ final class ArtifactsModelTests: XCTestCase {
 
     XCTAssertEqual(model.comments?.threads.map(\.id), ["old", "new"])
     XCTAssertFalse(model.commentsReloadFailed, "a stale failure never brings the banner back")
+    XCTAssertNil(model.commentsError)
     XCTAssertFalse(model.isReloadingComments)
   }
 }

@@ -667,6 +667,10 @@ public enum Vocabulary {
   public static let artifactsWatchNeedsChannel = "Choose where changes go first. You set that up once, on My watches."
   public static let artifactsCommentsReload = "Reload comments"
   public static let artifactsCommentsReloadFailed = "Your comment was posted, but the comments could not be reloaded."
+  public static let artifactsVersionsLoadFailed = "The versions could not be loaded."
+  public static let artifactsCommentsLoadFailed = "The comments could not be loaded."
+  public static let artifactsTextNewerVersion = "A newer version is available."
+  public static let artifactsReloadText = "Reload"
 
   /// Spec section 4: the registry a review reads on every addition.
   public static let exceptions: [VocabularyException] = [
@@ -1051,5 +1055,9 @@ public enum Vocabulary {
     VocabularyException(key: "artifacts.watch_needs_channel", text: "Choose where changes go first. You set that up once, on My watches.", rationale: "The native artifact detail sheet; the web reads an artifact on its reader host, which has no catalogued string."),
     VocabularyException(key: "artifacts.comments_reload", text: "Reload comments", rationale: "The native artifact detail sheet; the web reads an artifact on its reader host, which has no catalogued string."),
     VocabularyException(key: "artifacts.comments_reload_failed", text: "Your comment was posted, but the comments could not be reloaded.", rationale: "The native artifact detail sheet; the web reads an artifact on its reader host, which has no catalogued string."),
+    VocabularyException(key: "artifacts.versions_load_failed", text: "The versions could not be loaded.", rationale: "The native artifact detail sheet; the web reads an artifact on its reader host, which has no catalogued string."),
+    VocabularyException(key: "artifacts.comments_load_failed", text: "The comments could not be loaded.", rationale: "The native artifact detail sheet; the web reads an artifact on its reader host, which has no catalogued string."),
+    VocabularyException(key: "artifacts.text_newer_version", text: "A newer version is available.", rationale: "The native artifact detail sheet; the web reads an artifact on its reader host, which has no catalogued string."),
+    VocabularyException(key: "artifacts.reload_text", text: "Reload", rationale: "The native artifact detail sheet; the web reads an artifact on its reader host, which has no catalogued string."),
   ]
 }
