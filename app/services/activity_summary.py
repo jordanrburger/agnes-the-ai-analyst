@@ -7,8 +7,8 @@ competition" community section.
 
 **Governance.** Nothing here reads or returns prompt text, session titles, or
 a per-session row for anyone but the caller. The community section carries
-only the counts ``summary_active_days_by_user`` already aggregates per user —
-tokens, prompts and active days — plus display names and team labels. Counts are
+only the counts ``summary_active_days_by_user`` already aggregates per user
+plus display names and team labels. Counts are
 operational telemetry (``src/observability/content_policy.py`` draws exactly
 that line); there is no text to export, so ``observability.content_export``
 is not consulted here.
@@ -345,18 +345,18 @@ def _display_name(info: dict | None, fallback_id: str) -> str:
     return fallback_id
 
 
+def _leaderboard_key(row: dict) -> tuple[int, int, int]:
+    return (row["tokens"], row["prompts"], row["active_days"])
+
+
 def _ranked(rows: list[dict]) -> list[dict]:
-    """Competition ranking (1224-style) over rows already sorted descending
-    by ``tokens``: equal token totals share one rank, and the next
-    distinct value's rank is its 1-based position in the sequence — so a
-    3-way tie for 1st is followed by rank 4, never rank 2."""
     ranked = []
     rank = 0
     prev: Any = object()
-    for position, row in enumerate(rows, start=1):
-        if row["tokens"] != prev:
+    for position, row in enumerate(sorted(rows, key=_leaderboard_key, reverse=True), start=1):
+        if _leaderboard_key(row) != prev:
             rank = position
-            prev = row["tokens"]
+            prev = _leaderboard_key(row)
         ranked.append({**row, "rank": rank})
     return ranked
 
@@ -397,8 +397,8 @@ def _team_stats(name: str, member_ids: list[str], activity_by_user: dict[str, di
 
 
 def build_activity_leaderboard(current_user_id: str, period_days: int) -> dict | None:
-    """The "A little friendly competition" section: a top-10 leaderboard by
-    tokens used in the period plus a per-team roll-up (tokens, participation).
+    """The "A little friendly competition" section: a top-10 leaderboard
+    plus a per-team roll-up.
 
     Returns ``None`` when the ``activity_leaderboard`` switch is off — the
     caller must not render the section at all in that case, not even a

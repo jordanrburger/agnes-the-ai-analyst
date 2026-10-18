@@ -472,8 +472,8 @@ function leaderboardSections(board: ActivityLeaderboard, days: number): DetailSe
             {topCount > 10 ? `The top 10 · ${topCount} people, ties share a rank` : 'The top 10'}
           </h3>
           <p className="tw:m-0 tw:mb-3 tw:text-sm tw:text-neutral-500">
-            Ranked by tokens used in the selected period; ties share a rank. Prompts and active days
-            are shown for context.
+            Ranked by tokens used in the selected period, then prompts, then active days. Ties share
+            a rank.
           </p>
           <IndexBody
             columns={leaderboardColumns}
@@ -485,7 +485,7 @@ function leaderboardSections(board: ActivityLeaderboard, days: number): DetailSe
           />
         </>
       ),
-      footer: `Tokens are input, output and cache tokens across a person's sessions in the period. Equal totals share a rank.${onBoard ? '' : ' You are not on the board yet — a session that uses tokens in this period puts you here.'}`,
+      footer: `Tokens are input, output and cache tokens across a person's sessions in the period.${onBoard ? '' : ' You are not on the board yet — your first session in this period adds you with its tokens.'}`,
     },
     {
       id: 'teams',

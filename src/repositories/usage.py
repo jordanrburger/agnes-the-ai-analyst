@@ -159,7 +159,7 @@ class UsageRepository:
             FROM usage_session_summary
             WHERE {" AND ".join(where)}
             GROUP BY user_id
-            ORDER BY tokens DESC, active_days DESC, sessions DESC
+            ORDER BY tokens DESC, prompts DESC, active_days DESC, user_id
             """,
             params,
         ).fetchall()

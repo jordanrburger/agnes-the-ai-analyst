@@ -547,7 +547,7 @@
         <span class="dsec-ico">{{ ico.icon('sparkle', 14) }}</span>
         <div class="dsec-grow">
           <h3 id="act-lb-h">The top 10{% if (activity_leaderboard.top_count or 0) > 10 %} <span class="act-lb-tie">· {{ activity_leaderboard.top_count }} people, ties share a rank</span>{% endif %}</h3>
-          <div class="dsec-sub">Ranked by tokens used in the selected period; ties share a rank. Prompts and active days are shown for context.</div>
+          <div class="dsec-sub">Ranked by tokens used in the selected period, then prompts, then active days. Ties share a rank.</div>
         </div>
       </div>
       <div class="dsec-body">
@@ -585,7 +585,7 @@
             </tbody>
           </table>
         </div>
-        <p class="act-lb-note">Tokens are input, output and cache tokens across a person's sessions in the period. Equal totals share a rank.{% if not (activity_leaderboard.rows | selectattr("is_me") | list) %} You are not on the board yet — a session that uses tokens in this period puts you here.{% endif %}</p>
+        <p class="act-lb-note">Tokens are input, output and cache tokens across a person's sessions in the period.{% if not (activity_leaderboard.rows | selectattr("is_me") | list) %} You are not on the board yet — your first session in this period adds you with its tokens.{% endif %}</p>
         {% endif %}
       </div>
     </section>

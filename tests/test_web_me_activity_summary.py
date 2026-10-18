@@ -339,9 +339,6 @@ class TestBuildActivityLeaderboard:
         assert (mine["tokens"], mine["prompts"], mine["active_days"]) == (100, 0, 1)
 
     def test_top_count_reports_tied_places_past_ten(self, conn, monkeypatch):
-        """Twelve people tied at zero tokens all hold rank 1 — the board
-        draws twelve rows under a "top 10" heading, so it reports the count
-        for the heading to say so."""
         monkeypatch.setenv("AGNES_ACTIVITY_LEADERBOARD", "1")
         day = datetime.now(UTC)
         for i in range(12):
