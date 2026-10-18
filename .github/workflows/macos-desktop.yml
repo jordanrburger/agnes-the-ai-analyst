@@ -76,6 +76,13 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
+      - name: Refuse Bundle.module in the app target
+        run: |
+          if grep -rn "Bundle.module" Sources/; then
+            echo "::error::Use AgnesTheme.resourceURL: a CI-built Bundle.module looks for resources at the app root and in the runner's build folder, so the shipped app crashes on launch."
+            exit 1
+          fi
+
       - name: Run Swift tests
         run: swift test
 

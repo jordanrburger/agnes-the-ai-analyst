@@ -5,6 +5,37 @@ import XCTest
 @testable import AgnesDesktop
 
 final class AgnesThemeTests: XCTestCase {
+  func testThePackagedAppFindsItsResourcesInsideContentsResources() throws {
+    let root = FileManager.default.temporaryDirectory
+      .appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let packaged = try makeApp(at: root.appendingPathComponent("Agnes.app"), withOrb: true)
+    let found = try XCTUnwrap(
+      AgnesTheme.resourceURL(named: "AgnesOrb", withExtension: "png", in: packaged))
+    XCTAssertTrue(
+      found.resolvingSymlinksInPath().path.hasPrefix(
+        packaged.bundleURL.resolvingSymlinksInPath().path))
+
+    let empty = try makeApp(at: root.appendingPathComponent("Empty.app"), withOrb: false)
+    XCTAssertNil(AgnesTheme.resourceURL(named: "AgnesOrb", withExtension: "png", in: empty))
+  }
+
+  private func makeApp(at app: URL, withOrb: Bool) throws -> Bundle {
+    let contents = app.appendingPathComponent("Contents")
+    let resources = contents.appendingPathComponent("Resources/AgnesDesktop_AgnesDesktop.bundle")
+    try FileManager.default.createDirectory(at: resources, withIntermediateDirectories: true)
+    let plist: [String: Any] = [
+      "CFBundleIdentifier": "com.agnes.desktop.\(app.deletingPathExtension().lastPathComponent)",
+      "CFBundlePackageType": "APPL",
+    ]
+    try PropertyListSerialization.data(fromPropertyList: plist, format: .xml, options: 0)
+      .write(to: contents.appendingPathComponent("Info.plist"))
+    if withOrb {
+      try Data([0x89, 0x50, 0x4E, 0x47]).write(to: resources.appendingPathComponent("AgnesOrb.png"))
+    }
+    return try XCTUnwrap(Bundle(url: app))
+  }
+
   func testGeometryAndPaletteMatchTheWebTokens() {
     XCTAssertEqual(AgnesTheme.railWidth, 240)
     XCTAssertEqual(AgnesTheme.railCollapsedWidth, 56)
