@@ -12647,6 +12647,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/users/{user_id}/memory": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Erase User Memory
+         * @description Erase one person's personal memory for good: their own notes, the notes their runs wrote in agents, and their captured and declined notes. Their memory setting stays as they chose it, and notes an agent's owner shared stay with that agent.
+         */
+        delete: operations["erase_user_memory_api_admin_users__user_id__memory_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/users/{user_id}/memory/summary": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * User Memory Summary
+         * @description Counts of one person's own Memory Notes and the notes their runs wrote in agents: active, waiting for them, removed, and the last write. The text of a note is never returned.
+         */
+        get: operations["user_memory_summary_api_admin_users__user_id__memory_summary_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/users/{user_id}/revoke-sessions": {
         parameters: {
             query?: never;
@@ -58291,6 +58331,22 @@ export interface components {
             /** Source */
             source: string;
         };
+        /**
+         * UserMemorySummary
+         * @description How much personal memory one person has: counts only, never the text.
+         */
+        UserMemorySummary: {
+            /** Active */
+            active: number;
+            /** Last Write */
+            last_write?: string | null;
+            /** Retired */
+            retired: number;
+            /** User Id */
+            user_id: string;
+            /** Waiting */
+            waiting: number;
+        };
         /** UserResponse */
         UserResponse: {
             /**
@@ -83314,6 +83370,98 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    erase_user_memory_api_admin_users__user_id__memory_delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                user_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    user_memory_summary_api_admin_users__user_id__memory_summary_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                user_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UserMemorySummary"];
+                };
             };
             /** @description Not authenticated */
             401: {

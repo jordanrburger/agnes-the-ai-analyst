@@ -1,25 +1,14 @@
-"""Memory provenance — ``remember`` fills ``source_turn_id`` /
-``source_message_id`` from the session's live chat turn, and the audit row
-carries ``turn_id`` (design 2026-09-08 §3.5).
-
-Reuses the fixture pattern from ``tests/test_agent_memory_write_api.py``.
-Runs on the DuckDB app-state backend (the default in this test process): the
-provenance columns are Postgres-only (A3), so the assertions here are on
-what ``repo.create`` was CALLED with (a spy) and on the audit row, not on
-what a DuckDB ``get()`` returns — the DuckDB-vs-Postgres storage split is
-covered by ``tests/db_pg/test_agent_memories_contract.py``.
-"""
-
 from __future__ import annotations
 
 import json
 import uuid
 
 import pytest
-from fastapi.testclient import TestClient
 
 from app.auth.jwt import create_access_token
 from app.coordination.factory import reset_coordination_for_tests
+
+pytestmark = pytest.mark.pg
 
 
 def _auth(token: str) -> dict:
@@ -39,24 +28,21 @@ def _reset_coordination():
 
 
 @pytest.fixture
-def env(tmp_path, monkeypatch, shared_app):
-    monkeypatch.setenv("DATA_DIR", str(tmp_path))
-    monkeypatch.setenv("JWT_SECRET_KEY", "test-secret-key-minimum-32-characters!!")
-
+def env(state_backend, seeded_app_both):
+    if state_backend != "pg":
+        pytest.skip("agent notebooks are Postgres-only")
     from app.chat.types import Surface
-    from src.db import SYSTEM_EVERYONE_GROUP, get_system_db
+    from src.db import SYSTEM_EVERYONE_GROUP
     from src.repositories import (
         agents_repo,
         chat_session_repo,
         resource_grants_repo,
         user_group_members_repo,
         user_groups_repo,
+        users_repo,
     )
-    from src.repositories.users import UserRepository
 
-    conn = get_system_db()
-    UserRepository(conn).create(id="owner1", email="owner@test.com", name="Owner")
-    conn.close()
+    users_repo().create(id="owner1", email="owner@test.com", name="Owner")
 
     everyone = user_groups_repo().get_by_name(SYSTEM_EVERYONE_GROUP)
     user_group_members_repo().add_member("owner1", everyone["id"], source="system_seed")
@@ -72,9 +58,8 @@ def env(tmp_path, monkeypatch, shared_app):
     )
     session = chat_session_repo().create_session(user_email="owner@test.com", surface=Surface.API, agent_id=agent_id)
 
-    client = TestClient(shared_app)
     return {
-        "client": client,
+        "client": seeded_app_both["client"],
         "owner_token": create_access_token("owner1", "owner@test.com"),
         "agent_id": agent_id,
         "session_id": session.id,
@@ -82,12 +67,9 @@ def env(tmp_path, monkeypatch, shared_app):
 
 
 def _spy_on_create(monkeypatch):
-    """Wrap the live ``agent_memories_repo()`` singleton's ``create`` so the
-    test can see exactly what kwargs the endpoint passed, while still
-    exercising the real write path."""
-    from src.repositories import agent_memories_repo
+    from src.repositories import memory_notes_repo
 
-    repo = agent_memories_repo()
+    repo = memory_notes_repo()
     real_create = repo.create
     captured: dict = {}
 
@@ -96,7 +78,7 @@ def _spy_on_create(monkeypatch):
         return real_create(*args, **kwargs)
 
     monkeypatch.setattr(repo, "create", _create)
-    monkeypatch.setattr("app.api.agent_memory.agent_memories_repo", lambda: repo)
+    monkeypatch.setattr("app.api.agent_memory.memory_notes_repo", lambda: repo)
     return captured
 
 
