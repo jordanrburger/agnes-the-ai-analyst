@@ -451,8 +451,10 @@ link expires, 30 days after the report was mirrored. The guards are the same
 as for the support file links: an HMAC-SHA256 signature over the report and
 the expiry under a key derived only for these links, checked before anything
 is read; one `404` for a bad, expired or deleted link; only the stored PNG,
-served as `image/png` with `nosniff` and a sandboxing CSP; and an
-`issue.screenshot_link_view` audit row for every view. The link is built from
+served as `image/png` with `nosniff` and a sandboxing CSP; an
+`issue.screenshot_link_view` audit row for every view; and the signature is
+masked in the reverse proxy's access log and the app's own logs, so a log
+reader cannot rebuild the link. The link is built from
 the instance's public URL only when that is `https`; without one the button
 falls back to the login-gated screenshot route. Rotating `JWT_SECRET_KEY`
 invalidates every link already posted.
