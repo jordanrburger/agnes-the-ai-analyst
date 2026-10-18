@@ -886,6 +886,7 @@
 
   async function openChannel(channelId, preferThreadId) {
     S.locked = false;
+    document.dispatchEvent(new CustomEvent("agnes:agent-panel-close"));
     S.channelGen += 1;
     stopTimers();
     resetThreadState();
