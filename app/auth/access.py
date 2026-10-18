@@ -98,6 +98,10 @@ def _maybe_resync_google_groups(user_id: str, email: str) -> bool:
     except Exception:
         logger.warning("google-group self-heal failed for user %s", user_id, exc_info=True)
         return False
+    finally:
+        from src.request_memo import clear as clear_request_memo
+
+        clear_request_memo()
 
 
 def _get_group_id_by_name(name: str, conn: Optional[duckdb.DuckDBPyConnection] = None) -> Optional[str]:

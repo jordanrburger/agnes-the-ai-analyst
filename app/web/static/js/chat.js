@@ -6246,6 +6246,7 @@ function _namedAgentForSession() {
  * The default agent gets NOTHING, in either state. Badging the ordinary case
  * is how a badge stops being read. */
 function _syncAgentIdentity() {
+  _loadSharedAgentTools(_selectedAgent());
   // The HERO is the identity now, in every state — see `_renderAgentHero`.
   // This function used to fill a separate "You're chatting with X agent" block
   // (`#chat-agent-intro`) that existed only for a non-default agent and only
@@ -7229,18 +7230,26 @@ function _viaGroupsPhrase(groups) {
 }
 
 const _sharedAgentToolsPending = new Set();
+const _sharedAgentTools = new Map();
+
+function _applySharedAgentTools(agent) {
+  if (agent && _sharedAgentTools.has(agent.id)) agent.tools_unavailable = _sharedAgentTools.get(agent.id);
+}
 
 function _loadSharedAgentTools(agent) {
-  if (Array.isArray(agent.tools_unavailable) || _sharedAgentToolsPending.has(agent.id)) return;
-  _sharedAgentToolsPending.add(agent.id);
-  fetch(`/api/v1/agents/${encodeURIComponent(agent.id)}`, { credentials: "same-origin", cache: "no-store" })
+  if (!agent || agent.mine !== false || _sharedAgentTools.has(agent.id) || _sharedAgentToolsPending.has(agent.id)) return;
+  const id = agent.id;
+  _sharedAgentToolsPending.add(id);
+  fetch(`/api/v1/agents/${encodeURIComponent(id)}`, { credentials: "same-origin", cache: "no-store" })
     .then((r) => (r.ok ? r.json() : Promise.reject(new Error(`HTTP ${r.status}`))))
-    .then((row) => {
-      agent.tools_unavailable = Array.isArray(row.tools_unavailable) ? row.tools_unavailable : [];
-      if (_namedAgentForSession() === agent) _syncAgentIdentity();
-    })
-    .catch(() => { agent.tools_unavailable = []; })
-    .finally(() => { _sharedAgentToolsPending.delete(agent.id); });
+    .then((row) => { _sharedAgentTools.set(id, Array.isArray(row.tools_unavailable) ? row.tools_unavailable : []); })
+    .catch(() => { _sharedAgentTools.set(id, []); })
+    .finally(() => {
+      _sharedAgentToolsPending.delete(id);
+      [..._agentsCache, ..._runnableAgents, ..._knownAgents].forEach(_applySharedAgentTools);
+      const shown = _selectedAgent();
+      if (shown && shown.id === id) _syncAgentIdentity();
+    });
 }
 
 /** Fill `host` with the second line for a shared agent:
@@ -7268,7 +7277,6 @@ function _paintSharedAgentLine(host, agent) {
   about.href = aboutHref;
   about.textContent = "About";
   host.appendChild(about);
-  _loadSharedAgentTools(agent);
   const unavailable = Array.isArray(agent.tools_unavailable) ? agent.tools_unavailable.length : 0;
   if (unavailable) {
     const chip = document.createElement("a");
@@ -7605,6 +7613,7 @@ async function _refreshAgents() {
     _sharedAgentReachGen += 1;
     _runnableAgents = usable;
     _knownAgents = (res.data || []).filter(a => a.slug);
+    _knownAgents.forEach(_applySharedAgentTools);
     _agentsCache = usable.filter(a => a.mine);
   } catch (err) {
     console.warn("chat: could not load agents", err);

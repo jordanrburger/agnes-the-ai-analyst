@@ -30,6 +30,12 @@ def memoized(key: Hashable, compute: Callable[[], T]) -> T:
     return store[key]
 
 
+def clear() -> None:
+    store = _memo.get()
+    if store is not None:
+        store.clear()
+
+
 def active() -> bool:
     return _memo.get() is not None
 
