@@ -151,6 +151,8 @@
 
   const agentsSection = document.getElementById("rail-agents");
   const agentsList = document.getElementById("agent-conversation-list");
+  const channelsSection = document.getElementById("rail-channels");
+  const channelsList = document.getElementById("channel-list");
   if (agentsSection && agentsList) {
     const REFRESH_MS = 60000;
 
@@ -181,9 +183,28 @@
       '<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 5v14M5 12h14" stroke="currentColor" ' +
       'stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
 
-    const CHANNEL_SVG =
+    const HASH_SVG =
       '<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M9 4 7 20M17 4l-2 16M4 9h16M3 15h16" ' +
       'stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+    const TOPIC_SVG =
+      '<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M5 5h14a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1h-8l-4 4v-4H5a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1Z" ' +
+      'stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+
+    function agentInitials(name) {
+      const words = String(name || "").trim().split(/\s+/).filter(Boolean);
+      if (words.length === 0) return "?";
+      const letters =
+        words.length === 1 ? [...words[0]].slice(0, 2) : [[...words[0]][0], [...words[words.length - 1]][0]];
+      return letters.join("").toUpperCase();
+    }
+
+    function makeAvatar(name) {
+      const avatar = document.createElement("span");
+      avatar.className = "rail-agent-avatar";
+      avatar.setAttribute("aria-hidden", "true");
+      avatar.textContent = agentInitials(name);
+      return avatar;
+    }
 
     function chatHref(row) {
       return `/chat?agent=${encodeURIComponent(row.agent_id)}`;
@@ -234,6 +255,12 @@
       link.title = topicTitle(topic);
       link.setAttribute("aria-label", topic.unread && !closed ? `${topicTitle(topic)}, unread messages` : topicTitle(topic));
       if (topic.session_id === activeSessionId) link.setAttribute("aria-current", "page");
+
+      const topicIcon = document.createElement("span");
+      topicIcon.className = "rail-topic-icon";
+      topicIcon.setAttribute("aria-hidden", "true");
+      topicIcon.innerHTML = TOPIC_SVG;
+      link.appendChild(topicIcon);
 
       const label = document.createElement("span");
       label.className = "cloud-chat-list-label";
@@ -314,6 +341,20 @@
       const group = document.createElement("li");
       group.className = "rail-topics-group";
       group.dataset.agentId = row.agent_id;
+      const head = document.createElement("div");
+      head.className = "rail-topics-head";
+      const headLabel = document.createElement("span");
+      headLabel.className = "rail-topics-label";
+      headLabel.textContent = "Your topics";
+      head.appendChild(headLabel);
+      const addTopic = document.createElement("button");
+      addTopic.type = "button";
+      addTopic.className = "rail-topics-add";
+      addTopic.textContent = "+ New topic";
+      addTopic.setAttribute("aria-label", `New topic with ${row.agent_name}`);
+      addTopic.addEventListener("click", () => startNewTopic(row));
+      head.appendChild(addTopic);
+      group.appendChild(head);
       const ul = document.createElement("ul");
       ul.className = "cloud-chat-list rail-topic-list";
       ul.setAttribute("role", "list");
@@ -335,19 +376,19 @@
       closedToggle.className = "rail-topics-closed-toggle";
       const closedIsOpen = closedOpen.has(row.agent_id);
       closedToggle.setAttribute("aria-expanded", closedIsOpen ? "true" : "false");
-      closedToggle.textContent = "Closed topics";
+      closedToggle.textContent = closedIsOpen ? "Hide done topics" : "Done topics";
       closedToggle.addEventListener("click", () => toggleClosed(row));
       closedLi.appendChild(closedToggle);
       ul.appendChild(closedLi);
       if (closedIsOpen) {
         const closed = closedCache.get(row.agent_id);
         const failed = closedFailed.has(row.agent_id);
-        const noteText = closed === undefined ? "Loading..." : failed && closed.length === 0 ? "" : closed.length === 0 ? "No closed topics" : "";
+        const noteText = closed === undefined ? "Loading..." : failed && closed.length === 0 ? "" : closed.length === 0 ? "No done topics" : "";
         if (failed) {
           const errLi = document.createElement("li");
           errLi.className = "rail-topics-note";
           errLi.setAttribute("role", "alert");
-          errLi.textContent = "Closed topics could not be loaded. ";
+          errLi.textContent = "Done topics could not be loaded. ";
           const retry = document.createElement("button");
           retry.type = "button";
           retry.className = "rail-topics-closed-toggle";
@@ -393,9 +434,10 @@
       return `/chat?channel=${encodeURIComponent(channel.id)}`;
     }
 
-    function channelLabel(channel) {
+    function channelLabel(channel, agentName) {
       if (channel.sealed) return `${channel.name}, history hidden`;
       const parts = [channel.name];
+      if (agentName) parts.push(`with ${agentName}`);
       if (channel.blocked) parts.push("agent paused");
       if (channel.unread > 0) parts.push("unread messages");
       return parts.join(", ");
@@ -411,20 +453,27 @@
       const link = document.createElement("a");
       link.className = "cloud-chat-list-link";
       link.href = channelHref(channel);
-      link.title = channelLabel(channel);
-      link.setAttribute("aria-label", channelLabel(channel));
+      link.title = channelLabel(channel, group.agent_name);
+      link.setAttribute("aria-label", channelLabel(channel, group.agent_name));
       if (channel.id === activeChannelId) link.setAttribute("aria-current", "page");
 
-      const icon = document.createElement("span");
-      icon.className = "rail-channel-icon";
-      icon.setAttribute("aria-hidden", "true");
-      icon.innerHTML = CHANNEL_SVG;
-      link.appendChild(icon);
+      const hash = document.createElement("span");
+      hash.className = "rail-channel-hash";
+      hash.setAttribute("aria-hidden", "true");
+      hash.innerHTML = HASH_SVG;
+      link.appendChild(hash);
 
+      const text = document.createElement("span");
+      text.className = "rail-channel-text";
       const label = document.createElement("span");
-      label.className = "cloud-chat-list-label";
+      label.className = "cloud-chat-list-label rail-channel-name";
       label.textContent = channel.name;
-      link.appendChild(label);
+      text.appendChild(label);
+      const withAgent = document.createElement("span");
+      withAgent.className = "rail-channel-agent";
+      withAgent.textContent = `with ${group.agent_name}`;
+      text.appendChild(withAgent);
+      link.appendChild(text);
 
       if (channel.sealed || channel.blocked) {
         const state = document.createElement("span");
@@ -449,77 +498,63 @@
       return li;
     }
 
-    function makeChannelsGroup(entry) {
-      const group = document.createElement("li");
-      group.className = "rail-channels-group";
-      group.dataset.agentId = entry.agentId;
-      const ul = document.createElement("ul");
-      ul.className = "cloud-chat-list rail-channel-list";
-      ul.setAttribute("role", "list");
-      ul.setAttribute("aria-label", `${entry.agentName} channels`);
-
-      const head = document.createElement("li");
-      head.className = "rail-channels-head";
-      const title = document.createElement("span");
-      title.className = "rail-channels-title";
-      title.textContent = "Channels";
-      head.appendChild(title);
-      if ((entry.row || entry.runnable) && entry.canCreateChannel !== false) {
-        const add = document.createElement("a");
-        add.className = "rail-channels-new";
-        add.href = `/channels/new?agent=${encodeURIComponent(entry.agentId)}`;
-        add.textContent = "New channel";
-        add.setAttribute("aria-label", "New channel");
-        add.title = `New channel with ${entry.agentName}`;
-        head.appendChild(add);
-      }
-      ul.appendChild(head);
-      for (const channel of entry.channels) ul.appendChild(makeChannelRow(entry, channel));
-      group.appendChild(ul);
-      return group;
-    }
-
-    function makeChannelOnlyRow(entry) {
+    function makeAgentOnlyRow(entry) {
       const li = document.createElement("li");
       li.dataset.agentId = entry.agentId;
-      li.classList.add("rail-agent-channel-only");
-      const label = document.createElement(entry.runnable ? "a" : "span");
-      label.className = "cloud-chat-list-label rail-agent-channel-only-label";
+      li.classList.add("rail-agent-row");
+      const link = document.createElement("a");
+      link.className = "cloud-chat-list-link";
+      link.href = chatHref({ agent_id: entry.agentId });
+      link.title = entry.agentName;
+      link.appendChild(makeAvatar(entry.agentName));
+      const label = document.createElement("span");
+      label.className = "cloud-chat-list-label";
       label.textContent = entry.agentName;
-      label.title = entry.agentName;
-      if (entry.runnable) {
-        label.href = chatHref({ agent_id: entry.agentId });
-      }
-      li.appendChild(label);
+      link.appendChild(label);
+      li.appendChild(link);
       return li;
     }
 
     function displayEntries() {
-      const entries = rows.map((row) => ({
-        row,
-        agentId: row.agent_id,
-        agentName: row.agent_name,
-        canCreateChannel: (channelRows.find((g) => g.agent_id === row.agent_id) || {}).can_create_channel,
-        channels: (channelRows.find((g) => g.agent_id === row.agent_id) || { channels: [] }).channels,
-      }));
+      const entries = rows.map((row) => ({ row, agentId: row.agent_id, agentName: row.agent_name }));
       for (const group of channelRows) {
-        if (rows.some((row) => row.agent_id === group.agent_id)) continue;
-        entries.push({
-          row: null,
-          agentId: group.agent_id,
-          agentName: group.agent_name,
-          runnable: group.runnable === true,
-          canCreateChannel: group.can_create_channel === true,
-          channels: group.channels,
-        });
+        if (group.runnable !== true || rows.some((row) => row.agent_id === group.agent_id)) continue;
+        entries.push({ row: null, agentId: group.agent_id, agentName: group.agent_name });
       }
       return entries;
+    }
+
+    function channelsFlat() {
+      const flat = [];
+      for (const group of channelRows) {
+        for (const channel of group.channels) flat.push({ group, channel });
+      }
+      return flat.sort(
+        (a, b) =>
+          a.channel.name.localeCompare(b.channel.name, undefined, { sensitivity: "base" }) ||
+          (a.channel.id < b.channel.id ? -1 : 1),
+      );
+    }
+
+    function renderChannels() {
+      if (!channelsSection || !channelsList) return;
+      channelsList.innerHTML = "";
+      const flat = channelsFlat();
+      for (const { group, channel } of flat) channelsList.appendChild(makeChannelRow(group, channel));
+      if (flat.length === 0) {
+        const none = document.createElement("li");
+        none.className = "rail-channels-empty";
+        none.textContent = "No channels yet.";
+        channelsList.appendChild(none);
+      }
+      channelsSection.hidden = !channelsOn || (flat.length === 0 && rows.length === 0);
     }
 
     function makeRow(row) {
       const li = document.createElement("li");
       li.dataset.id = row.session_id;
       li.dataset.agentId = row.agent_id;
+      li.classList.add("rail-agent-row");
       if (row.unread) li.classList.add("is-unread");
       if (row.session_id === activeSessionId) li.classList.add("is-active");
 
@@ -529,6 +564,8 @@
       link.title = row.agent_name;
       link.setAttribute("aria-label", row.unread ? `${row.agent_name}, unread messages` : row.agent_name);
       if (row.session_id === activeSessionId) link.setAttribute("aria-current", "page");
+
+      link.appendChild(makeAvatar(row.agent_name));
 
       const label = document.createElement("span");
       label.className = "cloud-chat-list-label";
@@ -566,6 +603,15 @@
         li.appendChild(
           actionButton("rail-agent-new-topic", `New topic with ${row.agent_name}`, PLUS_SVG, () => startNewTopic(row)),
         );
+      }
+      if (channelsOn) {
+        const newChannel = document.createElement("a");
+        newChannel.className = "rail-agent-action rail-agent-new-channel";
+        newChannel.href = `/channels/new?agent=${encodeURIComponent(row.agent_id)}`;
+        newChannel.title = `New channel with ${row.agent_name}`;
+        newChannel.setAttribute("aria-label", `New channel with ${row.agent_name}`);
+        newChannel.innerHTML = HASH_SVG;
+        li.appendChild(newChannel);
       }
       return li;
     }
@@ -605,8 +651,8 @@
     function limitMessage(result) {
       const limit = errorDetail(result).limit;
       return limit
-        ? `You already have ${limit} open topics with this agent. Close one to open another.`
-        : "You already have the most open topics allowed with this agent. Close one to open another.";
+        ? `You already have ${limit} open topics with this agent. Mark one done to open another.`
+        : "You already have the most open topics allowed with this agent. Mark one done to open another.";
     }
 
     async function createTopic(row, rawTitle) {
@@ -731,11 +777,11 @@
           agentsList.appendChild(makeRow(entry.row));
           if (topicsOn && expandedAgents.has(entry.row.agent_id)) agentsList.appendChild(makeTopicsGroup(entry.row));
         } else {
-          agentsList.appendChild(makeChannelOnlyRow(entry));
+          agentsList.appendChild(makeAgentOnlyRow(entry));
         }
-        if (entry.channels.length > 0) agentsList.appendChild(makeChannelsGroup(entry));
       }
       agentsSection.hidden = entries.length === 0;
+      renderChannels();
       if (window.railChatSections) window.railChatSections.sync();
       document.dispatchEvent(new CustomEvent("agnes:agent-conversations-updated", { detail: { rows, channels: channelRows } }));
     }
@@ -872,7 +918,8 @@
 
     function markActiveChannel(channelId) {
       activeChannelId = channelId || null;
-      for (const li of agentsList.querySelectorAll("li[data-channel-id]")) {
+      if (!channelsList) return;
+      for (const li of channelsList.querySelectorAll("li[data-channel-id]")) {
         const active = li.dataset.channelId === activeChannelId;
         li.classList.toggle("is-active", active);
         const link = li.querySelector(".cloud-chat-list-link");
