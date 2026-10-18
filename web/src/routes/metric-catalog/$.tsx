@@ -47,7 +47,7 @@ function MetricDetailRoute() {
   const waitingCount = waiting.data ? waiting.data.findings.length + waiting.data.reports.length : 0
 
   const sections = (row: MetricRow): DetailSection[] => [
-    ...(waiting.isError
+    ...(waiting.isError && waiting.data === undefined
       ? [
           {
             id: 'waiting',
