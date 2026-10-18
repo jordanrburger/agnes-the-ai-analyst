@@ -1019,6 +1019,30 @@ _Avoid_: Spend, bill, charge
 The cost of usage on a model Agnes has no price for. It is shown as unknown, never as zero, and a total that includes it is marked incomplete (`cost_complete: false`).
 _Avoid_: Free, zero-cost, unpriced estimate
 
+## Usage Reporting
+
+What an instance reports about how it is used, when its operator turns reporting on.
+
+**Product Event**:
+One thing a person or an agent did in Agnes, kept as metadata: what, when, by whom (a hashed id and an e-mail domain), through which client, on what object, how long it took and whether it succeeded. Never the content of a message, document, comment or query.
+_Avoid_: telemetry (that is how coding-agent sessions arrive), usage event (the session telemetry table), analytics event, beacon, tracking
+
+**Active Person**:
+A person who, in one ISO week, got at least one answer in chat, created or edited an artifact, had an agent run they started finish without error, worked with Agnes in a coding agent on their own computer, or called an Agnes MCP tool themselves. A schedule, a script, a service account or an agent acting on its own never makes anyone active.
+_Avoid_: active user, DAU/WAU (as a definition), engaged user
+
+**Instance (as reported)**:
+The name an instance gives itself in every product event (`product_events.instance_slug`): the fleet slug, or the public host name when none is set. One instance belongs to one CRM account unless a domain map says otherwise.
+_Avoid_: deployment, environment, tenant
+
+**Usage Receiver**:
+The HTTPS destination an operator configures for product events, such as a Keboola Stream source. The instance sends nothing to it until reporting is turned on.
+_Avoid_: collector (that is the OTLP endpoint), sink (the outbox's own word)
+
+**MCP Client Name**:
+The name and version an MCP client declares in its `initialize` request, kept per credential so the tool calls that follow can say which client made them; the HTTP User-Agent stands in when a client declares none.
+_Avoid_: client identity (that is a coding-agent client's account id in session telemetry), user agent (one source of it, not the term)
+
 ## CLI
 
 The `agnes` command-line tool an analyst runs on their own computer.

@@ -47,6 +47,7 @@ Source-available, self-hosted AI harness: governed data access, agent profiles w
   - → `webhookReceivers` Webhook receivers — Signed webhook deliveries and conversation export
   - → `supportTracker` Support tracker — Mirrors problem reports
   - → `otlpCollector` OTLP collector — Exports LLM traces and artifact usage
+  - → `usageReceiver` Usage receiver — Product events as JSON batches [HTTPS]
   - → `evmChain` EVM chain (Base) — Reads USDC state
   - → `x402Network` x402 merchants and discovery — Buys access over x402
   - → `e2b` E2B — kai-agent sandboxes
@@ -300,10 +301,12 @@ instance.yaml (the static file plus the admin-writable overlay, re-read when its
   - ← `apiMarketplaceApi` Marketplace and Store API — Persists a marketplace's git token to the vault overlay [in-process]
   - ← `apiDataApps` Hosted data apps — App secrets [in-process]
   - ← `apiVaultSecrets` Vault secret endpoints — Fernet-encrypted system_secrets [in-process]
+  - ← `apiProductEvents` Product events — The switch, the settings and the receiver's vault secrets [in-process]
   - ← `apiIssues` Issue reports and support mirror — Support intake and push secrets [in-process]
   - ← `apiNotify` Notifications and operator mirrors — Support intake URL, secret and cutover settings [in-process]
   - ← `apiWalletApi` Agent wallet API — Wallet signing key and RPC URL [in-process]
   - ← `apiSharepointAccess` SharePoint read scope — Reads sharepoint.read_model on every call [in-process]
+  - ← `wkProductEventsJobs` Product-event jobs — The switch, the settings and the receiver's vault secrets [in-process]
   - ← `wkMirror` Object store and distribution mirror — Distribution bucket and signed-URL mode [in-process]
 
 ##### HTTP middleware — `apiMiddleware`
@@ -391,6 +394,7 @@ Google OIDC, Microsoft Entra (single tenant enforced), runtime SSO presets (Entr
   - → `appState` App state — Users and Everyone membership, OAuth clients, login audit rows [SQL]
   - → `coordination` Coordination backend — Auth rate-limit buckets [Redis]
   - → `apiPatResolver` Caller resolution — Mints the session JWT and signs connect state [in-process]
+  - → `apiProductEvents` Product events — Records product events [in-process]
 - Used by:
   - ← `apiIdentityApi` Users, groups and tokens API — Sends invite setup and password-reset mail [in-process]
   - ← `apiMcp` MCP server — OAuth 2.1 access tokens [in-process]
@@ -493,6 +497,7 @@ Groups, members and resource grants admin, /api/users, personal access tokens, s
   - → `apiSessionTelemetry` Session telemetry and search — Purges a deleted user's sessions, usage rows and transcripts [in-process]
   - → `gwChatApi` Chat API — Stops a deleted user's live chat sessions before the purge [in-process]
   - → `apiAuthProviders` Sign-in providers — Sends invite setup and password-reset mail [in-process]
+  - → `apiProductEvents` Product events — Records product events [in-process]
 - Used by:
   - ← `cliAuth` Sign-in and tokens — Personal access tokens under /auth/tokens [HTTPS]
   - ← `cliClients` User scope and agent-client adapters — Mints the telemetry token [HTTPS]
@@ -523,6 +528,7 @@ Every app-state repository, one module per table family: identity and grants, th
   - → `appState` App state — Reads and writes app-state rows [SQL]
   - → `apiConfig` Runtime configuration, switches and secrets — Encrypts vault, SSO, source-credential and OAuth-token columns [in-process]
   - → `apiKnowledgeSearch` Knowledge search — BM25 indexes on the DuckDB backend [in-process]
+  - → `apiProductEvents` Product events — Records product events [in-process]
 - Used by:
   - ← `apiAudit` Audit log — audit_log rows [in-process]
   - ← `apiGrants` Grant resolution — resource_grants, groups and memberships [in-process]
@@ -948,6 +954,7 @@ The one place that decides which corpus files, chunks, claims and aliases a call
   - → `appState` App state — Agents, scope, agent PATs, schedules, triggers, webhooks and memories [SQL]
   - → `wkMemoryCapture` Corporate memory capture — Stores explicit-capture memory signals from remember and a suggested note [in-process]
   - → `wkMemoryCapture` Corporate memory capture — Queues a direct-only corporate-memory-improve run [job queue]
+  - → `apiProductEvents` Product events — Records product events [in-process]
 - Used by:
   - ← `clientApp` Client application — Signed trigger webhooks [HTTPS + HMAC]
   - ← `apiBuilders` Builder assistants — Applies an agent patch through the agent validators [in-process]
@@ -982,6 +989,7 @@ One LLM turn per request for the agent, skill, data-package, MCP-source and sema
   - → `apiAgentsApi` Agent profiles API — Applies an agent patch through the agent validators [in-process]
   - → `apiStackApi` Stack and library API — Clamps proposed example questions to the package API's limits [in-process]
   - → `apiCatalog` Catalog and table metadata API — Reads a candidate table's RBAC-checked columns for the semantic-model builder [in-process]
+  - → `apiProductEvents` Product events — Records product events [in-process]
 
 ##### Secret broker — `apiBroker`
 
@@ -1041,6 +1049,7 @@ Agnes's MCP servers, SSE with a PAT at /api/mcp and Streamable HTTP with OAuth 2
   - → `apiPatResolver` Caller resolution — PAT authentication [in-process]
   - → `analytics` Analytics plane — Constrained SELECT for /api/mcp/query-table [DuckDB]
   - → `apiPolicies` Table access policies — Substitutes the table's access policy in the per-table SELECT [in-process]
+  - → `apiProductEvents` Product events — Records product events [in-process]
   - → `apiSharepointAccess` SharePoint read scope — Scopes the graph tools [in-process]
 - Used by:
   - ← `mcpClients` MCP client — MCP tools [Streamable HTTP + OAuth 2.1]
@@ -1125,6 +1134,7 @@ The artifacts.host side, reached only through ArtifactsHostMiddleware: renders /
   - → `coordination` Coordination backend — Reader-session end markers and view-as epochs [Redis]
   - → `appState` App state — Artifacts, comments, shares and reader sessions [SQL]
   - → `googleFonts` Google Fonts — A reader's browser loads a design system's font stylesheet from an allowlisted host [HTTPS]
+  - → `apiProductEvents` Product events — Records product events [in-process]
 
 ##### Artifacts service — `apiArtifactsService`
 
@@ -1142,6 +1152,7 @@ ArtifactsService, the single place artifact state changes (publish and build, ve
   - → `wkLlmClient` LLM extraction client — Drafts decision suggestions [in-process]
   - → `apiNotify` Notifications and operator mirrors — Mention and decision notifications [in-process]
   - → `appState` App state — Artifacts, versions, threads, decisions and links [SQL]
+  - → `apiProductEvents` Product events — Records product events [in-process]
 - Used by:
   - ← `apiCollectionsApi` Collections and fact graph API — Publishes a Library .html or .md file as an artifact [in-process]
   - ← `apiArtifacts` Artifacts API — Publishes, versions, comments, decisions, watches and settings [in-process]
@@ -1187,6 +1198,7 @@ Runs an artifact version's queries.json through the same catalog query path as P
   - → `apiSourceAccess` BigQuery enforcement modes — Refuses passthrough BigQuery in shared mode and view-as; withholds rows the enforcement snapshot gates [in-process]
   - → `apiGrants` Grant resolution — Re-checks the viewer's table access on every serve [in-process]
   - → `apiPolicies` Table access policies — Policy revision a cached viewer result is bound to [in-process]
+  - → `apiProductEvents` Product events — Records product events [in-process]
 - Used by:
   - ← `apiArtifacts` Artifacts API — Reads data manifests and snapshots; queues a shared refresh [in-process]
   - ← `apiArtifactsReader` Artifacts reader host — Serves live data and queues a refresh [in-process]
@@ -1242,6 +1254,7 @@ Versioned writing systems (purpose, method, sections, voice and style rules) shi
   - → `appState` App state — Packages, subscriptions, recipes and grants [SQL]
   - → `apiMarketplaceServer` Aggregated marketplace server — Granted plugins for /api/my-stack; invalidates the served marketplace cache [in-process]
   - → `apiMarketplaceApi` Marketplace and Store API — Library add and remove install Store items and curated plugins [in-process]
+  - → `apiProductEvents` Product events — Records product events [in-process]
 - Used by:
   - ← `apiBuilders` Builder assistants — Clamps proposed example questions to the package API's limits [in-process]
   - ← `cliStack` Stack, library and marketplace commands — /api/stack, /api/library and /api/my-stack [HTTPS]
@@ -1501,6 +1514,7 @@ Ingests Claude Code and Codex OTLP logs and traces from analyst machines into cl
   - → `wkSessionAnalysis` Session facet analysis — Queues client-session-projection [job queue]
   - → `stateDisk` Instance data disk — Searches and purges session transcripts [File]
   - → `appState` App state — client_sessions and usage rows [SQL]
+  - → `apiProductEvents` Product events — Records product events [in-process]
 - Used by:
   - ← `apiAudit` Audit log — Retention purges session transcripts [in-process]
   - ← `apiIdentityApi` Users, groups and tokens API — Purges a deleted user's sessions, usage rows and transcripts [in-process]
@@ -1520,6 +1534,7 @@ A per-processor runner over Claude Code and Codex session transcripts in /data/u
   - → `appState` App state — Processor state, knowledge, usage, usage_turns and telemetry session events [SQL]
   - → `wkMemoryCapture` Corporate memory capture — Captures memory signals [in-process]
   - → `gwChatManager` ChatManager — Exports stale web-chat sessions to JSONL transcripts [in-process]
+  - → `apiProductEvents` Product events — Records product events [in-process]
 - Used by:
   - ← `apiManifest` Distribution and sync API — Runs the usage processor on an uploaded session [in-process]
   - ← `apiInstanceAdmin` Instance admin and operations — Runs session processors on the scheduler's call [in-process]
@@ -1545,6 +1560,32 @@ One record per model call fanned out to a structured log line, the Postgres llm_
   - ← `apiUsage` Usage and sessions admin API — Chat cost, OTLP export settings and test span, content-export policy [in-process]
   - ← `wkPersonalAgent` Personal artifact agent — One trace per wake model call [in-process]
   - ← `wkLlmClient` LLM extraction client — One trace per call [in-process]
+
+##### Product events — `apiProductEvents`
+
+*Component · Python*
+
+The product-events emitter (record, called beside existing audit writes) with its closed event and attribute schema, person ids hashed and no content, written to a Postgres-only outbox under a deterministic event_id; the admin routes at /api/admin/product-events (status, send-test, export, backfill, and the receiver header and path secret as write-only vault rows); POST /api/me/product-events, on which the local MCP bridge reports the tool calls it served itself; and the ASGI middleware that captures the MCP client name at initialize. Off behind the product_events switch; on the DuckDB app-state backend the emitter does nothing and the routes answer 501.
+
+- Uses:
+  - → `appState` App state — Product events outbox, delivery state and MCP client names [SQL]
+  - → `usageReceiver` Usage receiver — Test send [HTTPS]
+  - → `apiConfig` Runtime configuration, switches and secrets — The switch, the settings and the receiver's vault secrets [in-process]
+- Used by:
+  - ← `apiAuthProviders` Sign-in providers — Records product events [in-process]
+  - ← `apiIdentityApi` Users, groups and tokens API — Records product events [in-process]
+  - ← `apiRepositories` App-state repositories — Records product events [in-process]
+  - ← `apiAgentsApi` Agent profiles API — Records product events [in-process]
+  - ← `apiBuilders` Builder assistants — Records product events [in-process]
+  - ← `apiMcp` MCP server — Records product events [in-process]
+  - ← `apiArtifactsReader` Artifacts reader host — Records product events [in-process]
+  - ← `apiArtifactsService` Artifacts service — Records product events [in-process]
+  - ← `apiArtifactsLiveData` Artifacts live data — Records product events [in-process]
+  - ← `apiStackApi` Stack and library API — Records product events [in-process]
+  - ← `apiSessionTelemetry` Session telemetry and search — Records product events [in-process]
+  - ← `apiSessionPipeline` Session pipeline — Records product events [in-process]
+  - ← `gwChatApi` Chat API — Records product events [in-process]
+  - ← `gwChatManager` ChatManager — Records product events [in-process]
 
 ##### Issue reports and support mirror — `apiIssues`
 
@@ -1760,6 +1801,7 @@ The /api/chat REST and WebSocket routes (sessions, streaming and join, uploads, 
   - → `gwGrounding` Answer grounding and suggestions — Sources verdict, document links and suggested starters [in-process]
   - → `gwProvider` Sandbox providers — Lists, previews and downloads session files from the engine sandbox [in-process]
   - → `apiCollectionsIngest` Collections ingestion — Saves a session file or chat upload to the Library [in-process]
+  - → `apiProductEvents` Product events — Records product events [in-process]
 - Used by:
   - ← `apiIdentityApi` Users, groups and tokens API — Stops a deleted user's live chat sessions before the purge [in-process]
   - ← `apiChatClient` Chat browser client — Chat WebSocket with last_seq; chat REST; per-user status stream [WebSocket, HTTPS]
@@ -1812,6 +1854,7 @@ Owns every live chat and agent session on its replica: create, spawn through a s
   - → `anthropic` Anthropic API — Auto-title, called directly and not through the broker [HTTPS]
   - → `vertex` Google Vertex AI — Auto-title when the chat provider is Vertex [HTTPS]
   - → `gwArtifactChat` Ask Agnes in artifacts — Enforces artifact bindings and attaches approval previews to artifact writes [in-process]
+  - → `apiProductEvents` Product events — Records product events [in-process]
 - Used by:
   - ← `apiAppFactory` App factory and process roles — Constructs ChatManager when the gateway role is enabled [in-process]
   - ← `apiSemanticApi` Semantic layer API — Auto-draft sweep runs headless sessions [in-process]
@@ -2085,6 +2128,7 @@ Durable jobs: lane slots claim with claim_next (FOR UPDATE SKIP LOCKED, a fresh 
   - → `coordination` Coordination backend — Per-job leases such as artifacts-refresh [Redis]
   - → `wkProductJobs` Agent, support, voice and wallet jobs — agent_run, agent-job-sweep, support-sync, voice and wallet jobs [in-process]
   - → `wkDeliveries` Outbound deliveries — Webhook, artifact watch, mention, expiry and agent-job-deliveries jobs [in-process]
+  - → `wkProductEventsJobs` Product-event jobs — product-events flush, prune and backfill jobs [in-process]
   - → `wkPersonalAgent` Personal artifact agent — personal-agent-provision, -sweep, -wake, -digest and -deliver jobs [in-process]
   - → `wkSessionAnalysis` Session facet analysis — session-facets, session-topics, session-taxonomy-name, session-failure-issues, conversation-export and client-session projection [in-process]
   - → `apiInstanceAdmin` Instance admin and operations — analytics-rebuild materializes the BigQuery extract [in-process]
@@ -2169,6 +2213,19 @@ One SSRF-hardened, HMAC-signed webhook transport (resolve and pin before every s
   - ← `wkRuntime` Job runtime — Webhook, artifact watch, mention, expiry and agent-job-deliveries jobs [in-process]
   - ← `wkPersonalAgent` Personal artifact agent — Slack and Telegram sends of high-importance messages [in-process]
   - ← `wkArtifactsJobs` Artifacts maintenance jobs — Pinned-IP transport for the telemetry export [in-process]
+
+##### Product-event jobs — `wkProductEventsJobs`
+
+*Component · Python*
+
+The three product-events worker jobs. product-events-flush claims a batch from the outbox and POSTs it as JSON to the receiver the operator configured (https only, SSRF-guarded, no redirects, backoff, paused after five exhausted batches with one probe an hour); product-events-prune deletes events past retention_days; product-events-backfill rebuilds events from history that predates the day reporting was turned on, under the same deterministic event_id so a re-run adds nothing. The switch gates delivery as well as recording.
+
+- Uses:
+  - → `usageReceiver` Usage receiver — Product events as JSON batches [HTTPS]
+  - → `appState` App state — Claims, sends and prunes the outbox [SQL]
+  - → `apiConfig` Runtime configuration, switches and secrets — The switch, the settings and the receiver's vault secrets [in-process]
+- Used by:
+  - ← `wkRuntime` Job runtime — product-events flush, prune and backfill jobs [in-process]
 
 #### Data path
 
@@ -2881,6 +2938,7 @@ Users, groups, grants, table_registry, jobs, chat, knowledge, semantic models, a
   - ← `apiSessionTelemetry` Session telemetry and search — client_sessions and usage rows [SQL]
   - ← `apiSessionPipeline` Session pipeline — Processor state, knowledge, usage, usage_turns and telemetry session events [SQL]
   - ← `apiLlmObservability` LLM observability and cost — llm_calls ledger [SQL]
+  - ← `apiProductEvents` Product events — Product events outbox, delivery state and MCP client names [SQL]
   - ← `apiIssues` Issue reports and support mirror — issue_reports and comments [SQL]
   - ← `apiNotify` Notifications and operator mirrors — Inbox rows and delivery markers [SQL]
   - ← `apiWalletApi` Agent wallet API — Wallet and finance tables [SQL]
@@ -2903,6 +2961,7 @@ Users, groups, grants, table_registry, jobs, chat, knowledge, semantic models, a
   - ← `wkProductJobs` Agent, support, voice and wallet jobs — agent_job_protocol, agent_runs, wallet and voice call rows [SQL]
   - ← `wkPersonalAgent` Personal artifact agent — personal_agents, batches, intents, outbox, digest items, digests, the disposition log, missed reports, notes, rules, the spend ledger and mention and share notices [SQL]
   - ← `wkDeliveries` Outbound deliveries — Delivery outbox, watch channels and agent webhooks [SQL]
+  - ← `wkProductEventsJobs` Product-event jobs — Claims, sends and prunes the outbox [SQL]
   - ← `wkKeboola` Keboola connector — table_registry, source_connections and connection secrets; sync_state [SQL]
   - ← `wkBigQuery` BigQuery connector — bq_metadata_cache and table_registry [SQL]
   - ← `wkDatabricks` Databricks connector — table_registry and source_connections [SQL]
@@ -3386,6 +3445,7 @@ The second agent client the CLI converges: config.toml with Agnes's MCP entry an
 - **Webhook receivers** — `webhookReceivers`: Owner-registered agent and artifact webhooks, operator chat webhooks and the conversation-export endpoint. Linked to: `agnes`, `apiArtifactsSharing`, `apiNotify`, `wkDeliveries`, `wkSessionAnalysis`.
 - **Support tracker** — `supportTracker`: External issue tracker that receives mirrored problem reports and pushes status changes back. Linked to: `agnes`, `apiIssues`, `apiNotify`.
 - **OTLP collector** — `otlpCollector`: Admin-configured endpoint for LLM traces and artifact usage logs. Linked to: `agnes`, `apiArtifacts`, `apiBroker`, `apiLlmObservability`, `apiUsage`, `wkArtifactsJobs`.
+- **Usage receiver** — `usageReceiver`: The operator-configured HTTPS endpoint product events are sent to, such as a Keboola Stream source. Linked to: `agnes`, `apiProductEvents`, `wkProductEventsJobs`.
 - **EVM chain (Base)** — `evmChain`: JSON-RPC node for USDC state and wallet reconciliation. Linked to: `agnes`, `apiWalletPayments`, `wkProductJobs`.
 - **x402 merchants and discovery** — `x402Network`: Merchants selling access over x402 payment headers, and the discovery catalog. Linked to: `agnes`, `apiWalletAccess`, `apiWalletPayments`, `wkProductJobs`.
 - **E2B** — `e2b`: Remote microVM sandboxes the kai-agent engine can run turns in. Linked to: `agnes`, `kaiAgent`.

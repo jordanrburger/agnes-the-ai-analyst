@@ -12,6 +12,7 @@ gwChatApi -> gwArtifactChat "Validates artifact bindings and grounds reader sele
 gwChatApi -> gwGrounding "Sources verdict, document links and suggested starters" "in-process"
 gwChatApi -> gwProvider "Lists, previews and downloads session files from the engine sandbox" "in-process"
 gwChatApi -> apiCollectionsIngest "Saves a session file or chat upload to the Library" "in-process"
+gwChatApi -> apiProductEvents "Records product events" "in-process"
 
 gwAgentSessions -> gwChatManager "create_session, turns, cancel and handle_delegation" "in-process"
 gwChatManager -> apiStandingInstructions "Mints the capture context at turn admission, writes the instructions into the sandbox rules at spawn, prefixes a change to the next turn and records /remember and /forget" "in-process"
@@ -44,6 +45,7 @@ gwChatManager -> coordination "Per-user session status pub/sub" "Redis"
 gwChatManager -> anthropic "Auto-title, called directly and not through the broker" "HTTPS"
 gwChatManager -> vertex "Auto-title when the chat provider is Vertex" "HTTPS"
 gwChatManager -> gwArtifactChat "Enforces artifact bindings and attaches approval previews to artifact writes" "in-process"
+gwChatManager -> apiProductEvents "Records product events" "in-process"
 
 gwRouting -> coordination "Acquires, renews, reads and releases the chat:{id} lease" "Redis"
 
