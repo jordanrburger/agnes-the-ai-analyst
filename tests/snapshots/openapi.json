@@ -19039,6 +19039,11 @@
             "title": "Id",
             "type": "string"
           },
+          "mentioned": {
+            "default": false,
+            "title": "Mentioned",
+            "type": "boolean"
+          },
           "name": {
             "title": "Name",
             "type": "string"
@@ -21100,6 +21105,17 @@
               }
             ],
             "title": "Size Bytes"
+          },
+          "source_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Url"
           }
         },
         "required": [
@@ -52797,6 +52813,89 @@
         "title": "OpenQuestionAnswerIn",
         "type": "object"
       },
+      "OpenQuestionConversationOut": {
+        "properties": {
+          "conversation_end": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Conversation End"
+          },
+          "prompt_version": {
+            "title": "Prompt Version",
+            "type": "integer"
+          },
+          "source": {
+            "title": "Source",
+            "type": "string"
+          },
+          "thread_id": {
+            "title": "Thread Id",
+            "type": "string"
+          },
+          "topic_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Topic Id"
+          },
+          "topic_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Topic Name"
+          }
+        },
+        "required": [
+          "source",
+          "thread_id",
+          "conversation_end",
+          "prompt_version",
+          "topic_id",
+          "topic_name"
+        ],
+        "title": "OpenQuestionConversationOut",
+        "type": "object"
+      },
+      "OpenQuestionDetailOut": {
+        "properties": {
+          "conversations": {
+            "items": {
+              "$ref": "#/components/schemas/OpenQuestionConversationOut"
+            },
+            "title": "Conversations",
+            "type": "array"
+          },
+          "paraphrase_group": {
+            "$ref": "#/components/schemas/OpenQuestionGroupOut"
+          },
+          "question": {
+            "$ref": "#/components/schemas/OpenQuestionOut"
+          }
+        },
+        "required": [
+          "question",
+          "conversations",
+          "paraphrase_group"
+        ],
+        "title": "OpenQuestionDetailOut",
+        "type": "object"
+      },
       "OpenQuestionDismissIn": {
         "additionalProperties": false,
         "properties": {
@@ -52814,6 +52913,37 @@
           }
         },
         "title": "OpenQuestionDismissIn",
+        "type": "object"
+      },
+      "OpenQuestionGroupOut": {
+        "properties": {
+          "conversations": {
+            "title": "Conversations",
+            "type": "integer"
+          },
+          "distinct_users": {
+            "title": "Distinct Users",
+            "type": "integer"
+          },
+          "question_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Question Ids",
+            "type": "array"
+          },
+          "signals": {
+            "title": "Signals",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "question_ids",
+          "signals",
+          "distinct_users",
+          "conversations"
+        ],
+        "title": "OpenQuestionGroupOut",
         "type": "object"
       },
       "OpenQuestionListResponse": {
@@ -52930,6 +53060,13 @@
             ],
             "title": "Note"
           },
+          "paraphrases": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Paraphrases",
+            "type": "array"
+          },
           "question_id": {
             "title": "Question Id",
             "type": "string"
@@ -52962,6 +53099,20 @@
           "subject": {
             "title": "Subject",
             "type": "string"
+          },
+          "topics": {
+            "items": {
+              "$ref": "#/components/schemas/OpenQuestionTopicOut"
+            },
+            "title": "Topics",
+            "type": "array"
+          },
+          "versions": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Versions",
+            "type": "object"
           }
         },
         "required": [
@@ -52972,6 +53123,9 @@
           "signals",
           "distinct_users",
           "conversations",
+          "versions",
+          "topics",
+          "paraphrases",
           "first_seen_at",
           "last_seen_at",
           "samples",
@@ -53013,6 +53167,36 @@
           "conversation_end"
         ],
         "title": "OpenQuestionSampleOut",
+        "type": "object"
+      },
+      "OpenQuestionTopicOut": {
+        "properties": {
+          "conversations": {
+            "title": "Conversations",
+            "type": "integer"
+          },
+          "topic_id": {
+            "title": "Topic Id",
+            "type": "string"
+          },
+          "topic_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Topic Name"
+          }
+        },
+        "required": [
+          "topic_id",
+          "topic_name",
+          "conversations"
+        ],
+        "title": "OpenQuestionTopicOut",
         "type": "object"
       },
       "OtlpExportStatus": {
@@ -148215,6 +148399,71 @@
         ]
       }
     },
+    "/api/memory/open-questions/{question_id}": {
+      "get": {
+        "description": "One open knowledge question with its history: its most recent conversations across signals prompt versions\n(newest first, at most 200; `question.conversations` is the full count) with the prompt version that read\neach and its Conversation Topic, the\nConversation Topics it recurs in, and the paraphrases it is merged with. Paraphrases are questions whose\nconversations share a dominant Conversation Topic and whose wording overlaps; `paraphrase_group` counts the\nwhole group. Admin only; `404 question_not_found` for an unknown id.",
+        "operationId": "get_memory_open_question_api_memory_open_questions__question_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "question_id",
+            "required": true,
+            "schema": {
+              "title": "Question Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OpenQuestionDetailOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Memory Open Question",
+        "tags": [
+          "memory"
+        ]
+      }
+    },
     "/api/memory/open-questions/{question_id}/answer": {
       "post": {
         "description": "Answer an open knowledge question. Admin only.\n\nThe answer is recorded as a memory signal (origin `open_question`) and a direct improvement run is queued, so\nit reaches review as an improvement proposal like any taught fact; nothing is written to memory here. Contact\ndetails in the answer are masked before it is stored. A question that is already answered or dismissed answers\n`409 question_decided` until it is reopened.",
@@ -164494,7 +164743,7 @@
         ]
       },
       "post": {
-        "description": "Post a message as the caller. A message that @mentions the channel's agent (`@<agent-slug>`, or `mention_agent`) starts one agent turn when the caller may run the agent; the answer appears as a later message of the thread once it is finished and has been checked against the current members. The message is stored whatever happens to the turn: `409 channel_thread_busy` while the agent is answering, `403 mention_requires_agent_access` for a member who may not run the agent, `409 channel_scope_not_shared` / `channel_sealed` while the channel is blocked or sealed, `429 concurrency_cap`, `503 chat_disabled` on a process that cannot run agents. Each refusal carries the stored `message`.",
+        "description": "Post a message as the caller. A message that @mentions the channel's agent (`@<agent-slug>`, or `mention_agent`) starts one agent turn when the caller may run the agent; the answer appears as a later message of the thread once it is finished and has been checked against the current members. The message is stored whatever happens to the turn: `409 channel_thread_busy` while the agent is answering, `403 mention_requires_agent_access` for a member who may not run the agent, `409 channel_scope_not_shared` / `channel_sealed` while the channel is blocked or sealed, `429 concurrency_cap`, `503 chat_disabled` on a process that cannot run agents. Each refusal carries the stored `message`. `@<handle>` of another current member (their email's local part, or the full email when two members share it) is a person mention: it is stored on the message and notifies that member once, never starts an agent turn, and an @ that names a non-member or yourself stays plain text.",
         "operationId": "post_message_api_v1_chat_channel_threads__thread_id__messages_post",
         "parameters": [
           {
@@ -165090,7 +165339,7 @@
     },
     "/api/v1/chat-channels/rail": {
       "get": {
-        "description": "The caller's channels grouped by the agent they share, for the navigation rail: per channel the number of unread messages in the threads the caller can currently read (none while the channel is sealed for them or they lost part of its data), and whether the agent is paused (`blocked`) or the history is hidden (`sealed`). Channels the caller left or was removed from never appear.",
+        "description": "The caller's channels grouped by the agent they share, for the navigation rail: per channel the number of unread messages in the threads the caller can currently read (none while the channel is sealed for them or they lost part of its data), whether an unread message mentions the caller (`mentioned`), and whether the agent is paused (`blocked`) or the history is hidden (`sealed`). Channels the caller left or was removed from never appear.",
         "operationId": "channel_rail_api_v1_chat_channels_rail_get",
         "parameters": [
           {

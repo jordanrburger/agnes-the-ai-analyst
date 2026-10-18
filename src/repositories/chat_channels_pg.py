@@ -670,6 +670,7 @@ class ChatChannelsPgRepository:
         mentions_agent: bool = False,
         turn_id: str | None = None,
         shared_from_private: bool = False,
+        mentioned_user_ids: list[str] | None = None,
     ) -> dict:
         seq = int(thread["message_seq"]) + 1
         message_id = _new_id("msg")
@@ -677,8 +678,9 @@ class ChatChannelsPgRepository:
             conn.execute(
                 sa.text(
                     "INSERT INTO chat_channel_messages (id, channel_id, thread_id, seq, author_kind, author_user_id, "
-                    "turn_id, body, mentions_agent, shared_from_private) "
-                    "VALUES (:id, :c, :t, :seq, :kind, :author, :turn, :body, :mentions, :shared) RETURNING *"
+                    "turn_id, body, mentions_agent, shared_from_private, mentioned_user_ids) "
+                    "VALUES (:id, :c, :t, :seq, :kind, :author, :turn, :body, :mentions, :shared, "
+                    "CAST(:mentioned AS jsonb)) RETURNING *"
                 ),
                 {
                     "id": message_id,
@@ -691,6 +693,7 @@ class ChatChannelsPgRepository:
                     "body": body,
                     "mentions": bool(mentions_agent),
                     "shared": bool(shared_from_private),
+                    "mentioned": json.dumps(list(mentioned_user_ids or [])),
                 },
             )
             .mappings()
@@ -710,6 +713,7 @@ class ChatChannelsPgRepository:
         author_user_id: str,
         body: str,
         mentions_agent: bool,
+        resolve_mentions: Callable[[dict, list[dict]], list[str]] | None = None,
         precheck: Callable[[dict, dict, list[dict]], None] | None = None,
     ) -> dict:
         with self._engine.begin() as conn:
@@ -728,6 +732,7 @@ class ChatChannelsPgRepository:
                 author_user_id=author_user_id,
                 body=body,
                 mentions_agent=mentions_agent,
+                mentioned_user_ids=resolve_mentions(channel, members) if resolve_mentions is not None else [],
             )
             self._advance_mark(conn, thread_id, author_user_id, int(message["seq"]))
             return message
@@ -822,6 +827,29 @@ class ChatChannelsPgRepository:
             }
             for r in rows
         ]
+
+    def unread_mention_counts(self, user_id: str, channel_ids: list[str]) -> dict[str, int]:
+        if not channel_ids:
+            return {}
+        sql = (
+            "SELECT t.channel_id AS channel_id, COUNT(*) AS n "
+            "FROM chat_channel_messages msg "
+            "JOIN chat_channel_threads t ON t.id = msg.thread_id AND t.closed_at IS NULL "
+            "JOIN chat_channel_members m ON m.channel_id = t.channel_id AND m.user_id = :u AND m.left_at IS NULL "
+            "LEFT JOIN chat_channel_read_marks r ON r.thread_id = t.id AND r.user_id = :u "
+            "WHERE t.channel_id = ANY(:channels) "
+            "AND msg.mentioned_user_ids @> CAST(:me AS jsonb) "
+            "AND msg.seq > GREATEST(COALESCE((m.joined_seq_by_thread ->> t.id)::bigint, 0), "
+            "COALESCE(r.last_read_seq, 0)) "
+            "GROUP BY t.channel_id"
+        )
+        with self._engine.connect() as conn:
+            rows = (
+                conn.execute(sa.text(sql), {"u": user_id, "channels": list(channel_ids), "me": json.dumps([user_id])})
+                .mappings()
+                .all()
+            )
+        return {r["channel_id"]: int(r["n"]) for r in rows}
 
     def thread_state(self, thread_id: str, user_id: str) -> dict | None:
         with self._engine.connect() as conn:

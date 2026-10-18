@@ -109,6 +109,7 @@ class ChatChannelMessage(Base):
     body: Mapped[str] = mapped_column(Text, nullable=False)
     mentions_agent: Mapped[bool] = mapped_column(Boolean, server_default=text("false"), nullable=False)
     shared_from_private: Mapped[bool] = mapped_column(Boolean, server_default=text("false"), nullable=False)
+    mentioned_user_ids: Mapped[list] = mapped_column(JSONB, server_default=text("'[]'::jsonb"), nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=text("now()"), nullable=False)
 
 

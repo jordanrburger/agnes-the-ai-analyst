@@ -1,6 +1,7 @@
 {
   "apply": [
-    "0352_memory_notes"
+    "0352_memory_notes",
+    "0353_channel_msg_mentions"
   ],
-  "stamp": "0353_rolling_notification_counts"
+  "stamp": "0354_rolling_notification_counts"
 }

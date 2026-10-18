@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react'
+import { useEffect, type ReactNode } from 'react'
 import { toast as designToast, Toaster } from '@keboola/design'
 
 export type ToastKind = 'success' | 'warning' | 'error' | 'info' | ''
@@ -58,6 +58,37 @@ export const toast: Toast = Object.assign(show, {
   info: (text: string, options?: ToastOptions) => show(text, 'info', options),
 })
 
+const FLASH_KEY = 'agnes.flash.toast'
+const FLASH_KINDS: readonly ToastKind[] = ['success', 'warning', 'error', 'info']
+
+export function flashToast(text: string, kind: ToastKind = 'success'): void {
+  try {
+    sessionStorage.setItem(FLASH_KEY, JSON.stringify({ kind, msg: text }))
+  } catch {
+    return
+  }
+}
+
+function takeFlash(): { text: string; kind: ToastKind } | null {
+  try {
+    const raw = sessionStorage.getItem(FLASH_KEY)
+    if (!raw) return null
+    sessionStorage.removeItem(FLASH_KEY)
+    const parsed: unknown = JSON.parse(raw)
+    if (!parsed || typeof parsed !== 'object') return null
+    const { kind, msg } = parsed as { kind?: unknown; msg?: unknown }
+    if (typeof msg !== 'string' || !msg) return null
+    const known = FLASH_KINDS.find((k) => k === kind)
+    return { text: msg, kind: known ?? '' }
+  } catch {
+    return null
+  }
+}
+
 export function ToastHost() {
+  useEffect(() => {
+    const flash = takeFlash()
+    if (flash) show(flash.text, flash.kind)
+  }, [])
   return <Toaster />
 }

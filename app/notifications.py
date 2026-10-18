@@ -45,6 +45,7 @@ _REASONS: dict[str, str] = {
     "artifact_access_request_declined": "You asked for access to an artifact",
     "artifact_share": "Someone shared an artifact with you",
     "artifact_mention": "You were mentioned",
+    "channel_mention": "You were mentioned in a team channel",
     "artifact_watch": "You watch this artifact",
     "personal_agent_message": "Your artifact agent wrote this",
     "personal_agent_budget": "Your artifact agent ran out of budget",

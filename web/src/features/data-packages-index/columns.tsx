@@ -28,43 +28,6 @@ function WarnGlyph() {
   )
 }
 
-function DataGlyph() {
-  return (
-    <svg viewBox="0 0 24 24" fill="none">
-      <ellipse cx={12} cy={6} rx={7.5} ry={3} stroke="currentColor" strokeWidth={1.7} />
-      <path
-        d="M4.5 6v12c0 1.66 3.36 3 7.5 3s7.5-1.34 7.5-3V6"
-        stroke="currentColor"
-        strokeWidth={1.7}
-      />
-      <path
-        d="M4.5 12c0 1.66 3.36 3 7.5 3s7.5-1.34 7.5-3"
-        stroke="currentColor"
-        strokeWidth={1.7}
-      />
-    </svg>
-  )
-}
-
-function MemoryGlyph() {
-  return (
-    <svg viewBox="0 0 24 24" fill="none">
-      <path
-        d="M12 4c-2 0-3.5 1.4-3.5 3.2 0 .3 0 .6.1.9C7.2 8.6 6.3 9.8 6.3 11.3c0 1 .4 1.9 1.1 2.5-.2.4-.3.9-.3 1.4 0 1.8 1.5 3.2 3.4 3.2.6 0 1.1-.1 1.5-.4V4Z"
-        stroke="currentColor"
-        strokeWidth={1.6}
-        strokeLinejoin="round"
-      />
-      <path
-        d="M12 4c2 0 3.5 1.4 3.5 3.2 0 .3 0 .6-.1.9 1.4.5 2.3 1.7 2.3 3.2 0 1-.4 1.9-1.1 2.5.2.4.3.9.3 1.4 0 1.8-1.5 3.2-3.4 3.2-.6 0-1.1-.1-1.5-.4"
-        stroke="currentColor"
-        strokeWidth={1.6}
-        strokeLinejoin="round"
-      />
-    </svg>
-  )
-}
-
 function NameCell({
   href,
   glyph,
@@ -79,7 +42,7 @@ function NameCell({
   return (
     <a className="adp-row__name" href={href}>
       <span className={`adp-row__glyph adp-row__glyph--${glyph}`} aria-hidden="true">
-        {glyph === 'data' ? <DataGlyph /> : <MemoryGlyph />}
+        <KindGlyph kind={glyph} />
       </span>
       <span className="adp-row__text">
         <b>{name}</b>

@@ -5,6 +5,15 @@ import { describe, expect, it, vi } from 'vitest'
 import { Note } from './Note'
 
 describe('Note', () => {
+  it('opens a fix link where the page asks', () => {
+    render(
+      <Note tone="danger" actions={[{ label: 'Connect', href: '/connect', target: '_top' }]}>
+        Failed
+      </Note>,
+    )
+    expect(screen.getByRole('link', { name: 'Connect' })).toHaveAttribute('target', '_top')
+  })
+
   it('renders its body as before when there is no heading', () => {
     const { container } = render(<Note tone="warn">Plain warning</Note>)
     expect(container.firstChild).not.toHaveClass('note--headed')
