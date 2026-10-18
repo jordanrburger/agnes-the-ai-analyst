@@ -70,9 +70,12 @@ public final class ChannelModel: ObservableObject {
   private var resumeThreadID: String?
   private var reloadTask: Task<Void, Never>?
 
+  private var selection = 0
+
   private struct StoredDraft {
     var text: String
     var ask: Bool
+    var possibleDuplicate: String?
   }
 
   public init(
@@ -204,10 +207,13 @@ public final class ChannelModel: ObservableObject {
 
   public func open(channelID: String, executable: URL?) async {
     self.executable = executable
+    selection += 1
     if needsReload, self.channelID == channelID {
       await scheduleReload(channelID: channelID).value
       return
     }
+    reloadTask?.cancel()
+    reloadTask = nil
     if self.channelID == channelID, lockedReason == nil, channel != nil, hasLoadedThreads {
       await refreshListing()
       return
@@ -218,29 +224,36 @@ public final class ChannelModel: ObservableObject {
   private func scheduleReload(channelID: String) -> Task<Void, Never> {
     if let reloadTask { return reloadTask }
     let prefer = resumeThreadID
+    let token = selection
     let task = Task { [weak self] in
       guard let self else { return }
-      await self.load(channelID: channelID, preferThread: prefer)
-      self.reloadTask = nil
+      await self.load(channelID: channelID, preferThread: prefer, token: token)
+      if self.selection == token { self.reloadTask = nil }
     }
     reloadTask = task
     return task
   }
 
-  private func load(channelID: String, preferThread: String?) async {
+  private func load(channelID: String, preferThread: String?, token: Int? = nil) async {
+    let token = token ?? selection
+    guard token == selection, !Task.isCancelled else { return }
     resetChannel()
     self.channelID = channelID
     let gen = generation
+    let isCurrent: @MainActor () -> Bool = { [weak self] in
+      guard let self else { return false }
+      return gen == self.generation && token == self.selection && self.channelID == channelID
+    }
     isLoading = true
     defer { if gen == generation { isLoading = false } }
     guard let executable else { return }
     do {
       let detail = try await cli.channelShow(executable: executable, channelID: channelID)
-      guard gen == generation else { return }
+      guard isCurrent() else { return }
       channel = detail
       let threads = try await cli.channelThreads(
         executable: executable, channelID: channelID, includeClosed: false)
-      guard gen == generation else { return }
+      guard isCurrent() else { return }
       openThreads = threads.filter { !$0.isClosed }
       hasLoadedThreads = true
       listingError = nil
@@ -248,7 +261,7 @@ public final class ChannelModel: ObservableObject {
         await selectThread(pick)
       }
     } catch {
-      guard gen == generation else { return }
+      guard isCurrent() else { return }
       handleListingFailure(error)
     }
   }
@@ -347,6 +360,7 @@ public final class ChannelModel: ObservableObject {
     if let stored = drafts.removeValue(forKey: id) {
       draft = stored.text
       askAgent = stored.ask
+      possibleDuplicateText = stored.possibleDuplicate
     }
     actionError = threadNotes.removeValue(forKey: id)
     let gen = generation
@@ -599,10 +613,12 @@ public final class ChannelModel: ObservableObject {
 
   private func stashDraft() {
     guard let threadID else { return }
+    if let actionError { threadNotes[threadID] = actionError }
     if draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
       drafts[threadID] = nil
     } else {
-      drafts[threadID] = StoredDraft(text: draft, ask: askAgent)
+      drafts[threadID] = StoredDraft(
+        text: draft, ask: askAgent, possibleDuplicate: showsPossibleDuplicate ? possibleDuplicateText : nil)
     }
   }
 

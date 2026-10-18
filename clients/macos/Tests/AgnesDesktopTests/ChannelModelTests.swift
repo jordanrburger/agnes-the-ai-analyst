@@ -658,4 +658,47 @@ final class ChannelModelTests: XCTestCase {
     XCTAssertEqual(model.threadID, "th_1")
     XCTAssertEqual(model.messages.map(\.seq), [1])
   }
+
+  func testAQueuedReloadOfTheOldChannelNeverOverridesANewSelection() async {
+    let cli = ChannelTestCLI()
+    cli.threads = [ChannelThread(id: "th_1", title: "One", messageCount: 1)]
+    cli.pages = [ChannelMessagePage(messages: [message(1)], lastSeq: 1)]
+    let model = ChannelModel(cli: cli, scheduler: ParkedScheduler())
+    await model.open(channelID: "ch_1", executable: executable)
+    model.setVisible(true)
+    model.setVisible(false)
+    model.setVisible(true)
+    await model.open(channelID: "ch_2", executable: executable)
+    try? await Task.sleep(nanoseconds: 150_000_000)
+    XCTAssertEqual(model.channelID, "ch_2")
+    XCTAssertEqual(model.channel?.id, "ch_2")
+    model.setVisible(false)
+  }
+
+  func testAnUncertainPostWarningTravelsWithItsTopicsDraft() async {
+    let cli = ChannelTestCLI()
+    let model = await twoTopicModel(cli)
+    cli.pages = [ChannelMessagePage(messages: [mine(2, "Totals?")], lastSeq: 2)]
+    cli.postError = AgnesCLIError.commandFailed(exitCode: 1, standardError: "timed out")
+    model.draft = "Totals?"
+    await model.send()
+    XCTAssertTrue(model.showsPossibleDuplicate)
+    await model.selectThread("th_2")
+    XCTAssertFalse(model.showsPossibleDuplicate)
+    await model.selectThread("th_1")
+    XCTAssertEqual(model.draft, "Totals?")
+    XCTAssertTrue(model.showsPossibleDuplicate)
+    model.discardDraft()
+    XCTAssertEqual(model.draft, "")
+
+    cli.pages = [ChannelMessagePage(messages: [], lastSeq: 2)]
+    model.draft = "Margins?"
+    await model.send()
+    XCTAssertEqual(model.actionError, Vocabulary.channelsMayHavePosted)
+    await model.selectThread("th_2")
+    XCTAssertNil(model.actionError)
+    await model.selectThread("th_1")
+    XCTAssertEqual(model.draft, "Margins?")
+    XCTAssertEqual(model.actionError, Vocabulary.channelsMayHavePosted)
+  }
 }

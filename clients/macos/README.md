@@ -448,7 +448,11 @@ Return and Shift-Return and break the line only on Option-Return, so the
 composer intercepts Return and inserts the line break itself. Each topic
 keeps its own draft while you switch topics; a send still in flight finishes
 against the topic it was sent from, and its refusal or "may have been
-posted" note is shown when you come back to that topic.
+posted" note is shown when you come back to that topic. A topic's caution
+(the "may have been posted" note, or the possible duplicate with Discard
+draft) travels with its draft. Every channel selection carries a token: a
+reload queued for an earlier channel, and any load whose channel is no
+longer the selected one, stops before it touches the view.
 
 Read acknowledgements follow the same "never more than displayed" rule as
 agent conversations: `channel read <thread> --seq N` with N at most the
