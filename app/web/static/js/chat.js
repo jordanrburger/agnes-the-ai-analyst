@@ -5465,7 +5465,17 @@ function _showsInRail(s) {
 }
 
 async function loadSidebar() {
-  const list = await api("/api/chat/sessions");
+  const pending = api("/api/chat/sessions");
+  const seen = { at: 0, promise: pending };
+  window.agnesSessionsSeen = seen;
+  let list;
+  try {
+    list = await pending;
+  } catch (err) {
+    if (window.agnesSessionsSeen === seen) window.agnesSessionsSeen = null;
+    throw err;
+  }
+  seen.at = Date.now();
   _sessionsCache = list;
   _applyMainConversationTitles();
   if (window.railAgents) window.railAgents.reload();

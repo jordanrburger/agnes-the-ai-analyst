@@ -167,6 +167,8 @@
     let channelAgentIds = new Set();
     let activeChannelId = null;
     let channelOpenHandler = null;
+    let railLoaded = false;
+    let channelsLoaded = false;
     const expandedAgents = new Set();
     const closedOpen = new Set();
     const closedCache = new Map();
@@ -544,12 +546,39 @@
       );
     }
 
+    function skeletonRows(list) {
+      for (let i = 0; i < 2; i += 1) {
+        const li = document.createElement("li");
+        li.className = "rail-skel";
+        li.setAttribute("aria-hidden", "true");
+        const bar = document.createElement("span");
+        bar.className = "rail-skel-bar";
+        li.appendChild(bar);
+        list.appendChild(li);
+      }
+    }
+
+    function paintSkeleton() {
+      agentsList.innerHTML = "";
+      skeletonRows(agentsList);
+      agentsSection.hidden = false;
+      if (channelsSection && channelsList && channelsOn) {
+        channelsList.innerHTML = "";
+        skeletonRows(channelsList);
+        channelsSection.hidden = false;
+      }
+    }
+
+    paintSkeleton();
+
     function renderChannels() {
       if (!channelsSection || !channelsList) return;
       channelsList.innerHTML = "";
       const flat = channelsFlat();
       for (const { group, channel } of flat) channelsList.appendChild(makeChannelRow(group, channel));
-      if (flat.length === 0) {
+      if (flat.length === 0 && !channelsLoaded) {
+        skeletonRows(channelsList);
+      } else if (flat.length === 0) {
         const none = document.createElement("li");
         none.className = "rail-channels-empty";
         none.textContent = "No channels yet.";
@@ -788,37 +817,41 @@
           agentsList.appendChild(makeAgentOnlyRow(entry));
         }
       }
-      agentsSection.hidden = entries.length === 0;
+      if (!railLoaded && entries.length === 0) skeletonRows(agentsList);
+      agentsSection.hidden = railLoaded && entries.length === 0;
       renderChannels();
       if (window.railChatSections) window.railChatSections.sync();
       document.dispatchEvent(new CustomEvent("agnes:agent-conversations-updated", { detail: { rows, channels: channelRows } }));
     }
 
-    async function loadChannels() {
+    async function loadChannels(onUpdate) {
       if (!channelsOn) return;
-      try {
-        const r = await fetch("/api/v1/chat-channels/rail", {
-          credentials: "same-origin",
-          headers: { Accept: "application/json" },
+      const getJson = (path) =>
+        fetch(path, { credentials: "same-origin", headers: { Accept: "application/json" } });
+      const railRequest = getJson("/api/v1/chat-channels/rail")
+        .then(async (r) => {
+          if (!r.ok) {
+            channelRows = [];
+            return;
+          }
+          const body = await r.json();
+          channelRows = body && Array.isArray(body.data) ? body.data : [];
+        })
+        .catch(() => {})
+        .then(() => {
+          channelsLoaded = true;
+          if (onUpdate) onUpdate();
         });
-        if (!r.ok) {
-          channelRows = [];
-          channelAgentIds = new Set();
-          return;
-        }
-        const body = await r.json();
-        channelRows = body && Array.isArray(body.data) ? body.data : [];
-        const options = await fetch("/api/v1/chat-channels/agent-options", {
-          credentials: "same-origin",
-          headers: { Accept: "application/json" },
+      const optionsRequest = getJson("/api/v1/chat-channels/agent-options")
+        .then(async (r) => {
+          const body = r.ok ? await r.json() : null;
+          channelAgentIds = new Set(body && Array.isArray(body.data) ? body.data.map((agent) => agent.id) : []);
+        })
+        .catch(() => {})
+        .then(() => {
+          if (onUpdate) onUpdate();
         });
-        const optionBody = options.ok ? await options.json() : null;
-        channelAgentIds = new Set(
-          optionBody && Array.isArray(optionBody.data) ? optionBody.data.map((agent) => agent.id) : [],
-        );
-      } catch (_) {
-        return;
-      }
+      await Promise.all([railRequest, optionsRequest]);
     }
 
     async function reloadChannels() {
@@ -830,25 +863,30 @@
       if (inFlight) return inFlight;
       inFlight = (async () => {
         try {
-          const [r] = await Promise.all([
-            fetch("/api/v1/agent-conversations", {
-              credentials: "same-origin",
-              headers: { Accept: "application/json" },
-            }),
-            loadChannels(),
-          ]);
+          const channelsDone = loadChannels(render);
+          const r = await fetch("/api/v1/agent-conversations", {
+            credentials: "same-origin",
+            headers: { Accept: "application/json" },
+          });
           if (!r.ok) {
+            railLoaded = true;
             render();
+            await channelsDone;
             return rows;
           }
           const body = await r.json();
           rows = Array.isArray(body) ? body : [];
+          railLoaded = true;
+          render();
           if (topicsOn) {
             const stale = [...closedOpen].filter((id) => rowForAgent(id));
             await Promise.all(stale.map(loadClosed));
+            render();
           }
-          render();
+          await channelsDone;
         } catch (_) {
+          railLoaded = true;
+          render();
           return rows;
         } finally {
           inFlight = null;
