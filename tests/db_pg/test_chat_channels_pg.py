@@ -1132,7 +1132,9 @@ def test_the_rail_groups_channels_by_agent_and_unread_follows_read_marks(world):
     assert len(rail["data"]) == 1
     group = rail["data"][0]
     assert group["agent_id"] == world.agent_id and group["agent_name"] == "Analyst"
-    assert group["channels"] == [{"id": channel_id, "name": "Pricing", "unread": 3, "blocked": False, "sealed": False}]
+    assert group["channels"] == [
+        {"id": channel_id, "name": "Pricing", "unread": 3, "blocked": False, "sealed": False, "mentioned": False}
+    ]
     assert _rail_channel(world, channel_id, "alice")["unread"] == 0
 
     marked = _read(world, thread["id"], "bob", 2)
@@ -1397,3 +1399,38 @@ def test_a_refused_thread_state_is_not_remembered_once_access_is_back(world):
 
     _grant_scope(world, "bob")
     assert _call(world, "GET", path, "bob").status_code == 200
+
+
+def test_a_person_mention_notifies_a_current_member_once_and_marks_the_rail_until_read(world):
+    from src.repositories import notifications_inbox_repo
+
+    channel = _make_channel(world)
+    channel_id = channel["id"]
+    _add_member(world, channel_id, "bob")
+    thread = _thread(world, channel_id)
+
+    posted = _call(
+        world,
+        "POST",
+        f"/api/v1/chat-channel-threads/{thread['id']}/messages",
+        "alice",
+        json={"text": "@bob please look, @bob again. @carol and @alice too"},
+    )
+    assert posted.status_code == 201, posted.text
+    assert posted.json()["turn"] is None
+
+    def mentions(user_id: str) -> list[dict]:
+        rows = notifications_inbox_repo().list_for_user(user_id, limit=50)
+        return [r for r in rows if r["kind"] == "channel_mention"]
+
+    bob_rows = mentions(world.people["bob"].id)
+    assert len(bob_rows) == 1
+    assert thread["id"] in bob_rows[0]["url"]
+    assert mentions(world.people["carol"].id) == []
+    assert mentions(world.people["alice"].id) == []
+
+    assert _rail_channel(world, channel_id, "bob")["mentioned"] is True
+    assert _rail_channel(world, channel_id, "alice")["mentioned"] is False
+
+    _read(world, thread["id"], "bob", posted.json()["message"]["seq"])
+    assert _rail_channel(world, channel_id, "bob")["mentioned"] is False

@@ -22,7 +22,7 @@ New messages appear by themselves, but not instantly: Agnes checks for them ever
 
 ## Asking the agent
 
-Write a message and send it with the **Send** button or Ctrl or Cmd with Enter. To ask the agent, type **@** in the message box: a menu opens with the agent first and then the channel's members. Keep typing to narrow it, move with the arrow keys and choose with Enter or Tab, or click a row; Escape closes it. Choosing the agent writes its @name into the message, and a message that contains the agent's @name always asks the agent. The agent's row is greyed out, with the reason, when you cannot run the agent, when it is answering, when the channel is paused or sealed, or when the agent's owner no longer allows it in channels. Choosing a member only writes their @name into the message for now.
+Write a message and send it with the **Send** button or Ctrl or Cmd with Enter. To ask the agent, type **@** in the message box: a menu opens with the agent first and then the channel's members. Keep typing to narrow it, move with the arrow keys and choose with Enter or Tab, or click a row; Escape closes it. Choosing the agent writes its @name into the message, and a message that contains the agent's @name always asks the agent. The agent's row is greyed out, with the reason, when you cannot run the agent, when it is answering, when the channel is paused or sealed, or when the agent's owner no longer allows it in channels. Choosing a member writes their @name into the message, which mentions that person: they get a notification in their inbox that opens the team topic, and the channel shows an **@** on its row in the navigation until they have read the message. A mention of a colleague never asks the agent, mentioning yourself does nothing, and an @name of someone who is not in the channel stays plain text and notifies nobody. The name is the part of their email before the @, or the whole email when two members would share it. It works the same from the command line: `agnes channel post <thread id> "@ana please look"`.
 
 While the agent works, the team topic says who asked and that an answer is on its way; the person who asked, and the channel's owners and managers, can stop it. If something refuses the question, for example because the agent is busy, your message is still posted and the page tells you what was refused. It never sends your message a second time by itself.
 
@@ -43,6 +43,7 @@ The agent never uses memory, personal notes, standing instructions, connections 
 | Change a role | Owners |
 | Open a team topic, post, mark a team topic done or reopen it | Any member |
 | @mention the agent | Members who may run the agent |
+| @mention a colleague | Any member, for another member of the channel |
 | Erase the channel | Owners and admins |
 
 An administrator can list, archive and erase channels but is not a member and cannot read what is said in them.

@@ -440,7 +440,8 @@
       const parts = [channel.name];
       if (agentName) parts.push(`with ${agentName}`);
       if (channel.blocked) parts.push("agent paused");
-      if (channel.unread > 0) parts.push("unread messages");
+      if (channel.mentioned) parts.push("you were mentioned");
+      else if (channel.unread > 0) parts.push("unread messages");
       return parts.join(", ");
     }
 
@@ -448,7 +449,7 @@
       const li = document.createElement("li");
       li.dataset.channelId = channel.id;
       li.classList.add("rail-channel-row");
-      if (channel.unread > 0) li.classList.add("is-unread");
+      if (channel.unread > 0 || channel.mentioned) li.classList.add("is-unread");
       if (channel.id === activeChannelId) li.classList.add("is-active");
 
       const link = document.createElement("a");
@@ -482,7 +483,13 @@
         state.textContent = channel.sealed ? "hidden" : "paused";
         link.appendChild(state);
       }
-      if (channel.unread > 0) {
+      if (channel.mentioned) {
+        const badge = document.createElement("span");
+        badge.className = "rail-channel-mention";
+        badge.setAttribute("aria-hidden", "true");
+        badge.textContent = "@";
+        link.appendChild(badge);
+      } else if (channel.unread > 0) {
         const dot = document.createElement("span");
         dot.className = "rail-agent-unread-dot";
         dot.setAttribute("aria-hidden", "true");
