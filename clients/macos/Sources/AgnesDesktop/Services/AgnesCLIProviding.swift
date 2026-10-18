@@ -112,6 +112,7 @@ public protocol AgnesCLIProviding: Sendable {
   func channelShow(executable: URL, channelID: String) async throws -> ChannelDetail
   func channelThreads(executable: URL, channelID: String, includeClosed: Bool) async throws
     -> [ChannelThread]
+  func channelMembers(executable: URL, channelID: String) async throws -> [ChannelMember]
   func createChannelThread(executable: URL, channelID: String, title: String) async throws
     -> ChannelThread
   func setChannelThreadClosed(executable: URL, threadID: String, closed: Bool) async throws
@@ -792,6 +793,12 @@ public final class AgnesCLIClient: AgnesCLIProviding, @unchecked Sendable {
     arguments += ["--json", "--", channelID]
     let output = try await run(executable: executable, arguments: arguments)
     return ChannelThread.decodeList(try AgnesCLIOutputParser.parseValue(output.standardOutput))
+  }
+
+  public func channelMembers(executable: URL, channelID: String) async throws -> [ChannelMember] {
+    let output = try await run(
+      executable: executable, arguments: ["channel", "member", "list", "--json", "--", channelID])
+    return ChannelMember.decodeList(try AgnesCLIOutputParser.parseValue(output.standardOutput))
   }
 
   public func createChannelThread(executable: URL, channelID: String, title: String) async throws

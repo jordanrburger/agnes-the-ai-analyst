@@ -68,10 +68,11 @@ To let your own agent take part in channels, open the agent on [Agents](/agents)
 
 The {{ brand }} app for macOS shows your channels in their own **Channels** section and opens a channel in the app, with its team topics, its messages and a message box. A few things work differently there:
 
-- There is no @ menu. To ask the agent, tick **Ask** followed by the agent's name, next to the message box, or write the agent's @name yourself; a colleague is mentioned by typing their @name. A message without either is for the team only.
+- Typing @ opens a menu with the channel's agent and the other members, narrowed as you type a name or handle (capitals and accents do not matter). Pick one with the arrow keys and Return or Tab, or click it; Esc closes the menu. Picking the agent asks it, picking a person mentions them. You can also tick **Ask** followed by the agent's name, next to the message box. A message without either is for the team only.
+- The people under the channel's name show who is in it; click them to see every member with their role, and **Manage members** to open the channel's settings on the web.
 - Renaming a team topic, creating a channel and the channel's **Settings** open the web page.
-- As on the web, Return starts a new line and Cmd with Return sends. Each team topic keeps its own unsent text while you switch between topics.
-- New messages appear only while the channel is open in front of you: every five seconds while the agent is answering or just after you posted, every twenty seconds otherwise. Nothing is checked while the app is in the background.
+- As on the web, Return sends and Shift with Return starts a new line; while you are still composing a character with an input method, Return finishes the character instead of sending. Each team topic keeps its own unsent text while you switch between topics.
+- New messages appear only while the channel is open in front of you: every five seconds while the agent is answering or just after you posted, every twenty seconds otherwise. Nothing is checked while the app is in the background; switching to another app keeps the channel on screen, and it catches up when you come back.
 - If the app cannot tell whether a message reached the channel, for example because the connection dropped, it keeps your text and says it may have been posted, or that a message with the same text has appeared, with **Discard draft**. Look at the team topic before you send it again; the app never sends it twice by itself and never throws your text away without asking.
 
 ## From the command line

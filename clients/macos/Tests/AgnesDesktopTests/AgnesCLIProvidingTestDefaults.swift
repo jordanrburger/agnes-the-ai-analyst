@@ -142,6 +142,7 @@ extension AgnesCLIProviding {
   func artifactWatchIDs(executable: URL, id: String) async throws -> [String] { [] }
   func unwatchArtifact(executable: URL, id: String, watchID: String) async throws {}
   func channelRail(executable: URL) async throws -> [ChannelRailRow] { [] }
+  func channelMembers(executable: URL, channelID: String) async throws -> [ChannelMember] { [] }
   func channelShow(executable: URL, channelID: String) async throws -> ChannelDetail {
     throw AgnesCLIError.invalidJSON("not used")
   }

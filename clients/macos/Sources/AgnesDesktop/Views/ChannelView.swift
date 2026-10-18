@@ -9,6 +9,9 @@ struct ChannelView: View {
   @State private var newTopicTitle = ""
   @State private var confirmsMarkDone = false
   @State private var isPinnedToBottom = true
+  @State private var mentionSelection = 0
+  @State private var dismissedMentionDraft: String?
+  @State private var composerSelection: NSRange?
   @FocusState private var isComposerFocused: Bool
 
   private static let bottomAnchor = "channel-bottom"
@@ -45,7 +48,8 @@ struct ChannelView: View {
     .accessibilityLabel(Vocabulary.channelsViewLabel)
     .environment(\.openURL, guardedLinks)
     .onAppear {
-      model.setVisible(controlActiveState != .inactive)
+      model.setAppActive(controlActiveState != .inactive)
+      model.setVisible(true)
       model.setWindowKey(controlActiveState == .key)
     }
     .onDisappear {
@@ -53,7 +57,7 @@ struct ChannelView: View {
       model.setVisible(false)
     }
     .onChange(of: controlActiveState) { _, state in
-      model.setVisible(state != .inactive)
+      model.setAppActive(state != .inactive)
       model.setWindowKey(state == .key)
     }
     .confirmationDialog(
@@ -98,6 +102,8 @@ struct ChannelView: View {
             .font(AgnesTheme.pageTitleFont)
             .foregroundStyle(AgnesTheme.text)
             .lineLimit(1)
+          ChannelMembersControl(model: model, webUrl: account.webUrl)
+            .padding(.top, 4)
         }
       }
       Spacer(minLength: 0)
@@ -430,7 +436,7 @@ struct ChannelView: View {
 
   private func workingRow(_ text: String) -> some View {
     HStack(alignment: .center, spacing: 10) {
-      ProgressView().controlSize(.small)
+      AgentActivityIndicator()
       Text(text)
         .font(AgnesTheme.metaFont)
         .foregroundStyle(AgnesTheme.textSecondary)
@@ -499,14 +505,22 @@ struct ChannelView: View {
         .foregroundStyle(AgnesTheme.text)
         .lineLimit(2...8)
         .focused($isComposerFocused)
-        .onKeyPress(.return, phases: .down) { press in
-          if press.modifiers.contains(.command) {
-            Task { await model.send() }
-            return .handled
-          }
-          guard let editor = NSApp.keyWindow?.firstResponder as? NSTextView else { return .ignored }
-          editor.insertNewlineIgnoringFieldEditor(nil)
-          return .handled
+        .onKeyPress(keys: [.return, .tab, .upArrow, .downArrow, .escape], phases: .down) { press in
+          handleComposerKey(press)
+        }
+        .onChange(of: model.draft) { _, _ in
+          mentionSelection = 0
+          syncComposerSelection()
+        }
+        .onChange(of: isComposerFocused) { _, _ in
+          syncComposerSelection()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSTextView.didChangeSelectionNotification)) {
+          note in
+          guard isComposerFocused, let editor = note.object as? NSTextView,
+            editor === ComposerReturnKey.activeEditor
+          else { return }
+          composerSelection = editor.selectedRange()
         }
         .padding(.horizontal, 5)
         .padding(.top, 4)
@@ -566,6 +580,155 @@ struct ChannelView: View {
         .padding(-4)
     }
     .animation(.easeOut(duration: 0.12), value: isComposerFocused)
+    .overlay(alignment: .topLeading) {
+      if let items = mentionItems {
+        mentionMenu(items)
+          .offset(y: -(Self.mentionMenuHeight(rows: items.count) + 6))
+      }
+    }
+  }
+
+  private var mentionItems: [ChannelMentionOption]? {
+    mentionItems(selection: composerSelection)
+  }
+
+  private func mentionItems(selection: NSRange?) -> [ChannelMentionOption]? {
+    guard !model.isReadOnly, isComposerFocused, dismissedMentionDraft != model.draft,
+      let selection
+    else { return nil }
+    return ChannelMention.menuItems(model.mentionOptions, text: model.draft, selection: selection)
+      .map { Array($0.prefix(Self.mentionLimit)) }
+  }
+
+  private func syncComposerSelection() {
+    composerSelection = isComposerFocused ? ComposerReturnKey.activeEditor?.selectedRange() : nil
+  }
+
+  private static let mentionLimit = 8
+  private static let mentionRowSpacing: CGFloat = 2
+  private static let mentionMenuPadding: CGFloat = 4
+
+  private static func mentionMenuHeight(rows: Int) -> CGFloat {
+    let count = CGFloat(max(rows, 1))
+    return count * AgnesTheme.railRowHeight + (count - 1) * mentionRowSpacing + 2 * mentionMenuPadding
+  }
+
+  private func selectedMentionIndex(_ items: [ChannelMentionOption]) -> Int? {
+    if items.indices.contains(mentionSelection), !items[mentionSelection].isDisabled {
+      return mentionSelection
+    }
+    return items.firstIndex { !$0.isDisabled }
+  }
+
+  private func handleComposerKey(_ press: KeyPress) -> KeyPress.Result {
+    syncComposerSelection()
+    if let items = mentionItems(selection: composerSelection), !ComposerReturnKey.isComposing {
+      switch press.key {
+      case .escape:
+        dismissedMentionDraft = model.draft
+        return .handled
+      case .upArrow, .downArrow:
+        stepMention(items, by: press.key == .downArrow ? 1 : -1)
+        return .handled
+      case .return, .tab:
+        if press.modifiers.isDisjoint(with: [.command, .control, .shift, .option]),
+          let index = selectedMentionIndex(items)
+        {
+          pickMention(items[index])
+          return .handled
+        }
+      default:
+        break
+      }
+    }
+    guard press.key == .return else { return .ignored }
+    return ComposerReturnKey.handle(press) {
+      Task { await model.send() }
+    }
+  }
+
+  private func stepMention(_ items: [ChannelMentionOption], by direction: Int) {
+    guard items.contains(where: { !$0.isDisabled }) else { return }
+    var index = selectedMentionIndex(items) ?? 0
+    repeat {
+      index = (index + direction + items.count) % items.count
+    } while items[index].isDisabled
+    mentionSelection = index
+  }
+
+  private func pickMention(_ option: ChannelMentionOption) {
+    guard !option.isDisabled, let selection = composerSelection,
+      let insertion = ChannelMention.inserting(option, into: model.draft, selection: selection)
+    else { return }
+    model.draft = insertion.text
+    composerSelection = insertion.selection
+    isComposerFocused = true
+    Task { @MainActor in
+      await Task.yield()
+      guard let editor = ComposerReturnKey.activeEditor,
+        (editor.string as NSString).length >= insertion.selection.location
+      else { return }
+      editor.setSelectedRange(insertion.selection)
+      composerSelection = insertion.selection
+    }
+  }
+
+  private func mentionMenu(_ items: [ChannelMentionOption]) -> some View {
+    let selected = selectedMentionIndex(items)
+    return VStack(alignment: .leading, spacing: Self.mentionRowSpacing) {
+      if items.isEmpty {
+        Text(Vocabulary.channelsMentionNobody)
+          .font(AgnesTheme.metaFont)
+          .foregroundStyle(AgnesTheme.textMuted)
+          .padding(.horizontal, 8)
+          .frame(height: AgnesTheme.railRowHeight)
+      } else {
+        ForEach(Array(items.enumerated()), id: \.element.id) { index, option in
+          mentionRow(option, isSelected: index == selected)
+            .onHover { hovering in
+              if hovering, !option.isDisabled { mentionSelection = index }
+            }
+            .onTapGesture { pickMention(option) }
+        }
+      }
+    }
+    .padding(Self.mentionMenuPadding)
+    .frame(width: 340, alignment: .leading)
+    .background(AgnesTheme.surface, in: RoundedRectangle(cornerRadius: AgnesTheme.cardRadius))
+    .overlay {
+      RoundedRectangle(cornerRadius: AgnesTheme.cardRadius).stroke(AgnesTheme.border, lineWidth: 1)
+    }
+    .shadow(color: .black.opacity(0.12), radius: 12, y: 4)
+  }
+
+  private func mentionRow(_ option: ChannelMentionOption, isSelected: Bool) -> some View {
+    HStack(spacing: 8) {
+      ChannelAvatar(name: option.name, isAgent: option.kind == .agent)
+      Text(option.name)
+        .font(AgnesTheme.font(size: 13, weight: .medium))
+        .foregroundStyle(AgnesTheme.text)
+        .lineLimit(1)
+      Text(option.token)
+        .font(AgnesTheme.metaFont)
+        .foregroundStyle(AgnesTheme.textMuted)
+        .lineLimit(1)
+        .truncationMode(.middle)
+      Spacer(minLength: 8)
+      Text(option.kind == .agent ? Vocabulary.channelsKindAgent : Vocabulary.channelsKindPerson)
+        .font(AgnesTheme.font(size: 11))
+        .foregroundStyle(AgnesTheme.textMuted)
+    }
+    .padding(.horizontal, 8)
+    .frame(height: AgnesTheme.railRowHeight)
+    .background(
+      isSelected ? AgnesTheme.actionTint : Color.clear,
+      in: RoundedRectangle(cornerRadius: AgnesTheme.rowRadius)
+    )
+    .opacity(option.isDisabled ? 0.5 : 1)
+    .contentShape(Rectangle())
+    .help(option.isDisabled ? (model.askBlockedReason ?? "") : option.token)
+    .accessibilityElement(children: .combine)
+    .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
   }
 
   private func errorText(_ text: String) -> some View {

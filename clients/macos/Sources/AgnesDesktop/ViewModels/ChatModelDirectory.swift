@@ -79,6 +79,7 @@ extension ChatModel {
         pendingConversationIDs.subtract(rows.map(\.id))
         conversationsError = nil
         lastRefreshSucceeded = true
+        hasListedConversations = true
         return
       } catch {
         // A listing cancelled on the way out is not an error to show.

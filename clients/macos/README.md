@@ -20,9 +20,10 @@ for debugging, not for everyday use.
 
 - **Chat** — one long-lived `agnes chat --jsonl` process per conversation: the
   web's empty state (greeting, orb, lead, composer, suggestion rows with their
-  source), a streamed transcript whose tool calls fold into one "N steps" line
-  per turn (the running step and its seconds while it works), the answer's
-  `sources` block shown as Sources chips and a collapsible Assumptions row
+  source), a streamed transcript that shows "Working…" with the seconds
+  since sending right after your message, whose tool calls fold into one
+  "N steps" line per turn (the running step and its seconds while it works),
+  the answer's `sources` block shown as Sources chips and a collapsible Assumptions row
   with each assumption's origin and why, and
   follow-up chips, a Files drawer, Copy transcript, Copy, Ask again, Stop, file
   upload, and resume of any conversation the CLI reports.
@@ -142,6 +143,7 @@ agnes artifact watch remove -- <artifact-id> <watch-id>
 agnes channel rail --json
 agnes channel show --json -- <channel-id>
 agnes channel thread list [--closed] --json -- <channel-id>
+agnes channel member list --json -- <channel-id>
 agnes channel thread create --json -- <channel-id> <title>
 agnes channel thread close|reopen --json -- <thread-id>
 agnes channel messages <thread-id> --after-seq N --limit N --json
@@ -184,7 +186,14 @@ or superseded while in flight publishes nothing, even when its CLI call later
 succeeds, and a new Library search term drops the old term's answer at once.
 
 A refresh sweep reads the account first, then runs every other load side by
-side. The composer's agent list is one shared load: until it has arrived, a
+side: the chat sessions, the agent list, the agent conversations, the inbox
+counts, the channel rail and the artifacts probe never wait on each other.
+Until the account has answered the rail keeps the slots of Inbox, Artifacts
+and Agents as placeholder rows, and the Agents, Channels and Chats sections
+show two (Chats three) placeholder rows until their own first load lands. A
+section that failed shows its error; Agents and Channels are left out only
+once a successful load returned nothing, the capability is off, or the CLI
+lacks the command, so sections never reorder or jump as data arrives. The composer's agent list is one shared load: until it has arrived, a
 new chat's first message or suggestion waits for it, and "No default agent is
 available yet" appears only once the list has loaded without one.
 
@@ -280,7 +289,8 @@ left out, with no error.
 
 The Agents rail section shows when `can_agent_conversations` is on or
 unknown; against a server that does not report it, a refusal of `chat
-conversations` hides the section rather than showing an error. Topic controls
+conversations` hides the section rather than showing an error, and a
+successful listing with no conversations leaves it out too. Topic controls
 follow `can_agent_topics`. The list refreshes with every `RefreshCoordinator`
 sweep (60 s while the app is active, and on focus regain), immediately after
 a topic change, a read acknowledgement and the end of a chat turn; one request
@@ -386,12 +396,19 @@ when the agent is paused or the history is sealed. New channel opens
 `/channels/new`, Settings opens `/channels/<id>/settings`.
 
 A channel view loads `channel show` and the open topics (`channel thread
-list`; Done team topics adds `--closed`). A topic loads its last 100 messages
+list`; Done team topics adds `--closed`) side by side, then the selected
+topic's messages; `channel member list` runs alongside them and again with
+every refresh of the channel's details and topics, never holds up the view,
+and a failed member refresh keeps the list that is shown. A topic loads its last 100 messages
 (`--after-seq` = message count − 100, pages of 200 until `has_more` is
 false); "Load earlier messages" reads the 100 before the first one shown.
 Collapsing Done team topics drops their list, so expanding it again reads
-it fresh. Leaving the channel cancels a refresh still in flight, discards
-its answer and drops the cached topics and transcript; coming back reloads
+it fresh. Leaving the channel (navigating to another destination) cancels a
+refresh still in flight, discards its answer and drops the cached topics,
+members and transcript; switching to another app is not leaving: it only
+pauses polling, the transcript stays on screen, and coming back to the app
+polls at once while the foreground sweep re-reads the channel and its topics
+quietly. Coming back after leaving reloads
 the channel (`channel show`, topics, messages) before anything is shown
 again, so an access change in between is honoured, and a refusal (removed,
 sealed, data access lost) purges what was shown. A topic whose first load
@@ -445,10 +462,27 @@ gets it as an argument. Only the submitted text is
 cleared, so whatever was typed while the post was in flight stays in the box.
 The message box starts at two lines and grows to eight, with the "Ask
 <agent>" choice, the @ hint and the round Send button on one row under it.
-As on the web, Return (also Shift- or Option-Return) starts a new line and
-Cmd+Return sends: a vertical `TextField` on macOS would otherwise submit on
-Return and Shift-Return and break the line only on Option-Return, so the
-composer intercepts Return and inserts the line break itself. Each topic
+As on the web, Return sends and Shift- or Option-Return starts a new line
+(Cmd+Return sends too); while an input method is composing (marked text),
+Return is left to the input method and never sends. A vertical `TextField`
+on macOS would otherwise submit on Shift-Return as well, so the composer
+intercepts Return and inserts the line break itself. The private chat
+composer follows the same rule. Typing `@` opens a menu above the box with
+the channel's agent and the other members (from `channel member list`). The
+active mention is the `@token` that ends at the caret, its `@` at the start
+of the text or after any character but a letter, digit, `_`, `@` or `.`
+(the server's own rule); a selected range or a caret anywhere else closes
+the menu and the keys behave as usual. An option matches when the token is a
+prefix of its handle or of a word of its name, ignoring case and accents;
+arrow keys move, Return or Tab picks, Esc closes until the text changes.
+Picking replaces only the token, keeps the text after the caret and puts
+the caret after the inserted token and one space. The agent's token is `@<agent-slug>` (shown
+disabled, with the reason, when it cannot be asked); a member's is their
+email's local part, or the full email when two members share it or it
+equals the agent's slug, as the server resolves it. The header shows the
+agent and up to four member avatars with "+N" and the head count; a click
+opens the full list (name, email, role) with a filter past six people and
+Manage members, which opens `/channels/<id>/settings`. Each topic
 keeps its own draft while you switch topics; a send still in flight finishes
 against the topic it was sent from, and its refusal or "may have been
 posted" note is shown when you come back to that topic. A topic's caution

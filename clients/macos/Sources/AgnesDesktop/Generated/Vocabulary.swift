@@ -211,7 +211,6 @@ public enum Vocabulary {
   public static let chatOriginUnstated = "origin not stated"
   public static let railChannelsHeading = "Channels"
   public static let railNewChannel = "New channel"
-  public static let railNoChannels = "No channels yet."
   public static func railChannelWithAgent(agent: CustomStringConvertible) -> String {
     "with \(agent)"
   }
@@ -303,6 +302,21 @@ public enum Vocabulary {
   public static func channelsNoteLead(lead: CustomStringConvertible) -> String {
     "\(lead)."
   }
+  public static let channelsMembersTitle = "People in this channel"
+  public static func channelsMembersAccessibility(names: CustomStringConvertible) -> String {
+    "People in this channel: \(names)"
+  }
+  public static func channelsPeopleCount(count: CustomStringConvertible) -> String {
+    "\(count) people"
+  }
+  public static let channelsOnlyYou = "Only you so far"
+  public static func channelsYouNamed(name: CustomStringConvertible) -> String {
+    "You (\(name))"
+  }
+  public static let channelsMemberFallback = "Member"
+  public static let channelsMentionNobody = "Nobody here matches."
+  public static let channelsKindAgent = "Agent"
+  public static let channelsKindPerson = "Person"
   public static let channelsLoadFailed = "Could not load this channel. Try again."
 
   public static let railAdminTag = "Admin"
@@ -682,7 +696,6 @@ public enum Vocabulary {
   public static func railNewTopicHeading(agent: CustomStringConvertible) -> String {
     "New topic with \(agent)"
   }
-  public static let railNoAgentConversations = "No agent conversations yet. Find an agent to chat with on Agents."
   public static let railNoClosedTopics = "No closed topics."
   public static let railNoOpenTopics = "No open topics."
   public static let railOpenTopics = "Open topics"
@@ -768,6 +781,15 @@ public enum Vocabulary {
   public static let artifactsCommentsLoadFailed = "The comments could not be loaded."
   public static let artifactsTextNewerVersion = "The current version of this artifact has changed."
   public static let artifactsReloadText = "Reload"
+  public static func channelsMembersOverflow(count: CustomStringConvertible) -> String {
+    "+\(count)"
+  }
+  public static let channelsFilterPeople = "Filter people"
+  public static let channelsManageMembers = "Manage members"
+  public static let chatTurnWorking = "Working…"
+  public static func chatTurnWorkingElapsed(seconds: CustomStringConvertible) -> String {
+    "Working… · \(seconds)s"
+  }
   public static func channelsAskToggle(agent: CustomStringConvertible) -> String {
     "Ask \(agent)"
   }
@@ -1093,7 +1115,6 @@ public enum Vocabulary {
     VocabularyException(key: "rail.hide_topics", text: "Hide topics", rationale: "The desktop rail's Agents section (agent conversations and topics); the web rail renders it from JS without a catalogued string."),
     VocabularyException(key: "rail.new_topic", text: "New topic", rationale: "The desktop rail's Agents section (agent conversations and topics); the web rail renders it from JS without a catalogued string."),
     VocabularyException(key: "rail.new_topic_heading", text: "New topic with {agent}", rationale: "The desktop rail's Agents section (agent conversations and topics); the web rail renders it from JS without a catalogued string."),
-    VocabularyException(key: "rail.no_agent_conversations", text: "No agent conversations yet. Find an agent to chat with on Agents.", rationale: "The desktop rail's Agents section (agent conversations and topics); the web rail renders it from JS without a catalogued string."),
     VocabularyException(key: "rail.no_closed_topics", text: "No closed topics.", rationale: "The desktop rail's Agents section (agent conversations and topics); the web rail renders it from JS without a catalogued string."),
     VocabularyException(key: "rail.no_open_topics", text: "No open topics.", rationale: "The desktop rail's Agents section (agent conversations and topics); the web rail renders it from JS without a catalogued string."),
     VocabularyException(key: "rail.open_topics", text: "Open topics", rationale: "The desktop rail's Agents section (agent conversations and topics); the web rail renders it from JS without a catalogued string."),
@@ -1169,6 +1190,11 @@ public enum Vocabulary {
     VocabularyException(key: "artifacts.comments_load_failed", text: "The comments could not be loaded.", rationale: "The native artifact detail sheet; the web reads an artifact on its reader host, which has no catalogued string."),
     VocabularyException(key: "artifacts.text_newer_version", text: "The current version of this artifact has changed.", rationale: "The native artifact detail sheet; the web reads an artifact on its reader host, which has no catalogued string."),
     VocabularyException(key: "artifacts.reload_text", text: "Reload", rationale: "The native artifact detail sheet; the web reads an artifact on its reader host, which has no catalogued string."),
+    VocabularyException(key: "channels.members_overflow", text: "+{count}", rationale: "The desktop channel header's avatar stack; the web builds its overflow count inside a nested template literal the catalog check cannot read."),
+    VocabularyException(key: "channels.filter_people", text: "Filter people", rationale: "The members popover's filter field; on the web the same words are a placeholder attribute of a template block shown only when channels are on, which the rendered check does not reach."),
+    VocabularyException(key: "channels.manage_members", text: "Manage members", rationale: "The desktop members popover links every member to the channel's settings page on the web, where the server decides who may change members; the web offers Add people only to a manager of a one-person channel."),
+    VocabularyException(key: "chat.turn_working", text: "Working…", rationale: "The desktop's in-flight turn row shown between sending and the first step or text; the web's placeholder has no elapsed timer."),
+    VocabularyException(key: "chat.turn_working_elapsed", text: "Working… · {seconds}s", rationale: "The desktop's in-flight turn row with the seconds since the message was sent; the web's placeholder has no elapsed timer."),
     VocabularyException(key: "channels.ask_toggle", text: "Ask {agent}", rationale: "The web asks the agent only through the @ menu in the message box; the desktop composer has no mention menu, so an explicit toggle states the same choice."),
     VocabularyException(key: "channels.turn_status_lost", text: "The agent's status could not be read. Open the team topic again later to see its answer.", rationale: "The web polls the thread state endpoint, which the CLI does not expose; the desktop reads the turn through `agnes channel turn` and says so when that keeps failing instead of showing the working row forever."),
     VocabularyException(key: "channels.refresh_failed", text: "This team topic could not be refreshed. Agnes keeps trying.", rationale: "The web retries its poll silently; the desktop names a refresh that keeps failing so stale messages are not mistaken for current ones."),

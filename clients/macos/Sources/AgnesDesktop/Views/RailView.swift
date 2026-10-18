@@ -64,8 +64,12 @@ struct RailView: View {
               artifacts: artifacts.availability)
           ) { item in
             primaryRow(item)
+            if item.target == .newChat, account.state == .unknown, !isCollapsed {
+              RailSkeletonRows(count: 3)
+            }
           }
-          ForEach(RailLayout.sections(for: identity)) { section in
+          ForEach(RailLayout.sections(for: identity, accountPending: account.state == .unknown)) {
+            section in
             switch section {
             case .agents:
               if !isCollapsed {
@@ -258,18 +262,24 @@ struct RailView: View {
         Divider().overlay(AgnesTheme.divider).padding(.vertical, 4)
       }
       let recent = RailModel.recent(from: rows, limit: RailModel.recentLimit)
-      if let error = chat.conversationsError {
+      switch RailSectionPhase.resolve(
+        hasRows: !recent.isEmpty || !pinned.isEmpty, hasLoaded: chat.hasListedConversations,
+        failed: chat.conversationsError != nil, unavailable: false)
+      {
+      case .loading:
+        RailSkeletonRows(count: 3)
+      case .failed:
         Text(Vocabulary.railConversationsError)
           .font(AgnesTheme.metaFont)
           .foregroundStyle(AgnesTheme.warnInk)
           .padding(.horizontal, AgnesTheme.compactSpacing)
-          .help(error)
-      } else if recent.isEmpty, pinned.isEmpty {
+          .help(chat.conversationsError ?? "")
+      case .hidden:
         Text(Vocabulary.railNoConversations)
           .font(AgnesTheme.metaFont)
           .foregroundStyle(AgnesTheme.textMuted)
           .padding(.horizontal, AgnesTheme.compactSpacing)
-      } else {
+      case .rows:
         ForEach(recent) { conversationRow($0) }
       }
       viewAllChatsRow

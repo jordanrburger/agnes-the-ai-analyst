@@ -7,7 +7,7 @@ struct ChannelRailSection: View {
   @ObservedObject var account: AccountModel
 
   var body: some View {
-    if model.isVisible {
+    if model.railPhase != .hidden {
       VStack(alignment: .leading, spacing: 2) {
         header
         content
@@ -42,11 +42,12 @@ struct ChannelRailSection: View {
 
   @ViewBuilder
   private var content: some View {
-    if model.rows.isEmpty, let error = model.errorMessage {
-      note(Vocabulary.railChannelsError).help(error)
-    } else if model.rows.isEmpty {
-      note(Vocabulary.railNoChannels)
-    } else {
+    switch model.railPhase {
+    case .loading:
+      RailSkeletonRows(showsDetailLine: true)
+    case .failed:
+      note(Vocabulary.railChannelsError).help(model.errorMessage ?? "")
+    case .rows, .hidden:
       ForEach(model.rows) { row in
         channelRow(row)
       }
