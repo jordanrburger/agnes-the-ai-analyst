@@ -39,6 +39,10 @@ agnes chat topic reopen <topic id>
 ```
 
 `agnes chat topics` marks topics with something you have not read with a `*`.
+`agnes chat topic read <topic id> --seq N` marks one topic read up to the
+agent's post number `N`, and leaves your main conversation and other topics as
+they are. `agnes chat conversations` shows every agent with its open topics in
+one list.
 
 ## The agent writes to you
 

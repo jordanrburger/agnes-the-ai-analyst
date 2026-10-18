@@ -54,7 +54,7 @@ _COHORT: dict[str, tuple[str, str]] = {
     "/api/decisions/{decision_id}": ("decision show", "decision_get"),
     "/api/decision-requests": ("decision-request file", "decision_request_file"),
     "/api/notifications": ("notifications list", "notifications_list"),
-    "/api/notifications/unread-count": ("notifications list", "notifications_list"),
+    "/api/notifications/unread-count": ("notifications count", "notifications_list"),
     "/api/notifications/{notification_id}/read": ("notifications read", "notification_mark_read"),
     "/api/notifications/read-all": ("notifications read", "notification_mark_read"),
     "/api/notifications/{notification_id}/unread": ("notifications unread", "notification_mark_unread"),
@@ -916,16 +916,15 @@ _AGENT_CONVERSATION_REASON = (
     "agent conversations — the caller's own main conversation with an agent "
     "(ensure/read/mark-read). The CLI reaches the ensure route through "
     "`agnes chat <slug>`, which resumes the conversation and streams every "
-    "turn over the session routes; the unread marker is a web-rail control "
-    "with no CLI verb, and so is the rail listing of the caller's main conversations. No MCP analogue by design: the conversation is a "
+    "turn over the session routes; the listing is `agnes chat conversations` "
+    "and the read marker `agnes chat conversation read <slug> --seq N`. No MCP analogue by design: the conversation is a "
     "person-to-agent surface whose turns are an open SSE stream, not a "
     "request/response tool call an MCP client can await"
 )
 _AGENT_TOPIC_REASON = (
     "agent topics — a person's own topics with an agent (list/create/rename/"
     "close/reopen/mark-read). The CLI reaches them through `agnes chat topics` "
-    "and `agnes chat topic new|rename|close|reopen`; the unread marker is a "
-    "web-rail control with no CLI verb. No MCP analogue by design: topics are "
+    "and `agnes chat topic new|rename|close|reopen|read`. No MCP analogue by design: topics are "
     "a person-to-agent surface next to the conversation, whose turns are an "
     "open SSE stream"
 )
@@ -1430,8 +1429,8 @@ _EXEMPT: dict[str, str] = {
         "`agnes admin metrics revoke`; it is never agent-callable, so there is no MCP tool"
     ),
     "/api/notifications/seen": (
-        "the Inbox page's own 'I looked' marker that clears the bell's new badge; an agent has no bell, "
-        "so there is no CLI command or MCP tool"
+        "the Inbox's own 'I looked' marker that clears the bell's new badge, reached by "
+        "`agnes notifications seen` for a client that shows the Inbox; an agent has no bell, so there is no MCP tool"
     ),
     "/api/notifications/{notification_id}": (
         "deleting one of your own notifications is a person's inbox housekeeping, reached by "
@@ -3409,6 +3408,10 @@ _EXEMPT: dict[str, str] = {
     "/api/memory/open-questions": (
         "admin reads open knowledge questions grouped from memory signals; CLI only "
         "(agnes admin memory questions list), never MCP: an agent never curates (spec §7)"
+    ),
+    "/api/memory/open-questions/{question_id}": (
+        "admin reads one open knowledge question with its history, Topics and paraphrases; CLI only "
+        "(agnes admin memory questions show), never MCP: an agent never curates (spec §7)"
     ),
     "/api/memory/open-questions/{question_id}/answer": (
         "admin answers an open knowledge question as a memory signal; CLI only, never MCP (spec §7)"

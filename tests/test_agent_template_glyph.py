@@ -31,8 +31,6 @@ DETAIL = ROOT / "app/web/templates/marketplace_item_detail.html"
 # the drawing a template rather than either of its parents ('doc', 'agent').
 SHEET = 'd="M6 3h8l4 4v14H6z"'
 FACE = '<rect x="8.5" y="12" width="7" height="5" rx="1.5"'
-# The running agent's robot, which must stay exactly where it was.
-ROBOT = 'd="M12 4v4M8.5 13h.01M15.5 13h.01"'
 
 
 def _macro_branch(kind: str) -> str:
@@ -58,13 +56,11 @@ def test_the_template_glyph_is_in_both_sources_and_is_the_same_drawing():
     assert macro_svg == js, "the same drawing, not two drawings of the same idea"
 
 
-def test_a_running_agent_keeps_the_robot():
-    """`agent` is what /admin/access, the rail and the chat picker resolve —
-    those are the running agents, and their mark is unchanged."""
-    assert ROBOT in _macro_branch("agent")
-    assert ROBOT in _js_entry("agent")
-    assert SHEET not in _js_entry("agent")
-
+def test_a_running_agent_wears_the_agents_mark_not_the_template():
+    src = MACRO.read_text(encoding="utf-8")
+    assert "'agent': 'agents'" in src
+    assert 'agent: window.AgnesIconSvg["agents"],' in JS.read_text(encoding="utf-8")
+    assert SHEET not in (ROOT / "app/web/static/js/agnes_icons.js").read_text(encoding="utf-8")
 
 def test_the_library_draws_templates_with_the_template_glyph():
     """The band head resolves its glyph through `_SECTION_KINDS`; each

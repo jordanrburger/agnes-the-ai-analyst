@@ -16,6 +16,9 @@
   const LIST_HIDDEN_MS = 60000;
   const MAX_BACKOFF = 20;
   const MEMBERS_REFRESH_MS = 15000;
+  const UNREAD_FROM_KEY = "agnes.channels.unreadFrom";
+  const UNREAD_FROM_TTL_MS = 2 * 60 * 1000;
+  const PANEL_WAIT_MS = 3000;
 
   const LOCKED = new Set([
     "channel_not_found",
@@ -124,6 +127,9 @@
     membersGen: -1,
     membersAt: 0,
     membersLoading: false,
+    membersOpen: false,
+    panelAgentId: null,
+    panelAllowed: false,
     menu: { open: false, items: [], selected: 0, start: 0 },
   };
 
@@ -396,9 +402,156 @@
     setText(banner, text);
   }
 
+  function openAgentPanel(agentId) {
+    const send = () => document.dispatchEvent(new CustomEvent("agnes:agent-panel-open", { detail: { agentId } }));
+    const ready = () => !!document.querySelector('[data-agnes-island="agent-panel"][data-ready]');
+    if (ready()) return send();
+    let waited = 0;
+    const timer = setInterval(() => {
+      waited += 100;
+      if (ready() || waited >= PANEL_WAIT_MS) {
+        clearInterval(timer);
+        send();
+      }
+    }, 100);
+  }
+
+  function paintAgentLabel() {
+    const node = el("cc-agent");
+    clearChildren(node);
+    const channel = S.channel;
+    if (!channel) {
+      node.hidden = true;
+      return;
+    }
+    node.appendChild(document.createTextNode("Channel with "));
+    if (S.panelAllowed && S.panelAgentId === channel.agent_id) {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "cc-agent-link";
+      button.textContent = agentName();
+      button.addEventListener("click", () => openAgentPanel(channel.agent_id));
+      node.appendChild(button);
+    } else {
+      const name = document.createElement("span");
+      name.title = "Agent in this channel";
+      name.textContent = agentName();
+      node.appendChild(name);
+    }
+    node.hidden = false;
+  }
+
+  async function probeAgentPanel(tok) {
+    const agentId = S.channel && S.channel.agent_id;
+    if (!agentId) return;
+    let allowed = false;
+    try {
+      await api("GET", `/api/v1/agents/${enc(agentId)}/panel`);
+      allowed = true;
+    } catch (_) {
+      allowed = false;
+    }
+    if (!freshChannel(tok)) return;
+    S.panelAgentId = agentId;
+    S.panelAllowed = allowed;
+    paintAgentLabel();
+  }
+
+  function memberName(member) {
+    return member.name || localPart(member.email) || "Member";
+  }
+
+  function personInitials(name) {
+    const words = String(name || "").trim().split(/\s+/).filter(Boolean);
+    if (!words.length) return "?";
+    const letters = words.length === 1 ? [...words[0]].slice(0, 2) : [[...words[0]][0], [...words[words.length - 1]][0]];
+    return letters.join("").toUpperCase();
+  }
+
+  function avatarNode(name, agent) {
+    const node = document.createElement("span");
+    node.className = agent ? "cc-av is-agent" : "cc-av";
+    node.setAttribute("aria-hidden", "true");
+    node.textContent = personInitials(name);
+    return node;
+  }
+
+  function closeMembers() {
+    S.membersOpen = false;
+    show(el("cc-members-pop"), false);
+    el("cc-members").setAttribute("aria-expanded", "false");
+  }
+
+  function paintMembers() {
+    const button = el("cc-members");
+    const people = S.members;
+    if (!S.channel || S.membersGen !== S.channelGen || !people.length) {
+      show(button, false);
+      closeMembers();
+      return;
+    }
+    const me = viewerId();
+    const ordered = [...people].sort((a, b) => (b.user_id === me) - (a.user_id === me));
+    const names = ordered.map((m) => (m.user_id === me ? "You" : memberName(m)));
+    const alone = people.length <= 1;
+    clearChildren(button);
+    ordered.slice(0, 4).forEach((m, i) => button.appendChild(avatarNode(names[i], false)));
+    const label = document.createElement("span");
+    label.className = "cc-members-label";
+    label.textContent = alone
+      ? "Only you so far"
+      : `${names.slice(0, 3).join(", ")}${names.length > 3 ? ` +${names.length - 3}` : ""} · ${names.length} people`;
+    button.appendChild(label);
+    button.setAttribute("aria-label", `People in this channel: ${names.join(", ")}`);
+    show(button, true);
+    const list = el("cc-members-list");
+    clearChildren(list);
+    ordered.forEach((m, i) => {
+      const li = document.createElement("li");
+      li.className = "cc-members-row";
+      li.dataset.search = foldText(`${names[i]} ${memberName(m)} ${m.email || ""} ${m.role || ""}`);
+      li.appendChild(avatarNode(names[i], false));
+      const text = document.createElement("span");
+      text.className = "cc-members-text";
+      const name = document.createElement("span");
+      name.className = "cc-members-name";
+      name.textContent = names[i] === "You" ? `You (${memberName(m)})` : names[i];
+      text.appendChild(name);
+      const detail = document.createElement("span");
+      detail.className = "cc-members-detail";
+      detail.textContent = [m.email, m.role].filter(Boolean).join(" · ");
+      text.appendChild(detail);
+      li.appendChild(text);
+      list.appendChild(li);
+    });
+    const filter = el("cc-members-filter");
+    show(filter, people.length > 6);
+    if (people.length <= 6) filter.value = "";
+    applyMembersFilter();
+    const add = el("cc-members-add");
+    add.href = `/channels/${enc(S.channel.id)}/settings`;
+    show(add, alone && isManager());
+  }
+
+  function applyMembersFilter() {
+    const terms = foldText(el("cc-members-filter").value).split(/\s+/).filter(Boolean);
+    for (const row of el("cc-members-list").children) {
+      row.hidden = !terms.every((term) => (row.dataset.search || "").includes(term));
+    }
+  }
+
+  function toggleMembers() {
+    if (S.membersOpen) return closeMembers();
+    S.membersOpen = true;
+    show(el("cc-members-pop"), true);
+    loadMembers(token());
+    el("cc-members").setAttribute("aria-expanded", "true");
+  }
+
   function paintHeader() {
     const channel = S.channel;
-    setText(el("cc-agent"), channel ? `Channel with ${agentName()}` : "");
+    paintAgentLabel();
+    paintMembers();
     el("cc-title").textContent = channel ? channel.name : "";
     const settings = el("cc-settings");
     if (channel) {
@@ -481,6 +634,9 @@
     S.channel = channel;
     paintHeader();
     paintComposer();
+    if (S.membersOpen || (typeof channel.member_count === "number" && channel.member_count !== S.members.length)) {
+      loadMembers(tok);
+    }
     await loadThreads(tok);
   }
 
@@ -593,6 +749,55 @@
     box.scrollTop = box.scrollHeight;
   }
 
+  const MENTION_IN_TEXT =
+    /(?<![\p{L}\p{N}_@.])@((?:[\p{L}\p{N}_.+-]|(?<=[\p{L}\p{N}_])'(?=[\p{L}\p{N}_]))+(?:@[\p{L}\p{N}_-]+(?:\.[\p{L}\p{N}_-]+)+)?)(?![\p{L}\p{N}_@＠+-]|\.[\p{L}\p{N}_]|'[\p{L}\p{N}_])/gu;
+
+  function mentionTargets() {
+    const targets = new Map();
+    const counts = new Map();
+    S.members.forEach((m) => {
+      const key = localPart(m.email);
+      counts.set(key, (counts.get(key) || 0) + 1);
+    });
+    S.members.forEach((m) => {
+      if (!m.email) return;
+      targets.set(String(m.email).toLowerCase(), "person");
+      const local = localPart(m.email);
+      if (counts.get(local) === 1) targets.set(local, "person");
+    });
+    const slug = S.channel && S.channel.agent_slug;
+    if (slug) targets.set(String(slug).toLowerCase(), "agent");
+    return targets;
+  }
+
+  function fillPersonBody(body, text) {
+    clearChildren(body);
+    const targets = mentionTargets();
+    let last = 0;
+    for (const found of String(text).matchAll(MENTION_IN_TEXT)) {
+      const handle = found[1].replace(/\.+$/u, "");
+      const kind = handle ? targets.get(handle.toLowerCase()) : undefined;
+      if (!kind) continue;
+      const start = found.index;
+      if (start > last) body.appendChild(document.createTextNode(text.slice(last, start)));
+      const chip = document.createElement("span");
+      chip.className = `cc-mention is-${kind}`;
+      chip.title = kind === "agent" ? "Agent" : "Person";
+      chip.textContent = `@${handle}`;
+      body.appendChild(chip);
+      last = start + 1 + handle.length;
+    }
+    if (last < text.length) body.appendChild(document.createTextNode(text.slice(last)));
+  }
+
+  function repaintMentions() {
+    for (const node of el("cc-messages").querySelectorAll(".cc-msg.is-person")) {
+      const message = S.bySeq.get(Number(node.dataset.seq));
+      const body = node.querySelector(".cc-msg-body");
+      if (message && body) fillPersonBody(body, message.body);
+    }
+  }
+
   function renderMessage(message) {
     const li = document.createElement("li");
     li.dataset.seq = String(message.seq);
@@ -620,7 +825,7 @@
     const body = document.createElement("div");
     body.className = kind === "agent" ? "cc-msg-body msg-body" : "cc-msg-body";
     if (kind === "agent" && window.AgnesMarkdown) body.innerHTML = window.AgnesMarkdown.render(message.body);
-    else body.textContent = message.body;
+    else fillPersonBody(body, message.body);
     li.appendChild(body);
     return li;
   }
@@ -653,7 +858,9 @@
     divider.className = "cc-new-divider";
     divider.setAttribute("role", "separator");
     const boundaryLoaded = S.firstSeq <= S.newFrom + 1;
-    divider.textContent = boundaryLoaded ? "New" : "New · more unread above";
+    const firstMessage = S.bySeq.get(Number(first.dataset.seq));
+    const since = firstMessage ? formatTime(firstMessage.created_at) : "";
+    divider.textContent = boundaryLoaded ? (since ? `New since ${since}` : "New") : "New · more unread above";
     list.insertBefore(divider, boundaryLoaded ? first : list.firstElementChild);
   }
 
@@ -784,6 +991,7 @@
       const result = await api("POST", `/api/v1/chat-channel-threads/${enc(S.threadId)}/read`, { seq: target });
       if (!fresh(tok)) return;
       marked = true;
+      if (window.top === window) clearUnreadFrom(S.threadId);
       S.readSeq = Math.max(S.readSeq, result.read_seq);
       S.markedSeq = Math.max(S.markedSeq, target);
       for (const list of [S.threads, S.closedThreads || []]) {
@@ -852,7 +1060,48 @@
     }
   }
 
-  async function selectThread(threadId) {
+  function unreadFromStore() {
+    try {
+      const parsed = JSON.parse(window.localStorage.getItem(UNREAD_FROM_KEY) || "{}");
+      return parsed && typeof parsed === "object" ? parsed : {};
+    } catch (_) {
+      return {};
+    }
+  }
+
+  function freshUnreadFrom(threadId) {
+    const entry = unreadFromStore()[threadId];
+    if (!entry || typeof entry.from !== "number" || Date.now() - Number(entry.at) > UNREAD_FROM_TTL_MS) return null;
+    return entry.from;
+  }
+
+  function clearUnreadFrom(threadId) {
+    try {
+      const store = unreadFromStore();
+      if (!(threadId in store)) return;
+      delete store[threadId];
+      window.localStorage.setItem(UNREAD_FROM_KEY, JSON.stringify(store));
+    } catch (_) {
+      return;
+    }
+  }
+
+  function rememberUnreadFrom(threadId, from) {
+    try {
+      const now = Date.now();
+      const kept = {};
+      for (const [id, entry] of Object.entries(unreadFromStore())) {
+        if (entry && now - Number(entry.at) <= UNREAD_FROM_TTL_MS) kept[id] = entry;
+      }
+      const existing = kept[threadId];
+      if (!existing || existing.from > from) kept[threadId] = { from, at: now };
+      window.localStorage.setItem(UNREAD_FROM_KEY, JSON.stringify(kept));
+    } catch (_) {
+      return;
+    }
+  }
+
+  async function selectThread(threadId, deepLink = false) {
     if (S.locked) return;
     resetThreadState();
     S.threadId = threadId;
@@ -867,7 +1116,12 @@
       S.threadClosed = !!thread.closed_at;
       S.readSeq = thread.read_seq || 0;
       S.fetchedTo = Math.max(0, Number(thread.message_count || 0) - PAGE);
-      const unreadFrom = S.readSeq;
+      let unreadFrom = S.readSeq;
+      if (Number(thread.message_count || 0) > S.readSeq) rememberUnreadFrom(thread.id, S.readSeq);
+      if (deepLink) {
+        const remembered = freshUnreadFrom(thread.id);
+        if (remembered !== null && remembered < unreadFrom) unreadFrom = remembered;
+      }
       if (!(await fetchNew(tok))) return;
       markNewMessages(unreadFrom);
       scrollToBottom();
@@ -891,9 +1145,13 @@
     document.dispatchEvent(new CustomEvent("agnes:agent-panel-close"));
     S.channelGen += 1;
     S.members = [];
+    el("cc-members-filter").value = "";
     S.membersGen = -1;
     S.membersAt = 0;
     S.membersLoading = false;
+    S.panelAgentId = null;
+    S.panelAllowed = false;
+    closeMembers();
     closeMenu();
     stopTimers();
     resetThreadState();
@@ -926,11 +1184,12 @@
       S.channel = channel;
       paintHeader();
       loadMembers(tok);
+      probeAgentPanel(tok);
       const loaded = await loadThreads(tok);
       if (!loaded) return;
       scheduleList();
       const pick = preferThreadId || (S.threads.length ? S.threads[0].id : null);
-      if (pick) await selectThread(pick);
+      if (pick) await selectThread(pick, !!preferThreadId);
       else {
         syncUrl();
         showNoThreads();
@@ -1049,7 +1308,8 @@
     }
   }
 
-  const MENTION_TOKEN = /(^|\s)@([\p{L}\p{N}_.+@ -]{0,64})$/u;
+  const MENTION_TOKEN = /(^|\s)@([\p{L}\p{N}_.+@' -]{0,64})$/u;
+  const RESOLVABLE_HANDLE = /^(?:[\p{L}\p{N}_.+-]|(?<=[\p{L}\p{N}_])'(?=[\p{L}\p{N}_]))+(?:@[\p{L}\p{N}_-]+(?:\.[\p{L}\p{N}_-]+)+)?$/u;
 
   function localPart(email) {
     return String(email || "").split("@", 1)[0].toLowerCase();
@@ -1064,12 +1324,15 @@
       S.members = Array.isArray(page && page.data) ? page.data : [];
       S.membersGen = S.channelGen;
       S.membersAt = Date.now();
+      paintMembers();
+      repaintMentions();
       if (S.menu.open) refreshMenu();
     } catch (_) {
       if (freshChannel(tok)) {
         S.members = [];
         S.membersGen = -1;
         S.membersAt = 0;
+        paintMembers();
       }
     } finally {
       S.membersLoading = false;
@@ -1089,7 +1352,8 @@
         const local = localPart(m.email);
         const handle = counts.get(local) > 1 || local === reserved ? String(m.email).toLowerCase() : local;
         return { kind: "member", handle, label: m.name || local, detail: m.email, disabled: false, reason: "" };
-      });
+      })
+      .filter((option) => RESOLVABLE_HANDLE.test(option.handle));
   }
 
   function agentOption() {
@@ -1153,30 +1417,62 @@
       list.appendChild(empty);
       return;
     }
+    let previousKind = null;
     S.menu.items.forEach((item, index) => {
+      if (item.kind !== previousKind) {
+        const heading = document.createElement("li");
+        heading.className = "cc-menu-heading";
+        heading.setAttribute("role", "presentation");
+        heading.textContent = item.kind === "agent" ? "Agent" : "People";
+        list.appendChild(heading);
+        previousKind = item.kind;
+      }
       const row = document.createElement("li");
+      row.dataset.index = String(index);
+      row.className = `cc-menu-row is-${item.kind}`;
       row.setAttribute("role", "option");
       row.setAttribute("aria-selected", index === S.menu.selected ? "true" : "false");
       if (index === S.menu.selected) row.classList.add("is-selected");
       if (item.disabled) row.setAttribute("aria-disabled", "true");
+      row.appendChild(avatarNode(item.label, item.kind === "agent"));
       const name = document.createElement("span");
       name.className = "cloud-chat-slash-menu-name";
       name.textContent = `@${item.handle}`;
       row.appendChild(name);
+      if (item.kind === "agent") {
+        const badge = document.createElement("span");
+        badge.className = "cc-kind-badge";
+        badge.textContent = "Agent";
+        row.appendChild(badge);
+      }
       const detail = document.createElement("span");
       detail.className = "cloud-chat-slash-menu-desc";
-      detail.textContent = item.disabled && item.reason ? `${item.label}: ${item.reason}` : `${item.label} (${item.detail})`;
+      const text = item.kind === "agent" ? item.label : `${item.label} (${item.detail})`;
+      detail.textContent = item.disabled && item.reason ? `${item.label}: ${item.reason}` : text;
       row.appendChild(detail);
       row.addEventListener("mouseenter", () => {
-        if (item.disabled) return;
+        if (item.disabled || S.menu.selected === index) return;
         S.menu.selected = index;
-        paintMenu();
+        paintSelection(false);
       });
-      row.addEventListener("click", () => chooseOption(item));
+      row.addEventListener("mousedown", (event) => {
+        event.preventDefault();
+        chooseOption(item);
+      });
       list.appendChild(row);
     });
+    paintSelection(true);
+  }
+
+  function paintSelection(scroll) {
+    const list = el("cc-menu-results");
+    for (const row of list.querySelectorAll("li[data-index]")) {
+      const on = Number(row.dataset.index) === S.menu.selected;
+      row.classList.toggle("is-selected", on);
+      row.setAttribute("aria-selected", on ? "true" : "false");
+    }
     const selected = list.querySelector(".is-selected");
-    if (selected && typeof selected.scrollIntoView === "function") selected.scrollIntoView({ block: "nearest" });
+    if (scroll && selected && typeof selected.scrollIntoView === "function") selected.scrollIntoView({ block: "nearest" });
   }
 
   function refreshMenu() {
@@ -1220,7 +1516,7 @@
       index = (index + direction + items.length) % items.length;
     } while (items[index].disabled);
     S.menu.selected = index;
-    paintMenu();
+    paintSelection(true);
   }
 
   function onMenuKey(event) {
@@ -1314,6 +1610,20 @@
   el("cc-input").addEventListener("blur", closeMenu);
   el("cc-input").addEventListener("compositionstart", closeMenu);
   el("cc-menu").addEventListener("mousedown", (event) => event.preventDefault());
+  el("cc-members").addEventListener("click", toggleMembers);
+  el("cc-members-filter").addEventListener("input", applyMembersFilter);
+  document.addEventListener("click", (event) => {
+    if (!S.membersOpen) return;
+    const target = event.target instanceof Element ? event.target : null;
+    if (target && target.closest(".cc-members-wrap")) return;
+    closeMembers();
+  });
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && S.membersOpen) {
+      closeMembers();
+      el("cc-members").focus();
+    }
+  });
   el("cc-new-thread").addEventListener("submit", createThread);
   el("cc-closed-toggle").addEventListener("click", toggleClosed);
   el("cc-earlier").addEventListener("click", loadEarlier);

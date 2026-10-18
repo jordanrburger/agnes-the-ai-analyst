@@ -855,7 +855,8 @@ Notes:
 - The workflow does NOT delete the failed git tag (CalVer immutability is
   preserved) — only the `:stable` and `:rapid` aliases are re-pointed (in
   GHCR, and in the Artifact Registry mirror when it is configured; never
-  `:daily`) and the failed image gains a GHCR `:deprecated-*` audit alias.
+  `:daily`) and the failed image gains a `:deprecated-*` audit alias in GHCR
+  and, when it is configured, in the mirror (copied by digest and verified).
 - Re-tag order is `:stable`/`:rapid` recovery first, then `:deprecated-*` audit, so
   a mid-step interruption leaves production healthy with at-worst missing
   audit metadata.
@@ -898,8 +899,10 @@ authenticate through GitHub OIDC and Workload Identity Federation
 (`id-token: write`); no service-account key is stored in GitHub. The mirror
 carries the same channel tags as GHCR — `stable`, `rapid`, `daily`,
 `standard` — plus the `stable-YYYY.MM.N` CalVer tags of builds made while it
-was enabled, the branch (`dev`, `dev-YYYY.MM.N`) tags, and `rollback.yml`
-re-points its `stable` and `rapid` together with GHCR's.
+was enabled, the branch (`dev`, `dev-YYYY.MM.N`) tags, and the
+`deprecated-*` markers `rollback.yml` writes; `rollback.yml` re-points its
+`stable` and `rapid` together with GHCR's. GHCR alone carries `sha-*`,
+`dev-<slug>`, `dev-<prefix>-latest` and the `vX.Y.Z` version-tag images.
 
 `promote-daily.yml` runs daily and re-points `:daily` and `:standard` (GHCR,
 plus the Artifact Registry mirror when configured) at the digest `:rapid` holds

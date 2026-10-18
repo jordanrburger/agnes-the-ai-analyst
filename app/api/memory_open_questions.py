@@ -15,6 +15,7 @@ from src.corporate_memory.open_questions import (
     OpenQuestionError,
     answer_open_question,
     dismiss_open_question,
+    get_open_question,
     list_open_questions,
     reopen_open_question,
 )
@@ -28,6 +29,12 @@ class OpenQuestionSampleOut(BaseModel):
     conversation_end: str | None
 
 
+class OpenQuestionTopicOut(BaseModel):
+    topic_id: str
+    topic_name: str | None
+    conversations: int
+
+
 class OpenQuestionOut(BaseModel):
     question_id: str
     subject: str
@@ -36,6 +43,9 @@ class OpenQuestionOut(BaseModel):
     signals: int
     distinct_users: int
     conversations: int
+    versions: dict[str, int]
+    topics: list[OpenQuestionTopicOut]
+    paraphrases: list[str]
     first_seen_at: str | None
     last_seen_at: str | None
     samples: list[OpenQuestionSampleOut]
@@ -87,6 +97,9 @@ def _out(question: OpenQuestion, titles: dict[str, str] | None = None) -> OpenQu
         signals=question.signals,
         distinct_users=question.distinct_users,
         conversations=question.conversations,
+        versions=question.versions,
+        topics=[OpenQuestionTopicOut(**topic) for topic in question.topics],
+        paraphrases=question.paraphrases,
         first_seen_at=_iso(question.first_seen_at),
         last_seen_at=_iso(question.last_seen_at),
         samples=[
@@ -200,3 +213,58 @@ def reopen_memory_open_question(
         raise _error(exc) from exc
     _audit(user, "memory.open_question_reopened", question_id, {})
     return Response(status_code=204)
+
+
+class OpenQuestionConversationOut(BaseModel):
+    source: str
+    thread_id: str
+    conversation_end: str | None
+    prompt_version: int
+    topic_id: str | None
+    topic_name: str | None
+
+
+class OpenQuestionGroupOut(BaseModel):
+    question_ids: list[str]
+    signals: int
+    distinct_users: int
+    conversations: int
+
+
+class OpenQuestionDetailOut(BaseModel):
+    question: OpenQuestionOut
+    conversations: list[OpenQuestionConversationOut]
+    paraphrase_group: OpenQuestionGroupOut
+
+
+@router.get("/{question_id}", response_model=OpenQuestionDetailOut)
+def get_memory_open_question(
+    question_id: str,
+    _user: dict = Depends(require_admin),
+    _person: dict = Depends(require_person_credential),
+) -> OpenQuestionDetailOut:
+    """One open knowledge question with its history: its most recent conversations across signals prompt versions
+    (newest first, at most 200; `question.conversations` is the full count) with the prompt version that read
+    each and its Conversation Topic, the
+    Conversation Topics it recurs in, and the paraphrases it is merged with. Paraphrases are questions whose
+    conversations share a dominant Conversation Topic and whose wording overlaps; `paraphrase_group` counts the
+    whole group. Admin only; `404 question_not_found` for an unknown id.
+    """
+    try:
+        detail = get_open_question(question_id)
+    except OpenQuestionError as exc:
+        raise _error(exc) from exc
+    question = _out(detail.question)
+    return OpenQuestionDetailOut(
+        question=question,
+        conversations=[
+            OpenQuestionConversationOut(**{**row, "conversation_end": _iso(row["conversation_end"])})
+            for row in detail.conversations
+        ],
+        paraphrase_group=OpenQuestionGroupOut(
+            question_ids=sorted([question.question_id, *question.paraphrases]),
+            signals=detail.group_signals,
+            distinct_users=detail.group_distinct_users,
+            conversations=detail.group_conversations,
+        ),
+    )

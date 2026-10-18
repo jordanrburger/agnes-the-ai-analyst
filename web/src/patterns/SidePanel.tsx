@@ -22,48 +22,105 @@ export interface SidePanelTab {
 }
 
 export interface SidePanelTabs {
-  label: string
+  label?: string
   value: string
   onChange: (value: string) => void
   items: SidePanelTab[]
 }
 
-function Tabs({ tabs }: { tabs: SidePanelTabs }) {
+function TabbedLead({
+  lead,
+  leadEnd,
+  title,
+  subtitle,
+  flush,
+  heading,
+}: {
+  lead: ReactNode
+  leadEnd?: ReactNode
+  title: string
+  subtitle?: ReactNode
+  flush: boolean
+  heading: boolean
+}) {
   return (
-    <ToggleGroup
-      type="single"
-      size="small"
-      aria-label={tabs.label}
-      className="side-panel__tabs"
-      value={tabs.value}
-      onValueChange={(next) => {
-        if (next) tabs.onChange(next)
-      }}
-    >
-      {tabs.items.map((tab) => (
-        <ToggleGroup.Item key={tab.value} value={tab.value}>
-          {tab.label}
-          {tab.flag ? <span className="side-panel__flag" role="img" aria-label={tab.flag} /> : null}
-        </ToggleGroup.Item>
-      ))}
-    </ToggleGroup>
+    <div className="side-panel__lead" data-flush={flush ? '' : undefined}>
+      {lead}
+      <div className="side-panel__lead-text">
+        {heading ? (
+          <h2 className="side-panel__lead-title" title={title}>
+            {title}
+          </h2>
+        ) : (
+          <div className="side-panel__lead-title" title={title} aria-hidden>
+            {title}
+          </div>
+        )}
+        {subtitle && <div className="side-panel__lead-sub">{subtitle}</div>}
+      </div>
+      {leadEnd && <div className="side-panel__lead-end">{leadEnd}</div>}
+    </div>
   )
 }
 
-function PanelBar({
-  bar,
+function TabbedBody({
   tabs,
+  bar,
   close,
+  header,
+  body,
+  children,
 }: {
+  tabs: SidePanelTabs
   bar?: SidePanelBar
-  tabs?: SidePanelTabs
   close: ReactNode
+  header?: ReactNode
+  body: (content: ReactNode) => ReactNode
+  children: ReactNode
 }) {
   return (
     <TooltipProvider>
+      <div className="side-panel__tabbed">
+        <div className="side-panel__tabrow">
+          <ToggleGroup
+            type="single"
+            size="small"
+            aria-label={tabs.label ?? 'Panel view'}
+            className="side-panel__tabs"
+            value={tabs.value}
+            onValueChange={(next) => {
+              if (next) tabs.onChange(next)
+            }}
+          >
+            {tabs.items.map((tab) => (
+              <ToggleGroup.Item key={tab.value} value={tab.value}>
+                {tab.label}
+                {tab.flag ? (
+                  <span className="side-panel__flag" role="img" aria-label={tab.flag} />
+                ) : null}
+              </ToggleGroup.Item>
+            ))}
+          </ToggleGroup>
+          <div className="side-panel__tabbed-end">
+            {bar?.buttons}
+            {bar?.icons}
+            {bar?.menu && bar.menu.length > 0 && (
+              <OverflowMenu variant="invisible" label="More actions" items={bar.menu} />
+            )}
+            {close}
+          </div>
+        </div>
+        {header}
+        {body(children)}
+      </div>
+    </TooltipProvider>
+  )
+}
+
+function PanelBar({ bar, close }: { bar?: SidePanelBar; close: ReactNode }) {
+  return (
+    <TooltipProvider>
       <div className="side-panel__bar">
-        {tabs && <Tabs tabs={tabs} />}
-        {tabs && <span className="side-panel__bar-spacer" />}
         {bar?.buttons}
         {bar?.icons}
         {bar?.menu && bar.menu.length > 0 && (
@@ -236,58 +293,105 @@ function SheetPanel({
           if (contained) event.preventDefault()
         }}
         onEscapeKeyDown={(event) => lockEscape && event.preventDefault()}
+        onOpenAutoFocus={(event) => {
+          if (!tabs) return
+          event.preventDefault()
+          ;(event.currentTarget as HTMLElement | null)?.focus()
+        }}
         onCloseAutoFocus={(event) => {
           event.preventDefault()
           openerRef.current?.focus()
         }}
       >
-        {bar && (
-          <PanelBar
-            bar={bar}
-            close={
-              <Sheet.Close asChild>
-                <Button variant="invisible" size="small">
-                  <X aria-hidden size={16} />
-                  <span className="tw:sr-only">{closeLabel}</span>
-                </Button>
-              </Sheet.Close>
-            }
-          />
-        )}
-        {lead || bar ? (
-          <div className="side-panel__lead" data-flush={flush ? '' : undefined}>
-            {lead}
-            <div className="side-panel__lead-text">
-              <Sheet.Title className="side-panel__lead-title" title={title}>
-                {title}
-              </Sheet.Title>
-              {subtitle && <div className="side-panel__lead-sub">{subtitle}</div>}
-            </div>
-            {leadEnd && <div className="side-panel__lead-end">{leadEnd}</div>}
-            {!bar && (
-              <Sheet.Close asChild>
-                <Button variant="invisible" size="icon-sm">
-                  <X />
-                  <span className="tw:sr-only">{closeLabel}</span>
-                </Button>
-              </Sheet.Close>
-            )}
-          </div>
+        {tabs ? (
+          <>
+            <Sheet.Title visuallyHidden>{title}</Sheet.Title>
+            <TabbedBody
+              tabs={tabs}
+              bar={bar}
+              header={
+                lead ? (
+                  <TabbedLead
+                    lead={lead}
+                    leadEnd={leadEnd}
+                    title={title}
+                    subtitle={subtitle}
+                    flush={flush}
+                    heading={false}
+                  />
+                ) : undefined
+              }
+              close={
+                <Sheet.Close asChild>
+                  <Button variant="invisible" size="small">
+                    <X aria-hidden size={16} />
+                    <span className="tw:sr-only">{closeLabel}</span>
+                  </Button>
+                </Sheet.Close>
+              }
+              body={(content) => (
+                <Sheet.Body
+                  ref={bodyRef}
+                  onScroll={onBodyScroll}
+                  className={
+                    footer
+                      ? 'side-panel__tabbed-body'
+                      : 'side-panel__tabbed-body side-panel__body--end'
+                  }
+                >
+                  {content}
+                </Sheet.Body>
+              )}
+            >
+              {children}
+            </TabbedBody>
+          </>
         ) : (
-          <Sheet.Header title={title} description={subtitle} />
+          <>
+            {bar && (
+              <PanelBar
+                bar={bar}
+                close={
+                  <Sheet.Close asChild>
+                    <Button variant="invisible" size="small">
+                      <X aria-hidden size={16} />
+                      <span className="tw:sr-only">{closeLabel}</span>
+                    </Button>
+                  </Sheet.Close>
+                }
+              />
+            )}
+            {lead || bar ? (
+              <div className="side-panel__lead" data-flush={flush ? '' : undefined}>
+                {lead}
+                <div className="side-panel__lead-text">
+                  <Sheet.Title className="side-panel__lead-title" title={title}>
+                    {title}
+                  </Sheet.Title>
+                  {subtitle && <div className="side-panel__lead-sub">{subtitle}</div>}
+                </div>
+                {leadEnd && <div className="side-panel__lead-end">{leadEnd}</div>}
+                {!bar && (
+                  <Sheet.Close asChild>
+                    <Button variant="invisible" size="icon-sm">
+                      <X />
+                      <span className="tw:sr-only">{closeLabel}</span>
+                    </Button>
+                  </Sheet.Close>
+                )}
+              </div>
+            ) : (
+              <Sheet.Header title={title} description={subtitle} />
+            )}
+            <Sheet.Body
+              ref={bodyRef}
+              onScroll={onBodyScroll}
+              className={footer ? undefined : 'side-panel__body--end'}
+            >
+              {children}
+            </Sheet.Body>
+          </>
         )}
-        <Sheet.Body
-          ref={bodyRef}
-          onScroll={onBodyScroll}
-          className={footer ? undefined : 'side-panel__body--end'}
-        >
-          {tabs && (
-            <div className="side-panel__sheet-tabs">
-              <Tabs tabs={tabs} />
-            </div>
-          )}
-          {children}
-        </Sheet.Body>
         {footer && <Sheet.Footer>{footer}</Sheet.Footer>}
       </Sheet.Content>
     </Sheet>
@@ -311,7 +415,6 @@ function DockedPanel({
   onBodyScroll,
 }: SidePanelProps) {
   if (!open) return null
-  const showTitle = Boolean(lead) || !tabs
   const hasRow = Boolean(tabs || bar)
   const close = (
     <Button
@@ -326,23 +429,50 @@ function DockedPanel({
   )
   return (
     <div className="side-panel--docked" role="region" aria-label={title}>
-      {hasRow && <PanelBar bar={bar} tabs={tabs} close={close} />}
-      {showTitle && (
-        <div className="side-panel__lead" data-flush={flush ? '' : undefined}>
-          {lead}
-          <div className="side-panel__lead-text">
-            <h2 className="side-panel__lead-title" title={title}>
-              {title}
-            </h2>
-            {subtitle && <div className="side-panel__lead-sub">{subtitle}</div>}
+      {tabs ? (
+        <TabbedBody
+          tabs={tabs}
+          bar={bar}
+          close={close}
+          header={
+            lead ? (
+              <TabbedLead
+                lead={lead}
+                leadEnd={leadEnd}
+                title={title}
+                subtitle={subtitle}
+                flush={flush}
+                heading
+              />
+            ) : undefined
+          }
+          body={(content) => (
+            <div ref={bodyRef} className="side-panel--docked__body" onScroll={onBodyScroll}>
+              {content}
+            </div>
+          )}
+        >
+          {children}
+        </TabbedBody>
+      ) : (
+        <>
+          {bar && <PanelBar bar={bar} close={close} />}
+          <div className="side-panel__lead" data-flush={flush ? '' : undefined}>
+            {lead}
+            <div className="side-panel__lead-text">
+              <h2 className="side-panel__lead-title" title={title}>
+                {title}
+              </h2>
+              {subtitle && <div className="side-panel__lead-sub">{subtitle}</div>}
+            </div>
+            {leadEnd && <div className="side-panel__lead-end">{leadEnd}</div>}
+            {!hasRow && close}
           </div>
-          {leadEnd && <div className="side-panel__lead-end">{leadEnd}</div>}
-          {!hasRow && close}
-        </div>
+          <div ref={bodyRef} className="side-panel--docked__body" onScroll={onBodyScroll}>
+            {children}
+          </div>
+        </>
       )}
-      <div ref={bodyRef} className="side-panel--docked__body" onScroll={onBodyScroll}>
-        {children}
-      </div>
       {footer && <div className="side-panel--docked__footer">{footer}</div>}
     </div>
   )

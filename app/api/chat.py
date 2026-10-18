@@ -3078,10 +3078,13 @@ async def _backward_page(s: Any, user: dict, *, cursor: str | None, limit: int |
         stamp_artifacts=False,
         files_by_turn=await asyncio.to_thread(_files_by_turn, s.id) if s.user_email == user["email"] else {},
     )
-    return {
+    body: dict[str, Any] = {
         "messages": page,
         "next_cursor": encode_id_cursor(rows[0].id, scope=s.id) if more and rows else None,
     }
+    if before_id is None:
+        body["agent_post_seq"] = int(getattr(s, "thread_agent_post_seq", 0) or 0)
+    return body
 
 
 @router.get("/sessions/{chat_id}/messages")
@@ -3221,10 +3224,13 @@ async def list_messages(
     # reload's own payload) sees the whole bounded history in one call and
     # does not have this gap.
     page = await asyncio.to_thread(_message_rows, rows, user, stamp_artifacts=False)
-    return {
+    body: dict[str, Any] = {
         "messages": page,
         "next_cursor": encode_id_cursor(rows[-1].id, scope=chat_id) if more and rows else None,
     }
+    if not more:
+        body["agent_post_seq"] = int(getattr(s, "thread_agent_post_seq", 0) or 0)
+    return body
 
 
 @router.delete("/sessions/{chat_id}", status_code=204)
