@@ -1679,7 +1679,7 @@ def _run_artifacts_refresh(payload: dict) -> dict:
     from app.coordination.base import CoordinationUnavailable
     from app.coordination.factory import coordination
     from app.coordination.leases import default_holder_id
-    from src.artifacts.live_data import live_data_service
+    from src.artifacts.live_data import _emit_refresh, live_data_service
     from src.repositories import artifacts_repo
 
     lease_name = f"artifacts-refresh:{artifact_id}"
@@ -1699,13 +1699,26 @@ def _run_artifacts_refresh(payload: dict) -> dict:
         if artifact is None or artifact.get("status") == "trashed":
             logger.info("artifacts-refresh: %s no longer exists/is trashed — skipping", artifact_id)
             return {"skipped": "not_found"}
-        result = live_data_service().refresh_shared(
-            artifact,
-            actor_user_id=payload.get("requested_by"),
-            by_principal=bool(payload.get("requested_by_principal")),
-            only=payload.get("only"),
-            auto=bool(payload.get("auto")),
-        )
+        refresh_started = time.perf_counter()
+        try:
+            result = live_data_service().refresh_shared(
+                artifact,
+                actor_user_id=payload.get("requested_by"),
+                by_principal=bool(payload.get("requested_by_principal")),
+                only=payload.get("only"),
+                auto=bool(payload.get("auto")),
+            )
+        except Exception as exc:
+            _emit_refresh(
+                artifact,
+                "shared",
+                {},
+                actor=None,
+                duration_ms=int((time.perf_counter() - refresh_started) * 1000),
+                error_type=type(exc).__name__,
+                auto=bool(payload.get("auto")),
+            )
+            raise
         log_safe(
             user_id=payload.get("requested_by"),
             action="artifact.data.refresh",

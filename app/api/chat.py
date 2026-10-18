@@ -107,6 +107,7 @@ from src.chat_cost import build_payload as build_chat_cost_payload
 from src.chat_cost import window_since
 from src.next_actions import TEXT_MAX_CHARS, extract_next_actions, normalize_suggestion
 from src.observability import otel as _otel
+from src.product_events import emit as product_events
 from src.repositories import (
     RequiresPostgresBackend,
     agents_repo,
@@ -1678,6 +1679,14 @@ async def submit_feedback(
         user_email=user["email"],
         action="chat.feedback",
         details={"session_id": chat_id, "turn_id": body.turn_id, "verdict": body.verdict},
+    )
+    product_events.record(
+        "chat.answer_rated",
+        actor=user,
+        object_id=chat_id,
+        source_ref=("chat_feedback", str(row["id"])),
+        upsert=True,
+        attrs={"verdict": body.verdict, "turn_id": body.turn_id},
     )
     logger.info(
         "chat feedback",
