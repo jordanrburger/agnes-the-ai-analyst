@@ -142,6 +142,15 @@ def _gate_chat_channels() -> bool:
     from src.chat_channels.config import channels_enabled
 
     return _gate_agent_profiles() and channels_enabled()
+
+
+def _gate_agent_panel() -> bool:
+    from app.instance_config import get_agent_profiles_enabled
+    from app.switches import switch_value
+
+    return bool(switch_value("agent_panel")) and bool(get_agent_profiles_enabled())
+
+
 def _gate_standing_instructions() -> bool:
     from app.switches import switch_value
 
@@ -223,6 +232,7 @@ FEATURE_GATES: dict[str, Callable[[], bool]] = {
     "agent_conversations": _gate_agent_conversations,
     "agent_topics": _gate_agent_topics,
     "chat_channels": _gate_chat_channels,
+    "agent_panel": _gate_agent_panel,
     "standing_instructions": _gate_standing_instructions,
     "corporate_memory_v2": _gate_corporate_memory_v2,
     "voice_calls": _gate_voice_calls,

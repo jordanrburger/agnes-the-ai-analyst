@@ -2950,6 +2950,7 @@ _STATIC_EDITABLE_SECTIONS: tuple[str, ...] = (
     "personal_agent",
     "agent_conversations",
     "chat_channels",
+    "agent_panel",
     "standing_instructions",
 )
 
@@ -3209,6 +3210,7 @@ _SECTION_BASELINE_EFFECT: dict[str, str] = {
     "personal_agent": "live",
     "agent_conversations": "live",
     "chat_channels": "live",
+    "agent_panel": "live",
     "standing_instructions": "live",
     "graph": "live",  # both switches (enabled/visibility_mode) are read per-call — feature_enabled()/switch_value(), no cached object
     "sharepoint": "live",
@@ -5861,6 +5863,16 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "and renews its sandbox between turns. OFF keeps every agent chat a separate session and the "
                 "conversation routes answer 409 agent_conversations_disabled. Turn on only once every gateway, "
                 "API process and worker runs a release that carries it."
+            ),
+        },
+        "agent_panel_enabled": {
+            "kind": "bool",
+            "default": _flag_default("features", "agent_panel_enabled", False),
+            "hint": (
+                "Agent panel: the side panel that shows one agent, opened from the agent's name in a "
+                "conversation and from an agent's card on the agents page. Needs agent profiles. OFF by "
+                "default. OFF: no opener is shown, the panel is not loaded and "
+                "GET /api/v1/agents/{id}/panel answers 404 agent_panel_disabled. Read on every request."
             ),
         },
         "chat_channels_enabled": {

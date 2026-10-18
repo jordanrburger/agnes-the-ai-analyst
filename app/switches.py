@@ -1626,6 +1626,23 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="agent_panel",
+        config_keys=("features", "agent_panel_enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Agent panel: the side panel that shows one agent (its role, what it can reach, who owns it, "
+            "its schedules and your standing instructions), opened from the agent's name in a conversation "
+            "and from the menu of an agent's card on the agents page, plus `GET /api/v1/agents/{agent_id}/panel`. "
+            "Needs `agent_profiles`. Off by default. Off: no panel opener is shown anywhere, the panel is "
+            "not loaded and the route answers `404 agent_panel_disabled`. Read on every request."
+        ),
+    ),
+    Switch(
         name="personal_agent_group_precedence",
         config_keys=("personal_agent", "group_precedence"),
         env_var="",

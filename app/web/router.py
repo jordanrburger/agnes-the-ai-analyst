@@ -4877,8 +4877,20 @@ def _wallet_nav_enabled(user: dict | None) -> bool:
         return False
 
 
+def _agent_panel_nav_enabled() -> bool:
+    from app.instance_config import get_agent_profiles_enabled
+    from app.switches import switch_value
+
+    try:
+        return bool(switch_value("agent_panel")) and bool(get_agent_profiles_enabled())
+    except Exception:
+        logger.warning("agent panel visibility could not be resolved", exc_info=True)
+        return False
+
+
 def rail_capabilities(user: dict | None) -> dict[str, bool]:
     return {
+        "can_agent_panel": _agent_panel_nav_enabled(),
         "can_agent_conversations": bool(_agent_conversations_nav_enabled(user)),
         "can_agent_topics": bool(_agent_topics_nav_enabled(user)),
         "can_chat_channels": bool(_chat_channels_nav_enabled(user)),

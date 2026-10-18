@@ -426,8 +426,10 @@
 <script src="{{ static_url('js/components/chat_row_menu.js') }}" defer></script>
 <script src="{{ static_url('js/components/share_dialog.js') }}" defer></script>
 {{ spa_island_tags('src/islands/share-dialog/main.tsx') }}
+{% if can_agent_panel %}
 <div data-agnes-island="agent-panel" data-placement="sheet" data-agnes-spa-portal class="tailwindcss-preflight" hidden></div>
 {{ spa_island_tags('src/islands/agent-panel/main.tsx') }}
+{% endif %}
 <script>
 (function () {
   'use strict';
@@ -1281,7 +1283,8 @@
       if (slot.firstChild) return;
       var id = slot.getAttribute('data-ag-menu');
       var row = agents.filter(function (x) { return x.id === id; })[0];
-      var actions = [{ id: 'panel', label: 'Agent panel', run: function () { openAgentPanel(id); } }];
+      var actions = [];
+      if (AGENT_PANEL_ON) actions.push({ id: 'panel', label: 'Agent panel', run: function () { openAgentPanel(id); } });
       if (row && cardOf(row).ownership.kind !== 'shared') {
         actions.push(
           { id: 'share', label: 'Share…', run: function () { shareAgent(row, slot.querySelector('button')); } },
@@ -3723,6 +3726,8 @@
       SHARE_ICON + 'Share' + chip + '</button>';
   }
 
+  var AGENT_PANEL_ON = !!document.querySelector('[data-agnes-island="agent-panel"]');
+
   function openAgentPanel(agentId) {
     var host = document.querySelector('[data-agnes-island="agent-panel"]');
     function send() {
@@ -3743,7 +3748,7 @@
 
   function builderMenuActions(a) {
     var actions = [];
-    if (!isNewAgent && cardOf(a).ownership.kind !== 'default') {
+    if (AGENT_PANEL_ON && !isNewAgent && cardOf(a).ownership.kind !== 'default') {
       actions.push({ id: 'panel', label: 'Agent panel', run: function () { openAgentPanel(a.id); } });
     }
     if (a.status === 'ready') {
