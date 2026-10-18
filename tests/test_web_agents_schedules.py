@@ -408,7 +408,7 @@ class TestTheRailBadge:
         import app.web.router as wr
 
         def rail_href(html: str) -> str:
-            m = re.search(r'<a class="rail-i[^"]*" href="([^"]+)"[^>]*>\s*<svg[^>]*><rect x="4" y="8"', html)
+            m = re.search(r'<a class="rail-i[^"]*" href="([^"]+)" id="nav-agents"', html)
             assert m, "could not find the Agents rail row"
             return m.group(1)
 

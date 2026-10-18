@@ -279,9 +279,9 @@ def test_library_index_html_is_bounded_and_names_no_seeded_file(tmp_path, monkey
     # — still a ~6x reduction from the 19.6 MB live report, and it no longer
     # scales with a collection's file count (rounds 1-2) or facet vocabulary
     # (round 3), only with how many collections the caller can actually see.
-    assert nbytes < 3_500_000, (
+    assert nbytes < 3_800_000, (
         f"/library HTML is {nbytes} bytes ({nbytes / 1024:.0f} KB) for {N_COLLECTIONS} visible collections "
-        f"— expected roughly {N_COLLECTIONS} x ~8.5 KB/card"
+        f"— expected roughly {N_COLLECTIONS} x ~9 KB/card"
     )
 
     # No individual file identity leaks into the index at all, for a

@@ -90,6 +90,35 @@ export function applyFacets<T>(rows: T[], facets: Facet<T>[], sel: FacetSelectio
   )
 }
 
+export interface RelaxSuggestion {
+  facetKey: string
+  label: string
+  selection: FacetSelection
+  total: number
+}
+
+export function relaxSuggestion<T>(
+  rows: T[],
+  facets: Facet<T>[],
+  selection: FacetSelection,
+  skip?: (facet: Facet<T>) => boolean,
+): RelaxSuggestion | undefined {
+  return facets
+    .filter((f) => (selection[f.key]?.length ?? 0) > 0 && !skip?.(f))
+    .map((f) => {
+      const rest = { ...selection }
+      delete rest[f.key]
+      return {
+        facetKey: f.key,
+        label: `“${f.label}: ${(selection[f.key] ?? []).join(', ')}”`,
+        selection: rest,
+        total: applyFacets(rows, facets, rest).length,
+      }
+    })
+    .filter((c) => c.total > 0)
+    .sort((x, y) => y.total - x.total)[0]
+}
+
 export function appliedCount(sel: FacetSelection): number {
   return Object.values(sel).reduce((n, vs) => n + vs.length, 0)
 }
