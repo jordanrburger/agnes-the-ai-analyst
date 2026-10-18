@@ -611,6 +611,46 @@ holds the small set of desktop-specific aliases (e.g. `desktopUpdateCLI` for
 the generator's `desktopUpdateCli`) that keep call sites readable without
 changing the JSON key.
 
+## Keeping the app at parity
+
+The web gains features every day; the desktop follows on purpose, not
+automatically. [`parity.json`](parity.json) is the ledger: one entry per
+user-facing feature (finer than a page: `agents.topics`,
+`artifacts.comments`, `library.facets`, …) with what the desktop has now
+(`current`: `native`, `browser`, `missing`), where it should end up
+(`intent`: `native`, `browser`, `out_of_scope`), the web sources it follows
+(route records, rail anchors, CLI commands, switches, user-guide pages,
+OpenAPI operations, vocabulary keys, implementation paths) and the evidence.
+Every difference between `current` and `intent` is an entry in `gaps`, with
+the change it came from and whether it is open, deferred or blocked.
+`reviewed_through_sha` is the `main` commit up to which every web change was
+reviewed.
+
+```bash
+python3 scripts/dev/desktop_parity.py check            # what landed on main since the checkpoint, plus every open gap
+python3 scripts/dev/desktop_parity.py check --json     # the same, machine-readable
+python3 scripts/dev/desktop_parity.py validate         # schema, ids and references of the ledger
+```
+
+`check` walks `main`'s first-parent history from the checkpoint and sorts
+each landed change into *needs review* (a feature the desktop has, or a gap
+whose CLI or API changed), *unmapped* (a new end-user surface no feature
+names) and *ignored* (admin, internal, out of scope). It exits non-zero only
+when it could not finish: an invalid ledger, missing history (a shallow
+clone, or a checkpoint that is not an ancestor) or a failed collector. The
+same report runs on demand in the **macOS desktop parity** workflow
+(`.github/workflows/macos-desktop-parity.yml`, run it from the Actions tab)
+and lands in the job summary. `scripts/verify_syncmap.py` validates the
+ledger on every change, so a reference the web removes shows up as a warning
+before the next review.
+
+The review itself is the explicit-only
+[`macos-desktop-parity`](../../.claude/skills/macos-desktop-parity/SKILL.md)
+skill: pin a target commit, run the check, triage each candidate read-only,
+ship the desktop changes with live evidence from the native app, then move
+`reviewed_through_sha` to the pinned target in the last PR. A review that
+finds nothing still lands a small PR that moves the checkpoint.
+
 ## Run locally
 
 From this directory:
