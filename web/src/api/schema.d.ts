@@ -46021,19 +46021,19 @@ export interface components {
             display_name: string;
             /** Is Me */
             is_me: boolean;
+            /** Prompts */
+            prompts: number;
             /** Rank */
             rank: number;
-            /** Sessions */
-            sessions: number;
             /** Team Label */
             team_label: string;
+            /** Tokens */
+            tokens: number;
         };
         /** LeaderboardTeam */
         LeaderboardTeam: {
             /** Active Members */
             active_members: number;
-            /** Avg Active Days */
-            avg_active_days: number;
             /** Display Name */
             display_name: string;
             /** Initials */
@@ -46044,6 +46044,8 @@ export interface components {
             name: string;
             /** Participation Pct */
             participation_pct: number;
+            /** Tokens */
+            tokens: number;
         };
         /** LedgerEntryView */
         LedgerEntryView: {

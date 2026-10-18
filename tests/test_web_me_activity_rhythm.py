@@ -25,14 +25,14 @@ from app.services import activity_summary as act
     ],
 )
 def test_team_label_keeps_identity_and_statistics(name, label, initials):
-    team = act._team_stats(name, ["a", "b"], {"a": {"active_days": 4}})
+    team = act._team_stats(name, ["a", "b"], {"a": {"active_days": 4, "tokens": 1500}})
     assert team["name"] == name
     assert team["display_name"] == label
     assert team["initials"] == initials
-    assert (team["members"], team["active_members"], team["avg_active_days"], team["participation_pct"]) == (
+    assert (team["members"], team["active_members"], team["tokens"], team["participation_pct"]) == (
         2,
         1,
-        2.0,
+        1500,
         50,
     )
 

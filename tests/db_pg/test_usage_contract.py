@@ -3030,6 +3030,10 @@ def test_active_days_aggregates_prompts_and_tool_variety(usage_repo):
         started_at=now,
         user_messages=5,
         distinct_tools=2,
+        input_tokens=100,
+        output_tokens=20,
+        cache_read_tokens=1000,
+        cache_creation_tokens=30,
     )
     _seed_summary(
         repo,
@@ -3048,6 +3052,7 @@ def test_active_days_aggregates_prompts_and_tool_variety(usage_repo):
         started_at=now,
         user_messages=3,
         distinct_tools=1,
+        input_tokens=50,
     )
 
     since = datetime(2026, 9, 1, tzinfo=UTC)
@@ -3056,6 +3061,7 @@ def test_active_days_aggregates_prompts_and_tool_variety(usage_repo):
     assert row["prompts"] == 8
     assert row["prompted_sessions"] == 2
     assert row["tools_used"] == 3
+    assert row["tokens"] == 1200
 
 
 def test_active_days_excludes_sessions_with_no_user_id(usage_repo):

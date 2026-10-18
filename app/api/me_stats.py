@@ -211,8 +211,9 @@ class LeaderboardRow(BaseModel):
     rank: int
     display_name: str
     team_label: str
+    tokens: int
+    prompts: int
     active_days: int
-    sessions: int
     is_me: bool
 
 
@@ -222,7 +223,7 @@ class LeaderboardTeam(BaseModel):
     initials: str
     members: int
     active_members: int
-    avg_active_days: float
+    tokens: int
     participation_pct: int
 
 

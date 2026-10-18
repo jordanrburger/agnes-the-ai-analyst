@@ -154,11 +154,12 @@ class UsageRepository:
                 COUNT(*) AS sessions,
                 COALESCE(SUM(user_messages), 0) AS prompts,
                 SUM(CASE WHEN user_messages > 0 THEN 1 ELSE 0 END) AS prompted_sessions,
-                COALESCE(SUM(distinct_tools), 0) AS tools_used
+                COALESCE(SUM(distinct_tools), 0) AS tools_used,
+                COALESCE(SUM({self._TOKENS_SUM}), 0) AS tokens
             FROM usage_session_summary
             WHERE {" AND ".join(where)}
             GROUP BY user_id
-            ORDER BY active_days DESC, sessions DESC
+            ORDER BY tokens DESC, active_days DESC, sessions DESC
             """,
             params,
         ).fetchall()
@@ -170,6 +171,7 @@ class UsageRepository:
                 "prompts": int(r[3] or 0),
                 "prompted_sessions": int(r[4] or 0),
                 "tools_used": int(r[5] or 0),
+                "tokens": int(r[6] or 0),
             }
             for r in rows
         ]

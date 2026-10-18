@@ -48,15 +48,27 @@ def _seed_user(conn, uid, email, name=None):
     )
 
 
-def _seed_session(conn, *, session_file, username, user_id, started_at, user_messages=0, distinct_tools=0):
+def _seed_session(
+    conn, *, session_file, username, user_id, started_at, user_messages=0, distinct_tools=0, input_tokens=0
+):
     conn.execute(
         """
         INSERT INTO usage_session_summary
           (session_file, session_id, username, user_id, started_at, ended_at,
-           user_messages, distinct_tools, processor_version)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, 2)
+           user_messages, distinct_tools, input_tokens, processor_version)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 2)
         """,
-        [session_file, session_file, username, user_id, started_at, started_at, user_messages, distinct_tools],
+        [
+            session_file,
+            session_file,
+            username,
+            user_id,
+            started_at,
+            started_at,
+            user_messages,
+            distinct_tools,
+            input_tokens,
+        ],
     )
 
 
@@ -303,25 +315,31 @@ class TestBuildActivityLeaderboard:
     def test_ranking_ties_share_a_rank_and_the_next_rank_skips(self, conn, monkeypatch):
         monkeypatch.setenv("AGNES_ACTIVITY_LEADERBOARD", "1")
         now = datetime.now(UTC)
-        for uid, days_active in [("u1", 3), ("u2", 3), ("u3", 1)]:
+        for uid in ("u1", "u2", "u3"):
             _seed_user(conn, uid, f"{uid}@example.com", uid.upper())
-        # u1 and u2 tie at 3 active days (3 distinct session dates each);
-        # u3 has 1.
         for i in range(3):
-            day = datetime.now(UTC) - timedelta(days=i)
-            _seed_session(conn, session_file=f"u1-{i}.jsonl", username="u1@example.com", user_id="u1", started_at=day)
-            _seed_session(conn, session_file=f"u2-{i}.jsonl", username="u2@example.com", user_id="u2", started_at=day)
-        _seed_session(conn, session_file="u3-0.jsonl", username="u3@example.com", user_id="u3", started_at=now)
+            day = now - timedelta(days=i)
+            _seed_session(
+                conn, session_file=f"u1-{i}.jsonl", username="u1@example.com", user_id="u1", started_at=day, input_tokens=100
+            )
+            _seed_session(
+                conn, session_file=f"u2-{i}.jsonl", username="u2@example.com", user_id="u2", started_at=day, input_tokens=100
+            )
+        _seed_session(
+            conn, session_file="u3-0.jsonl", username="u3@example.com", user_id="u3", started_at=now, input_tokens=100
+        )
 
         result = act.build_activity_leaderboard("u3", 30)
         assert result["state"] == "ready"
         ranks = {r["user_id"]: r["rank"] for r in result["rows"]}
         assert ranks["u1"] == 1
         assert ranks["u2"] == 1
-        assert ranks["u3"] == 3  # next distinct value skips to its position
+        assert ranks["u3"] == 3
+        mine = next(r for r in result["rows"] if r["user_id"] == "u3")
+        assert (mine["tokens"], mine["prompts"], mine["active_days"]) == (100, 0, 1)
 
     def test_top_count_reports_tied_places_past_ten(self, conn, monkeypatch):
-        """Twelve people tied at one active day all hold rank 1 — the board
+        """Twelve people tied at zero tokens all hold rank 1 — the board
         draws twelve rows under a "top 10" heading, so it reports the count
         for the heading to say so."""
         monkeypatch.setenv("AGNES_ACTIVITY_LEADERBOARD", "1")
@@ -338,16 +356,19 @@ class TestBuildActivityLeaderboard:
         for i in range(11):
             uid = f"u{i}"
             _seed_user(conn, uid, f"{uid}@example.com", uid.upper())
-            for d in range(10 - i if i < 10 else 1):
-                day = datetime.now(UTC) - timedelta(days=d)
-                _seed_session(
-                    conn, session_file=f"{uid}-{d}.jsonl", username=f"{uid}@example.com", user_id=uid, started_at=day
-                )
+            _seed_session(
+                conn,
+                session_file=f"{uid}.jsonl",
+                username=f"{uid}@example.com",
+                user_id=uid,
+                started_at=datetime.now(UTC),
+                input_tokens=(11 - i) * 100,
+            )
 
-        caller = "u10"  # the least active — falls outside the top 10
+        caller = "u10"
         result = act.build_activity_leaderboard(caller, 30)
         assert result["state"] == "ready"
-        assert len(result["rows"]) == 11  # top 10 + the caller appended
+        assert len(result["rows"]) == 11
         mine = [r for r in result["rows"] if r["user_id"] == caller]
         assert len(mine) == 1
         assert mine[0]["is_me"] is True

@@ -8,7 +8,7 @@ competition" community section.
 **Governance.** Nothing here reads or returns prompt text, session titles, or
 a per-session row for anyone but the caller. The community section carries
 only the counts ``summary_active_days_by_user`` already aggregates per user —
-active days and sessions — plus display names and team labels. Counts are
+tokens, prompts and active days — plus display names and team labels. Counts are
 operational telemetry (``src/observability/content_policy.py`` draws exactly
 that line); there is no text to export, so ``observability.content_export``
 is not consulted here.
@@ -347,16 +347,16 @@ def _display_name(info: dict | None, fallback_id: str) -> str:
 
 def _ranked(rows: list[dict]) -> list[dict]:
     """Competition ranking (1224-style) over rows already sorted descending
-    by ``active_days``: equal active_days share one rank, and the next
+    by ``tokens``: equal token totals share one rank, and the next
     distinct value's rank is its 1-based position in the sequence — so a
     3-way tie for 1st is followed by rank 4, never rank 2."""
     ranked = []
     rank = 0
     prev: Any = object()
     for position, row in enumerate(rows, start=1):
-        if row["active_days"] != prev:
+        if row["tokens"] != prev:
             rank = position
-            prev = row["active_days"]
+            prev = row["tokens"]
         ranked.append({**row, "rank": rank})
     return ranked
 
@@ -382,23 +382,23 @@ def _team_display(name: str) -> tuple[str, str]:
 
 def _team_stats(name: str, member_ids: list[str], activity_by_user: dict[str, dict]) -> dict:
     display_name, initials = _team_display(name)
-    member_days = [activity_by_user.get(uid, {}).get("active_days", 0) for uid in member_ids]
+    member_rows = [activity_by_user.get(uid, {}) for uid in member_ids]
     members = len(member_ids)
-    active_members = sum(1 for d in member_days if d > 0)
+    active_members = sum(1 for r in member_rows if r.get("active_days", 0) > 0)
     return {
         "name": name,
         "display_name": display_name,
         "initials": initials,
         "members": members,
         "active_members": active_members,
-        "avg_active_days": round(sum(member_days) / members, 1) if members else 0.0,
+        "tokens": sum(int(r.get("tokens", 0) or 0) for r in member_rows),
         "participation_pct": round(active_members / members * 100) if members else 0,
     }
 
 
 def build_activity_leaderboard(current_user_id: str, period_days: int) -> dict | None:
     """The "A little friendly competition" section: a top-10 leaderboard by
-    active days plus a per-team participation roll-up.
+    tokens used in the period plus a per-team roll-up (tokens, participation).
 
     Returns ``None`` when the ``activity_leaderboard`` switch is off — the
     caller must not render the section at all in that case, not even a
@@ -446,7 +446,7 @@ def build_activity_leaderboard(current_user_id: str, period_days: int) -> dict |
             teams_for_user.setdefault(m["id"], []).append(g["name"])
             grouped_user_ids.add(m["id"])
 
-    ranked_all = _ranked(rows)  # rows arrive sorted DESC by active_days from the repo
+    ranked_all = _ranked(rows)
     top = [r for r in ranked_all if r["rank"] <= _LEADERBOARD_TOP_N]
     top_ids = {r["user_id"] for r in top}
 
@@ -458,8 +458,9 @@ def build_activity_leaderboard(current_user_id: str, period_days: int) -> dict |
             "display_name": _display_name(info, r["user_id"]),
             "team_label": ", ".join(_team_display(name)[0] for name in teams_for_user.get(r["user_id"], []))
             or "No team",
+            "tokens": r["tokens"],
+            "prompts": r["prompts"],
             "active_days": r["active_days"],
-            "sessions": r["sessions"],
             "is_me": r["user_id"] == current_user_id,
         }
 

@@ -42108,25 +42108,30 @@
             "title": "Is Me",
             "type": "boolean"
           },
-          "rank": {
-            "title": "Rank",
+          "prompts": {
+            "title": "Prompts",
             "type": "integer"
           },
-          "sessions": {
-            "title": "Sessions",
+          "rank": {
+            "title": "Rank",
             "type": "integer"
           },
           "team_label": {
             "title": "Team Label",
             "type": "string"
+          },
+          "tokens": {
+            "title": "Tokens",
+            "type": "integer"
           }
         },
         "required": [
           "rank",
           "display_name",
           "team_label",
+          "tokens",
+          "prompts",
           "active_days",
-          "sessions",
           "is_me"
         ],
         "title": "LeaderboardRow",
@@ -42137,10 +42142,6 @@
           "active_members": {
             "title": "Active Members",
             "type": "integer"
-          },
-          "avg_active_days": {
-            "title": "Avg Active Days",
-            "type": "number"
           },
           "display_name": {
             "title": "Display Name",
@@ -42161,6 +42162,10 @@
           "participation_pct": {
             "title": "Participation Pct",
             "type": "integer"
+          },
+          "tokens": {
+            "title": "Tokens",
+            "type": "integer"
           }
         },
         "required": [
@@ -42169,7 +42174,7 @@
           "initials",
           "members",
           "active_members",
-          "avg_active_days",
+          "tokens",
           "participation_pct"
         ],
         "title": "LeaderboardTeam",

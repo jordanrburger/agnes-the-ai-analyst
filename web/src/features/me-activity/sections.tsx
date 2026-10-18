@@ -402,8 +402,9 @@ const leaderboardColumns: Column<ActivityLeaderboard['rows'][number]>[] = [
       </div>
     ),
   },
+  { id: 'tokens', header: 'Tokens', cell: (row) => <strong>{formatCount(row.tokens)}</strong> },
+  { id: 'prompts', header: 'Prompts', cell: (row) => number.format(row.prompts) },
   { id: 'active_days', header: 'Active days', cell: (row) => number.format(row.active_days) },
-  { id: 'sessions', header: 'Sessions', cell: (row) => number.format(row.sessions) },
 ]
 
 const teamColumns: Column<ActivityLeaderboard['teams'][number]>[] = [
@@ -419,13 +420,13 @@ const teamColumns: Column<ActivityLeaderboard['teams'][number]>[] = [
       </div>
     ),
   },
-  { id: 'avg', header: 'Average active days', cell: (team) => `${team.avg_active_days} days` },
+  { id: 'tokens', header: 'Tokens', cell: (team) => <strong>{formatCount(team.tokens)}</strong> },
+  { id: 'participation', header: 'Participation', cell: (team) => `${team.participation_pct}%` },
   {
     id: 'active',
     header: 'Active members',
     cell: (team) => `${team.active_members} of ${team.members} active`,
   },
-  { id: 'participation', header: 'Participation', cell: (team) => `${team.participation_pct}%` },
 ]
 
 function leaderboardSections(board: ActivityLeaderboard, days: number): DetailSection[] {
@@ -459,7 +460,7 @@ function leaderboardSections(board: ActivityLeaderboard, days: number): DetailSe
     ]
   const onBoard = board.rows.some((row) => row.is_me)
   const topCount = board.top_count ?? 0
-  const teams = [...board.teams].sort((a, b) => b.avg_active_days - a.avg_active_days)
+  const teams = [...board.teams].sort((a, b) => b.tokens - a.tokens)
   return [
     {
       id: 'leaderboard',
@@ -471,7 +472,8 @@ function leaderboardSections(board: ActivityLeaderboard, days: number): DetailSe
             {topCount > 10 ? `The top 10 · ${topCount} people, ties share a rank` : 'The top 10'}
           </h3>
           <p className="tw:m-0 tw:mb-3 tw:text-sm tw:text-neutral-500">
-            A little consistency goes a long way. Ranked by active days; ties share a rank.
+            Ranked by tokens used in the selected period; ties share a rank. Prompts and active days
+            are shown for context.
           </p>
           <IndexBody
             columns={leaderboardColumns}
@@ -483,12 +485,12 @@ function leaderboardSections(board: ActivityLeaderboard, days: number): DetailSe
           />
         </>
       ),
-      footer: `Ranked by active days. Equal totals share a rank. This celebrates showing up, not output.${onBoard ? '' : ' You are not on the board yet — one session in this period puts you here.'}`,
+      footer: `Tokens are input, output and cache tokens across a person's sessions in the period. Equal totals share a rank.${onBoard ? '' : ' You are not on the board yet — a session that uses tokens in this period puts you here.'}`,
     },
     {
       id: 'teams',
       title: 'Better together',
-      meta: 'See how teams are building the habit. Average active days per member.',
+      meta: 'Teams by total tokens used in the selected period.',
       body:
         teams.length === 0 ? (
           <Note tone="neutral" heading="No teams to compare yet">
@@ -508,7 +510,7 @@ function leaderboardSections(board: ActivityLeaderboard, days: number): DetailSe
       footer:
         teams.length === 0
           ? undefined
-          : 'Averages include every team member, including people with no activity.',
+          : 'Totals include every team member; participation counts the members with at least one session.',
     },
   ]
 }
