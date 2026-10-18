@@ -268,6 +268,7 @@ export function SchedulesTab({
           if (!keep()) return
           try {
             const run = await api.getRun(slug, runId)
+            if (!keep()) return
             errors = 0
             patchLive(id, runId, {
               status: run.status,
@@ -283,6 +284,7 @@ export function SchedulesTab({
               return
             }
           } catch (e) {
+            if (!keep()) return
             errors += 1
             const gone = e instanceof ApiError && e.status === 404
             if (gone || errors >= POLL_MAX_ERRORS) {
