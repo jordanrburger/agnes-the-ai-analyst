@@ -32,12 +32,16 @@ struct ChatView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {
           threadHeader
-          Divider().overlay(AgnesTheme.border)
+          Divider().overlay(AgnesTheme.divider)
           ChatTranscriptView(model: model, cache: cache)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+          ChatComposerView(model: model, app: app, account: account)
+            .frame(maxWidth: AgnesTheme.readingColumnWidth)
+            .padding(.horizontal, 24)
+            .padding(.top, 8)
+            .padding(.bottom, 16)
+            .frame(maxWidth: .infinity)
         }
-        Divider().overlay(AgnesTheme.border)
-        ChatComposerView(model: model, app: app, account: account)
       }
       .frame(maxWidth: .infinity)
 
@@ -61,7 +65,7 @@ struct ChatView: View {
   private var threadHeader: some View {
     HStack(spacing: 10) {
       Text(threadTitle)
-        .font(AgnesTheme.font(size: 14, weight: .semibold, relativeTo: .body))
+        .font(AgnesTheme.font(size: 14, weight: .semibold))
         .foregroundStyle(AgnesTheme.text)
         .lineLimit(1)
       if let agentName = model.agentForCurrentConversation?.name {
@@ -69,7 +73,8 @@ struct ChatView: View {
           .font(.caption2.weight(.semibold))
           .padding(.horizontal, 7)
           .padding(.vertical, 3)
-          .background(AgnesTheme.actionTint, in: Capsule())
+          .foregroundStyle(AgnesTheme.selectedInk)
+          .background(AgnesTheme.assistantSoft, in: Capsule())
       }
       Spacer(minLength: 8)
       Button {
@@ -117,10 +122,10 @@ struct ChatView: View {
   private var banners: some View {
     VStack(spacing: 0) {
       if let error = model.connectionError {
-        banner(error, icon: "exclamationmark.triangle.fill", tint: .orange) { EmptyView() }
+        banner(error, icon: "exclamationmark.triangle.fill", tint: AgnesTheme.warnIcon) { EmptyView() }
       }
       if let fatal = model.currentState.lastFatal {
-        banner(fatal, icon: "bolt.slash.fill", tint: .red) {
+        banner(fatal, icon: "bolt.slash.fill", tint: AgnesTheme.dangerInk) {
           Button(Vocabulary.chatStartNewConversation) { Task { await model.startFresh() } }
             .buttonStyle(AgnesSecondaryButtonStyle())
         }
@@ -138,7 +143,7 @@ struct ChatView: View {
       if let notice = model.deletedElsewhereNotice {
         banner(notice, icon: "trash.slash", tint: AgnesTheme.textMuted) { EmptyView() }
       } else if model.currentState.executionMayContinue {
-        banner(model.uncertainBannerText, icon: "questionmark.circle.fill", tint: .orange) {
+        banner(model.uncertainBannerText, icon: "questionmark.circle.fill", tint: AgnesTheme.warnIcon) {
           HStack(spacing: 8) {
             Button(Vocabulary.commonCancel) { Task { await model.cancelUncertainTurn() } }
               .buttonStyle(AgnesSecondaryButtonStyle())

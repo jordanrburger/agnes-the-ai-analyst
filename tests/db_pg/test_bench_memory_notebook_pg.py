@@ -25,17 +25,9 @@ def bench_user(pg_engine_at_head, monkeypatch, tmp_path):
 
 
 def _note(user, note_id: str, content: str) -> None:
-    from src.repositories import agent_memories_repo
+    from tests._notebook import add_note
 
-    agent_memories_repo().create(
-        id=note_id,
-        agent_id=user.agent_id,
-        owner_user_id=user.user_id,
-        content=content,
-        source_session_id=None,
-        status="active",
-        written_by_user_id=user.user_id,
-    )
+    add_note(user.agent_id, note_id, content, status="active")
 
 
 def test_b1_reads_the_notebook_a_new_conversation_receives(bench_user):
@@ -53,9 +45,9 @@ def test_b1_reads_the_notebook_a_new_conversation_receives(bench_user):
 
     session_date = datetime(2023, 5, 8, 13, 56, tzinfo=UTC)
     assert agnes.backdate_notes(agnes.note_ids(bench_user.agent_id) - before, session_date) == 1
-    from src.repositories import agent_memories_repo
+    from tests._notebook import notes
 
-    dates = {n["id"]: n["created_at"] for n in agent_memories_repo().list_active(bench_user.agent_id)}
+    dates = {n["id"]: n["created_at"] for n in notes(bench_user.agent_id, status="active")}
     assert dates["m2"].astimezone(UTC) == session_date
     assert dates["m1"].year == datetime.now(UTC).year
 

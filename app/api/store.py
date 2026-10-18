@@ -76,6 +76,7 @@ from app.services.journey import mark_journey
 from app.utils import get_store_dir
 from src.audit_helpers import log_safe
 from src.content_systems.schema import content_kind, selection_description
+from src import skill_pitch
 from src.db import get_system_db
 from src.images.variants import ALLOWED_WIDTHS, coerce_width, variant_path
 from src.repositories import (
@@ -2044,6 +2045,8 @@ class EntityMarkdownResponse(BaseModel):
     description: str = ""
     category: str = ""
     skill_md: str
+    what_it_does: str = ""
+    try_asking: str = ""
     editable: bool = True
     #: Set when a prior version is still under review — the update endpoint
     #: refuses in that window (409 ``prior_version_pending``), so the builder
@@ -2102,13 +2105,15 @@ async def get_entity_markdown(
     if latest and latest.get("status") in ("pending_inline", "pending_llm"):
         blocked_reason = "A previous version is still under review. Saving is refused until it resolves."
 
+    skill_md_text = doc.read_text(encoding="utf-8", errors="replace")
     return EntityMarkdownResponse(
         id=str(entity["id"]),
         type=type_,
         name=str(entity.get("name") or ""),
         description=str(entity.get("description") or ""),
         category=str(entity.get("category") or ""),
-        skill_md=doc.read_text(encoding="utf-8", errors="replace"),
+        skill_md=skill_md_text,
+        **skill_pitch.pitch_from_text(skill_md_text),
         editable=blocked_reason is None,
         blocked_reason=blocked_reason,
     )
@@ -2689,6 +2694,16 @@ async def dryrun_entity(
 # ---------------------------------------------------------------------------
 
 
+def _with_pitch(text: str, body: Any, type_: str) -> str:
+    if type_ != "skill":
+        return text
+    pitch = {"what_it_does": body.what_it_does, "try_asking": body.try_asking}
+    overflow = skill_pitch.pitch_overflow(pitch)
+    if overflow:
+        raise HTTPException(status_code=422, detail=f"{overflow}_too_long")
+    return skill_pitch.set_pitch_in_frontmatter(text, pitch)
+
+
 class CreateFromMarkdownBody(BaseModel):
     """JSON contract for markdown-first publishing (studio Skill Builder /
     Agent Builder)."""
@@ -2698,6 +2713,8 @@ class CreateFromMarkdownBody(BaseModel):
     description: str | None = None
     category: str | None = None
     skill_md: str
+    what_it_does: str | None = None
+    try_asking: str | None = None
     # Library "Save to Library" access choice. ``everyone`` is the historical
     # behaviour (submit to the store, review, then visible to the whole
     # instance). ``private`` keeps it to its owner: the row is set to
@@ -2706,6 +2723,7 @@ class CreateFromMarkdownBody(BaseModel):
     # in-flight review can no longer publish it. It still appears in the
     # owner's Library (which lists their own entities regardless of status).
     access: Literal["private", "everyone"] = "everyone"
+    title: str | None = None
     # Same contract and the same admin gate as the multipart sibling's
     # publisher_kind Form field — validated inside create_entity, which this
     # endpoint delegates to.
@@ -2763,6 +2781,7 @@ async def create_entity_from_markdown(
             sort_keys=False,
         )
         text = f"---\n{fm}---\n\n{text}"
+    text = _with_pitch(text, body, body.type)
 
     if body.dry_run:
         # Same throwaway-tree pipeline as `dryrun_entity`, minus the ZIP
@@ -2830,7 +2849,7 @@ async def create_entity_from_markdown(
             verdict_token = (
                 _mint_verdict_token(
                     llm_verdict,
-                    _markdown_content_hash(name, body.type, body.description, body.skill_md),
+                    _markdown_content_hash(name, body.type, body.description, text),
                 )
                 if (llm_verdict and not llm_verdict.get("error") and llm_safe)
                 else None
@@ -2869,7 +2888,7 @@ async def create_entity_from_markdown(
     precheck_verdict = (
         _consume_verdict_token(
             body.precheck_verdict_token,
-            _markdown_content_hash(name, body.type, body.description, body.skill_md),
+            _markdown_content_hash(name, body.type, body.description, text),
         )
         if body.precheck_verdict_token
         else None
@@ -2885,7 +2904,7 @@ async def create_entity_from_markdown(
             description=body.description,
             category=body.category,
             video_url=None,
-            title=None,
+            title=body.title,
             tagline=None,
             photo=None,
             docs=[],
@@ -2911,6 +2930,8 @@ class UpdateFromMarkdownBody(BaseModel):
     description: str | None = None
     category: str | None = None
     skill_md: str
+    what_it_does: str | None = None
+    try_asking: str | None = None
 
 
 @router.put("/entities/{entity_id}/from-markdown", response_model=StoreEntityResponse)
@@ -2971,6 +2992,7 @@ async def update_entity_from_markdown(
             sort_keys=False,
         )
         text = f"---\n{fm}---\n\n{text}"
+    text = _with_pitch(text, body, type_)
 
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:

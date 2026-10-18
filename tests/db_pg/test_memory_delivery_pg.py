@@ -49,7 +49,7 @@ def world(pg_engine_with_schema, monkeypatch, tmp_path):
                 "title": statement[:40],
                 "statement": statement,
                 "entities": [],
-                "audience": audience,
+                "scope": audience,
                 "domain_ids": list(domains),
                 "conflict_item_ids": [],
             },
@@ -81,7 +81,7 @@ def test_a_user_receives_items_in_their_granted_domains_and_groups(world):
     sales_group_item = world("Sales targets are set quarterly.", domains=["md_finance"], audience=_group("Sales"))
     fin1 = audience_for({"id": "fin1", "email": "fin1@example.com"})
     both1 = audience_for({"id": "both1", "email": "both1@example.com"})
-    assert _gid("Finance") in fin1.groups and _gid("Sales") not in fin1.groups
+    assert _gid("Finance") in fin1.reader.group_ids and _gid("Sales") not in fin1.reader.group_ids
     assert _ids(select_items(fin1)) == [finance_item]
     assert set(_ids(select_items(both1))) == {finance_item, sales_item, sales_group_item}
     assert _ids(select_items(both1, domain_id="md_sales")) == [sales_item]
@@ -127,7 +127,7 @@ def test_an_agent_principal_is_narrowed_to_its_scope_and_both_peoples_groups(wor
     )
     audience = audience_for(agent)
     assert audience.restricted is True
-    assert _gid("Finance") in audience.groups and _gid("Sales") not in audience.groups
+    assert _gid("Finance") in audience.reader.group_ids and _gid("Sales") not in audience.reader.group_ids
     assert _ids(select_items(audience)) == [finance_item]
 
 
@@ -146,7 +146,7 @@ def test_a_co_session_gets_only_items_every_participant_may_see(world):
     )
     audience = audience_for(co_session)
     assert audience.restricted is True
-    assert _gid("Finance") in audience.groups and _gid("Sales") not in audience.groups
+    assert _gid("Finance") in audience.reader.group_ids and _gid("Sales") not in audience.reader.group_ids
     assert _ids(select_items(audience)) == [finance_item]
 
 
@@ -192,7 +192,7 @@ def test_a_shared_agent_carries_its_owners_domain_scope(world):
         caller_email="sales2@example.com",
     )
     audience = audience_for(agent)
-    assert audience.groups == frozenset({_gid("Sales")})
+    assert audience.reader.group_ids == frozenset({_gid("Sales")})
     assert audience.domain_ids == frozenset({"md_finance"})
     assert _ids(select_items(audience)) == [open_item]
 
@@ -210,9 +210,33 @@ def test_an_admin_gets_every_domain_but_only_their_groups(world):
     assert _ids(select_items(audience)) == [open_item]
 
 
+def test_an_admin_who_paused_admin_mode_gets_only_their_groups_domains(world):
+    from app.auth import elevation
+    from src.corporate_memory.delivery import audience_for, select_items
+    from src.repositories import user_group_members_repo, user_groups_repo
+
+    admin_group = user_groups_repo().get_by_name("Admin")
+    user_group_members_repo().add_member("fin1", admin_group["id"], "admin", "test")
+    finance_item = world("Invoices are paid within thirty days.", domains=["md_finance"])
+    sales_item = world("Discounts above eighteen percent need approval.", domains=["md_sales"])
+    fin1 = {"id": "fin1", "email": "fin1@example.com"}
+
+    paused = elevation.set_paused_for_request(True)
+    caller = elevation.set_caller_for_request("fin1")
+    try:
+        audience = audience_for(fin1)
+    finally:
+        elevation.reset_caller_for_request(caller)
+        elevation.reset_for_request(paused)
+    assert audience.domain_ids == frozenset({"md_finance"})
+    assert _ids(select_items(audience)) == [finance_item]
+
+    assert sorted(_ids(select_items(audience_for(fin1)))) == sorted([finance_item, sales_item])
+
+
 def test_domain_views_list_and_count_only_what_the_caller_receives(world, monkeypatch):
-    import src.corporate_memory.delivery as delivery
     from app.api.stack_views import domain_detail_payload
+    from src.corporate_memory import delivery
     from src.corporate_memory.delivery import audience_for
     from src.corporate_memory.domain_items import counts_by_domain
 

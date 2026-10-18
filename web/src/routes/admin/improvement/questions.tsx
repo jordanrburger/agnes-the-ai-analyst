@@ -3,6 +3,8 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useCallback, useMemo, useState } from 'react'
 import { toast } from '../../../patterns/toast'
 import { ConfirmAction, IndexPage, SectionTabs, ViewTabs } from '../../../patterns'
+import { ApiError } from '../../../api/errors'
+import { decisionsApi } from '../../../features/decisions/api'
 import { improvementApi } from '../../../features/improvement/api'
 import { NoteField } from '../../../features/improvement/NoteField'
 import { improvementTabs, QUESTIONS_PATH } from '../../../features/improvement/paths'
@@ -23,7 +25,7 @@ import {
 import type { OpenQuestion } from '../../../features/improvement/types'
 
 const SUBTITLE =
-  'What people needed the organisation to have decided or written down, and it had not, gathered from every conversation that ran into it. An answer goes to review as a proposal.'
+  'What people needed the organisation to have decided or written down, and it had not, gathered from every conversation that ran into it. An answer goes to review as a proposal; a question that needs a decision can go to the people who decide.'
 
 function validateSearch(raw: Record<string, unknown>): { view?: QuestionView } & ListSearch {
   return { ...listSearch(raw), ...viewSearch(raw) }
@@ -42,6 +44,7 @@ export const Route = createFileRoute('/admin/improvement/questions')({
 function QuestionsRoute() {
   const { api, bootstrap } = Route.useRouteContext()
   const client = useMemo(() => improvementApi(api), [api])
+  const decisions = useMemo(() => decisionsApi(api), [api])
   const navigate = Route.useNavigate()
   const queryClient = useQueryClient()
   const search = Route.useSearch()
@@ -62,6 +65,17 @@ function QuestionsRoute() {
 
   const queryKey = ['improvement', 'questions']
   const questions = useQuery({ queryKey, queryFn: () => client.openQuestions(true) })
+  const decisionsOn = useQuery({
+    queryKey: ['decisions', 'available'],
+    queryFn: () =>
+      decisions.decisionDomains().then(
+        () => true,
+        (error: unknown) => {
+          if (error instanceof ApiError && error.status === 404) return false
+          throw error
+        },
+      ),
+  })
   const refresh = () => queryClient.invalidateQueries({ queryKey })
 
   const answer = useMutation({
@@ -137,14 +151,18 @@ function QuestionsRoute() {
         columns: QUESTION_COLUMNS,
         rowKey: (row) => row.question_id,
         rowActions: (row) =>
-          questionActions(row, {
-            answer: setAnswering,
-            dismiss: (q) => {
-              setNote('')
-              setDismissing(q)
+          questionActions(
+            row,
+            {
+              answer: setAnswering,
+              dismiss: (q) => {
+                setNote('')
+                setDismissing(q)
+              },
+              reopen: (q) => reopen.mutate(q.question_id),
             },
-            reopen: (q) => reopen.mutate(q.question_id),
-          }),
+            decisionsOn.data === true,
+          ),
         messages: {
           loading: 'Loading open questions',
           empty: view === 'open' ? 'No open question right now.' : 'None yet.',

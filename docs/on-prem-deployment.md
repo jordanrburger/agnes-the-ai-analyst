@@ -50,7 +50,7 @@ Each of these changes what you do later; none is comfortable to revisit. If you 
 | **TLS terminator** | bundled Caddy, or your own (nginx / load balancer / ingress) | The app speaks plain HTTP on `:8000` and is indifferent — `config/.env.template:222-225` names "Caddy, Cloudflare Tunnel, nginx, GCP LB, etc." Caddy is one container and gets you the internal-CA rotation script; your own terminator means you own cert rotation. |
 | **Certificate source** | internal CA (recommended), public ACME, self-signed | Internal CA is the **default** regime — leave `CADDY_TLS` unset. ACME needs public DNS plus ports 80 and 443 reachable from the internet. |
 | **Identity** | `microsoft` (your own Entra tenant), `sso` (Entra, Okta or another OIDC issuer, configured at runtime), `password`, `email` | For a self-hosted instance on Entra **you are the operator**, so the env-configured `microsoft` provider is the right one; the runtime-configured `sso` provider exists for the inverse case, where someone else hosts the instance and your tenant is external ([`auth-microsoft-oauth.md`](auth-microsoft-oauth.md):19-23) — and it is the only door for Okta ([`auth-sso-okta.md`](auth-sso-okta.md)), needing no environment variable and no restart. `password` needs no configuration at all and is the safe rescue door. |
-| **Container registry** | pull upstream, or mirror into your own | `AGNES_IMAGE_REPO`, `AGNES_CADDY_IMAGE` and `AGNES_POSTGRES_IMAGE` all take overrides. Mirror if your hosts have no egress, or if you want a pin nobody upstream can move. |
+| **Container registry** | pull upstream, or mirror into your own | `AGNES_IMAGE_REPO`, `AGNES_CADDY_IMAGE` and `AGNES_POSTGRES_IMAGE` all take overrides. Mirror if your hosts have no egress, or if you want a pin nobody upstream can move. The upstream image at `ghcr.io/keboola/agnes-the-ai-analyst` is being made private: pulling it will need `docker login ghcr.io` with a GitHub account that can read the package (a token with `read:packages`), or your own mirror named in `AGNES_IMAGE_REPO`. |
 
 **Artifacts reader hostname, if you will ever use Artifacts.** Artifacts are
 served on a second hostname of their own (for example
@@ -142,6 +142,10 @@ Two ways to get them, and the second is the better one.
 at `/opt/agnes-host/`, which means you need registry access and nothing else —
 no source tree on the host, and the host files are pinned to the same tag as
 the application:
+
+Once the upstream image is private, run `docker login ghcr.io` first (a
+GitHub username and a token with `read:packages`), or pull from your own
+mirror instead.
 
 ```bash
 mkdir -p /opt/agnes && cd /opt/agnes
@@ -1540,6 +1544,7 @@ cannot work for them. Templates are in
 | Your SSO issuer — `login.microsoftonline.com` for the `entra` preset, your Okta org or custom domain for `okta`, whatever issuer you enter for `generic` | only while the external SSO sign-in is configured: the discovery document on the first sign-in and after each config change, the signing keys when they rotate, and one token exchange per sign-in, plus one userinfo request per sign-in for the `okta` and `generic` presets when the ID token carries no `email_verified` claim (Okta's org authorization server never carries it); the admin *Test config* probe fetches the discovery document on demand | Leave the external SSO sign-in unconfigured; the deploy-time providers (`microsoft`, `password`, `email`) do not use it. |
 | Your SMTP relay | only if `email` is enabled | Internal relay; invite links print regardless. |
 | OTLP collector, log/metric vendors | only when configured | All off by default. |
+| Your S3-compatible bucket, or Google Cloud Storage (`storage.googleapis.com`, plus the metadata server for the service account token) | hosted data app files, only with `data_apps.object_store.backend` `s3` and a bucket, or `gcs` and a bucket; the `gcs` backend is for instances on Google Cloud and is not for on-prem use | Use `s3` against an in-network store (MinIO, SeaweedFS), or `local` (files under `${DATA_DIR}/data-apps-files`, nothing leaves the host); off by default. |
 | Base JSON-RPC endpoint | Agent Wallet only: the URL an admin stores (`agnes admin wallet rpc set`) for the wallet's network (Base Sepolia, or Base mainnet when `wallet.network: base`), called from the API and worker | The URL must be a public https host (private and internal addresses are refused, so a node inside your network cannot be used). Block the host, or leave the wallet off (`wallet` switch, off by default). |
 | x402 merchants | Agent Wallet only: HTTPS services an agent chooses, contacted from the API server | Leave the wallet off. Not restrictable per merchant beyond blocking one. |
 | x402 discovery catalog | Agent Wallet only: `GET https://api.cdp.coinbase.com/platform/v2/x402/discovery/resources` (public, no credentials), from the worker, once an hour while the `wallet` switch is on (about 25 requests of up to 1000 entries each per run, at most 200 requests or 15 minutes). Searches (`agnes wallet discover`, `wallet_discover`) read the stored copy and send nothing | `wallet.discovery_url` must be a public https host (private and internal addresses are refused, so an internal mirror cannot be used). Block the host, or leave the wallet off: with the host blocked the sync fails, searches answer from the last copy (or `503 discovery_unavailable` if there never was one) and nothing else is affected. |

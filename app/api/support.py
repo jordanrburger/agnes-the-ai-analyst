@@ -156,11 +156,6 @@ _MAX_ATTACHMENT_SIZE = 1024 * 1024 * 1024
 #: a worker tick.
 _REQUEST_FETCH_BUDGET_SECONDS = 60.0
 
-#: The one constraint whose violation means "a concurrent push won the race",
-#: which is retryable. Matched by name against the driver's error text so any
-#: OTHER integrity failure stays a 500 rather than being mislabelled as a
-#: conflict the sender should retry for ever. Defined in migration
-#: ``0124_issue_reports_external``.
 _DEDUP_INDEX = "uq_issue_comments_external_id"
 
 
@@ -539,11 +534,6 @@ async def receive_support_changes(request: Request, background: BackgroundTasks)
             # surfaces as a real 500 with a stack trace somebody can read.
             if _DEDUP_INDEX not in str(getattr(exc, "orig", exc)):
                 raise
-            # The partial unique index on (issue_id, external_comment_id)
-            # fired, which means a CONCURRENT push inserted one of these
-            # comments between this call's deduplication read and its
-            # insert. That change's transaction is already rolled back.
-            #
             # Caught per change rather than left to propagate, for three
             # reasons: an unhandled error would answer a bare 500 that is
             # indistinguishable from a crash, it would abandon every later

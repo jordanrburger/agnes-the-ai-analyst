@@ -22,6 +22,12 @@ from app.api.chat_uploads import attach_uploads_to_new_chat, uploads_for_new_cha
 from app.auth.access import require_chat_access
 from app.auth.dependencies import _get_db, refuse_driving_another_session
 from app.chat import agent_run_cancel, inbound
+from app.chat.agent_conversations import (
+    is_agent_thread,
+    is_topic,
+    main_conversation_runnable,
+    refuse_agent_thread,
+)
 from app.chat.agent_display import (
     AgentDisplay,
     hidden_session_agent_ids,
@@ -70,6 +76,7 @@ from app.chat.profile_context import (
     render_profile_context,
 )
 from app.chat.profiles import ARTIFACT_COMPANION_SLUG, ARTIFACT_DISCUSS_SLUG, get_profile
+from app.chat.record_sources import RecordClaimResolver, attach_record_sources
 from app.chat.replay import GapReplayGate, replay_since
 from app.chat.session_export import PERMANENT_DELETE_KILL_REASON
 from app.chat.session_status import read_session_status, status_channel
@@ -318,6 +325,12 @@ def _get_manager(request: Request) -> ChatManager:
             detail={"kind": "chat_disabled", "hint": "Operator must enable chat.enabled in instance.yaml"},
         )
     return mgr
+
+
+def _hidden_agent_threads() -> tuple[str, ...]:
+    from app.chat.agent_conversations import conversations_enabled
+
+    return ("main", "topic") if conversations_enabled() else ("topic",)
 
 
 def _get_repo(request: Request) -> ChatRepository:
@@ -779,6 +792,7 @@ def _session_row(
         # it was simply never projected onto the wire.
         "agent_id": s.agent_id,
         "agent_label": _agent_label(s.agent_id, agent_label_cache),
+        "agent_thread": getattr(s, "agent_thread", None),
         # Pin state for the history panel's Pinned group. `pinned_at` is
         # also exposed so a client can order pins itself; the repo already
         # returns pinned-first, so the flag alone is enough for the rail.
@@ -1082,7 +1096,10 @@ def list_sessions(
     paged = archived or all_ or limit is not None or cursor is not None
     if not paged:
         sessions = _without_private_under_view_as(
-            _without_hidden_agents(user["id"], repo.list_sessions(user["email"])), user
+            _without_hidden_agents(
+                user["id"], repo.list_sessions(user["email"], hide_agent_threads=_hidden_agent_threads())
+            ),
+            user,
         )
         subject_map = _resolve_session_subjects(sessions, user)
         return _project_sessions(user["id"], sessions, agent_label_cache, _subject_resolver(subject_map))
@@ -1116,6 +1133,7 @@ def list_sessions(
         archived_only=archived and not all_,
         after=after,
         limit=size + 1,
+        hide_agent_threads=_hidden_agent_threads(),
     )
     more = len(rows) > size
     window = rows[:size]
@@ -1548,6 +1566,14 @@ async def rename_session(
     s = repo.get_session(chat_id)
     if s is None or s.user_email != user["email"]:
         raise HTTPException(404)
+    if is_topic(s):
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "kind": "agent_topic",
+                "hint": "Rename a topic with PATCH /api/v1/agent-threads/{id} or `agnes chat topic rename`.",
+            },
+        )
     repo.set_title(chat_id, title)
     # Tell every sink of the live session about the new name — the caller's
     # own tab updates from this response, a co-driver's or a second tab's
@@ -2106,7 +2132,22 @@ async def set_session_archived(
     s = repo.get_session(chat_id)
     if s is None or s.user_email != user["email"]:
         raise HTTPException(404)
+    if is_topic(s):
+        from app.api.agent_topics import close_topic_for, reopen_topic_for
+
+        if body.archived:
+            await asyncio.to_thread(close_topic_for, request, chat_id)
+        else:
+            await asyncio.to_thread(reopen_topic_for, chat_id)
+        log_safe(
+            user_id=user["id"],
+            action="chat.session.archive",
+            resource=f"session:{chat_id}",
+            params={"archived": body.archived},
+        )
+        return {"id": chat_id, "archived": body.archived}
     if body.archived:
+        refuse_agent_thread(s)
         # Archiving is not a teardown PROMISE, but it must not hide a live
         # sandbox: an archived conversation leaves the normal history, so a
         # runner that survived it is attached to something nobody looks at
@@ -2193,6 +2234,7 @@ async def delete_session_permanently(
     s = repo.get_session(chat_id)
     if s is None or s.user_email != user["email"]:
         raise HTTPException(404)
+    refuse_agent_thread(s)
     if require_archived and not getattr(s, "archived", False):
         # The early, friendly refusal. NOT the enforcement — that is the
         # `require_archived=` on the delete below, which decides the
@@ -2385,6 +2427,11 @@ async def reissue_ticket(
     s = repo.get_session(chat_id)
     is_participant = s is not None and s.user_email != user["email"] and _is_live_participant(repo, s, user)
     if s is None or (s.user_email != user["email"] and not is_participant):
+        raise HTTPException(404)
+    if is_agent_thread(s) and not await asyncio.to_thread(main_conversation_runnable, s):
+        revoked_mgr = getattr(request.app.state, "chat_manager", None)
+        if revoked_mgr is not None:
+            await revoked_mgr.evict_main_conversation_sinks(chat_id)
         raise HTTPException(404)
     ticket = _issue_ticket(chat_id, user["email"])
     log_safe(user_id=user["id"], action="chat.session.ticket", resource=f"session:{chat_id}")
@@ -2675,6 +2722,7 @@ def _message_sources(
     user_text: str | None = None,
     prior_uses: list[Any] | None = None,
     subject_ref: str | None = None,
+    record_resolver: RecordClaimResolver | None = None,
 ) -> dict:
     """The verdict for one assistant message, with a `document:` claim's
     ``url`` resolved for THIS reader (see app/chat/document_links.py) — the
@@ -2697,6 +2745,13 @@ def _message_sources(
     ).to_dict()
     if any(c.get("kind") == "document" for c in sources.get("claims", [])):
         attach_document_urls(sources, user, read_scope_for_request(user))
+    attach_record_sources(
+        sources,
+        user,
+        getattr(m, "session_id", None),
+        as_of=getattr(m, "created_at", None),
+        resolver=record_resolver,
+    )
     # The artifacts this answer was built from (#2983) — from the row's own
     # tool record, resolved for THIS reader under the agent read rule; a
     # no-op (no lookup) for a turn that read no artifact. `artifact_cache`
@@ -2782,6 +2837,7 @@ def _message_row(
     user_text: str | None = None,
     prior_uses: list[Any] | None = None,
     subject_ref: str | None = None,
+    record_resolver: RecordClaimResolver | None = None,
 ) -> dict:
     return {
         "id": m.id,
@@ -2832,6 +2888,7 @@ def _message_row(
                     user_text,
                     prior_uses,
                     subject_ref,
+                    record_resolver,
                 )
             }
             if m.role == "assistant"
@@ -2839,6 +2896,20 @@ def _message_row(
         ),
         **({"files": files_by_turn.get(m.turn_id, [])} if m.role == "assistant" and files_by_turn is not None else {}),
     }
+
+
+def _standing_instruction_events(rows: list[Any]) -> dict[str, list[dict]]:
+    if not rows:
+        return {}
+    try:
+        from src.standing_instructions import capture, settings
+
+        if not settings.enabled():
+            return {}
+        return capture.events_by_message(str(rows[0].session_id))
+    except Exception:
+        logger.warning("standing instruction events could not be read", exc_info=True)
+        return {}
 
 
 def _message_rows(
@@ -2887,9 +2958,11 @@ def _message_rows(
     prior_tool_calls: list[Any] = list(seed_tool_calls or [])
     prior_tool_results: list[Any] = list(seed_tool_results or [])
     artifact_cache = ArtifactResolver(user)
+    record_resolver = RecordClaimResolver(user, getattr(rows[0], "session_id", None) if rows else None)
     out: list[dict] = []
     prior_uses: list[Any] = list(seed_artifact_uses or [])
     user_text: str | None = None
+    instruction_events = _standing_instruction_events(rows)
     for m in rows:
         out.append(
             _message_row(
@@ -2902,8 +2975,11 @@ def _message_rows(
                 user_text,
                 prior_uses,
                 subject_ref,
+                record_resolver,
             )
         )
+        if m.role == "user" and m.id in instruction_events:
+            out[-1]["standing_instruction_events"] = instruction_events[m.id]
         extend_tool_history(m, prior_tool_calls, prior_tool_results)
         if m.role == "user":
             user_text = m.content
@@ -2957,6 +3033,60 @@ def _artifact_subject_ref(session: Any) -> str | None:
     return None
 
 
+_BACKWARD_SEED_MESSAGES = 200
+
+
+async def _backward_page(s: Any, user: dict, *, cursor: str | None, limit: int | None) -> dict:
+    from app.cursor import decode_id_cursor, encode_id_cursor, raise_invalid_cursor
+    from src.repositories import agent_conversation_repo
+
+    try:
+        before_id = decode_id_cursor(cursor, scope=s.id) if cursor else None
+        rows, more = await asyncio.to_thread(
+            agent_conversation_repo().list_messages_before,
+            s.id,
+            before_id=before_id,
+            limit=limit or MESSAGES_DEFAULT_PAGE_SIZE,
+        )
+    except (ValueError, LookupError):
+        raise_invalid_cursor()
+    seed_tool_calls: list[Any] = []
+    seed_tool_results: list[Any] = []
+    seed_artifact_uses: list[Any] = []
+    if rows and more:
+        from app.chat.artifact_sources import artifact_uses, read_uses
+        from app.chat.message_parts import extend_tool_history
+
+        preceding, _ = await asyncio.to_thread(
+            agent_conversation_repo().list_messages_before,
+            s.id,
+            before_id=rows[0].id,
+            limit=_BACKWARD_SEED_MESSAGES,
+        )
+        for m in preceding:
+            extend_tool_history(m, seed_tool_calls, seed_tool_results)
+            if getattr(m, "role", None) == "assistant":
+                seed_artifact_uses.extend(read_uses(artifact_uses(getattr(m, "parts", None))))
+    page = await asyncio.to_thread(
+        _message_rows,
+        rows,
+        user,
+        seed_tool_calls,
+        seed_tool_results,
+        seed_artifact_uses=seed_artifact_uses,
+        subject_ref=_artifact_subject_ref(s),
+        stamp_artifacts=False,
+        files_by_turn=await asyncio.to_thread(_files_by_turn, s.id) if s.user_email == user["email"] else {},
+    )
+    body: dict[str, Any] = {
+        "messages": page,
+        "next_cursor": encode_id_cursor(rows[0].id, scope=s.id) if more and rows else None,
+    }
+    if before_id is None:
+        body["agent_post_seq"] = int(getattr(s, "thread_agent_post_seq", 0) or 0)
+    return body
+
+
 @router.get("/sessions/{chat_id}/messages")
 async def list_messages(
     chat_id: str,
@@ -2968,6 +3098,7 @@ async def list_messages(
     # `400 invalid_query` rather than FastAPI's unparseable bare `422`.
     limit: int | None = Query(None, ge=1),
     cursor: str | None = Query(None),
+    direction: Literal["forward", "backward"] = Query("forward"),
     user: dict = Depends(require_chat_access),
 ):
     """This session's messages, oldest first — the route the web client's
@@ -2994,6 +3125,13 @@ async def list_messages(
     repository read per page instead of re-reading the thread each time;
     `ChatRepository.list_messages`' own 500-row default never bounds it,
     because each page asks for exactly `limit + 1`.
+
+    ``direction=backward`` selects from the newest end instead, in the same
+    envelope: the page holds the newest ``limit`` messages (oldest first
+    within the page) and ``next_cursor`` names the page just older, or is
+    null at the start of the conversation. It needs a Postgres app-state
+    backend. A main conversation read without ``limit``/``cursor``/
+    ``direction`` returns the historical bare array like any other.
     """
     check_limit(limit, MESSAGES_MAX_PAGE_SIZE)
     repo = _get_repo(request)
@@ -3002,6 +3140,10 @@ async def list_messages(
         raise HTTPException(404)
     if session_audience.hidden_under_view_as(s, user):
         raise HTTPException(404)
+    if is_agent_thread(s) and not await asyncio.to_thread(main_conversation_runnable, s):
+        raise HTTPException(404)
+    if direction == "backward":
+        return await _backward_page(s, user, cursor=cursor, limit=limit)
     paged = limit is not None or cursor is not None
     if not paged:
         # The historical bare array keeps the repository's own default
@@ -3082,10 +3224,13 @@ async def list_messages(
     # reload's own payload) sees the whole bounded history in one call and
     # does not have this gap.
     page = await asyncio.to_thread(_message_rows, rows, user, stamp_artifacts=False)
-    return {
+    body: dict[str, Any] = {
         "messages": page,
         "next_cursor": encode_id_cursor(rows[-1].id, scope=chat_id) if more and rows else None,
     }
+    if not more:
+        body["agent_post_seq"] = int(getattr(s, "thread_agent_post_seq", 0) or 0)
+    return body
 
 
 @router.delete("/sessions/{chat_id}", status_code=204)
@@ -3098,6 +3243,7 @@ async def archive_session(
     s = repo.get_session(chat_id)
     if s is None or s.user_email != user["email"]:
         raise HTTPException(404)
+    refuse_agent_thread(s)
     # The same rule as `PUT /archived` above — this route archives too, so it
     # must not hide a live sandbox either. Through `_kill_quietly` rather
     # than `_get_manager` so the role-split shapes work here as well: a
@@ -3729,7 +3875,11 @@ async def _deliver_user_msg(
                             # A companion refusal is not a budget: named so
                             # the companion page can say "closed", not
                             # "try again tomorrow".
-                            "reason": "companion_access" if str(exc) == "companion_access_revoked" else "sender_limit",
+                            "reason": {
+                                "companion_access_revoked": "companion_access",
+                                "agent_access_revoked": "agent_access",
+                                "topic_closed": "topic_closed",
+                            }.get(str(exc), "sender_limit"),
                         },
                     )
                 return

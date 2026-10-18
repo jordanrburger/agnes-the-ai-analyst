@@ -149,7 +149,11 @@ final class AgnesCLIClientTests: XCTestCase {
     }
     XCTAssertEqual(runner.capturedCancelCount(), 1, "task cancellation never reached the child")
     runner.cancelAll()  // unblocks the listing if the assertion above failed
-    await assertThrowsErrorAsync(try await listing.value) { _ in }
+    await assertThrowsErrorAsync(try await listing.value) { error in
+      XCTAssertTrue(
+        error is CancellationError,
+        "a cancelled listing must surface as CancellationError, not \(error)")
+    }
   }
 
   func testAgentUsageUsesStableJSONCommandAndDecodesBudget() async throws {

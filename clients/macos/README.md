@@ -1,22 +1,29 @@
 # Agnes for macOS
 
 Agnes for macOS is a native, CLI-backed client that mirrors the web app's
-information architecture. The rail carries four destinations — **Chat**,
-**Chats**, **Library**, and **Agents** — in the web's order and words, plus a
-user card, an onboarding card, and a search field. It uses an already
-configured Agnes CLI on the same Mac; it does not manage accounts, tokens, or
-server configuration itself, though the user menu can drive `agnes auth
-login` / `agnes auth logout` and show who the CLI is currently signed in as.
+end-user surface. The rail follows the web's `_app_rail.html` order and words:
+the brand row (orb, brand name, instance host, search, collapse), **New
+chat**, **Inbox**, **Artifacts**, **Agents**, **Library**, then **Apps** and
+**Wallet** when the account has them, the **Chats** section (pinned, recent
+five, "View all chats"), the Getting started card and the account menu. There
+are no admin surfaces. It uses an already configured Agnes CLI on the same
+Mac; it does not manage accounts, tokens, or server configuration itself,
+though the account menu can drive `agnes auth logout` and Settings can drive
+`agnes auth login`.
 
-Developer surfaces — the one-shot runner, the chat protocol inspector, and
-the raw command-surface list — are **off by default**. They live behind a
-"Show developer tools" switch in Desktop settings (`Cmd+,`) and are meant for
-debugging the CLI protocol, not for everyday use.
+Expert tools — the CLI log, the environment, the chat protocol inspector, the
+one-shot runner and the diagnostics report — are **off by default**. They live
+behind the "Expert mode" switch in Desktop settings (`Cmd+,`) and are meant
+for debugging, not for everyday use.
 
 ## What it demonstrates
 
-- **Chat** — one long-lived `agnes chat --jsonl` process per conversation: an
-  empty state with suggestions, a streamed transcript with tool activity and
+- **Chat** — one long-lived `agnes chat --jsonl` process per conversation: the
+  web's empty state (greeting, orb, lead, composer, suggestion rows with their
+  source), a streamed transcript whose tool calls fold into one "N steps" line
+  per turn (the running step and its seconds while it works), the answer's
+  `sources` block shown as Sources chips and a collapsible Assumptions row
+  with each assumption's origin and why, and
   follow-up chips, a Files drawer, Copy transcript, Copy, Ask again, Stop, file
   upload, and resume of any conversation the CLI reports.
 - **Chats** — every conversation (not just the sidebar's Pinned/Recent slice),
@@ -82,9 +89,10 @@ agnes chat sessions pin|unpin|rename|archive|unarchive|delete <id> --json
 agnes chat sessions files <id> --json
 agnes chat sessions files download <id> <file-id> --to <path>
 agnes chat transcript <id> [--json]
-agnes chat --agent <slug> --jsonl
+agnes chat --help                                   (once per CLI: does it offer --new?)
+agnes chat --agent <slug> --jsonl [--new]           (New chat always passes --new when offered)
 agnes chat --session <session-id> --jsonl
-agnes chat --agent <slug> --once <prompt> --json    (developer mode only)
+agnes chat --agent <slug> --once <prompt> --json    (Expert mode only)
 ```
 
 CLI output is treated as data, never as instructions. The process adapter keeps
@@ -92,8 +100,88 @@ draining both pipes but retains at most 8 MiB stdout and 1 MiB stderr per
 command; an overflow is surfaced as an incomplete/error state instead of
 growing desktop memory without a bound. The app never uses `sh -c`, does not
 interpolate a shell command, and does not log secrets. Raw run JSON (in
-Developer mode) is displayed only for inspection and remains in memory for
+Expert mode) is displayed only for inspection and remains in memory for
 the life of the app process.
+
+### Loading and cancellation
+
+Browse loads are owned by their model, not by the view on screen. A view asks
+`ensureLoaded(executable:)`, keyed by the workspace, the executable and the
+query: an identical request already in flight is joined rather than
+re-spawned, a changed query supersedes the older one (latest wins), and
+navigating away never cancels a load that is already running, so leaving a
+page mid-load no longer surfaces the CLI's `KeyboardInterrupt` exit as an
+error. `refresh(executable:)` is the explicit reload (a button, a filter
+change, a mutation), and `RefreshCoordinator`'s sweeps use
+`refreshSharingInFlight(executable:)`, which joins an identical in-flight load
+instead of racing a second process. Owned loads are cancelled on sign-out, a
+workspace change and quit. `AgnesCLIClient` checks cancellation before it
+spawns and again when the child returns, before it reads the exit status, and
+reports any cancelled call as `CancellationError`; every browse model ignores
+that error without touching its data or its error message. A load cancelled
+or superseded while in flight publishes nothing, even when its CLI call later
+succeeds, and a new Library search term drops the old term's answer at once.
+
+A refresh sweep reads the account first, then runs every other load side by
+side. The composer's agent list is one shared load: until it has arrived, a
+new chat's first message or suggestion waits for it, and "No default agent is
+available yet" appears only once the list has loaded without one.
+
+### Capabilities
+
+The account's `features` object from `agnes whoami --json` is read as one
+tri-state per key (`Capability` / `CapabilityState` in
+`Models/AccountModels.swift`): `on`, `off`, or `unknown` when the key is
+absent because the server predates it. Unknown never means off: a rail entry
+or menu item that opens in the browser stays visible, and a native destination
+whose capability is unknown falls back to its web page (Agents opens `/agents`
+in the browser). The rail's rows and sections are data
+(`Models/RailLayout.swift`), so a later native page replaces a browser row by
+changing its target there.
+
+### Expert mode
+
+With Expert mode on, the rail gets an **Expert** section whose "Expert tools"
+row opens a window with four tabs:
+
+- **CLI log** — the last 200 invocations (and at most 2 MiB): command path,
+  redacted arguments, start time, duration, outcome (running, ok, failed,
+  cancelled, timed out), exit status, the typed error code, stdout byte count
+  and a 2 KiB stderr tail. Prompt text, message bodies, file paths, tokens and
+  any value after a content-carrying flag are replaced with
+  `<redacted:N chars>` before an entry is kept (`Services/CLIRedaction.swift`),
+  including the one-shot runner's prompt. "Capture responses for 5 minutes"
+  keeps the redacted JSON of read commands and turns itself off. Nothing is
+  re-run to show output, and the log is cleared on sign-out and on a
+  workspace change.
+- **Environment** — app version, CLI path and version, server URL and
+  instance id (`agnes status --json`), credential kind, signed-in account,
+  every capability with its tri-state, conversation slots, the last
+  successful load per surface with its staleness, running CLI calls, and a
+  read-only "Check connection" (`agnes status --json` + `agnes whoami
+  --json`, timed).
+- **Chat protocol** — the chat inspector for the open conversation and the
+  one-shot runner, labelled as a real, potentially billable agent run with
+  the user's normal authority.
+- **Diagnostics** — "Copy diagnostics" puts an allowlisted report on the
+  clipboard (`Services/ExpertDiagnostics.swift`): versions, capabilities,
+  outcome counts and recent failures with error codes and durations, ids and
+  email pseudonymized. It never carries prompts, replies, tool data, document
+  bodies, file names, tokens, cookies or signed URL parameters.
+
+Expert tools only read; the one exception is the one-shot runner, which
+starts a real, possibly billable agent run. Expert mode adds no other
+mutation and no arbitrary CLI execution.
+
+### Icon and theme
+
+`scripts/build-app.sh` derives the `.iconset` from `App/AppIcon-1024.png`
+with `sips` and builds `Contents/Resources/AppIcon.icns` with `iconutil`;
+nothing generated is committed. The rail's brand mark is
+`Sources/AgnesDesktop/Resources/AgnesOrb.png`. `Views/AgnesTheme.swift`
+carries the web's paper tokens for light mode and its navy dark palette, each
+colour resolved per appearance; Settings → Appearance picks System (default),
+Light or Dark. Type is the system font at the web's sizes.
 
 ### Minimum CLI version
 
@@ -128,13 +216,17 @@ test suite).
   refuses PATs for these) — an Agents card's Manage / New agent / Delete
   actions (`Views/AgentsView.swift`).
 - Onboarding card: native as a card, but its individual steps open the
-  browser (5.5 `journey`) — the rail's onboarding card and Chat's empty-state
-  doors (`Views/RailView.swift`, `Views/ChatEmptyStateView.swift`,
-  `Vocabulary.Path.howItWorks` / `.howItWorksConnect`).
-- Profile, My connections, My activity, News, How Agnes works (plain web
-  routes) — the user menu (`Views/UserMenuView.swift`).
-- Change password, only when password auth is enabled (5.5) — also the user
-  menu.
+  browser (5.5 `journey`) — the rail's Getting started card
+  (`Views/RailView.swift`, `Vocabulary.Path.howItWorks`).
+- Inbox, Artifacts, Apps and Wallet — rail rows marked with an "opens in
+  browser" glyph until their native pages land (`Models/RailLayout.swift`).
+- Agents, when the server does not report `can_agent_profiles` (an older
+  server) — the same rail row, pointed at `/agents`.
+- Profile, Change password (only with password auth), My connections, What
+  Agnes remembers, My watches, Your artifact agent, My reports, Activity
+  center, Documentation, What's new, News and Take {brand} to your tools
+  (`Vocabulary.Path.howItWorksConnect`) — the account menu
+  (`Views/UserMenuView.swift`, items from `RailLayout.accountMenu`).
 
 **Deferred** (present on the web, absent here):
 
@@ -160,7 +252,7 @@ What the app guarantees, per `docs/cli-chat-jsonl.md`'s client obligations:
 - an unterminated final line is discarded, never parsed — an in-flight turn is
   then resolved locally as `cancelled_locally / unknown`;
 - stderr is drained continuously into a bounded 64 KiB tail, shown in the
-  Developer-mode inspector;
+  Expert-mode inspector;
 - closing the window or quitting cancels an in-flight turn, waits for its
   `TURN_END`, sends `exit`, and waits for the process to exit, escalating to
   SIGTERM and SIGKILL only on a bounded timer. One gate run's real worst case
@@ -174,7 +266,7 @@ What the app guarantees, per `docs/cli-chat-jsonl.md`'s client obligations:
   coordinator's deadline is therefore `2 * worstCase + startupTimeout` plus a
   2s scheduling margin — **~41s** (`TerminationCoordinator.defaultDeadline`,
   every term a named constant, no separately-chosen literal on either side).
-  One-shot runs (Developer mode's One-shot window) get their own, much
+  One-shot runs (Expert mode's One-shot window) get their own, much
   smaller escalation — SIGINT, then bounded SIGTERM/SIGKILL, ~6s worst case
   (`AgentRunShutdownEnvelope.worstCase`) — folded into the same coordinator
   deadline rather than awaited separately and unboundedly. Whichever finishes
@@ -297,7 +389,8 @@ release gate.
    scope, and that every screen then shows "Sign in to Agnes" rather than an
    empty list.
 2. Rail order, labels and the collapsed strip match the web for the same
-   account; Agents is absent for an account without `can_agent_profiles`.
+   account; Agents is absent for an account with `can_agent_profiles` off, and
+   opens in the browser against a server that does not report it.
 3. Library tabs, sections, columns, sort and the Access cell match the web
    row for row for the same account, including a locked row's reason label.
 4. Add and remove a Library row; the web shows the same membership after a
@@ -324,9 +417,14 @@ release gate.
     elsewhere; wait for it to finish."
 13. Copy transcript copies the whole thread, not the capped in-memory
     history.
-14. Turn Developer mode on: the Developer menu, the One-shot run window and
-    the chat inspector appear. Start a run, turn the switch off: the window
-    and its Stop survive until the run ends, the menu does not.
+14. Turn Expert mode on: the Expert menu, the rail's Expert section, the
+    Expert tools window, the One-shot run window and the chat inspector
+    appear. Start a run, turn the switch off: the one-shot window and its
+    Stop survive until the run ends, the menu does not.
+15. Open Library and switch to Chat before it finishes loading: no "exited
+    with status 2" error appears, and Library shows its rows when reopened.
+16. Switch Settings → Appearance between Light and Dark: every window follows,
+    and the rail, chat and composer keep their contrast.
 
 ## Build a local app bundle
 

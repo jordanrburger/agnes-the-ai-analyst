@@ -4695,7 +4695,7 @@ a.news-cta:hover { background: #0056A3; }
 }
 
 .btn-secondary {
-    background-color: color-mix(in srgb, var(--ds-primary) 10%, transparent);
+    background-color: var(--ds-primary-tint);
     color: var(--ds-primary);
     border-width: 1px;
     border-style: solid;

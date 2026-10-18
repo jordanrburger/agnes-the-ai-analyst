@@ -11,7 +11,7 @@ The [Library](/library) is where you see everything your agents can draw on: dat
 
 Open [Library](/library). It has two tabs:
 
-- **Knowledge**: what {{ brand }} *knows*. That means data packages, recipes, your files and artifacts, memory domains and, if your instance has them turned on, hosted apps.
+- **Knowledge**: what {{ brand }} *knows*. That means data packages, recipes, your files and artifacts, memory domains and, if your instance has them turned on, hosted apps and the tables those apps collect.
 - **Capabilities**: what your agents can *do*. That means skills, plugins, agent templates and connections to other systems (see [Skills and plugins](/documentation/skills-and-plugins)).
 
 Use the search box to find something by name or description. Open the **Filter** menu to narrow the list by type or source. Every row opens a detail page.
@@ -56,6 +56,12 @@ Admins grant each package at one of two levels:
 A package marked **Coming soon** is not published yet, so it cannot be copied to your computer until an admin publishes it.
 
 This choice only matters if you work with {{ brand }} from the command line or Claude Code, and it only affects speed, not access. In the web chat, your data is queried on the server either way.
+
+## Tables your apps collect
+
+If your instance runs hosted apps and an app saves what people submit into its own tables, those tables are listed in the [Library](/library) as **App table** rows, next to the data packages. A row shows the table's name, the app it belongs to (select the app to open its page), its description, how many columns and rows it has and who owns it. Search matches the table name, the app name and the column names. `agnes library show data_app_table <table>` prints the columns and their types and an example `agnes query` for the table.
+
+Only the app's owner, its collaborators and admins can see these rows and query these tables. Sharing the app itself does not share its tables, and a person without access sees nothing about them. To give more people the data, ask a package manager to add the table to a data package. You cannot add or remove an App table from your agents' stack, so the row has no **Add to my agents** button.
 
 ## Table detail pages
 
@@ -116,7 +122,7 @@ From a terminal, `agnes collections reindex-folder <collection> <folder or link>
 
 ## Files and the knowledge graph
 
-Files in a collection each have their own page: open the collection in the [Library](/library) and click the file. To get the original file back, exactly as it was uploaded, use the download icon beside it in the collection or the **Download** button on its page; from a terminal, `agnes collections download <collection> <file>` saves it to disk. On instances where documents are read into a knowledge graph, which is usually the case for files that come from a connected source such as SharePoint, the file page has a **Knowledge graph** section showing what the graph learned from that file:
+Files in a collection each have their own page: open the collection in the [Library](/library) and click the file. To get the original file back, exactly as it was uploaded, use the download icon beside it in the collection or the **Download** button on its page; from a terminal, `agnes collections download <collection> <file>` saves it to disk. A file that came in from a connected source such as SharePoint is stored as the Markdown copy Agnes works with, so its button reads **Download Markdown copy**, and next to it **Open in source** opens the original where it lives, in a new tab. The same link sits at the bottom of a file's citation panel in the chat, and the agent gives it when you ask for the file. A file synced before this link was kept gets it the next time the connection lists every folder again (a resync, which an admin starts from [Data sources](/admin/data-sources)) or when its content changes. On instances where documents are read into a knowledge graph, which is usually the case for files that come from a connected source such as SharePoint, the file page has a **Knowledge graph** section showing what the graph learned from that file:
 
 - the things the file mentions (clients, engagements, people and so on, depending on your instance), grouped by type, each with the values this file states
 - the relationships the file states, such as which client an engagement is for

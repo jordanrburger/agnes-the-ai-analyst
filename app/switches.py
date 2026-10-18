@@ -266,6 +266,41 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="personal_memory_capture",
+        config_keys=("features", "personal_memory_capture"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Session analysis proposes notes to each person from what they said about themselves, their work "
+            "and the people they work with, in conversations they typed themselves (web chat and Slack direct "
+            "messages); each note waits for the person on their notes page until they save or dismiss it. "
+            "Requires corporate memory, session "
+            "analysis and chat user memory to be on, and a Postgres-backed instance. Off: no personal note is "
+            "proposed; notes already saved stay."
+        ),
+    ),
+    Switch(
+        name="agent_memory_capture",
+        config_keys=("features", "agent_memory_capture"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "What session analysis finds people teaching a named agent in its conversations also waits as a "
+            "note in that agent's notebook for its owner to approve; a note meant for everyone still goes to "
+            "the organisation's review, marked with the agent it came from. Requires corporate memory and agent "
+            "profiles, and a Postgres-backed instance. Off: what people teach named agents goes only to the "
+            "organisation's review, as before."
+        ),
+    ),
+    Switch(
         name="chat_durable_turns",
         config_keys=("features", "chat_durable_turns"),
         env_var="",
@@ -1510,6 +1545,84 @@ SWITCHES: tuple[Switch, ...] = (
             "agent's parked items and the changes it judged unimportant arrive as one Agnes notification that "
             "links to the personal agent page. Off: no digest is composed or delivered and parked items wait. "
             "Only has an effect while `personal_artifact_agent` is on."
+        ),
+    ),
+    Switch(
+        name="agent_conversations",
+        config_keys=("features", "agent_conversations_enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Agent conversations: each person has one main conversation per agent, reached from "
+            "`agnes chat <agent>` and `/api/v1/agents/{agent_id}/conversation`, that keeps its full "
+            "history and renews its sandbox between turns when a runtime limit is reached. Off: every "
+            "agent chat is a new, separate session as before and the conversation routes answer "
+            "`409 agent_conversations_disabled`. Postgres only. Turn on only once every gateway, API "
+            "process and worker runs a release that carries it."
+        ),
+    ),
+    Switch(
+        name="agent_topics",
+        config_keys=("features", "agent_topics_enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Agent topics: besides the main conversation, a person can keep several topics with an agent, "
+            "each with its own history and unread mark, and the agent can post into a topic or open a new one "
+            "with its `post_to_conversation` tool, also from schedules, triggers and delegation. A resolved "
+            "topic is closed and hidden, and the agent never posts into a closed one. Needs `agent_conversations`. "
+            "Off: topic routes answer `409 agent_topics_disabled`, existing topics are hidden and cannot be "
+            "written to and the tool is not offered to new sessions. Postgres only. Turn on only once every "
+            "gateway, API process and worker runs a release that carries it."
+        ),
+    ),
+    Switch(
+        name="standing_instructions",
+        config_keys=("features", "standing_instructions_enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            'Standing instructions: lasting preferences a person gives an agent ("from now on answer in '
+            'Czech"), kept per person and agent, applied in every run of that agent for that person and '
+            "shown and edited in Agnes. An agent records one the moment the person says it, in a chat the "
+            "person types themselves; `/remember <text>` "
+            "does the same without a model. The agent's owner may share their own with everyone who uses the "
+            "agent. A person's personal artifact agent rules become standing instructions on the first read "
+            "after turning this on; while on, the old rule routes and tools refuse changes. Off: nothing is "
+            "recorded or applied and personal artifact agent rules work as before. Postgres only. Turn on "
+            "only once every gateway, API process and worker runs a release that carries it."
+        ),
+    ),
+    Switch(
+        name="chat_channels",
+        config_keys=("features", "chat_channels_enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Team conversations with a shared agent (Chat Channels): a team keeps one conversation space with "
+            "one agent, several lasting threads, and the agent answers only when a member who may run it "
+            "@mentions it. The agent uses only data every member may read, fixed when the channel is created; "
+            "answers appear once finished and checked against the current members, and whoever @mentions the "
+            "agent pays for the answer. Memory, standing instructions and agent writes are not available in "
+            "channels. Needs `agent_conversations`. Off: channel routes answer `404 chat_channels_disabled`, "
+            "running channel turns are cancelled and nothing is deleted. Postgres only. Turn on only once every "
+            "gateway, API process and worker runs a release that carries it."
         ),
     ),
     Switch(

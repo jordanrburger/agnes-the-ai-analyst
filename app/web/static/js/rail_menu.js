@@ -728,9 +728,25 @@
 
   window.AgnesRailUnread = { sync: syncUnreadBadge, wire: wireUnreadRefresh, label: bellLabel };
 
+  function wireAgentUnreadDot() {
+    var toggle = document.getElementById("rail-collapse-toggle");
+    if (!toggle) return;
+    var base = toggle.getAttribute("aria-label") || "";
+    var suffix = " \u2014 unread agent messages";
+    document.addEventListener("agnes:agent-conversations-updated", function (event) {
+      var rows = (event.detail && event.detail.rows) || [];
+      var groups = (event.detail && event.detail.channels) || [];
+      var unread = rows.some(function (row) { return row.unread; }) ||
+        groups.some(function (group) { return (group.channels || []).some(function (c) { return c.unread > 0; }); });
+      toggle.classList.toggle("has-agent-unread", unread);
+      toggle.setAttribute("aria-label", unread && base.indexOf(suffix) === -1 ? base + suffix : base);
+    });
+  }
+
   function start() {
     init();
     wireUnreadRefresh(window, document);
+    wireAgentUnreadDot();
   }
 
   if (document.readyState === "loading") {

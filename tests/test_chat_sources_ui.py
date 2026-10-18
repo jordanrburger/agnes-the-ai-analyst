@@ -506,7 +506,7 @@ def test_the_client_knows_every_kind_the_server_can_send():
     assumption origins."""
     import re as _re
 
-    from app.chat.sources import CLAIM_KINDS, DERIVED_KINDS, VERIFIABLE_KINDS
+    from app.chat.sources import CLAIM_KINDS, DERIVED_KINDS, RECORD_KINDS, VERIFIABLE_KINDS
 
     js = _read(CHAT_JS)
     label = _re.search(r"const _CLAIM_LABEL = \{(.*?)\};", js, _re.DOTALL)
@@ -517,7 +517,7 @@ def test_the_client_knows_every_kind_the_server_can_send():
     # deliberately have none.
     icon = _re.search(r"const _CLAIM_ICON = \{(.*?)\};", js, _re.DOTALL)
     assert icon
-    assert set(_re.findall(r"(\w+):", icon.group(1))) == set(VERIFIABLE_KINDS | DERIVED_KINDS)
+    assert set(_re.findall(r"(\w+):", icon.group(1))) == set(VERIFIABLE_KINDS | DERIVED_KINDS | RECORD_KINDS)
 
 
 # ── the assumptions row opens closed ───────────────────────────────────────

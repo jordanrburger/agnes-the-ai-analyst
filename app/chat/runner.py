@@ -257,10 +257,17 @@ _READ_ONLY_AGNES_MCP_TOOLS = frozenset(
         "collection_get",
         "collections_list",
         "collections_search",
+        "data_app_collaborators",
+        "data_app_deployment_get",
+        "data_app_deployments_list",
+        "data_app_files_list",
         "data_app_get",
         "data_app_logs",
+        "data_app_readiness",
+        "data_app_secrets_list",
         "data_app_share_get",
         "data_app_tables_list",
+        "data_app_usage",
         "data_apps_list",
         "describe",
         "disk_info",
@@ -339,12 +346,20 @@ _READ_ONLY_FOUNDATION_MCP_TOOLS = frozenset(
         "content_system_check",
         "content_system_get",
         "content_system_list",
+        "data_app_collaborators",
+        "data_app_deployment_get",
+        "data_app_deployments_list",
+        "data_app_files_list",
         "data_app_get",
         "data_app_logs",
+        "data_app_readiness",
+        "data_app_secrets_list",
         "data_app_share_get",
         "data_app_tables_list",
+        "data_app_usage",
         "data_apps_list",
         "decision_get",
+        "decision_requests_list",
         "decisions_list",
         "describe",
         "design_system_get",
@@ -415,7 +430,14 @@ _AUTO_APPROVAL_SHADOWED_BY: tuple[str, ...] = ()
 
 
 def _reserved_mcp_server_names() -> frozenset[str]:
-    return frozenset({_AGNES_MCP_SERVER_NAME, _FOUNDATION_MCP_SERVER_NAME, "agnes-delegation", _WALLET_MCP_SERVER_NAME})
+    return frozenset(
+        {
+            _AGNES_MCP_SERVER_NAME,
+            _FOUNDATION_MCP_SERVER_NAME,
+            "agnes-delegation",
+            _WALLET_MCP_SERVER_NAME,
+        }
+    )
 
 
 def _mcp_config_files(workdir: Path) -> list[Path]:
@@ -523,6 +545,17 @@ _MANDATE_AUTHORIZED_TOOLS = frozenset(
 
 def _mandate_authorized_tool(tool_name: str) -> bool:
     return not _AUTO_APPROVAL_SHADOWED_BY and tool_name in _MANDATE_AUTHORIZED_TOOLS
+
+
+_POSTING_TOOLS = frozenset(
+    f"mcp__{server}__{tool}"
+    for server in (_AGNES_MCP_SERVER_NAME, _FOUNDATION_MCP_SERVER_NAME)
+    for tool in ("post_to_conversation", "remember_standing_instruction")
+)
+
+
+def _posting_tool_ungated(tool_name: str) -> bool:
+    return not _AUTO_APPROVAL_SHADOWED_BY and tool_name in _POSTING_TOOLS
 
 
 def _mcp_tool_display_name(tool_name: str) -> str:
@@ -747,6 +780,7 @@ def _tool_runs_ungated(tool_name: str) -> bool:
         classify_tool(tool_name) in (ToolGate.UNGATED, ToolGate.ELSEWHERE)
         or _mcp_tool_is_read_only(tool_name)
         or _mandate_authorized_tool(tool_name)
+        or _posting_tool_ungated(tool_name)
     )
 
 
@@ -1504,7 +1538,12 @@ class ApprovalGate:
         (`data_app_delete_draft`, `data_app_deploy`, `pull`, …) ran without
         the confirmation its own contract asks for.
         """
-        if _mcp_tool_is_read_only(tool_name) or _mandate_authorized_tool(tool_name):
+        action_mode = _action_mode_active()
+        if (
+            _mcp_tool_is_read_only(tool_name)
+            or (not action_mode and _mandate_authorized_tool(tool_name))
+            or _posting_tool_ungated(tool_name)
+        ):
             return {}
         arguments = _args_preview(tool_input)
         display = _mcp_tool_display_name(tool_name)
@@ -1518,7 +1557,7 @@ class ApprovalGate:
                 # Keyed on tool + arguments, mirroring the Bash path's exact-
                 # command key: approving one delete must not pre-approve the
                 # next one with different arguments.
-                session_key=f"{tool_name} {arguments}",
+                session_key="" if action_mode else f"{tool_name} {arguments}",
                 copy=_MCP_COPY,
                 tool_use_id=tool_use_id,
                 arguments=tool_input if isinstance(tool_input, dict) else None,
@@ -4363,35 +4402,14 @@ async def _consume_turn(
         if isinstance(result, list):
             result = " ".join(item.get("text", "") if isinstance(item, dict) else str(item) for item in result)
         frame = {
-                "type": "tool_result",
-                "id": block.tool_use_id,
-                # Dedicated pairing key: the manager's frame envelope
-                # (frame_seq.stamp_frame) OVERWRITES ``id`` with
-                # ``chat_id:seq`` before fan-out, so the UI can never pair
-                # tool_call↔tool_result via ``id`` — every tool block was
-                # stuck on "running…" forever. ``tool_use_id`` survives the
-                # stamp untouched.
-                "tool_use_id": block.tool_use_id,
-                # The tool NAME, same value as the paired tool_call's `tool`
-                # (the id lives in `tool_use_id`, above). Left out when this
-                # process never saw the call, never filled with the id.
-                "tool": tool_names_by_id.get(block.tool_use_id),
-                "result": result,
-                # Pairing clock for the manager's `chat.tool_call` duration:
-                # the difference between this and the call frame's stamp is
-                # the tool's real wall time, measured HERE where both frames
-                # are born, so nothing the manager does in between (a slow
-                # sink, a busy pump) can leak into it. Monotonic, this
-                # process only — meaningless on its own, never compared
-                # across processes.
-                "emitted_at": time.monotonic(),
-                # The SDK already knows whether the tool failed; forwarding it
-                # spares the client a guess. Without this the UI fell back to
-                # sniffing the payload for a leading "error"/"traceback", so a
-                # real failure whose text starts anywhere else ("Catalog Error:
-                # Table … does not exist") rendered with a success tick.
-                "is_error": bool(getattr(block, "is_error", False)),
-            }
+            "type": "tool_result",
+            "id": block.tool_use_id,
+            "tool_use_id": block.tool_use_id,
+            "tool": tool_names_by_id.get(block.tool_use_id),
+            "result": result,
+            "emitted_at": time.monotonic(),
+            "is_error": bool(getattr(block, "is_error", False)),
+        }
         if frame["tool"] is None:
             del frame["tool"]
         _emit(frame)

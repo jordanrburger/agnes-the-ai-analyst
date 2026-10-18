@@ -129,6 +129,29 @@ final class ChatModelTests: XCTestCase {
 
   // MARK: connection
 
+  func testNewChatAsksForAFreshSessionWhenTheCLIOffersIt() async {
+    let cli = ChatTestCLI()
+    cli.chatHelp = "  --new   opens a fresh session instead."
+    let freshRunner = FakeChatSessionRunner()
+    runner = freshRunner
+    model = ChatModel(
+      runnerFactory: { freshRunner }, cli: cli,
+      executableLocator: { .success(URL(fileURLWithPath: "/tmp/agnes")) })
+
+    await connect()
+
+    XCTAssertEqual(model.lastLaunch?.arguments, ["chat", "--agent", "bot", "--jsonl", "--new"])
+  }
+
+  func testAResumedAgentConversationIsNeverReportedDeletedOnTheWeb() async {
+    await connect(sessionLine(id: "main_1", resumed: true))
+
+    model.reconcileSelectedConversation(with: [])
+
+    XCTAssertNil(model.deletedElsewhereNotice)
+    XCTAssertTrue(model.isConnected)
+  }
+
   func testOpenNewLaunchesWithTheAgentFlagNeverAPositionalSlug() async {
     await connect()
     XCTAssertEqual(

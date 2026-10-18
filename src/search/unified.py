@@ -264,6 +264,7 @@ def unified_search(
     chunk_hits: Optional[List[Dict[str, Any]]] = None,
     glossary_visible: Optional[Callable[[Dict[str, Any]], bool]] = None,
     knowledge_hits: Optional[List[Dict[str, Any]]] = None,
+    decision_hits: Optional[List[Dict[str, Any]]] = None,
     k: int = 10,
 ) -> List[Dict[str, Any]]:
     """Fan the query out over all sources and return one ranked list.
@@ -326,6 +327,7 @@ def unified_search(
 
     knowledge_bucket = [dict(h) for h in knowledge_hits or []]
     buckets.append(knowledge_bucket)
+    buckets.append([dict(h) for h in decision_hits or []])
     buckets.append(_table_scores(query, tables)[:k] if tables else [])
 
     # Same cap, same reason, for the semantic buckets: a _minmax-normalized

@@ -67,7 +67,12 @@ export function blockOf(block: FeaturePageBlock): ProseDocBlock {
         })),
       }
     case 'diagram':
-      return { kind: 'diagram', source: block.mermaid, caption: block.caption || undefined }
+      return {
+        kind: 'diagram',
+        source: block.mermaid,
+        title: block.title || undefined,
+        caption: block.caption || undefined,
+      }
     case 'screenshot':
       return {
         kind: 'screenshot',

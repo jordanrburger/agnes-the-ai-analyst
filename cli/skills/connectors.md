@@ -29,6 +29,7 @@ The `_meta` table must have columns:
    import duckdb
    from pathlib import Path
 
+
    def run(output_dir: str, table_configs: list[dict], **kwargs):
        output = Path(output_dir)
        data_dir = output / "data"

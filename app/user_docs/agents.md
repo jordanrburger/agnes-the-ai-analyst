@@ -335,6 +335,12 @@ the tools their own groups may use. From the command line:
 `agnes agent sign-ins <agent> --mine <connection>`, `--only-me <connection>`
 or `--each-person <connection>`.
 
+## One lasting conversation
+
+Where your administrator has turned it on, you keep one lasting conversation
+with each agent instead of starting a new chat every time. See
+[Talking to an agent in one conversation](/documentation/agent-conversations).
+
 ## Your personal artifact agent
 
 If your administrator has turned on the personal artifact agent for you, you
@@ -360,7 +366,11 @@ email arrives as before. If your agent is paused or its allowance for the month
 is used up at that moment, you get the usual notice and the agent leaves that
 mention or share alone, also after it resumes.
 
-To tell it what matters to you, chat with it and ask: "tell me when the pricing
+Where your administrator has turned on
+[standing instructions](/documentation/standing-instructions), your rules are
+standing instructions instead: the agent records what you ask at once and there
+is nothing to confirm. Otherwise, to tell it what matters to you, chat with it
+and ask: "tell me when the pricing
 artifact changes". It proposes the rule and you see the exact wording. The rule
 only takes effect when you confirm it yourself, outside the chat: run
 `agnes personal-agent rules` to list your rules and the proposals waiting for
@@ -394,12 +404,13 @@ settings. Everything in a digest is checked against what you can read each time
 you open it: something you lost access to is only counted as no longer
 available. If the agent left alone a change you wanted to hear about, press
 **Report a missed change** next to it, or run `agnes personal-agent missed
-EVENT_ID`; `agnes personal-agent digests` lists them. Set the digest time and
-time zone on the same page (clear a field to go back to the instance default),
-with `agnes artifact follow settings --digest-time 11:00 --timezone
-Europe/Prague` (`default` instead of a value goes back to the instance default),
-or just tell your agent in a chat, for example "send me the digest at 11": it
-changes the setting after you approve the change. Asking what your settings are,
+EVENT_ID`; `agnes personal-agent digests` lists them. Set the digest time on
+the same page and pick the time zone from the list (choose the instance default
+to go back to it), with `agnes artifact follow settings --digest-time 11:00
+--timezone Europe/Prague` (`default` instead of a value goes back to the
+instance default), or just tell your agent in a chat, for example "send me the
+digest at 11 Prague time": it works out the time zone, tells you which one it
+picked and changes the setting after you approve the change. Asking what your settings are,
 such as "what is my digest time?", needs no approval. The same works for following:
 "stop following the Q3 pricing artifact" makes the agent find it, ask which one
 you mean if several match, and unfollow it after you approve; it is not followed
@@ -434,23 +445,44 @@ on [What Agnes remembers about you](/me/memories). See
 
 **Who a note reaches.** Every note records whose run wrote it.
 
-- Your own runs use every note in the notebook, whoever wrote it.
+- Your own runs use the notes you shared and the notes your own runs wrote. A
+  note a colleague's run wrote does not reach your runs until you share it; you
+  still see it in the notebook and can share it.
 - A colleague you shared the agent with gets the notes their own runs wrote,
   plus the notes you shared. Notes from your runs or from other colleagues' runs
   do not reach them.
+- A conversation with more than one person in it gets only the notes you
+  shared.
 - Share a note with `agnes agent memory share <slug> <memory-id>` once you have
   checked that it holds nothing a colleague should not see; a shared note
   reaches everyone who runs the agent, like its instructions.
-  `agnes agent memory unshare` takes it back. Sharing a note needs a
-  Postgres-backed instance; without one, colleagues get none of the notebook.
+  `agnes agent memory unshare` takes it back. Agent notebooks need a
+  Postgres-backed instance.
 - A note from before this rule counts as written by whoever had the
   conversation it came from, and a note with no conversation counts as yours.
-- A scheduled run runs as you, so it uses the whole notebook.
+- A scheduled run runs as you, so it uses the notes you shared and your own.
+- An admin can open an agent's notebook and sees only the notes you shared,
+  never the notes kept for one person. Nobody but you can open your default
+  agent's notebook; an admin sees only how many notes you have and can erase
+  them.
 - In a Slack channel bound to the agent, replies are posted in the thread and
   everyone in the channel reads them, so a channel conversation uses only the
   notes you shared — even when you are the one who mentions it.
 - A conversation reads the notebook when it starts, so sharing or unsharing a
   note reaches a colleague's next conversation, not one already running.
+
+**What your agents are taught.** When your organization has turned it on,
+{{ brand }} also learns from conversations with the agents you own and keeps
+what it learns with that agent: a correction someone made, a definition someone
+taught it. Each one waits as a note in the agent's notebook for you to approve,
+with the date of the conversation it came from, and once approved every run of
+the agent uses it. It waits even when the agent's mode is `auto`, for now. You
+see the note itself, never who said it. A note meant for the whole
+organization, with no personal details in it, also goes to your organization's
+review, marked with the agent it came from, so a note nobody approves here is
+not lost. Delete a note and it is not proposed again. Conversations
+with your own default chat are not affected, a Slack channel thread teaches the
+agent nothing, and an agent whose mode is `off` keeps nothing.
 
 Other agents have no memory page yet (your default agent's notes are on What Agnes remembers about you): you review them, and see the current mode
 (`agnes agent show <slug>`), with the CLI commands below. The listing shows who
