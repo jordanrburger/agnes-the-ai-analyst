@@ -1291,6 +1291,7 @@
           { id: 'delete', label: 'Delete', danger: true, run: function () { deleteAgent(id, { confirm: true }); } }
         );
       }
+      if (!actions.length) { slot.hidden = true; return; }
       slot.appendChild(window.chatRowMenu.trigger({
         label: slot.getAttribute('data-ag-menu-name') || 'this agent',
         actions: actions,
