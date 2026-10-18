@@ -4,12 +4,6 @@ competition" community section.
 
 **Identity.** Every read keys on ``users.id``, same rule as
 ``app/services/usage_stats.py`` and ``app/api/me_stats.py``.
-
-**Governance.** Nothing here reads or returns prompt text, session titles, or
-a per-session row for anyone but the caller. Counts are
-operational telemetry (``src/observability/content_policy.py`` draws exactly
-that line); there is no text to export, so ``observability.content_export``
-is not consulted here.
 """
 
 from __future__ import annotations
@@ -395,22 +389,6 @@ def _team_stats(name: str, member_ids: list[str], activity_by_user: dict[str, di
 
 
 def build_activity_leaderboard(current_user_id: str, period_days: int) -> dict | None:
-    """Returns ``None`` when the ``activity_leaderboard`` switch is off — the
-    caller must not render the section at all in that case, not even a
-    placeholder. Otherwise returns one of three states:
-
-    - ``"unavailable"`` — a read failed; no totals or rankings are shown.
-      Deliberately distinct from ``"empty"``: a read failure is not the same
-      claim as "no one has been active".
-    - ``"empty"`` — no user has any session in the selected period.
-    - ``"ready"`` — ``rows`` (the leaderboard, with the caller's own row
-      always present even when outside the top 10) and ``teams`` (every
-      non-system group's roll-up, plus a synthetic "No team" bucket for
-      anyone in zero groups).
-
-    Teams are the instance's non-system ``user_groups``; a person in several
-    groups counts toward each, and "No team" catches everyone in none.
-    """
     from app.switches import switch_value
 
     if not switch_value("activity_leaderboard"):
