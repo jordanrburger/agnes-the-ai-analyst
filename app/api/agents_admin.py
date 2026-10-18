@@ -1515,7 +1515,7 @@ def _cascade_delete_agent_resources(agent_id: str) -> None:
     is logged and skipped rather than aborting the cascade (an orphaned
     blob under a deleted agent's `agent-artifacts/{session_id}/...` prefix
     is a cheap, non-sensitive leak; leaving the agent half-deleted because
-    one blob's DELETE 5xx'd is worse). The `agent_artifacts` / `agent_memories`
+    one blob's DELETE 5xx'd is worse). The `agent_artifacts` / `memory_items`
     row deletes themselves are NOT best-effort — those are ordinary DB
     statements on the same connection/transaction discipline as the rest of
     this route.

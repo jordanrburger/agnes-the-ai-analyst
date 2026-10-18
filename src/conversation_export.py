@@ -6,7 +6,7 @@ capped, aimed at "what did this cost and where does it burn". This export
 is the opposite shape: one COMPLETE record per conversation, assembled
 on-instance from what the instance already keeps (``chat_sessions``,
 ``chat_messages``, ``llm_calls``, ``chat_message_feedback``,
-``agent_memories``), for "why are the answers bad, at scale".
+``memory_items``), for "why are the answers bad, at scale".
 
 Four functions, kept pure of any repository/HTTP concern so they are
 testable without a database:
@@ -109,7 +109,7 @@ class ConversationExportRepoBundle:
     ``sessions``/``messages``/``calls``/``feedback``/``memories`` are the
     PG repositories this feature reads (``chat_session_repo()``,
     ``chat_message_repo()``, ``llm_calls_repo()``,
-    ``chat_message_feedback_repo()``, ``agent_memories_repo()``); ``users``
+    ``chat_message_feedback_repo()``, ``memory_notes_repo()``); ``users``
     resolves an owner's ``user_id`` from their ``user_email`` (only
     ``get_by_email`` is called). Kept as a plain bundle rather than five
     separate keyword arguments so a test can hand in five small fakes and
@@ -546,7 +546,7 @@ def build_conversation_record(
     for the ``cost_status='transcript'`` fallback). ``calls`` is the
     session's merged ``llm_calls`` totals+statuses, or ``None`` when no
     ledger row exists for it. ``feedback``/``memories`` are the raw
-    ``chat_message_feedback``/``agent_memories`` rows for this session.
+    ``chat_message_feedback``/``memory_items`` rows for this session.
     """
     if content_mode not in CONTENT_MODES:
         raise ValueError(f"content_mode must be one of {CONTENT_MODES}, got {content_mode!r}")

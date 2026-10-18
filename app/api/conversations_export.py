@@ -4,7 +4,7 @@
 An evaluation-corpus pull, not telemetry: one COMPLETE record per chat
 session (see ``src/conversation_export.py`` for the shape), built
 on-instance from ``chat_sessions``/``chat_messages``/``llm_calls``/
-``chat_message_feedback``/``agent_memories`` — data the instance already
+``chat_message_feedback``/``memory_items`` — data the instance already
 keeps, never truncated the way a span's content is.
 
 **Postgres-only** (A3 PG-first ratchet): the export reads ``llm_calls`` and

@@ -45,10 +45,7 @@ collides with the main one). A session the main walk already delivered in
 the SAME run is skipped here -- its feedback (whatever existed at query
 time) was already read into that record by the same bulk
 ``feedback.list_for_sessions`` call every record build uses. Memory-status
-changes (``agent_memories``) are NOT covered by this sweep: that table has
-no single ``updated_at`` column -- only
-``created_at``/``activated_at``/``archived_at`` -- so there is no one
-timestamp to sweep on without a migration, out of scope for this fix.
+changes are NOT covered by this sweep.
 
 **The aux sweep's watermark is a keyset position too, capped but
 resumable.** :func:`session_ids_updated_between` is capped at

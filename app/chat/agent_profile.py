@@ -38,7 +38,7 @@ and swallowed.
    read side of agent memory; the write side is the remember tool (V1c
    Task 4).
 
-   **Precedence note (important):** ``agent_memories_repo().list_active``
+   **Precedence note (important):** ``memory_notes_repo().list_active``
    returns memories newest-first, and ``select_in_budget`` consumes them
    in that order, packing as many as fit under ``_MEMORY_BUDGET_CHARS``.
    A memory's "active" status therefore does NOT guarantee it is actually
@@ -1103,7 +1103,7 @@ def record_snapshot(session_id: str, agent_row: dict, caller_email: str | None =
 
 def select_in_budget(memories: list[dict], max_chars: int) -> tuple[list[dict], list[dict]]:
     """Split ``memories`` — assumed already newest-first, the order
-    ``agent_memories_repo().list_active`` returns — into ``(in_budget,
+    ``memory_notes_repo().list_active`` returns — into ``(in_budget,
     shadowed)`` by a cumulative character budget on each memory's
     ``content``.
 

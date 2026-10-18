@@ -8,12 +8,10 @@ Mirrors:
   - ``idempotency_keys``         (src/db.py, v100)
   - ``agent_webhooks``           (src/db.py, v101)
   - ``agent_artifacts``          (src/db.py, v101)
-  - ``agent_memories``           (src/db.py, v102)
   - ``agent_schedules``          (src/db.py, v120)
 
 and the Alembic migrations ``migrations/versions/0048_agents_v101.py`` /
 ``migrations/versions/0048_agent_webhooks_artifacts_v101.py`` /
-``migrations/versions/0050_agent_memories_v103.py`` /
 ``migrations/versions/0068_agent_schedules_v120.py``. This is the schema
 foundation for agent profiles + agent-as-API
 (docs/superpowers/specs/2026-07-21-agent-profiles-and-agent-api-design.md);
@@ -230,39 +228,6 @@ class AgentArtifact(Base):
         DateTime(timezone=True), server_default=text("CURRENT_TIMESTAMP"), nullable=True
     )
     turn_id: Mapped[str | None] = mapped_column(String, nullable=True)
-
-
-class AgentMemory(Base):
-    """Per-agent private memory notebook entry (agent-api V1c). ``status``
-    lifecycle is ``pending -> active -> archived``; ``owner_user_id`` is
-    denormalized off ``agent_id`` for cheap owner-scoped listing."""
-
-    __tablename__ = "agent_memories"
-
-    id: Mapped[str] = mapped_column(String, primary_key=True)
-    agent_id: Mapped[str] = mapped_column(String, nullable=False)
-    owner_user_id: Mapped[str] = mapped_column(String, nullable=False)
-    content: Mapped[str] = mapped_column(Text, nullable=False)
-    source_session_id: Mapped[str | None] = mapped_column(String, nullable=True)
-    #: The chat turn / message this memory was written from (migration
-    #: 0117, design 2026-09-08 §3.5) — filled by `remember` from
-    #: `chat:turn:{session_id}` at write time. Postgres-only (A3): the
-    #: frozen DuckDB backend has no matching columns and drops both values.
-    source_turn_id: Mapped[str | None] = mapped_column(String, nullable=True)
-    source_message_id: Mapped[str | None] = mapped_column(String, nullable=True)
-    origin: Mapped[str | None] = mapped_column(String, nullable=True)
-    reason: Mapped[str | None] = mapped_column(String, nullable=True)
-    replaces_id: Mapped[str | None] = mapped_column(String, nullable=True)
-    status: Mapped[str] = mapped_column(String, server_default=text("'pending'"), nullable=False)
-    created_at: Mapped[datetime | None] = mapped_column(
-        DateTime(timezone=True), server_default=text("CURRENT_TIMESTAMP"), nullable=True
-    )
-    activated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
-    archived_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
-    written_by_user_id: Mapped[str | None] = mapped_column(String, nullable=True)
-    shared_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
-    client: Mapped[str | None] = mapped_column(String, nullable=True)
-    client_session_id: Mapped[str | None] = mapped_column(String, nullable=True)
 
 
 class AgentSchedule(Base):
