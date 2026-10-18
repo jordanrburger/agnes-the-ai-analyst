@@ -889,3 +889,43 @@ def test_validation_tolerates_target_superset(duckdb_with_audit_rows, pg_with_sc
 # sources, but a dedicated orphan test can't be constructed: DuckDB enforces the
 # group_id → user_groups FK at insert time, so a dangling group_id cannot be
 # seeded through a normal INSERT the way an untyped resource_id_table orphan can.
+
+
+def test_a_duckdb_cutover_moves_notebook_notes_into_memory_items(tmp_path, pg_with_schema):
+    import sqlalchemy as sa
+
+    from scripts.migrate_duckdb_to_pg import run_all
+    from src.db import _ensure_schema
+    from src.repositories.agents import AgentsRepository
+
+    duck_conn = duckdb.connect(str(tmp_path / "src.duckdb"))
+    _ensure_schema(duck_conn)
+    agents = AgentsRepository(duck_conn)
+    agents.create(id="dflt", owner_user_id="u1", name="Default", slug="default-u1", is_default=True,
+                  memory_write_mode="off")
+    agents.create(id="named", owner_user_id="u1", name="Helper", slug="helper")
+    duck_conn.execute(
+        "INSERT INTO agent_memories (id, agent_id, owner_user_id, content, status) VALUES "
+        "('m1', 'dflt', 'u1', 'Litres.', 'active'), ('m2', 'named', 'u1', 'Use EUR.', 'archived'), "
+        "('m3', 'gone', 'u1', 'Lost.', 'active')"
+    )
+
+    reports = run_all(duck_conn, pg_with_schema, only=["agents", "agent_memories"])
+    assert next(r for r in reports if r["table"] == "agent_memories")["notes_moved"] == 2
+    with pg_with_schema.connect() as conn:
+        rows = conn.execute(
+            sa.text(
+                "SELECT i.id, i.status, r.scope, r.statement FROM memory_items i "
+                "JOIN memory_item_revisions r ON r.item_id = i.id AND r.revision = 1 ORDER BY i.id"
+            )
+        ).all()
+        mode = conn.execute(sa.text("SELECT mode FROM user_memory_settings WHERE user_id = 'u1'")).scalar_one()
+    assert [tuple(r) for r in rows] == [
+        ("m1", "active", "user:u1", "Litres."),
+        ("m2", "retired", "agent:named/user:u1", "Use EUR."),
+    ]
+    assert mode == "off"
+
+    again = run_all(duck_conn, pg_with_schema, only=["agents", "agent_memories"])
+    assert next(r for r in again if r["table"] == "agent_memories")["notes_moved"] == 0
+    duck_conn.close()
