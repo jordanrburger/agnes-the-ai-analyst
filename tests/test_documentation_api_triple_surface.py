@@ -3370,6 +3370,10 @@ _EXEMPT: dict[str, str] = {
         "admin reads open knowledge questions grouped from memory signals; CLI only "
         "(agnes admin memory questions list), never MCP: an agent never curates (spec §7)"
     ),
+    "/api/memory/open-questions/{question_id}": (
+        "admin reads one open knowledge question with its history, Topics and paraphrases; CLI only "
+        "(agnes admin memory questions show), never MCP: an agent never curates (spec §7)"
+    ),
     "/api/memory/open-questions/{question_id}/answer": (
         "admin answers an open knowledge question as a memory signal; CLI only, never MCP (spec §7)"
     ),

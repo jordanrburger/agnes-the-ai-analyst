@@ -1005,9 +1005,14 @@ proposal, and an item's evidence list leaves it out for curators.
 
 ### Open knowledge questions
 
-An open knowledge question gathers the `knowledge_missing` memory signals of
-the current signals prompt version whose subject is the same once case and
-spacing are ignored. Signals are read by kind, never by the improvement
+An open knowledge question gathers the `knowledge_missing` memory signals
+whose subject is the same once case and spacing are ignored. Its history
+carries across signals prompt versions: each conversation counts with the
+signals of the newest prompt version that captured it (the highest complete
+`memory_signal_captures` version), so a prompt bump neither resets a question
+nor counts a re-read conversation twice, and a re-read that no longer finds
+the question drops that conversation from it. Each question reports its
+signals per prompt version (`versions`). Signals are read by kind, never by the improvement
 agent's consumption watermark, so a conversation the agent already processed
 still counts. A question has no state until it is decided:
 
@@ -1020,19 +1025,32 @@ still counts. A question has no state until it is decided:
 - **Reopen** clears the decision.
 
 A decision stores the conversations it considered. The question is open again
-(`reopened`) as soon as a conversation outside that set asks it; re-analysing
-a conversation the decision already saw does not reopen it, even though its
-signals are rewritten. There is no grouping by meaning: two different
-wordings of one question show as two rows.
+(`reopened`) as soon as a conversation outside that set asks it in a signal
+recorded after the decision; re-analysing a conversation the decision already
+saw does not reopen it, even though its signals are rewritten, and older
+history that joins a question on a prompt bump does not either.
+
+Questions are not merged by meaning, but they are related through
+Conversation Topics (`session_conversation_paths`). Each question lists the
+Conversation Topics its conversations fall in, with the number of
+conversations in each (`topics`, most first), so a question that keeps coming
+back in one Topic shows it. Two questions are **paraphrases** when their
+conversations share a dominant Conversation Topic and their subjects overlap
+on content words (`lexical_score` of at least 0.5); paraphrases form groups,
+and each question lists the others (`paraphrases`). Each question keeps its
+own key and decision: the group is for reading, never a rewrite. With no
+taxonomy yet, `topics` and `paraphrases` are empty.
 
 Routes (admin only, person credential, Postgres-only):
-`GET /api/memory/open-questions`, `POST /api/memory/open-questions/{id}/answer`,
+`GET /api/memory/open-questions`, `GET /api/memory/open-questions/{id}` (one
+question with every conversation behind it and its paraphrase group's
+counts), `POST /api/memory/open-questions/{id}/answer`,
 `PUT /api/memory/open-questions/{id}/dismissal` and `DELETE` on the same path.
-CLI: `agnes admin memory questions list [--all] | answer <id> --answer "…" |
+CLI: `agnes admin memory questions list [--all] | show <id> | answer <id> --answer "…" |
 dismiss <id> [--note …] | reopen <id>`. Audit actions:
 `memory.open_question_answered`, `memory.open_question_dismissed`,
-`memory.open_question_reopened`; the list is audited as
-`memory.signals_browse`.
+`memory.open_question_reopened`; the list and the single question are
+audited as `memory.signals_browse`.
 
 ### Other additions
 

@@ -14,16 +14,26 @@ QUESTION_DISMISSED = "dismissed"
 QUESTION_DECISIONS = (QUESTION_ANSWERED, QUESTION_DISMISSED)
 
 
+def question_key_sql(column: str) -> str:
+    return f"lower(regexp_replace(btrim({column}), '\\s+', ' ', 'g'))"
+
+
 _SIGNALS = (
-    "SELECT source, thread_id, user_id, subject, conversation_end, created_at, "
-    "lower(regexp_replace(btrim(subject), '\\s+', ' ', 'g')) AS k FROM memory_signals "
-    "WHERE signal_kind = 'knowledge_missing' AND prompt_version = :pv AND withdrawn_at IS NULL"
+    "SELECT ms.source, ms.thread_id, ms.user_id, ms.subject, ms.conversation_end, ms.created_at, ms.prompt_version, "
+    f"{question_key_sql('ms.subject')} AS k FROM memory_signals ms "
+    "WHERE ms.signal_kind = 'knowledge_missing' AND ms.prompt_version <= :pv AND ms.withdrawn_at IS NULL "
+    "AND ms.prompt_version = coalesce((SELECT max(c.prompt_version) FROM memory_signal_captures c "
+    "WHERE c.source = ms.source AND c.thread_id = ms.thread_id AND c.status = 'complete' "
+    "AND c.prompt_version <= :pv), ms.prompt_version)"
+)
+_UNCONSIDERED = (
+    "EXISTS (SELECT 1 FROM s WHERE s.k = g.k AND s.created_at > q.decided_at AND NOT "
+    "(q.considered_threads @> jsonb_build_array(s.source || '/' || s.thread_id)))"
 )
 _OPEN_COUNT = sa.text(
     f"WITH s AS ({_SIGNALS}), g AS (SELECT DISTINCT k FROM s) "
     "SELECT count(*) FROM g LEFT JOIN memory_open_questions q ON q.question_key = g.k "
-    "WHERE q.question_key IS NULL OR EXISTS (SELECT 1 FROM s WHERE s.k = g.k AND NOT "
-    "(q.considered_threads @> jsonb_build_array(s.source || '/' || s.thread_id)))"
+    f"WHERE q.question_key IS NULL OR {_UNCONSIDERED}"
 )
 _GROUPS = sa.text(
     f"WITH s AS ({_SIGNALS}), "
@@ -32,17 +42,31 @@ _GROUPS = sa.text(
     "count(DISTINCT user_id) AS distinct_users, count(DISTINCT (source, thread_id)) AS conversations, "
     "min(created_at) AS first_seen_at, max(created_at) AS last_seen_at FROM s GROUP BY k), "
     "d AS (SELECT g.*, q.status AS decided_status, q.decided_by, q.decided_at, q.answer_signal_id, q.note, "
-    "q.question_key IS NOT NULL AND EXISTS (SELECT 1 FROM s WHERE s.k = g.k AND NOT "
-    "(q.considered_threads @> jsonb_build_array(s.source || '/' || s.thread_id))) AS reopened "
+    f"q.question_key IS NOT NULL AND {_UNCONSIDERED} AS reopened "
     "FROM g LEFT JOIN memory_open_questions q ON q.question_key = g.k) "
     "SELECT d.*, (SELECT coalesce(jsonb_agg(x), '[]'::jsonb) FROM (SELECT s.source, s.thread_id, "
-    "s.conversation_end FROM s WHERE s.k = d.k ORDER BY s.created_at DESC LIMIT 3) x) AS samples "
+    "s.conversation_end FROM s WHERE s.k = d.k ORDER BY s.created_at DESC LIMIT 3) x) AS samples, "
+    "(SELECT coalesce(jsonb_object_agg(v.prompt_version, v.n), '{}'::jsonb) FROM (SELECT s.prompt_version, "
+    "count(*) AS n FROM s WHERE s.k = d.k GROUP BY s.prompt_version) v) AS versions "
     "FROM d WHERE (:include_decided OR d.decided_status IS NULL OR d.reopened) "
     "AND (CAST(:question_id AS text) IS NULL OR d.question_id = :question_id) "
     "ORDER BY d.distinct_users DESC, d.last_seen_at DESC, d.question_id LIMIT :limit"
 )
 _THREADS = sa.text(
     f"WITH s AS ({_SIGNALS}) SELECT DISTINCT source || '/' || thread_id AS thread FROM s WHERE k = :k ORDER BY 1"
+)
+_TOPICS = sa.text(
+    f"WITH s AS ({_SIGNALS}) SELECT s.k, p.topic_id, p.topic_name, "
+    "count(DISTINCT (s.source, s.thread_id)) AS conversations FROM s "
+    "JOIN session_conversation_paths p ON p.source = s.source AND p.thread_id = s.thread_id "
+    "WHERE p.topic_id IS NOT NULL AND s.k = ANY(:keys) GROUP BY s.k, p.topic_id, p.topic_name "
+    "ORDER BY s.k, conversations DESC, p.topic_id"
+)
+_CONVERSATIONS = sa.text(
+    f"WITH s AS ({_SIGNALS}) SELECT s.k, s.source, s.thread_id, s.user_id, s.conversation_end, s.created_at, "
+    "s.prompt_version, p.topic_id, p.topic_name FROM s "
+    "LEFT JOIN session_conversation_paths p ON p.source = s.source AND p.thread_id = s.thread_id "
+    "WHERE s.k = ANY(:keys) ORDER BY s.created_at DESC, s.source, s.thread_id"
 )
 
 
@@ -61,6 +85,20 @@ class MemoryOpenQuestionsPgRepository:
     def count_open(self, prompt_version: int) -> int:
         with self._engine.connect() as conn:
             return int(conn.execute(_OPEN_COUNT, {"pv": prompt_version}).scalar() or 0)
+
+    def conversations(self, question_keys: Sequence[str], *, prompt_version: int) -> list[dict[str, Any]]:
+        if not question_keys:
+            return []
+        params = {"pv": prompt_version, "keys": list(question_keys)}
+        with self._engine.connect() as conn:
+            return [dict(r._mapping) for r in conn.execute(_CONVERSATIONS, params)]
+
+    def topics(self, question_keys: Sequence[str], *, prompt_version: int) -> list[dict[str, Any]]:
+        if not question_keys:
+            return []
+        params = {"pv": prompt_version, "keys": list(question_keys)}
+        with self._engine.connect() as conn:
+            return [dict(r._mapping) for r in conn.execute(_TOPICS, params)]
 
     def threads(self, question_key: str, *, prompt_version: int) -> list[str]:
         with self._engine.connect() as conn:

@@ -26,9 +26,11 @@ def open_world(pg_engine_with_schema, monkeypatch, tmp_path):
     return pg_engine_with_schema
 
 
-def _signal(engine, subject, user, thread, minutes_ago=0):
+def _signal(engine, subject, user, thread, minutes_ago=0, version=None):
     from src.repositories import memory_signals_repo
     from src.session_analysis.record import SIGNALS_PROMPT_VERSION
+
+    version = SIGNALS_PROMPT_VERSION if version is None else version
 
     rows = [
         {
@@ -49,18 +51,29 @@ def _signal(engine, subject, user, thread, minutes_ago=0):
         source="chat",
         thread_id=thread,
         conversation_end=datetime(2026, 10, 1, tzinfo=UTC),
-        prompt_version=SIGNALS_PROMPT_VERSION,
+        prompt_version=version,
         rows=rows,
     )
     with engine.begin() as conn:
         conn.execute(
             sa.text(
                 "UPDATE memory_signals SET created_at = now() - make_interval(mins => :m) "
-                "WHERE source = 'chat' AND thread_id = :t"
+                "WHERE source = 'chat' AND thread_id = :t AND prompt_version = :v"
             ),
-            {"m": minutes_ago, "t": thread},
+            {"m": minutes_ago, "t": thread, "v": version},
         )
     return rows
+
+
+def _captured(engine, thread, version):
+    with engine.begin() as conn:
+        conn.execute(
+            sa.text(
+                "INSERT INTO memory_signal_captures (source, thread_id, prompt_version, status, attempts, updated_at) "
+                "VALUES ('chat', :t, :v, 'complete', 1, now()) ON CONFLICT DO NOTHING"
+            ),
+            {"t": thread, "v": version},
+        )
 
 
 def test_signals_with_one_wording_group_with_distinct_users(open_world):
@@ -153,3 +166,86 @@ def test_decided_questions_do_not_crowd_out_open_ones(open_world):
     assert [q.subject for q in list_open_questions(include_decided=False, limit=1)] == [
         "Is the fiscal year July to June?"
     ]
+
+
+def test_history_carries_across_prompt_versions_without_counting_a_reread_twice(open_world):
+    from src.corporate_memory.open_questions import dismiss_open_question, list_open_questions
+    from src.session_analysis.record import SIGNALS_PROMPT_VERSION as current
+
+    subject = "Do trainee hours count toward utilization?"
+    _signal(open_world, subject, "u1", "old-only", 90, version=current - 1)
+    _signal(open_world, subject, "u2", "reread", 80, version=current - 1)
+    _signal(open_world, subject, "u2", "reread", 5)
+    (question,) = list_open_questions(include_decided=False, limit=50)
+    assert (question.conversations, question.signals) == (2, 2)
+    assert question.versions == {str(current - 1): 1, str(current): 1}
+
+    _captured(open_world, "old-only", current)
+    (question,) = list_open_questions(include_decided=False, limit=50)
+    assert question.conversations == 1
+
+    dismiss_open_question(question.question_id, actor_id="admin1", note=None)
+    _signal(open_world, subject, "u3", "history", 120, version=current - 1)
+    assert list_open_questions(include_decided=False, limit=50) == []
+
+
+def _topic_world(groups):
+    from src.repositories import session_facets_repo, session_topics_repo
+    from src.session_analysis.taxonomy import MatchPolicy
+
+    def vec(*head):
+        return [*head, *([0.0] * (384 - len(head)))]
+
+    centroids = {1: vec(0.9, 0.1), 2: vec(0.1, 0.9)}
+    now = datetime(2026, 10, 1, tzinfo=UTC)
+    for threads in groups.values():
+        for thread in threads:
+            session_facets_repo().upsert(
+                {"source": "chat", "thread_id": thread, "extracted_at": now, "model": "m", "prompt_version": 1,
+                 "task_label": "x", "conversation_end": now}
+            )
+    topics = session_topics_repo()
+    topics.start_run("run-1", created_at=now, random_seed=1, n_init=1, embedding_model="m", embedding_version=1)
+    topics.complete_run(
+        "run-1",
+        topics=[
+            {"topic_id": t, "size": len(threads), "centroid": centroids[t], "mean_distance": 0.1,
+             "medoid_source": "chat", "medoid_thread_id": threads[0], "provisional_name": f"topic {t}",
+             "is_misc": False}
+            for t, threads in groups.items()
+        ],
+        assignments=[
+            {"source": "chat", "thread_id": thread, "topic_id": t, "distance": 0.1, "assigned_by": "fit",
+             "assigned_at": now}
+            for t, threads in groups.items()
+            for thread in threads
+        ],
+        k=len(groups),
+        n_conversations=sum(len(v) for v in groups.values()),
+        mean_distance=0.1,
+        completed_at=now,
+        match_policy=MatchPolicy(),
+    )
+
+
+def test_paraphrases_merge_through_a_shared_conversation_topic(open_world):
+    from src.corporate_memory.open_questions import OpenQuestionError, get_open_question, list_open_questions
+
+    _topic_world({1: ["a1", "a2", "a3"], 2: ["b1"]})
+    _signal(open_world, "Do trainee hours count toward utilization?", "u1", "a1", 30)
+    _signal(open_world, "Do trainee hours count toward utilization?", "u2", "a2", 25)
+    _signal(open_world, "Should utilization count trainee hours?", "u3", "a3", 20)
+    _signal(open_world, "Do trainee hours count for bonuses?", "u4", "b1", 10)
+    questions = {q.subject: q for q in list_open_questions(include_decided=False, limit=50)}
+    main = questions["Do trainee hours count toward utilization?"]
+    paraphrase = questions["Should utilization count trainee hours?"]
+    elsewhere = questions["Do trainee hours count for bonuses?"]
+    assert main.paraphrases == [paraphrase.question_id] and elsewhere.paraphrases == []
+    assert [t["conversations"] for t in main.topics] == [2]
+
+    detail = get_open_question(main.question_id)
+    assert {c["thread_id"] for c in detail.conversations} == {"a1", "a2"}
+    assert (detail.group_conversations, detail.group_distinct_users) == (3, 3)
+    with pytest.raises(OpenQuestionError) as missing:
+        get_open_question("0" * 16)
+    assert missing.value.code == "question_not_found"

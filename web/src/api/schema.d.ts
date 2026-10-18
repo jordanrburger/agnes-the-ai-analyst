@@ -21963,6 +21963,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/memory/open-questions/{question_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Memory Open Question
+         * @description One open knowledge question with its full history: every conversation behind it across signals prompt
+         *     versions (newest first, at most 200) with the prompt version that read it and its Conversation Topic, the
+         *     Conversation Topics it recurs in, and the paraphrases it is merged with. Paraphrases are questions whose
+         *     conversations share a dominant Conversation Topic and whose wording overlaps; `paraphrase_group` counts the
+         *     whole group. Admin only; `404 question_not_found` for an unknown id.
+         */
+        get: operations["get_memory_open_question_api_memory_open_questions__question_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/memory/open-questions/{question_id}/answer": {
         parameters: {
             query?: never;
@@ -49150,10 +49174,43 @@ export interface components {
             /** Answer */
             answer: string;
         };
+        /** OpenQuestionConversationOut */
+        OpenQuestionConversationOut: {
+            /** Conversation End */
+            conversation_end: string | null;
+            /** Prompt Version */
+            prompt_version: number;
+            /** Source */
+            source: string;
+            /** Thread Id */
+            thread_id: string;
+            /** Topic Id */
+            topic_id: string | null;
+            /** Topic Name */
+            topic_name: string | null;
+        };
+        /** OpenQuestionDetailOut */
+        OpenQuestionDetailOut: {
+            /** Conversations */
+            conversations: components["schemas"]["OpenQuestionConversationOut"][];
+            paraphrase_group: components["schemas"]["OpenQuestionGroupOut"];
+            question: components["schemas"]["OpenQuestionOut"];
+        };
         /** OpenQuestionDismissIn */
         OpenQuestionDismissIn: {
             /** Note */
             note?: string | null;
+        };
+        /** OpenQuestionGroupOut */
+        OpenQuestionGroupOut: {
+            /** Conversations */
+            conversations: number;
+            /** Distinct Users */
+            distinct_users: number;
+            /** Question Ids */
+            question_ids: string[];
+            /** Signals */
+            signals: number;
         };
         /** OpenQuestionListResponse */
         OpenQuestionListResponse: {
@@ -49178,6 +49235,8 @@ export interface components {
             last_seen_at: string | null;
             /** Note */
             note: string | null;
+            /** Paraphrases */
+            paraphrases: string[];
             /** Question Id */
             question_id: string;
             /** Reopened */
@@ -49193,6 +49252,12 @@ export interface components {
             status: "open" | "answered" | "dismissed";
             /** Subject */
             subject: string;
+            /** Topics */
+            topics: components["schemas"]["OpenQuestionTopicOut"][];
+            /** Versions */
+            versions: {
+                [key: string]: number;
+            };
         };
         /** OpenQuestionSampleOut */
         OpenQuestionSampleOut: {
@@ -49202,6 +49267,15 @@ export interface components {
             source: string;
             /** Thread Id */
             thread_id: string;
+        };
+        /** OpenQuestionTopicOut */
+        OpenQuestionTopicOut: {
+            /** Conversations */
+            conversations: number;
+            /** Topic Id */
+            topic_id: string;
+            /** Topic Name */
+            topic_name: string | null;
         };
         /** OtlpExportStatus */
         OtlpExportStatus: {
@@ -102436,6 +102510,53 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["OpenQuestionListResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_memory_open_question_api_memory_open_questions__question_id__get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                question_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OpenQuestionDetailOut"];
                 };
             };
             /** @description Not authenticated */

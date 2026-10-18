@@ -453,6 +453,32 @@ def questions_list(
         _echo_question(row)
 
 
+@questions_app.command("show")
+def questions_show(question_id: str, as_json: bool = typer.Option(False, "--json")):
+    """Show one open knowledge question: its history across prompt versions, Topics, paraphrases and conversations."""
+    resp = api_get(f"/api/memory/open-questions/{question_id}")
+    if resp.status_code != 200:
+        _fail(resp, "show open knowledge question")
+    body = resp.json()
+    if as_json:
+        _echo_json(body)
+        return
+    question = body["question"]
+    _echo_question(question)
+    versions = ", ".join(f"v{version}={n}" for version, n in sorted(question["versions"].items()))
+    typer.echo(f"  signals by prompt version: {versions or 'none'}")
+    for topic in question["topics"]:
+        typer.echo(f"  topic {topic['topic_id']}  conversations={topic['conversations']}  {topic['topic_name'] or ''}")
+    group = body["paraphrase_group"]
+    if question["paraphrases"]:
+        typer.echo(
+            f"  paraphrases: {', '.join(question['paraphrases'])}  (group: people={group['distinct_users']} "
+            f"conversations={group['conversations']})"
+        )
+    for row in body["conversations"]:
+        typer.echo(f"  {row['source']}/{row['thread_id']}  v{row['prompt_version']}  {row['conversation_end'] or ''}")
+
+
 @questions_app.command("answer")
 def questions_answer(question_id: str, answer: str = typer.Option(..., "--answer")):
     """Answer an open knowledge question; the answer goes to review as a proposal after the next improvement run."""

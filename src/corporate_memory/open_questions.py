@@ -6,6 +6,7 @@ from datetime import datetime
 from typing import Any
 
 from src.corporate_memory.explicit_capture import prepare_statement
+from src.corporate_memory.retrieval import lexical_score
 from src.repositories import memory_open_questions_repo, memory_signals_repo
 from src.repositories.improvement_proposals_pg import normalise_statement
 from src.repositories.memory_open_questions_pg import QUESTION_ANSWERED, QUESTION_DISMISSED
@@ -13,6 +14,9 @@ from src.repositories.memory_signals_pg import ORIGIN_OPEN_QUESTION
 from src.session_analysis.record import SIGNALS_PROMPT_VERSION
 
 QUESTION_OPEN = "open"
+PARAPHRASE_SCORE = 0.5
+PARAPHRASE_POOL = 1000
+DETAIL_CONVERSATIONS = 200
 
 
 class OpenQuestionError(Exception):
@@ -39,6 +43,18 @@ class OpenQuestion:
     decided_at: datetime | None = None
     answer_signal_id: str | None = None
     note: str | None = None
+    versions: dict[str, int] = field(default_factory=dict)
+    topics: list[dict[str, Any]] = field(default_factory=list)
+    paraphrases: list[str] = field(default_factory=list)
+
+
+@dataclass
+class OpenQuestionDetail:
+    question: OpenQuestion
+    conversations: list[dict[str, Any]]
+    group_signals: int
+    group_distinct_users: int
+    group_conversations: int
 
 
 def _question(row: dict[str, Any]) -> OpenQuestion:
@@ -60,14 +76,100 @@ def _question(row: dict[str, Any]) -> OpenQuestion:
         decided_at=row["decided_at"],
         answer_signal_id=row["answer_signal_id"],
         note=row["note"],
+        versions={str(version): int(n) for version, n in (row.get("versions") or {}).items()},
     )
+
+
+def _topics_by_key(keys: list[str]) -> dict[str, list[dict[str, Any]]]:
+    by_key: dict[str, list[dict[str, Any]]] = {}
+    for row in memory_open_questions_repo().topics(keys, prompt_version=SIGNALS_PROMPT_VERSION):
+        by_key.setdefault(row["k"], []).append(
+            {"topic_id": row["topic_id"], "topic_name": row["topic_name"], "conversations": int(row["conversations"])}
+        )
+    return by_key
+
+
+def paraphrase_groups(questions: list[OpenQuestion]) -> dict[str, list[OpenQuestion]]:
+    parent = {q.question_key: q.question_key for q in questions}
+
+    def root(key: str) -> str:
+        while parent[key] != key:
+            parent[key] = parent[parent[key]]
+            key = parent[key]
+        return key
+
+    by_topic: dict[str, list[OpenQuestion]] = {}
+    for question in questions:
+        if question.topics:
+            by_topic.setdefault(question.topics[0]["topic_id"], []).append(question)
+    for members in by_topic.values():
+        for i, left in enumerate(members):
+            for right in members[i + 1 :]:
+                if lexical_score(left.subject, right.subject) >= PARAPHRASE_SCORE:
+                    parent[root(left.question_key)] = root(right.question_key)
+    groups: dict[str, list[OpenQuestion]] = {}
+    for question in questions:
+        groups.setdefault(root(question.question_key), []).append(question)
+    return {q.question_key: groups[root(q.question_key)] for q in questions}
+
+
+def _enrich(questions: list[OpenQuestion]) -> dict[str, list[OpenQuestion]]:
+    pool_rows = memory_open_questions_repo().groups(
+        prompt_version=SIGNALS_PROMPT_VERSION, include_decided=True, limit=PARAPHRASE_POOL
+    )
+    pool = {row["k"]: _question(row) for row in pool_rows}
+    for question in questions:
+        pool.setdefault(question.question_key, question)
+    topics = _topics_by_key(list(pool))
+    for question in pool.values():
+        question.topics = topics.get(question.question_key, [])
+    groups = paraphrase_groups(list(pool.values()))
+    for question in questions:
+        question.topics = pool[question.question_key].topics
+        question.paraphrases = sorted(
+            other.question_id for other in groups[question.question_key] if other.question_key != question.question_key
+        )
+    return groups
 
 
 def list_open_questions(*, include_decided: bool, limit: int) -> list[OpenQuestion]:
     rows = memory_open_questions_repo().groups(
         prompt_version=SIGNALS_PROMPT_VERSION, include_decided=include_decided, limit=limit
     )
-    return [_question(row) for row in rows]
+    questions = [_question(row) for row in rows]
+    _enrich(questions)
+    return questions
+
+
+def get_open_question(question_id: str) -> OpenQuestionDetail:
+    question = _find(question_id)
+    group = _enrich([question])[question.question_key]
+    ids = {member.question_key: member.question_id for member in group}
+    rows = memory_open_questions_repo().conversations(list(ids), prompt_version=SIGNALS_PROMPT_VERSION)
+    seen: set[tuple[str, str]] = set()
+    own = []
+    for row in rows:
+        if row["k"] == question.question_key and (row["source"], row["thread_id"]) not in seen:
+            seen.add((row["source"], row["thread_id"]))
+            own.append(row)
+    own = own[:DETAIL_CONVERSATIONS]
+    return OpenQuestionDetail(
+        question=question,
+        conversations=[
+            {
+                "source": row["source"],
+                "thread_id": row["thread_id"],
+                "conversation_end": row["conversation_end"],
+                "prompt_version": int(row["prompt_version"]),
+                "topic_id": row["topic_id"],
+                "topic_name": row["topic_name"],
+            }
+            for row in own
+        ],
+        group_signals=len(rows),
+        group_distinct_users=len({row["user_id"] for row in rows if row["user_id"]}),
+        group_conversations=len({(row["source"], row["thread_id"]) for row in rows}),
+    )
 
 
 def _find(question_id: str) -> OpenQuestion:
