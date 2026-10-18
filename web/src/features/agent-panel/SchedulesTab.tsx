@@ -11,6 +11,7 @@ import {
   Timestamp,
 } from '../../patterns'
 import { toast } from '../../patterns/toast'
+import { ApiError } from '../../api/errors'
 import type { AgentSchedulesApi } from '../agent-schedules/api'
 import { nextRunState } from '../agent-schedules/nextRunState'
 import { TERMINAL_RUN_STATUSES, runOutcomeMessage } from '../agent-schedules/runs'
@@ -21,7 +22,8 @@ const SCHEDULES_KEY = ['agent-schedules'] as const
 const REFRESH_MS = 60_000
 const POLL_FIRST_MS = 1500
 const POLL_MS = 3000
-const POLL_MAX_TRIES = 60
+const POLL_FAST_TRIES = 60
+const POLL_SLOW_MS = 30_000
 const ACTIVE_REFRESH_MS = 5000
 
 interface LiveRun {
@@ -29,6 +31,7 @@ interface LiveRun {
   status: string
   sessionId: string | null
   at: string | null
+  stale?: boolean
 }
 
 const RUN_STATUS_LABEL: Record<string, string> = {
@@ -55,7 +58,8 @@ function effectiveLive(s: ScheduleRow, live: LiveRun | undefined): LiveRun | und
 }
 
 function lastRunView(s: ScheduleRow, live: LiveRun | undefined) {
-  if (live) return { status: live.status, sessionId: live.sessionId, at: live.at }
+  if (live)
+    return { status: live.status, sessionId: live.sessionId, at: live.at, unknown: live.stale }
   if (s.last_run)
     return {
       status: s.last_run.status,
@@ -70,6 +74,12 @@ function lastRunView(s: ScheduleRow, live: LiveRun | undefined) {
 function LastRunLine({ schedule, live }: { schedule: ScheduleRow; live: LiveRun | undefined }) {
   const view = lastRunView(schedule, live)
   if (!view) return <p className="tw:text-sm tw:text-muted-foreground">Hasn’t run yet.</p>
+  if ('unknown' in view && view.unknown)
+    return (
+      <p className="tw:flex tw:flex-wrap tw:items-center tw:gap-2 tw:text-sm" aria-live="polite">
+        <span>Running · status unknown</span>
+      </p>
+    )
   if (view.status === null)
     return (
       <p className="tw:flex tw:flex-wrap tw:items-center tw:gap-2 tw:text-sm">
@@ -245,8 +255,11 @@ export function SchedulesTab({
           [s.id]: { runId, status: 'queued', sessionId: null, at: new Date().toISOString() },
         }))
         void (async () => {
-          for (let tries = 0; tries < POLL_MAX_TRIES; tries += 1) {
-            await sleep(tries === 0 ? POLL_FIRST_MS : POLL_MS)
+          for (let tries = 0; ; tries += 1) {
+            if (tries === POLL_FAST_TRIES) put({ stale: true })
+            await sleep(
+              tries === 0 ? POLL_FIRST_MS : tries < POLL_FAST_TRIES ? POLL_MS : POLL_SLOW_MS,
+            )
             if (!alive.current) return
             const run = await api.getRun(slug, runId).catch(() => null)
             if (!run || !alive.current) continue
@@ -254,6 +267,7 @@ export function SchedulesTab({
               status: run.status,
               sessionId: run.session_id ?? null,
               at: run.started_at ?? undefined,
+              stale: tries >= POLL_FAST_TRIES,
             })
             if (TERMINAL_RUN_STATUSES.has(run.status)) {
               const outcome = runOutcomeMessage(s.name, run)
@@ -262,15 +276,17 @@ export function SchedulesTab({
               return
             }
           }
-          if (alive.current)
-            setLiveRuns((now) =>
-              Object.fromEntries(Object.entries(now).filter(([id]) => id !== s.id)),
-            )
         })()
       }
       return invalidate()
     },
-    onError: (e: Error) => toast('Could not start run: ' + e.message, 'error'),
+    onError: (e: Error) => {
+      if (e instanceof ApiError && e.status === 409) {
+        toast('This schedule is already running.', 'success')
+        return invalidate()
+      }
+      toast('Could not start run: ' + e.message, 'error')
+    },
   })
 
   if (query.isPending) return <StateView state="loading" message="Loading schedules…" />
