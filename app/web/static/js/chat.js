@@ -6323,7 +6323,7 @@ function _agentIdentityMeta(meta) {
     ...meta,
     agent_name: name,
     agent_initials: (row && row.agent_initials) || (agent && agent.initials) || "",
-    agent_is_default: !!(agent && agent.is_default),
+    agent_is_default: !!((row && row.is_default) || (agent && agent.is_default)),
   };
 }
 

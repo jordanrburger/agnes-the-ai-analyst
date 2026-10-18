@@ -62,7 +62,7 @@ Open the conversation's menu in the header and choose **Open as a separate chat*
 
 ## The agent panel
 
-Choose the agent's name in the conversation header to open the agent panel beside the conversation. You can also open it without a conversation, from the menu of an agent's card in [Agents](/agents). Its **About** tab shows what the agent does, who owns it and what it can reach. What you see depends on your relation to the agent:
+Choose the agent's name in the conversation header, or the conversation menu item **Agent panel**, to open the agent panel beside the conversation. You can also open it without a conversation, from the menu of an agent's card in [Agents](/agents). Its **About** tab shows what the agent does, who owns it and what it can reach. What you see depends on your relation to the agent:
 
 - If it is your agent, you also get a link to the agent builder and the names of the team channels you belong to with it; any other channels are only counted. For your artifact agent there is a link to its settings page too.
 - If the agent was shared with you, you see its details and what it can reach, and nothing of the owner's schedules, notes or other people's activity.
