@@ -5484,12 +5484,12 @@ class ChatManager:
         if cancelled_run is not None:
             raise AgentRunCancelled(session.id, cancelled_run)
         handoff = self._foreign_runtime_ref(session)
-        if (self._action_resume_rejected(session) and handoff is None) or getattr(session, "channel_thread_id", None):
-            await self._destroy_old_sandbox(session)
-            self._repo.clear_sandbox_ref(session.id)
-            return await self._spawn_live(session)
         if handoff is not None:
             await self._handoff_from_foreign_runtime(session, previous=handoff)
+            self._repo.clear_sandbox_ref(session.id)
+            return await self._spawn_live(session)
+        if self._action_resume_rejected(session) or getattr(session, "channel_thread_id", None):
+            await self._destroy_old_sandbox(session)
             self._repo.clear_sandbox_ref(session.id)
             return await self._spawn_live(session)
         if not self._is_current_protocol(session):

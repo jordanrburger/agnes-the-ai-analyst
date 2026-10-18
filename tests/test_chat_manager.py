@@ -8199,6 +8199,40 @@ def test_handoff_to_the_engine_releases_the_docker_sandbox_and_queues_the_histor
     asyncio.run(run())
 
 
+def test_a_channel_seat_moved_to_the_engine_releases_its_docker_sandbox_before_respawning(tmp_path, monkeypatch):
+    async def run():
+        import dataclasses
+
+        monkeypatch.setenv("DATA_DIR", str(tmp_path / "data"))
+        mgr = _make_pause_manager(tmp_path)
+        mgr._provider = _EngineShapedProvider()
+        session = mgr._repo.create_session(user_email="seat@example.test", surface=Surface.WEB)
+        mgr._repo.set_sandbox_ref(session.id, sandbox_id=f"agnes-chatsbx-{session.id[:8]}-cafef00d", runner_pid=0)
+        released: list[str] = []
+        destroyed: list[str] = []
+
+        async def fake_release(sess):
+            released.append(sess.sandbox_id)
+
+        async def fake_destroy(sess):
+            destroyed.append(sess.sandbox_id)
+
+        monkeypatch.setattr(mgr, "_release_foreign_docker_sandbox", fake_release)
+        monkeypatch.setattr(mgr, "_destroy_old_sandbox", fake_destroy)
+        monkeypatch.setattr(
+            mgr, "_prepare_channel_session_dir", lambda sess: mgr._workdir_mgr.prepare_session_dir(sess.user_email, sess.id)
+        )
+        row = dataclasses.replace(mgr._repo.get_session(session.id), channel_thread_id="thread-1")
+
+        live = await mgr._resume_from_row(row)
+        assert live is not None
+        assert released == [f"agnes-chatsbx-{session.id[:8]}-cafef00d"]
+        assert destroyed == []
+        await mgr.kill(session.id, reason="test_done")
+
+    asyncio.run(run())
+
+
 def test_harvested_outputs_are_restored_only_on_the_first_spawn_after_a_handoff(tmp_path, monkeypatch):
     """A plain docker spawn never writes into the sandbox-owned session dir
     from the host; only the spawn that follows an engine→docker handoff
