@@ -1531,6 +1531,36 @@
       "evidence": "Models/RailLayout.swift accountMenu"
     },
     {
+      "id": "desktop.app_download",
+      "title": "Download and update the macOS app",
+      "current": "browser",
+      "intent": "browser",
+      "sources": {
+        "rail": [
+          "/how-it-works"
+        ],
+        "cli": [
+          "desktop download"
+        ],
+        "switches": [
+          "desktop_app_download"
+        ],
+        "docs": [
+          "macos-app"
+        ],
+        "openapi": [
+          "GET /api/desktop/macos/latest",
+          "GET /desktop/macos/{sha256}/{filename}"
+        ],
+        "paths": [
+          "app/api/desktop_artifacts.py",
+          "app/web/templates/how_it_works.html"
+        ]
+      },
+      "evidence": "PR #4800: the download is a section of How it works, which the desktop account menu opens in the browser",
+      "note": "A native update notice (comparing the running version with GET /api/desktop/macos/latest) would make this native."
+    },
+    {
       "id": "home",
       "title": "Home and dashboard pages",
       "current": "missing",
