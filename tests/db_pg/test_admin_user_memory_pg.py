@@ -81,7 +81,10 @@ def test_an_admin_sees_counts_and_erases_one_users_personal_memory_completely(wo
     assert client.get("/api/admin/users/nobody/memory/summary", headers=world["admin"]).status_code == 404
 
     assert client.delete("/api/admin/users/analyst1/memory", headers=world["admin"]).status_code == 204
-    assert _leftovers() == dict.fromkeys(_leftovers(), 0)
+    assert _leftovers() == {**dict.fromkeys(_leftovers(), 0), "user_memory_settings": 1}
+    from app.chat.user_memory import personal_mode
+
+    assert personal_mode("analyst1") == "propose"
     from tests._notebook import note
 
     assert note("admins-agent", "shared1")["content"] == "Shared by the owner."

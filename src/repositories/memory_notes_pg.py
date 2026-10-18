@@ -18,6 +18,7 @@ NOTE_KINDS = (KIND_USER, KIND_AGENT, KIND_AGENT_USER)
 STATUS_RETIRED = "retired"
 STATUS_ARCHIVED = "archived"
 NOTE_SIGNAL_ORIGINS = ("personal_capture", "agent_capture")
+PERSONAL_SIGNAL_ORIGINS = ("personal_capture", "personal_decline")
 
 _PROVENANCE_COLUMNS = (
     "origin",
@@ -404,6 +405,12 @@ class MemoryNotesPgRepository:
                 scope = Scope(KIND_AGENT_USER, agent_id=item.scope_agent_id, user_id=str(writer))
             if str(scope) != str(Scope(item.scope_kind, user_id=item.scope_user_id, agent_id=item.scope_agent_id)):
                 self._add_revision(conn, item, now=now, scope=str(scope))
+            if not shared:
+                conn.execute(
+                    sa.update(_revisions)
+                    .where(_revisions.c.item_id == id, _revisions.c.scope == f"agent:{item.scope_agent_id}")
+                    .values(scope=str(scope))
+                )
             conn.execute(
                 sa.update(_items)
                 .where(_items.c.id == id)
@@ -430,7 +437,7 @@ class MemoryNotesPgRepository:
             self._erase_items(conn, ids)
         return len(ids)
 
-    def erase_user(self, user_id: str) -> dict[str, int]:
+    def erase_user(self, user_id: str, *, forget_setting: bool = False) -> dict[str, int]:
         with self._engine.begin() as conn:
             ids = list(
                 conn.execute(
@@ -443,12 +450,13 @@ class MemoryNotesPgRepository:
             signals = conn.execute(
                 sa.delete(_signals).where(
                     sa.or_(
-                        _signals.c.owner_user_id == user_id,
+                        sa.and_(_signals.c.origin.in_(PERSONAL_SIGNAL_ORIGINS), _signals.c.owner_user_id == user_id),
                         sa.and_(_signals.c.origin == "agent_capture", _signals.c.user_id == user_id),
                     )
                 )
             ).rowcount
-            conn.execute(sa.delete(_settings).where(_settings.c.user_id == user_id))
+            if forget_setting:
+                conn.execute(sa.delete(_settings).where(_settings.c.user_id == user_id))
         return {"notes": len(ids), "signals": int(signals or 0)}
 
     def summary_for_user(self, user_id: str) -> dict[str, Any]:
@@ -551,7 +559,10 @@ def pending_note_for_suggestion(conn: Connection, id: str, *, owner_user_id: str
     notes = _notes_select().subquery()
     row = conn.execute(
         sa.select(notes.c.id, notes.c.agent_id, notes.c.source_session_id, notes.c.source_turn_id).where(
-            notes.c.id == id, notes.c.status == "pending", notes.c.owner_user_id == owner_user_id
+            notes.c.id == id,
+            notes.c.status == "pending",
+            notes.c.owner_user_id == owner_user_id,
+            notes.c.written_by_user_id == owner_user_id,
         )
     ).first()
     if row is None:

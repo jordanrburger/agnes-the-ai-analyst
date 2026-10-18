@@ -42,7 +42,7 @@ def user_memory_summary(user_id: str, admin: dict = Depends(require_admin)) -> U
 
 @router.delete("/{user_id}/memory", status_code=204)
 def erase_user_memory(user_id: str, admin: dict = Depends(require_admin)) -> Response:
-    """Erase one person's personal memory for good: their own notes, the notes their runs wrote in agents, their captured and declined notes, and their memory setting. Notes an agent's owner shared stay with that agent."""
+    """Erase one person's personal memory for good: their own notes, the notes their runs wrote in agents, and their captured and declined notes. Their memory setting stays as they chose it, and notes an agent's owner shared stay with that agent."""
     _known_user(user_id)
     erased = memory_notes_repo().erase_user(user_id)
     log_safe(

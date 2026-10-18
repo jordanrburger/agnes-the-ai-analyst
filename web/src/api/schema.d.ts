@@ -12659,7 +12659,7 @@ export interface paths {
         post?: never;
         /**
          * Erase User Memory
-         * @description Erase one person's personal memory for good: their own notes, the notes their runs wrote in agents, their captured and declined notes, and their memory setting. Notes an agent's owner shared stay with that agent.
+         * @description Erase one person's personal memory for good: their own notes, the notes their runs wrote in agents, and their captured and declined notes. Their memory setting stays as they chose it, and notes an agent's owner shared stay with that agent.
          */
         delete: operations["erase_user_memory_api_admin_users__user_id__memory_delete"];
         options?: never;

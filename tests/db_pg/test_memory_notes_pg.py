@@ -154,6 +154,11 @@ def test_sharing_moves_a_callers_note_between_the_agents_scopes(repo):
     unshared = repo.get("m2", reader=curator)
     assert unshared["shared_at"] is None and unshared["scope"] == "agent:a1/user:u2"
     assert unshared["written_by_user_id"] == "u2" and unshared["owner_user_id"] is None
+    from src.repositories.memory_items_pg import MemoryItemsPgRepository
+
+    former_readers = MemoryItemsPgRepository(repo._engine)
+    for reader in (MemoryReader.agent_shared("a1"), MemoryReader.agent_run("a1", ["u3"])):
+        assert former_readers.list_revisions("m2", reader=reader) == []
     assert repo.set_shared("no-such-note", True, reader=curator) is False
 
 

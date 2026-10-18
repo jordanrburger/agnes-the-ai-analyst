@@ -50,3 +50,20 @@ def test_patching_suggest_writes_one_confirmed_signal_and_one_audit_row(suggest_
     params = audit[0].params if isinstance(audit[0].params, dict) else json.loads(audit[0].params)
     assert params["signal_id"] == signals[0].id
     assert NOTE_TEXT not in str(params)
+
+
+def test_an_owner_cannot_suggest_a_callers_private_note_for_everyone(suggest_env):
+    from src.db_pg import get_engine
+    from tests._notebook import add_note, note
+
+    env, agent_id, _ = suggest_env
+    add_note(agent_id, "caller-note", "The caller's own detail.", status="pending", written_by="analyst1")
+    resp = env["client"].patch(
+        f"/api/v1/agents/{agent_id}/memories/caller-note",
+        json={"action": "suggest"},
+        headers={"Authorization": f"Bearer {env['admin_token']}"},
+    )
+    assert resp.status_code == 409, resp.text
+    assert note(agent_id, "caller-note")["status"] == "pending"
+    with get_engine().connect() as conn:
+        assert conn.execute(sa.text("SELECT count(*) FROM memory_signals")).scalar() == 0
