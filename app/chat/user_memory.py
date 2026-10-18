@@ -131,6 +131,17 @@ def personal_mode(user_id: str) -> str:
     return _WRITE_MODE[user_memory_settings_repo().get_mode(str(user_id))]
 
 
+def personal_modes(user_ids: list[str]) -> dict[str, str]:
+    from src.repositories import use_pg, user_memory_settings_repo
+
+    if not use_pg():
+        return dict.fromkeys(map(str, user_ids), "off")
+    return {
+        user_id: _WRITE_MODE[mode]
+        for user_id, mode in user_memory_settings_repo().modes_for([str(u) for u in user_ids]).items()
+    }
+
+
 def set_personal_mode(user_id: str, write_mode: str) -> None:
     from src.repositories import user_memory_settings_repo
 

@@ -408,6 +408,7 @@ def _serialize(
     voice_enabled_ids: set[str] | None = None,
     sharepoint_collections_by_agent: dict[str, list[dict[str, str]]] | None = None,
     with_toolset: bool = True,
+    personal_modes: dict[str, str] | None = None,
 ) -> dict[str, Any]:
     """Wire shape for one agent row.
 
@@ -445,7 +446,9 @@ def _serialize(
     if out.get("is_default") and use_pg():
         from app.chat.user_memory import write_mode_of
 
-        out["memory_write_mode"] = write_mode_of(out)
+        owner = str(out.get("owner_user_id") or "")
+        known = personal_modes.get(owner) if personal_modes is not None else None
+        out["memory_write_mode"] = known or write_mode_of(out)
     if voice_enabled_ids is not None:
         out["voice_enabled"] = str(out.get("id") or "") in voice_enabled_ids
     else:
@@ -673,6 +676,15 @@ def _is_token_live(token: dict[str, Any]) -> bool:
     if expires_at.tzinfo is None:
         expires_at = expires_at.replace(tzinfo=UTC)
     return datetime.now(UTC) <= expires_at
+
+
+def _personal_modes(rows: list[dict[str, Any]]) -> dict[str, str]:
+    owners = [str(r["owner_user_id"]) for r in rows if r.get("is_default") and r.get("owner_user_id")]
+    if not owners or not use_pg():
+        return {}
+    from app.chat.user_memory import personal_modes
+
+    return personal_modes(owners)
 
 
 def _sign_in_modes_by_agent(agent_ids: list[str]) -> dict[str, dict[str, str]]:
@@ -1038,9 +1050,11 @@ def list_agents(
     sharepoint_by_agent = agent_sharepoint_collections_for(
         [r for r in rows if caller_is_admin or r.get("owner_user_id") == uid], scope_by_agent
     )
+    personal_modes = _personal_modes(rows)
     data = [
         _serialize(
             r,
+            personal_modes=personal_modes,
             scope_rows=scope_by_agent.get(r["id"], []),
             prompt_bindings=bindings_by_agent,
             artifact_bindings=artifact_bindings_by_agent,
