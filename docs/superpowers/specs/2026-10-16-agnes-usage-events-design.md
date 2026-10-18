@@ -80,7 +80,7 @@ same columns.
 | `event` | text | §1.2 |
 | `client_kind` | text | `web` / `cli` / `mcp` / `slack` / `teams` / `telegram` / `api` / `scheduler` / `agent` / `broker` / `webhook` / `system` |
 | `client_name` | text null | `claude_code` / `claude_ai` / `claude_desktop` / `cursor` / `codex` / `vscode` / `agnes_cli` / `other:<name>`; MCP and API calls only |
-| `object_id` | text null | conversation id, artifact id, agent run id, user id |
+| `object_id` | text null | conversation id, artifact id, agent run id; for `user.*` events the subject's `person_id` hash, never the raw user id |
 | `agent_slug` | text null | the agent profile involved |
 | `tool_name` | text null | `tool.called` only |
 | `duration_ms` | int null | |
@@ -104,12 +104,12 @@ Every seam below is a one-call addition next to an existing audit write.
 | `user.activated` | where `app/auth/login_audit.py::ACCOUNT_ACTIVATED` is written (the invited-account password-setup handler) | the user | `web` | user id | — | — | — |
 | `user.deactivated` | `app/api/users.py::update_user` when `active` turns false (§9d) | the deactivated user; `attrs.by_admin` | request | user id | — | — | `by_admin` (bool) |
 | `chat.message_sent` | `app/chat/manager.py::ChatManager.send_user_message` (beside the `chat.user_message` audit) and the module-level forwarding twin at the second `chat.user_message` write | the sender | from `chat_sessions.surface`: `web`→`web`, `slack_dm`/`slack_thread`/`slack_routed`→`slack`, `teams_dm`→`teams`, `mcp`→`mcp`, `api`→`api` | chat id | — | — | `chat_surface`, `chars` |
-| `chat.answer_ended` | `app/chat/manager.py::ChatManager._pump_frames`, `done` branch, after `_note_turn_outcome` (§9a) | the session owner (`live.user_email`) | as above | chat id | `ok` = outcome `completed`; `error_type` = `live.turn_error_kind` or the outcome (`error` / `budget` / `cancelled`) | `done` time minus `LiveSession.turn_opened_at` (set by `_open_turn`) | `outcome`, `chat_surface`, `turn_id`, `tokens_in`, `tokens_out`, `model` (from the turn's assistant frame when present) |
+| `chat.answer_ended` | `app/chat/manager.py::ChatManager._pump_frames`, `done` branch, after `_note_turn_outcome` (§9a) | the person who asked: `_turn_actor_email(live, sender_email)` for the turn (a co-session participant is credited, not the owner), falling back to `live.user_email` | as above | chat id | `ok` = outcome `completed`; `error_type` = `live.turn_error_kind` or the outcome (`error` / `budget` / `cancelled`) | `done` time minus `LiveSession.turn_opened_at` (set by `_open_turn`) | `outcome`, `chat_surface`, `turn_id`, `tokens_in`, `tokens_out`, `model` (from the turn's assistant frame when present) |
 | `chat.answer_rated` | `app/api/chat.py` feedback handler (beside the `chat.feedback` audit) | the rater | request | chat id | — | — | `verdict` (`up` / `down`), `turn_id` |
 | `artifact.created` | `src/artifacts/service.py::ArtifactsService.create` — the service, not a route: the `artifact.create` audits sit in the route handlers (`app/api/artifacts.py`, `chat_session_files.py`, `collections.py`, `content_system_examples.py`) and one service-level emit covers all of them | the author; an agent author → `actor_kind='agent'`, `agent_slug` set, no person | request | artifact id | — | — | `data_mode` |
 | `artifact.edited` | `ArtifactsService.submit_version` (the `artifact.version.submit` audit is in `app/api/artifacts.py`; the service emit covers every route) | the author | request | artifact id | — | — | `version_number`, `data_mode` |
 | `artifact.opened` | `app/api/artifacts_reader.py::_record_read`, beside the `usage_telemetry.emit(EVENT_READ…)` call, for every artifact (§9g) | the reader, or `anonymous` with no person | `web` (reader page), `cli`/`agent` for a PAT or principal reader | artifact id | — | — | `route` (`page` / `raw` / `review`) |
-| `artifact.shared` | the service method behind the sharing `PUT` (audited `artifact.share.update`) | the sharer | request | artifact id | — | — | `share_kind` (`groups` / `people` / `public` / `password`), `groups_count`, `people_count` |
+| `artifact.shared` | `app/api/sharing.py::put_share_state`, beside its `artifact.share.update` audit — there is no service-level sharing method: the handler applies group grants through `set_shares` and the direct-person grants itself; the MCP `artifact_share`/`artifact_unshare` tools must reach the same function or emit beside their own audit | the sharer | request | artifact id | — | — | `share_kind` (`groups` / `people` / `public` / `password`), `groups_count`, `people_count` |
 | `artifact.commented` | `ArtifactsService.create_comment` and `ArtifactsService.reply` | the author | request | artifact id | — | — | `comment_action` (`create` / `reply`) |
 | `artifact.data_refreshed` | `src/artifacts/live_data.py::_emit_refresh` (gains `duration_ms` and `error_type` arguments) and the failure path of `app/worker/kinds.py::_run_artifacts_refresh` (§9f) | requester when a person, else `schedule` (`auto`) or `agent` | `scheduler` / request | artifact id | `ok` = every query succeeded; `error_type` = the exception class | measured around `refresh_shared` | `data_mode`, `auto` |
 | `agent.run_ended` | the module-level `src/repositories/agent_runs_pg.py::close_run_row_on`, called with `conn` and the closed row it returns. The repository layer calls the emitter here, deliberately: it is the one funnel for every closing path, and the emitter resolves the person itself. The builder confirms the other closing paths reach it or calls the emitter beside them: `cancel_preamble_on` and `_close_reaped_run` (same file), the two `close_run_on` calls in `src/repositories/agent_job_protocol_pg.py`, and `src/personal_agent/batches.py` | `triggered_by_user_id` → `person`; else by `trigger_kind`: `schedule`→`schedule`, `delegation`→`agent`, `webhook`/`event`/other→`system` | by trigger: `chat`→the session surface, `api`→`api`, `schedule`→`scheduler`, `webhook`→`webhook`, `delegation`→`agent`, `manual`→request | run id | `ok` = status `succeeded`; `error_type` = `error_code`, or the terminal status (`failed` / `needs_attention` / `cancelled` / `expired`, `src/agent_runs.py::TERMINAL_STATUSES`) | `agent_runs.duration_ms` | `agent_id`, `status`, `tokens_in`, `tokens_out`, `cost_usd` |
@@ -132,7 +132,7 @@ recorded in v1.
 `version_number`, `route`, `share_kind`, `groups_count`, `people_count`,
 `comment_action`, `auto`, `agent_id`, `status`, `decision`, `kind`,
 `args_hash`, `driven_by`, `user_agent`, `turns`, `tool_calls`, `tool_errors`,
-`mcp_calls`, `origin`. `record` drops any other key and any
+`mcp_calls`, `origin`, `reported_by`. `record` drops any other key and any
 string value containing `@` or longer than 120 characters. A `scripts/verify_syncmap.py`
 check over added lines (`check_product_event_attrs`) fails a `record(` call
 whose literal `attrs` keys are outside `ATTR_KEYS`.
@@ -168,7 +168,10 @@ def record(event: str, *, actor=None, occurred_at=None, object_id=None, ok=True,
 - `source_ref=(table, key)` feeds `event_id` and is canonical per event, the
   same at the live seam and in the backfill: `chat.answer_ended`
   `("chat_turn", turn_id)`; `chat.message_sent` `("chat_message", message_id)`;
-  `chat.answer_rated` `("chat_feedback", row id)`; `agent.run_ended`
+  `chat.answer_rated` `("chat_feedback", row id)` — a rating is mutable (one
+  `chat_message_feedback` row per turn and rater, updated on a second
+  submission), so this event upserts by `event_id` with `sent_at` reset, the
+  same way `session.ended` does below; `agent.run_ended`
   `("agent_run", run_id)`; `artifact.created` `("artifact", id)`;
   `artifact.edited` `("artifact_version", f"{artifact_id}:{number}")`;
   `artifact.opened` `("artifact_read", f"{artifact_id}:{reader_key}:{15-minute bucket}")`
@@ -233,7 +236,7 @@ Settings, section `product_events`, all live (`_SECTION_BASELINE_EFFECT["product
 |---|---|---|---|
 | `enabled` | `bool` (the `Switch`, `app/switches.py`, `config_keys=("product_events","enabled")`, `env_var=""`, `category="product"`, `effect="live"`, `editable=True`, description says Postgres-only and what is sent) | `false` | |
 | `endpoint` | `string` | `""` | `https` only, `app/chat/webhook_delivery.py::validate_and_resolve` at save and at every send |
-| `instance_slug` | `string` | `""` → host of `public_base_url()` | `^[a-z0-9][a-z0-9-]{0,62}$` |
+| `instance_slug` | `string` | `""` → host of `public_base_url()`; when that is unconfigured too (it falls back to `localhost:8000`) the sink sends nothing and `status` answers `delivery: "stalled"`, `reason: "instance_slug_missing"` — the fleet seeds the slug, so no instance ever reports as `localhost` | `^[a-z0-9][a-z0-9-]{0,62}$` |
 | `crm_account_id` | `string` | `""` | |
 | `domain_accounts` | `map` (`key_kind="string"`, `value_kind="string"`, like `ai.vertex.model_regions`) | `{}` | keys lower-cased domains |
 | `include_person` | `bool` | `true` | |
@@ -254,9 +257,10 @@ Wire format: `POST <endpoint>[/<endpoint_secret>]`, `Content-Type:
 application/json`, headers `X-Agnes-Instance: <slug>`,
 `X-Agnes-Schema-Version: 1`, plus the vault header. Body: a JSON array of at
 most `batch_size` events, each the columns of §1.1 except the outbox columns,
-timestamps ISO-8601 UTC, `person_id` and `email_domain` nulled when
-`include_person` is false (re-read immediately before the send, as the
-artifact flush does with identity):
+timestamps ISO-8601 UTC, `person_id`, `email_domain`, the `object_id` of
+`user.*` events and `attrs.driven_by` nulled when `include_person` is false
+(re-read immediately before the send, as the artifact flush does with
+identity; `export` applies the same rule):
 
 ```json
 [{"event_id":"3f9c…","occurred_at":"2026-10-16T09:12:03.412Z","recorded_at":"2026-10-16T09:12:03.420Z",
@@ -274,7 +278,11 @@ export. The HTTP client is `usage_telemetry._post_otlp` moved to
 timeout) and imported back by the artifact module.
 
 Delivery (`sink.py::flush`, a copy of `usage_telemetry.flush` without the
-daily-summary and `events` branches): claim a batch under a lease; 2xx →
+daily-summary and `events` branches): first re-read the switch and do
+nothing when `enabled` is off — the switch gates delivery as well as
+recording, so turning reporting off stops queued rows from leaving (they stay
+until `retention_days` prunes them, and `status` shows them as `queued`); the
+admin's `send-test` is the only send allowed while off. Then claim a batch under a lease; 2xx →
 `mark_sent`; 4xx → `drop`, audited `product_events.rejected` (count, status);
 5xx or a network error → `defer` with exponential backoff and jitter
 (`_backoff_seconds`, copied); five consecutive exhausted batches pause the
@@ -300,14 +308,14 @@ every route `Depends(require_admin)`, the vault routes shaped after
 | method, path | body / query → answer | audit action (`src/audit_events.py` `CATALOG`) | posture (`src/audit_posture.py`) |
 |---|---|---|---|
 | `GET …/status` | `{enabled, endpoint_host, auth_header_set, endpoint_secret_set, instance, crm_account_id, queued, oldest_pending_at, last_flush_at, last_success_at, last_error, paused, rejected, delivery, reason, counts_24h: {event: n}}`; `delivery` is `"ok"`, or `"stalled"` with `reason: "no_worker"` when the oldest pending event is older than 2 × `flush_interval_s` and no flush ran since it was queued | `product_events.status.read` | `READ_POSTURE` |
-| `POST …/send-test` | sends one `product.test` event (`actor_kind='system'`), answers `{status_code, ok, error, duration_ms}`; works while `enabled` is off; 20 per admin per hour (`QuotaExceeded`, as the artifact test) | `product_events.test` | `POSTURE` |
+| `POST …/send-test` | `sink.send_test()` builds one synthetic `product.test` payload (`actor_kind='system'`, `event_id = sha256(instance ‖ "product.test" ‖ uuid4)[:32]`, no person) and posts it straight to the receiver — it never goes through `record` and never touches the outbox, which is why it works while `enabled` is off; answers `{status_code, ok, error, duration_ms}`; 20 per admin per hour (`QuotaExceeded`, as the artifact test) | `product_events.test` | `POSTURE` |
 | `GET …/export?since&until&format=csv\|ndjson` | streams rows (same columns as the wire format), `format` default `ndjson`; `include_person` applied | `product_events.export` | `READ_POSTURE` (returns another user's data) |
 | `POST …/backfill?since&until` | enqueues `product-events-backfill` (§8), answers `202 {job_id}`; `409 backfill_running` while one is queued or running; `422` when `until` is later than `live_since` | `product_events.backfill` | `POSTURE` |
 | `GET …/auth-header` | `{has_value}` | `product_events.auth_header.read` | `READ_POSTURE` |
 | `PUT …/auth-header` | `{value}` → `204`; `400` empty, `422` not a safe header line, `409 vault_key_not_configured` | `product_events.auth_header.set` | `POSTURE` |
 | `DELETE …/auth-header` | `204` | `product_events.auth_header.clear` | `POSTURE` |
 | `GET\|PUT\|DELETE …/endpoint-secret` | as the auth header; `422` when the value is not a single URL path segment | `product_events.endpoint_secret.read\|set\|clear` | as above |
-| `POST /api/me/product-events` (gate `app/auth/dependencies.py::get_current_user`: the signed-in user or a PAT) | `{event: "tool.called", tool_name, ok, error_type, duration_ms, client_name, client_version, occurred_at}` → `204`; the server fixes the person, `client_kind='mcp'` and `section`; any other `event` → `422`; 2000 per user per hour (`QuotaExceeded`, `429`); the stdio bridge's own channel (§9b) | `product_events.client_record` (cataloged) | `POSTURE` `exempt:noise`, as the artifact reader views — no row per call |
+| `POST /api/me/product-events` (gate `app/auth/dependencies.py::get_current_user`: the signed-in user or a PAT) | `{event: "tool.called", tool_name, ok, error_type, duration_ms, client_name, client_version, occurred_at}` → `204`; the server fixes the person, `client_kind='mcp'`, `section` and `attrs.reported_by='client'`; any other `event` → `422`; a report is accepted only when the same credential made another authenticated request in the last 15 minutes (`personal_access_tokens.last_used_at`, or the session's own last request; this route bumps neither) — otherwise `422 no_recent_activity`, so a script holding a PAT cannot invent activity without using Agnes; 2000 per user per hour (`QuotaExceeded`, `429`); the stdio bridge's own channel (§9b). Client-reported calls never count toward the active person (§7) | `product_events.client_record` (cataloged) | `POSTURE` `exempt:noise`, as the artifact reader views — no row per call |
 
 `POST /api/admin/server-config` keeps its `instance_config.update` action; a
 save that touches the section calls `sink.resume()`.
@@ -418,14 +426,16 @@ WHERE actor_kind = 'person' AND person_id IS NOT NULL
        OR  event IN ('artifact.created', 'artifact.edited')
        OR (event = 'agent.run_ended' AND ok AND trigger IN ('manual', 'chat', 'api'))
        OR (event = 'session.ended' AND (attrs->>'turns')::int >= 1)
-       OR  event = 'tool.called')
+       OR (event = 'tool.called' AND coalesce(attrs->>'reported_by', 'server') = 'server'))
 GROUP BY 1, 2;
 ```
 
 A person is active in a week when they got an answer in chat, created or
 edited an artifact, had an agent run they started finish without error,
 worked with Agnes in a coding agent on their own computer (a session with at
-least one turn), or called an Agnes MCP tool themselves. The request's
+least one turn), or called an Agnes MCP tool themselves as the server saw it
+(a call the stdio bridge reported about itself is counted as usage but never
+makes anyone active, since a client can say anything). The request's
 wording named the first three only; the last two were added after the
 one-off export measured the gap on the largest instance (113 people by the
 first three against 468 by all five in the same week — the coding-agent
@@ -464,7 +474,7 @@ job holds a lease.
 |---|---|---|---|
 | `users` (`kind='human'`) | `user.created` (`created_at`), `user.invited` (`setup_token_created`), `user.deactivated` (`deactivated_at`, `by_admin` from `deactivated_by`) | person, domain | `client_kind` (`web`), `user.activated` before the audit row exists |
 | `audit_log` `account_activated` | `user.activated` | person via `user_id` | as far as `audit.retention_days` kept |
-| `chat_messages` + `llm_calls` (+ `chat_turns` where present) | `chat.message_sent` per user message; `chat.answer_ended` per `turn_id`: ok when an assistant message exists and no `llm_calls` row of the turn has `status='error'`, `error_type` from `llm_calls.error_type`; `duration_ms` = assistant `created_at` − user `created_at`; `tokens_*`, `model` from the assistant row | person from `sender_email` / `chat_sessions.user_email`, `client_kind` from `surface` | interrupted/stopped outcomes before `chat_turns` |
+| `chat_messages` + `llm_calls` (+ `chat_turns` where present) | `chat.message_sent` per user message; `chat.answer_ended` per `turn_id`: ok when an assistant message exists and no `llm_calls` row of the turn has `status='error'`, `error_type` from `llm_calls.error_type`; `duration_ms` = assistant `created_at` − user `created_at`; `tokens_*`, `model` from the assistant row | person from the turn's user message `sender_email` (the participant in a co-session), else `chat_sessions.user_email`; `client_kind` from `surface` | interrupted/stopped outcomes before `chat_turns` |
 | `chat_message_feedback` | `chat.answer_rated` | person via `user_id` | — |
 | `artifacts` | `artifact.created` (`created_at`, `owner_user_id` / `created_by_agent_id`) | person or agent | — |
 | `artifact_versions` (`number > 1`, `finalized_at`) | `artifact.edited` | author | — |
@@ -689,8 +699,6 @@ Each with the chosen default:
   `usage_events` writers to `product_events`; then retire `emit_server_event`.
 - Retire the artifact telemetry's OTLP export once the product-event stream
   carries the same records.
-- `session.ended` product event for coding-agent sessions, so laptop use
-  counts toward active people.
 - Builder rejections: a server-side proposal record so `reject` is observable.
 - Serve `product_events` through `connectors/internal/access.py` as
   `agnes_product_events` for in-instance analysis.
