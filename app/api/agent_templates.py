@@ -246,7 +246,7 @@ def list_agent_templates(user: dict = Depends(require_session_or_user_pat(allow_
     shares an admin declined (``declined_for``). ``share_approval_required``
     says whether sharing a template with a new group waits for an admin.
     """
-    from app.api.store import _resolve_owner_displays
+    from app.api.store import _resolve_owner_displays, granted_entity_readable
     from app.services.library_sharing import share_approval_required
 
     uid = user["id"]
@@ -259,7 +259,12 @@ def list_agent_templates(user: dict = Depends(require_session_or_user_pat(allow_
         exclude_owner_user_id=uid,
         limit=_LIST_LIMIT,
     )
-    others = [e for e in others if e.get("visibility_status") in ("approved", "hidden")]
+    others = [
+        e
+        for e in others
+        if e.get("visibility_status") == "approved"
+        or (e.get("visibility_status") == "hidden" and granted_entity_readable(e))
+    ]
     own, _ = repo.list(type="agent", owner_user_id=uid, limit=_LIST_LIMIT)
     own = [e for e in own if e.get("visibility_status") != "archived"]
     owners = _resolve_owner_displays(e["owner_user_id"] for e in [*others, *own])
@@ -366,6 +371,8 @@ def _content_fields(doc: dict[str, Any], user_id: str) -> dict[str, Any]:
 
 
 def _readable_template(template_id: str, user: dict) -> dict[str, Any]:
+    from app.api.store import granted_entity_readable
+
     entity = None if template_id.startswith(BUILTIN_PREFIX) else store_entities_repo().get(template_id)
     if not entity or entity.get("type") != "agent" or entity.get("visibility_status") == "archived":
         raise _template_err(404, "template_not_found", "Template not found")
@@ -373,7 +380,7 @@ def _readable_template(template_id: str, user: dict) -> dict[str, Any]:
     if (
         entity["owner_user_id"] != uid
         and entity.get("visibility_status") != "approved"
-        and entity["id"] not in granted_store_entity_ids(uid)
+        and not (entity["id"] in granted_store_entity_ids(uid) and granted_entity_readable(entity))
         and not is_user_admin(uid)
     ):
         raise _template_err(404, "template_not_found", "Template not found")

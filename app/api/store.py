@@ -1892,7 +1892,11 @@ async def list_entities(
         visibility_filter = ["approved"]
         # ...and so does a group the entity was granted to: an admin who
         # shares a private skill with Finance expects Finance to find it.
-        include_granted = sorted(granted_store_entity_ids(user["id"], conn))
+        include_granted = sorted(
+            eid
+            for eid in granted_store_entity_ids(user["id"], conn)
+            if granted_entity_readable(store_entities_repo().get(eid))
+        )
         # Owner sees their own non-approved entries in the listing too
         # so they spot what they uploaded that's still under review or
         # quarantined. The card template renders a status badge for
@@ -1987,7 +1991,7 @@ def _enforce_visibility(entity: dict, user: dict, conn) -> None:
         return
     if is_user_admin(user["id"], conn):
         return
-    if _is_granted(str(entity.get("id") or ""), user, conn):
+    if _is_granted(str(entity.get("id") or ""), user, conn) and granted_entity_readable(entity):
         return
     raise HTTPException(status_code=404, detail="entity_not_found")
 
@@ -3903,11 +3907,8 @@ def _share_template_by_access(entity_id: str, access: str, user: dict, conn, bac
 
     admin = is_user_admin(user["id"], conn)
     reach = current_share_group_ids("store_entity", entity_id) | pending_share_group_ids("store_entity", entity_id)
-    wanted = (
-        (reach & shareable_group_ids(user["id"], is_admin=admin)) | {EVERYONE_TARGET_ID}
-        if access == "everyone"
-        else set()
-    )
+    groups = (reach & shareable_group_ids(user["id"], is_admin=admin)) - {EVERYONE_TARGET_ID}
+    wanted = groups | {EVERYONE_TARGET_ID} if access == "everyone" else groups
     set_shares(
         resource_type="store_entity",
         resource_id=entity_id,
@@ -5124,6 +5125,34 @@ def _entity_review_blocked(entity_id: str) -> bool:
     return any((s.get("status") or "") in BLOCKING_SUBMISSION_STATUSES for s in subs)
 
 
+def template_review_clear(entity_id: str) -> bool:
+    """Whether a shared agent template has passed review, so its groups may read it.
+
+    False while its latest submission waits for review (or was saved without
+    one while guardrails are on), after any rejection, and when the history
+    cannot be read.
+    """
+    try:
+        subs = store_submissions_repo().list_for_entity(entity_id)
+    except Exception:
+        logger.exception("store: could not read submissions for entity %s", entity_id)
+        return False
+    if any((s.get("status") or "") in BLOCKING_SUBMISSION_STATUSES for s in subs):
+        return False
+    latest = (subs[0].get("status") or "") if subs else ""
+    if latest in ("pending_inline", "pending_llm"):
+        return False
+    return not (latest == UNPUBLISHED_SUBMISSION_STATUS and get_guardrails_enabled())
+
+
+def granted_entity_readable(entity: dict | None) -> bool:
+    if not entity:
+        return False
+    if entity.get("type") != "agent" or entity.get("visibility_status") == "approved":
+        return True
+    return template_review_clear(str(entity.get("id") or ""))
+
+
 def entity_has_adverse_verdict(entity_id: str) -> bool:
     """True when review REJECTED any submission for ``entity_id``.
 
@@ -5434,7 +5463,12 @@ def install_store_entity(entity_id: str, user: dict, conn: duckdb.DuckDBPyConnec
         _status != "approved"
         and not is_own_unflagged_private(entity, user["id"])
         and not is_user_admin(user["id"], conn)
-        and not (_status == "hidden" and _is_granted(entity_id, user, conn) and not _entity_review_blocked(entity_id))
+        and not (
+            _status == "hidden"
+            and _is_granted(entity_id, user, conn)
+            and not _entity_review_blocked(entity_id)
+            and granted_entity_readable(entity)
+        )
     ):
         raise HTTPException(status_code=409, detail="entity_not_approved")
     installs = user_store_installs_repo()

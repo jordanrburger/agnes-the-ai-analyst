@@ -456,3 +456,37 @@ def test_store_approved_template_reads_as_shared_with_everyone_and_can_be_made_p
     assert off.json()["visibility"] == "private"
     assert store_entities_repo().get(item["id"])["visibility_status"] == "hidden"
     assert next(t for t in _mine(seeded_app, token) if t["id"] == item["id"])["access"] == "private"
+
+
+def test_a_shared_template_reaches_its_group_only_after_review(seeded_app):
+    from src.repositories import (
+        resource_grants_repo,
+        store_submissions_repo,
+        user_group_members_repo,
+        user_groups_repo,
+    )
+
+    token = seeded_app["analyst_token"]
+    item = _save(seeded_app, token, _make_agent(seeded_app, token)["id"])
+    group = user_groups_repo().create(name="tpl-review-readers", description="test", created_by="admin1")
+    user_group_members_repo().add_member("viewer1", group["id"], source="admin", added_by="admin1")
+    resource_grants_repo().create(group["id"], "store_entity", item["id"], assigned_by="admin1")
+    submissions = store_submissions_repo()
+
+    def submit(status: str) -> None:
+        submissions.create(
+            submitter_id="analyst1",
+            submitter_email=None,
+            type="agent",
+            name=item["name"],
+            version="v1",
+            status=status,
+            entity_id=item["id"],
+        )
+
+    url = f"/api/v1/agent-templates/{item['id']}"
+    viewer = _auth(seeded_app["viewer_token"])
+    submit("pending_llm")
+    assert seeded_app["client"].get(url, headers=viewer).status_code == 404
+    submit("approved")
+    assert seeded_app["client"].get(url, headers=viewer).status_code == 200

@@ -868,7 +868,7 @@ def _agent_run_cards(
                 connection_issue=connection_issue,
             )
         )
-        items[-1]["can_cancel"] = cancel_enabled and items[-1]["live"]
+        items[-1]["can_cancel"] = cancel_enabled and items[-1]["live"] and row.get("cancel_requested_at") is None
     return items
 
 
