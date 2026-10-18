@@ -15,6 +15,7 @@ import Foundation
 /// unaffected: it implements every one of these directly, and a type's own
 /// method always wins over a protocol extension default.
 extension AgnesCLIProviding {
+  func chatHelpText(executable: URL) async throws -> String { "" }
   func whoami(executable: URL) async throws -> AccountIdentity {
     throw AgnesCLIError.invalidJSON("not used")
   }

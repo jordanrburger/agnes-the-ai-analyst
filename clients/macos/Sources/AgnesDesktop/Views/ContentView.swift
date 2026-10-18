@@ -8,10 +8,10 @@ struct ContentView: View {
   @ObservedObject var model: AppModel
   @ObservedObject var chat: ChatModel
   @ObservedObject var account: AccountModel
-  @StateObject private var library: LibraryBrowseModel
-  @StateObject private var agents: AgentsBrowseModel
-  @StateObject private var chats: ChatsBrowseModel
-  @StateObject private var chatDashboard: ChatDashboardModel
+  @ObservedObject private var library: LibraryBrowseModel
+  @ObservedObject private var agents: AgentsBrowseModel
+  @ObservedObject private var chats: ChatsBrowseModel
+  @ObservedObject private var chatDashboard: ChatDashboardModel
   @StateObject private var coordinator: RefreshCoordinator
   /// The actual `NSWindow` hosting this view, captured via
   /// `WindowAccessor` below — never assumed from the window's `id`/title
@@ -21,26 +21,22 @@ struct ContentView: View {
   /// timer.
   @State private var mainWindow: NSWindow?
 
-  init(model: AppModel, chat: ChatModel, account: AccountModel) {
+  init(model: AppModel, chat: ChatModel, account: AccountModel, workspace: WorkspaceModels) {
     self.model = model
     self.chat = chat
     self.account = account
-    let library = LibraryBrowseModel()
-    let agents = AgentsBrowseModel()
-    let chats = ChatsBrowseModel()
-    let chatDashboard = ChatDashboardModel()
-    _library = StateObject(wrappedValue: library)
-    _agents = StateObject(wrappedValue: agents)
-    _chats = StateObject(wrappedValue: chats)
-    _chatDashboard = StateObject(wrappedValue: chatDashboard)
+    library = workspace.library
+    agents = workspace.agents
+    chats = workspace.chats
+    chatDashboard = workspace.dashboard
     // Spec 3.9: one coordinator owns every refresh trigger (foreground, the
     // visible timer, a mutation, a browser jump returning focus, a
     // workspace change) so no screen has to invent its own — see
     // `RefreshCoordinator`.
     _coordinator = StateObject(
       wrappedValue: RefreshCoordinator(
-        account: account, library: library, agents: agents, chats: chats,
-        dashboard: chatDashboard, chat: chat, app: model))
+        account: account, library: workspace.library, agents: workspace.agents,
+        chats: workspace.chats, dashboard: workspace.dashboard, chat: chat, app: model))
   }
 
   var body: some View {

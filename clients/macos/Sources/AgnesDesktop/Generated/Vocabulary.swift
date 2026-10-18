@@ -14,16 +14,28 @@ public struct VocabularyException: Equatable, Sendable {
 public enum Vocabulary {
   public enum Path {
     public static let activity = "/me/activity"
+    public static let agents = "/agents"
     public static let agentsNew = "/agents?new=1"
+    public static let apps = "/apps"
+    public static let artifactWatches = "/me/artifact-watches"
+    public static let artifacts = "/artifacts"
     public static let buildAgentTemplate = "/skills?type=agent"
     public static let buildPlugin = "/skills?type=plugin"
     public static let buildSkill = "/skills?type=skill"
     public static let changePassword = "/auth/password/change"
     public static let connections = "/me/connections"
+    public static let documentation = "/documentation"
+    public static let featuresWhatsNew = "/features/whats-new"
     public static let howItWorks = "/how-it-works"
     public static let howItWorksConnect = "/how-it-works#connect"
+    public static let inbox = "/inbox"
+    public static let memories = "/me/memories"
+    public static let myReports = "/me/issues"
     public static let news = "/news"
+    public static let personalAgent = "/me/personal-agent"
     public static let profile = "/me/profile"
+    public static let wallet = "/wallet"
+    public static let whatsNew = "/whats-new"
   }
 
   public static let brandDefaultName = "Agnes"
@@ -169,6 +181,31 @@ public enum Vocabulary {
   public static let searchGroupArtifacts = "Artifacts"
   public static let searchGroupLibrary = "Library"
   public static let searchGroupData = "Data and knowledge"
+  public static let railInbox = "Inbox"
+  public static let railArtifacts = "Artifacts"
+  public static let railApps = "Apps"
+  public static let railWallet = "Wallet"
+  public static let menuWhatAgnesRemembers = "What Agnes remembers"
+  public static let menuMyWatches = "My watches"
+  public static let menuYourArtifactAgent = "Your artifact agent"
+  public static let menuMyReports = "My reports"
+  public static let menuDocumentation = "Documentation"
+  public static let menuWhatsNew = "What’s new"
+  public static let chatSourcesLabel = "Sources"
+  public static let chatSourcesNone = "none declared"
+  public static let chatAssumptionsLabel = "Assumptions"
+  public static let chatClaimTable = "table"
+  public static let chatClaimMetric = "metric"
+  public static let chatClaimGlossary = "glossary"
+  public static let chatClaimDocument = "document"
+  public static let chatClaimArtifact = "artifact"
+  public static let chatClaimMemory = "memory item"
+  public static let chatClaimDecision = "company decision"
+  public static let chatOriginUser = "from your question"
+  public static let chatOriginDefinition = "from a definition"
+  public static let chatOriginData = "data gap"
+  public static let chatOriginJudgment = "own judgment"
+  public static let chatOriginUnstated = "origin not stated"
 
   public static let railAdminTag = "Admin"
   public static let desktopAgentsLede = "An agent is a narrower version of the chat in your sidebar: one role, only the data you give it, only the tools you enable — and never more than you can reach yourself. Build one here and try it in Preview before you mark it ready."
@@ -187,8 +224,8 @@ public enum Vocabulary {
   public static let desktopCommandSurfaceNote = "The two --jsonl invocations drive the Chat screen: one long-lived process per conversation, JSON commands on stdin, JSON records on stdout. The protocol reference is docs/cli-chat-jsonl.md in the Agnes repository."
   public static let desktopChooseCliPanelTitle = "Choose Agnes CLI"
   public static let desktopChooseCliPanelPrompt = "Choose"
-  public static let desktopDeveloper = "Developer"
-  public static let desktopDeveloperShowTools = "Show developer tools"
+  public static let desktopDeveloper = "Expert"
+  public static let desktopDeveloperShowTools = "Expert mode"
   public static let desktopDeveloperShowChatInspector = "Show chat inspector"
   public static let desktopDeveloperCommandSurface = "Command surface"
   public static let desktopOneShotRun = "One-shot run"
@@ -325,6 +362,108 @@ public enum Vocabulary {
   }
   public static let chatAgentIntroEyebrow = "You’re chatting with"
   public static let chatAgentIntroRoleFallback = "One of your agents, with its own knowledge and permissions."
+  public static let desktopExpertModeLede = "Adds Agnes debug tools to the sidebar: a log of every CLI call, the environment, the chat protocol inspector and a diagnostics report. These tools only read, except the one-shot runner, which starts a real, possibly billable agent run."
+  public static let desktopExpertServerUnreachable = "The server did not answer; the CLI reported cached details instead."
+  public static let desktopExpertTools = "Expert tools"
+  public static let desktopExpertToolsMenuItem = "Expert tools…"
+  public static let desktopExpertTabCliLog = "CLI log"
+  public static let desktopExpertTabEnvironment = "Environment"
+  public static let desktopExpertTabChatProtocol = "Chat protocol"
+  public static let desktopExpertTabDiagnostics = "Diagnostics"
+  public static let desktopExpertLogEmpty = "No CLI calls yet."
+  public static let desktopExpertLogAllOutcomes = "All outcomes"
+  public static let desktopExpertLogFilterPlaceholder = "Filter by command"
+  public static let desktopExpertLogCapture = "Capture responses for 5 minutes"
+  public static func desktopExpertLogCapturingUntil(time: CustomStringConvertible) -> String {
+    "Capturing read responses until \(time)"
+  }
+  public static let desktopExpertLogClear = "Clear log"
+  public static let desktopExpertLogCopyEntry = "Copy entry"
+  public static let desktopExpertLogRedactionNote = "Prompts, message bodies, file paths and tokens are redacted before anything is kept. The log is cleared when you sign out or switch account, and nothing is ever re-run to show its output."
+  public static let desktopExpertOutcomeRunning = "Running"
+  public static let desktopExpertOutcomeOk = "OK"
+  public static let desktopExpertOutcomeFailed = "Failed"
+  public static let desktopExpertOutcomeCancelled = "Cancelled"
+  public static let desktopExpertOutcomeTimedOut = "Timed out"
+  public static let desktopExpertFieldArguments = "Arguments"
+  public static let desktopExpertFieldStarted = "Started"
+  public static let desktopExpertFieldDuration = "Duration"
+  public static let desktopExpertFieldExitStatus = "Exit status"
+  public static let desktopExpertFieldErrorCode = "Error code"
+  public static let desktopExpertFieldOutput = "Output"
+  public static let desktopExpertFieldErrorOutput = "Error output"
+  public static let desktopExpertFieldResponse = "Captured response"
+  public static func desktopExpertBytes(count: CustomStringConvertible) -> String {
+    "\(count) bytes"
+  }
+  public static func desktopExpertMilliseconds(ms: CustomStringConvertible) -> String {
+    "\(ms) ms"
+  }
+  public static let desktopExpertEnvAppVersion = "App version"
+  public static let desktopExpertEnvCliPath = "CLI path"
+  public static let desktopExpertEnvCliVersion = "CLI version"
+  public static let desktopExpertEnvServer = "Server"
+  public static let desktopExpertEnvInstance = "Instance"
+  public static let desktopExpertEnvCredential = "Credential"
+  public static let desktopExpertEnvAccount = "Signed in as"
+  public static let desktopExpertEnvCapabilities = "Account capabilities"
+  public static let desktopExpertEnvSlots = "Conversation slots"
+  public static func desktopExpertEnvSlotsValue(running: CustomStringConvertible, limit: CustomStringConvertible) -> String {
+    "\(running) of \(limit) running"
+  }
+  public static let desktopExpertEnvLastRefresh = "Last successful refresh"
+  public static let desktopExpertEnvPending = "Pending operations"
+  public static func desktopExpertEnvPendingValue(count: CustomStringConvertible) -> String {
+    "\(count) CLI calls running"
+  }
+  public static let desktopExpertEnvNever = "Not loaded yet"
+  public static func desktopExpertEnvStale(age: CustomStringConvertible) -> String {
+    "\(age) ago, stale"
+  }
+  public static func desktopExpertEnvFresh(age: CustomStringConvertible) -> String {
+    "\(age) ago"
+  }
+  public static let desktopExpertEnvUnknown = "Unknown"
+  public static let desktopExpertEnvSuggestions = "Suggestions"
+  public static let desktopExpertCapabilityOn = "On"
+  public static let desktopExpertCapabilityOff = "Off"
+  public static let desktopExpertCapabilityUnknown = "Unknown — older server"
+  public static let desktopExpertCheckConnection = "Check connection"
+  public static let desktopExpertChecking = "Checking…"
+  public static func desktopExpertCheckOk(ms: CustomStringConvertible) -> String {
+    "OK in \(ms) ms"
+  }
+  public static func desktopExpertCheckFailed(ms: CustomStringConvertible, message: CustomStringConvertible) -> String {
+    "Failed after \(ms) ms: \(message)"
+  }
+  public static let desktopExpertNoConversation = "Open a conversation to inspect its chat protocol."
+  public static let desktopExpertOneShotWarning = "A one-shot run is a real agent run with your normal authority: it can read your data, act on your behalf and use billable model tokens."
+  public static let desktopExpertDiagnosticsLede = "A report to paste into a support request: versions, capabilities, outcome counts and recent failures with their error codes and durations. It never contains prompts, replies, tool data, document contents, file names, tokens or cookies, and ids are pseudonymized."
+  public static let desktopExpertCopyDiagnostics = "Copy diagnostics"
+  public static let desktopExpertCopied = "Copied"
+  public static let desktopAppearance = "Appearance"
+  public static let desktopAppearanceSystem = "System"
+  public static let desktopAppearanceLight = "Light"
+  public static let desktopAppearanceDark = "Dark"
+  public static let desktopMenuSettings = "Settings"
+  public static let desktopExpertWorkspaceChanged = "The CLI is now signed in to a different account or instance; the app is switching to it."
+  public static func chatSuggestionFrom(source: CustomStringConvertible) -> String {
+    "from \(source)"
+  }
+  public static let desktopAgentStatusNeedsYou = "Needs you"
+  public static let desktopAgentStatusPaused = "Paused"
+  public static let desktopAgentStatusNotPublished = "Not published yet"
+  public static func chatAssumptionsJudged(count: CustomStringConvertible) -> String {
+    "\(count) on own judgment"
+  }
+  public static func chatStepsCount(count: CustomStringConvertible) -> String {
+    "\(count) steps"
+  }
+  public static let chatStepsOne = "1 step"
+  public static func chatStepRunning(step: CustomStringConvertible, seconds: CustomStringConvertible) -> String {
+    "\(step) · \(seconds)s"
+  }
+  public static let chatStepResult = "Result"
 
   /// Spec section 4: the registry a review reads on every addition.
   public static let exceptions: [VocabularyException] = [
@@ -345,8 +484,8 @@ public enum Vocabulary {
     VocabularyException(key: "desktop.command_surface_note", text: "The two --jsonl invocations drive the Chat screen: one long-lived process per conversation, JSON commands on stdin, JSON records on stdout. The protocol reference is docs/cli-chat-jsonl.md in the Agnes repository.", rationale: "The command-surface card's closing note about the two long-lived --jsonl invocations; no web counterpart."),
     VocabularyException(key: "desktop.choose_cli_panel_title", text: "Choose Agnes CLI", rationale: "NSOpenPanel.title for the CLI executable picker; catalogued alongside the other CLI-path copy."),
     VocabularyException(key: "desktop.choose_cli_panel_prompt", text: "Choose", rationale: "NSOpenPanel.prompt for the CLI executable picker."),
-    VocabularyException(key: "desktop.developer", text: "Developer", rationale: "Menu-bar menu for the hidden developer surfaces (spec 3.6). Permanent — no task retires this; the developer surface is intentionally outside the vocabulary migration."),
-    VocabularyException(key: "desktop.developer.show_tools", text: "Show developer tools", rationale: "The single switch that reveals the developer surfaces. Permanent, per above."),
+    VocabularyException(key: "desktop.developer", text: "Expert", rationale: "Rail section label and menu-bar menu for the Expert tools (CLI log, environment, chat protocol inspector, diagnostics); the web has no equivalent surface."),
+    VocabularyException(key: "desktop.developer.show_tools", text: "Expert mode", rationale: "The single switch in Desktop settings that reveals the Expert tools; off by default."),
     VocabularyException(key: "desktop.developer.show_chat_inspector", text: "Show chat inspector", rationale: "Toggles the Turn / Session / Raw column, a protocol surface the web never shows. Permanent, per above."),
     VocabularyException(key: "desktop.developer.command_surface", text: "Command surface", rationale: "Lists the exact CLI invocations this build makes; a debugging aid. Permanent, per above."),
     VocabularyException(key: "desktop.one_shot_run", text: "One-shot run", rationale: "The isolated `agnes chat --once` runner; no web counterpart. Permanent, per above."),
@@ -463,5 +602,81 @@ public enum Vocabulary {
     VocabularyException(key: "chat.see_how_agnes_works", text: "See how {brand} works", rationale: "Merge with main (2026-09-25): the web chat landing was redesigned after this key was authored (app/web/templates/chat.html no longer renders it at \".cld-trust-link\"). The desktop landing keeps its current copy until it adopts the new web layout; moved here so the rendered-page guard does not assert a web location that no longer exists."),
     VocabularyException(key: "chat.agent_intro_eyebrow", text: "You’re chatting with", rationale: "Merge with main (2026-09-25): the web chat landing was redesigned after this key was authored (app/web/templates/chat.html no longer renders it at \"#chat-agent-intro .cld-agent-intro-eyebrow\"). The desktop landing keeps its current copy until it adopts the new web layout; moved here so the rendered-page guard does not assert a web location that no longer exists."),
     VocabularyException(key: "chat.agent_intro_role_fallback", text: "One of your agents, with its own knowledge and permissions.", rationale: "Merge with main (2026-09-25): the web chat landing was redesigned after this key was authored (app/web/templates/chat.html no longer renders it at \"#chat-agent-intro-role\"). The desktop landing keeps its current copy until it adopts the new web layout; moved here so the rendered-page guard does not assert a web location that no longer exists."),
+    VocabularyException(key: "desktop.expert_mode_lede", text: "Adds Agnes debug tools to the sidebar: a log of every CLI call, the environment, the chat protocol inspector and a diagnostics report. These tools only read, except the one-shot runner, which starts a real, possibly billable agent run.", rationale: "Explains the Expert mode switch in Desktop settings."),
+    VocabularyException(key: "desktop.expert_server_unreachable", text: "The server did not answer; the CLI reported cached details instead.", rationale: "Expert tools only; the web has no equivalent surface."),
+    VocabularyException(key: "desktop.expert_tools", text: "Expert tools", rationale: "Expert tools only; the web has no equivalent surface."),
+    VocabularyException(key: "desktop.expert_tools_menu_item", text: "Expert tools…", rationale: "Expert tools only; the web has no equivalent surface."),
+    VocabularyException(key: "desktop.expert_tab_cli_log", text: "CLI log", rationale: "Expert tools only; the web has no equivalent surface."),
+    VocabularyException(key: "desktop.expert_tab_environment", text: "Environment", rationale: "Expert tools only; the web has no equivalent surface."),
+    VocabularyException(key: "desktop.expert_tab_chat_protocol", text: "Chat protocol", rationale: "Expert tools only; the web has no equivalent surface."),
+    VocabularyException(key: "desktop.expert_tab_diagnostics", text: "Diagnostics", rationale: "Expert tools only; the web has no equivalent surface."),
+    VocabularyException(key: "desktop.expert_log_empty", text: "No CLI calls yet.", rationale: "Expert tools only; the web has no equivalent surface."),
+    VocabularyException(key: "desktop.expert_log_all_outcomes", text: "All outcomes", rationale: "Expert tools only; the web has no equivalent surface."),
+    VocabularyException(key: "desktop.expert_log_filter_placeholder", text: "Filter by command", rationale: "Expert tools only; the web has no equivalent surface."),
+    VocabularyException(key: "desktop.expert_log_capture", text: "Capture responses for 5 minutes", rationale: "Expert tools only; the web has no equivalent surface."),
+    VocabularyException(key: "desktop.expert_log_capturing_until", text: "Capturing read responses until {time}", rationale: "Expert tools only; the web has no equivalent surface."),
+    VocabularyException(key: "desktop.expert_log_clear", text: "Clear log", rationale: "Expert tools only; the web has no equivalent surface."),
+    VocabularyException(key: "desktop.expert_log_copy_entry", text: "Copy entry", rationale: "Expert tools only; the web has no equivalent surface."),
+    VocabularyException(key: "desktop.expert_log_redaction_note", text: "Prompts, message bodies, file paths and tokens are redacted before anything is kept. The log is cleared when you sign out or switch account, and nothing is ever re-run to show its output.", rationale: "Expert tools only; the web has no equivalent surface."),
+    VocabularyException(key: "desktop.expert_outcome_running", text: "Running", rationale: "Expert tools only; the web has no equivalent surface."),
+    VocabularyException(key: "desktop.expert_outcome_ok", text: "OK", rationale: "Expert tools only; the web has no equivalent surface."),
+    VocabularyException(key: "desktop.expert_outcome_failed", text: "Failed", rationale: "Expert tools only; the web has no equivalent surface."),
+    VocabularyException(key: "desktop.expert_outcome_cancelled", text: "Cancelled", rationale: "Expert tools only; the web has no equivalent surface."),
+    VocabularyException(key: "desktop.expert_outcome_timed_out", text: "Timed out", rationale: "Expert tools only; the web has no equivalent surface."),
+    VocabularyException(key: "desktop.expert_field_arguments", text: "Arguments", rationale: "Expert tools only; the web has no equivalent surface."),
+    VocabularyException(key: "desktop.expert_field_started", text: "Started", rationale: "Expert tools only; the web has no equivalent surface."),
+    VocabularyException(key: "desktop.expert_field_duration", text: "Duration", rationale: "Expert tools only; the web has no equivalent surface."),
+    VocabularyException(key: "desktop.expert_field_exit_status", text: "Exit status", rationale: "Expert tools only; the web has no equivalent surface."),
+    VocabularyException(key: "desktop.expert_field_error_code", text: "Error code", rationale: "Expert tools only; the web has no equivalent surface."),
+    VocabularyException(key: "desktop.expert_field_output", text: "Output", rationale: "Expert tools only; the web has no equivalent surface."),
+    VocabularyException(key: "desktop.expert_field_error_output", text: "Error output", rationale: "Expert tools only; the web has no equivalent surface."),
+    VocabularyException(key: "desktop.expert_field_response", text: "Captured response", rationale: "Expert tools only; the web has no equivalent surface."),
+    VocabularyException(key: "desktop.expert_bytes", text: "{count} bytes", rationale: "Expert tools only; the web has no equivalent surface."),
+    VocabularyException(key: "desktop.expert_milliseconds", text: "{ms} ms", rationale: "Expert tools only; the web has no equivalent surface."),
+    VocabularyException(key: "desktop.expert_env_app_version", text: "App version", rationale: "Expert tools only; the web has no equivalent surface."),
+    VocabularyException(key: "desktop.expert_env_cli_path", text: "CLI path", rationale: "Expert tools only; the web has no equivalent surface."),
+    VocabularyException(key: "desktop.expert_env_cli_version", text: "CLI version", rationale: "Expert tools only; the web has no equivalent surface."),
+    VocabularyException(key: "desktop.expert_env_server", text: "Server", rationale: "Expert tools only; the web has no equivalent surface."),
+    VocabularyException(key: "desktop.expert_env_instance", text: "Instance", rationale: "Expert tools only; the web has no equivalent surface."),
+    VocabularyException(key: "desktop.expert_env_credential", text: "Credential", rationale: "Expert tools only; the web has no equivalent surface."),
+    VocabularyException(key: "desktop.expert_env_account", text: "Signed in as", rationale: "Expert tools only; the web has no equivalent surface."),
+    VocabularyException(key: "desktop.expert_env_capabilities", text: "Account capabilities", rationale: "Expert tools only; the web has no equivalent surface."),
+    VocabularyException(key: "desktop.expert_env_slots", text: "Conversation slots", rationale: "Expert tools only; the web has no equivalent surface."),
+    VocabularyException(key: "desktop.expert_env_slots_value", text: "{running} of {limit} running", rationale: "Expert tools only; the web has no equivalent surface."),
+    VocabularyException(key: "desktop.expert_env_last_refresh", text: "Last successful refresh", rationale: "Expert tools only; the web has no equivalent surface."),
+    VocabularyException(key: "desktop.expert_env_pending", text: "Pending operations", rationale: "Expert tools only; the web has no equivalent surface."),
+    VocabularyException(key: "desktop.expert_env_pending_value", text: "{count} CLI calls running", rationale: "Expert tools only; the web has no equivalent surface."),
+    VocabularyException(key: "desktop.expert_env_never", text: "Not loaded yet", rationale: "Expert tools only; the web has no equivalent surface."),
+    VocabularyException(key: "desktop.expert_env_stale", text: "{age} ago, stale", rationale: "Expert tools only; the web has no equivalent surface."),
+    VocabularyException(key: "desktop.expert_env_fresh", text: "{age} ago", rationale: "Expert tools only; the web has no equivalent surface."),
+    VocabularyException(key: "desktop.expert_env_unknown", text: "Unknown", rationale: "Expert tools only; the web has no equivalent surface."),
+    VocabularyException(key: "desktop.expert_env_suggestions", text: "Suggestions", rationale: "Expert tools only; the web has no equivalent surface."),
+    VocabularyException(key: "desktop.expert_capability_on", text: "On", rationale: "Expert tools only; the web has no equivalent surface."),
+    VocabularyException(key: "desktop.expert_capability_off", text: "Off", rationale: "Expert tools only; the web has no equivalent surface."),
+    VocabularyException(key: "desktop.expert_capability_unknown", text: "Unknown — older server", rationale: "Expert tools only; the web has no equivalent surface."),
+    VocabularyException(key: "desktop.expert_check_connection", text: "Check connection", rationale: "Expert tools only; the web has no equivalent surface."),
+    VocabularyException(key: "desktop.expert_checking", text: "Checking…", rationale: "Expert tools only; the web has no equivalent surface."),
+    VocabularyException(key: "desktop.expert_check_ok", text: "OK in {ms} ms", rationale: "Expert tools only; the web has no equivalent surface."),
+    VocabularyException(key: "desktop.expert_check_failed", text: "Failed after {ms} ms: {message}", rationale: "Expert tools only; the web has no equivalent surface."),
+    VocabularyException(key: "desktop.expert_no_conversation", text: "Open a conversation to inspect its chat protocol.", rationale: "Expert tools only; the web has no equivalent surface."),
+    VocabularyException(key: "desktop.expert_one_shot_warning", text: "A one-shot run is a real agent run with your normal authority: it can read your data, act on your behalf and use billable model tokens.", rationale: "Labels the Expert one-shot runner so it is never mistaken for a sandbox."),
+    VocabularyException(key: "desktop.expert_diagnostics_lede", text: "A report to paste into a support request: versions, capabilities, outcome counts and recent failures with their error codes and durations. It never contains prompts, replies, tool data, document contents, file names, tokens or cookies, and ids are pseudonymized.", rationale: "Expert tools only; the web has no equivalent surface."),
+    VocabularyException(key: "desktop.expert_copy_diagnostics", text: "Copy diagnostics", rationale: "Expert tools only; the web has no equivalent surface."),
+    VocabularyException(key: "desktop.expert_copied", text: "Copied", rationale: "Expert tools only; the web has no equivalent surface."),
+    VocabularyException(key: "desktop.appearance", text: "Appearance", rationale: "Desktop settings: the app's own light/dark choice; the web follows its own theme setting."),
+    VocabularyException(key: "desktop.appearance_system", text: "System", rationale: "Desktop settings appearance option."),
+    VocabularyException(key: "desktop.appearance_light", text: "Light", rationale: "Desktop settings appearance option."),
+    VocabularyException(key: "desktop.appearance_dark", text: "Dark", rationale: "Desktop settings appearance option."),
+    VocabularyException(key: "desktop.menu_settings", text: "Settings", rationale: "The account menu's entry to Desktop settings; the web menu has no app settings."),
+    VocabularyException(key: "desktop.expert_workspace_changed", text: "The CLI is now signed in to a different account or instance; the app is switching to it.", rationale: "Expert tools only; the web has no equivalent surface."),
+    VocabularyException(key: "chat.suggestion_from", text: "from {source}", rationale: "The provenance suffix of a suggestion row (the web's chat_dashboard.js builds `from ${src.name}` in JavaScript, so no static text exists to verify against)."),
+    VocabularyException(key: "desktop.agent_status_needs_you", text: "Needs you", rationale: "Agents card status word (frontend decision D32 vocabulary); the classic web card renders statuses from JavaScript."),
+    VocabularyException(key: "desktop.agent_status_paused", text: "Paused", rationale: "Agents card status word (frontend decision D32 vocabulary)."),
+    VocabularyException(key: "desktop.agent_status_not_published", text: "Not published yet", rationale: "Agents card status word for a draft (frontend decision D32 vocabulary)."),
+    VocabularyException(key: "chat.assumptions_judged", text: "{count} on own judgment", rationale: "Built by chat.js from a template literal, so no static text exists to verify against."),
+    VocabularyException(key: "chat.steps_count", text: "{count} steps", rationale: "Built by chat.js from a template literal, so no static text exists to verify against."),
+    VocabularyException(key: "chat.steps_one", text: "1 step", rationale: "Built by chat.js from a template literal, so no static text exists to verify against."),
+    VocabularyException(key: "chat.step_running", text: "{step} · {seconds}s", rationale: "Built by chat.js from a template literal, so no static text exists to verify against."),
+    VocabularyException(key: "chat.step_result", text: "Result", rationale: "Labels a tool step's collapsed result in the desktop transcript; the web shows the result inside the step card without a label."),
   ]
 }
