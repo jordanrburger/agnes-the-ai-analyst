@@ -11,7 +11,7 @@ from typing import Optional
 import typer
 
 from cli.client import api_delete, api_get, api_patch, api_post, api_put, error_detail_object
-from cli.query_hints import volatile_count_lines
+from cli.query_hints import open_question_not_found_hint, volatile_count_lines
 
 memory_admin_app = typer.Typer(
     help="Corporate memory admin operations (requires admin role)",
@@ -455,10 +455,13 @@ def questions_list(
 
 @questions_app.command("show")
 def questions_show(question_id: str, as_json: bool = typer.Option(False, "--json")):
-    """Show one open knowledge question: its history across prompt versions, Topics, paraphrases and conversations."""
+    """Show one open knowledge question: its history across prompt versions, Topics, paraphrases and conversations.
+
+    Server-only: open knowledge questions are corporate memory app-state on the server, never pulled locally.
+    """
     resp = api_get(f"/api/memory/open-questions/{question_id}")
     if resp.status_code != 200:
-        _fail(resp, "show open knowledge question")
+        _fail_not_found(resp, "show open knowledge question", open_question_not_found_hint())
     body = resp.json()
     if as_json:
         _echo_json(body)
@@ -477,6 +480,7 @@ def questions_show(question_id: str, as_json: bool = typer.Option(False, "--json
         )
     for row in body["conversations"]:
         typer.echo(f"  {row['source']}/{row['thread_id']}  v{row['prompt_version']}  {row['conversation_end'] or ''}")
+    typer.echo("source: server")
 
 
 @questions_app.command("answer")

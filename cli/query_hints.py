@@ -35,6 +35,7 @@ __all__ = [
     "memory_item_not_received_hint",
     "memory_proposal_not_found_hint",
     "missing_table",
+    "open_question_not_found_hint",
     "passthrough_copies_removed_notice",
     "artifact_not_found_hint",
     "policied_auto_snapshot_skip_hint",
@@ -143,6 +144,10 @@ def memory_check_not_found_hint() -> str:
 
 def memory_proposal_not_found_hint() -> str:
     return "No such memory proposal. List them: agnes admin memory proposals list"
+
+
+def open_question_not_found_hint() -> str:
+    return "No such open knowledge question. List them: agnes admin memory questions list --all"
 
 
 def memory_item_not_received_hint() -> str:

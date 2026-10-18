@@ -17,7 +17,6 @@ from src.session_analysis.record import SIGNALS_PROMPT_VERSION
 
 QUESTION_OPEN = "open"
 PARAPHRASE_SCORE = 0.5
-PARAPHRASE_POOL = 1000
 DETAIL_CONVERSATIONS = 200
 
 
@@ -93,8 +92,16 @@ def _topics_by_key(keys: list[str]) -> dict[str, list[dict[str, Any]]]:
     return by_key
 
 
-def paraphrase_groups(questions: list[OpenQuestion]) -> dict[str, list[OpenQuestion]]:
-    parent = {q.question_key: q.question_key for q in questions}
+@dataclass(frozen=True)
+class ParaphraseCandidate:
+    question_key: str
+    question_id: str
+    subject: str
+    topic_id: str
+
+
+def paraphrase_groups(candidates: list[ParaphraseCandidate]) -> dict[str, list[ParaphraseCandidate]]:
+    parent = {c.question_key: c.question_key for c in candidates}
 
     def root(key: str) -> str:
         while parent[key] != key:
@@ -102,41 +109,35 @@ def paraphrase_groups(questions: list[OpenQuestion]) -> dict[str, list[OpenQuest
             key = parent[key]
         return key
 
-    by_topic: dict[str, list[OpenQuestion]] = {}
-    for question in questions:
-        if question.topics:
-            by_topic.setdefault(question.topics[0]["topic_id"], []).append(question)
+    by_topic: dict[str, list[ParaphraseCandidate]] = {}
+    for candidate in candidates:
+        by_topic.setdefault(candidate.topic_id, []).append(candidate)
     for members in by_topic.values():
         for i, left in enumerate(members):
             for right in members[i + 1 :]:
                 if lexical_score(left.subject, right.subject) >= PARAPHRASE_SCORE:
                     parent[root(left.question_key)] = root(right.question_key)
-    groups: dict[str, list[OpenQuestion]] = {}
-    for question in questions:
-        groups.setdefault(root(question.question_key), []).append(question)
-    return {q.question_key: groups[root(q.question_key)] for q in questions}
+    groups: dict[str, list[ParaphraseCandidate]] = {}
+    for candidate in candidates:
+        groups.setdefault(root(candidate.question_key), []).append(candidate)
+    return {c.question_key: groups[root(c.question_key)] for c in candidates}
 
 
-def _enrich(questions: list[OpenQuestion]) -> dict[str, list[OpenQuestion]]:
-    pool_rows = memory_open_questions_repo().groups(
-        prompt_version=SIGNALS_PROMPT_VERSION,
-        include_decided=True,
-        limit=PARAPHRASE_POOL,
-        reader=MemoryReader.organisation(),
-    )
-    pool = {row["k"]: _question(row) for row in pool_rows}
+def _enrich(questions: list[OpenQuestion]) -> dict[str, list[str]]:
+    repo = memory_open_questions_repo()
+    candidates = [
+        ParaphraseCandidate(row["k"], row["question_id"], " ".join(str(row["subject"]).split()), row["topic_id"])
+        for row in repo.dominant_topics(prompt_version=SIGNALS_PROMPT_VERSION, reader=MemoryReader.organisation())
+    ]
+    groups = paraphrase_groups(candidates)
+    topics = _topics_by_key([q.question_key for q in questions])
+    members: dict[str, list[str]] = {}
     for question in questions:
-        pool.setdefault(question.question_key, question)
-    topics = _topics_by_key(list(pool))
-    for question in pool.values():
         question.topics = topics.get(question.question_key, [])
-    groups = paraphrase_groups(list(pool.values()))
-    for question in questions:
-        question.topics = pool[question.question_key].topics
-        question.paraphrases = sorted(
-            other.question_id for other in groups[question.question_key] if other.question_key != question.question_key
-        )
-    return groups
+        group = groups.get(question.question_key, [])
+        question.paraphrases = sorted(c.question_id for c in group if c.question_key != question.question_key)
+        members[question.question_key] = [c.question_key for c in group] or [question.question_key]
+    return members
 
 
 def list_open_questions(*, include_decided: bool, limit: int) -> list[OpenQuestion]:
@@ -153,10 +154,9 @@ def list_open_questions(*, include_decided: bool, limit: int) -> list[OpenQuesti
 
 def get_open_question(question_id: str) -> OpenQuestionDetail:
     question = _find(question_id)
-    group = _enrich([question])[question.question_key]
-    ids = {member.question_key: member.question_id for member in group}
+    keys = _enrich([question])[question.question_key]
     rows = memory_open_questions_repo().conversations(
-        list(ids), prompt_version=SIGNALS_PROMPT_VERSION, reader=MemoryReader.organisation()
+        keys, prompt_version=SIGNALS_PROMPT_VERSION, reader=MemoryReader.organisation()
     )
     seen: set[tuple[str, str]] = set()
     own = []

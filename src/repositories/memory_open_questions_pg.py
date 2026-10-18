@@ -65,6 +65,16 @@ _TOPICS = sa.text(
     "WHERE p.topic_id IS NOT NULL AND s.k = ANY(:keys) GROUP BY s.k, p.topic_id, p.topic_name "
     "ORDER BY s.k, conversations DESC, p.topic_id"
 )
+_DOMINANT = sa.text(
+    f"WITH s AS ({_SIGNALS}), "
+    "t AS (SELECT s.k, p.topic_id, count(DISTINCT (s.source, s.thread_id)) AS n FROM s "
+    "JOIN session_conversation_paths p ON p.source = s.source AND p.thread_id = s.thread_id "
+    "WHERE p.topic_id IS NOT NULL GROUP BY s.k, p.topic_id), "
+    "d AS (SELECT DISTINCT ON (k) k, topic_id FROM t ORDER BY k, n DESC, topic_id), "
+    "sub AS (SELECT k, (array_agg(subject ORDER BY created_at DESC))[1] AS subject FROM s GROUP BY k) "
+    "SELECT d.k, d.topic_id, sub.subject, left(encode(sha256(convert_to(d.k, 'UTF8')), 'hex'), 16) AS question_id "
+    "FROM d JOIN sub ON sub.k = d.k ORDER BY d.topic_id, d.k"
+)
 _CONVERSATIONS = sa.text(
     f"WITH s AS ({_SIGNALS}) SELECT s.k, s.source, s.thread_id, s.user_id, s.conversation_end, s.created_at, "
     "s.prompt_version, p.topic_id, p.topic_name FROM s "
@@ -109,6 +119,11 @@ class MemoryOpenQuestionsPgRepository:
         params = {"pv": prompt_version, "keys": list(question_keys)}
         with self._engine.connect() as conn:
             return [dict(r._mapping) for r in conn.execute(_TOPICS, params)]
+
+    def dominant_topics(self, *, prompt_version: int, reader: MemoryReader) -> list[dict[str, Any]]:
+        reader.require_organisation()
+        with self._engine.connect() as conn:
+            return [dict(r._mapping) for r in conn.execute(_DOMINANT, {"pv": prompt_version})]
 
     def threads(self, question_key: str, *, prompt_version: int, reader: MemoryReader) -> list[str]:
         reader.require_organisation()

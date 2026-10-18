@@ -940,7 +940,12 @@ and `/api/admin/telemetry/identities`.
   itself, with the conversations that used each item. The other tabs are
   conflicts between items, source gaps (data sources people found wrong or
   silent in conversation, which enter Review only when you promote one) and open
-  knowledge questions you can answer; the same review is in the CLI as `agnes admin
+  knowledge questions you can answer. An open knowledge question keeps its
+  history when {{ brand }} changes how it reads conversations, lists the
+  Conversation Topics it keeps coming back in, and names the other questions
+  that ask the same thing in different words (same Topic, overlapping
+  wording); `agnes admin memory questions show <id>` prints one question with
+  every conversation behind it. The same review is in the CLI as `agnes admin
   memory proposals`. Its [Loop health](/admin/improvement/health) tab shows
   whether each memory job runs, what memory costs, and what became of the
   memory signals session analysis found in conversations: the ones
