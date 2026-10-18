@@ -764,6 +764,10 @@ public enum Vocabulary {
   public static let artifactsWatchNeedsChannel = "Choose where changes go first. You set that up once, on My watches."
   public static let artifactsCommentsReload = "Reload comments"
   public static let artifactsCommentsReloadFailed = "Your comment was posted, but the comments could not be reloaded."
+  public static let artifactsVersionsLoadFailed = "The versions could not be loaded."
+  public static let artifactsCommentsLoadFailed = "The comments could not be loaded."
+  public static let artifactsTextNewerVersion = "A newer version is available."
+  public static let artifactsReloadText = "Reload"
   public static func channelsAskToggle(agent: CustomStringConvertible) -> String {
     "Ask \(agent)"
   }
@@ -1161,6 +1165,10 @@ public enum Vocabulary {
     VocabularyException(key: "artifacts.watch_needs_channel", text: "Choose where changes go first. You set that up once, on My watches.", rationale: "The native artifact detail sheet; the web reads an artifact on its reader host, which has no catalogued string."),
     VocabularyException(key: "artifacts.comments_reload", text: "Reload comments", rationale: "The native artifact detail sheet; the web reads an artifact on its reader host, which has no catalogued string."),
     VocabularyException(key: "artifacts.comments_reload_failed", text: "Your comment was posted, but the comments could not be reloaded.", rationale: "The native artifact detail sheet; the web reads an artifact on its reader host, which has no catalogued string."),
+    VocabularyException(key: "artifacts.versions_load_failed", text: "The versions could not be loaded.", rationale: "The native artifact detail sheet; the web reads an artifact on its reader host, which has no catalogued string."),
+    VocabularyException(key: "artifacts.comments_load_failed", text: "The comments could not be loaded.", rationale: "The native artifact detail sheet; the web reads an artifact on its reader host, which has no catalogued string."),
+    VocabularyException(key: "artifacts.text_newer_version", text: "A newer version is available.", rationale: "The native artifact detail sheet; the web reads an artifact on its reader host, which has no catalogued string."),
+    VocabularyException(key: "artifacts.reload_text", text: "Reload", rationale: "The native artifact detail sheet; the web reads an artifact on its reader host, which has no catalogued string."),
     VocabularyException(key: "channels.ask_toggle", text: "Ask {agent}", rationale: "The web asks the agent only through the @ menu in the message box; the desktop composer has no mention menu, so an explicit toggle states the same choice."),
     VocabularyException(key: "channels.turn_status_lost", text: "The agent's status could not be read. Open the team topic again later to see its answer.", rationale: "The web polls the thread state endpoint, which the CLI does not expose; the desktop reads the turn through `agnes channel turn` and says so when that keeps failing instead of showing the working row forever."),
     VocabularyException(key: "channels.refresh_failed", text: "This team topic could not be refreshed. Agnes keeps trying.", rationale: "The web retries its poll silently; the desktop names a refresh that keeps failing so stale messages are not mistaken for current ones."),

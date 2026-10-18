@@ -47,22 +47,43 @@ public enum WebLinkOpener {
     return opener(url)
   }
 
-  public static func artifactURL(_ candidate: String?, readerHost: String?, webUrl: String?) -> URL? {
-    guard let candidate, let url = URL(string: candidate), url.scheme?.lowercased() == "https",
-      url.user == nil, url.password == nil, let host = url.host?.lowercased(), !host.isEmpty
+  public struct Origin: Equatable, Sendable {
+    public let scheme: String
+    public let host: String
+    public let port: Int
+
+    public init?(_ url: URL?) {
+      guard let url, let scheme = url.scheme?.lowercased(), let host = url.host?.lowercased(),
+        !host.isEmpty, url.user == nil, url.password == nil
+      else { return nil }
+      let defaultPort: Int? = scheme == "https" ? 443 : scheme == "http" ? 80 : nil
+      guard let port = url.port ?? defaultPort else { return nil }
+      self.scheme = scheme
+      self.host = host
+      self.port = port
+    }
+
+    public init?(_ string: String?) {
+      self.init(string.flatMap(URL.init(string:)))
+    }
+  }
+
+  public static func artifactURL(_ candidate: String?, readerURL: String?, webUrl: String?) -> URL? {
+    guard let candidate, let url = URL(string: candidate), let origin = Origin(url),
+      origin.scheme == "https"
     else { return nil }
-    let instanceHost = webUrl.flatMap(URL.init(string:))?.host?.lowercased()
-    let allowed = [readerHost?.lowercased(), instanceHost].compactMap { $0 }.filter { !$0.isEmpty }
-    guard allowed.contains(host) else { return nil }
+    let allowed = [Origin(readerURL), Origin(webUrl)].compactMap { $0 }
+      .filter { $0.scheme == "https" }
+    guard allowed.contains(origin) else { return nil }
     return url
   }
 
   @discardableResult
   public static func openArtifact(
-    _ candidate: String?, readerHost: String?, webUrl: String?,
+    _ candidate: String?, readerURL: String?, webUrl: String?,
     opener: (URL) -> Bool = { NSWorkspace.shared.open($0) }
   ) -> Bool {
-    guard let url = artifactURL(candidate, readerHost: readerHost, webUrl: webUrl) else {
+    guard let url = artifactURL(candidate, readerURL: readerURL, webUrl: webUrl) else {
       return false
     }
     return opener(url)

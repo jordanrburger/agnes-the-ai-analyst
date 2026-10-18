@@ -3916,6 +3916,26 @@
       "vars": [],
       "rationale": "The native artifact detail sheet; the web reads an artifact on its reader host, which has no catalogued string."
     },
+    "artifacts.versions_load_failed": {
+      "text": "The versions could not be loaded.",
+      "vars": [],
+      "rationale": "The native artifact detail sheet; the web reads an artifact on its reader host, which has no catalogued string."
+    },
+    "artifacts.comments_load_failed": {
+      "text": "The comments could not be loaded.",
+      "vars": [],
+      "rationale": "The native artifact detail sheet; the web reads an artifact on its reader host, which has no catalogued string."
+    },
+    "artifacts.text_newer_version": {
+      "text": "A newer version is available.",
+      "vars": [],
+      "rationale": "The native artifact detail sheet; the web reads an artifact on its reader host, which has no catalogued string."
+    },
+    "artifacts.reload_text": {
+      "text": "Reload",
+      "vars": [],
+      "rationale": "The native artifact detail sheet; the web reads an artifact on its reader host, which has no catalogued string."
+    },
     "channels.ask_toggle": {
       "text": "Ask {agent}",
       "vars": ["agent"],

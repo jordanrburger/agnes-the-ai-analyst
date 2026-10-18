@@ -322,7 +322,9 @@ can see (`--view all`), My work (`mine`), Sent to me (`shared`) and Watching
 Search (debounced, server-side), the Draft/Final filter and the sort
 (updated, created, title) are query parameters, so the latest query wins and
 a slower earlier answer is dropped (a new selection that fails to load shows
-its error, never the previous selection's cards); trashed artifacts are left out
+its error, never the previous selection's cards, and a failed refresh of an
+empty list shows the error rather than the empty state; Load more is off from
+the first keystroke of a new search until its first page lands); trashed artifacts are left out
 (`--exclude-trashed`). A page holds 24 cards and "Load more" asks for the
 next server offset (advanced by the rows the server returned, so a repeat
 after an insertion is shown once and never stalls paging) until the
@@ -346,14 +348,24 @@ through the default watch channel (`artifact channel list` →
 `default_channel_id`, then `artifact watch add --events version,comment`, as
 the web does); with no default channel it points to My watches on the web,
 where a channel is set up once. Stop watching removes every watch
-of yours on the artifact, as the web does. "Read as text" shows `artifact
-read --json`'s agent text through the native Markdown renderer and says it is
-a text view; the author's HTML is never rendered in the app. Open opens the
-artifact's reader link from `artifact show`; `WebLinkOpener.artifactURL`
-accepts only an `https` URL without credentials whose host is that
-artifact's reader host or the instance's own host, and every link inside the
-text view and the comments goes through the same check, so author content
-cannot send the browser anywhere else.
+of yours on the artifact, as the web does. Watch reads your current watches
+on the artifact first, so a watch made elsewhere is never added twice, and
+after a failure it reads them again and shows what is really there. The
+sheet's metadata, versions and comments load independently: one that fails
+shows its own error with Retry while the others stay. "Read as text" shows
+`artifact read --json`'s agent text through the native Markdown renderer and
+says it is a text view; the author's HTML is never rendered in the app. The
+text remembers its version, and when the list or `artifact show` reports a
+newer head it says so and offers Reload. Open opens the artifact's reader
+link from `artifact show`. The trusted reader origin (scheme, host and
+effective port) is taken only from server metadata: the first reader URL the
+workspace's `artifact list` or `artifact show` returns, kept until the
+workspace changes; an artifact whose server-reported reader URL has another
+origin gets no Open and no links. `WebLinkOpener.artifactURL` then accepts
+only an `https` URL without credentials whose origin equals that reader
+origin or the instance's own `https` origin, and every link inside the text
+view and the comments goes through the same check, so author content cannot
+send the browser anywhere else.
 
 ### Channels
 

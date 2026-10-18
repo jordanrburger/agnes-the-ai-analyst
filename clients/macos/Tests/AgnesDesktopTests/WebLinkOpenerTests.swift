@@ -107,27 +107,37 @@ final class WebLinkOpenerTests: XCTestCase {
       "https://agnes.example.com/library/crm")
   }
 
-  func testArtifactLinksOpenOnlyOnTheReaderHostOrTheInstanceHost() {
-    let reader = "artifacts.example.com"
-    let web = "https://agnes.example.com"
-    func opens(_ candidate: String?, readerHost: String? = reader) -> Bool {
+  func testArtifactLinksOpenOnlyOnTheReaderOriginOrTheInstanceOrigin() {
+    let reader = "https://artifacts.example.com/p/s_1"
+    func opens(
+      _ candidate: String?, readerURL: String? = reader, web: String = "https://agnes.example.com"
+    ) -> Bool {
       var opened: [URL] = []
       let result = WebLinkOpener.openArtifact(
-        candidate, readerHost: readerHost, webUrl: web, opener: { opened.append($0); return true })
+        candidate, readerURL: readerURL, webUrl: web, opener: { opened.append($0); return true })
       XCTAssertEqual(result, !opened.isEmpty)
       return result
     }
     XCTAssertTrue(opens("https://artifacts.example.com/p/s_1"))
-    XCTAssertTrue(opens("https://ARTIFACTS.example.com/p/s_1"))
+    XCTAssertTrue(opens("https://ARTIFACTS.example.com:443/p/s_2"))
     XCTAssertTrue(opens("https://agnes.example.com/artifacts/a_1"))
+    XCTAssertFalse(opens("https://artifacts.example.com:8443/p/s_1"))
+    XCTAssertFalse(opens("https://agnes.example.com:8443/artifacts/a_1"))
+    XCTAssertTrue(
+      opens("https://artifacts.example.com:8443/p/s_1", readerURL: "https://artifacts.example.com:8443/p/x"))
+    XCTAssertFalse(
+      opens("https://artifacts.example.com/p/s_1", readerURL: "https://artifacts.example.com:8443/p/x"))
     XCTAssertFalse(opens("https://evil.example.org/p/s_1"))
     XCTAssertFalse(opens("https://artifacts.example.com.evil.org/p/s_1"))
     XCTAssertFalse(opens("http://artifacts.example.com/p/s_1"))
     XCTAssertFalse(opens("https://user:pw@artifacts.example.com/p/s_1"))
+    XCTAssertFalse(opens("https://user@artifacts.example.com/p/s_1"))
+    XCTAssertFalse(opens("https://artifacts.example.com/p/s_1", readerURL: "https://u@artifacts.example.com/p/x"))
+    XCTAssertFalse(opens("http://agnes.internal/artifacts", web: "http://agnes.internal"))
     XCTAssertFalse(opens("javascript:alert(1)"))
     XCTAssertFalse(opens("file:///etc/passwd"))
     XCTAssertFalse(opens("/p/s_1"))
     XCTAssertFalse(opens(nil))
-    XCTAssertFalse(opens("https://artifacts.example.com/p/s_1", readerHost: nil))
+    XCTAssertFalse(opens("https://artifacts.example.com/p/s_1", readerURL: nil))
   }
 }

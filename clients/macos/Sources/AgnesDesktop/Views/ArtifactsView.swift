@@ -13,7 +13,7 @@ struct ArtifactsView: View {
     ScrollView {
       VStack(alignment: .leading, spacing: AgnesTheme.spacing) {
         header
-        if !model.isEmptyCollection, model.availability != .needsUpdate, !model.isDisabledOnServer {
+        if !model.isEmptyCollection, model.listState != .needsUpdate, model.listState != .unavailable {
           toolbar
         }
         content
@@ -131,26 +131,25 @@ struct ArtifactsView: View {
 
   @ViewBuilder
   private var content: some View {
-    if model.availability == .needsUpdate {
+    switch model.listState {
+    case .needsUpdate:
       notice(title: Vocabulary.desktopUpdateCLI, lede: Vocabulary.artifactsUpdateCliLede) {
         Button(Vocabulary.artifactsOpenInBrowser) {
           WebLinkOpener.open(webUrl: account.webUrl, path: Vocabulary.Path.artifacts)
         }
         .buttonStyle(AgnesSecondaryButtonStyle())
       }
-    } else if model.isDisabledOnServer {
+    case .unavailable:
       notice(title: Vocabulary.artifactsUnavailable, lede: Vocabulary.artifactsUnavailableLede) {
         EmptyView()
       }
-    } else if !model.hasLoaded {
-      if let error = model.errorMessage {
-        errorState(error)
-      } else {
-        ProgressView().frame(maxWidth: .infinity, minHeight: 240)
-      }
-    } else if model.rows.isEmpty {
+    case .failed(let error):
+      errorState(error)
+    case .loading:
+      ProgressView().frame(maxWidth: .infinity, minHeight: 240)
+    case .empty:
       emptyState
-    } else {
+    case .rows:
       if let error = model.errorMessage {
         Text(error)
           .font(AgnesTheme.metaFont)
