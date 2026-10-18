@@ -2476,8 +2476,8 @@ class KaiEngineProvider:
         if pending is not None:
             await asyncio.wait([pending])
 
-    async def retire_sandbox(self, *, sandbox_id: str) -> None:
-        await self._close_unattended_sandbox(sandbox_id, any_surface=True)
+    async def retire_sandbox(self, *, chat_id: str) -> None:
+        await self._close_unattended_sandbox(f"{_SANDBOX_ID_PREFIX}{chat_id}", any_surface=True)
 
     async def _close_unattended_sandbox(
         self, sandbox_id: str, *, token: str | None = None, any_surface: bool = False

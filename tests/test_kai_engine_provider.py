@@ -6008,7 +6008,7 @@ def test_retiring_a_conversational_session_ends_its_engine_sandbox(monkeypatch):
         monkeypatch.setattr(repos, "chat_session_repo", lambda: _session_repo(Surface.WEB))
         transport = _CloseTransport()
         provider = KaiEngineProvider(base_url="http://engine:3000", mint=_mint_factory([]), transport=transport)
-        await provider.retire_sandbox(sandbox_id=f"kai-engine:{chat_id}")
+        await provider.retire_sandbox(chat_id=chat_id)
         assert [(r.method, str(r.url)) for r in transport.calls] == [
             ("DELETE", f"http://engine:3000/api/chat/{chat_id}/sandbox")
         ]
