@@ -775,6 +775,8 @@ public enum Vocabulary {
     "Your message was not posted. \(reason)"
   }
   public static let channelsMayHavePosted = "Your message may have been posted. Check the team topic before you send it again."
+  public static let channelsPossibleDuplicate = "A message with this text appeared after you sent. If it is yours, discard the draft."
+  public static let channelsDiscardDraft = "Discard draft"
 
   /// Spec section 4: the registry a review reads on every addition.
   public static let exceptions: [VocabularyException] = [
@@ -1166,5 +1168,7 @@ public enum Vocabulary {
     VocabularyException(key: "rail.channels_error", text: "Channels could not be loaded.", rationale: "The web's rail drops a failed channel list silently; the desktop says so, like its Agents section."),
     VocabularyException(key: "channels.not_posted", text: "Your message was not posted. {reason}", rationale: "The web keeps the text in the box and shows only the reason; the desktop says outright that nothing was stored, so a refusal is never mistaken for a posted message."),
     VocabularyException(key: "channels.may_have_posted", text: "Your message may have been posted. Check the team topic before you send it again.", rationale: "The web posts over one HTTP request and learns the outcome; the desktop posts through a CLI process whose answer can be lost after the server stored the message, so it says the outcome is unknown instead of resending."),
+    VocabularyException(key: "channels.possible_duplicate", text: "A message with this text appeared after you sent. If it is yours, discard the draft.", rationale: "The desktop cannot tell whether a lost CLI answer stored the message; the web learns it from its own request, so it never needs this."),
+    VocabularyException(key: "channels.discard_draft", text: "Discard draft", rationale: "The desktop cannot tell whether a lost CLI answer stored the message; the web learns it from its own request, so it never needs this."),
   ]
 }

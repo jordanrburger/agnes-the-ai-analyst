@@ -444,6 +444,17 @@ struct ChannelView: View {
       if let error = model.actionError {
         errorText(error)
       }
+      if model.showsPossibleDuplicate {
+        HStack(spacing: 10) {
+          Text(Vocabulary.channelsPossibleDuplicate)
+            .font(AgnesTheme.metaFont)
+            .foregroundStyle(AgnesTheme.warnInk)
+            .fixedSize(horizontal: false, vertical: true)
+          Spacer(minLength: 0)
+          Button(Vocabulary.channelsDiscardDraft) { model.discardDraft() }
+            .buttonStyle(AgnesSecondaryButtonStyle())
+        }
+      }
       if model.isReadOnly {
         Text(
           model.channel?.isArchived == true

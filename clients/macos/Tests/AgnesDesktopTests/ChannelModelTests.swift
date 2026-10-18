@@ -382,7 +382,7 @@ final class ChannelModelTests: XCTestCase {
     ChannelMessage(seq: seq, authorKind: .person, authorUserID: "me", authorName: "Me", body: body)
   }
 
-  func testALostAnswerIsResolvedFromTheTopicAndNeverResent() async {
+  func testALostAnswerNeverClearsTheDraftOrResends() async {
     let cli = ChannelTestCLI()
     cli.pages = [
       ChannelMessagePage(messages: [message(1)], lastSeq: 1),
@@ -393,8 +393,11 @@ final class ChannelModelTests: XCTestCase {
     model.draft = "Totals?"
     await model.send()
     XCTAssertEqual(cli.posts.count, 1)
+    XCTAssertEqual(model.draft, "Totals?")
+    XCTAssertTrue(model.showsPossibleDuplicate)
+    model.discardDraft()
     XCTAssertEqual(model.draft, "")
-    XCTAssertNil(model.actionError)
+    XCTAssertFalse(model.showsPossibleDuplicate)
 
     cli.pages = [ChannelMessagePage(messages: [], lastSeq: 2)]
     model.draft = "Second question?"
@@ -402,6 +405,23 @@ final class ChannelModelTests: XCTestCase {
     XCTAssertEqual(cli.posts.count, 2)
     XCTAssertEqual(model.draft, "Second question?")
     XCTAssertEqual(model.actionError, Vocabulary.channelsMayHavePosted)
+    XCTAssertFalse(model.showsPossibleDuplicate)
+  }
+
+  func testComingBackWhileACancelledReadUnwindsStillRefreshesAtOnce() async {
+    let cli = ChannelTestCLI()
+    cli.pages = [ChannelMessagePage(messages: [message(1)], lastSeq: 1)]
+    let model = await openedModel(cli)
+    cli.pages = [ChannelMessagePage(messages: [message(1), message(2)], lastSeq: 2)]
+    cli.messagesDelay = 100_000_000
+    let callsBefore = cli.messageCalls
+    model.setVisible(true)
+    await waitUntil { cli.messageCalls > callsBefore }
+    model.setVisible(false)
+    model.setVisible(true)
+    await waitUntil { model.messages.count == 2 }
+    XCTAssertEqual(model.messages.map(\.seq), [1, 2])
+    model.setVisible(false)
   }
 
   func testCollapsingDoneTopicsDropsTheirCache() async {

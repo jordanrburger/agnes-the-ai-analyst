@@ -373,7 +373,8 @@ list`; Done team topics adds `--closed`). A topic loads its last 100 messages
 false); "Load earlier messages" reads the 100 before the first one shown.
 Collapsing Done team topics drops their list, so expanding it again reads
 it fresh. Leaving the channel cancels a refresh still in flight, and its
-answer is discarded. A failed load of the channel or its topics shows the error with Try again;
+answer is discarded; coming back while that refresh is still unwinding runs a
+new one as soon as it ends. A failed load of the channel or its topics shows the error with Try again;
 "No team topics yet" appears only after a list that loaded empty. A topic
 that another member marks done while it is open stays selected, read-only
 with Reopen, even with Done team topics collapsed.
@@ -404,10 +405,12 @@ with a `seq`): then the message is shown, the draft is cleared and the topic
 says "Your message was posted." with the reason. Any other refusal keeps the
 draft and says the message was not posted. A failure that is not a server
 refusal (a lost answer, a timeout, a crashed process) is uncertain: the app
-re-reads the newest messages at once, and if a message from you with exactly
-the submitted text appeared after the last one it had, the post counts as
-done; otherwise the draft stays with "may have been posted — check before
-sending again". The app never re-sends by itself. When `agnes channel post
+re-reads the newest messages at once. The draft is never cleared by itself:
+if a message from you with exactly the submitted text appeared after the
+last one it had, the app says so and offers Discard draft (that message may
+come from another of your devices); otherwise it says the message may have
+been posted and to check before sending again. The app never re-sends by
+itself. When `agnes channel post
 --help` offers `--file`, the text travels in a private (0600) temporary file
 that is deleted after the call, never on the command line; an older CLI
 gets it as an argument. Only the submitted text is

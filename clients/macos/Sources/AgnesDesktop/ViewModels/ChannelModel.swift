@@ -36,6 +36,7 @@ public final class ChannelModel: ObservableObject {
   @Published public private(set) var isStopping = false
   @Published public var draft = ""
   @Published public var askAgent = false
+  @Published public private(set) var showsPossibleDuplicate = false
 
   public var onAuthenticationFailure: (@MainActor (Error) -> Void)?
   public var onReadChanged: (@MainActor (_ channelID: String, _ unreadDelta: Int) -> Void)?
@@ -60,6 +61,7 @@ public final class ChannelModel: ObservableObject {
   private var isWindowKey = false
   private var isVisible = false
   private var isPolling = false
+  private var pollRequested = false
   private var pollTask: Task<Void, Never>?
 
   public init(
@@ -360,7 +362,11 @@ public final class ChannelModel: ObservableObject {
   }
 
   func poll() async {
-    guard !isPolling, lockedReason == nil, threadID != nil, let executable else { return }
+    guard lockedReason == nil, threadID != nil, let executable else { return }
+    guard !isPolling else {
+      pollRequested = true
+      return
+    }
     isPolling = true
     let gen = generation
     let visitAtStart = visit
@@ -368,7 +374,7 @@ public final class ChannelModel: ObservableObject {
       guard let self else { return false }
       return gen == self.generation && visitAtStart == self.visit
     }
-    defer { if gen == generation { isPolling = false } }
+    defer { finishPoll(generation: gen) }
     do {
       try await fetchNew(executable: executable, generation: gen, isCurrent: isCurrent)
       guard isCurrent() else { return }
@@ -455,6 +461,7 @@ public final class ChannelModel: ObservableObject {
     let seqBeforeSend = max(fetchedTo, messages.last?.seq ?? 0)
     isSending = true
     actionError = nil
+    showsPossibleDuplicate = false
     defer { if gen == generation { isSending = false } }
     let viaFile = await probe.availability(.channelPostFile, executable: executable, cli: cli) == .available
     guard gen == generation else { return }
@@ -489,12 +496,27 @@ public final class ChannelModel: ObservableObject {
         return
       }
       await resolveUncertainPost(
-        text: text, submitted: submitted, after: seqBeforeSend, executable: executable, generation: gen)
+        text: text, after: seqBeforeSend, executable: executable, generation: gen)
     }
   }
 
+  private func finishPoll(generation gen: Int) {
+    guard gen == generation else { return }
+    isPolling = false
+    guard pollRequested else { return }
+    pollRequested = false
+    guard isVisible else { return }
+    immediatePollTask = Task { [weak self] in await self?.poll() }
+  }
+
+  public func discardDraft() {
+    draft = ""
+    askAgent = false
+    showsPossibleDuplicate = false
+  }
+
   private func resolveUncertainPost(
-    text: String, submitted: String, after seq: Int, executable: URL, generation gen: Int
+    text: String, after seq: Int, executable: URL, generation gen: Int
   ) async {
     try? await fetchNew(executable: executable, generation: gen)
     guard gen == generation else { return }
@@ -504,8 +526,8 @@ public final class ChannelModel: ObservableObject {
         && $0.body == text
     }
     if landed {
-      clearSubmitted(submitted)
       actionError = nil
+      showsPossibleDuplicate = true
       fastUntil = clock().addingTimeInterval(Self.fastPollWindow)
       restartPolling()
     } else {
@@ -737,6 +759,8 @@ public final class ChannelModel: ObservableObject {
     acknowledgedSeq = 0
     isAcknowledging = false
     isPolling = false
+    pollRequested = false
+    showsPossibleDuplicate = false
     isSending = false
     isStopping = false
     isLoadingEarlier = false
