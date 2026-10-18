@@ -400,9 +400,6 @@ def _apply_induction(
         row, event = _created(theme_ids[key], "theme", theme, None)
         new_nodes.append(row)
         events.append(event)
-    sizes: dict[str, int] = {}
-    for topic_ref, category_key in induction.assignments.items():
-        sizes[category_key] = sizes.get(category_key, 0) + int(by_ref[topic_ref]["size"] or 0)
     for key, category in induction.categories.items():
         row, event = _created(
             category_ids[key],
@@ -412,18 +409,14 @@ def _apply_induction(
         )
         new_nodes.append(row)
         events.append(event)
-    largest = max(category_ids, key=lambda key: sizes.get(key, 0), default=None)
     updates: list[tuple[str, dict[str, Any]]] = []
     for topic_ref, topic in by_ref.items():
         assigned = induction.assignments.get(topic_ref)
-        flags: tuple[str, ...] = ()
         if assigned is None:
-            if largest is None:
-                continue
-            assigned, flags = largest, ("unassigned",)
-            namer.bump("unassigned")
+            namer.bump("unplaced")
+            continue
         updates.append((topic["node_id"], {"parent_id": category_ids[assigned]}))
-        events.append(_moved(topic, category_ids[assigned], flags))
+        events.append(_moved(topic, category_ids[assigned], ()))
     _apply(taxonomy, run_id=run_id, now=now, new_nodes=new_nodes, updates=updates, events=events)
     namer.bump("new_themes", len(theme_ids))
     namer.bump("new_categories", len(category_ids))
@@ -497,9 +490,9 @@ def run_name(payload: dict[str, Any], *, extractor_factory: Any = build_naming_e
             "pending_share": round(share, 4),
             "follow_up": _follow_up(run["id"], payload, "an embedding backfill"),
         }
-    queue = taxonomy.naming_queue(run["id"], rename_check_below=policy.rename_check_below)
     view = taxonomy.taxonomy_view(run["id"])
     cold = not view.categories
+    queue = taxonomy.naming_queue(run["id"], rename_check_below=policy.rename_check_below, placing=not cold)
     if not queue and not (cold and any(t["parent_id"] is None for t in taxonomy.run_topics(run["id"]))):
         return {"status": "ok", "run_id": run["id"], "calls": 0}
     if policy.max_naming_calls_per_run == 0:
@@ -513,7 +506,7 @@ def run_name(payload: dict[str, Any], *, extractor_factory: Any = build_naming_e
             _name_warm(namer, taxonomy, topics, run["id"], queue)
     except RunSuperseded:
         return _skip(f"run {run['id']} was superseded while it was being named; the newer run is named by its own job")
-    unfinished = [k for k in ("deferred", "grouping_incomplete") if namer.counts.get(k)] + (
+    unfinished = [k for k in ("deferred", "grouping_incomplete", "unplaced") if namer.counts.get(k)] + (
         ["failed"] if namer.failed else []
     )
     result = {

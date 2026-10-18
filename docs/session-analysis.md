@@ -1240,9 +1240,10 @@ places them under Conversation Categories and Conversation Themes. Design:
 [`superpowers/specs/2026-10-14-session-analysis-v2-taxonomy-design.md`](superpowers/specs/2026-10-14-session-analysis-v2-taxonomy-design.md) §1.5.
 
 - **What it names.** The Topics of the active run that an admin has not
-  pinned and that were never named, or have drifted: the cosine between
-  their centroid and the centroid they were named at (`named_centroid`) fell
-  below `session_analysis.taxonomy.rename_check_below` (default 0.92).
+  pinned and that were never named, have no Category yet, or have drifted:
+  the cosine between their centroid and the centroid they were named at
+  (`named_centroid`) fell below `session_analysis.taxonomy.rename_check_below`
+  (default 0.92).
 - **One call per Topic.** The call sees up to 15 member conversations,
   nearest the centroid first, each as its `task_label`, `task_summary` and
   source, fenced as untrusted data, with every rule in the `system` channel.
@@ -1266,8 +1267,9 @@ places them under Conversation Categories and Conversation Themes. Design:
 - **First fit.** With no Category yet, every Topic is named with no
   Category in view. Then one grouping call receives every Topic's name,
   description and size, and returns Categories and Themes with each Topic
-  assigned once. Topics it misses get a second call; any still missing go
-  to the largest Category, flagged `unassigned`. Above
+  assigned once. Topics it misses get a second call; any still missing
+  stay Unplaced, with no Category, and the next naming run places them one
+  by one with the new taxonomy in view. Above
   `induction_max_topics` (default 400) Topics are ordered by centroid
   similarity and grouped in batches, and a final call reconciles the
   batches' Categories. The caps do not apply to this first grouping.
@@ -1277,7 +1279,8 @@ places them under Conversation Categories and Conversation Themes. Design:
 - **Bounded.** At most `max_naming_calls_per_run` (default 200) calls per
   run, regenerations included. `0` turns naming off.
 - **Finishes later.** When a run is held, hits the call cap, has a failed
-  call, or its first grouping produces no Category, the job schedules a
+  call, leaves a Topic Unplaced, or its first grouping produces no Category,
+  the job schedules a
   follow-up for the same run an hour later (keyed
   `session-taxonomy-name:<run id>:<attempt>`, at most 24), so the work does
   not wait for the next fit. A follow-up for a run that is no longer active

@@ -18,13 +18,14 @@ def _vec(*head: float) -> list[float]:
 class ScriptedLLM:
     model = "scripted-model"
 
-    def __init__(self) -> None:
+    def __init__(self, *, assign: set[str] | None = None) -> None:
         self.calls: list[str] = []
+        self.assign = assign
 
     def extract_json(self, prompt, max_tokens, json_schema, schema_name, system=None, *, timeout_s=None):
         if "assignments" in json_schema["properties"]:
             self.calls.append("induction")
-            refs = re.findall(r'"ref": "(t\d+)"', prompt)
+            refs = [ref for ref in re.findall(r'"ref": "(t\d+)"', prompt) if self.assign is None or ref in self.assign]
             return {
                 "themes": [{"key": "T", "name": "Revenue operations", "description": "Money in."}],
                 "categories": [{"key": "C", "name": "Billing questions", "description": "Bills.", "theme": "T"}],
@@ -224,3 +225,20 @@ def test_the_call_cap_defers_the_rest_to_the_next_run(world):
 
     assert llm.calls == ["name"] and result["deferred"] == 1
     assert _nodes("category") == []
+
+
+def test_a_topic_the_grouping_misses_stays_unplaced_until_the_follow_up_places_it(world):
+    from app.worker.kinds_session_taxonomy import run_name
+
+    run_id = _seed(embedded=True)
+    llm = ScriptedLLM(assign={"t1"})
+    first = run_name({"run_id": run_id}, extractor_factory=lambda policy: llm)
+
+    assert first["unplaced"] == 1 and first["follow_up"] is True
+    assert sorted(t["parent_id"] is None for t in _nodes("topic")) == [False, True]
+
+    llm.assign = None
+    second = run_name({"run_id": run_id, "attempt": 1}, extractor_factory=lambda policy: llm)
+    (category,) = _nodes("category")
+    assert second["mode"] == "incremental" and second["placed"] == 1
+    assert all(t["parent_id"] == category["id"] for t in _nodes("topic"))

@@ -186,14 +186,16 @@ class SessionTaxonomyPgRepository:
         with self._engine.connect() as conn:
             return [dict(r) for r in conn.execute(stmt).mappings()]
 
-    def naming_queue(self, run_id: str, *, rename_check_below: float) -> list[dict[str, Any]]:
+    def naming_queue(self, run_id: str, *, rename_check_below: float, placing: bool = True) -> list[dict[str, Any]]:
         queue = []
         for row in self.run_topics(run_id):
             if row["name_pinned"]:
                 continue
             if row["named_at"] is None:
                 queue.append({**row, "drifted": False})
-            elif _drifted(row["centroid"], row["named_centroid"], rename_check_below):
+            elif (placing and row["parent_id"] is None) or _drifted(
+                row["centroid"], row["named_centroid"], rename_check_below
+            ):
                 queue.append({**row, "drifted": True})
         return queue
 
