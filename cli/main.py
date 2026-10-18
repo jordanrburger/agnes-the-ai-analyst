@@ -3,9 +3,11 @@
 Primary interface for AI agents. Install: uv tool install agnes-the-ai-analyst
 """
 
+import json
 import sys
 from importlib.metadata import PackageNotFoundError
 from importlib.metadata import version as _pkg_version
+from typing import NoReturn
 
 from cli.profile import InvalidProfileName, set_explicit_profile, strip_profile_argv
 
@@ -103,11 +105,13 @@ from cli.commands.certification_request import certification_request_app
 from cli.commands.certified_query import certified_query_app
 from cli.commands.changelog import changelog_app
 from cli.commands.chat import chat_app
+from cli.commands.channel import channel_app
 from cli.commands.collections import collections_app
 from cli.commands.config import config_app
 from cli.commands.connectors import connectors_app
 from cli.commands.data_apps import data_apps_app
 from cli.commands.decision import decision_app
+from cli.commands.decision_request import decision_request_app
 from cli.commands.describe import describe
 from cli.commands.content_system import content_system_app
 from cli.commands.design_system import design_system_app
@@ -585,11 +589,13 @@ app.add_typer(graph_app, name="facts", hidden=True)
 app.add_typer(docs_app, name="docs", rich_help_panel=_PANEL_SEMANTICS_KNOWLEDGE)
 app.add_typer(memory_app, name="memory", rich_help_panel=_PANEL_SEMANTICS_KNOWLEDGE)
 app.add_typer(decision_app, name="decision", rich_help_panel=_PANEL_SEMANTICS_KNOWLEDGE)
+app.add_typer(decision_request_app, name="decision-request", rich_help_panel=_PANEL_SEMANTICS_KNOWLEDGE)
 app.add_typer(attachment_app, name="attachment", rich_help_panel=_PANEL_SEMANTICS_KNOWLEDGE)
 app.add_typer(skills_app, name="skills", rich_help_panel=_PANEL_SEMANTICS_KNOWLEDGE)
 
 # --- Agents & Tools ---
 app.add_typer(chat_app, name="chat", rich_help_panel=_PANEL_AGENTS_TOOLS)
+app.add_typer(channel_app, name="channel", rich_help_panel=_PANEL_AGENTS_TOOLS)
 app.add_typer(agent_app, name="agent", rich_help_panel=_PANEL_AGENTS_TOOLS)
 app.add_typer(wallet_app, name="wallet", rich_help_panel=_PANEL_AGENTS_TOOLS)
 # Visible: `connect` / `disconnect` / `my-secret` are supported user commands
@@ -638,6 +644,19 @@ app.add_typer(issue_app, name="issue", rich_help_panel=_PANEL_SUPPORT)
 
 # --- Admin ---
 app.add_typer(admin_app, name="admin", rich_help_panel=_PANEL_ADMIN)
+
+
+def _report_transport_error(error) -> NoReturn:
+    if "--json" in sys.argv[1:]:
+        payload = {"error": "transport_error", "message": error.user_message}
+        if error.hint:
+            payload["hint"] = error.hint
+        typer.echo(json.dumps(payload, indent=2))
+    else:
+        typer.echo(f"Error: {error.user_message}", err=True)
+        if error.hint:
+            typer.echo(error.hint, err=True)
+    sys.exit(error.exit_code)
 
 
 def main() -> None:
@@ -716,16 +735,9 @@ def main() -> None:
             typer.echo(exc.hint, err=True)
         sys.exit(exc.exit_code)
     except AgnesTransportError as exc:
-        typer.echo(f"Error: {exc.user_message}", err=True)
-        if exc.hint:
-            typer.echo(exc.hint, err=True)
-        sys.exit(exc.exit_code)
+        _report_transport_error(exc)
     except httpx.TransportError as exc:
-        translated = translate_unhandled_transport_error(exc)
-        typer.echo(f"Error: {translated.user_message}", err=True)
-        if translated.hint:
-            typer.echo(translated.hint, err=True)
-        sys.exit(translated.exit_code)
+        _report_transport_error(translate_unhandled_transport_error(exc))
     except (WorkspaceProfileMismatch, ProfileNotFound, InvalidProfileName) as exc:
         typer.echo(f"error: {exc.user_message}", err=True)
         if exc.hint:

@@ -6,12 +6,13 @@ from datetime import datetime
 from typing import Any
 
 import sqlalchemy as sa
-from sqlalchemy.engine import Engine
+from sqlalchemy.engine import Connection, Engine
 
 _COLUMNS = "id, kind, title, body, url, target_type, target_id, event_key, created_at, read_at, resolved_at, resolution, resolved_by"
 
 _ACTIVITY_AT = "COALESCE(resolved_at, created_at)"
 _NEEDS_YOU = "(kind = ANY(CAST(:nyk AS text[])) AND resolved_at IS NULL)"
+_OFF_INBOX = "kind NOT IN ('agent_schedule_attention')"
 _SECTIONS = {"needs_you": _NEEDS_YOU, "updates": f"NOT {_NEEDS_YOU}"}
 
 
@@ -42,28 +43,53 @@ class NotificationsInboxPgRepository:
         target_id: str | None = None,
     ) -> bool:
         with self._engine.begin() as conn:
-            result = conn.execute(
-                sa.text(
-                    "INSERT INTO notifications "
-                    "(id, user_id, kind, title, body, url, target_type, target_id, event_key) "
-                    "SELECT CAST(:id AS text), CAST(:uid AS text), CAST(:kind AS text), CAST(:title AS text), "
-                    "CAST(:body AS text), CAST(:url AS text), CAST(:tt AS text), CAST(:tid AS text), CAST(:ek AS text) "
-                    "WHERE EXISTS (SELECT 1 FROM users WHERE id = :uid) "
-                    "ON CONFLICT (user_id, event_key) DO NOTHING"
-                ),
-                {
-                    "id": uuid.uuid4().hex,
-                    "uid": user_id,
-                    "kind": kind,
-                    "title": title,
-                    "body": body,
-                    "url": url,
-                    "tt": target_type,
-                    "tid": target_id,
-                    "ek": event_key,
-                },
+            return self.add_on(
+                conn,
+                user_id=user_id,
+                kind=kind,
+                title=title,
+                event_key=event_key,
+                body=body,
+                url=url,
+                target_type=target_type,
+                target_id=target_id,
             )
-            return bool(result.rowcount)
+
+    def add_on(
+        self,
+        conn: Connection,
+        *,
+        user_id: str,
+        kind: str,
+        title: str,
+        event_key: str,
+        body: str | None = None,
+        url: str | None = None,
+        target_type: str | None = None,
+        target_id: str | None = None,
+    ) -> bool:
+        result = conn.execute(
+            sa.text(
+                "INSERT INTO notifications "
+                "(id, user_id, kind, title, body, url, target_type, target_id, event_key) "
+                "SELECT CAST(:id AS text), CAST(:uid AS text), CAST(:kind AS text), CAST(:title AS text), "
+                "CAST(:body AS text), CAST(:url AS text), CAST(:tt AS text), CAST(:tid AS text), CAST(:ek AS text) "
+                "WHERE EXISTS (SELECT 1 FROM users WHERE id = :uid) "
+                "ON CONFLICT (user_id, event_key) DO NOTHING"
+            ),
+            {
+                "id": uuid.uuid4().hex,
+                "uid": user_id,
+                "kind": kind,
+                "title": title,
+                "body": body,
+                "url": url,
+                "tt": target_type,
+                "tid": target_id,
+                "ek": event_key,
+            },
+        )
+        return bool(result.rowcount)
 
     def upsert_rolling(
         self,
@@ -235,7 +261,7 @@ class NotificationsInboxPgRepository:
         section: str | None = None,
         needs_you_kinds: Sequence[str] = (),
     ) -> list[dict[str, Any]]:
-        clauses = ["user_id = :uid"]
+        clauses = ["user_id = :uid", _OFF_INBOX]
         params: dict[str, Any] = {"uid": user_id, "limit": limit, "nyk": list(needs_you_kinds)}
         if unread_only:
             clauses.append("read_at IS NULL AND resolved_at IS NULL")
@@ -257,16 +283,22 @@ class NotificationsInboxPgRepository:
                 conn.execute(
                     sa.text(
                         "SELECT count(*) FROM notifications "
-                        "WHERE user_id = :uid AND read_at IS NULL AND resolved_at IS NULL"
+                        f"WHERE user_id = :uid AND {_OFF_INBOX} AND read_at IS NULL AND resolved_at IS NULL"
                     ),
                     {"uid": user_id},
                 ).scalar()
                 or 0
             )
 
-    def counts(self, user_id: str, needs_you_kinds: Sequence[str]) -> dict[str, int]:
+    def counts(
+        self, user_id: str, needs_you_kinds: Sequence[str], rolled_up_queues: Sequence[str] = ()
+    ) -> dict[str, int]:
         weight = (
-            "CASE WHEN kind = 'admin_queue' AND target_type = 'admin_queue' AND event_key = 'admin_queue:' || target_id "
+            "CASE WHEN kind = 'admin_queue' AND target_type = ANY(CAST(:rolled AS text[])) "
+            "AND event_key = 'admin_queue:' || target_type "
+            "THEN GREATEST(1, (SELECT s.last_count FROM admin_queue_notification_state s "
+            "WHERE s.queue_key = notifications.target_type)) "
+            "WHEN kind = 'admin_queue' AND target_type = 'admin_queue' AND event_key = 'admin_queue:' || target_id "
             "THEN GREATEST(1, (SELECT count(*) FROM admin_queue_backlog b WHERE b.queue_key = notifications.target_id)) "
             "ELSE 1 END"
         )
@@ -282,9 +314,9 @@ class NotificationsInboxPgRepository:
                         f"AS needs_you_new, "
                         f"count(*) FILTER (WHERE NOT ({_NEEDS_YOU}) AND read_at IS NULL AND resolved_at IS NULL) "
                         f"AS updates_unread "
-                        f"FROM notifications WHERE user_id = :uid"
+                        f"FROM notifications WHERE user_id = :uid AND {_OFF_INBOX}"
                     ),
-                    {"uid": user_id, "nyk": list(needs_you_kinds)},
+                    {"uid": user_id, "nyk": list(needs_you_kinds), "rolled": list(rolled_up_queues)},
                 )
                 .mappings()
                 .one()
@@ -329,13 +361,15 @@ class NotificationsInboxPgRepository:
     def delete_read_updates(self, user_id: str, needs_you_kinds: Sequence[str]) -> int:
         with self._engine.begin() as conn:
             result = conn.execute(
-                sa.text(f"DELETE FROM notifications WHERE user_id = :uid AND read_at IS NOT NULL AND NOT {_NEEDS_YOU}"),
+                sa.text(
+                    f"DELETE FROM notifications WHERE user_id = :uid AND {_OFF_INBOX} AND read_at IS NOT NULL AND NOT {_NEEDS_YOU}"
+                ),
                 {"uid": user_id, "nyk": list(needs_you_kinds)},
             )
             return int(result.rowcount or 0)
 
     def mark_all_read(self, user_id: str, *, section: str | None = None, needs_you_kinds: Sequence[str] = ()) -> int:
-        where = "user_id = :uid AND read_at IS NULL AND resolved_at IS NULL AND created_at <= now()"
+        where = f"user_id = :uid AND {_OFF_INBOX} AND read_at IS NULL AND resolved_at IS NULL AND created_at <= now()"
         if section is not None:
             where += f" AND {_section_clause(section)}"
         with self._engine.begin() as conn:

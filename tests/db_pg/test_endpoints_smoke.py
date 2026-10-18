@@ -118,6 +118,60 @@ class TestSupportSecretsSmoke:
             _reset_ephemeral_key_for_tests()
 
 
+class TestDataAppFilesSecretsSmoke:
+    def test_round_trip_never_echoes_the_value(self, seeded_app_both, monkeypatch):
+        from cryptography.fernet import Fernet
+
+        from app.secrets_vault import _reset_ephemeral_key_for_tests
+
+        monkeypatch.setenv("AGNES_VAULT_KEY", Fernet.generate_key().decode())
+        _reset_ephemeral_key_for_tests()
+        try:
+            c, h = seeded_app_both["client"], _admin_headers(seeded_app_both)
+            path = "/api/admin/data-app-files-secrets/access_key"
+            assert c.put(path, json={"value": "AKIA-sensitive-value"}, headers=h).status_code == 204
+            r = c.get("/api/admin/data-app-files-secrets", headers=h)
+            assert r.status_code == 200, r.text
+            rows = {row["name"]: row for row in r.json()["secrets"]}
+            assert rows["access_key"]["has_value"] is True
+            assert rows["secret_key"]["has_value"] is False
+            assert "AKIA-sensitive-value" not in r.text
+            assert c.delete(path, headers=h).status_code == 204
+            again = c.get("/api/admin/data-app-files-secrets", headers=h)
+            assert {row["name"]: row["has_value"] for row in again.json()["secrets"]}["access_key"] is False
+        finally:
+            _reset_ephemeral_key_for_tests()
+
+
+class TestDataAppSecretsSmoke:
+    def test_round_trip_never_echoes_the_value(self, seeded_app_both, monkeypatch):
+        from cryptography.fernet import Fernet
+
+        from app import instance_config
+        from app.secrets_vault import _reset_ephemeral_key_for_tests
+        from src.repositories import data_apps_repo
+
+        monkeypatch.setenv("AGNES_VAULT_KEY", Fernet.generate_key().decode())
+        monkeypatch.setenv("AGNES_DATA_APPS_ENABLED", "1")
+        _reset_ephemeral_key_for_tests()
+        instance_config._instance_config = None
+        try:
+            data_apps_repo().create(slug="secretsapp", name="Secrets App", owner_user_id="admin1")
+            c, h = seeded_app_both["client"], _admin_headers(seeded_app_both)
+            base = "/api/data-apps/secretsapp/secrets"
+            assert c.put(f"{base}/API_KEY", json={"value": "sensitive-value-123"}, headers=h).status_code == 200
+            listing = c.get(base, headers=h)
+            assert listing.status_code == 200, listing.text
+            assert [row["name"] for row in listing.json()["secrets"]] == ["API_KEY"]
+            assert "sensitive-value-123" not in listing.text
+            assert c.put(f"{base}/AGNES_TOKEN", json={"value": "x"}, headers=h).status_code == 422
+            assert c.delete(f"{base}/API_KEY", headers=h).status_code == 200
+            assert c.get(base, headers=h).json() == {"secrets": []}
+        finally:
+            instance_config._instance_config = None
+            _reset_ephemeral_key_for_tests()
+
+
 class TestVoiceSecretsSmoke:
     def test_round_trip(self, seeded_app_both, monkeypatch):
         from cryptography.fernet import Fernet
@@ -2327,11 +2381,15 @@ class TestStoreSmoke:
     def test_guardrails(self, seeded_app_both):
         r = seeded_app_both["client"].get("/api/store/guardrails", headers=_admin_headers(seeded_app_both))
         assert r.status_code == 200
-        assert set(r.json()) == {
+        assert set(r.json()) >= {
             "min_description_chars",
             "min_command_description_chars",
             "min_distinct_words",
             "min_body_chars",
+            "guardrails_enabled",
+            "llm_review_ready",
+            "title_acronyms",
+            "owner_username",
         }
 
     def test_owners(self, seeded_app_both):
@@ -2470,7 +2528,7 @@ class TestMcpBuilderSmoke:
         assert r.status_code == 404, r.text
 
     def test_builder_page_renders_for_an_admin(self, seeded_app_both):
-        r = seeded_app_both["client"].get("/admin/mcp-sources/new", headers=_admin_headers(seeded_app_both))
+        r = seeded_app_both["client"].get("/_legacy/admin/mcp-sources/new", headers=_admin_headers(seeded_app_both))
         assert r.status_code == 200, r.text
         assert "mcp-builder-view" in r.text
 
@@ -4547,6 +4605,30 @@ class TestAgentEffectiveToolsetSmoke:
             ).status_code
             == 403
         )
+
+
+class TestAdminTablesOverviewSmoke:
+    def test_overview_reports_a_packaged_tables_delivery(self, seeded_app_both, registered_table_both):
+        s = seeded_app_both
+        client = s["client"]
+        headers = _admin_headers(s)
+        table_id = registered_table_both["table_id"]
+        pkg = client.post(
+            "/api/admin/data-packages",
+            json={"slug": "tables-overview-smoke", "name": "TablesOverviewSmoke"},
+            headers=headers,
+        )
+        assert pkg.status_code == 201, pkg.text
+        pkg_id = pkg.json()["id"]
+        add = client.post(f"/api/admin/data-packages/{pkg_id}/tables", json={"table_id": table_id}, headers=headers)
+        assert add.status_code in (200, 201), add.text
+
+        r = client.get("/api/admin/tables/overview", headers=headers)
+        assert r.status_code == 200, r.text
+        delivery = r.json()["delivery"][table_id]
+        assert delivery["packages"] == [{"id": pkg_id, "name": "TablesOverviewSmoke"}]
+        assert delivery["people"] == 0
+        assert client.get("/api/admin/tables/overview", headers=_analyst_headers(s)).status_code == 403
 
 
 class TestDataPackageOverviewSmoke:

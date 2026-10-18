@@ -29,6 +29,7 @@ build/
 .codex/
 .idea
 node_modules/
+formal/
 docs/
 # ...except the starter design-system bundles: they are documentation AND
 # the payload of POST /api/admin/design-systems/import-examples, which the

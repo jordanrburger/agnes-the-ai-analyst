@@ -227,12 +227,16 @@ Set the env var in `.env`/Terraform, or the YAML path in `instance.yaml`.
 | Hide individual `/login` feature cards (keys: `data`, `marketplace`, `mcp`, `memory`, `anywhere`; list or comma-string) | `AGNES_INSTANCE_HIDE_LOGIN_FEATURES` | `instance.hide_login_features` | `""` (nothing hidden) | `get_hidden_login_features()` |
 | Expose the authoring Studio (`/admin/studio*` incl. the admin moderation queue, plus the public suggestion API). `false` hides the nav/palette entries, redirects the routes home, and 403s the suggestion API. **Default flipped to `false`** when the admin cleanup retired the surface — the Library builders (`/library` → "+ New") do the same authoring jobs; the pages are intact, so `true` restores all of it | `AGNES_STUDIO_ENABLED` | `studio.enabled` | `false` | `get_studio_enabled()` |
 | Expose in-product news: the `/admin/news` editor, the `/news` reader, the `/home` "What's new" strip and their rail/palette entries. UI only — `/api/admin/news/*` keeps serving and a published version is preserved, so re-enabling restores the surface with its content | `AGNES_NEWS_ENABLED` | `features.news_enabled` | `false` | `get_news_enabled()` |
+| Expose Agnes features: the product pages that explain what Agnes can do (`/features`) and the timeline of what is new (`/features/whats-new`), reached from the Help menu, plus `/api/agnes-features*`. `false` makes the pages and the API answer 404 and Help keeps pointing at the documentation and the changelog. See [`feature-flags.md`](feature-flags.md) | — | `features.agnes_features` | `false` | `get_agnes_features_enabled()` |
 | Expose metric governance: metric approvals and owners, the Metrics catalog (`/metric-catalog`) and verified numbers from metrics in Artifacts. `false` makes the catalog pages and the approval and owner APIs answer 404 and restores the `All metrics` tab of `/semantic-layer`. See [`feature-flags.md`](feature-flags.md) | — | `features.metric_governance_enabled` | `false` | `get_metric_governance_enabled()` |
 | Expose the company decision log: binding decisions recorded by people with decision rights on a memory domain and delivered to agents as authority. `false` makes the decision API answer 404 and hides the `decisions_list` and `decision_get` MCP tools. Postgres-only. See [`feature-flags.md`](feature-flags.md) | — | `company_decisions.enabled` | `false` | `get_company_decisions_enabled()` |
+| Largest size, in tokens, of the company decisions file delivered to an agent (`.claude/rules/km_decisions.md`). Decisions that do not fit are listed by title, then counted. Clamped to 500 to 50000 | — | `company_decisions.bundle_token_budget` | `4000` | `get_company_decisions_bundle_token_budget()` |
+| How many decision requests one person, or their agents, may file a minute. Clamped to 1 to 120 | — | `company_decisions.request_file_per_minute` | `6` | `get_company_decisions_request_file_per_minute()` |
 | Expose the maintained-digests admin PAGE (`/admin/knowledge-digests`) and its nav row. Deliberately narrow: `/api/admin/knowledge-digests/*`, `agnes admin digest`, the digest scheduler job and `agnes pull`'s digest delivery are untouched, so an instance keeps running digests headlessly while the page is hidden | `AGNES_KNOWLEDGE_DIGESTS_ENABLED` | `features.knowledge_digests_enabled` | `false` | `get_knowledge_digests_ui_enabled()` |
 | Expose the paste-a-SKILL.md publish page (`/admin/contribute-skill`), the landing target for an external "Load skill to Agnes" button. While off, the page redirects home, so a stale external button cannot publish past it; the Library's skill builder is the supported path | `AGNES_CONTRIBUTE_SKILL_ENABLED` | `features.contribute_skill_enabled` | `false` | `get_contribute_skill_enabled()` |
 | Expose the Moderation & Trust hub (`/admin/store`) and its nav + palette entries. Its three zones each have a nearer door — Submissions is its own nav row, curation is `/admin/marketplaces`, verification has `store.verification_enabled` — so the page was a landing spot for links already in the column. UI only: the store APIs and `/api/admin/share-requests*` keep serving | `AGNES_STORE_MODERATION_ENABLED` | `features.store_moderation_enabled` | `false` | `get_store_moderation_enabled()` |
 | Expose the unattended ANALYST onboarding layer: the three guided coach-mark tours (the welcome walkthrough on `/chat`, the `/agents` and Connect cards) and the analyst checklist card in the rail foot, with its popover, its replay control and the profile menu's "Start over onboarding" entry. **On by default** — a kill switch for a surface every instance already has, so an upgrade changes nothing. The ADMIN setup chain is a separate card and stays. UI only: `/api/chat/journey` keeps serving and keeps recording steps, so re-enabling resumes every user where they were. The chat's greeting and the empty-Stack data-package recommendation are outside the switch | `AGNES_ONBOARDING_ENABLED` | `features.onboarding_enabled` | `true` | `get_onboarding_enabled()` |
+| Expose the Agnes features pages — what Agnes can do and what is new, reached from the Help menu — and their API (`/api/agnes-features*`). **Off by default.** Off: the pages and the API answer 404 and the Help menu keeps pointing at the documentation and the changelog | — | `features.agnes_features` | `false` | `get_agnes_features_enabled()` |
 | Expose agent profiles (`/agents` builder, `/api/v1/agents*` management + runtime API, `agnes agent`/`agnes chat` CLI). `false` hides the nav/palette entries, redirects `/agents` home, and 403s the API with `agent_profiles_disabled`; internal mechanisms (default-agent seeding, chat attribution, broker agent policy) keep running and data survives re-enabling. Deliberately not writable via the `/admin/server-config` editor — set the env var (or hand-edit the static `instance.yaml`) and restart | `AGNES_AGENT_PROFILES_ENABLED` | `agent_profiles.enabled` | `true` | `get_agent_profiles_enabled()` |
 | Answer the public inbound agent-trigger endpoint (`POST /api/v1/triggers/{trigger_id}/fire`), which starts an unattended agent run from a signed webhook without any session credential. **Off by default** for that reason; while off every fire URL answers `404`, and owners can still create and manage triggers. Needs the Postgres app-state backend and `AGNES_VAULT_KEY`. See [`agents.md`](agents.md) → *Inbound triggers* | `AGNES_AGENT_INBOUND_TRIGGERS_ENABLED` | `agents.inbound_triggers.enabled` | `false` | `get_agent_inbound_triggers_enabled()` |
 | Allowed MCP OAuth redirect-URI prefixes, read on every registration, authorization and consent submission. Absent uses the built-in Claude, VS Code, ChatGPT, Cursor, Google Antigravity, Gemini Enterprise and Vertex AI Search callback list; an explicit list replaces it, and `[]` permits only loopback; a value that is not a list also permits only loopback. Scheme, host and port must match; a path ending in `/` admits paths with that prefix, other paths match exactly. HTTP(S) loopback (`127.0.0.1`, `::1`, `localhost`, any port and path) is always allowed. Editable live in `/admin/server-config`. | none | `mcp.oauth_redirect_uri_allowlist` | built-in callback list | `get_mcp_oauth_redirect_uri_allowlist()` |
@@ -492,6 +496,35 @@ reproducibility; `max_embed_per_run` (default `2000`, clamped `1`-`50000`)
 bounds one assign tick's embedding work. See
 [`session-analysis.md`](session-analysis.md#clustering-leaf-topics) for the
 full reference.
+
+| Knob | `instance.yaml` path | Default | Resolver |
+|------|----------------------|---------|----------|
+| Conversation taxonomy match policy | `session_analysis.taxonomy.match_threshold` | `0.95` | `get_session_analysis_taxonomy_policy()` |
+| Conversation taxonomy naming policy | `session_analysis.taxonomy.max_naming_calls_per_run` | `200` | `get_session_analysis_taxonomy_config()` |
+
+Matching runs whenever clustering runs and makes no LLM call. `match_threshold` (default
+`0.95`, clamped `0.5`-`1.0`) is the lowest centroid cosine at which a new
+cluster keeps an existing Conversation Topic; `retire_after_cold_refits`
+(default `2`, clamped `1`-`100`) is how many consecutive cold refits a Topic
+may go unmatched before it is retired. Both are editable in
+`/admin/server-config` and read on every fit. See
+[`session-analysis.md`](session-analysis.md#conversation-taxonomy-durable-topics)
+for the full reference.
+
+The naming pass, which does make LLM calls (one per new or drifted Conversation Topic, plus the
+grouping calls of a first fit, recorded in `llm_calls` as `purpose="session_taxonomy"`), reads the
+rest of the section on every run: `model` (blank
+uses `session_analysis.model`, then the `ai:` block's model);
+`rename_check_below` (default `0.92`, clamped `0.5`-`1.0`), the cosine below
+which a named Conversation Topic is asked whether its name still fits;
+`max_naming_calls_per_run` (default `200`, clamped `0`-`10000`);
+`max_new_categories_per_run` (default `3`, clamped `0`-`100`) and
+`max_new_themes_per_run` (default `1`, clamped `0`-`50`), which do not limit
+the first grouping; `induction_max_topics` (default `400`, clamped
+`20`-`5000`); and `naming_backfill_threshold` (default `0.10`, clamped
+`0.0`-`1.0`), the share of analysed conversations still waiting for an
+embedding above which naming waits. See
+[`session-analysis.md`](session-analysis.md#naming-and-placement).
 
 | Knob | `instance.yaml` path | Default | Resolver |
 |------|----------------------|---------|----------|

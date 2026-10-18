@@ -38,12 +38,17 @@ public final class RefreshCoordinator: ObservableObject {
   private let chats: ChatsBrowseModel
   private let dashboard: ChatDashboardModel
   private let chat: ChatModel
+  private let agentConversations: AgentConversationsModel?
+  private let inbox: InboxModel?
+  private let artifacts: ArtifactsModel?
   /// The rail search's owner. Optional only so a test that does not care
   /// about search can leave it out; production always passes it.
   private let app: AppModel?
   /// Once quitting began, no sweep may start and the timer stops.
   private let processes: CLIProcessRegistry
   private let scheduler: any RefreshScheduling
+  private let log: CLIInvocationLog
+  private var announcedWorkspace: WorkspaceKey?
   private var timerTask: Task<Void, Never>?
   /// The last executable any `refreshAll` was given — what a mutation fired
   /// from a screen's own callback (which knows nothing about the current
@@ -101,9 +106,14 @@ public final class RefreshCoordinator: ObservableObject {
     account: AccountModel, library: LibraryBrowseModel, agents: AgentsBrowseModel,
     chats: ChatsBrowseModel, dashboard: ChatDashboardModel, chat: ChatModel,
     app: AppModel? = nil,
+    agentConversations: AgentConversationsModel? = nil,
+    inbox: InboxModel? = nil,
+    artifacts: ArtifactsModel? = nil,
     processes: CLIProcessRegistry = .shared,
-    scheduler: any RefreshScheduling = SystemRefreshScheduler()
+    scheduler: any RefreshScheduling = SystemRefreshScheduler(),
+    log: CLIInvocationLog = .shared
   ) {
+    self.log = log
     self.app = app
     self.processes = processes
     self.account = account
@@ -112,6 +122,9 @@ public final class RefreshCoordinator: ObservableObject {
     self.chats = chats
     self.dashboard = dashboard
     self.chat = chat
+    self.agentConversations = agentConversations
+    self.inbox = inbox
+    self.artifacts = artifacts
     self.scheduler = scheduler
   }
 
@@ -137,9 +150,15 @@ public final class RefreshCoordinator: ObservableObject {
   public func attach() {
     // The quit stops the timer synchronously, before its next tick could
     // start a sweep of six CLI commands.
-    processes.onTerminating { [weak self] in self?.stopTimer() }
-    account.onWorkspaceChanged = { [weak self] _ in
-      self?.invalidateCaches()
+    processes.onTerminating { [weak self] in
+      self?.stopTimer()
+      self?.cancelOwnedLoads()
+    }
+    account.onWorkspaceChanged = { [weak self] key in
+      guard let self else { return }
+      if self.announcedWorkspace != nil { self.log.clear() }
+      self.announcedWorkspace = key
+      self.invalidateCaches()
     }
     // Sign-out is tied to the ACCOUNT's own state, not to any view's
     // appear/disappear — `ContentView` never disappears for the signed-out
@@ -185,6 +204,54 @@ public final class RefreshCoordinator: ObservableObject {
     chats.onConversationPinnedOrArchived = { [weak self] row in
       self?.spliceConversationUpdate(row)
     }
+    chat.onTurnFinished = { [weak self] in
+      guard let self else { return }
+      Task { await self.refreshAgentSurfaces(respectingBackoff: false) }
+    }
+    chat.onReadAckCandidate = { [weak self] sessionID, seq in
+      self?.acknowledge(sessionID: sessionID, seq: seq)
+    }
+    agentConversations?.onRowsChanged = { [weak self] in
+      self?.reconcileOpenConversation()
+    }
+  }
+
+  private var currentExecutable: URL? { app?.executableURL ?? lastExecutable }
+
+  public func refreshAgentSurfaces(respectingBackoff: Bool) async {
+    guard !processes.isTerminating, account.state != .signedOut,
+      let executable = currentExecutable
+    else { return }
+    let conversationsState = account.identity?.features.state(.canAgentConversations) ?? .unknown
+    if conversationsState != .off {
+      await agentConversations?.refresh(
+        executable: executable, respectingBackoff: respectingBackoff, capability: conversationsState)
+    }
+    if account.identity?.features.state(.canNotifications) == .on, let inbox {
+      await inbox.refreshCounts(executable: executable, respectingBackoff: respectingBackoff)
+      if app?.selectedDestination == .inbox, inbox.loadedSections.contains(inbox.section) {
+        await inbox.load(inbox.section, executable: executable)
+      }
+    }
+  }
+
+  private func acknowledge(sessionID: String, seq: Int) {
+    guard let agentConversations, let executable = currentExecutable else {
+      chat.readAckFailed(sessionID: sessionID, seq: seq)
+      return
+    }
+    Task { [weak self] in
+      let acknowledged = await agentConversations.acknowledge(
+        sessionID: sessionID, seq: seq, executable: executable)
+      if !acknowledged { self?.chat.readAckFailed(sessionID: sessionID, seq: seq) }
+    }
+  }
+
+  private func reconcileOpenConversation() {
+    guard let agentConversations, let sessionID = chat.sessionInfo?.sessionID else { return }
+    chat.evaluateReadAck()
+    guard let railSeq = agentConversations.agentPostSeq(forSession: sessionID) else { return }
+    Task { await chat.reconcileWatermark(sessionID: sessionID, railSeq: railSeq) }
   }
 
   /// Merges a mutation's real, minimal server row (see
@@ -198,7 +265,7 @@ public final class RefreshCoordinator: ObservableObject {
     var updated = chat.conversations
     updated[index] = updated[index].merging(row)
     chat.conversations = updated
-    chat.reconcileSelectedConversation(with: updated)
+    chat.reconcileSelectedConversation(with: updated, listedAt: nil)
   }
 
   /// Starts the visible-while-active timer. Always stops any previous loop
@@ -239,6 +306,16 @@ public final class RefreshCoordinator: ObservableObject {
     timerTask = nil
   }
 
+  public func cancelOwnedLoads() {
+    library.cancelLoads()
+    agents.cancelLoads()
+    chats.cancelLoads()
+    dashboard.cancelLoads()
+    agentConversations?.cancelLoads()
+    inbox?.cancelLoads()
+    artifacts?.cancelLoads()
+  }
+
   /// Drops every cached list — the chat directory included, not just
   /// Library/Agents/Chats/the dashboard.
   public func invalidateCaches() {
@@ -247,6 +324,9 @@ public final class RefreshCoordinator: ObservableObject {
     agents.invalidate()
     chats.invalidate()
     dashboard.invalidate()
+    agentConversations?.invalidate()
+    inbox?.invalidate()
+    artifacts?.invalidate()
     chat.invalidateWorkspace()
   }
 
@@ -327,23 +407,35 @@ public final class RefreshCoordinator: ObservableObject {
     }
 
     await account.refresh(executable: executable)
-    await chat.refreshConversations()
-    // The composer's agent selector and the empty state's default agent read
-    // this roster; a workspace change empties it.
-    await chat.refreshAgentCards()
-    // Reconcile against a FRESH, unmerged `--all` fetch, never against
-    // `chat.conversations` (which `refreshConversations` just merged,
-    // deliberately retaining anything the listing didn't mention) — only an
-    // `--all` fetch can tell "archived" apart from "deleted", and only an
-    // unmerged one can prove "absent" rather than "not yet caught up".
-    if let rows = await chat.fetchAllConversationsForReconciliation(executable: executable) {
-      chat.reconcileSelectedConversation(with: rows)
+    let loadsAgents = AppModel.Destination.agents.isVisible(for: account.identity)
+    var loads: [Task<Void, Never>] = [
+      Task {
+        await self.chat.refreshConversations()
+        let ticket = self.chat.selectionTicket
+        if let rows = await self.chat.fetchAllConversationsForReconciliation(
+          executable: executable)
+        {
+          self.chat.reconcileSelectedConversation(with: rows, listedAt: ticket)
+        }
+      },
+      Task { await self.chat.refreshAgentCards() },
+      Task { await self.dashboard.refreshSharingInFlight(executable: executable) },
+      Task { await self.library.refreshSharingInFlight(executable: executable) },
+      Task { await self.chats.refreshSharingInFlight(executable: executable) },
+    ]
+    if loadsAgents {
+      loads.append(Task { await self.agents.refreshSharingInFlight(executable: executable) })
     }
-    await dashboard.refresh(executable: executable)
-    await library.refresh(executable: executable)
-    if AppModel.Destination.agents.isVisible(for: account.identity) {
-      await agents.refresh(executable: executable)
+    for load in loads { await load.value }
+    await refreshAgentSurfaces(respectingBackoff: reason == .timer)
+    await refreshArtifacts(executable: executable)
+  }
+
+  private func refreshArtifacts(executable: URL) async {
+    guard let artifacts, account.identity?.features.state(.canArtifacts) == .on else { return }
+    await artifacts.probeAvailability(executable: executable)
+    if app?.selectedDestination == .artifacts, artifacts.hasLoaded {
+      await artifacts.refreshSharingInFlight(executable: executable)
     }
-    await chats.refresh(executable: executable)
   }
 }

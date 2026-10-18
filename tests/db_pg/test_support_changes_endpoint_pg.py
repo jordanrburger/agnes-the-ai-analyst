@@ -327,6 +327,40 @@ class TestPerChangeResults:
             (8, row["id"], "EXT-123", "invalid_timestamp"),
         ]
 
+    def test_a_change_the_report_ignores_is_listed_with_its_reason(self, state_backend, seeded_app_both):
+        _pg_only(state_backend)
+        c, tok = seeded_app_both["client"], seeded_app_both["analyst_token"]
+        linked, fresh, closed = _file_report(c, tok), _file_report(c, tok), _file_report(c, tok)
+        assert _push(c, [_change(linked["id"], issue_key="EXT-1")]).status_code == 200
+        resolved = c.post(
+            f"/api/admin/issues/{closed['id']}/resolve", json={}, headers=_auth(seeded_app_both["admin_token"])
+        )
+        assert resolved.status_code == 200, resolved.text
+        moved = _change(linked["id"], issue_key="EXT-2", updated_at=T1)
+
+        r = _push(c, [moved, _change(fresh["id"]), _change(closed["id"], issue_key="EXT-3")], per_change_results=True)
+
+        assert r.status_code == 200, r.text
+        body = r.json()
+        assert (body["ok"], body["applied"], body["stale"], body["rejected_changes"]) == (True, 1, 2, [])
+        assert body["ignored_changes"] == [
+            {
+                "index": 0,
+                "issue_id": linked["id"],
+                "issue_key": "EXT-2",
+                "reason": "other_ticket",
+                "linked_key": "EXT-1",
+            },
+            {
+                "index": 2,
+                "issue_id": closed["id"],
+                "issue_key": "EXT-3",
+                "reason": "resolved_unlinked",
+                "linked_key": None,
+            },
+        ]
+        assert "ignored_changes" not in _push(c, [moved]).json()
+
     @pytest.mark.parametrize(
         ("envelope", "code"),
         [
@@ -720,15 +754,6 @@ class TestSyncedAuthorIsVisible:
 class TestConcurrentInsertConflict:
     """What happens when the partial unique index actually fires.
 
-    The index makes deduplication total under concurrent pushes, but the
-    tests around it are all SEQUENTIAL — they prove idempotency across
-    separate pushes, not the race. Two overlapping transactions against one
-    issue are not something a test can stage deterministically, so what is
-    pinned here instead is the half that IS deterministic and was the real
-    risk: that the endpoint answers a designed response when the constraint
-    fires rather than an unhandled 500, keeps going through the rest of the
-    batch, and still writes its audit row.
-
     The constraint's own behaviour is pinned separately, against a live
     database, in ``test_issue_reports_external_pg.py``.
     """
@@ -808,12 +833,6 @@ class TestConcurrentInsertConflict:
 
     def test_an_unrelated_integrity_error_is_not_called_a_conflict(self, state_backend, seeded_app_both, monkeypatch):
         """Devin review on #2611 — one diagnosis for every IntegrityError.
-
-        Only the deduplication index means "a concurrent push won"; any
-        other constraint failure is a defect that no amount of re-pushing
-        fixes. Reporting it as `apply_conflict` would put the sender in a
-        retry loop for ever behind an error describing something that did
-        not happen, so it must surface as a real 500 instead.
         """
         _pg_only(state_backend)
         from sqlalchemy.exc import IntegrityError

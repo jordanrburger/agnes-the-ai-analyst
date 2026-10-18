@@ -15,9 +15,6 @@ Covers:
 
 import json
 import os
-import shutil
-import subprocess
-from pathlib import Path
 
 import pytest
 import yaml
@@ -54,44 +51,6 @@ class TestServerConfigPageAuth:
             follow_redirects=False,
         )
         assert resp.status_code in (302, 303, 401, 403), resp.text
-
-
-class TestServerConfigPageRendersSections:
-    """The page is shell-only — sections are rendered client-side from the
-    GET response. The static HTML still ships every section's title in
-    SECTION_META so the JS can label them; verify the labels are present."""
-
-    def test_page_includes_all_section_titles(self, seeded_app):
-        c = seeded_app["client"]
-        c.cookies.set("access_token", seeded_app["admin_token"])
-        try:
-            resp = c.get("/admin/server-config/classic")
-        finally:
-            c.cookies.clear()
-        assert resp.status_code == 200
-        body = resp.text
-        # The seven editable sections appear in the JS SECTION_META map.
-        for section in (
-            "instance",
-            "data_source",
-            "email",
-            "telegram",
-            "theme",
-            "server",
-            "auth",
-        ):
-            assert f"{section}:" in body, f"section meta missing: {section}"
-
-    def test_page_marks_danger_sections_in_js(self, seeded_app):
-        c = seeded_app["client"]
-        c.cookies.set("access_token", seeded_app["admin_token"])
-        try:
-            resp = c.get("/admin/server-config/classic")
-        finally:
-            c.cookies.clear()
-        body = resp.text
-        # auth + server are flagged danger client-side too.
-        assert 'DANGER_SECTIONS = new Set(["auth", "server"])' in body
 
 
 # --- GET /api/admin/server-config --------------------------------------------
@@ -1174,6 +1133,8 @@ class TestDangerFields:
         value = (
             [{"name": "x", "enabled": True, "placement": "body_end", "html": "<script>1</script>"}]
             if field == "custom_scripts"
+            else "<svg><b>payload</b></svg>"
+            if field == "logo_mark_svg"
             else "<b>payload</b>"
         )
         refused = c.post(
@@ -1189,28 +1150,6 @@ class TestDangerFields:
             headers=_auth(token),
         )
         assert accepted.status_code == 200, accepted.text
-
-    def test_the_js_fallback_list_matches_the_server_list(self):
-        """The page carries a hand-copied fallback for an API that does not send `danger_fields`. If it
-        drifted from `_DANGER_FIELDS` the dialog and the server would disagree, so the copy is pinned."""
-        import re
-        from pathlib import Path
-
-        from app.api.admin import _DANGER_FIELDS
-
-        text = Path("app/web/templates/admin_server_config.html").read_text(encoding="utf-8")
-        m = re.search(r"let DANGER_FIELDS = \{\s*instance: new Set\(\[(?P<items>[^\]]*)\]\)", text)
-        assert m, "the DANGER_FIELDS fallback literal moved or changed shape; update this test"
-        assert set(re.findall(r'"([a-z_]+)"', m.group("items"))) == set(_DANGER_FIELDS["instance"])
-
-    def test_the_page_reads_danger_fields_from_the_api_payload(self, seeded_app):
-        c = seeded_app["client"]
-        c.cookies.set("access_token", seeded_app["admin_token"])
-        try:
-            body = c.get("/admin/server-config/classic").text
-        finally:
-            c.cookies.clear()
-        assert "original.danger_fields" in body
 
     def test_post_new_logo_svg_without_confirmation_rejected(self, seeded_app, tmp_path, monkeypatch):
         monkeypatch.setenv("DATA_DIR", str(tmp_path))
@@ -1245,6 +1184,47 @@ class TestDangerFields:
         )
         assert resp.status_code == 400
         assert "instance.custom_scripts" in resp.json()["detail"]
+
+    @pytest.mark.parametrize(
+        "value",
+        ["https://example.com/mark.svg", "<!-- <svg --> https://example.com/mark.svg"],
+    )
+    def test_a_web_address_as_the_logo_mark_is_refused_before_confirmation(
+        self, value, seeded_app, tmp_path, monkeypatch
+    ):
+        monkeypatch.setenv("DATA_DIR", str(tmp_path))
+        state = tmp_path / "state"
+        state.mkdir(parents=True, exist_ok=True)
+        overlay = state / "instance.yaml"
+        overlay.write_text(yaml.dump({"instance": {"name": "Before"}}))
+        before = overlay.read_bytes()
+        resp = seeded_app["client"].post(
+            "/api/admin/server-config",
+            json={"sections": {"instance": {"logo_mark_svg": value}}},
+            headers=_auth(seeded_app["admin_token"]),
+        )
+        assert resp.status_code == 422, resp.text
+        assert overlay.read_bytes() == before
+
+    @pytest.mark.parametrize(
+        "value",
+        [
+            (
+                '<?xml version="1.0"?>\n<!-- Generator: an editor -->\n'
+                '<!DOCTYPE svg [ <!ENTITY ns "x"> ]>\n<svg viewBox="0 0 1 1"/>'
+            ),
+            '<img src="data:image/svg+xml;base64,PHN2Zy8+" alt="">',
+        ],
+    )
+    def test_svg_code_or_an_img_mark_is_saved(self, value, seeded_app, tmp_path, monkeypatch):
+        monkeypatch.setenv("DATA_DIR", str(tmp_path))
+        (tmp_path / "state").mkdir(parents=True, exist_ok=True)
+        resp = seeded_app["client"].post(
+            "/api/admin/server-config",
+            json={"sections": {"instance": {"logo_mark_svg": value}}, "confirm_danger": True},
+            headers=_auth(seeded_app["admin_token"]),
+        )
+        assert resp.status_code == 200, resp.text
 
     def test_danger_field_save_records_danger_fields_in_audit_log(self, seeded_app, tmp_path, monkeypatch):
         monkeypatch.setenv("DATA_DIR", str(tmp_path))
@@ -2019,98 +1999,6 @@ class TestInstanceYamlPermissions:
         )
 
 
-class TestSectionMetadataHasNoPhantomSections:
-    """The page's client-side section lists must not outlive the server's.
-
-    `SECTION_META` (labels) and `SECTION_GROUPS` (sidenav) are hand-written
-    in the template, while the sections the API actually accepts come from
-    `_EDITABLE_SECTIONS`. Deleting a config section server-side therefore
-    leaves dead entries behind — invisible today only because `buildSidenav`
-    filters against the GET response, which is exactly the kind of silent
-    half-removal that resurfaces the moment that filter changes. That
-    happened with the `desktop:` section; this guard is the ratchet.
-
-    Both directions are asserted now. The reverse — a section the API serves
-    that the template does not label — used to be exempt on the reasoning that
-    switch-derived sections render with a generated label and deliberately
-    carry no hand-written entry. That exemption cost five real sections
-    (`access_policies`, `chat`, `features`, `mcp`, `studio`): with no
-    `SECTION_GROUPS` membership they landed in the ungrouped tail, which
-    renders BELOW Danger zone, so "Danger zone is last" was quietly untrue and
-    five settings pages were unreachable from the sidenav. Coverage is 21/21
-    as of that fix, and the reverse assertion is what keeps the next editable
-    switch from repeating it.
-    """
-
-    @staticmethod
-    def _template_text():
-        import pathlib
-
-        return pathlib.Path("app/web/templates/admin_server_config.html").read_text()
-
-    @staticmethod
-    def _section_meta_keys(tpl):
-        import re
-
-        m = re.search(r"const SECTION_META\s*=\s*\{", tpl)
-        assert m, "SECTION_META map not found — did the template get restructured?"
-        depth, i = 0, m.end() - 1
-        while True:
-            if tpl[i] == "{":
-                depth += 1
-            elif tpl[i] == "}":
-                depth -= 1
-                if depth == 0:
-                    break
-            i += 1
-        return set(re.findall(r"^\s{2}(\w+):", tpl[m.end() : i], re.MULTILINE))
-
-    @staticmethod
-    def _section_group_names(tpl):
-        import re
-
-        names = set()
-        for group in re.findall(r"sections:\s*\[([^\]]*)\]", tpl):
-            names |= set(re.findall(r'"([^"]+)"', group))
-        assert names, "SECTION_GROUPS listed no sections — parser out of date?"
-        return names
-
-    def test_section_meta_has_no_entry_the_api_rejects(self):
-        from app.api.admin import _EDITABLE_SECTIONS
-
-        phantom = sorted(self._section_meta_keys(self._template_text()) - set(_EDITABLE_SECTIONS))
-        assert not phantom, (
-            f"SECTION_META labels sections the API no longer accepts: {phantom}. "
-            "Remove them from admin_server_config.html together with the server-side section."
-        )
-
-    def test_every_editable_section_has_a_label_and_a_group(self):
-        """The reverse direction. A section the API accepts but the template
-        neither labels nor groups renders under a generated label in the
-        ungrouped tail — which paints after Danger zone, i.e. off the bottom of
-        the sidenav's intended order."""
-        from app.api.admin import _EDITABLE_SECTIONS
-
-        tpl = self._template_text()
-        editable = set(_EDITABLE_SECTIONS)
-        missing_meta = sorted(editable - self._section_meta_keys(tpl))
-        missing_group = sorted(editable - self._section_group_names(tpl))
-        assert not missing_meta and not missing_group, (
-            f"sections with no SECTION_META label: {missing_meta}; "
-            f"sections in no SECTION_GROUPS group: {missing_group}. "
-            "An unlabelled section renders in the tail, below Danger zone."
-        )
-
-    def test_sidenav_groups_list_no_section_the_api_rejects(self):
-        from app.api.admin import _EDITABLE_SECTIONS
-
-        phantom = sorted(self._section_group_names(self._template_text()) - set(_EDITABLE_SECTIONS))
-        assert not phantom, (
-            f"SECTION_GROUPS lists sections the API no longer accepts: {phantom}. "
-            "Remove them from admin_server_config.html together with the server-side section."
-        )
-
-
 def test_a_masked_name_is_never_also_declared_unmaskable_elsewhere():
     """`_is_secret_key` carves booleans and numbers out of masking by LEAF
     name, matched globally rather than per section.
@@ -2156,57 +2044,6 @@ def test_a_masked_name_is_never_also_declared_unmaskable_elsewhere():
         f"_is_secret_key unmasks BOTH: {conflicts}. Rename one, or make the "
         "carve-out section-aware."
     )
-
-
-class TestServerConfigCopyMatchesReality:
-    """TCRD-347 item 18: two settings hints on this page contradicted the
-    code they describe."""
-
-    def test_stack_auto_membership_hint_names_the_true_default(self, seeded_app):
-        c = seeded_app["client"]
-        c.cookies.set("access_token", seeded_app["admin_token"])
-        try:
-            resp = c.get("/admin/server-config/classic")
-        finally:
-            c.cookies.clear()
-        assert resp.status_code == 200
-        body = resp.text
-        # `stack_auto_membership` has been on by default since Wave 0
-        # (2026-08, see app/instance_config.py) — the copy used to call the
-        # off/classic mode the default.
-        assert "on (default since Wave 0" in body
-        assert "off (default): the subscribe model" not in body
-
-    def test_feature_flags_hint_does_not_undercount_editable_sections(self, seeded_app):
-        from app.api.admin import _EDITABLE_SECTIONS
-
-        c = seeded_app["client"]
-        c.cookies.set("access_token", seeded_app["admin_token"])
-        try:
-            resp = c.get("/admin/server-config/classic")
-        finally:
-            c.cookies.clear()
-        assert resp.status_code == 200
-        body = resp.text
-        # ~20 sections are actually editable (app/api/admin.py
-        # _EDITABLE_SECTIONS) — the copy used to claim only two
-        # ("guardrails and library").
-        assert len(_EDITABLE_SECTIONS) > 10
-        assert "currently <strong>guardrails</strong> and <strong>library</strong>" not in body
-        assert "_EDITABLE_SECTIONS" in body
-
-
-def _js_function(source: str, signature: str) -> str:
-    start = source.index(signature)
-    depth = 0
-    for i in range(source.index("{", start), len(source)):
-        if source[i] == "{":
-            depth += 1
-        elif source[i] == "}":
-            depth -= 1
-            if depth == 0:
-                return source[start : i + 1]
-    raise AssertionError(f"unbalanced braces extracting {signature!r}")
 
 
 def test_mcp_redirect_allowlist_is_live_editable(seeded_app):
@@ -2271,23 +2108,6 @@ def test_mcp_redirect_allowlist_config_values(seeded_app, value, expected, caplo
     if value is not None and not isinstance(value, list):
         assert "mcp.oauth_redirect_uri_allowlist" in caplog.text
         assert "WARNING" in caplog.text
-
-
-def test_array_renderer_shows_default_for_null_value():
-    node = shutil.which("node")
-    if not node:
-        pytest.skip("node not available")
-    body = (Path(__file__).resolve().parents[1] / "app/web/templates/admin_server_config.html").read_text()
-    fns = "\n".join(_js_function(body, sig) for sig in ("function encodePath(", "function renderArrayField("))
-    script = f"""
-const escHtml = (s) => String(s == null ? "" : s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/"/g, "&quot;");
-{fns}
-const html = renderArrayField("sec", ["k"], "K", null, {{default: ["a", "b"]}}, 0);
-console.log(JSON.stringify([...html.matchAll(/data-array-item="\\d+" value="([^"]*)"/g)].map((m) => m[1])));
-"""
-    out = subprocess.run([node, "-e", script], capture_output=True, text=True, check=False)
-    assert out.returncode == 0, out.stderr
-    assert json.loads(out.stdout) == ["a", "b"]
 
 
 def test_sharepoint_read_model_document_is_refused_on_duckdb(seeded_app):

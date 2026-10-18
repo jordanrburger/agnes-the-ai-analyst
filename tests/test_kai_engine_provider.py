@@ -2463,15 +2463,6 @@ def test_the_dead_handle_does_not_assert_a_cause_it_cannot_know():
     assert "not in the engine's format" in src
 
 
-def test_the_admin_banner_labels_the_engine_secret():
-    """`secret_status` reports `kai_host_jwt_secret`; without a label the row
-    renders the raw snake_case key instead of the env var an operator sets."""
-    tpl = Path("app/web/templates/admin_server_config.html").read_text()
-    labels = tpl[tpl.index("const CHAT_SECRET_LABELS") :]
-    labels = labels[: labels.index("};")]
-    assert "kai_host_jwt_secret" in labels and "KAI_HOST_JWT_SECRET" in labels
-
-
 # ---------------------------------------------------------------------------
 # AskUserQuestion — the round-trip, not a rubber stamp (#2151)
 # ---------------------------------------------------------------------------
@@ -6002,6 +5993,22 @@ def test_destroying_an_api_session_ends_its_engine_sandbox(monkeypatch):
         transport = _CloseTransport()
         provider = KaiEngineProvider(base_url="http://engine:3000", mint=_mint_factory([]), transport=transport)
         await provider.destroy(sandbox_id=f"kai-engine:{chat_id}")
+        assert [(r.method, str(r.url)) for r in transport.calls] == [
+            ("DELETE", f"http://engine:3000/api/chat/{chat_id}/sandbox")
+        ]
+
+    asyncio.run(_run())
+
+
+def test_retiring_a_conversational_session_ends_its_engine_sandbox(monkeypatch):
+    async def _run():
+        import src.repositories as repos
+
+        chat_id = str(uuid.uuid4())
+        monkeypatch.setattr(repos, "chat_session_repo", lambda: _session_repo(Surface.WEB))
+        transport = _CloseTransport()
+        provider = KaiEngineProvider(base_url="http://engine:3000", mint=_mint_factory([]), transport=transport)
+        await provider.retire_sandbox(chat_id=chat_id)
         assert [(r.method, str(r.url)) for r in transport.calls] == [
             ("DELETE", f"http://engine:3000/api/chat/{chat_id}/sandbox")
         ]

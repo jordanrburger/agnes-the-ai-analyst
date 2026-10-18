@@ -9,13 +9,18 @@ validation is a pure function of (document, ``remote_allowed``, catalog).
 
 from __future__ import annotations
 
-import pytest
+import hashlib
+import json
 
+import pytest
+from cachetools import LRUCache
+
+import src.artifacts.queries as queries_module
 from src.artifacts.queries import (
-    DEFAULT_MAX_ROWS,
     HARD_MAX_ROWS,
     InvalidQueries,
     Manifest,
+    parse_manifest,
     validate_manifest,
 )
 
@@ -23,6 +28,12 @@ CATALOG = [
     {"id": "orders", "query_mode": "local"},
     {"id": "web_sessions", "query_mode": "remote"},
 ]
+
+
+@pytest.fixture(autouse=True)
+def _fresh_verdict_caches(monkeypatch):
+    for name in ("_SQL_ERROR_CACHE", "_REMOTE_REFERENCE_CACHE"):
+        monkeypatch.setattr(queries_module, name, LRUCache(maxsize=queries_module._VERDICT_CACHE_SIZE))
 
 
 def _q(**over) -> dict:
@@ -71,8 +82,9 @@ def test_every_bad_query_is_reported_not_just_the_first():
     assert [f["index"] for f in findings] == [0, 1]
 
 
-def test_max_rows_defaults_and_is_capped_at_the_hard_ceiling():
-    assert _validate([_q()]).queries[0].max_rows == DEFAULT_MAX_ROWS
+def test_an_undeclared_max_rows_stays_undeclared_and_a_declared_one_is_capped_at_the_hard_ceiling():
+    assert _validate([_q()]).queries[0].max_rows is None
+    assert "max_rows" not in _validate([_q()]).as_dict()["queries"][0]
     assert _validate([_q(max_rows=10)]).queries[0].max_rows == 10
     assert _findings([_q(max_rows=HARD_MAX_ROWS + 1)])[0]["error"].endswith(str(HARD_MAX_ROWS))
     assert _findings([_q(max_rows=0)])[0]["error"].startswith("max_rows must be")
@@ -194,6 +206,17 @@ def test_the_hash_is_stable_across_equal_manifests_and_key_order():
     b = _validate([{"description": None, "max_rows": 10, "sql": "SELECT 1 AS n", "name": "revenue"}])
     assert a.hash == b.hash == _validate(a.as_dict()).hash
     assert len(a.hash) == 64
+
+
+def test_a_bundle_stored_with_the_old_default_keeps_its_bytes_and_hash():
+    stored = (
+        b'{"queries":[{"description":null,"max_rows":5000,"name":"orders_default",'
+        b'"sql":"SELECT order_id FROM orders"}],"schema":1}'
+    )
+    manifest = parse_manifest(json.loads(stored))
+    assert manifest.to_json() == stored
+    assert manifest.hash == hashlib.sha256(stored).hexdigest()
+    assert manifest.queries[0].max_rows == 5000
 
 
 def test_the_hash_moves_when_anything_executable_moves():

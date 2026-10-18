@@ -2,8 +2,10 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { createFileRoute } from '@tanstack/react-router'
 import { useEffect, useMemo } from 'react'
 import { agentKeys, personalAgentApi } from '../../features/personal-agent/api'
-import { failureText } from '../../features/personal-agent/format'
+import { failureText, settingsChanges } from '../../features/personal-agent/format'
 import { agentHeader, agentNotes, agentSections } from '../../features/personal-agent/sections'
+import { StandingInstructions } from '../../features/personal-agent/StandingInstructions'
+import { standingApi } from '../../features/personal-agent/standing'
 import { DetailPage } from '../../patterns'
 import { useFormSections, type FormValues } from '../../patterns/FormPage'
 import { toast } from '../../patterns/toast'
@@ -17,6 +19,7 @@ export const Route = createFileRoute('/me/personal-agent')({
 function PersonalAgentRoute() {
   const { api: client, bootstrap } = Route.useRouteContext()
   const api = useMemo(() => personalAgentApi(client), [client])
+  const standing = useMemo(() => standingApi(client), [client])
   const queryClient = useQueryClient()
   const { digest: digestId } = Route.useSearch()
   const form = useFormSections()
@@ -64,11 +67,8 @@ function PersonalAgentRoute() {
     onError: (e) => toast.error(failureText(e)),
   })
   const saveSettings = async (values: FormValues) => {
-    await api.update({
-      auto_follow: values.auto_follow === true,
-      digest_local_time: String(values.digest_local_time ?? ''),
-      timezone: String(values.timezone ?? ''),
-    })
+    const changes = settings.data ? settingsChanges(settings.data, values) : {}
+    if (Object.keys(changes).length > 0) await api.update(changes)
     await queryClient.invalidateQueries({ queryKey: agentKeys.settings })
   }
 
@@ -79,7 +79,12 @@ function PersonalAgentRoute() {
       failed="Your artifact agent could not be loaded. Reload to try again."
       notFound="Your artifact agent could not be found."
       header={(data) =>
-        agentHeader(data, pause.isPending, () => pause.mutate(data.pause_reason !== 'user'))
+        agentHeader(
+          data,
+          pause.isPending,
+          () => pause.mutate(data.pause_reason !== 'user'),
+          bootstrap.agent_conversations && data.provisioned ? (data.agent_id ?? null) : null,
+        )
       }
       notes={agentNotes}
       sections={(data) =>
@@ -95,6 +100,9 @@ function PersonalAgentRoute() {
           onReport: (eventId) => report.mutate(eventId),
           onConfirmRule: (ruleId) => decide.mutate({ ruleId, confirm: true }),
           onRejectRule: (ruleId) => decide.mutate({ ruleId, confirm: false }),
+          standing: bootstrap.standing_instructions ? (
+            <StandingInstructions api={standing} agentId={data.agent_id ?? null} />
+          ) : undefined,
         })
       }
     >

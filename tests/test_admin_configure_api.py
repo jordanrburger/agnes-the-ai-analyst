@@ -1362,30 +1362,6 @@ class TestDocumentedServerConfigKeysAreWritable:
                 mismatched.append(f"{section}.{key}: registry={flag.default} declared={declared}")
         assert not mismatched, "declared default contradicts FEATURE_FLAGS:\n" + "\n".join(mismatched)
 
-    def test_the_bool_renderer_falls_back_to_the_declared_default(self):
-        """An unset boolean must render from its default, not from `!!undefined`.
-
-        The admin panel coerces with `!!value`, so a never-configured switch whose
-        real default is ON rendered as OFF and "Save section" wrote that false
-        back — enabling chat silently disabled tool-call approvals, and saving the
-        Studio section disabled Studio. The text branch already used the registry
-        default when unset; the bool branch now does too. Asserted against the
-        template source because that is where the coercion lives
-        (Devin Review on #1190).
-        """
-        from pathlib import Path
-
-        tpl = (
-            Path(__file__).resolve().parent.parent / "app" / "web" / "templates" / "admin_server_config.html"
-        ).read_text(encoding="utf-8")
-        assert "const v = isUnset ? dflt : !!value;" in tpl, (
-            "the bool branch must fall back to the declared default when unset"
-        )
-        assert "const v = !!value;" not in tpl, (
-            "the bare `!!value` coercion is the bug: `!!undefined` is false, so an "
-            "on-by-default switch renders OFF and the next save persists it"
-        )
-
     def test_a_nested_secret_under_chat_is_masked_and_not_written_back(self):
         """Making `chat` editable exposes the whole block, nested keys included.
 
@@ -1537,6 +1513,46 @@ class TestWalletAuthorizationCeilingSetting:
     def test_blank_ceiling_falls_back_to_the_default(self, seeded_app, value):
         resp = self._save(seeded_app, value)
         assert resp.status_code == 200, resp.text
+
+
+class TestDataAppsObjectStoreBackend:
+    @pytest.mark.parametrize(
+        "store",
+        [
+            {"backend": "azure"},
+            {"backend": "gcs", "bucket": "b", "endpoint_url": "https://storage.example.com"},
+            {"backend": "gcs"},
+            {"backend": "local", "root": "/etc/agnes-files"},
+            {"backend": "local", "root": "../outside"},
+        ],
+    )
+    def test_an_invalid_backend_setting_is_refused(self, store, tmp_path, monkeypatch):
+        from fastapi import HTTPException
+
+        from app.api.admin import _validate_data_apps_section
+
+        monkeypatch.setenv("DATA_DIR", str(tmp_path))
+        with pytest.raises(HTTPException) as exc:
+            _validate_data_apps_section({"data_apps": {"object_store": store}})
+        assert exc.value.status_code == 422
+
+    def test_s3_without_a_bucket_is_refused_when_switching_to_it(self, tmp_path, monkeypatch):
+        from fastapi import HTTPException
+
+        from app.api.admin import _validate_data_apps_section
+
+        monkeypatch.setenv("DATA_DIR", str(tmp_path))
+        state_dir = tmp_path / "state"
+        state_dir.mkdir()
+        (state_dir / "instance.yaml").write_text("data_apps:\n  object_store:\n    backend: local\n")
+        from app import instance_config
+
+        instance_config._instance_config = None
+        with pytest.raises(HTTPException) as exc:
+            _validate_data_apps_section({"data_apps": {"object_store": {"backend": "s3"}}})
+        assert exc.value.status_code == 422
+        _validate_data_apps_section({"data_apps": {"object_store": {"backend": "local", "root": "files"}}})
+        _validate_data_apps_section({"data_apps": {"object_store": {"backend": "gcs", "bucket": "b"}}})
 
 
 class TestDataAppsSection:

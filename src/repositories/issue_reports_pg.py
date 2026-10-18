@@ -310,13 +310,6 @@ class IssueReportsPgRepository:
         (``src/models/issue_reports.py``): here, in ``_deliver_report``, and
         in :meth:`list_pending_reports`. The first two are the pair this
         method's question belongs to and the test above pins them together.
-        :meth:`list_pending_reports` shares the triple but answers a
-        different question — whether a report should go NOW, so it adds the
-        backoff and the screenshot wait and reads an absent cutover as "send
-        nothing". Left alone deliberately: it is the delivery queue, and
-        folding the shared clause out of it to remove a duplication that is
-        not currently wrong would put a refactor through the one query whose
-        failure loses reports.
 
         "Any report at all" was the wrong question and said so on screen: an
         instance that mirrored for months and then retired its tracker has
@@ -644,8 +637,6 @@ class IssueReportsPgRepository:
     ) -> dict[str, Any]:
         """Apply one inbound snapshot from the external tracker, atomically.
 
-        ``reason`` is ``"applied"``, ``"stale"`` or ``"unknown_issue"``.
-
         **Removals apply whatever the fence decides**, and last, after this
         snapshot's own comments are in. A removal is monotonic — the tracker
         never gives a deleted id back — so there is no ordering for the fence
@@ -696,7 +687,7 @@ class IssueReportsPgRepository:
                     issue_id,
                     external_key or "unnamed",
                 )
-                return self._not_applied("stale")
+                return self._not_applied("resolved_unlinked")
             if prior_key is not None and external_key is not None and external_key != prior_key:
                 logger.warning(
                     "support change for %s from %s ignored: the report is linked to %s",
@@ -704,7 +695,7 @@ class IssueReportsPgRepository:
                     external_key,
                     prior_key,
                 )
-                return self._not_applied("stale")
+                return self._not_applied("other_ticket", linked_key=prior_key)
             previous = (
                 {"status": prior["status"], "replies_closed": prior["external_replies_closed"]} if prior else None
             )
@@ -789,10 +780,11 @@ class IssueReportsPgRepository:
         return outcome
 
     @staticmethod
-    def _not_applied(reason: str) -> dict[str, Any]:
+    def _not_applied(reason: str, *, linked_key: str | None = None) -> dict[str, Any]:
         return {
             "applied": False,
             "reason": reason,
+            "linked_key": linked_key,
             "comments_added": 0,
             "attachments_added": 0,
             "last_new_support_comment_id": None,
@@ -808,13 +800,6 @@ class IssueReportsPgRepository:
         # also covers echo: a comment Agnes sent carries the id the
         # tracker gave it, and authorship cannot do the job because both
         # reply channels produce reporter-authored comments.
-        #
-        # This read and the INSERT below are two steps, so a concurrent
-        # push can slip a row in between them. The partial unique index
-        # is what stops that becoming a duplicate: the loser's INSERT
-        # raises and this whole transaction rolls back. The caller
-        # (`app/api/support.py`) catches that and answers 409, so the
-        # sender re-pushes into a state this read can see.
         seen = {
             row[0]
             for row in conn.execute(
@@ -1913,6 +1898,7 @@ class IssueReportsPgRepository:
         cutover_at: datetime | None,
         limit: int = 50,
         screenshot_deadline: datetime | None = None,
+        min_age_seconds: int = 0,
     ) -> list[dict[str, Any]]:
         """Reports filed at or after ``cutover_at`` that have not been sent.
 
@@ -1934,17 +1920,6 @@ class IssueReportsPgRepository:
 
         The comparison is ``>=`` so a report filed in the same instant the
         operator named is mirrored. ``limit`` is what bounds one tick.
-
-        **Ordered by ``next_attempt_at``, which is oldest-first until
-        something fails.** A new report is eligible immediately, so on a
-        healthy instance this is exactly the filing order. What it adds is
-        fairness under failure: the window is ordered with a ``LIMIT``, and a
-        transient failure deliberately writes no marker, so ordering by
-        ``created_at`` let a report the tracker keeps refusing sit at the head
-        of the queue for ever. Fifty of those filled every future batch and
-        report fifty-one was never attempted — outbound support stopped
-        entirely, for the newest reports, silently. A failed attempt now pushes
-        the row into the future and it yields its slot.
 
         **A report still waiting for its screenshot is held back**, until
         ``screenshot_deadline``. The attachment rides the file operation and
@@ -1974,6 +1949,7 @@ class IssueReportsPgRepository:
                                 AND r.status <> 'resolved'
                                 AND r.created_at >= :cutover
                                 AND r.next_attempt_at <= current_timestamp
+                                AND r.created_at <= current_timestamp - make_interval(secs => :min_age)
                                 AND (
                                      NOT r.screenshot_expected
                                      OR r.screenshot_path IS NOT NULL
@@ -1987,6 +1963,7 @@ class IssueReportsPgRepository:
                         "cutover": cutover_at,
                         "limit": max(1, min(int(limit), 500)),
                         "shot_deadline": screenshot_deadline,
+                        "min_age": min_age_seconds,
                     },
                 )
                 .mappings()

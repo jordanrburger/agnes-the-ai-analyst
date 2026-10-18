@@ -6,10 +6,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createApiClient } from '../../api/client'
 import type { Bootstrap } from '../../bootstrap'
 import { createAppRouter } from '../../router'
+import { clickToastAction } from '../../test-toasts'
 
 const PAGE = '/me/personal-agent'
 const calls: { method: string; path: string; body: unknown }[] = []
 let reported = false
+let instructions: { id: string; text: string; revision_id: string }[] = []
 
 function json(body: unknown, status = 200) {
   return new Response(JSON.stringify(body), {
@@ -55,10 +57,12 @@ function digest() {
 beforeEach(() => {
   calls.length = 0
   reported = false
+  instructions = [{ id: 'si_1', text: 'Answer in Czech', revision_id: 'sr_1' }]
   vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
     const req = new Request(input, init)
     const url = new URL(req.url)
-    const body = req.method === 'GET' ? null : await req.json()
+    const raw = req.method === 'GET' ? '' : await req.text()
+    const body = raw ? JSON.parse(raw) : null
     calls.push({ method: req.method, path: url.pathname, body })
     if (req.method === 'GET' && url.pathname === '/api/me/personal-agent')
       return json({
@@ -85,7 +89,9 @@ beforeEach(() => {
       return json({
         auto_follow: true,
         digest_local_time: '08:00',
-        timezone: null,
+        digest_local_time_source: 'instance_default',
+        timezone: 'UTC',
+        timezone_source: 'instance_default',
         backfill_state: 'done',
         backfill_done_at: null,
         paused: false,
@@ -100,12 +106,44 @@ beforeEach(() => {
         201,
       )
     }
+    const standing = '/api/v1/agents/ag_1/standing-instructions'
+    if (req.method === 'GET' && url.pathname === standing)
+      return json({
+        source: 'server',
+        data: instructions.map((item) => ({
+          ...item,
+          source: 'web',
+          shared: false,
+          shared_outdated: false,
+          created_at: '2026-10-13T08:00:00Z',
+          updated_at: '2026-10-13T08:00:00Z',
+        })),
+        shared_with_you: [],
+        limits: { max_count: 30, max_chars: 4000, count: instructions.length, chars: 15 },
+        is_agent_owner: true,
+      })
+    if (req.method === 'POST' && url.pathname === standing) {
+      const item = { id: 'si_2', text: (body as { text: string }).text, revision_id: 'sr_2' }
+      instructions = [...instructions, item]
+      return json(item, 201)
+    }
+    if (req.method === 'DELETE' && url.pathname === `${standing}/si_1`) {
+      instructions = instructions.filter((item) => item.id !== 'si_1')
+      return json({ instruction_id: 'si_1', revision_id: 'sr_3', text: 'Answer in Czech' })
+    }
+    if (
+      req.method === 'POST' &&
+      url.pathname === '/api/v1/agents/ag_1/standing-instruction-revisions/sr_3/undo'
+    ) {
+      instructions = [{ id: 'si_1', text: 'Answer in Czech', revision_id: 'sr_4' }]
+      return json({ instruction_id: 'si_1', status: 'active', text: 'Answer in Czech' })
+    }
     return json({ detail: `unhandled ${req.method} ${url.pathname}` }, 500)
   })
 })
 afterEach(() => vi.unstubAllGlobals())
 
-function mount() {
+function mount(standingInstructions = false) {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   })
@@ -116,6 +154,7 @@ function mount() {
     instance: { name: 'Acme Analyst', brand: 'Agnes' },
     route: PAGE,
     routes: [{ path: PAGE, spa: true }],
+    ...(standingInstructions ? { standing_instructions: true } : {}),
   }
   const router = createAppRouter(bootstrap, api, createMemoryHistory({ initialEntries: [PAGE] }))
   render(
@@ -142,5 +181,36 @@ describe('Your artifact agent', () => {
         screen.queryByRole('button', { name: 'Report a missed change' }),
       ).not.toBeInTheDocument(),
     )
+  })
+
+  it('adds, removes and undoes the removal of a standing instruction when the switch is on', async () => {
+    mount(true)
+    expect(await screen.findByText('Answer in Czech')).toBeInTheDocument()
+    expect(screen.queryByText('Rules')).not.toBeInTheDocument()
+
+    await userEvent.type(screen.getByLabelText('Add an instruction'), 'Name the table you used')
+    await userEvent.click(screen.getByRole('button', { name: 'Add' }))
+    await waitFor(() =>
+      expect(calls).toContainEqual({
+        method: 'POST',
+        path: '/api/v1/agents/ag_1/standing-instructions',
+        body: { text: 'Name the table you used' },
+      }),
+    )
+    expect(await screen.findByText('Name the table you used')).toBeInTheDocument()
+
+    const [firstRemove] = screen.getAllByRole('button', { name: 'Remove' })
+    if (!firstRemove) throw new Error('no Remove button')
+    await userEvent.click(firstRemove)
+    await waitFor(() => expect(screen.queryByText('Answer in Czech')).not.toBeInTheDocument())
+    clickToastAction('Instruction removed.', 'Undo')
+    await waitFor(() =>
+      expect(calls).toContainEqual({
+        method: 'POST',
+        path: '/api/v1/agents/ag_1/standing-instruction-revisions/sr_3/undo',
+        body: null,
+      }),
+    )
+    expect(await screen.findByText('Answer in Czech')).toBeInTheDocument()
   })
 })

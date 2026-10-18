@@ -14,16 +14,29 @@ public struct VocabularyException: Equatable, Sendable {
 public enum Vocabulary {
   public enum Path {
     public static let activity = "/me/activity"
+    public static let agents = "/agents"
     public static let agentsNew = "/agents?new=1"
+    public static let apps = "/apps"
+    public static let artifactWatches = "/me/artifact-watches"
+    public static let artifacts = "/artifacts"
+    public static let artifactsNew = "/artifacts?new=1"
     public static let buildAgentTemplate = "/skills?type=agent"
     public static let buildPlugin = "/skills?type=plugin"
     public static let buildSkill = "/skills?type=skill"
     public static let changePassword = "/auth/password/change"
     public static let connections = "/me/connections"
+    public static let documentation = "/documentation"
+    public static let featuresWhatsNew = "/features/whats-new"
     public static let howItWorks = "/how-it-works"
     public static let howItWorksConnect = "/how-it-works#connect"
+    public static let inbox = "/inbox"
+    public static let memories = "/me/memories"
+    public static let myReports = "/me/issues"
     public static let news = "/news"
+    public static let personalAgent = "/me/personal-agent"
     public static let profile = "/me/profile"
+    public static let wallet = "/wallet"
+    public static let whatsNew = "/whats-new"
   }
 
   public static let brandDefaultName = "Agnes"
@@ -169,6 +182,31 @@ public enum Vocabulary {
   public static let searchGroupArtifacts = "Artifacts"
   public static let searchGroupLibrary = "Library"
   public static let searchGroupData = "Data and knowledge"
+  public static let railInbox = "Inbox"
+  public static let railArtifacts = "Artifacts"
+  public static let railApps = "Apps"
+  public static let railWallet = "Wallet"
+  public static let menuWhatAgnesRemembers = "What Agnes remembers"
+  public static let menuMyWatches = "My watches"
+  public static let menuYourArtifactAgent = "Your artifact agent"
+  public static let menuMyReports = "My reports"
+  public static let menuDocumentation = "Documentation"
+  public static let menuWhatsNew = "What’s new"
+  public static let chatSourcesLabel = "Sources"
+  public static let chatSourcesNone = "none declared"
+  public static let chatAssumptionsLabel = "Assumptions"
+  public static let chatClaimTable = "table"
+  public static let chatClaimMetric = "metric"
+  public static let chatClaimGlossary = "glossary"
+  public static let chatClaimDocument = "document"
+  public static let chatClaimArtifact = "artifact"
+  public static let chatClaimMemory = "memory item"
+  public static let chatClaimDecision = "company decision"
+  public static let chatOriginUser = "from your question"
+  public static let chatOriginDefinition = "from a definition"
+  public static let chatOriginData = "data gap"
+  public static let chatOriginJudgment = "own judgment"
+  public static let chatOriginUnstated = "origin not stated"
 
   public static let railAdminTag = "Admin"
   public static let desktopAgentsLede = "An agent is a narrower version of the chat in your sidebar: one role, only the data you give it, only the tools you enable — and never more than you can reach yourself. Build one here and try it in Preview before you mark it ready."
@@ -187,8 +225,8 @@ public enum Vocabulary {
   public static let desktopCommandSurfaceNote = "The two --jsonl invocations drive the Chat screen: one long-lived process per conversation, JSON commands on stdin, JSON records on stdout. The protocol reference is docs/cli-chat-jsonl.md in the Agnes repository."
   public static let desktopChooseCliPanelTitle = "Choose Agnes CLI"
   public static let desktopChooseCliPanelPrompt = "Choose"
-  public static let desktopDeveloper = "Developer"
-  public static let desktopDeveloperShowTools = "Show developer tools"
+  public static let desktopDeveloper = "Expert"
+  public static let desktopDeveloperShowTools = "Expert mode"
   public static let desktopDeveloperShowChatInspector = "Show chat inspector"
   public static let desktopDeveloperCommandSurface = "Command surface"
   public static let desktopOneShotRun = "One-shot run"
@@ -325,6 +363,314 @@ public enum Vocabulary {
   }
   public static let chatAgentIntroEyebrow = "You’re chatting with"
   public static let chatAgentIntroRoleFallback = "One of your agents, with its own knowledge and permissions."
+  public static let desktopExpertModeLede = "Adds Agnes debug tools to the sidebar: a log of every CLI call, the environment, the chat protocol inspector and a diagnostics report. These tools only read, except the one-shot runner, which starts a real, possibly billable agent run."
+  public static let desktopExpertServerUnreachable = "The server did not answer; the CLI reported cached details instead."
+  public static let desktopExpertTools = "Expert tools"
+  public static let desktopExpertToolsMenuItem = "Expert tools…"
+  public static let desktopExpertTabCliLog = "CLI log"
+  public static let desktopExpertTabEnvironment = "Environment"
+  public static let desktopExpertTabChatProtocol = "Chat protocol"
+  public static let desktopExpertTabDiagnostics = "Diagnostics"
+  public static let desktopExpertLogEmpty = "No CLI calls yet."
+  public static let desktopExpertLogAllOutcomes = "All outcomes"
+  public static let desktopExpertLogFilterPlaceholder = "Filter by command"
+  public static let desktopExpertLogCapture = "Capture responses for 5 minutes"
+  public static func desktopExpertLogCapturingUntil(time: CustomStringConvertible) -> String {
+    "Capturing read responses until \(time)"
+  }
+  public static let desktopExpertLogClear = "Clear log"
+  public static let desktopExpertLogCopyEntry = "Copy entry"
+  public static let desktopExpertLogRedactionNote = "Prompts, message bodies, file paths and tokens are redacted before anything is kept. The log is cleared when you sign out or switch account, and nothing is ever re-run to show its output."
+  public static let desktopExpertOutcomeRunning = "Running"
+  public static let desktopExpertOutcomeOk = "OK"
+  public static let desktopExpertOutcomeFailed = "Failed"
+  public static let desktopExpertOutcomeCancelled = "Cancelled"
+  public static let desktopExpertOutcomeTimedOut = "Timed out"
+  public static let desktopExpertFieldArguments = "Arguments"
+  public static let desktopExpertFieldStarted = "Started"
+  public static let desktopExpertFieldDuration = "Duration"
+  public static let desktopExpertFieldExitStatus = "Exit status"
+  public static let desktopExpertFieldErrorCode = "Error code"
+  public static let desktopExpertFieldOutput = "Output"
+  public static let desktopExpertFieldErrorOutput = "Error output"
+  public static let desktopExpertFieldResponse = "Captured response"
+  public static func desktopExpertBytes(count: CustomStringConvertible) -> String {
+    "\(count) bytes"
+  }
+  public static func desktopExpertMilliseconds(ms: CustomStringConvertible) -> String {
+    "\(ms) ms"
+  }
+  public static let desktopExpertEnvAppVersion = "App version"
+  public static let desktopExpertEnvCliPath = "CLI path"
+  public static let desktopExpertEnvCliVersion = "CLI version"
+  public static let desktopExpertEnvServer = "Server"
+  public static let desktopExpertEnvInstance = "Instance"
+  public static let desktopExpertEnvCredential = "Credential"
+  public static let desktopExpertEnvAccount = "Signed in as"
+  public static let desktopExpertEnvCapabilities = "Account capabilities"
+  public static let desktopExpertEnvSlots = "Conversation slots"
+  public static func desktopExpertEnvSlotsValue(running: CustomStringConvertible, limit: CustomStringConvertible) -> String {
+    "\(running) of \(limit) running"
+  }
+  public static let desktopExpertEnvLastRefresh = "Last successful refresh"
+  public static let desktopExpertEnvPending = "Pending operations"
+  public static func desktopExpertEnvPendingValue(count: CustomStringConvertible) -> String {
+    "\(count) CLI calls running"
+  }
+  public static let desktopExpertEnvNever = "Not loaded yet"
+  public static func desktopExpertEnvStale(age: CustomStringConvertible) -> String {
+    "\(age) ago, stale"
+  }
+  public static func desktopExpertEnvFresh(age: CustomStringConvertible) -> String {
+    "\(age) ago"
+  }
+  public static let desktopExpertEnvUnknown = "Unknown"
+  public static let desktopExpertEnvSuggestions = "Suggestions"
+  public static let desktopExpertCapabilityOn = "On"
+  public static let desktopExpertCapabilityOff = "Off"
+  public static let desktopExpertCapabilityUnknown = "Unknown — older server"
+  public static let desktopExpertCheckConnection = "Check connection"
+  public static let desktopExpertChecking = "Checking…"
+  public static func desktopExpertCheckOk(ms: CustomStringConvertible) -> String {
+    "OK in \(ms) ms"
+  }
+  public static func desktopExpertCheckFailed(ms: CustomStringConvertible, message: CustomStringConvertible) -> String {
+    "Failed after \(ms) ms: \(message)"
+  }
+  public static let desktopExpertNoConversation = "Open a conversation to inspect its chat protocol."
+  public static let desktopExpertOneShotWarning = "A one-shot run is a real agent run with your normal authority: it can read your data, act on your behalf and use billable model tokens."
+  public static let desktopExpertDiagnosticsLede = "A report to paste into a support request: versions, capabilities, outcome counts and recent failures with their error codes and durations. It never contains prompts, replies, tool data, document contents, file names, tokens or cookies, and ids are pseudonymized."
+  public static let desktopExpertCopyDiagnostics = "Copy diagnostics"
+  public static let desktopExpertCopied = "Copied"
+  public static let desktopAppearance = "Appearance"
+  public static let desktopAppearanceSystem = "System"
+  public static let desktopAppearanceLight = "Light"
+  public static let desktopAppearanceDark = "Dark"
+  public static let desktopMenuSettings = "Settings"
+  public static let desktopExpertWorkspaceChanged = "The CLI is now signed in to a different account or instance; the app is switching to it."
+  public static func chatSuggestionFrom(source: CustomStringConvertible) -> String {
+    "from \(source)"
+  }
+  public static let desktopAgentStatusNeedsYou = "Needs you"
+  public static let desktopAgentStatusPaused = "Paused"
+  public static let desktopAgentStatusNotPublished = "Not published yet"
+  public static func chatAssumptionsJudged(count: CustomStringConvertible) -> String {
+    "\(count) on own judgment"
+  }
+  public static func chatStepsCount(count: CustomStringConvertible) -> String {
+    "\(count) steps"
+  }
+  public static let chatStepsOne = "1 step"
+  public static func chatStepRunning(step: CustomStringConvertible, seconds: CustomStringConvertible) -> String {
+    "\(step) · \(seconds)s"
+  }
+  public static let chatStepResult = "Result"
+  public static let commonSave = "Save"
+  public static func commonTimeExact(local: CustomStringConvertible, utc: CustomStringConvertible) -> String {
+    "\(local) · UTC \(utc)"
+  }
+  public static let agentsDetails = "Details"
+  public static let agentsInstructionActions = "Instruction actions"
+  public static let agentsInstructionAdd = "Add"
+  public static let agentsInstructionAddPlaceholder = "An instruction, in your own words"
+  public static let agentsInstructionRemoveConfirm = "Remove this standing instruction?"
+  public static let agentsInstructionUndo = "Undo last change"
+  public static let agentsInstructionsEmpty = "No standing instructions yet. Tell the agent in a chat, type /remember, or add one here."
+  public static let agentsInstructionsFull = "You have reached the limit of standing instructions for this agent."
+  public static let agentsInstructionsHeading = "Standing instructions"
+  public static let agentsInstructionsLede = "What this agent keeps in mind every time you work with it. Only you see these."
+  public static let agentsInstructionsShared = "Shared by the agent's owner"
+  public static let agentsOpenSchedules = "Open schedules and runs"
+  public static let agentsSchedulesHeading = "Schedules and runs"
+  public static let agentsSchedulesLede = "Schedules, webhooks and past runs are managed on the web."
+  public static let agentsTopicMainConversation = "Main conversation"
+  public static let agentsTopicUntitled = "Untitled topic"
+  public static let chatApprovalAllow = "Allow"
+  public static let chatApprovalAllowSession = "Allow for this session"
+  public static func chatApprovalContinue(brand: CustomStringConvertible) -> String {
+    "Allow \(brand) to continue?"
+  }
+  public static let chatApprovalDeny = "Deny"
+  public static func chatApprovalEyebrow(brand: CustomStringConvertible) -> String {
+    "\(brand) needs your OK"
+  }
+  public static let chatApprovalPlanQuestion = "Start working from this plan?"
+  public static func chatApprovalResolved(outcome: CustomStringConvertible, question: CustomStringConvertible) -> String {
+    "\(outcome): \(question)"
+  }
+  public static let chatApprovalRunCommand = "Run this command?"
+  public static let chatApprovalUnattended = "Denied, nobody could answer"
+  public static func chatApprovalUseTool(brand: CustomStringConvertible, tool: CustomStringConvertible) -> String {
+    "Allow \(brand) to use “\(tool)”?"
+  }
+  public static let chatApprovalYouAllowed = "You allowed"
+  public static let chatApprovalYouAllowedSession = "You allowed for this session"
+  public static let chatApprovalYouDeclined = "You declined"
+  public static let chatCardAlreadyClosed = "This request was already answered or closed."
+  public static let chatCardBusy = "Too many answers are on their way. Try again in a moment."
+  public static let chatCardDelivered = "Sent. Waiting for the agent to continue."
+  public static let chatCardDeliveryFailed = "Your answer could not be handed to the agent. This request is closed."
+  public static let chatCardDeliveryUnconfirmed = "Your answer may already have arrived. Waiting for the result; do not answer again."
+  public static let chatCardExpired = "No answer in time"
+  public static let chatCardNobodyWaiting = "Nobody is waiting for this answer any more."
+  public static let chatCardNotSent = "Your answer was not sent. Try again."
+  public static let chatCardRetired = "Closed without an answer"
+  public static let chatCardSending = "Sending your answer…"
+  public static let chatLoadEarlier = "Load earlier messages"
+  public static let chatQuestionAnswered = "Answered"
+  public static let chatQuestionDismiss = "Dismiss"
+  public static let chatQuestionDismissed = "Dismissed"
+  public static func chatQuestionEyebrow(brand: CustomStringConvertible) -> String {
+    "\(brand) has a question"
+  }
+  public static func chatQuestionsEyebrow(brand: CustomStringConvertible) -> String {
+    "\(brand) has some questions"
+  }
+  public static let chatQuestionOther = "Other"
+  public static let chatQuestionOtherPlaceholder = "Type your own answer…"
+  public static let chatQuestionSelectAll = "Select all that apply"
+  public static let chatQuestionSubmit = "Submit"
+  public static let inboxHandled = "Handled"
+  public static let inboxKindAccessRequest = "Access request"
+  public static let inboxKindAdminQueue = "Admin queue"
+  public static let inboxKindAgentSharing = "Agent sharing"
+  public static let inboxKindCorporateMemory = "Corporate Memory"
+  public static let inboxKindExpiry = "Expiry"
+  public static let inboxKindFallback = "Notification"
+  public static let inboxKindFolderReindex = "Folder reindex"
+  public static let inboxKindLiveDataReview = "Live data review"
+  public static let inboxKindMention = "Mention"
+  public static let inboxKindScheduledAgent = "Scheduled agent"
+  public static let inboxKindSharepointCrawl = "SharePoint crawl"
+  public static let inboxKindStore = "Store"
+  public static let inboxKindWallet = "Agent Wallet"
+  public static let inboxKindWatch = "Watch"
+  public static let inboxKindYourReport = "Your report"
+  public static let inboxLoadFailed = "The inbox could not be loaded."
+  public static let inboxLoadOlder = "Load older notifications"
+  public static let inboxMarkAllRead = "Mark all read"
+  public static let inboxMarkAllReadHelp = "Marks every update in this list as read."
+  public static let inboxMarkAllReadNeedsYouHelp = "Marks these as read. Work that waits on you stays here until it is handled."
+  public static let inboxMarkUnread = "Mark as unread"
+  public static let inboxNeedsYouEmpty = "Nothing needs you right now"
+  public static let inboxNeedsYouEmptyLede = "Reviews, approvals and questions that wait on you show up here."
+  public static let inboxOpen = "Open"
+  public static let inboxSeeUpdates = "See updates"
+  public static let inboxSelectPrompt = "Select a notification to see what happened and where to act."
+  public static let inboxStillNeedsYou = "Still needs you"
+  public static let inboxUnavailable = "This server keeps no inbox"
+  public static let inboxUnavailableLede = "Notifications need the server's Postgres app-state backend. Ask your administrator."
+  public static let railInboxCliUpdateHint = "Opens in your browser. Update the Agnes CLI to see the Inbox in the app."
+  public static let inboxUpdates = "Updates"
+  public static let inboxUpdatesEmpty = "No updates yet"
+  public static let inboxUpdatesEmptyLede = "News about your work, such as shares, mentions and finished runs, shows up here."
+  public static let railAgentConversationsError = "Couldn't load your agent conversations."
+  public static let railAllTopics = "All topics"
+  public static func railAllTopicsHeading(agent: CustomStringConvertible) -> String {
+    "Topics with \(agent)"
+  }
+  public static func railBadgeAccessibility(title: CustomStringConvertible, detail: CustomStringConvertible) -> String {
+    "\(title), \(detail)"
+  }
+  public static func railBadgeNeedsYou(count: CustomStringConvertible) -> String {
+    "\(count) need you"
+  }
+  public static let railBadgeOverflow = "99+"
+  public static let railBadgeUpdates = "unread updates"
+  public static let railCloseTopic = "Close topic"
+  public static let railClosedTopics = "Closed topics"
+  public static let railCreateTopic = "Create topic"
+  public static let railHideTopics = "Hide topics"
+  public static let railNewTopic = "New topic"
+  public static func railNewTopicHeading(agent: CustomStringConvertible) -> String {
+    "New topic with \(agent)"
+  }
+  public static let railNoAgentConversations = "No agent conversations yet. Find an agent to chat with on Agents."
+  public static let railNoClosedTopics = "No closed topics."
+  public static let railNoOpenTopics = "No open topics."
+  public static let railOpenTopics = "Open topics"
+  public static let railPersonalAgent = "Your personal agent"
+  public static let railRenameTopic = "Rename topic"
+  public static let railReopenTopic = "Reopen"
+  public static let railShowTopics = "Show topics"
+  public static let railTopicTitlePlaceholder = "Topic title"
+  public static let railUnread = "Unread"
+  public static let artifactsAccessEveryone = "Everyone"
+  public static let artifactsAccessPrivate = "Private"
+  public static let artifactsAccessPublic = "Public link"
+  public static let artifactsAccessSelected = "Selected"
+  public static let artifactsClearFilters = "Clear all filters"
+  public static let artifactsClearSearch = "Clear search"
+  public static let artifactsCommentAddressed = "Addressed"
+  public static let artifactsCommentAuthorFallback = "A reader"
+  public static let artifactsCommentDismissed = "Dismissed"
+  public static let artifactsCommentPlaceholder = "Add a comment"
+  public static let artifactsCommentsClosed = "Comments are closed on this artifact."
+  public static let artifactsCommentsEmpty = "No comments yet."
+  public static let artifactsDetailLoadFailed = "This artifact could not be loaded."
+  public static let artifactsEmptyAll = "No artifacts yet. An artifact is a document or page you or your assistant publish at a stable link, for others to read, comment on and build on."
+  public static let artifactsEmptyMine = "You have not made any artifacts yet."
+  public static let artifactsEmptyShared = "Nothing has been sent to you or your groups yet. Artifacts everyone can open are in All I can see."
+  public static let artifactsEmptyWatching = "You are not watching anything yet. Open an artifact and choose Watch to hear about its new versions and comments."
+  public static let artifactsLoadFailed = "Artifacts could not be loaded."
+  public static let artifactsLoadMore = "Load more"
+  public static let artifactsNewArtifact = "New artifact"
+  public static let artifactsNoVersions = "No versions yet."
+  public static func artifactsNothingMatches(term: CustomStringConvertible, place: CustomStringConvertible) -> String {
+    "Nothing matches “\(term)” in \(place)."
+  }
+  public static func artifactsNothingMatchesFilters(place: CustomStringConvertible) -> String {
+    "No artifacts match these filters in \(place)."
+  }
+  public static func artifactsOpenComments(count: CustomStringConvertible) -> String {
+    "\(count) open comments"
+  }
+  public static let artifactsOpenInBrowser = "Open Artifacts in your browser"
+  public static let artifactsPostComment = "Comment"
+  public static let artifactsPostReply = "Reply"
+  public static let artifactsSearchPlaceholder = "Search artifacts"
+  public static let artifactsSeeAll = "See all I can see"
+  public static func artifactsShownOfTotal(shown: CustomStringConvertible, total: CustomStringConvertible) -> String {
+    "\(shown) of \(total)"
+  }
+  public static let artifactsSortCreated = "Created"
+  public static let artifactsSortLabel = "Sort"
+  public static let artifactsSortTitle = "Title"
+  public static let artifactsSortUpdated = "Last updated"
+  public static let artifactsStatusAny = "Any status"
+  public static let artifactsStatusDraft = "Draft"
+  public static let artifactsStatusFinal = "Final"
+  public static let artifactsStatusLabel = "Status"
+  public static let artifactsStopWatching = "Stop watching"
+  public static let artifactsTabComments = "Comments"
+  public static let artifactsTabOverview = "Overview"
+  public static let artifactsTabText = "Read as text"
+  public static let artifactsTextEmpty = "This artifact has no text to show."
+  public static let artifactsTextNotice = "A text view of this artifact. Charts, layout and live data show only when you open it."
+  public static let artifactsTextTruncated = "This is the first part of the text. Open the artifact to read all of it."
+  public static let artifactsUnavailable = "Artifacts are not available here"
+  public static let artifactsUnavailableLede = "This Agnes server keeps artifacts only on a Postgres backend. Ask your administrator."
+  public static let artifactsUpdateCliLede = "This Agnes CLI cannot list artifacts for the app yet. Update it, or open Artifacts in your browser."
+  public static let artifactsUpdated = "Updated"
+  public static let artifactsVersionCurrent = "Current"
+  public static func artifactsVersionNumber(number: CustomStringConvertible) -> String {
+    "v\(number)"
+  }
+  public static let artifactsVersions = "Versions"
+  public static let artifactsViewAll = "All I can see"
+  public static let artifactsViewMine = "My work"
+  public static let artifactsViewShared = "Sent to me"
+  public static let artifactsViewWatching = "Watching"
+  public static let artifactsViewsLabel = "Show"
+  public static let artifactsWatch = "Watch"
+  public static let artifactsWatchHelp = "Hear about its new versions and comments where your watches go."
+  public static let artifactsWatchNeedsChannel = "Choose where changes go first. You set that up once, on My watches."
+  public static let artifactsCommentsReload = "Reload comments"
+  public static let artifactsCommentsReloadFailed = "Your comment was posted, but the comments could not be reloaded."
+  public static let artifactsVersionsLoadFailed = "The versions could not be loaded."
+  public static let artifactsCommentsLoadFailed = "The comments could not be loaded."
+  public static let artifactsTextNewerVersion = "The current version of this artifact has changed."
+  public static let artifactsReloadText = "Reload"
 
   /// Spec section 4: the registry a review reads on every addition.
   public static let exceptions: [VocabularyException] = [
@@ -345,8 +691,8 @@ public enum Vocabulary {
     VocabularyException(key: "desktop.command_surface_note", text: "The two --jsonl invocations drive the Chat screen: one long-lived process per conversation, JSON commands on stdin, JSON records on stdout. The protocol reference is docs/cli-chat-jsonl.md in the Agnes repository.", rationale: "The command-surface card's closing note about the two long-lived --jsonl invocations; no web counterpart."),
     VocabularyException(key: "desktop.choose_cli_panel_title", text: "Choose Agnes CLI", rationale: "NSOpenPanel.title for the CLI executable picker; catalogued alongside the other CLI-path copy."),
     VocabularyException(key: "desktop.choose_cli_panel_prompt", text: "Choose", rationale: "NSOpenPanel.prompt for the CLI executable picker."),
-    VocabularyException(key: "desktop.developer", text: "Developer", rationale: "Menu-bar menu for the hidden developer surfaces (spec 3.6). Permanent — no task retires this; the developer surface is intentionally outside the vocabulary migration."),
-    VocabularyException(key: "desktop.developer.show_tools", text: "Show developer tools", rationale: "The single switch that reveals the developer surfaces. Permanent, per above."),
+    VocabularyException(key: "desktop.developer", text: "Expert", rationale: "Rail section label and menu-bar menu for the Expert tools (CLI log, environment, chat protocol inspector, diagnostics); the web has no equivalent surface."),
+    VocabularyException(key: "desktop.developer.show_tools", text: "Expert mode", rationale: "The single switch in Desktop settings that reveals the Expert tools; off by default."),
     VocabularyException(key: "desktop.developer.show_chat_inspector", text: "Show chat inspector", rationale: "Toggles the Turn / Session / Raw column, a protocol surface the web never shows. Permanent, per above."),
     VocabularyException(key: "desktop.developer.command_surface", text: "Command surface", rationale: "Lists the exact CLI invocations this build makes; a debugging aid. Permanent, per above."),
     VocabularyException(key: "desktop.one_shot_run", text: "One-shot run", rationale: "The isolated `agnes chat --once` runner; no web counterpart. Permanent, per above."),
@@ -463,5 +809,255 @@ public enum Vocabulary {
     VocabularyException(key: "chat.see_how_agnes_works", text: "See how {brand} works", rationale: "Merge with main (2026-09-25): the web chat landing was redesigned after this key was authored (app/web/templates/chat.html no longer renders it at \".cld-trust-link\"). The desktop landing keeps its current copy until it adopts the new web layout; moved here so the rendered-page guard does not assert a web location that no longer exists."),
     VocabularyException(key: "chat.agent_intro_eyebrow", text: "You’re chatting with", rationale: "Merge with main (2026-09-25): the web chat landing was redesigned after this key was authored (app/web/templates/chat.html no longer renders it at \"#chat-agent-intro .cld-agent-intro-eyebrow\"). The desktop landing keeps its current copy until it adopts the new web layout; moved here so the rendered-page guard does not assert a web location that no longer exists."),
     VocabularyException(key: "chat.agent_intro_role_fallback", text: "One of your agents, with its own knowledge and permissions.", rationale: "Merge with main (2026-09-25): the web chat landing was redesigned after this key was authored (app/web/templates/chat.html no longer renders it at \"#chat-agent-intro-role\"). The desktop landing keeps its current copy until it adopts the new web layout; moved here so the rendered-page guard does not assert a web location that no longer exists."),
+    VocabularyException(key: "desktop.expert_mode_lede", text: "Adds Agnes debug tools to the sidebar: a log of every CLI call, the environment, the chat protocol inspector and a diagnostics report. These tools only read, except the one-shot runner, which starts a real, possibly billable agent run.", rationale: "Explains the Expert mode switch in Desktop settings."),
+    VocabularyException(key: "desktop.expert_server_unreachable", text: "The server did not answer; the CLI reported cached details instead.", rationale: "Expert tools only; the web has no equivalent surface."),
+    VocabularyException(key: "desktop.expert_tools", text: "Expert tools", rationale: "Expert tools only; the web has no equivalent surface."),
+    VocabularyException(key: "desktop.expert_tools_menu_item", text: "Expert tools…", rationale: "Expert tools only; the web has no equivalent surface."),
+    VocabularyException(key: "desktop.expert_tab_cli_log", text: "CLI log", rationale: "Expert tools only; the web has no equivalent surface."),
+    VocabularyException(key: "desktop.expert_tab_environment", text: "Environment", rationale: "Expert tools only; the web has no equivalent surface."),
+    VocabularyException(key: "desktop.expert_tab_chat_protocol", text: "Chat protocol", rationale: "Expert tools only; the web has no equivalent surface."),
+    VocabularyException(key: "desktop.expert_tab_diagnostics", text: "Diagnostics", rationale: "Expert tools only; the web has no equivalent surface."),
+    VocabularyException(key: "desktop.expert_log_empty", text: "No CLI calls yet.", rationale: "Expert tools only; the web has no equivalent surface."),
+    VocabularyException(key: "desktop.expert_log_all_outcomes", text: "All outcomes", rationale: "Expert tools only; the web has no equivalent surface."),
+    VocabularyException(key: "desktop.expert_log_filter_placeholder", text: "Filter by command", rationale: "Expert tools only; the web has no equivalent surface."),
+    VocabularyException(key: "desktop.expert_log_capture", text: "Capture responses for 5 minutes", rationale: "Expert tools only; the web has no equivalent surface."),
+    VocabularyException(key: "desktop.expert_log_capturing_until", text: "Capturing read responses until {time}", rationale: "Expert tools only; the web has no equivalent surface."),
+    VocabularyException(key: "desktop.expert_log_clear", text: "Clear log", rationale: "Expert tools only; the web has no equivalent surface."),
+    VocabularyException(key: "desktop.expert_log_copy_entry", text: "Copy entry", rationale: "Expert tools only; the web has no equivalent surface."),
+    VocabularyException(key: "desktop.expert_log_redaction_note", text: "Prompts, message bodies, file paths and tokens are redacted before anything is kept. The log is cleared when you sign out or switch account, and nothing is ever re-run to show its output.", rationale: "Expert tools only; the web has no equivalent surface."),
+    VocabularyException(key: "desktop.expert_outcome_running", text: "Running", rationale: "Expert tools only; the web has no equivalent surface."),
+    VocabularyException(key: "desktop.expert_outcome_ok", text: "OK", rationale: "Expert tools only; the web has no equivalent surface."),
+    VocabularyException(key: "desktop.expert_outcome_failed", text: "Failed", rationale: "Expert tools only; the web has no equivalent surface."),
+    VocabularyException(key: "desktop.expert_outcome_cancelled", text: "Cancelled", rationale: "Expert tools only; the web has no equivalent surface."),
+    VocabularyException(key: "desktop.expert_outcome_timed_out", text: "Timed out", rationale: "Expert tools only; the web has no equivalent surface."),
+    VocabularyException(key: "desktop.expert_field_arguments", text: "Arguments", rationale: "Expert tools only; the web has no equivalent surface."),
+    VocabularyException(key: "desktop.expert_field_started", text: "Started", rationale: "Expert tools only; the web has no equivalent surface."),
+    VocabularyException(key: "desktop.expert_field_duration", text: "Duration", rationale: "Expert tools only; the web has no equivalent surface."),
+    VocabularyException(key: "desktop.expert_field_exit_status", text: "Exit status", rationale: "Expert tools only; the web has no equivalent surface."),
+    VocabularyException(key: "desktop.expert_field_error_code", text: "Error code", rationale: "Expert tools only; the web has no equivalent surface."),
+    VocabularyException(key: "desktop.expert_field_output", text: "Output", rationale: "Expert tools only; the web has no equivalent surface."),
+    VocabularyException(key: "desktop.expert_field_error_output", text: "Error output", rationale: "Expert tools only; the web has no equivalent surface."),
+    VocabularyException(key: "desktop.expert_field_response", text: "Captured response", rationale: "Expert tools only; the web has no equivalent surface."),
+    VocabularyException(key: "desktop.expert_bytes", text: "{count} bytes", rationale: "Expert tools only; the web has no equivalent surface."),
+    VocabularyException(key: "desktop.expert_milliseconds", text: "{ms} ms", rationale: "Expert tools only; the web has no equivalent surface."),
+    VocabularyException(key: "desktop.expert_env_app_version", text: "App version", rationale: "Expert tools only; the web has no equivalent surface."),
+    VocabularyException(key: "desktop.expert_env_cli_path", text: "CLI path", rationale: "Expert tools only; the web has no equivalent surface."),
+    VocabularyException(key: "desktop.expert_env_cli_version", text: "CLI version", rationale: "Expert tools only; the web has no equivalent surface."),
+    VocabularyException(key: "desktop.expert_env_server", text: "Server", rationale: "Expert tools only; the web has no equivalent surface."),
+    VocabularyException(key: "desktop.expert_env_instance", text: "Instance", rationale: "Expert tools only; the web has no equivalent surface."),
+    VocabularyException(key: "desktop.expert_env_credential", text: "Credential", rationale: "Expert tools only; the web has no equivalent surface."),
+    VocabularyException(key: "desktop.expert_env_account", text: "Signed in as", rationale: "Expert tools only; the web has no equivalent surface."),
+    VocabularyException(key: "desktop.expert_env_capabilities", text: "Account capabilities", rationale: "Expert tools only; the web has no equivalent surface."),
+    VocabularyException(key: "desktop.expert_env_slots", text: "Conversation slots", rationale: "Expert tools only; the web has no equivalent surface."),
+    VocabularyException(key: "desktop.expert_env_slots_value", text: "{running} of {limit} running", rationale: "Expert tools only; the web has no equivalent surface."),
+    VocabularyException(key: "desktop.expert_env_last_refresh", text: "Last successful refresh", rationale: "Expert tools only; the web has no equivalent surface."),
+    VocabularyException(key: "desktop.expert_env_pending", text: "Pending operations", rationale: "Expert tools only; the web has no equivalent surface."),
+    VocabularyException(key: "desktop.expert_env_pending_value", text: "{count} CLI calls running", rationale: "Expert tools only; the web has no equivalent surface."),
+    VocabularyException(key: "desktop.expert_env_never", text: "Not loaded yet", rationale: "Expert tools only; the web has no equivalent surface."),
+    VocabularyException(key: "desktop.expert_env_stale", text: "{age} ago, stale", rationale: "Expert tools only; the web has no equivalent surface."),
+    VocabularyException(key: "desktop.expert_env_fresh", text: "{age} ago", rationale: "Expert tools only; the web has no equivalent surface."),
+    VocabularyException(key: "desktop.expert_env_unknown", text: "Unknown", rationale: "Expert tools only; the web has no equivalent surface."),
+    VocabularyException(key: "desktop.expert_env_suggestions", text: "Suggestions", rationale: "Expert tools only; the web has no equivalent surface."),
+    VocabularyException(key: "desktop.expert_capability_on", text: "On", rationale: "Expert tools only; the web has no equivalent surface."),
+    VocabularyException(key: "desktop.expert_capability_off", text: "Off", rationale: "Expert tools only; the web has no equivalent surface."),
+    VocabularyException(key: "desktop.expert_capability_unknown", text: "Unknown — older server", rationale: "Expert tools only; the web has no equivalent surface."),
+    VocabularyException(key: "desktop.expert_check_connection", text: "Check connection", rationale: "Expert tools only; the web has no equivalent surface."),
+    VocabularyException(key: "desktop.expert_checking", text: "Checking…", rationale: "Expert tools only; the web has no equivalent surface."),
+    VocabularyException(key: "desktop.expert_check_ok", text: "OK in {ms} ms", rationale: "Expert tools only; the web has no equivalent surface."),
+    VocabularyException(key: "desktop.expert_check_failed", text: "Failed after {ms} ms: {message}", rationale: "Expert tools only; the web has no equivalent surface."),
+    VocabularyException(key: "desktop.expert_no_conversation", text: "Open a conversation to inspect its chat protocol.", rationale: "Expert tools only; the web has no equivalent surface."),
+    VocabularyException(key: "desktop.expert_one_shot_warning", text: "A one-shot run is a real agent run with your normal authority: it can read your data, act on your behalf and use billable model tokens.", rationale: "Labels the Expert one-shot runner so it is never mistaken for a sandbox."),
+    VocabularyException(key: "desktop.expert_diagnostics_lede", text: "A report to paste into a support request: versions, capabilities, outcome counts and recent failures with their error codes and durations. It never contains prompts, replies, tool data, document contents, file names, tokens or cookies, and ids are pseudonymized.", rationale: "Expert tools only; the web has no equivalent surface."),
+    VocabularyException(key: "desktop.expert_copy_diagnostics", text: "Copy diagnostics", rationale: "Expert tools only; the web has no equivalent surface."),
+    VocabularyException(key: "desktop.expert_copied", text: "Copied", rationale: "Expert tools only; the web has no equivalent surface."),
+    VocabularyException(key: "desktop.appearance", text: "Appearance", rationale: "Desktop settings: the app's own light/dark choice; the web follows its own theme setting."),
+    VocabularyException(key: "desktop.appearance_system", text: "System", rationale: "Desktop settings appearance option."),
+    VocabularyException(key: "desktop.appearance_light", text: "Light", rationale: "Desktop settings appearance option."),
+    VocabularyException(key: "desktop.appearance_dark", text: "Dark", rationale: "Desktop settings appearance option."),
+    VocabularyException(key: "desktop.menu_settings", text: "Settings", rationale: "The account menu's entry to Desktop settings; the web menu has no app settings."),
+    VocabularyException(key: "desktop.expert_workspace_changed", text: "The CLI is now signed in to a different account or instance; the app is switching to it.", rationale: "Expert tools only; the web has no equivalent surface."),
+    VocabularyException(key: "chat.suggestion_from", text: "from {source}", rationale: "The provenance suffix of a suggestion row (the web's chat_dashboard.js builds `from ${src.name}` in JavaScript, so no static text exists to verify against)."),
+    VocabularyException(key: "desktop.agent_status_needs_you", text: "Needs you", rationale: "Agents card status word (frontend decision D32 vocabulary); the classic web card renders statuses from JavaScript."),
+    VocabularyException(key: "desktop.agent_status_paused", text: "Paused", rationale: "Agents card status word (frontend decision D32 vocabulary)."),
+    VocabularyException(key: "desktop.agent_status_not_published", text: "Not published yet", rationale: "Agents card status word for a draft (frontend decision D32 vocabulary)."),
+    VocabularyException(key: "chat.assumptions_judged", text: "{count} on own judgment", rationale: "Built by chat.js from a template literal, so no static text exists to verify against."),
+    VocabularyException(key: "chat.steps_count", text: "{count} steps", rationale: "Built by chat.js from a template literal, so no static text exists to verify against."),
+    VocabularyException(key: "chat.steps_one", text: "1 step", rationale: "Built by chat.js from a template literal, so no static text exists to verify against."),
+    VocabularyException(key: "chat.step_running", text: "{step} · {seconds}s", rationale: "Built by chat.js from a template literal, so no static text exists to verify against."),
+    VocabularyException(key: "chat.step_result", text: "Result", rationale: "Labels a tool step's collapsed result in the desktop transcript; the web shows the result inside the step card without a label."),
+    VocabularyException(key: "common.save", text: "Save", rationale: "A generic save action in desktop sheets."),
+    VocabularyException(key: "common.time_exact", text: "{local} · UTC {utc}", rationale: "Exact local and UTC time on hover, per docs/ux-principles/dates.md."),
+    VocabularyException(key: "agents.details", text: "Details", rationale: "The desktop agent detail sheet (standing instructions; schedules and runs link to the web)."),
+    VocabularyException(key: "agents.instruction_actions", text: "Instruction actions", rationale: "The desktop agent detail sheet (standing instructions; schedules and runs link to the web)."),
+    VocabularyException(key: "agents.instruction_add", text: "Add", rationale: "The desktop agent detail sheet (standing instructions; schedules and runs link to the web)."),
+    VocabularyException(key: "agents.instruction_add_placeholder", text: "An instruction, in your own words", rationale: "The desktop agent detail sheet (standing instructions; schedules and runs link to the web)."),
+    VocabularyException(key: "agents.instruction_remove_confirm", text: "Remove this standing instruction?", rationale: "The desktop agent detail sheet (standing instructions; schedules and runs link to the web)."),
+    VocabularyException(key: "agents.instruction_undo", text: "Undo last change", rationale: "The desktop agent detail sheet (standing instructions; schedules and runs link to the web)."),
+    VocabularyException(key: "agents.instructions_empty", text: "No standing instructions yet. Tell the agent in a chat, type /remember, or add one here.", rationale: "The desktop agent detail sheet (standing instructions; schedules and runs link to the web)."),
+    VocabularyException(key: "agents.instructions_full", text: "You have reached the limit of standing instructions for this agent.", rationale: "The desktop agent detail sheet (standing instructions; schedules and runs link to the web)."),
+    VocabularyException(key: "agents.instructions_heading", text: "Standing instructions", rationale: "The desktop agent detail sheet (standing instructions; schedules and runs link to the web)."),
+    VocabularyException(key: "agents.instructions_lede", text: "What this agent keeps in mind every time you work with it. Only you see these.", rationale: "The desktop agent detail sheet (standing instructions; schedules and runs link to the web)."),
+    VocabularyException(key: "agents.instructions_shared", text: "Shared by the agent's owner", rationale: "The desktop agent detail sheet (standing instructions; schedules and runs link to the web)."),
+    VocabularyException(key: "agents.open_schedules", text: "Open schedules and runs", rationale: "The desktop agent detail sheet (standing instructions; schedules and runs link to the web)."),
+    VocabularyException(key: "agents.schedules_heading", text: "Schedules and runs", rationale: "The desktop agent detail sheet (standing instructions; schedules and runs link to the web)."),
+    VocabularyException(key: "agents.schedules_lede", text: "Schedules, webhooks and past runs are managed on the web.", rationale: "The desktop agent detail sheet (standing instructions; schedules and runs link to the web)."),
+    VocabularyException(key: "agents.topic_main_conversation", text: "Main conversation", rationale: "The desktop rail's Agents section (agent conversations and topics); the web rail renders it from JS without a catalogued string."),
+    VocabularyException(key: "agents.topic_untitled", text: "Untitled topic", rationale: "The desktop rail's Agents section (agent conversations and topics); the web rail renders it from JS without a catalogued string."),
+    VocabularyException(key: "chat.approval_allow", text: "Allow", rationale: "Inline approval/question card in the desktop transcript, mirroring app/web/static/js/chat.js card copy."),
+    VocabularyException(key: "chat.approval_allow_session", text: "Allow for this session", rationale: "Inline approval/question card in the desktop transcript, mirroring app/web/static/js/chat.js card copy."),
+    VocabularyException(key: "chat.approval_continue", text: "Allow {brand} to continue?", rationale: "Inline approval/question card in the desktop transcript, mirroring app/web/static/js/chat.js card copy."),
+    VocabularyException(key: "chat.approval_deny", text: "Deny", rationale: "Inline approval/question card in the desktop transcript, mirroring app/web/static/js/chat.js card copy."),
+    VocabularyException(key: "chat.approval_eyebrow", text: "{brand} needs your OK", rationale: "Inline approval/question card in the desktop transcript, mirroring app/web/static/js/chat.js card copy."),
+    VocabularyException(key: "chat.approval_plan_question", text: "Start working from this plan?", rationale: "Inline approval/question card in the desktop transcript, mirroring app/web/static/js/chat.js card copy."),
+    VocabularyException(key: "chat.approval_resolved", text: "{outcome}: {question}", rationale: "Inline approval/question card in the desktop transcript, mirroring app/web/static/js/chat.js card copy."),
+    VocabularyException(key: "chat.approval_run_command", text: "Run this command?", rationale: "Inline approval/question card in the desktop transcript, mirroring app/web/static/js/chat.js card copy."),
+    VocabularyException(key: "chat.approval_unattended", text: "Denied, nobody could answer", rationale: "Inline approval/question card in the desktop transcript, mirroring app/web/static/js/chat.js card copy."),
+    VocabularyException(key: "chat.approval_use_tool", text: "Allow {brand} to use “{tool}”?", rationale: "Inline approval/question card in the desktop transcript, mirroring app/web/static/js/chat.js card copy."),
+    VocabularyException(key: "chat.approval_you_allowed", text: "You allowed", rationale: "Inline approval/question card in the desktop transcript, mirroring app/web/static/js/chat.js card copy."),
+    VocabularyException(key: "chat.approval_you_allowed_session", text: "You allowed for this session", rationale: "Inline approval/question card in the desktop transcript, mirroring app/web/static/js/chat.js card copy."),
+    VocabularyException(key: "chat.approval_you_declined", text: "You declined", rationale: "Inline approval/question card in the desktop transcript, mirroring app/web/static/js/chat.js card copy."),
+    VocabularyException(key: "chat.card_already_closed", text: "This request was already answered or closed.", rationale: "Inline approval/question card in the desktop transcript, mirroring app/web/static/js/chat.js card copy."),
+    VocabularyException(key: "chat.card_busy", text: "Too many answers are on their way. Try again in a moment.", rationale: "Inline approval/question card in the desktop transcript, mirroring app/web/static/js/chat.js card copy."),
+    VocabularyException(key: "chat.card_delivered", text: "Sent. Waiting for the agent to continue.", rationale: "Inline approval/question card in the desktop transcript, mirroring app/web/static/js/chat.js card copy."),
+    VocabularyException(key: "chat.card_delivery_failed", text: "Your answer could not be handed to the agent. This request is closed.", rationale: "Inline approval/question card in the desktop transcript, mirroring app/web/static/js/chat.js card copy."),
+    VocabularyException(key: "chat.card_delivery_unconfirmed", text: "Your answer may already have arrived. Waiting for the result; do not answer again.", rationale: "Inline approval/question card in the desktop transcript, mirroring app/web/static/js/chat.js card copy."),
+    VocabularyException(key: "chat.card_expired", text: "No answer in time", rationale: "Inline approval/question card in the desktop transcript, mirroring app/web/static/js/chat.js card copy."),
+    VocabularyException(key: "chat.card_nobody_waiting", text: "Nobody is waiting for this answer any more.", rationale: "Inline approval/question card in the desktop transcript, mirroring app/web/static/js/chat.js card copy."),
+    VocabularyException(key: "chat.card_not_sent", text: "Your answer was not sent. Try again.", rationale: "Inline approval/question card in the desktop transcript, mirroring app/web/static/js/chat.js card copy."),
+    VocabularyException(key: "chat.card_retired", text: "Closed without an answer", rationale: "Inline approval/question card in the desktop transcript, mirroring app/web/static/js/chat.js card copy."),
+    VocabularyException(key: "chat.card_sending", text: "Sending your answer…", rationale: "Inline approval/question card in the desktop transcript, mirroring app/web/static/js/chat.js card copy."),
+    VocabularyException(key: "chat.load_earlier", text: "Load earlier messages", rationale: "The transcript's backward paging control (history before cursor)."),
+    VocabularyException(key: "chat.question_answered", text: "Answered", rationale: "Inline approval/question card in the desktop transcript, mirroring app/web/static/js/chat.js card copy."),
+    VocabularyException(key: "chat.question_dismiss", text: "Dismiss", rationale: "Inline approval/question card in the desktop transcript, mirroring app/web/static/js/chat.js card copy."),
+    VocabularyException(key: "chat.question_dismissed", text: "Dismissed", rationale: "Inline approval/question card in the desktop transcript, mirroring app/web/static/js/chat.js card copy."),
+    VocabularyException(key: "chat.question_eyebrow", text: "{brand} has a question", rationale: "Inline approval/question card in the desktop transcript, mirroring app/web/static/js/chat.js card copy."),
+    VocabularyException(key: "chat.questions_eyebrow", text: "{brand} has some questions", rationale: "Inline approval/question card in the desktop transcript, mirroring app/web/static/js/chat.js card copy."),
+    VocabularyException(key: "chat.question_other", text: "Other", rationale: "Inline approval/question card in the desktop transcript, mirroring app/web/static/js/chat.js card copy."),
+    VocabularyException(key: "chat.question_other_placeholder", text: "Type your own answer…", rationale: "Inline approval/question card in the desktop transcript, mirroring app/web/static/js/chat.js card copy."),
+    VocabularyException(key: "chat.question_select_all", text: "Select all that apply", rationale: "Inline approval/question card in the desktop transcript, mirroring app/web/static/js/chat.js card copy."),
+    VocabularyException(key: "chat.question_submit", text: "Submit", rationale: "Inline approval/question card in the desktop transcript, mirroring app/web/static/js/chat.js card copy."),
+    VocabularyException(key: "inbox.handled", text: "Handled", rationale: "The native Inbox page (web: web/src/features/notifications)."),
+    VocabularyException(key: "inbox.kind_access_request", text: "Access request", rationale: "Inbox kind label, mirroring web/src/features/notifications/kinds.ts."),
+    VocabularyException(key: "inbox.kind_admin_queue", text: "Admin queue", rationale: "Inbox kind label, mirroring web/src/features/notifications/kinds.ts."),
+    VocabularyException(key: "inbox.kind_agent_sharing", text: "Agent sharing", rationale: "Inbox kind label, mirroring web/src/features/notifications/kinds.ts."),
+    VocabularyException(key: "inbox.kind_corporate_memory", text: "Corporate Memory", rationale: "Inbox kind label, mirroring web/src/features/notifications/kinds.ts."),
+    VocabularyException(key: "inbox.kind_expiry", text: "Expiry", rationale: "Inbox kind label, mirroring web/src/features/notifications/kinds.ts."),
+    VocabularyException(key: "inbox.kind_fallback", text: "Notification", rationale: "Inbox kind label, mirroring web/src/features/notifications/kinds.ts."),
+    VocabularyException(key: "inbox.kind_folder_reindex", text: "Folder reindex", rationale: "Inbox kind label, mirroring web/src/features/notifications/kinds.ts."),
+    VocabularyException(key: "inbox.kind_live_data_review", text: "Live data review", rationale: "Inbox kind label, mirroring web/src/features/notifications/kinds.ts."),
+    VocabularyException(key: "inbox.kind_mention", text: "Mention", rationale: "Inbox kind label, mirroring web/src/features/notifications/kinds.ts."),
+    VocabularyException(key: "inbox.kind_scheduled_agent", text: "Scheduled agent", rationale: "Inbox kind label, mirroring web/src/features/notifications/kinds.ts."),
+    VocabularyException(key: "inbox.kind_sharepoint_crawl", text: "SharePoint crawl", rationale: "Inbox kind label, mirroring web/src/features/notifications/kinds.ts."),
+    VocabularyException(key: "inbox.kind_store", text: "Store", rationale: "Inbox kind label, mirroring web/src/features/notifications/kinds.ts."),
+    VocabularyException(key: "inbox.kind_wallet", text: "Agent Wallet", rationale: "Inbox kind label, mirroring web/src/features/notifications/kinds.ts."),
+    VocabularyException(key: "inbox.kind_watch", text: "Watch", rationale: "Inbox kind label, mirroring web/src/features/notifications/kinds.ts."),
+    VocabularyException(key: "inbox.kind_your_report", text: "Your report", rationale: "Inbox kind label, mirroring web/src/features/notifications/kinds.ts."),
+    VocabularyException(key: "inbox.load_failed", text: "The inbox could not be loaded.", rationale: "The native Inbox page (web: web/src/features/notifications)."),
+    VocabularyException(key: "inbox.load_older", text: "Load older notifications", rationale: "The native Inbox page (web: web/src/features/notifications)."),
+    VocabularyException(key: "inbox.mark_all_read", text: "Mark all read", rationale: "The native Inbox page (web: web/src/features/notifications)."),
+    VocabularyException(key: "inbox.mark_all_read_help", text: "Marks every update in this list as read.", rationale: "The native Inbox page (web: web/src/features/notifications)."),
+    VocabularyException(key: "inbox.mark_all_read_needs_you_help", text: "Marks these as read. Work that waits on you stays here until it is handled.", rationale: "The native Inbox page (web: web/src/features/notifications)."),
+    VocabularyException(key: "inbox.mark_unread", text: "Mark as unread", rationale: "The native Inbox page (web: web/src/features/notifications)."),
+    VocabularyException(key: "inbox.needs_you_empty", text: "Nothing needs you right now", rationale: "The native Inbox page (web: web/src/features/notifications)."),
+    VocabularyException(key: "inbox.needs_you_empty_lede", text: "Reviews, approvals and questions that wait on you show up here.", rationale: "The native Inbox page (web: web/src/features/notifications)."),
+    VocabularyException(key: "inbox.open", text: "Open", rationale: "The native Inbox page (web: web/src/features/notifications)."),
+    VocabularyException(key: "inbox.see_updates", text: "See updates", rationale: "The native Inbox page (web: web/src/features/notifications)."),
+    VocabularyException(key: "inbox.select_prompt", text: "Select a notification to see what happened and where to act.", rationale: "The native Inbox page (web: web/src/features/notifications)."),
+    VocabularyException(key: "inbox.still_needs_you", text: "Still needs you", rationale: "The native Inbox page (web: web/src/features/notifications)."),
+    VocabularyException(key: "inbox.unavailable", text: "This server keeps no inbox", rationale: "The native Inbox page (web: web/src/features/notifications)."),
+    VocabularyException(key: "inbox.unavailable_lede", text: "Notifications need the server's Postgres app-state backend. Ask your administrator.", rationale: "The native Inbox page (web: web/src/features/notifications)."),
+    VocabularyException(key: "rail.inbox_cli_update_hint", text: "Opens in your browser. Update the Agnes CLI to see the Inbox in the app.", rationale: "Tooltip of the Inbox rail row when the installed CLI lacks the inbox commands, so it falls back to the web page."),
+    VocabularyException(key: "inbox.updates", text: "Updates", rationale: "The native Inbox page (web: web/src/features/notifications)."),
+    VocabularyException(key: "inbox.updates_empty", text: "No updates yet", rationale: "The native Inbox page (web: web/src/features/notifications)."),
+    VocabularyException(key: "inbox.updates_empty_lede", text: "News about your work, such as shares, mentions and finished runs, shows up here.", rationale: "The native Inbox page (web: web/src/features/notifications)."),
+    VocabularyException(key: "rail.agent_conversations_error", text: "Couldn't load your agent conversations.", rationale: "The desktop rail's Agents section (agent conversations and topics); the web rail renders it from JS without a catalogued string."),
+    VocabularyException(key: "rail.all_topics", text: "All topics", rationale: "The desktop rail's Agents section (agent conversations and topics); the web rail renders it from JS without a catalogued string."),
+    VocabularyException(key: "rail.all_topics_heading", text: "Topics with {agent}", rationale: "The desktop rail's Agents section (agent conversations and topics); the web rail renders it from JS without a catalogued string."),
+    VocabularyException(key: "rail.badge_accessibility", text: "{title}, {detail}", rationale: "Accessibility label of a rail row that carries a badge."),
+    VocabularyException(key: "rail.badge_needs_you", text: "{count} need you", rationale: "Accessibility text of the Inbox rail badge."),
+    VocabularyException(key: "rail.badge_overflow", text: "99+", rationale: "The Inbox rail badge above 99, as the web caps it."),
+    VocabularyException(key: "rail.badge_updates", text: "unread updates", rationale: "Accessibility text of the Inbox rail updates dot."),
+    VocabularyException(key: "rail.close_topic", text: "Close topic", rationale: "The desktop rail's Agents section (agent conversations and topics); the web rail renders it from JS without a catalogued string."),
+    VocabularyException(key: "rail.closed_topics", text: "Closed topics", rationale: "The desktop rail's Agents section (agent conversations and topics); the web rail renders it from JS without a catalogued string."),
+    VocabularyException(key: "rail.create_topic", text: "Create topic", rationale: "The desktop rail's Agents section (agent conversations and topics); the web rail renders it from JS without a catalogued string."),
+    VocabularyException(key: "rail.hide_topics", text: "Hide topics", rationale: "The desktop rail's Agents section (agent conversations and topics); the web rail renders it from JS without a catalogued string."),
+    VocabularyException(key: "rail.new_topic", text: "New topic", rationale: "The desktop rail's Agents section (agent conversations and topics); the web rail renders it from JS without a catalogued string."),
+    VocabularyException(key: "rail.new_topic_heading", text: "New topic with {agent}", rationale: "The desktop rail's Agents section (agent conversations and topics); the web rail renders it from JS without a catalogued string."),
+    VocabularyException(key: "rail.no_agent_conversations", text: "No agent conversations yet. Find an agent to chat with on Agents.", rationale: "The desktop rail's Agents section (agent conversations and topics); the web rail renders it from JS without a catalogued string."),
+    VocabularyException(key: "rail.no_closed_topics", text: "No closed topics.", rationale: "The desktop rail's Agents section (agent conversations and topics); the web rail renders it from JS without a catalogued string."),
+    VocabularyException(key: "rail.no_open_topics", text: "No open topics.", rationale: "The desktop rail's Agents section (agent conversations and topics); the web rail renders it from JS without a catalogued string."),
+    VocabularyException(key: "rail.open_topics", text: "Open topics", rationale: "The desktop rail's Agents section (agent conversations and topics); the web rail renders it from JS without a catalogued string."),
+    VocabularyException(key: "rail.personal_agent", text: "Your personal agent", rationale: "The desktop rail's Agents section (agent conversations and topics); the web rail renders it from JS without a catalogued string."),
+    VocabularyException(key: "rail.rename_topic", text: "Rename topic", rationale: "The desktop rail's Agents section (agent conversations and topics); the web rail renders it from JS without a catalogued string."),
+    VocabularyException(key: "rail.reopen_topic", text: "Reopen", rationale: "The desktop rail's Agents section (agent conversations and topics); the web rail renders it from JS without a catalogued string."),
+    VocabularyException(key: "rail.show_topics", text: "Show topics", rationale: "The desktop rail's Agents section (agent conversations and topics); the web rail renders it from JS without a catalogued string."),
+    VocabularyException(key: "rail.topic_title_placeholder", text: "Topic title", rationale: "The desktop rail's Agents section (agent conversations and topics); the web rail renders it from JS without a catalogued string."),
+    VocabularyException(key: "rail.unread", text: "Unread", rationale: "The desktop rail's Agents section (agent conversations and topics); the web rail renders it from JS without a catalogued string."),
+    VocabularyException(key: "artifacts.access_everyone", text: "Everyone", rationale: "The native Artifacts page, mirroring web/src/features/artifacts-filters (the React /artifacts page, not a Jinja template the rendered check covers)."),
+    VocabularyException(key: "artifacts.access_private", text: "Private", rationale: "The native Artifacts page, mirroring web/src/features/artifacts-filters (the React /artifacts page, not a Jinja template the rendered check covers)."),
+    VocabularyException(key: "artifacts.access_public", text: "Public link", rationale: "The native Artifacts page, mirroring web/src/features/artifacts-filters (the React /artifacts page, not a Jinja template the rendered check covers)."),
+    VocabularyException(key: "artifacts.access_selected", text: "Selected", rationale: "The native Artifacts page, mirroring web/src/features/artifacts-filters (the React /artifacts page, not a Jinja template the rendered check covers)."),
+    VocabularyException(key: "artifacts.clear_filters", text: "Clear all filters", rationale: "The native Artifacts page, mirroring web/src/features/artifacts-filters (the React /artifacts page, not a Jinja template the rendered check covers)."),
+    VocabularyException(key: "artifacts.clear_search", text: "Clear search", rationale: "The native Artifacts page, mirroring web/src/features/artifacts-filters (the React /artifacts page, not a Jinja template the rendered check covers)."),
+    VocabularyException(key: "artifacts.comment_addressed", text: "Addressed", rationale: "The native artifact detail sheet; the web reads an artifact on its reader host, which has no catalogued string."),
+    VocabularyException(key: "artifacts.comment_author_fallback", text: "A reader", rationale: "The native artifact detail sheet; the web reads an artifact on its reader host, which has no catalogued string."),
+    VocabularyException(key: "artifacts.comment_dismissed", text: "Dismissed", rationale: "The native artifact detail sheet; the web reads an artifact on its reader host, which has no catalogued string."),
+    VocabularyException(key: "artifacts.comment_placeholder", text: "Add a comment", rationale: "The native artifact detail sheet; the web reads an artifact on its reader host, which has no catalogued string."),
+    VocabularyException(key: "artifacts.comments_closed", text: "Comments are closed on this artifact.", rationale: "The native artifact detail sheet; the web reads an artifact on its reader host, which has no catalogued string."),
+    VocabularyException(key: "artifacts.comments_empty", text: "No comments yet.", rationale: "The native artifact detail sheet; the web reads an artifact on its reader host, which has no catalogued string."),
+    VocabularyException(key: "artifacts.detail_load_failed", text: "This artifact could not be loaded.", rationale: "The native artifact detail sheet; the web reads an artifact on its reader host, which has no catalogued string."),
+    VocabularyException(key: "artifacts.empty_all", text: "No artifacts yet. An artifact is a document or page you or your assistant publish at a stable link, for others to read, comment on and build on.", rationale: "The native Artifacts page, mirroring web/src/features/artifacts-filters (the React /artifacts page, not a Jinja template the rendered check covers)."),
+    VocabularyException(key: "artifacts.empty_mine", text: "You have not made any artifacts yet.", rationale: "The native Artifacts page, mirroring web/src/features/artifacts-filters (the React /artifacts page, not a Jinja template the rendered check covers)."),
+    VocabularyException(key: "artifacts.empty_shared", text: "Nothing has been sent to you or your groups yet. Artifacts everyone can open are in All I can see.", rationale: "The native Artifacts page, mirroring web/src/features/artifacts-filters (the React /artifacts page, not a Jinja template the rendered check covers)."),
+    VocabularyException(key: "artifacts.empty_watching", text: "You are not watching anything yet. Open an artifact and choose Watch to hear about its new versions and comments.", rationale: "The native Artifacts page, mirroring web/src/features/artifacts-filters (the React /artifacts page, not a Jinja template the rendered check covers)."),
+    VocabularyException(key: "artifacts.load_failed", text: "Artifacts could not be loaded.", rationale: "The native Artifacts page, mirroring web/src/features/artifacts-filters (the React /artifacts page, not a Jinja template the rendered check covers)."),
+    VocabularyException(key: "artifacts.load_more", text: "Load more", rationale: "The native Artifacts page, mirroring web/src/features/artifacts-filters (the React /artifacts page, not a Jinja template the rendered check covers)."),
+    VocabularyException(key: "artifacts.new_artifact", text: "New artifact", rationale: "The native Artifacts page, mirroring web/src/features/artifacts-filters (the React /artifacts page, not a Jinja template the rendered check covers)."),
+    VocabularyException(key: "artifacts.no_versions", text: "No versions yet.", rationale: "The native artifact detail sheet; the web reads an artifact on its reader host, which has no catalogued string."),
+    VocabularyException(key: "artifacts.nothing_matches", text: "Nothing matches “{term}” in {place}.", rationale: "The native Artifacts page, mirroring web/src/features/artifacts-filters (the React /artifacts page, not a Jinja template the rendered check covers)."),
+    VocabularyException(key: "artifacts.nothing_matches_filters", text: "No artifacts match these filters in {place}.", rationale: "The native Artifacts page, mirroring web/src/features/artifacts-filters (the React /artifacts page, not a Jinja template the rendered check covers)."),
+    VocabularyException(key: "artifacts.open_comments", text: "{count} open comments", rationale: "The native Artifacts page, mirroring web/src/features/artifacts-filters (the React /artifacts page, not a Jinja template the rendered check covers)."),
+    VocabularyException(key: "artifacts.open_in_browser", text: "Open Artifacts in your browser", rationale: "The native Artifacts page, mirroring web/src/features/artifacts-filters (the React /artifacts page, not a Jinja template the rendered check covers)."),
+    VocabularyException(key: "artifacts.post_comment", text: "Comment", rationale: "The native artifact detail sheet; the web reads an artifact on its reader host, which has no catalogued string."),
+    VocabularyException(key: "artifacts.post_reply", text: "Reply", rationale: "The native artifact detail sheet; the web reads an artifact on its reader host, which has no catalogued string."),
+    VocabularyException(key: "artifacts.search_placeholder", text: "Search artifacts", rationale: "The native Artifacts page, mirroring web/src/features/artifacts-filters (the React /artifacts page, not a Jinja template the rendered check covers)."),
+    VocabularyException(key: "artifacts.see_all", text: "See all I can see", rationale: "The native Artifacts page, mirroring web/src/features/artifacts-filters (the React /artifacts page, not a Jinja template the rendered check covers)."),
+    VocabularyException(key: "artifacts.shown_of_total", text: "{shown} of {total}", rationale: "The native Artifacts page, mirroring web/src/features/artifacts-filters (the React /artifacts page, not a Jinja template the rendered check covers)."),
+    VocabularyException(key: "artifacts.sort_created", text: "Created", rationale: "The native Artifacts page, mirroring web/src/features/artifacts-filters (the React /artifacts page, not a Jinja template the rendered check covers)."),
+    VocabularyException(key: "artifacts.sort_label", text: "Sort", rationale: "The native Artifacts page, mirroring web/src/features/artifacts-filters (the React /artifacts page, not a Jinja template the rendered check covers)."),
+    VocabularyException(key: "artifacts.sort_title", text: "Title", rationale: "The native Artifacts page, mirroring web/src/features/artifacts-filters (the React /artifacts page, not a Jinja template the rendered check covers)."),
+    VocabularyException(key: "artifacts.sort_updated", text: "Last updated", rationale: "The native Artifacts page, mirroring web/src/features/artifacts-filters (the React /artifacts page, not a Jinja template the rendered check covers)."),
+    VocabularyException(key: "artifacts.status_any", text: "Any status", rationale: "The native Artifacts page, mirroring web/src/features/artifacts-filters (the React /artifacts page, not a Jinja template the rendered check covers)."),
+    VocabularyException(key: "artifacts.status_draft", text: "Draft", rationale: "The native Artifacts page, mirroring web/src/features/artifacts-filters (the React /artifacts page, not a Jinja template the rendered check covers)."),
+    VocabularyException(key: "artifacts.status_final", text: "Final", rationale: "The native Artifacts page, mirroring web/src/features/artifacts-filters (the React /artifacts page, not a Jinja template the rendered check covers)."),
+    VocabularyException(key: "artifacts.status_label", text: "Status", rationale: "The native Artifacts page, mirroring web/src/features/artifacts-filters (the React /artifacts page, not a Jinja template the rendered check covers)."),
+    VocabularyException(key: "artifacts.stop_watching", text: "Stop watching", rationale: "The native artifact detail sheet; the web reads an artifact on its reader host, which has no catalogued string."),
+    VocabularyException(key: "artifacts.tab_comments", text: "Comments", rationale: "The native artifact detail sheet; the web reads an artifact on its reader host, which has no catalogued string."),
+    VocabularyException(key: "artifacts.tab_overview", text: "Overview", rationale: "The native artifact detail sheet; the web reads an artifact on its reader host, which has no catalogued string."),
+    VocabularyException(key: "artifacts.tab_text", text: "Read as text", rationale: "The native artifact detail sheet; the web reads an artifact on its reader host, which has no catalogued string."),
+    VocabularyException(key: "artifacts.text_empty", text: "This artifact has no text to show.", rationale: "The native artifact detail sheet; the web reads an artifact on its reader host, which has no catalogued string."),
+    VocabularyException(key: "artifacts.text_notice", text: "A text view of this artifact. Charts, layout and live data show only when you open it.", rationale: "The native artifact detail sheet; the web reads an artifact on its reader host, which has no catalogued string."),
+    VocabularyException(key: "artifacts.text_truncated", text: "This is the first part of the text. Open the artifact to read all of it.", rationale: "The native artifact detail sheet; the web reads an artifact on its reader host, which has no catalogued string."),
+    VocabularyException(key: "artifacts.unavailable", text: "Artifacts are not available here", rationale: "The native Artifacts page, mirroring web/src/features/artifacts-filters (the React /artifacts page, not a Jinja template the rendered check covers)."),
+    VocabularyException(key: "artifacts.unavailable_lede", text: "This Agnes server keeps artifacts only on a Postgres backend. Ask your administrator.", rationale: "The native Artifacts page, mirroring web/src/features/artifacts-filters (the React /artifacts page, not a Jinja template the rendered check covers)."),
+    VocabularyException(key: "artifacts.update_cli_lede", text: "This Agnes CLI cannot list artifacts for the app yet. Update it, or open Artifacts in your browser.", rationale: "The native Artifacts page, mirroring web/src/features/artifacts-filters (the React /artifacts page, not a Jinja template the rendered check covers)."),
+    VocabularyException(key: "artifacts.updated", text: "Updated", rationale: "The native artifact detail sheet; the web reads an artifact on its reader host, which has no catalogued string."),
+    VocabularyException(key: "artifacts.version_current", text: "Current", rationale: "The native artifact detail sheet; the web reads an artifact on its reader host, which has no catalogued string."),
+    VocabularyException(key: "artifacts.version_number", text: "v{number}", rationale: "The native artifact detail sheet; the web reads an artifact on its reader host, which has no catalogued string."),
+    VocabularyException(key: "artifacts.versions", text: "Versions", rationale: "The native artifact detail sheet; the web reads an artifact on its reader host, which has no catalogued string."),
+    VocabularyException(key: "artifacts.view_all", text: "All I can see", rationale: "The native Artifacts page, mirroring web/src/features/artifacts-filters (the React /artifacts page, not a Jinja template the rendered check covers)."),
+    VocabularyException(key: "artifacts.view_mine", text: "My work", rationale: "The native Artifacts page, mirroring web/src/features/artifacts-filters (the React /artifacts page, not a Jinja template the rendered check covers)."),
+    VocabularyException(key: "artifacts.view_shared", text: "Sent to me", rationale: "The native Artifacts page, mirroring web/src/features/artifacts-filters (the React /artifacts page, not a Jinja template the rendered check covers)."),
+    VocabularyException(key: "artifacts.view_watching", text: "Watching", rationale: "The native Artifacts page, mirroring web/src/features/artifacts-filters (the React /artifacts page, not a Jinja template the rendered check covers)."),
+    VocabularyException(key: "artifacts.views_label", text: "Show", rationale: "The native Artifacts page, mirroring web/src/features/artifacts-filters (the React /artifacts page, not a Jinja template the rendered check covers)."),
+    VocabularyException(key: "artifacts.watch", text: "Watch", rationale: "The native artifact detail sheet; the web reads an artifact on its reader host, which has no catalogued string."),
+    VocabularyException(key: "artifacts.watch_help", text: "Hear about its new versions and comments where your watches go.", rationale: "The native artifact detail sheet; the web reads an artifact on its reader host, which has no catalogued string."),
+    VocabularyException(key: "artifacts.watch_needs_channel", text: "Choose where changes go first. You set that up once, on My watches.", rationale: "The native artifact detail sheet; the web reads an artifact on its reader host, which has no catalogued string."),
+    VocabularyException(key: "artifacts.comments_reload", text: "Reload comments", rationale: "The native artifact detail sheet; the web reads an artifact on its reader host, which has no catalogued string."),
+    VocabularyException(key: "artifacts.comments_reload_failed", text: "Your comment was posted, but the comments could not be reloaded.", rationale: "The native artifact detail sheet; the web reads an artifact on its reader host, which has no catalogued string."),
+    VocabularyException(key: "artifacts.versions_load_failed", text: "The versions could not be loaded.", rationale: "The native artifact detail sheet; the web reads an artifact on its reader host, which has no catalogued string."),
+    VocabularyException(key: "artifacts.comments_load_failed", text: "The comments could not be loaded.", rationale: "The native artifact detail sheet; the web reads an artifact on its reader host, which has no catalogued string."),
+    VocabularyException(key: "artifacts.text_newer_version", text: "The current version of this artifact has changed.", rationale: "The native artifact detail sheet; the web reads an artifact on its reader host, which has no catalogued string."),
+    VocabularyException(key: "artifacts.reload_text", text: "Reload", rationale: "The native artifact detail sheet; the web reads an artifact on its reader host, which has no catalogued string."),
   ]
 }

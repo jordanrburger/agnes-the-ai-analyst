@@ -361,7 +361,7 @@ def test_row_publishes_its_real_sharing_label_for_the_card_to_print(seeded_app):
 
     The regression this guards is not cosmetic. The card used to derive its own
     label from `data-visibility`, a map of the three SCOPE keys only, so a skill
-    still in review — `visibility='private'`, correctly labelled "In review" on
+    still in review — `visibility='private'`, correctly labelled "Waiting for approval" on
     its row — printed "Only you" on its card. Not a wording difference: a false
     statement about the item, and the loss of the one state whose whole value is
     being visible at a glance.
@@ -378,9 +378,9 @@ def test_row_publishes_its_real_sharing_label_for_the_card_to_print(seeded_app):
 
     pending = _row(text, "Review Me")
     assert pending, "the caller's own pending skill must be in their Library"
-    assert 'data-sharing="In review"' in pending
+    assert 'data-sharing="Waiting for approval"' in pending
     assert 'data-visibility="private"' in pending  # the KEY is unchanged
-    assert "In review" in pending  # …and the badge says so too
+    assert "Waiting for approval" in pending  # …and the badge says so too
 
     approved = _row(text, "Public Skill")
     assert approved

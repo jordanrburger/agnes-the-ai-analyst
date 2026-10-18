@@ -314,6 +314,46 @@ class TestAuthMiddleware:
         assert verified is not None, "header PAT must still authenticate the streamable transport"
         assert verified.subject == "analyst1"
 
+    def test_sse_client_disconnect_ends_the_stream_without_a_second_response(self, seeded_app):
+        from tests.test_mcp_transport_auth_parity import _mint_pat
+
+        pat, _ = _mint_pat()
+        sent: list[dict] = []
+        received = 0
+
+        async def receive():
+            nonlocal received
+            received += 1
+            if received == 1:
+                return {"type": "http.request", "body": b"", "more_body": False}
+            return {"type": "http.disconnect"}
+
+        async def send(message):
+            sent.append(message)
+
+        scope = {
+            "type": "http",
+            "asgi": {"version": "3.0"},
+            "http_version": "1.1",
+            "method": "GET",
+            "scheme": "http",
+            "server": ("testserver", 80),
+            "client": ("127.0.0.1", 50000),
+            "root_path": "",
+            "path": "/api/mcp/sse",
+            "raw_path": b"/api/mcp/sse",
+            "query_string": b"",
+            "headers": [(b"host", b"testserver"), (b"authorization", f"Bearer {pat}".encode())],
+        }
+
+        async def drive():
+            await asyncio.wait_for(seeded_app["client"].app(scope, receive, send), timeout=20)
+
+        asyncio.run(drive())
+        starts = [m for m in sent if m["type"] == "http.response.start"]
+        assert [m["status"] for m in starts] == [200]
+        assert any(b"event: endpoint" in m.get("body", b"") for m in sent)
+
 
 # ── tool registration ────────────────────────────────────────────────────────────
 

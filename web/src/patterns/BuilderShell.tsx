@@ -34,20 +34,44 @@ export { builderErrorText, useBuilderConversation } from './builder'
 
 const BUILDER_STACK_QUERY = '(max-width: 960px)'
 
-export interface BuilderShellProps {
+interface BuilderShellBase {
   header: PageHeaderProps
-  conversation: BuilderConversation
-  intro: string
   config: ReactNode
   configLabel: string
   configHint?: string
-  placeholder?: string
-  notes?: ReactNode
-  approvals?: ReactNode
   dirty?: boolean
   tabParam?: string
   blocked?: BuilderBlocked
 }
+
+export interface BuilderConversationLead {
+  conversation: BuilderConversation
+  intro: string
+  placeholder?: string
+  notes?: ReactNode
+  approvals?: ReactNode
+  preview?: never
+}
+
+export interface BuilderPreview {
+  label: string
+  hint?: string
+  children: ReactNode
+}
+
+export interface BuilderPreviewLead {
+  preview: BuilderPreview
+  conversation?: never
+  intro?: never
+  placeholder?: never
+  notes?: never
+  approvals?: never
+}
+
+export type BuilderShellProps = BuilderShellBase & (BuilderConversationLead | BuilderPreviewLead)
+
+export type BuilderShellContent = Omit<BuilderShellBase, 'header'> &
+  (BuilderConversationLead | BuilderPreviewLead)
 
 export interface BuilderBlocked {
   message: ReactNode
@@ -73,7 +97,7 @@ function Conversation({
   placeholder,
   notes,
   approvals,
-}: Pick<BuilderShellProps, 'conversation' | 'intro' | 'placeholder' | 'notes' | 'approvals'>) {
+}: Omit<BuilderConversationLead, 'preview'>) {
   const [value, setValue] = useState('')
   const { messages, suggestions, engine, pending, error, ask, stop } = conversation
   return (
@@ -308,20 +332,31 @@ function Blocked({ blocked }: { blocked: BuilderBlocked }) {
   )
 }
 
-export function BuilderShell({
-  header,
-  conversation,
-  intro,
-  config,
-  configLabel,
-  configHint,
-  placeholder,
-  notes,
-  approvals,
-  dirty = false,
-  tabParam,
-  blocked,
-}: BuilderShellProps) {
+function Pane({
+  label,
+  hint,
+  progress,
+  children,
+}: {
+  label: string
+  hint?: string
+  progress?: ReactNode
+  children: ReactNode
+}) {
+  return (
+    <section className="builder-shell__config" aria-label={label}>
+      <header className="builder-shell__config-head">
+        <h2>{label}</h2>
+        {hint && <p>{hint}</p>}
+        {progress}
+      </header>
+      <div className="builder-shell__config-body">{children}</div>
+    </section>
+  )
+}
+
+export function BuilderShell(props: BuilderShellProps) {
+  const { header, config, configLabel, configHint, dirty = false, tabParam, blocked } = props
   const stacked = useNarrow(BUILDER_STACK_QUERY)
   if (blocked)
     return (
@@ -331,37 +366,40 @@ export function BuilderShell({
         <LeaveGuard dirty={dirty} tabParam={tabParam} />
       </div>
     )
-  const chat = (
+  const lead = props.preview ? (
+    <Pane label={props.preview.label} hint={props.preview.hint}>
+      {props.preview.children}
+    </Pane>
+  ) : (
     <Conversation
-      conversation={conversation}
-      intro={intro}
-      placeholder={placeholder}
-      notes={notes}
-      approvals={approvals}
+      conversation={props.conversation}
+      intro={props.intro}
+      placeholder={props.placeholder}
+      notes={props.notes}
+      approvals={props.approvals}
     />
   )
   const pane = (
-    <section className="builder-shell__config" aria-label={configLabel}>
-      <header className="builder-shell__config-head">
-        <h2>{configLabel}</h2>
-        {configHint && <p>{configHint}</p>}
-        <Progress conversation={conversation} />
-      </header>
-      <div className="builder-shell__config-body">{config}</div>
-    </section>
+    <Pane
+      label={configLabel}
+      hint={configHint}
+      progress={props.conversation && <Progress conversation={props.conversation} />}
+    >
+      {config}
+    </Pane>
   )
   return (
     <div className="builder-shell">
       <PageHeader {...header} />
       {stacked ? (
         <div className="builder-shell__stack">
-          {chat}
+          {lead}
           {pane}
         </div>
       ) : (
         <ResizablePanelGroup orientation="horizontal" className="builder-shell__panes">
           <ResizablePanel defaultSize="42" minSize="28">
-            {chat}
+            {lead}
           </ResizablePanel>
           <ResizableHandle />
           <ResizablePanel minSize="30">{pane}</ResizablePanel>

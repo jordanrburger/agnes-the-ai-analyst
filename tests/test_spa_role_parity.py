@@ -36,10 +36,7 @@ _PARAM_RE = re.compile(r"\{([a-z_][a-z0-9_]*)\}")
 
 _ROUTES = load_spa_routes()
 _ROLES = ("admin", "km_admin", "analyst", "viewer", "anonymous")
-_KNOWN_DIVERGENCES = {
-    ("/admin/store/submissions/{submission_id}", role): "no /_legacy twin is registered for this route"
-    for role in _ROLES
-}
+_KNOWN_DIVERGENCES: dict[tuple[str, str], str] = {}
 
 
 @pytest.fixture(scope="module")

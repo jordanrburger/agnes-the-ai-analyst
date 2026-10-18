@@ -1,4 +1,5 @@
 import './patterns.css'
+import './agents.css'
 
 export const ARCHETYPES = [
   'IndexPage',
@@ -15,7 +16,33 @@ export {
   type CollapsibleListItem,
   type CollapsibleListProps,
 } from './CollapsibleList'
-export { AppLink } from './AppLink'
+export {
+  ActivityList,
+  type ActivityFeedProps,
+  type ActivityItem,
+  type ActivityListProps,
+  type ActivityRowItem,
+  type FeedStatus,
+} from './ActivityList'
+export {
+  clock,
+  dateTime,
+  dayAndClock,
+  daysFrom,
+  groupByPeriod,
+  momentText,
+  periodLabel,
+  relativeAgo,
+  shortDate,
+  sinceWord,
+  toDate,
+  weekday,
+  type MomentInput,
+  type MomentOptions,
+  type Period,
+} from './moment'
+export { ActorHeader, type ActorHeaderProps } from './ActorHeader'
+export { AppLink, type AppLinkProps } from './AppLink'
 export {
   BuilderLink,
   BuilderShell,
@@ -25,6 +52,8 @@ export {
   type BuilderConversation,
   type BuilderLinkOption,
   type BuilderLinkProps,
+  type BuilderPreview,
+  type BuilderShellContent,
   type BuilderShellProps,
   type BuilderTurnReply,
   type BuilderTurnRequest,
@@ -68,8 +97,10 @@ export {
   type ExclusiveFacet,
   type ExclusiveFacetOption,
   type ExclusiveFacetOptionTone,
+  relaxSuggestion,
   type Facet,
   type FacetSelection,
+  type RelaxSuggestion,
 } from './facets'
 export {
   DisplayMenu,
@@ -80,6 +111,8 @@ export {
 } from './DisplayMenu'
 export { ViewTabs, type ViewPlace, type ViewTab, type ViewTabsProps } from './ViewTabs'
 export { ToolbarButton, type ToolbarButtonProps } from './ToolbarButton'
+export { IconButton, InfoTip, type IconButtonProps } from './IconButton'
+export { DialogShell, type DialogShellProps } from './DialogShell'
 export {
   PageSkeleton,
   SkeletonBlock,
@@ -88,7 +121,56 @@ export {
   type PageSkeletonKind,
   type PageSkeletonProps,
 } from './PageSkeleton'
-export { FactList, type Fact, type FactListProps } from './FactList'
+export {
+  FactList,
+  type Fact,
+  type FactEdit,
+  type FactListProps,
+  type FactMenuOption,
+} from './FactList'
+export {
+  AccessCell,
+  type AccessCellProps,
+  type AccessLevel,
+  type AccessMenuItem,
+  type AccessSize,
+} from './AccessCell'
+export {
+  SHARING_FIELD,
+  SHARING_LABEL,
+  SHARING_LABELS,
+  SHARING_LEVELS,
+  SHARING_PENDING,
+  SHARING_PENDING_HELP,
+  levelOfReach,
+  levelOfVisibility,
+  sharingLabel,
+  sharingTooltip,
+  type SharingGroups,
+  type SharingLevel,
+} from './sharing'
+export {
+  IconFlag,
+  StatusLabel,
+  TagChip,
+  TrustBadge,
+  AuthorTrust,
+  type IconFlagProps,
+  type MarkStatus,
+  type StatusLabelProps,
+  type TagChipProps,
+  type TrustLevel,
+} from './ResourceMarks'
+export {
+  TagPicker,
+  TagsEditor,
+  isValidTag,
+  matchTags,
+  normalizeTag,
+  pickerTags,
+  type TagCount,
+  type TagPickerProps,
+} from './TagsEditor'
 export { FitGuide, type FitGuideProps } from './FitGuide'
 export { FactStrip, type FactStripProps, type StripFact } from './FactStrip'
 export {
@@ -105,15 +187,46 @@ export {
   IndexBody,
   type ActionsColumn,
   type Column,
+  type CardContext,
   type IndexBodyProps,
   type IndexGroup,
   type IndexView,
+  type QuietRowActions,
+  type RowActionsProp,
   type RowSelection,
 } from './IndexBody'
+export { type IndexDisplay, type IndexGrouping, type IndexOrdering } from './indexDisplay'
+export {
+  type IndexSavedView,
+  type IndexViewPlace,
+  type IndexViewsModel,
+  type IndexViewsSaved,
+  type IndexViewTab,
+} from './indexViews'
+export { IndexLayoutContext, type IndexLayout } from './indexLayout'
+export { LoadMoreOnScroll, type LoadMoreOnScrollProps } from './LoadMoreOnScroll'
+export { DebouncedSearchInput, type DebouncedSearchInputProps } from './DebouncedSearchInput'
+export {
+  MAX_VIEW_DESCRIPTION,
+  MAX_VIEW_NAME,
+  useSavedViews,
+  useViewDrafts,
+  type SavedView,
+  type SavedViewsConfig,
+  type ViewDraft,
+  type ViewDraftsConfig,
+} from './savedViews'
+export { ViewBar, type ViewBarActions, type ViewBarEditing, type ViewBarProps } from './ViewBar'
 export {
   IndexPage,
   PrimaryActionButton,
+  type IndexAside,
+  type IndexAsideLegacy,
+  type IndexHeader,
+  type IndexMore,
+  type IndexServerSearch,
   type IndexCards,
+  type IndexPageBase,
   type IndexPageProps,
   type IndexPageSections,
   type PageAction,
@@ -133,7 +246,7 @@ export { ListSearch, LongList, type ListSearchProps, type LongListProps } from '
 export { LogoOrMonogram, type LogoOrMonogramProps } from './LogoOrMonogram'
 export { BulkBar, type BulkAction, type BulkBarProps } from './BulkBar'
 export { ChoiceList, type ChoiceListItem, type ChoiceListProps } from './ChoiceList'
-export { Note, type NoteProps } from './Note'
+export { Note, type NoteAction, type NoteItem, type NoteProps } from './Note'
 export { OverflowMenu, type OverflowMenuItem, type OverflowMenuProps } from './OverflowMenu'
 export {
   PageHeader,
@@ -154,12 +267,38 @@ export { LoadMore, type LoadMoreProps } from './LoadMore'
 export { Pager, type PagerProps } from './Pager'
 export { ReadMore, type ReadMoreProps } from './ReadMore'
 export { RelatedList, type RelatedItem, type RelatedListProps } from './RelatedList'
+export {
+  ResourceChip,
+  ResourceGroup,
+  type ResourceChipLogo,
+  type ResourceChipMoreProps,
+  type ResourceChipProps,
+  type ResourceGroupProps,
+  type ResourceKind,
+  type ResourceState,
+} from './ResourceChip'
 export { ResultDialog, type ResultDialogProps } from './ResultDialog'
+export {
+  ListRow,
+  type ListRowButtonProps,
+  type ListRowLinkProps,
+  type ListRowProps,
+} from './ListRow'
 export { QUICK_FILTER_THRESHOLD, foldText, matchesAllTerms } from './quickFilter'
 export { RowActions, type RowAction, type RowActionsProps } from './RowActions'
 export { SectionTabs, type SectionTab } from './SectionTabs'
 export { UrlTabs, type UrlTab, type UrlTabsProps, type UrlTabsSource } from './UrlTabs'
-export { SidePanel, type SidePanelProps } from './SidePanel'
+export {
+  SidePanel,
+  SidePanelSection,
+  type SidePanelBar,
+  type SidePanelProps,
+  type SidePanelSectionProps,
+  type SidePanelTab,
+  type SidePanelTabs,
+} from './SidePanel'
+export { SourceCard, type SourceCardNextStep, type SourceCardProps } from './SourceCard'
+export { SplitView, type SplitViewProps } from './SplitView'
 export {
   SideNav,
   SideNavPage,
@@ -167,7 +306,8 @@ export {
   type SideNavPageProps,
   type SideNavProps,
 } from './SideNavPage'
-export { StateView, type StateViewProps, type ViewState } from './StateView'
+export { OutcomeView, type OutcomeViewProps } from './OutcomeView'
+export { StateView, type StateMessage, type StateViewProps, type ViewState } from './StateView'
 export {
   DateRangeFilter,
   dayAfter,
@@ -175,8 +315,17 @@ export {
   type DateRangeValue,
 } from './DateRangeFilter'
 export { TimeRange, type TimeRangeOption, type TimeRangeProps } from './TimeRange'
+export { StatusMark, type StatusMarkProps } from './StatusMark'
+export {
+  isMutedTone,
+  RUN_FILTER_WORDS,
+  runStatus,
+  STATUS_WORDS,
+  type ReportKind as RunReportKind,
+  type StatusTone,
+} from './statusWords'
 export { TitleCell, type TitleCellProps } from './TitleCell'
-export { useNarrow } from './useNarrow'
+export { SPLIT_QUERY, useNarrow } from './useNarrow'
 export { sharedSection, type SharedSection } from './sharedToolbar'
 export {
   flatList,
@@ -186,6 +335,7 @@ export {
   type FlatList,
   type FlatOrdering,
 } from './sharedFlat'
+export { ResourceName, type ResourceNameProps } from './ResourceName'
 export { Timestamp, type TimestampProps } from './Timestamp'
 export {
   formatAbsolute,

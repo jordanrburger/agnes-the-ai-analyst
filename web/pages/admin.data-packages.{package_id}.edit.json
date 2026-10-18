@@ -1,16 +1,18 @@
 {
   "path": "/admin/data-packages/{package_id}/edit",
   "status": {
-    "state": "staged"
+    "state": "flipped"
   },
   "route": {
-    "spa": false,
+    "spa": true,
     "title": "Edit data package",
     "chrome": "admin",
     "admin": true,
     "entity": "data_package"
   },
-  "staged": {
+  "mirror": {
+    "legacy_route": "/_legacy/admin/data-packages/{package_id}/edit",
+    "flipped": "2026-10-15",
     "heads": {
       "jinja": [
         "app/web/templates/admin_package_builder.html",
@@ -38,5 +40,15 @@
       ]
     },
     "shared": []
+  },
+  "gate": {
+    "maxDiffRatio": 0.001,
+    "masks": [
+      ".builder-shell",
+      ".ag-builder-mount",
+      ".site-footer"
+    ],
+    "seed": "data-package-edit",
+    "reason": "The package builder is rebuilt on the shared BuilderShell (D11, agnes#4500): a resizable chat and configuration pair with a page header, collapsible numbered sections and Draft/Document tabs, against the legacy builder_shell.js mount with its Start tab and its own back button. The same capabilities in a different shape, covered by the BuilderShell stories. The legacy builder is an app-chrome page and hides the app footer while it is open; the React page sits in the admin chrome and keeps it."
   }
 }

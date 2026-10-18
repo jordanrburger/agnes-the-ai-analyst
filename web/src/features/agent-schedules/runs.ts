@@ -22,7 +22,7 @@ export async function loadScheduleRuns(
   }
 }
 
-const TERMINAL = new Set([
+export const TERMINAL_RUN_STATUSES = new Set([
   'succeeded',
   'failed',
   'needs_attention',
@@ -48,7 +48,7 @@ export async function followRun<R extends { status: string }>(
     await sleep(tries === 0 ? firstDelayMs : delayMs)
     if (isCancelled()) return null
     const run = await fetchRun().catch(() => null)
-    if (run && TERMINAL.has(run.status)) return run
+    if (run && TERMINAL_RUN_STATUSES.has(run.status)) return run
   }
   return null
 }

@@ -109,6 +109,12 @@ def resolve_after_success(job_id: str) -> None:
         logger.warning("could not resolve attention after the run of job %s (non-fatal)", job_id, exc_info=True)
 
 
+def _run_url(run: dict[str, Any]) -> str:
+    from urllib.parse import quote
+
+    return f"/agents?open={quote(str(run.get('agent_id')), safe='')}&run={quote(str(run.get('id')), safe='')}"
+
+
 def notify_if_new_problem(run: dict[str, Any] | None) -> bool:
     """Publish one notification if ``run`` is the first of its schedule to ask
     its owner. Returns whether one was sent."""
@@ -139,8 +145,8 @@ def notify_if_new_problem(run: dict[str, Any] | None) -> bool:
                 "kind": "agent_schedule_attention",
                 "title": " ".join(str(name).split()),
                 "body": _inbox_body(run),
-                "message": str(detail).splitlines()[0][:200] if detail else "Open Schedules to see what happened.",
-                "url": "/agents/schedules?show=attention",
+                "message": str(detail).splitlines()[0][:200] if detail else "Open the run to see what happened.",
+                "url": _run_url(run),
                 "schedule_id": schedule_id,
                 "run_id": run.get("id"),
                 "agent_id": run.get("agent_id"),
@@ -148,6 +154,7 @@ def notify_if_new_problem(run: dict[str, Any] | None) -> bool:
                 "target_type": SCHEDULE_TARGET,
                 "target_id": schedule_id,
             },
+            inbox=False,
         )
         return True
     except Exception:

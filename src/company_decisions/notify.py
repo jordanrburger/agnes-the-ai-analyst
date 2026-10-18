@@ -55,3 +55,13 @@ def rejected(row: dict[str, Any], actor_id: str | None, label: str = "Not confir
 def retired(row: dict[str, Any], actor_id: str | None) -> None:
     recipients = {row["decided_by_user_id"], row["recorded_by"]} - {actor_id}
     _send(recipients, row, "decision_retired", f"Decision retired: {row['title']}", "retired")
+
+
+def linked(row: dict[str, Any], request: dict[str, Any], actor_id: str | None, owner_ids: Iterable[str]) -> None:
+    _send(
+        set(owner_ids) - {actor_id},
+        row,
+        "decision_linked",
+        f"Your decision now answers: {request['question']}",
+        f"linked:{request['id']}",
+    )

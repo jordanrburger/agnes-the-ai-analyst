@@ -29,6 +29,7 @@ from app.web import vocabulary
 from app.web.admin_nav import IMPROVEMENT_PATH
 from src.corporate_memory.curation import memory_review_reachable
 from src.sharepoint_access import turn_marks
+from src.skill_pitch import curated_plugin_pitch, store_entity_pitch
 
 logger = logging.getLogger(__name__)
 
@@ -149,7 +150,7 @@ def _human_size(n: int) -> str:
 
 _SKILL_VISIBILITY: dict[str, tuple[str, str]] = {
     "approved": ("workspace", "Everyone"),
-    "pending": ("private", "In review"),
+    "pending": ("private", vocabulary.SHARING_PENDING),
     # 'hidden' is now the state the builder writes for "Private" access.
     "hidden": ("private", "Private"),
     "archived": ("private", "Archived"),
@@ -290,6 +291,7 @@ def _library_row_base(
         "requirement_label": "Automatic" if requirement == "required" else "Optional",
         "tags": tags or [],
         "owner_key": owner_key or "",
+        "match_terms": extra_search,
         "search": " ".join(s for s in (title, description, type_label, owner_label, extra_search) if s).lower(),
     }
 
@@ -474,6 +476,7 @@ def _library_child_row(
 
 _SECTION_ORDER = [
     "data_package",
+    "data_app_table",
     "plugin",
     "skill",
     "agent",
@@ -491,6 +494,7 @@ _TAB_KNOWLEDGE = "knowledge"
 _TAB_CAPABILITIES = "capabilities"
 _SECTION_TAB = {
     "data_package": _TAB_KNOWLEDGE,
+    "data_app_table": _TAB_KNOWLEDGE,
     "data_app": _TAB_KNOWLEDGE,
     "recipe": _TAB_KNOWLEDGE,
     "files": _TAB_KNOWLEDGE,
@@ -522,6 +526,7 @@ _SECTION_LABELS = {
     "mcp_source": "Connections",
     "recipe": "Recipes",
     "data_package": "Data packages",
+    "data_app_table": "App tables",
     # The name this surface carries everywhere — the /semantic-layer page's
     # own title, the nav label, this section (#1844). "Definitions" was the
     # footer aside's name and is retired with it: it named the CONTENTS
@@ -548,6 +553,7 @@ _SECTION_HINTS = {
     "mcp_source": "External systems your agents can use.",
     "recipe": "Prepared analyses you can run.",
     "data_package": "Governed data you can query.",
+    "data_app_table": "Tables your apps collect, queryable by their app's owner and collaborators.",
     "data_app": "Hosted apps running next to your data.",
     "memory_domain": "Curated organizational knowledge.",
 }
@@ -578,6 +584,7 @@ _SECTION_KINDS = {
     "mcp_source": ("plugin", "connection"),
     "recipe": ("recipe", "recipes"),
     "data_package": ("data", "data"),
+    "data_app_table": ("data", "data"),
     "data_app": ("app", "app"),
     "memory_domain": ("memory", "memory"),
 }
@@ -665,6 +672,7 @@ LIBRARY_DISPATCH: dict[str, dict] = {
         "remove": ("DELETE", "/api/stack/artefacts/{id}"),
     },
     "data_app": {"service": "data_apps", "add": None, "remove": None},
+    "data_app_table": {"service": "data_apps", "add": None, "remove": None},
     "mcp_source": {"service": "mcp", "add": None, "remove": None},
     "recipe": {
         "service": "recipes",
@@ -966,7 +974,11 @@ def _row_matches_text(c: dict, text: str) -> bool:
     if not text:
         return True
     needle = text.lower()
-    return needle in (c.get("title") or "").lower() or needle in (c.get("description") or "").lower()
+    return (
+        needle in (c.get("title") or "").lower()
+        or needle in (c.get("description") or "").lower()
+        or needle in (c.get("search_terms") or "")
+    )
 
 
 #: `filters` closed vocabulary (spec 5.1): `kind=<k>` (the wire kind —
@@ -1686,7 +1698,7 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
                 # all — say so on the card itself, not just in an audit log
                 # somewhere else, so the admin can tell admin-only visibility
                 # apart from an ordinary grant at a glance.
-                _not_shared_note = "Not shared with you"
+                _not_shared_note = "Visible to you as admin"
                 c["meta_text"] = f"{c['meta_text']} · {_not_shared_note}" if c.get("meta_text") else _not_shared_note
             shared = col["id"] in shared_ids
             if admin_only:
@@ -1897,27 +1909,6 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
             created = s.get("created_at")
             _shared_groups = store_shared_groups.get(s["id"])
             if owned:
-                # The caller's own entry reports its real store state, which is
-                # the honest answer for an unpublished one ("In review",
-                # "Private") as well as a published one ("Everyone") — UNLESS
-                # a grant has already published it more narrowly than that:
-                # `PUT /api/sharing/store_entity/{id}` writes `resource_grants`
-                # and deliberately never touches `visibility_status` (a
-                # separate question — review approval, not sharing), so a
-                # `pending`/`hidden` row that also carries a grant used to
-                # read "In review"/"Private" again on every reload even though
-                # the sharing endpoint itself answered correctly (TEAG-128).
-                # The grant is who can see this NOW, so it wins over the
-                # review-state default.
-                #
-                # What an owner cannot change here is the ACCESS TIER (there is
-                # no private→everyone endpoint for a store entity yet — #1133,
-                # see the TODO on the badge in library.html); sharing to groups
-                # is the badge's live control on exactly these rows. Either way
-                # the row must NOT be labelled "Shared with you": this entry is
-                # the caller's OWN, so that phrase would be false, and it would
-                # erase "In review" — the one state whose whole value is being
-                # visible at a glance.
                 if status != "approved" and _shared_groups:
                     visibility = "workspace" if EVERYONE_TARGET_ID in _shared_groups else "shared"
                     visibility_label = VISIBILITY_LABELS[visibility]
@@ -2004,6 +1995,8 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
                 )
             )
             items[-1]["publisher_kind"] = _publisher_kind
+            if _etype in ("skill", "plugin"):
+                items[-1].update(store_entity_pitch(s["id"], _etype))
             _is_verified = (s.get("verification_state") or "none") == "verified"
             items[-1]["verified"] = _is_verified
             # Explicit trust level for the 3-state chip: 'org' for organization
@@ -2450,6 +2443,7 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
             row["publisher_kind"] = "organization"
             row["verified"] = False
             row["trust_level"] = "org"
+            row.update(curated_plugin_pitch(mid or "", pname or "", pl.get("raw")))
             row["_usage_key"] = ("curated", pname or "", (mid, pname))
             # Same endpoint both ways: POST subscribes, DELETE unsubscribes
             # (`curated_install` / `curated_uninstall`). The Library's toggle
@@ -2601,9 +2595,14 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
             # the repo defaults to 1000 newest-first, and that cap applies
             # BEFORE the ownership/grant filter — older apps would drop off
             # their owner's Library silently.
+            from app.api.data_apps import _collaborating_app_ids
+
+            _da_collaborating = _collaborating_app_ids({"id": uid})
             for da in data_apps_repo().list(include_drafts=False, limit=100000):
                 _da_mine = da["owner_user_id"] == uid
-                if da.get("state") == "linked_hidden" or not (_da_mine or da["slug"] in _app_grants):
+                if da.get("state") == "linked_hidden" or not (
+                    _da_mine or da["slug"] in _app_grants or da["id"] in _da_collaborating
+                ):
                     continue
                 _da = _da_serialize(da, _da_cfg)
                 _da_owner = _da_users.get_by_id(da["owner_user_id"]) or {}
@@ -2635,17 +2634,9 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
                         origin="built" if _da_mine else "granted",
                         origin_label="Built here" if _da_mine else "Shared with you",
                         added_iso=_da_created.isoformat() if hasattr(_da_created, "isoformat") else None,
-                        # The owner's EMAIL on a grantee's row — deliberate,
-                        # though sibling granted kinds say "Your workspace".
-                        # Every other surface a granted viewer reaches already
-                        # names the owner: /apps renders owner_email in its
-                        # Owner column and /apps/detail/<slug> (this row's
-                        # href, both chromes) shows the same field, all behind
-                        # the same `_can_view` visibility this row mirrors. An
-                        # app grant is an act by a person — hiding the email
-                        # only here would have the Library disagree with the
-                        # page it links to (Devin review on PR #1278).
-                        owner_label="You" if _da_mine else (_da_owner.get("email") or da["owner_user_id"]),
+                        owner_label="You"
+                        if _da_mine
+                        else (_da_owner.get("name") or _da_owner.get("email") or da["owner_user_id"]),
                         ownership=(
                             "shared_by_me"
                             if (_da_mine and _da_vis != "private")
@@ -2670,6 +2661,59 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
                 )
         except Exception as e:
             _lost("apps", e)
+
+    if _data_apps_nav_enabled() and _sweep_needed("data_app_table"):
+        try:
+            from app.services.library_app_tables import example_query, visible_app_tables
+
+            for _t in visible_app_tables(auth.user, conn):
+                _t_mine = _t["relation"] == "owner"
+                _t_cols = len(_t["columns"])
+                _t_meta = " · ".join(
+                    b
+                    for b in (
+                        f"{_t_cols} column{'s' if _t_cols != 1 else ''}",
+                        f"{_t['row_count']:,} rows" if _t["row_count"] else "",
+                        _human_size(_t["size_bytes"]) if _t["size_bytes"] else "",
+                        _t["app_name"],
+                        "Not shared with you" if _t["relation"] == "admin" else "",
+                    )
+                    if b
+                )
+                _t_created = _t.get("created_at")
+                _t_terms = " ".join(
+                    [_t["app_name"], _t["app_slug"], *(str(c.get("name") or "") for c in _t["columns"])]
+                )
+                _t_row = _library_row_base(
+                    item_id=_t["view"],
+                    kind="data_app_table",
+                    title=_t["view"],
+                    description=_t["description"],
+                    href=f"/apps/detail/{_t['app_slug']}#data-tables",
+                    glyph="data",
+                    type_key="data_app_table",
+                    type_label="App table",
+                    origin="built" if _t_mine else "granted",
+                    origin_label="Built here" if _t_mine else "Shared with you",
+                    added_iso=_t_created.isoformat() if hasattr(_t_created, "isoformat") else None,
+                    owner_label="You" if _t_mine else _t["owner_label"],
+                    ownership=(
+                        "mine" if _t_mine else ("admin_visible" if _t["relation"] == "admin" else "shared_with_me")
+                    ),
+                    visibility="private",
+                    visibility_label="Only the app's owner and collaborators",
+                    meta_text=_t_meta,
+                    share_type=None,
+                    extra_search=_t_terms,
+                    owner_key="me" if _t_mine else (_t["owner_user_id"] or "workspace"),
+                )
+                _t_row["search_terms"] = _t_terms.lower()
+                _t_row["app_name"] = _t["app_name"]
+                _t_row["app_path"] = f"/apps/detail/{_t['app_slug']}"
+                _t_row["example_query"] = example_query(_t["view"])
+                items.append(_t_row)
+        except Exception as e:
+            _lost("app tables", e)
 
     if _sweep_needed("mcp_source"):
         try:

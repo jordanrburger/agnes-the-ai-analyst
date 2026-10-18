@@ -502,9 +502,9 @@ ADMIN_NAV_SECTIONS: list[dict] = [
             # the set an admin touches to change the INSTANCE, never to change
             # what a colleague can find.
             {
-                "label": "Server config",
+                "label": "Instance settings",
                 "href": "/admin/server-config",
-                "gloss": "Edit instance.yaml from the browser",
+                "gloss": "Name, logo, sign-in, limits and the rest of how this instance is set up",
                 "match": ["/admin/server-config"],
             },
             # ONE row for what were two: the managed prompts and the template
@@ -872,6 +872,16 @@ def attention_counts(signals: Iterable[tuple[str, int]]) -> dict[str, int]:
         if key:
             counts["section:" + key] = counts.get("section:" + key, 0) + count
     return counts
+
+
+def attention_hints(signals: Iterable[tuple[str, str]]) -> dict[str, str]:
+    parts: dict[str, list[str]] = {}
+    for path, phrase in signals:
+        for key in (resolve_active_href(path), resolve_active_section_key(path)):
+            if key:
+                slot = key if key.startswith("/") else "section:" + key
+                parts.setdefault(slot, []).append(phrase)
+    return {key: ", ".join(phrases) + " waiting" for key, phrases in parts.items()}
 
 
 def resolve_home_active(path: str) -> bool:

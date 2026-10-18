@@ -172,6 +172,7 @@ export interface CheckState {
   detail?: string
   failed: boolean
   retriable: boolean
+  passed: boolean
 }
 
 export const ITEM_VERIFICATION_LABELS: Record<string, string> = {
@@ -212,7 +213,7 @@ export function checkState(
   },
 ): CheckState {
   const evaluation = proposal.evaluation
-  const idle = { failed: false, retriable: false }
+  const idle = { failed: false, retriable: false, passed: false }
   if (proposal.status === 'evaluating' || evaluation?.status === 'running')
     return { label: 'Checking', color: 'blue-inverse', ...idle }
   if (!evaluation || proposal.status === 'drafted')
@@ -223,7 +224,13 @@ export function checkState(
       ...idle,
     }
   if (evaluation.status === 'verified')
-    return { label: 'Passed', color: 'green-inverse', detail: ratesText(evaluation), ...idle }
+    return {
+      label: 'Passed',
+      color: 'green-inverse',
+      detail: ratesText(evaluation),
+      ...idle,
+      passed: true,
+    }
   if (evaluation.status === 'abandoned')
     return {
       label: 'Stopped',
@@ -240,6 +247,7 @@ export function checkState(
       detail: ratesText(evaluation),
       failed: true,
       retriable: false,
+      passed: false,
     }
   if (reason === 'regression')
     return {
@@ -249,6 +257,7 @@ export function checkState(
       detail: ratesText(evaluation),
       failed: true,
       retriable: false,
+      passed: false,
     }
   return {
     label: "Couldn't check",
@@ -256,6 +265,7 @@ export function checkState(
     color: 'orange-inverse',
     failed: false,
     retriable: RETRIABLE_REASONS.has(reason),
+    passed: false,
   }
 }
 

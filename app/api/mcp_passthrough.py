@@ -28,6 +28,7 @@ implemented; see ``app/api/mcp_policy.py`` and ``app/api/mcp_user_secrets.py``).
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from dataclasses import dataclass, field
 from typing import Any, Literal
@@ -78,6 +79,7 @@ from connectors.mcp.client import (
     credential_origin,
 )
 from src.agent_credentials import AgentCredentialUnavailable
+from src.artifacts.action_dispatch import DispatchRefused, action_recheck, forward_guarded, prepare_guard
 from src.audit_helpers import log_safe
 from src.mcp_tool_shape import transport_schema_code
 from src.repositories import mcp_sources_repo, tool_registry_repo
@@ -210,6 +212,7 @@ def _visible_passthrough_tools(
     *,
     catalog_rows: list[dict[str, Any]] | None = None,
     sources: dict[str, dict[str, Any]] | None = None,
+    ignore_agent_policy: bool = False,
 ) -> list[dict[str, Any]]:
     """List of passthrough tool rows the caller is allowed to see.
 
@@ -263,6 +266,8 @@ def _visible_passthrough_tools(
     if authority.action_mode:
         by_id = sources if sources is not None else {s["id"]: s for s in mcp_sources_repo().list_all()}
         rows = [t for t in rows if uses_personal_login(by_id.get(t.get("source_id")) or {})]
+    if ignore_agent_policy:
+        return rows
     return filter_by_agent_tool_policy(rows, authority)
 
 
@@ -512,15 +517,45 @@ async def invoke_passthrough_tool(
         )
         raise HTTPException(status_code=403, detail=str(exc)) from exc
 
+    arguments = body.arguments
     try:
-        result = await call_tool_async(
-            source,
-            tool["original_name"],
-            arguments=body.arguments,
-            caller_user_id=sign_in_user,
-            caller_agent_id=forwarded_agent_id,
-            **({"reader_credential_only": True} if authority.action_mode else {}),
+        guard = await asyncio.to_thread(
+            prepare_guard, authority, tool, source, body.arguments, action_recheck(authority)
         )
+    except DispatchRefused as exc:
+        log_safe(
+            user_id=authority.user_id,
+            action="mcp.passthrough_denied",
+            resource=f"mcp_tool:{tool_id}",
+            result="denied",
+            params={"reason": exc.code},
+        )
+        raise HTTPException(status_code=403, detail=exc.message) from exc
+    if guard is not None:
+        arguments = guard.arguments
+
+    try:
+        result = await forward_guarded(
+            guard,
+            lambda before_call: call_tool_async(
+                source,
+                tool["original_name"],
+                arguments=arguments,
+                caller_user_id=sign_in_user,
+                caller_agent_id=forwarded_agent_id,
+                **({"before_call": before_call} if before_call is not None else {}),
+                **({"reader_credential_only": True} if authority.action_mode else {}),
+            ),
+        )
+    except DispatchRefused as exc:
+        log_safe(
+            user_id=authority.user_id,
+            action="mcp.passthrough_denied",
+            resource=f"mcp_tool:{tool_id}",
+            result="denied",
+            params={"reason": exc.code},
+        )
+        raise HTTPException(status_code=403, detail=exc.message) from exc
     except SourceUrlRefused as exc:
         raise _source_url_refused(exc, source, authority) from exc
     except PerUserCredentialUnavailable as exc:

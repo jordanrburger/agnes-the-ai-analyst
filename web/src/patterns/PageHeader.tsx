@@ -2,7 +2,7 @@ import { Badge, Tooltip, TooltipProvider } from '@keboola/design'
 import { useState, type ComponentProps, type ReactNode } from 'react'
 import { FactStrip, type StripFact } from './FactStrip'
 import { KindTile, type KindTileProps } from './KindTile'
-import { hueFor, monogram } from './LogoOrMonogram'
+import { hueFor, monogram, monogramInk } from './LogoOrMonogram'
 import { OverflowMenu, type OverflowMenuItem } from './OverflowMenu'
 import { usePaneHost } from './PaneHost'
 
@@ -11,6 +11,7 @@ export interface PageHeaderMedia {
   src?: string | null
   seed?: string
   shape?: 'cover' | 'avatar'
+  node?: ReactNode
 }
 
 export interface PageHeaderProps {
@@ -27,6 +28,7 @@ export interface PageHeaderProps {
   media?: PageHeaderMedia
   badges?: ReactNode
   kind?: KindTileProps['kind']
+  mark?: ReactNode
   facts?: PageHeaderFact[]
   status?: PageHeaderStatus
   primaryAction?: ReactNode
@@ -61,8 +63,15 @@ function StatusBadge({ label, color = 'gray-inverse', hint }: PageHeaderStatus) 
   )
 }
 
-function HeaderMedia({ name, src, seed, shape = 'cover' }: PageHeaderMedia) {
+function HeaderMedia({ name, src, seed, shape = 'cover', node }: PageHeaderMedia) {
   const [failed, setFailed] = useState(false)
+  if (node) {
+    return (
+      <span className="page-header__media" data-media="node" aria-hidden>
+        {node}
+      </span>
+    )
+  }
   if (src && !failed) {
     return (
       <span className="page-header__media" data-media="image" data-shape={shape} aria-hidden>
@@ -77,7 +86,7 @@ function HeaderMedia({ name, src, seed, shape = 'cover' }: PageHeaderMedia) {
       data-media="monogram"
       data-shape={shape}
       aria-hidden
-      style={{ background: `var(--ds-kind-${hue}-soft)`, color: `var(--ds-kind-${hue})` }}
+      style={{ background: `var(--ds-kind-${hue}-soft)`, color: monogramInk(hue) }}
     >
       {monogram(name)}
     </span>
@@ -99,6 +108,7 @@ export function PageHeader({
   media,
   badges,
   kind,
+  mark,
   facts,
   status,
   primaryAction,
@@ -157,10 +167,21 @@ export function PageHeader({
       ) : (
         heading
       )}
-      {subtitle && <p className="page-header__subtitle">{subtitle}</p>}
+      {subtitle && (
+        <p
+          className={
+            typeof subtitle === 'string'
+              ? 'page-header__subtitle page-header__subtitle--text'
+              : 'page-header__subtitle'
+          }
+          title={typeof subtitle === 'string' ? subtitle : undefined}
+        >
+          {subtitle}
+        </p>
+      )}
     </>
   )
-  if (kind && !media) {
+  if ((kind || mark) && !media) {
     return (
       <section className="page-header page-header--plain page-header--entity">
         {back && (
@@ -170,7 +191,7 @@ export function PageHeader({
         )}
         <div className="page-header__card">
           <div className="page-header__head">
-            <KindTile kind={kind} size={40} />
+            {mark ?? (kind ? <KindTile kind={kind} size={40} /> : null)}
             <div className="page-header__text">
               {eyebrow && <div className="page-header__eyebrow">{eyebrow}</div>}
               {allBadges || help ? (

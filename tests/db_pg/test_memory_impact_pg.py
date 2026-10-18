@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from src.corporate_memory.scope import MemoryReader
+
 import json
 from datetime import UTC, datetime, timedelta
 
@@ -68,7 +70,7 @@ class World:
     def proposal(self, *, status, signal_kind="user_taught", edited_fields=None):
         self.n += 1
         decided = status in ("applied", "rejected")
-        payload = {"statement": "s", "edited_fields": edited_fields or []}
+        payload = {"statement": "s", "scope": "all", "edited_fields": edited_fields or []}
         self._exec(
             "INSERT INTO improvement_proposals (id, action, status, subject, payload, created_at, decided_at) "
             "VALUES (:id, 'create', :status, 's', CAST(:payload AS jsonb), :t, :d)",
@@ -155,6 +157,6 @@ def test_pipeline_reports_judgement_by_signal_kind(w):
     w.proposal(status="applied", edited_fields=["statement"])
     w.proposal(status="rejected", signal_kind="user_corrected")
     w.proposal(status="unverified", signal_kind="user_corrected")
-    rows = {r["signal_kind"]: r for r in improvement_proposals_repo().judgement_since(NOW - timedelta(days=7))}
+    rows = {r["signal_kind"]: r for r in improvement_proposals_repo().judgement_since(NOW - timedelta(days=7), reader=MemoryReader.organisation())}
     assert (rows["user_taught"]["approved_as_is"], rows["user_taught"]["approved_edited"]) == (1, 1)
     assert (rows["user_corrected"]["rejected"], rows["user_corrected"]["open"]) == (1, 1)

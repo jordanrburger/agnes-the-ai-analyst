@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from src.corporate_memory.scope import MemoryReader
+
 import copy
 import logging
 from dataclasses import dataclass, field
@@ -165,7 +167,7 @@ def submit_finding(
     if (
         op == "replace_text"
         and action == "create"
-        and proposals.open_with_payload_value(target_kind=TARGET_KIND, key="address", value=str(parsed))
+        and proposals.open_with_payload_value(target_kind=TARGET_KIND, key="address", value=str(parsed), reader=MemoryReader.organisation())
     ):
         raise AnnotationReviewError("duplicate_open_proposal", 409)
     cleaned_statement = " ".join(str(statement or "").split())

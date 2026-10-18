@@ -176,6 +176,10 @@ class FilteredRuns:
                 "generation": int(artifact.get("data_generation") or 0),
                 "principal": principal,
                 "request": effective.material,
+                "caps": [
+                    live.limits.get("max_rows_per_query"),
+                    live.limits.get("max_result_bytes"),
+                ],
             }
         )
         return Plan(
@@ -735,6 +739,7 @@ class FilteredRuns:
             "expires_at": body.get("expires_at"),
             "result_id": result_id,
             "filters": body.get("filters"),
+            "verification": body.get("verification"),
         }
 
     def owned_query_name(self, artifact: dict, result_id: str, reader: dict | None) -> str | None:

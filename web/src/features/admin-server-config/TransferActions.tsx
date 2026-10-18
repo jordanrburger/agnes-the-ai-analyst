@@ -36,14 +36,6 @@ function List({ label, values }: { label: string; values: string[] }) {
   )
 }
 
-export function ClassicPageLink() {
-  return (
-    <Button variant="inline" size="small" asChild>
-      <a href="/admin/server-config/classic">Open the classic page</a>
-    </Button>
-  )
-}
-
 export function TransferActions({
   items,
   instanceName,
@@ -246,7 +238,7 @@ export function TransferActions({
           )}
           {plan && (
             <div
-              className="tw:p-3 tw:rounded-md tw:border tw:border-border tw:text-sm"
+              className="settings__review-changes tw:p-3 tw:rounded-md tw:border tw:border-border tw:text-sm"
               role="status"
             >
               <p className="tw:m-0">

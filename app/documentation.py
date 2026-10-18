@@ -126,6 +126,28 @@ def _gate_voice_calls() -> bool:
     return bool(switch_value("voice_calls")) and _gate_agent_profiles()
 
 
+def _gate_agent_conversations() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value("agent_conversations")) and _gate_agent_profiles()
+
+
+def _gate_agent_topics() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value("agent_topics")) and _gate_agent_conversations()
+
+
+def _gate_chat_channels() -> bool:
+    from src.chat_channels.config import channels_enabled
+
+    return _gate_agent_profiles() and channels_enabled()
+def _gate_standing_instructions() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value("standing_instructions"))
+
+
 def _gate_chat_data_overview() -> bool:
     from app.switches import switch_value
 
@@ -142,6 +164,12 @@ def _gate_news() -> bool:
     from app.instance_config import get_news_enabled
 
     return bool(get_news_enabled())
+
+
+def _gate_agnes_features() -> bool:
+    from app.instance_config import get_agnes_features_enabled
+
+    return get_agnes_features_enabled()
 
 
 def _gate_metric_governance() -> bool:
@@ -178,12 +206,17 @@ FEATURE_GATES: dict[str, Callable[[], bool]] = {
     "issue_reports": _gate_issue_reports,
     "mcp_connector_ui": _gate_mcp_connector_ui,
     "news": _gate_news,
+    "agnes_features": _gate_agnes_features,
     "metric_governance": _gate_metric_governance,
     "bigquery_passthrough": _gate_bigquery_passthrough,
     "notifications": _gate_notifications,
     "wallet": _gate_wallet,
     "chat_user_memory": _gate_chat_user_memory,
     "chat_data_overview": _gate_chat_data_overview,
+    "agent_conversations": _gate_agent_conversations,
+    "agent_topics": _gate_agent_topics,
+    "chat_channels": _gate_chat_channels,
+    "standing_instructions": _gate_standing_instructions,
     "corporate_memory_v2": _gate_corporate_memory_v2,
     "voice_calls": _gate_voice_calls,
     "semantic_annotations": _gate_semantic_annotations,
@@ -302,9 +335,12 @@ GATED_PATHS: dict[str, str] = {
     "/me/issues": "issue_reports",
     "/mcp-connect": "mcp_connector_ui",
     "/news": "news",
+    "/features": "agnes_features",
+    "/features/whats-new": "agnes_features",
     "/metric-catalog": "metric_governance",
     "/inbox": "notifications",
     "/memory/items": "corporate_memory_v2",
+    "/channels/new": "chat_channels",
 }
 
 _LINK_RE = re.compile(r"\[([^\[\]]+)\]\((/[^)\s]*)\)")

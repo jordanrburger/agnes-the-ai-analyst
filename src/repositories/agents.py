@@ -281,6 +281,14 @@ class AgentsRepository:
             params,
         )
 
+    def transfer_owner(self, agent_id: str, *, from_user_id: str, to_user_id: str, slug: str) -> bool:
+        row = self.conn.execute(
+            "UPDATE agents SET owner_user_id = ?, slug = ?, updated_at = ? "
+            "WHERE id = ? AND owner_user_id = ? AND deleted_at IS NULL RETURNING id",
+            [to_user_id, slug, datetime.now(timezone.utc), agent_id, from_user_id],
+        ).fetchone()
+        return row is not None
+
     def soft_delete(self, agent_id: str) -> None:
         self.conn.execute(
             "UPDATE agents SET deleted_at = ? WHERE id = ?",

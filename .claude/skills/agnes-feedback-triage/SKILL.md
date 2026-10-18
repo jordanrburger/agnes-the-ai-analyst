@@ -91,8 +91,9 @@ was last time — and records that SHA as if it were current. If you must reuse
 a path, `git worktree remove` it first and treat a failed `add` as a stop.
 
 Then, for anything UI-shaped, run it from that worktree:
-`.claude/skills/local-chat-ui/SKILL.md` brings the server up without real
-auth or LLM credentials. A live run finds what a code read misses, in both
+`.claude/skills/verify-agnes-app/SKILL.md` brings a disposable server up
+without real auth or LLM credentials, and its `features/` map says how to
+drive each feature. A live run finds what a code read misses, in both
 directions — it catches fixes you would have missed, and it catches "fixed"
 code that does not actually work.
 

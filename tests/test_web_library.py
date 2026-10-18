@@ -7,11 +7,11 @@ import io
 import pytest
 
 # Glyph path fragments (mirror macros/_catalog_card.html kind_glyph).
-_DOC_GLYPH = "M7 4h7l4 4v12H7z"  # single document — a one-file artifact
-_LIB_GLYPH = "M9 7h6l4 4v9"  # two overlapping sheets — a collection (detail hero)
+_DOC_GLYPH = "M7.5 3.5h5.8L18 8.2v10.3"  # single document — a one-file artifact
+_LIB_GLYPH = "M10 7h5.3l3.7 3.7V19"  # two overlapping sheets — a collection (detail hero)
 # In the Library's Files TABLE a collection wears a folder glyph instead: there
 # it sits beside loose files and takes drops, so it reads as the container it is.
-_FOLDER_GLYPH = "M4 7.5A1.5 1.5 0 0 1 5.5 6"
+_FOLDER_GLYPH = "M4 7.5A2.5 2.5 0 0 1 6.5 5h2.6"
 
 
 @pytest.fixture(autouse=True)
@@ -298,7 +298,7 @@ def test_library_admin_sees_every_collection_labeling_the_ungranted_ones(seeded_
         assert col["name"] in analyst_body
     for col in private_cols:
         assert col["name"] not in analyst_body
-    assert "Not shared with you" not in analyst_body
+    assert "Visible to you as admin" not in analyst_body
 
     # An admin sees all 5 — the 2 reached through the shared group like any
     # other grant (unlabeled), and the 3 reached only via admin authority
@@ -309,7 +309,7 @@ def test_library_admin_sees_every_collection_labeling_the_ungranted_ones(seeded_
     # Twice per row (the `data-meta` attribute and the visible name-desc
     # line share the same meta text) — 3 admin-only rows, never on the 2
     # shared ones.
-    assert admin_body.count("Not shared with you") == 6
+    assert admin_body.count("Visible to you as admin") == 6
     assert admin_body.count('data-ownership="admin_visible"') == 3
 
 
@@ -748,7 +748,7 @@ def test_library_own_artefact_keeps_a_real_stack_toggle(seeded_app):
 # topnav template only, so the feature ran, served, and had nothing anywhere
 # in the UI pointing at it.
 
-_APP_GLYPH = "M3.5 9h17"  # browser window with a title bar — a thing you open
+_APP_GLYPH = "M4 9h16M8 14h5"  # browser window with a title bar — a thing you open
 
 
 def _seed_app(seeded_app, slug: str, name: str, monkeypatch):

@@ -6,7 +6,7 @@
   "route": {
     "spa": true,
     "legacy": false,
-    "title": "Server config",
+    "title": "Instance settings",
     "chrome": "admin",
     "admin": true,
     "entity": "server_config_area"

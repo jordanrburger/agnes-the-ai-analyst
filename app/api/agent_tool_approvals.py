@@ -77,7 +77,7 @@ class ToolApprovalsResponse(BaseModel):
     available: list[ToolApprovalAvailable]
 
 
-def _reachable_passthrough_tools(agent: dict[str, Any]) -> list[dict[str, Any]]:
+def _reachable_passthrough_tools(agent: dict[str, Any], *, ignore_action_policy: bool = False) -> list[dict[str, Any]]:
     """Passthrough tool rows the agent can reach, through the same listing
     the passthrough surface itself uses — so what the owner may approve is
     exactly what the agent would be offered.
@@ -102,7 +102,7 @@ def _reachable_passthrough_tools(agent: dict[str, Any]) -> list[dict[str, Any]]:
             intersection={},
             caller_user_id=owner_id,
         )
-    return _visible_passthrough_tools(caller)
+    return _visible_passthrough_tools(caller, ignore_agent_policy=ignore_action_policy)
 
 
 def _instance_uses_engine(request: Request) -> bool:

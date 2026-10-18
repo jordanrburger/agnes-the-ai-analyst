@@ -23,7 +23,7 @@ CREDENTIAL_AGENT_PAT = "agent_pat"
 
 #: The rail's own feature gates (app/web/router.py's chrome context), named once
 #: so `/api/me` and the desktop read the same keys the templates branch on.
-FEATURE_KEYS = ("can_chat", "can_agent_profiles", "can_news", "password_auth", "data_apps")
+FEATURE_KEYS = ("can_chat", "can_agent_profiles", "can_news", "can_agnes_features", "password_auth", "data_apps")
 
 #: `get_current_user`'s resolved principal is a plain dict for every ordinary
 #: session/PAT caller, or one of the restricted dataclasses from
@@ -121,13 +121,14 @@ def _can_chat(request: Any, user: Principal, account_id: str) -> bool:
 
 def _features(conn: Any, *, request: Any = None, user: Principal = None, account_id: str = "") -> dict[str, bool]:
     from app.auth.provider_registry import provider_allowed
-    from app.instance_config import get_agent_profiles_enabled, get_news_enabled
+    from app.instance_config import get_agent_profiles_enabled, get_agnes_features_enabled, get_news_enabled
     from app.web.router import _data_apps_nav_enabled
 
     return {
         "can_chat": _can_chat(request, user, account_id),
         "can_agent_profiles": bool(get_agent_profiles_enabled()),
         "can_news": bool(get_news_enabled()),
+        "can_agnes_features": bool(get_agnes_features_enabled()),
         # `get_password_auth_enabled` does not exist under that name in
         # app/instance_config.py — the real gate is the provider registry
         # (see app/web/router.py's own `provider_allowed("password")` calls).

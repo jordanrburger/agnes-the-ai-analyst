@@ -1,5 +1,6 @@
+import type { FormValues } from '../../patterns/FormPage'
 import { plural } from '../admin-users/format'
-import type { AgentStatus, Digest, Wake } from './api'
+import type { AgentSettings, AgentSettingsUpdate, AgentStatus, Digest, Wake } from './api'
 
 export function dispositionText(counts: Record<string, number>): string {
   const parts = Object.entries(counts)
@@ -27,4 +28,28 @@ export function digestLabel(digest: Digest): string {
 
 export function failureText(error: unknown): string {
   return error instanceof Error && error.message ? error.message : 'Something went wrong.'
+}
+
+export const DEFAULT_ZONE = '__instance_default__'
+
+export function settingsValues(settings: AgentSettings): FormValues {
+  return {
+    auto_follow: settings.auto_follow,
+    digest_local_time:
+      settings.digest_local_time_source === 'personal' ? settings.digest_local_time : '',
+    timezone: settings.timezone_source === 'personal' ? settings.timezone : DEFAULT_ZONE,
+  }
+}
+
+export function settingsChanges(settings: AgentSettings, values: FormValues): AgentSettingsUpdate {
+  const before = settingsValues(settings)
+  const changes: AgentSettingsUpdate = {}
+  if (values.auto_follow !== before.auto_follow) changes.auto_follow = values.auto_follow === true
+  for (const name of ['digest_local_time', 'timezone'] as const) {
+    const raw = String(values[name] ?? '').trim()
+    const value = raw === DEFAULT_ZONE ? '' : raw
+    const baseline = String(before[name] ?? '')
+    if (raw !== baseline) changes[name] = value || null
+  }
+  return changes
 }

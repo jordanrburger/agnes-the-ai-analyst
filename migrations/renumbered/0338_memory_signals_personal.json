@@ -1,0 +1,14 @@
+{
+  "apply": [
+    "0338_report_action_dispatches",
+    "0339_tool_read_only_hint",
+    "0340_agent_conversation_delivery",
+    "0341_agent_topics",
+    "0342_standing_instructions",
+    "0343_standing_instr_lineage",
+    "0344_company_decision_usage",
+    "0345_chat_channels",
+    "0346_session_taxonomy"
+  ],
+  "stamp": "0347_memory_signals_personal"
+}

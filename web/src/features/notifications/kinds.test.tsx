@@ -45,10 +45,10 @@ describe('KindTile', () => {
     )
     const tile = container.querySelector<HTMLElement>('[data-kind-tile]')!
     expect(tile.style.background).toBe('var(--ds-kind-plugin-soft)')
-    expect(tile.style.color).toBe('var(--ds-kind-plugin)')
+    expect(tile.style.color).toBe('var(--ds-kind-plugin-mark, var(--ds-kind-plugin))')
     const svg = tile.querySelector('svg')!
     expect(svg.getAttribute('width')).toBe('16')
-    expect(svg.querySelectorAll('path')).toHaveLength(1)
+    expect(svg.getAttribute('data-agnes-icon')).toBe('plugin')
   })
 
   it('keeps the badge and the dimmed state', () => {

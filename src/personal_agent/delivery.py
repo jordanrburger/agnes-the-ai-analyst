@@ -6,9 +6,9 @@ from datetime import UTC, datetime
 from typing import Any
 from urllib.parse import quote, urlencode, urlsplit
 
-from src.personal_agent.batches import day_start, live_reason
+from src.personal_agent import conversation
+from src.personal_agent.batches import live_reason
 from src.personal_agent.owner_reads import deps_still_valid
-from src.personal_agent.settings import setting
 
 log = logging.getLogger(__name__)
 
@@ -19,15 +19,16 @@ SUGGESTION_LABEL = "Suggested by your artifact agent: "
 SUGGESTION_MAX_CHARS = 500
 SUGGESTION_NOTE = "Open to review a draft request from your agent."
 DIGEST_TITLE = "Your artifact agent: daily digest"
+CONVERSATION_LINK_LABEL = "Open"
 LINK_REMOVED = "[link removed]"
 _LINK = re.compile(r"(?:https?://|www\.)[^\s<>()\[\]{}\"']+", re.IGNORECASE)
 
 
 def own_hosts() -> frozenset[str]:
     from app.auth.public_url import pinned_public_base_url, shareable_origin
-    from app.instance_config import artifacts_config
+    from app.instance_config import artifacts_config, artifacts_origin
 
-    hosts = {_authority(f"https://{str(artifacts_config().get('host') or '').strip()}")}
+    hosts = {_authority(artifacts_origin(str(artifacts_config().get("host") or "")))}
     for origin in (shareable_origin(), pinned_public_base_url()):
         if origin:
             hosts.add(_authority(origin))
@@ -78,7 +79,7 @@ def enqueue_pending(limit: int = DELIVER_BATCH_LIMIT) -> int:
 
 def _blocked(repo: Any, outbox_id: str, user_id: str) -> tuple[str, str] | None:
     reason = live_reason(user_id)
-    if reason in ("paused", "account_inactive"):
+    if reason in ("paused", "account_inactive", "audience"):
         return "dropped", reason
     if reason is not None:
         return "deferred", reason
@@ -143,6 +144,32 @@ def _store_inbox(row: dict[str, Any]) -> bool:
     return bool(notifications_inbox_repo().add(user_id=str(row["user_id"]), **envelope))
 
 
+def _conversation_content(row: dict[str, Any]) -> str:
+    parts = [str(row["text"])]
+    suggestion = _suggestion(row)
+    if suggestion is not None:
+        parts.append(SUGGESTION_LABEL + suggestion[0])
+    if row.get("url"):
+        parts.append(f"[{CONVERSATION_LINK_LABEL}]({row['url']})")
+    return neutralize_foreign_links("\n\n".join(parts), own_hosts())
+
+
+def _announce_conversation(row: dict[str, Any], session_id: str) -> None:
+    from app.notifications import INBOX_BODY_MAX, publish_notification
+
+    payload = {
+        "kind": "personal_agent_message",
+        "title": DIGEST_TITLE if row.get("digest_id") else INBOX_TITLE,
+        "body": str(row["text"])[:INBOX_BODY_MAX],
+        "event_key": f"personal_agent:{row['id']}",
+        "url": conversation.link(session_id),
+    }
+    try:
+        publish_notification(str(row["user_id"]), payload, inbox=False)
+    except Exception:
+        log.warning("personal agent: live notification failed", exc_info=True)
+
+
 def _announce(row: dict[str, Any]) -> None:
     from app.notifications import publish_notification
 
@@ -191,7 +218,7 @@ def _gate(repo: Any, row: dict[str, Any]) -> dict[str, Any] | None:
     user_id = str(row["user_id"])
     reason = live_reason(user_id)
     if row.get("digest_id"):
-        if reason in ("paused", "account_inactive") or (reason is None and not digest_enabled()):
+        if reason in ("paused", "account_inactive", "audience") or (reason is None and not digest_enabled()):
             _release_digest(row)
             return {"released": reason or "digest_off"}
         if reason is not None:
@@ -207,21 +234,7 @@ def _gate(repo: Any, row: dict[str, Any]) -> dict[str, Any] | None:
 
 
 def _claim_inbox(repo: Any, row: dict[str, Any]) -> dict[str, Any] | None:
-    outbox_id = str(row["id"])
-    if row.get("digest_id"):
-        if not repo.claim_destination(outbox_id, "inbox", "pending", "uncertain"):
-            return {"skipped": "claimed"}
-        return None
-    claimed = repo.claim_inbox_within_limit(
-        outbox_id,
-        str(row["user_id"]),
-        day_start(datetime.now(UTC)),
-        int(setting("max_messages_per_day")),
-    )
-    if claimed == "limit":
-        _skip_unsent(repo, row)
-        return {"dropped": "daily_limit"}
-    if claimed == "taken":
+    if not repo.claim_destination(str(row["id"]), "inbox", "pending", "uncertain"):
         return {"skipped": "claimed"}
     return None
 
@@ -236,6 +249,123 @@ def _has_external_pending(row: dict[str, Any]) -> bool:
     return row["slack_state"] == "pending" or row["telegram_state"] == "pending"
 
 
+def _covered_event_ids(repo: Any, outbox_id: str) -> list[str]:
+    intent = repo.outbox_intent(outbox_id)
+    return [str(e) for e in ((intent or {}).get("payload") or {}).get("event_ids") or []]
+
+
+def _deliver_message_inbox(repo: Any, row: dict[str, Any]) -> dict[str, Any] | None:
+    from app.notifications import inbox_envelope
+    from src.personal_agent.notices import claim_for_message
+    from src.repositories import notifications_inbox_repo
+
+    outbox_id = str(row["id"])
+    user_id = str(row["user_id"])
+    inbox_state = str(row["inbox_state"])
+    event_key = f"personal_agent:{outbox_id}"
+    stored = inbox_state == "uncertain" and repo.inbox_stored(user_id, event_key)
+    if not stored:
+        verdict = _gate(repo, row)
+        if verdict is not None:
+            return verdict
+    envelope = inbox_envelope(_inbox_payload(row))
+    if envelope is None:
+        raise ValueError("inbox envelope rejected")
+    covered = _covered_event_ids(repo, outbox_id)
+    try:
+        with repo.engine.begin() as conn:
+            if not repo.claim_destination_on(conn, outbox_id, "inbox", inbox_state, "sent"):
+                return {"skipped": "claimed"}
+            if not claim_for_message(conn, user_id, covered):
+                for destination in ("slack", "telegram") if stored else ("inbox", "slack", "telegram"):
+                    repo.set_destination_on(conn, outbox_id, destination, "skipped")
+                return {"dropped": "notified_elsewhere"}
+            fresh = False if stored else notifications_inbox_repo().add_on(conn, user_id=user_id, **envelope)
+    except Exception:
+        log.warning("personal agent: inbox write failed, will retry", exc_info=True)
+        return {"deferred": "inbox_unavailable"}
+    if fresh:
+        _announce(row)
+    return None
+
+
+def _persisted_target(row: dict[str, Any]) -> tuple[str, str] | None:
+    session_id = row.get("target_session_id")
+    if not session_id:
+        return None
+    return str(session_id), str(row.get("target_client_msg_id") or conversation.POST_KEY.format(row["id"]))
+
+
+def _choose_target(repo: Any, row: dict[str, Any]) -> tuple[str, str] | None:
+    session_id = conversation.resolve_main(str(row["user_id"]))
+    if session_id is None:
+        return None
+    key = conversation.POST_KEY.format(row["id"])
+    if repo.set_conversation_target(str(row["id"]), session_id, key):
+        return session_id, key
+    return _persisted_target(repo.get_outbox(str(row["id"])) or {})
+
+
+def _conversation_step(
+    repo: Any, row: dict[str, Any], target: tuple[str, str]
+) -> tuple[dict[str, Any] | None, dict[str, Any]]:
+    from src.personal_agent.notices import claim_for_message
+    from src.repositories import personal_agent_digests_repo
+
+    session_id, key = target
+    outbox_id = str(row["id"])
+    user_id = str(row["user_id"])
+    state = str(row["inbox_state"])
+    digest_id = row.get("digest_id")
+    if state in ("pending", "uncertain"):
+        verdict = _gate(repo, row)
+        if verdict is not None:
+            return verdict, row
+        try:
+            bound = conversation.still_bound(user_id, session_id)
+        except Exception:
+            log.warning("personal agent: conversation binding check failed, will retry", exc_info=True)
+            return {"deferred": "conversation_unavailable"}, row
+        if not bound:
+            _skip_unsent(repo, row)
+            if digest_id:
+                _release_digest(row)
+            return {"dropped": "conversation_binding"}, row
+        content = _conversation_content(row)
+        covered = [] if digest_id else _covered_event_ids(repo, outbox_id)
+        try:
+            with repo.engine.begin() as conn:
+                if not repo.claim_destination_on(conn, outbox_id, "inbox", state, "sent"):
+                    return {"skipped": "claimed"}, row
+                if not digest_id and not claim_for_message(conn, user_id, covered):
+                    for destination in ("inbox", "slack", "telegram"):
+                        repo.set_destination_on(conn, outbox_id, destination, "skipped")
+                    return {"dropped": "notified_elsewhere"}, row
+                posted = conversation.post(conn, session_id, key, content)
+                if digest_id:
+                    personal_agent_digests_repo().mark_delivered_on(conn, str(digest_id), datetime.now(UTC))
+        except Exception:
+            log.warning("personal agent: conversation write failed, will retry", exc_info=True)
+            return {"deferred": "conversation_unavailable"}, row
+        if posted.created:
+            _announce_conversation(row, session_id)
+    elif not _has_external_pending(row):
+        return {"skipped": "not_pending"}, row
+    return None, {**row, "inbox_state": "sent", "url": conversation.absolute_link(session_id)}
+
+
+def _target_for(repo: Any, row: dict[str, Any]) -> tuple[str, str] | dict[str, Any] | None:
+    target = _persisted_target(row)
+    if target is not None:
+        return target
+    if row["inbox_state"] != "pending" or not conversation.enabled():
+        return None
+    verdict = _gate(repo, row)
+    if verdict is not None:
+        return verdict
+    return _choose_target(repo, row)
+
+
 def deliver(outbox_id: str) -> dict[str, Any]:
     from src.repositories import personal_agent_batches_repo, personal_agent_digests_repo
 
@@ -244,11 +374,22 @@ def deliver(outbox_id: str) -> dict[str, Any]:
     if row is None:
         return {"skipped": "not_pending"}
     inbox_state = row["inbox_state"]
-    if inbox_state in ("pending", "uncertain"):
+    target = _target_for(repo, row)
+    if isinstance(target, dict):
+        return target
+    if target is not None:
+        verdict, row = _conversation_step(repo, row, target)
+        if verdict is not None:
+            return verdict
+    elif inbox_state in ("pending", "uncertain") and not row.get("digest_id"):
+        verdict = _deliver_message_inbox(repo, row)
+        if verdict is not None:
+            return verdict
+        row = {**row, "inbox_state": "sent"}
+    elif inbox_state in ("pending", "uncertain"):
         stored = inbox_state == "uncertain" and repo.inbox_stored(str(row["user_id"]), f"personal_agent:{outbox_id}")
         if stored:
-            if row.get("digest_id"):
-                personal_agent_digests_repo().mark_delivered(str(row["digest_id"]), datetime.now(UTC))
+            personal_agent_digests_repo().mark_delivered(str(row["digest_id"]), datetime.now(UTC))
             repo.set_destination(outbox_id, "inbox", "sent")
             row = {**row, "inbox_state": "sent"}
         else:
@@ -266,8 +407,7 @@ def deliver(outbox_id: str) -> dict[str, Any]:
                 if inbox_state == "pending":
                     repo.set_destination(outbox_id, "inbox", "pending")
                 return {"deferred": "inbox_unavailable"}
-            if row.get("digest_id"):
-                personal_agent_digests_repo().mark_delivered(str(row["digest_id"]), datetime.now(UTC))
+            personal_agent_digests_repo().mark_delivered(str(row["digest_id"]), datetime.now(UTC))
             repo.set_destination(outbox_id, "inbox", "sent")
             row = {**row, "inbox_state": "sent"}
             if fresh:

@@ -10,6 +10,8 @@ from dataclasses import dataclass, field
 from typing import Any, Final
 
 from src.scheduler import parse_duration_minutes
+from src.session_analysis.naming import NamingPolicy
+from src.session_analysis.taxonomy import DEFAULT_MATCH_THRESHOLD, DEFAULT_RETIRE_AFTER_COLD_REFITS, MatchPolicy
 
 logger = logging.getLogger(__name__)
 
@@ -1296,6 +1298,12 @@ def get_onboarding_enabled() -> bool:
     return bool(switch_value("onboarding"))
 
 
+def get_agnes_features_enabled() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value("agnes_features"))
+
+
 def get_agent_profiles_enabled() -> bool:
     """Whether the Agent profiles surface (``/agents`` builder, the
     ``/api/v1/agents*`` management + runtime API, and the ``agnes agent`` /
@@ -1860,6 +1868,32 @@ def is_safe_link_href(value: str) -> bool:
     candidate = str(value or "").translate(_URL_DROPPED).strip(_URL_EDGE_CHARS)
     match = _URL_SCHEME_RE.match(candidate)
     return match is None or match.group(0).lower() in _SAFE_LINK_SCHEMES
+
+
+def is_logo_mark_markup(value: str) -> bool:
+    text = value.lower()
+    pos = 0
+    while True:
+        while pos < len(text) and (text[pos].isspace() or text[pos] == "\ufeff"):
+            pos += 1
+        if text.startswith("<!--", pos):
+            close = text.find("-->", pos + 4)
+            after = close + 3
+        elif text.startswith("<?", pos):
+            close = text.find("?>", pos + 2)
+            after = close + 2
+        elif text.startswith("<!", pos):
+            close = text.find(">", pos)
+            bracket = text.find("[", pos, close if close >= 0 else len(text))
+            if bracket >= 0:
+                bracket_end = text.find("]", bracket)
+                close = text.find(">", bracket_end) if bracket_end >= 0 else -1
+            after = close + 1
+        else:
+            return text.startswith(("<svg", "<img"), pos)
+        if close < 0:
+            return False
+        pos = after
 
 
 def get_privacy_policy_url() -> str:
@@ -2640,6 +2674,44 @@ def get_data_apps_config() -> dict:
     return cfg
 
 
+DATA_APPS_FILES_BACKENDS: Final = ("s3", "gcs", "local")
+
+
+def data_apps_files_object_store_settings() -> dict[str, str]:
+    from app.utils import get_data_dir
+
+    def _text(name: str) -> str:
+        raw = get_value("data_apps", "object_store", name, default=None)
+        return raw.strip() if isinstance(raw, str) else ""
+
+    return {
+        "backend": _text("backend").lower() or "s3",
+        "bucket": _text("bucket"),
+        "prefix": _text("prefix"),
+        "endpoint_url": _text("endpoint_url"),
+        "region": _text("region"),
+        "root": _text("root") or str(get_data_dir() / "data-apps-files"),
+    }
+
+
+def data_apps_files_object_store_config() -> dict | None:
+    settings = data_apps_files_object_store_settings()
+    backend = settings["backend"]
+    if backend == "local":
+        return {"backend": backend, "root": settings["root"], "prefix": settings["prefix"]}
+    if backend not in DATA_APPS_FILES_BACKENDS:
+        return {"backend": backend, "prefix": settings["prefix"]}
+    if not settings["bucket"]:
+        return None
+    return {
+        "backend": backend,
+        "bucket": settings["bucket"],
+        "prefix": settings["prefix"],
+        "endpoint_url": settings["endpoint_url"] or None,
+        "region": settings["region"] or None,
+    }
+
+
 def session_cookie_domain() -> str | None:
     """``Domain`` attribute for the session cookie (``access_token``), or
     ``None`` for no ``Domain`` attribute at all — i.e. exactly today's
@@ -2733,6 +2805,20 @@ def get_metric_governance_enabled() -> bool:
 
 def get_company_decisions_enabled() -> bool:
     return feature_enabled("company_decisions", "enabled", default=False)
+
+
+def get_company_decisions_request_file_per_minute() -> int:
+    raw = get_value("company_decisions", "request_file_per_minute", default=6)
+    if not isinstance(raw, int) or isinstance(raw, bool):
+        return 6
+    return max(1, min(120, raw))
+
+
+def get_company_decisions_bundle_token_budget() -> int:
+    raw = get_value("company_decisions", "bundle_token_budget", default=4000)
+    if not isinstance(raw, int) or isinstance(raw, bool):
+        return 4000
+    return max(500, min(50000, raw))
 
 
 def get_mcp_source_url_runtime_enforce() -> bool:
@@ -3257,6 +3343,8 @@ _ARTIFACTS_LIMIT_DEFAULTS: dict[str, int] = {
     "max_filtered_runs_per_identity_per_hour": 300,
     "max_filtered_cache_bytes_per_artifact": 33554432,
     "viewer_results_per_query": 5,
+    "viewer_query_concurrency_per_reader": 4,
+    "viewer_query_concurrency_total": 8,
     # Floor under the author-set cadence: a document that could refresh every
     # second would turn every reader's tab into a query generator.
     "min_refresh_interval_s": 60,
@@ -3438,6 +3526,25 @@ def artifacts_config() -> dict:
     if cfg["external_access"] == "deny":
         cfg["default_visibility"] = "instance"
     return cfg
+
+
+def artifacts_origin(host: str | None = None) -> str:
+    from urllib.parse import urlsplit
+
+    name = str((artifacts_config().get("host") if host is None else host) or "").strip().lower().rstrip(".")
+    if not name:
+        return ""
+    if name != "localhost" and not name.endswith(".localhost"):
+        return f"https://{name}"
+    try:
+        parts = urlsplit(get_public_url())
+        port = parts.port
+    except ValueError:
+        return f"https://{name}"
+    if (parts.hostname or "").lower().rstrip(".") == name:
+        return f"https://{name}"
+    scheme = parts.scheme if parts.scheme in ("http", "https") else "https"
+    return f"{scheme}://{name}" + (f":{port}" if port else "")
 
 
 def artifact_chat_enabled() -> bool:
@@ -3622,12 +3729,17 @@ def artifacts_object_store_credential_source() -> str:
     return _ARTIFACTS_STORE_KEYLESS_SOURCES.get(backend, "not_configured")
 
 
+def _set_or_default(raw: dict, key: str, default: Any) -> Any:
+    value = raw.get(key)
+    return default if value is None else value
+
+
 def artifacts_limits() -> dict:
     raw = dict(_artifacts_section("limits", default={}) or {})
-    out: dict = {k: int(raw.get(k, d)) for k, d in _ARTIFACTS_LIMIT_DEFAULTS.items()}
+    out: dict = {k: int(_set_or_default(raw, k, d)) for k, d in _ARTIFACTS_LIMIT_DEFAULTS.items()}
     ds_raw = dict(_artifacts_section("design_systems", default={}) or {})
     out["design_systems"] = {
-        k: (list(ds_raw.get(k, d)) if isinstance(d, list) else int(ds_raw.get(k, d)))
+        k: (list if isinstance(d, list) else int)(_set_or_default(ds_raw, k, d))
         for k, d in _ARTIFACTS_DS_LIMIT_DEFAULTS.items()
     }
     return out
@@ -4075,6 +4187,48 @@ def get_session_analysis_clustering_config() -> dict | None:
 
     return resolved
 
+
+def get_session_analysis_taxonomy_policy() -> MatchPolicy:
+    raw = get_value("session_analysis", "taxonomy", "match_threshold", default=DEFAULT_MATCH_THRESHOLD)
+    try:
+        threshold = float(raw)
+    except (TypeError, ValueError):
+        threshold = DEFAULT_MATCH_THRESHOLD
+    if not math.isfinite(threshold):
+        threshold = DEFAULT_MATCH_THRESHOLD
+    retire_after = _clamped_int(
+        get_value(
+            "session_analysis", "taxonomy", "retire_after_cold_refits", default=DEFAULT_RETIRE_AFTER_COLD_REFITS
+        ),
+        default=DEFAULT_RETIRE_AFTER_COLD_REFITS,
+        lo=1,
+        hi=100,
+    )
+    return MatchPolicy(match_threshold=max(0.5, min(1.0, threshold)), retire_after_cold_refits=retire_after)
+
+
+
+def get_session_analysis_taxonomy_config() -> NamingPolicy:
+    defaults = NamingPolicy()
+
+    def _int(key: str, default: int, lo: int, hi: int) -> int:
+        return _clamped_int(get_value("session_analysis", "taxonomy", key, default=default), default=default, lo=lo, hi=hi)
+
+    def _float(key: str, default: float, lo: float, hi: float) -> float:
+        return _clamped_float(
+            get_value("session_analysis", "taxonomy", key, default=default), default=default, lo=lo, hi=hi
+        )
+
+    model = get_value("session_analysis", "taxonomy", "model", default="")
+    return NamingPolicy(
+        model=model.strip() if isinstance(model, str) else "",
+        rename_check_below=_float("rename_check_below", defaults.rename_check_below, 0.5, 1.0),
+        max_naming_calls_per_run=_int("max_naming_calls_per_run", defaults.max_naming_calls_per_run, 0, 10_000),
+        max_new_categories_per_run=_int("max_new_categories_per_run", defaults.max_new_categories_per_run, 0, 100),
+        max_new_themes_per_run=_int("max_new_themes_per_run", defaults.max_new_themes_per_run, 0, 50),
+        induction_max_topics=_int("induction_max_topics", defaults.induction_max_topics, 20, 5_000),
+        naming_backfill_threshold=_float("naming_backfill_threshold", defaults.naming_backfill_threshold, 0.0, 1.0),
+    )
 
 SESSION_ANALYSIS_FAILURE_ISSUES_BOUNDS: dict[str, tuple[int, int, int]] = {
     "min_conversations": (3, 1, 10_000),

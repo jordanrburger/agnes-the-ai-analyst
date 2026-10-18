@@ -77,7 +77,17 @@ _EXEMPT: dict[str, str] = {
         "repository is resolved; bad, expired and deleted all answer 404; served as an "
         "attachment only; audit-logged. See app/api/issues.py::download_linked_upload"
     ),
+    "/api/issue-screenshot-links/{issue_id}/{expires}/{signature}": (
+        "signed view link for a report's screenshot, carried by the operator chat mirror "
+        "to channel readers who are neither the reporter nor an admin. Admission is an "
+        "HMAC-SHA256 signature over the report and the expiry (30 days), compared in "
+        "constant time before any repository is resolved; bad, expired and deleted all "
+        "answer 404; only the stored PNG is served; audit-logged. See "
+        "app/api/issues.py::view_linked_screenshot"
+    ),
     "/api/version": "build/version info — public, no secrets (app/api/health.py)",
+    "/api/auth/login-options": "signed-out sign-in page data — offered providers and branding, no secrets (app/api/login_options.py)",
+    "/api/setup/install": "signed-out /setup page data — server URL, version and CLI profile name; the setup script only for a signed-in caller (app/api/setup_install.py)",
     "/api/sync/status": (
         "public sync-in-flight probe used by the host auto-upgrade cron to avoid "
         "killing a running extractor mid-flight; documented no-auth-by-design in "

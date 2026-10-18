@@ -53,6 +53,7 @@ from __future__ import annotations
 import logging
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
+from dataclasses import replace
 from datetime import datetime
 from typing import Any
 
@@ -66,6 +67,8 @@ from app.auth.dependencies import get_current_user
 from app.services.journey import mark_journey
 from app.services.library_sharing import (
     SHAREABLE_TYPES,
+    admin_added_group_ids,
+    approval_gated,
     artifact_audience,
     current_share_group_ids,
     is_shareable,
@@ -410,8 +413,22 @@ def _require_owned(resource_type: str, resource_id: str, user: dict) -> None:
     owner = resolve_owner(resource_type, resource_id)
     if owner is None:
         raise HTTPException(status_code=404, detail="resource_not_found")
-    if owner != user["id"] and not is_user_admin(user["id"]):
+    if (
+        owner != user["id"]
+        and not is_user_admin(user["id"])
+        and not _is_data_app_collaborator(resource_type, resource_id, user)
+    ):
         raise HTTPException(status_code=404, detail="resource_not_found")
+
+
+def _is_data_app_collaborator(resource_type: str, resource_id: str, user: dict) -> bool:
+    if resource_type != "data_app":
+        return False
+    from app.auth.data_app_viewer import is_data_app_collaborator
+    from src.repositories import data_apps_repo
+
+    row = data_apps_repo().get_by_slug(resource_id)
+    return row is not None and is_data_app_collaborator(user["id"], row)
 
 
 @router.get("/groups", response_model=list[ShareTargetResponse])
@@ -425,13 +442,21 @@ async def list_share_targets(user: dict = Depends(get_current_user)):
     return [t.as_dict() for t in share_targets(user["id"], is_admin=admin)]
 
 
-def _locked_groups(resource_type: str, group_ids: set[str], user: dict) -> list[dict[str, str]] | None:
+def _locked_groups(
+    resource_type: str, resource_id: str, group_ids: set[str], user: dict
+) -> list[dict[str, str]] | None:
     from src.repositories import user_groups_repo
 
-    outside = group_ids - shareable_group_ids(user["id"], is_admin=is_user_admin(user["id"]))
+    is_admin = is_user_admin(user["id"])
+    outside = group_ids - shareable_group_ids(user["id"], is_admin=is_admin)
+    if not is_admin:
+        outside |= group_ids & admin_added_group_ids(resource_type, resource_id)
     repo = user_groups_repo()
     out: list[dict[str, str]] = []
     for gid in sorted(outside):
+        if gid == EVERYONE_TARGET_ID:
+            out.append({"group_id": gid, "name": "Everyone"})
+            continue
         row = repo.get(gid)
         out.append({"group_id": gid, "name": (row or {}).get("name") or gid})
     return out
@@ -455,8 +480,8 @@ async def get_share_state(
         "pending_group_ids": sorted(pending_share_group_ids(resource_type, resource_id)),
         "levels": _artifact_levels(resource_id) if resource_type == "artifact" else None,
         "users": _share_users(resource_id) if resource_type == "artifact" else None,
-        "declined": unseen_declines(resource_type, resource_id) if resource_type == "agent" else None,
-        "locked_groups": _locked_groups(resource_type, granted, user),
+        "declined": unseen_declines(resource_type, resource_id) if approval_gated(resource_type, resource_id) else None,
+        "locked_groups": _locked_groups(resource_type, resource_id, granted, user),
     }
 
 
@@ -486,6 +511,10 @@ async def mark_share_declines_seen(
         from app.services.agent_share_notify import sync_owner_declines
 
         sync_owner_declines(resource_id)
+    elif count and approval_gated(resource_type, resource_id):
+        from app.services.agent_share_notify import sync_template_declines
+
+        sync_template_declines(resource_id)
     if count:
         log_safe(
             user_id=user["id"],
@@ -809,6 +838,8 @@ def _validate_and_write_shares(
             is_admin=admin,
         )
     except ValueError as e:
+        if str(e) == "agent_not_ready":
+            raise HTTPException(status_code=409, detail="agent_not_ready") from e
         # Stable machine token: the caller asked for a group they may not
         # share into. 403 (not 404) — the item itself is theirs.
         raise HTTPException(status_code=403, detail=str(e)) from e
@@ -966,7 +997,8 @@ def _validate_and_write_artifact_shares(
                 )
             if user_grants is not None:
                 diff = repo.replace_user_grants(conn, resource_id, user_grants, actor_id=user["id"])
-                record_share_events(conn, resource_id, diff, user)
+                share_events, agent_notices = record_share_events(conn, resource_id, diff, user)
+                diff = replace(diff, share_events=share_events, agent_notices=agent_notices)
                 follow_recipients(conn, resource_id, diff, user)
             repo.bump_share_generation(conn, resource_id)
     except ValueError as e:
@@ -1020,7 +1052,8 @@ def add_artifact_user_grant(
         _guard_artifact_audience(artifact_id, None, grants)
         with repo.engine.begin() as conn:
             diff = repo.replace_user_grants(conn, artifact_id, grants, actor_id=actor["id"])
-            record_share_events(conn, artifact_id, diff, actor)
+            share_events, agent_notices = record_share_events(conn, artifact_id, diff, actor)
+            diff = replace(diff, share_events=share_events, agent_notices=agent_notices)
             follow_recipients(conn, artifact_id, diff, actor)
             repo.bump_share_generation(conn, artifact_id)
             if in_transaction is not None:
@@ -1217,7 +1250,7 @@ async def put_share_state(
         # deferred review is released here, before anybody in those groups can
         # install it. No-op for every other resource type and for an entity
         # that was never deferred (Devin Review on #2434).
-        if resource_type == "store_entity":
+        if resource_type == "store_entity" and (not approval_gated(resource_type, resource_id) or result["added"]):
             from app.api.store import release_deferred_review
 
             try:
@@ -1233,6 +1266,10 @@ async def put_share_state(
         from app.services.agent_share_notify import sync_owner_declines
 
         sync_owner_declines(resource_id)
+    elif approval_gated(resource_type, resource_id):
+        from app.services.agent_share_notify import sync_template_declines
+
+        sync_template_declines(resource_id)
     levels = _artifact_levels(resource_id) if resource_type == "artifact" else None
     users = _share_users(resource_id) if resource_type == "artifact" else None
     if resource_type == "artifact":

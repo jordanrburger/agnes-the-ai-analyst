@@ -254,6 +254,7 @@ class ChatMessageFeedbackPgRepository:
         clauses = [
             "f.updated_at >= :since",
             "f.updated_at < :until",
+            "cs.channel_thread_id IS NULL",
             "lower(cs.user_email) <> ALL(:system_emails)",
             "NOT EXISTS (SELECT 1 FROM users u WHERE u.email = cs.user_email AND u.kind = :system_kind)",
         ]
