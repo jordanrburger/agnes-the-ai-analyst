@@ -10,6 +10,7 @@ from dataclasses import dataclass, field
 from typing import Any, Final
 
 from src.scheduler import parse_duration_minutes
+from src.session_analysis.naming import NamingPolicy
 from src.session_analysis.taxonomy import DEFAULT_MATCH_THRESHOLD, DEFAULT_RETIRE_AFTER_COLD_REFITS, MatchPolicy
 
 logger = logging.getLogger(__name__)
@@ -2806,6 +2807,13 @@ def get_company_decisions_enabled() -> bool:
     return feature_enabled("company_decisions", "enabled", default=False)
 
 
+def get_company_decisions_request_file_per_minute() -> int:
+    raw = get_value("company_decisions", "request_file_per_minute", default=6)
+    if not isinstance(raw, int) or isinstance(raw, bool):
+        return 6
+    return max(1, min(120, raw))
+
+
 def get_company_decisions_bundle_token_budget() -> int:
     raw = get_value("company_decisions", "bundle_token_budget", default=4000)
     if not isinstance(raw, int) or isinstance(raw, bool):
@@ -4198,6 +4206,29 @@ def get_session_analysis_taxonomy_policy() -> MatchPolicy:
     )
     return MatchPolicy(match_threshold=max(0.5, min(1.0, threshold)), retire_after_cold_refits=retire_after)
 
+
+
+def get_session_analysis_taxonomy_config() -> NamingPolicy:
+    defaults = NamingPolicy()
+
+    def _int(key: str, default: int, lo: int, hi: int) -> int:
+        return _clamped_int(get_value("session_analysis", "taxonomy", key, default=default), default=default, lo=lo, hi=hi)
+
+    def _float(key: str, default: float, lo: float, hi: float) -> float:
+        return _clamped_float(
+            get_value("session_analysis", "taxonomy", key, default=default), default=default, lo=lo, hi=hi
+        )
+
+    model = get_value("session_analysis", "taxonomy", "model", default="")
+    return NamingPolicy(
+        model=model.strip() if isinstance(model, str) else "",
+        rename_check_below=_float("rename_check_below", defaults.rename_check_below, 0.5, 1.0),
+        max_naming_calls_per_run=_int("max_naming_calls_per_run", defaults.max_naming_calls_per_run, 0, 10_000),
+        max_new_categories_per_run=_int("max_new_categories_per_run", defaults.max_new_categories_per_run, 0, 100),
+        max_new_themes_per_run=_int("max_new_themes_per_run", defaults.max_new_themes_per_run, 0, 50),
+        induction_max_topics=_int("induction_max_topics", defaults.induction_max_topics, 20, 5_000),
+        naming_backfill_threshold=_float("naming_backfill_threshold", defaults.naming_backfill_threshold, 0.0, 1.0),
+    )
 
 SESSION_ANALYSIS_FAILURE_ISSUES_BOUNDS: dict[str, tuple[int, int, int]] = {
     "min_conversations": (3, 1, 10_000),

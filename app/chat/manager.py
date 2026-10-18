@@ -431,6 +431,9 @@ def _agent_uses_git_broker(agent_id: object) -> bool:
     return agent_has_git_credential(agent_id)
 
 
+_ENGINE_RETIRE_MAX_FAILURES = 3
+
+
 #: Sentinel for ``LiveSession.native_exec_fingerprint`` before the first
 #: turn boundary has established a baseline — distinct from every real
 #: fingerprint (``None`` included, which means "no profile / no override").
@@ -1012,6 +1015,7 @@ class LiveSession:
     #: turn-targeted cancel and the one-delegation-per-turn budget key on the
     #: head; emptied whenever the runner is replaced (``_install_runner``).
     turns_undone: deque[str] = field(default_factory=deque)
+    completed_turn_seen: bool = False
     owner_generation: int | None = None
     owner_renewed_at: float = 0.0
     durable_turns: set[str] = field(default_factory=set)
@@ -1552,6 +1556,7 @@ class ChatManager:
         # ``chat_sessions.relay_protocol_version`` column, kept around as
         # belt-and-suspenders (AC-G-resume-legacy).
         self._known_protocol_sessions: set[str] = set()
+        self._engine_retire_failures: dict[str, int] = {}
         self._revocation_checked: dict[str, float] = {}
         # Per-chat_id session lock (Critical-1 fix, wave-2F task 5
         # hardening) — one per chat_id, created on first use. Guards
@@ -2152,6 +2157,8 @@ class ChatManager:
         error the turn itself reported.
         """
         turn_id = turn_id if turn_id is not None else _executing_turn_id(live)
+        if frame.get("type") == "done":
+            live.completed_turn_seen = True
         self._end_standing_capture(live.chat_id, turn_id)
         # Taken off the session BEFORE the span bookkeeping, which returns
         # early when there is no span to end: a run whose span never opened
@@ -3308,11 +3315,12 @@ class ChatManager:
                 if not time_due and (live is not None or session.sandbox_id is not None):
                     time_due = (datetime.now(UTC) - started).total_seconds() > seconds_cap
             tools_due = False
-            if live is not None and live.tool_set_fingerprint is not None:
+            if live is not None:
                 current_tools = _current_tool_fingerprint()
                 tools_due = (
                     current_tools is not None
                     and live.tool_set_fingerprint != current_tools
+                    and (live.tool_set_fingerprint is not None or live.completed_turn_seen)
                     and bool(live.sinks)
                     and not live.turns_undone
                 )
@@ -3334,6 +3342,19 @@ class ChatManager:
                         )
                         return False
                     await asyncio.to_thread(self._repo.clear_sandbox_ref, chat_id)
+            retire = getattr(self._provider, "retire_sandbox", None)
+            if retire is not None:
+                try:
+                    await retire(chat_id=chat_id)
+                    self._engine_retire_failures.pop(chat_id, None)
+                except Exception:
+                    failures = self._engine_retire_failures.get(chat_id, 0) + 1
+                    logger.warning("segment renewal: retiring the engine sandbox of %s failed", chat_id, exc_info=True)
+                    if failures >= _ENGINE_RETIRE_MAX_FAILURES:
+                        logger.warning("segment renewal: giving up retiring the engine sandbox of %s", chat_id)
+                        self._engine_retire_failures.pop(chat_id, None)
+                    else:
+                        self._engine_retire_failures[chat_id] = failures
             await asyncio.to_thread(agent_conversation_repo().start_segment, chat_id, total)
             write_audit(
                 user_email=session.user_email,
@@ -4584,7 +4605,7 @@ class ChatManager:
             # "never turned" — see _last_turn_marker's docstring.
             live.turn_id = self._last_turn_marker(chat_id)
             live.standing_instructions_version = standing_version
-            live.tool_set_fingerprint = tool_fingerprint
+            live.tool_set_fingerprint = None if chat_id in self._engine_retire_failures else tool_fingerprint
             if not channel_seat:
                 await turn_record.on_spawn(live, session, materialized=True)
             await self._durable.adopt(live)

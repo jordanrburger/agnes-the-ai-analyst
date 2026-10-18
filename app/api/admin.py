@@ -4956,6 +4956,63 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                         "is retired. Until then it is dormant and can come back. Clamped 1-100."
                     ),
                 },
+                "model": {
+                    "kind": "string",
+                    "default": "",
+                    "hint": (
+                        "Model that names Conversation Topics and groups them into Conversation Categories "
+                        "and Themes. Blank uses session_analysis.model, then the ai: block's model. "
+                        "Read on every naming run."
+                    ),
+                },
+                "rename_check_below": {
+                    "kind": "float",
+                    "default": 0.92,
+                    "hint": (
+                        "When a named Conversation Topic's centroid has moved below this cosine from where it "
+                        "was named, the next naming run asks whether the name still fits. Clamped 0.5-1.0."
+                    ),
+                },
+                "max_naming_calls_per_run": {
+                    "kind": "int",
+                    "default": 200,
+                    "hint": (
+                        "Most LLM calls one naming run makes. Conversation Topics over the cap wait for the "
+                        "next run. 0 names nothing. Clamped 0-10000."
+                    ),
+                },
+                "max_new_categories_per_run": {
+                    "kind": "int",
+                    "default": 3,
+                    "hint": (
+                        "Most new Conversation Categories one naming run may add. A proposal over the cap goes "
+                        "to the closest existing Category. Clamped 0-100. Does not limit the first grouping."
+                    ),
+                },
+                "max_new_themes_per_run": {
+                    "kind": "int",
+                    "default": 1,
+                    "hint": (
+                        "Most new Conversation Themes one naming run may add. A proposal over the cap goes to "
+                        "the closest existing Theme. Clamped 0-50. Does not limit the first grouping."
+                    ),
+                },
+                "induction_max_topics": {
+                    "kind": "int",
+                    "default": 400,
+                    "hint": (
+                        "Most Conversation Topics sent in one grouping call. Above it, Topics are grouped in "
+                        "batches of similar Topics, then the batches' Categories are reconciled. Clamped 20-5000."
+                    ),
+                },
+                "naming_backfill_threshold": {
+                    "kind": "float",
+                    "default": 0.10,
+                    "hint": (
+                        "While more than this share of analysed conversations still lack a current embedding, "
+                        "naming waits and the previous names stay. Clamped 0.0-1.0."
+                    ),
+                },
             },
         },
         "failure_issues": {
@@ -5014,6 +5071,14 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "Largest size, in tokens (about four characters each), of the decisions file delivered "
                 "to an agent. Between 500 and 50000. Decisions that do not fit are listed by title, then "
                 "counted. Applies to the next sync or chat session, no restart."
+            ),
+        },
+        "request_file_per_minute": {
+            "kind": "int",
+            "default": 6,
+            "hint": (
+                "How many decision requests one person (or their agents) may file a minute. "
+                "Between 1 and 120. Applies at once, no restart."
             ),
         },
     },

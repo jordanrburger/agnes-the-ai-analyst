@@ -18077,6 +18077,167 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/decision-requests": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Decision Requests
+         * @description List decision requests: `mine` (filed or voted on, drafts included), `routed` (in domains you decide for) or `all` (admins).
+         *
+         *     Without `status`, `mine` lists open requests and drafts, and the other scopes list open requests. An agent or
+         *     connector credential sees only its person's own requests in domains it can reach.
+         */
+        get: operations["list_decision_requests_api_decision_requests_get"];
+        put?: never;
+        /**
+         * File Decision Request
+         * @description Ask for a company decision. A person's request opens and goes to the people who decide for its domain.
+         *
+         *     An open request for the same question gets your vote instead (`outcome: voted`). Filed by an agent or a
+         *     connector, the request is a draft that only your person sees until they confirm it. `open_question_id`
+         *     (admins) files it from an Open Knowledge Question.
+         */
+        post: operations["file_decision_request_api_decision_requests_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/decision-requests/{request_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Decision Request
+         * @description Read one decision request. A request you cannot see answers 404.
+         */
+        get: operations["get_decision_request_api_decision_requests__request_id__get"];
+        put?: never;
+        post?: never;
+        /**
+         * Discard Decision Request
+         * @description Discard a decision request your agent drafted. Only a draft can be discarded.
+         */
+        delete: operations["discard_decision_request_api_decision_requests__request_id__delete"];
+        options?: never;
+        head?: never;
+        /**
+         * Update Decision Request
+         * @description Edit an open request's context or readings (its requester), or move it to another domain (owners of both domains).
+         */
+        patch: operations["update_decision_request_api_decision_requests__request_id__patch"];
+        trace?: never;
+    };
+    "/api/decision-requests/{request_id}/confirmation": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Confirm Decision Request
+         * @description Confirm a decision request your agent drafted. It opens, or adds your vote to an open request for the same question.
+         */
+        post: operations["confirm_decision_request_api_decision_requests__request_id__confirmation_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/decision-requests/{request_id}/decision": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Decide Decision Request
+         * @description Answer a request with a company decision: record a new one, or link an active one (`link_decision_id`).
+         *
+         *     A decision recorded for another decider stays pending, and the request stays open until they confirm it.
+         */
+        post: operations["decide_decision_request_api_decision_requests__request_id__decision_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/decision-requests/{request_id}/declination": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Decline Decision Request
+         * @description Close a request without a decision, saying why (for example "no decision needed" or "not ours").
+         */
+        post: operations["decline_decision_request_api_decision_requests__request_id__declination_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/decision-requests/{request_id}/votes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Vote Decision Request
+         * @description Add your vote to an open decision request you can see. Voting twice changes nothing.
+         */
+        post: operations["vote_decision_request_api_decision_requests__request_id__votes_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/decision-requests/{request_id}/withdrawal": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Withdraw Decision Request
+         * @description Withdraw an open request you filed. Admins can withdraw any request.
+         */
+        post: operations["withdraw_decision_request_api_decision_requests__request_id__withdrawal_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/decisions": {
         parameters: {
             query?: never;
@@ -21950,9 +22111,10 @@ export interface paths {
          * @description Open knowledge questions: what people needed the organisation to have decided, and it had not.
          *
          *     Each question gathers the `knowledge_missing` memory signals whose wording matches once case and spacing are
-         *     ignored, most-asked first. An answered or dismissed
+         *     ignored, most-asked first. An answered, dismissed or decided
          *     question is open again (`reopened`) when a conversation the decision did not consider asks it. Pass
-         *     `include_decided=true` to list answered and dismissed questions too. Admin only.
+         *     `include_decided=true` to list answered, dismissed and decided questions too. A decided question names the
+         *     company decision that answered it (`decision_id`, `decision_title`). Admin only.
          */
         get: operations["list_memory_open_questions_api_memory_open_questions_get"];
         put?: never;
@@ -33579,7 +33741,7 @@ export interface components {
             /** Slug */
             slug: string;
             /** Tabs */
-            tabs: "about"[];
+            tabs: ("about" | "schedules" | "instructions")[];
         };
         /** AgentPostBody */
         AgentPostBody: {
@@ -38686,6 +38848,8 @@ export interface components {
         };
         /** CompanyDecisionIn */
         CompanyDecisionIn: {
+            /** Contradicted Item Ids */
+            contradicted_item_ids?: string[];
             /** Decided At */
             decided_at?: string | null;
             /** Decided By User Id */
@@ -41319,6 +41483,148 @@ export interface components {
             updated_at: string;
             /** Version Number */
             version_number?: number | null;
+        };
+        /** DecisionReading */
+        DecisionReading: {
+            /** Implies */
+            implies?: string | null;
+            /** Label */
+            label: string;
+            /** Statement */
+            statement: string;
+        };
+        /** DecisionRequestCloseIn */
+        DecisionRequestCloseIn: {
+            /** Note */
+            note: string;
+        };
+        /** DecisionRequestDecideIn */
+        DecisionRequestDecideIn: {
+            /** Contradicted Item Ids */
+            contradicted_item_ids?: string[];
+            /** Decided At */
+            decided_at?: string | null;
+            /** Decided By User Id */
+            decided_by_user_id?: string | null;
+            /** Link Decision Id */
+            link_decision_id?: string | null;
+            /** Rationale */
+            rationale?: string | null;
+            /** Review By */
+            review_by?: string | null;
+            /** Source Refs */
+            source_refs?: components["schemas"]["CompanyDecisionSourceRef"][];
+            /** Statement */
+            statement?: string | null;
+            /** Title */
+            title?: string | null;
+        };
+        /** DecisionRequestDecidedOut */
+        DecisionRequestDecidedOut: {
+            /** Decision Id */
+            decision_id: string;
+            /** Decision Status */
+            decision_status: string;
+            request: components["schemas"]["DecisionRequestOut"];
+        };
+        /** DecisionRequestFiledOut */
+        DecisionRequestFiledOut: {
+            /**
+             * Outcome
+             * @enum {string}
+             */
+            outcome: "created" | "voted" | "already_voted" | "drafted";
+            request: components["schemas"]["DecisionRequestOut"];
+        };
+        /** DecisionRequestIn */
+        DecisionRequestIn: {
+            /** Context */
+            context?: string | null;
+            /** Domain Id */
+            domain_id?: string | null;
+            /** Open Question Id */
+            open_question_id?: string | null;
+            /** Question */
+            question?: string | null;
+            /** Readings */
+            readings?: components["schemas"]["DecisionReading"][];
+            /** Review Decision Id */
+            review_decision_id?: string | null;
+        };
+        /** DecisionRequestListOut */
+        DecisionRequestListOut: {
+            /** Has More */
+            has_more: boolean;
+            /** Items */
+            items: components["schemas"]["DecisionRequestOut"][];
+        };
+        /** DecisionRequestOut */
+        DecisionRequestOut: {
+            /** Can Confirm */
+            can_confirm: boolean;
+            /** Can Decide */
+            can_decide: boolean;
+            /** Can Withdraw */
+            can_withdraw: boolean;
+            /** Close Note */
+            close_note: string | null;
+            /** Closed At */
+            closed_at: string | null;
+            /** Closed By */
+            closed_by: string | null;
+            /** Confirmed At */
+            confirmed_at: string | null;
+            /** Context */
+            context: string | null;
+            /** Decided At */
+            decided_at: string | null;
+            decision: components["schemas"]["CompanyDecisionRef"] | null;
+            /** Decision Id */
+            decision_id: string | null;
+            /** Domain Id */
+            domain_id: string | null;
+            /** Id */
+            id: string;
+            /** Linked By */
+            linked_by: string | null;
+            /** Origin */
+            origin: string;
+            /** Origin Ref */
+            origin_ref: string | null;
+            /** Pending Decision Id */
+            pending_decision_id: string | null;
+            /** Question */
+            question: string;
+            /** Readings */
+            readings: {
+                [key: string]: unknown;
+            }[];
+            /**
+             * Requested At
+             * Format: date-time
+             */
+            requested_at: string;
+            /** Requested By */
+            requested_by: string | null;
+            /** Requested Via */
+            requested_via: string;
+            /** Status */
+            status: string;
+            /** Unowned */
+            unowned: boolean;
+            /** Voted */
+            voted: boolean;
+            /** Votes */
+            votes: number;
+        };
+        /** DecisionRequestPatch */
+        DecisionRequestPatch: {
+            /** Context */
+            context?: string | null;
+            /** Domain Id */
+            domain_id?: string | null;
+            /** Readings */
+            readings?: components["schemas"]["DecisionReading"][] | null;
         };
         /** DecisionSource */
         DecisionSource: {
@@ -49205,6 +49511,10 @@ export interface components {
             decided_at: string | null;
             /** Decided By */
             decided_by: string | null;
+            /** Decision Id */
+            decision_id: string | null;
+            /** Decision Title */
+            decision_title: string | null;
             /** Distinct Users */
             distinct_users: number;
             /** First Seen At */
@@ -49225,7 +49535,7 @@ export interface components {
              * Status
              * @enum {string}
              */
-            status: "open" | "answered" | "dismissed";
+            status: "open" | "answered" | "dismissed" | "decided";
             /** Subject */
             subject: string;
         };
@@ -94502,6 +94812,497 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_decision_requests_api_decision_requests_get: {
+        parameters: {
+            query?: {
+                scope?: "mine" | "routed" | "all";
+                status?: ("draft" | "open" | "decided" | "declined" | "withdrawn" | "all") | null;
+                domain_id?: string | null;
+                q?: string | null;
+                limit?: number;
+                offset?: number;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DecisionRequestListOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    file_decision_request_api_decision_requests_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DecisionRequestIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DecisionRequestFiledOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_decision_request_api_decision_requests__request_id__get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                request_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DecisionRequestOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    discard_decision_request_api_decision_requests__request_id__delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                request_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    update_decision_request_api_decision_requests__request_id__patch: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                request_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DecisionRequestPatch"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DecisionRequestOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    confirm_decision_request_api_decision_requests__request_id__confirmation_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                request_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DecisionRequestFiledOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    decide_decision_request_api_decision_requests__request_id__decision_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                request_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DecisionRequestDecideIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DecisionRequestDecidedOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    decline_decision_request_api_decision_requests__request_id__declination_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                request_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DecisionRequestCloseIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DecisionRequestOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    vote_decision_request_api_decision_requests__request_id__votes_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                request_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DecisionRequestOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    withdraw_decision_request_api_decision_requests__request_id__withdrawal_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                request_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DecisionRequestCloseIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DecisionRequestOut"];
                 };
             };
             /** @description Not authenticated */

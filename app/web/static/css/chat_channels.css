@@ -87,6 +87,13 @@
   background: var(--ds-surface-dim);
 }
 
+.cc-threads-title {
+  margin: 0 0 8px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ds-text-muted);
+}
+
 .cc-new-thread {
   display: flex;
   gap: 6px;
@@ -248,6 +255,31 @@
   flex-direction: column;
   gap: 2px;
   min-width: 0;
+}
+
+.cc-msg.is-new {
+  background: var(--ds-state-selected-bg);
+  border-radius: var(--ds-radius-btn);
+  box-shadow: -3px 0 0 var(--ds-primary);
+  transition: background 600ms ease, box-shadow 600ms ease;
+}
+
+.cc-new-divider {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  list-style: none;
+  color: var(--ds-primary);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.cc-new-divider::before,
+.cc-new-divider::after {
+  content: "";
+  flex: 1;
+  height: 1px;
+  background: var(--ds-primary);
 }
 
 .cc-msg-meta {

@@ -1,6 +1,6 @@
 ---
 title: Team channels with a shared agent
-summary: Talk with one agent together, in lasting threads, using only data every member may read.
+summary: Talk with one agent together, in lasting team topics, using only data every member may read.
 section: Building with Agnes
 order: 14
 requires: chat_channels
@@ -8,15 +8,15 @@ requires: chat_channels
 
 ## What a channel is
 
-A **channel** is a conversation space that belongs to a team rather than to one person. It has members, one shared agent, a fixed set of data and several lasting **threads**, one for each matter: "Q4 pricing", "Weekly numbers". Every member reads every thread and people talk to each other freely in it. The agent answers only when someone **@mentions** it, and only a member who may already run that agent privately can do that. The others still take part in the conversation, and the agent reads what they wrote.
+A **channel** is a conversation space that belongs to a team rather than to one person. It has members, one shared agent, a fixed set of data and several lasting **team topics**, one for each matter: "Q4 pricing", "Weekly numbers". Every member reads every team topic and people talk to each other freely in it. The agent answers only when someone **@mentions** it, and only a member who may already run that agent privately can do that. The others still take part in the conversation, and the agent reads what they wrote.
 
 Private conversations are never merged into a channel, and sharing an agent keeps meaning "you may run it privately".
 
 ## Finding and reading your channels
 
-Your channels are listed under their agent in the **Agents** section of the navigation, in a **Channels** group, each marked with a channel icon and with a dot while it holds messages you have not read. **New channel** in the group's header starts a channel with that agent. An agent you only meet through a channel appears there with just that group: being in a channel never lets you run the agent yourself, and gives you no private conversation or topics with it. If you may run the agent anyway, its name opens your private conversation with it; if you may not, the name is only a label. Open a channel to see its threads on the left, the open ones first and the closed ones behind **Closed threads**, and the selected thread on the right. A code block in an answer, such as the list of sources it used, wraps inside the message instead of running past the edge of the screen. Any member can start a thread, rename it, close it when its matter is done and reopen it.
+Your channels have a section of their own in the navigation, **Channels**, separate from **Agents** and from your chats. Each row reads `# name`, with the agent's name as secondary text ("with Cost agent"), and has a dot while it holds messages you have not read. **New channel** in the section's header starts a channel; the **New channel with this agent** button that appears on an agent's row when you point at it starts one with that agent, if the agent may be used in channels. Being in a channel never lets you run its agent yourself, and gives you no private conversation or topics with it: an agent you only meet through a channel does not appear under **Agents** at all, unless you may run it. Open a channel to see its **Team topics** list, the open ones first and the done ones behind **Done team topics**, together with the conversation of the selected team topic. A code block in an answer, such as the list of sources it used, wraps inside the message instead of running past the edge of the screen. Any member can start a team topic, rename it, mark it done when its matter is finished and reopen it. Marking done asks you to confirm because it applies to everyone in the channel, not only to you.
 
-A message counts as read only once it is on your screen while the tab is in front of you, and the dot only counts threads you can currently open: if you lose access to part of the channel's data, or the channel is sealed, its dot and its history disappear for you. When you join a channel, everything said before is already counted as read.
+A message counts as read only once it is on your screen while the tab is in front of you, and the dot only counts team topics you can currently open: if you lose access to part of the channel's data, or the channel is sealed, its dot and its history disappear for you. When you join a channel, everything said before is already counted as read. When you open a topic that held unread messages from other people, a **New** divider marks the first of them and those messages stay highlighted for a few seconds, even though they are marked read as you see them.
 
 New messages appear by themselves, but not instantly: Agnes checks for them every few seconds while the tab is in front of you and every fifteen seconds while it is in the background, and straight away when you come back to it. So a message from a colleague, or the moment someone else asks the agent a question, can show up about three seconds late, or up to fifteen when you were away from the tab.
 
@@ -24,7 +24,7 @@ New messages appear by themselves, but not instantly: Agnes checks for them ever
 
 Write a message and send it with the **Send** button or Ctrl or Cmd with Enter. To ask the agent, switch on the **Ask** switch under the message box, which carries the agent's name, or write its @name in the message. Writing the @name always asks the agent, whatever the switch says. The switch is greyed out, with the reason, when you cannot run the agent, when it is answering, when the channel is paused or sealed, or when the agent's owner no longer allows it in channels.
 
-While the agent works, the thread says who asked and that an answer is on its way; the person who asked, and the channel's owners and managers, can stop it. If something refuses the question, for example because the agent is busy, your message is still posted and the page tells you what was refused. It never sends your message a second time by itself.
+While the agent works, the team topic says who asked and that an answer is on its way; the person who asked, and the channel's owners and managers, can stop it. If something refuses the question, for example because the agent is busy, your message is still posted and the page tells you what was refused. It never sends your message a second time by itself.
 
 ## The data a channel uses
 
@@ -41,7 +41,7 @@ The agent never uses memory, personal notes, standing instructions, connections 
 | Create a channel at [New channel](/channels/new) | Anyone with chat access who can run the agent, once the agent's owner has allowed it in channels |
 | Rename, add or remove members, archive | Owners and managers |
 | Change a role | Owners |
-| Open a thread, post, close or reopen a thread | Any member |
+| Open a team topic, post, mark a team topic done or reopen it | Any member |
 | @mention the agent | Members who may run the agent |
 | Erase the channel | Owners and admins |
 
@@ -51,13 +51,13 @@ The agent's owner decides whether the agent may take part at all: allowing it pe
 
 ## How an answer arrives
 
-The agent answers one question at a time in a thread. While it works the thread shows that it is answering and nothing else: nothing is streamed. When it finishes, Agnes checks the answer against the members as they are at that moment, and only then does the answer appear as a message. If a member was removed or lost access while it worked, the answer is dropped and the thread says so without showing any of it. Whoever @mentioned the agent pays for the answer, and a second @mention while it is answering is refused with a clear message; the message itself is kept. In a channel the agent can only read data: it can run queries, look up tables, metrics, documentation and the collections the channel covers, and nothing else. If this instance runs the agent on a chat engine that cannot keep it to those reads, @mentioning it is refused with `channel_engine_unsupported`, and with `channel_tools_unavailable` while the engine's tool broker is switched off.
+The agent answers one question at a time in a team topic. While it works the team topic shows that it is answering and nothing else: nothing is streamed. When it finishes, Agnes checks the answer against the members as they are at that moment, and only then does the answer appear as a message. If a member was removed or lost access while it worked, the answer is dropped and the thread says so without showing any of it. Whoever @mentioned the agent pays for the answer, and a second @mention while it is answering is refused with a clear message; the message itself is kept. In a channel the agent can only read data: it can run queries, look up tables, metrics, documentation and the collections the channel covers, and nothing else. If this instance runs the agent on a chat engine that cannot keep it to those reads, @mentioning it is refused with `channel_engine_unsupported`, and with `channel_tools_unavailable` while the engine's tool broker is switched off.
 
 ## Creating and managing a channel
 
 Open [New channel](/channels/new), choose the agent, name the channel and tick the data it may use. Only agents you may run and whose owner allows channels are offered, and only data both you and the agent can read, without row-level or per-document restrictions. The data cannot be changed afterwards: for different data, create a new channel.
 
-In a private conversation with one of your own agents, **Schedules** in the conversation's header opens that agent's schedules.
+In a private conversation with one of your own agents, choose the agent's name in the header to open the agent panel; its **Schedules** tab lists that agent's schedules.
 
 A channel's **Settings** page, opened from the channel, lists its members and the fixed data. Owners and managers add people by email, remove them, rename the channel and archive it; only owners change a role or erase the channel. Anyone can leave a channel from there; the last owner has to name another owner first.
 

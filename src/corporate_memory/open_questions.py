@@ -10,7 +10,7 @@ from typing import Any
 from src.corporate_memory.explicit_capture import prepare_statement
 from src.repositories import memory_open_questions_repo, memory_signals_repo
 from src.repositories.improvement_proposals_pg import normalise_statement
-from src.repositories.memory_open_questions_pg import QUESTION_ANSWERED, QUESTION_DISMISSED
+from src.repositories.memory_open_questions_pg import QUESTION_ANSWERED, QUESTION_DECIDED, QUESTION_DISMISSED
 from src.repositories.memory_signals_pg import ORIGIN_OPEN_QUESTION
 from src.session_analysis.record import SIGNALS_PROMPT_VERSION
 
@@ -41,6 +41,7 @@ class OpenQuestion:
     decided_at: datetime | None = None
     answer_signal_id: str | None = None
     note: str | None = None
+    decision_id: str | None = None
 
 
 def _question(row: dict[str, Any]) -> OpenQuestion:
@@ -62,6 +63,7 @@ def _question(row: dict[str, Any]) -> OpenQuestion:
         decided_at=row["decided_at"],
         answer_signal_id=row["answer_signal_id"],
         note=row["note"],
+        decision_id=row.get("decision_id"),
     )
 
 
@@ -77,6 +79,10 @@ def _find(question_id: str) -> OpenQuestion:
     if not rows:
         raise OpenQuestionError("question_not_found", 404)
     return _question(rows[0])
+
+
+def find_open_question(question_id: str) -> OpenQuestion:
+    return _find(question_id)
 
 
 def _threads(question: OpenQuestion) -> list[str]:
@@ -144,6 +150,8 @@ def answer_open_question(question_id: str, *, answer: str, actor_id: str) -> Ope
 
 def dismiss_open_question(question_id: str, *, actor_id: str, note: str | None) -> OpenQuestion:
     question = _find(question_id)
+    if question.status == QUESTION_DECIDED:
+        raise OpenQuestionError("question_decided", 409)
     return _decide(
         question,
         status=QUESTION_DISMISSED,

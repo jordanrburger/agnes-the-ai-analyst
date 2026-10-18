@@ -1,9 +1,7 @@
-import { Button } from '@keboola/design'
-import { ActorHeader, FactList, ReadMore, ResourceChip, type Fact } from '../../patterns'
-import { LogoOrMonogram } from '../../patterns/LogoOrMonogram'
+import { FactList, ReadMore, ResourceChip, type Fact } from '../../patterns'
 import type { ResourceKind } from '../../patterns/ResourceChip'
 import type { AgentPanel } from '../../features/agent-panel/api'
-import { openEndedLine, otherChannelsLine, relationLine } from '../../features/agent-panel/model'
+import { openEndedLine, otherChannelsLine } from '../../features/agent-panel/model'
 
 type Area = NonNullable<AgentPanel['reach']>['areas'][number]
 
@@ -132,34 +130,10 @@ export function aboutFacts(panel: AgentPanel): Fact[] {
   return facts
 }
 
-function Links({ panel }: { panel: AgentPanel }) {
-  if (!panel.builder_path && !panel.personal_settings_path) return null
-  return (
-    <div className="tw:flex tw:flex-wrap tw:gap-2 tw:mt-4">
-      {panel.builder_path ? (
-        <Button asChild variant="secondary" size="small">
-          <a href={panel.builder_path}>Open in the agent builder</a>
-        </Button>
-      ) : null}
-      {panel.personal_settings_path ? (
-        <Button asChild variant="secondary" size="small">
-          <a href={panel.personal_settings_path}>Personal agent settings</a>
-        </Button>
-      ) : null}
-    </div>
-  )
-}
-
 export function AboutTab({ panel }: { panel: AgentPanel }) {
   return (
     <div className="tw:flex tw:flex-col tw:gap-4">
-      <ActorHeader
-        face={<LogoOrMonogram name={panel.name} seed={panel.agent_id} size={36} />}
-        name={panel.name}
-        meta={[relationLine(panel)]}
-      />
       <FactList facts={aboutFacts(panel)} layout="columns" />
-      <Links panel={panel} />
     </div>
   )
 }

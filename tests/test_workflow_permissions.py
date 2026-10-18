@@ -25,13 +25,13 @@ def test_release_workflow_publishes_only_from_the_build_job() -> None:
     workflow = _load(WORKFLOWS_DIR / "release.yml")
     assert workflow["permissions"] == {"contents": "read"}
     jobs = workflow["jobs"]
-    assert jobs["build-and-push"]["permissions"] == {"contents": "write", "packages": "write"}
+    assert jobs["build-and-push"]["permissions"] == {"contents": "write", "packages": "write", "id-token": "write"}
     for name, job in jobs.items():
         if name == "build-and-push":
             continue
         granted = job.get("permissions", workflow["permissions"])
         writes = {scope for scope, level in granted.items() if level == "write"}
         if name == "rollback-on-smoke-fail":
-            assert writes == {"packages", "issues"}
+            assert writes == {"packages", "issues", "id-token"}
         else:
             assert not writes, f"release.yml job {name} must not hold write scopes: {writes}"

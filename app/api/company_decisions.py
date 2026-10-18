@@ -58,6 +58,7 @@ class CompanyDecisionIn(BaseModel):
     decided_at: datetime | None = None
     review_by: date | None = None
     source_refs: list[CompanyDecisionSourceRef] = Field(default_factory=list, max_length=20)
+    contradicted_item_ids: list[str] = Field(default_factory=list, max_length=20)
 
     @field_validator("title")
     @classmethod
