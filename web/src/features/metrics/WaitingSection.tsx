@@ -33,11 +33,17 @@ export function WaitingSection({
   const [note, setNote] = useState('')
   const resolve = useMutation({
     mutationFn: (report: Report) => client.resolveReport(report.id, note.trim() || null),
-    onSuccess: () => {
+    onSuccess: (_, report) => {
       toast('Report resolved.', 'success')
       setResolving(null)
       setNote('')
-      void queryClient.invalidateQueries({ queryKey: ['metrics', 'waiting', waiting.metric_id] })
+      const key = ['metrics', 'waiting', waiting.metric_id]
+      queryClient.setQueryData<MetricWaiting | null>(key, (current) =>
+        current
+          ? { ...current, reports: current.reports.filter((r) => r.id !== report.id) }
+          : current,
+      )
+      void queryClient.invalidateQueries({ queryKey: key })
     },
     onError: () => toast('Could not resolve this report. Reload the page and try again.', 'error'),
   })
