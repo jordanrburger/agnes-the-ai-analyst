@@ -43,7 +43,7 @@ def _upload(seeded_app, cid: str, filename: str, content: bytes, ctype: str):
 def test_library_page_renders_with_collections(seeded_app):
     c = seeded_app["client"]
     _create(seeded_app, "LibraryUI Demo")
-    r = c.get("/library", headers=_auth(seeded_app["admin_token"]))
+    r = c.get("/_legacy/library", headers=_auth(seeded_app["admin_token"]))
     assert r.status_code == 200
     # /library is now the unified Library surface (the renamed /artefacts), not
     # the old "Your collections" list page it replaced.
@@ -58,7 +58,7 @@ def test_library_has_no_agent_affordance(seeded_app):
     a "Build an agent" entry.
     """
     c = seeded_app["client"]
-    r = c.get("/library", headers=_auth(seeded_app["admin_token"]))
+    r = c.get("/_legacy/library", headers=_auth(seeded_app["admin_token"]))
     assert r.status_code == 200
     assert ">Build an agent<" in r.text
     assert 'href="/agents?from_template=1"' in r.text
@@ -96,7 +96,7 @@ def test_library_definitions_counts_are_singular_for_one(seeded_app):
     """
     _seed_definitions(metrics=1, terms=1)
     c = seeded_app["client"]
-    r = c.get("/library", headers=_auth(seeded_app["admin_token"]))
+    r = c.get("/_legacy/library", headers=_auth(seeded_app["admin_token"]))
     assert r.status_code == 200
     counts = r.text.split('class="lib-defs__counts"', 1)[1].split("</span>", 1)[0]
     assert "1 metric," in counts
@@ -113,7 +113,7 @@ def test_library_definitions_are_labeled_in_plain_words(seeded_app):
     carries the admin link on every page, and that one is correct."""
     _seed_definitions()
     c = seeded_app["client"]
-    r = c.get("/library", headers=_auth(seeded_app["admin_token"]))
+    r = c.get("/_legacy/library", headers=_auth(seeded_app["admin_token"]))
     assert r.status_code == 200
     block = r.text.split('id="lib-defs"', 1)[1].split("</div>", 1)[0]
     assert "Definitions" in block
@@ -143,7 +143,7 @@ def test_library_definitions_are_not_at_the_tail_of_an_unbounded_list(seeded_app
     for i in range(6):
         _create(seeded_app, f"Filler {i}")
     c = seeded_app["client"]
-    r = c.get("/library", headers=_auth(seeded_app["admin_token"]))
+    r = c.get("/_legacy/library", headers=_auth(seeded_app["admin_token"]))
     assert r.status_code == 200
     body = r.text
     defs_at = body.index('id="lib-defs"')
@@ -175,7 +175,7 @@ def test_library_filter_is_disabled_when_there_is_nothing_to_filter(seeded_app):
     not built at all rather than built empty.
     """
     c = seeded_app["client"]
-    r = c.get("/library", headers=_auth(seeded_app["admin_token"]))
+    r = c.get("/_legacy/library", headers=_auth(seeded_app["admin_token"]))
     assert r.status_code == 200
     btn = r.text.split('id="lib-filter-btn"', 1)[1].split(">", 1)[0]
     assert "disabled" in btn
@@ -194,7 +194,7 @@ def test_library_filter_is_live_once_a_facet_exists(seeded_app):
     assert _upload(seeded_app, cid, "a.csv", b"x,y\n1,2\n", "text/csv").status_code in (200, 201)
     assert _upload(seeded_app, cid, "b.md", b"# note\n", "text/markdown").status_code in (200, 201)
     c = seeded_app["client"]
-    r = c.get("/library", headers=_auth(seeded_app["admin_token"]))
+    r = c.get("/_legacy/library", headers=_auth(seeded_app["admin_token"]))
     assert r.status_code == 200
     btn = r.text.split('id="lib-filter-btn"', 1)[1].split(">", 1)[0]
     assert "disabled" not in btn
@@ -222,7 +222,7 @@ def test_library_detail_404_for_non_member(seeded_app):
 def test_library_lists_only_accessible(seeded_app):
     c = seeded_app["client"]
     _create(seeded_app, "Hidden From Analyst")
-    r = c.get("/library", headers=_auth(seeded_app["analyst_token"]))
+    r = c.get("/_legacy/library", headers=_auth(seeded_app["analyst_token"]))
     assert r.status_code == 200
     # analyst1 has no grants → no rows for it, but the page still renders
     assert "Hidden From Analyst" not in r.text
@@ -290,7 +290,7 @@ def test_library_admin_sees_every_collection_labeling_the_ungranted_ones(seeded_
 
     # A non-admin with the shared grant sees exactly the 2 they were
     # granted — never the 3 truly-ungranted ones.
-    analyst_body = c.get("/library", headers=_auth(seeded_app["analyst_token"])).text
+    analyst_body = c.get("/_legacy/library", headers=_auth(seeded_app["analyst_token"])).text
     for col in shared_cols:
         assert col["name"] in analyst_body
     for col in private_cols:
@@ -300,7 +300,7 @@ def test_library_admin_sees_every_collection_labeling_the_ungranted_ones(seeded_
     # An admin sees all 5 — the 2 reached through the shared group like any
     # other grant (unlabeled), and the 3 reached only via admin authority
     # (labeled).
-    admin_body = c.get("/library", headers=_auth(seeded_app["admin_token"])).text
+    admin_body = c.get("/_legacy/library", headers=_auth(seeded_app["admin_token"])).text
     for col in shared_cols + private_cols:
         assert col["name"] in admin_body
     # Twice per row (the `data-meta` attribute and the visible name-desc
@@ -321,7 +321,7 @@ def test_single_file_artefact_presents_as_file(seeded_app, monkeypatch):
     col = _create(seeded_app, "Solo Upload")
     _upload(seeded_app, col["id"], "report.pdf", b"%PDF-1.4 x", "application/pdf")
 
-    lst = c.get("/library", headers=_auth(seeded_app["admin_token"])).text
+    lst = c.get("/_legacy/library", headers=_auth(seeded_app["admin_token"])).text
     assert "Solo Upload" in lst  # the typed name is the title
     assert "report.pdf" in lst  # filename is surfaced in the meta
     assert _DOC_GLYPH in lst  # single-document glyph
@@ -344,7 +344,7 @@ def test_multi_file_artefact_presents_as_collection(seeded_app, monkeypatch):
     _upload(seeded_app, col["id"], "a.txt", b"aaa", "text/plain")
     _upload(seeded_app, col["id"], "b.txt", b"bbb", "text/plain")
 
-    lst = c.get("/library", headers=_auth(seeded_app["admin_token"])).text
+    lst = c.get("/_legacy/library", headers=_auth(seeded_app["admin_token"])).text
     assert "2 files" in lst
     assert _FOLDER_GLYPH in lst  # folder glyph — the row is a drop target
 
@@ -365,7 +365,7 @@ def test_single_file_artefacts_with_same_filename_keep_distinct_names(seeded_app
     _upload(seeded_app, a["id"], "logo.png", b"\x89PNG\r\n\x1a\n x", "image/png")
     _upload(seeded_app, b["id"], "logo.png", b"\x89PNG\r\n\x1a\n x", "image/png")
 
-    lst = c.get("/library", headers=_auth(seeded_app["admin_token"])).text
+    lst = c.get("/_legacy/library", headers=_auth(seeded_app["admin_token"])).text
     assert "First Report" in lst
     assert "Second Report" in lst
 
@@ -454,7 +454,7 @@ def test_library_available_grant_reads_in_stack_and_offers_no_toggle(seeded_app,
     _grant_package(conn, slug="avail-pkg", name="Offered Package", user_id="analyst1", requirement="available")
     conn.close()
 
-    body = seeded_app["client"].get("/library", headers=_auth(seeded_app["analyst_token"])).text
+    body = seeded_app["client"].get("/_legacy/library", headers=_auth(seeded_app["analyst_token"])).text
     row = _row_for(body, "Offered Package")
     # Same pill as the required tier — deliberately. See LOCKED_TOOLTIP above.
     assert "Agents can query this" in row
@@ -489,7 +489,7 @@ def test_library_available_grant_classic_is_not_claimed_in_stack(seeded_app, mon
     )
     conn.close()
 
-    body = seeded_app["client"].get("/library", headers=_auth(seeded_app["analyst_token"])).text
+    body = seeded_app["client"].get("/_legacy/library", headers=_auth(seeded_app["analyst_token"])).text
     row = _row_for(body, "Classic Offered Package")
     assert 'data-stack="available"' in row, "unsubscribed available must filter as addable, not in-stack"
     assert 'data-stack-badge="' not in row or "In stack" not in row.split("data-add-to-stack")[0], (
@@ -513,7 +513,7 @@ def test_library_available_grant_classic_is_not_claimed_in_stack(seeded_app, mon
         [pkg_id],
     )
     conn.close()
-    body = seeded_app["client"].get("/library", headers=_auth(seeded_app["analyst_token"])).text
+    body = seeded_app["client"].get("/_legacy/library", headers=_auth(seeded_app["analyst_token"])).text
     row = _row_for(body, "Classic Offered Package")
     assert 'data-stack="in_stack"' in row
     # Classic (opt-in) mode: the caller subscribed, and under classic that is
@@ -569,7 +569,7 @@ def test_library_lists_granted_curated_plugins(seeded_app):
     )
     conn.close()
 
-    body = seeded_app["client"].get("/library", headers=_auth(seeded_app["analyst_token"])).text
+    body = seeded_app["client"].get("/_legacy/library", headers=_auth(seeded_app["analyst_token"])).text
     assert "granted-plugin" in body, "granted curated plugin missing from the Library"
     row = _row_for(body, "granted-plugin")
     # Granted at the `available` tier and never subscribed, so the grant is
@@ -644,7 +644,7 @@ def test_library_plugin_stack_state_tracks_subscription_not_the_grant(seeded_app
 
     # Eligible, not subscribed → addable, and the row names the endpoint the
     # kind-agnostic toggle POSTs to.
-    row = _row_for(c.get("/library", headers=hdr).text, "optional-plugin")
+    row = _row_for(c.get("/_legacy/library", headers=hdr).text, "optional-plugin")
     assert 'data-stack="available"' in row
     assert "data-add-to-stack" in row
     assert endpoint in row
@@ -652,7 +652,7 @@ def test_library_plugin_stack_state_tracks_subscription_not_the_grant(seeded_app
 
     # Subscribed → in stack, and REMOVABLE: the subscription is the caller's own.
     assert c.post(endpoint, headers=hdr).status_code == 200
-    row = _row_for(c.get("/library", headers=hdr).text, "optional-plugin")
+    row = _row_for(c.get("/_legacy/library", headers=hdr).text, "optional-plugin")
     assert 'data-stack="in_stack"' in row
     assert "data-remove-from-stack" in row
     assert "lib-instack--locked" not in row
@@ -660,7 +660,7 @@ def test_library_plugin_stack_state_tracks_subscription_not_the_grant(seeded_app
 
     # …and unsubscribing returns it to addable rather than stranding the pill.
     assert c.delete(endpoint, headers=hdr).status_code == 204
-    row = _row_for(c.get("/library", headers=hdr).text, "optional-plugin")
+    row = _row_for(c.get("/_legacy/library", headers=hdr).text, "optional-plugin")
     assert "data-add-to-stack" in row
 
 
@@ -679,7 +679,7 @@ def test_library_required_plugin_grant_is_locked_in_stack(seeded_app):
     )
     conn.close()
 
-    row = _row_for(c.get("/library", headers=hdr).text, "mandated-plugin")
+    row = _row_for(c.get("/_legacy/library", headers=hdr).text, "mandated-plugin")
     assert 'data-stack="in_stack"' in row
     assert "lib-instack--locked" in row
     assert LOCKED_TOOLTIP in row
@@ -707,7 +707,7 @@ def test_library_plugin_stack_state_agrees_with_marketplace_items(seeded_app):
     def _both() -> tuple[bool, bool]:
         items = c.get("/api/marketplace/items", params={"tab": "curated"}, headers=hdr).json()["items"]
         api = next(i["installed"] for i in items if i["id"] == "curated-agree-mp/agree-plugin")
-        library = 'data-stack="in_stack"' in _row_for(c.get("/library", headers=hdr).text, "agree-plugin")
+        library = 'data-stack="in_stack"' in _row_for(c.get("/_legacy/library", headers=hdr).text, "agree-plugin")
         return api, library
 
     api, library = _both()
@@ -724,14 +724,14 @@ def test_library_own_artefact_keeps_a_real_stack_toggle(seeded_app):
     c = seeded_app["client"]
     col = _create(seeded_app, "Toggleable Artifact")
 
-    row = _row_for(c.get("/library", headers=_auth(seeded_app["admin_token"])).text, "Toggleable Artifact")
+    row = _row_for(c.get("/_legacy/library", headers=_auth(seeded_app["admin_token"])).text, "Toggleable Artifact")
     assert "data-add-to-stack" in row  # not yet added
     assert "lib-instack--locked" not in row
 
     r = c.post(f"/api/stack/artefacts/{col['id']}", headers=_auth(seeded_app["admin_token"]))
     assert r.status_code in (200, 201), r.text
 
-    row = _row_for(c.get("/library", headers=_auth(seeded_app["admin_token"])).text, "Toggleable Artifact")
+    row = _row_for(c.get("/_legacy/library", headers=_auth(seeded_app["admin_token"])).text, "Toggleable Artifact")
     assert "data-remove-from-stack" in row  # …and removable once added
     assert "lib-instack--fixed" not in row
     assert "lib-instack--locked" not in row
@@ -757,7 +757,7 @@ def _seed_app(seeded_app, slug: str, name: str, monkeypatch):
 
 def test_library_lists_a_hosted_data_app(seeded_app, monkeypatch):
     _seed_app(seeded_app, "libapp", "Library App Demo", monkeypatch)
-    r = seeded_app["client"].get("/library", headers=_auth(seeded_app["admin_token"]))
+    r = seeded_app["client"].get("/_legacy/library", headers=_auth(seeded_app["admin_token"]))
     assert r.status_code == 200
     assert "Library App Demo" in r.text, "an owned data app must appear in the Library"
     assert "/apps/detail/libapp" in r.text, "the row must link to the app's detail page"
@@ -765,7 +765,7 @@ def test_library_lists_a_hosted_data_app(seeded_app, monkeypatch):
 
 def test_library_data_app_row_carries_the_app_glyph(seeded_app, monkeypatch):
     _seed_app(seeded_app, "glyphapp", "Glyph App", monkeypatch)
-    r = seeded_app["client"].get("/library", headers=_auth(seeded_app["admin_token"]))
+    r = seeded_app["client"].get("/_legacy/library", headers=_auth(seeded_app["admin_token"]))
     assert _APP_GLYPH in r.text, "data-app rows should not borrow the doc/plugin glyph"
 
 
@@ -773,7 +773,7 @@ def test_library_hides_data_apps_when_the_feature_is_off(seeded_app, monkeypatch
     """A row linking to a 404 is worse than no row."""
     _seed_app(seeded_app, "offapp", "Disabled App", monkeypatch)
     monkeypatch.setenv("AGNES_DATA_APPS_ENABLED", "false")
-    r = seeded_app["client"].get("/library", headers=_auth(seeded_app["admin_token"]))
+    r = seeded_app["client"].get("/_legacy/library", headers=_auth(seeded_app["admin_token"]))
     assert "Disabled App" not in r.text
 
 
@@ -791,7 +791,7 @@ def test_library_excludes_drafts(seeded_app, monkeypatch):
         branch="wip",
         owner_user_id="admin1",
     )
-    r = seeded_app["client"].get("/library", headers=_auth(seeded_app["admin_token"]))
+    r = seeded_app["client"].get("/_legacy/library", headers=_auth(seeded_app["admin_token"]))
     assert "Parent App" in r.text
     assert "parentapp--wip" not in r.text
 
@@ -812,7 +812,7 @@ def test_library_does_not_give_an_admin_every_app_in_the_instance(seeded_app, mo
     users_repo().create(id="someone_else", email="someone.else@test.com", name="Someone Else")
     data_apps_repo().create(slug="notyours", name="Not Your App", owner_user_id="someone_else")
 
-    r = seeded_app["client"].get("/library", headers=_auth(seeded_app["admin_token"]))
+    r = seeded_app["client"].get("/_legacy/library", headers=_auth(seeded_app["admin_token"]))
     assert r.status_code == 200
     assert "Not Your App" not in r.text, "an admin must not see another user's app in their own Library"
 
@@ -833,7 +833,7 @@ def test_library_data_app_row_shows_the_admins_description_override(seeded_app, 
     repo.update(repo.get_by_slug("overapp")["id"], description="Synced upstream text")
     repo.set_description_override("overapp", "The wording the admin chose")
 
-    r = seeded_app["client"].get("/library", headers=_auth(seeded_app["admin_token"]))
+    r = seeded_app["client"].get("/_legacy/library", headers=_auth(seeded_app["admin_token"]))
     assert r.status_code == 200
     assert "The wording the admin chose" in r.text
     assert "Synced upstream text" not in r.text
@@ -851,7 +851,7 @@ def test_library_own_data_app_row_carries_the_share_control(seeded_app, monkeypa
     would be read by nothing.
     """
     _seed_app(seeded_app, "shareapp", "Shareable App", monkeypatch)
-    r = seeded_app["client"].get("/library", headers=_auth(seeded_app["admin_token"]))
+    r = seeded_app["client"].get("/_legacy/library", headers=_auth(seeded_app["admin_token"]))
     assert r.status_code == 200
 
     row_at = r.text.index('data-item-id="shareapp"')
@@ -956,7 +956,7 @@ def test_granted_row_names_the_group_that_brought_it(seeded_app):
     )
     conn.close()
 
-    body = seeded_app["client"].get("/library", headers=_auth(seeded_app["analyst_token"])).text
+    body = seeded_app["client"].get("/_legacy/library", headers=_auth(seeded_app["analyst_token"])).text
     row = _row_for(body, "Finance Core")
     assert LOCKED_TOOLTIP in row
     assert "You have it because you are in Finance team." in row
@@ -987,7 +987,7 @@ def test_two_granting_groups_are_both_named(seeded_app):
     )
     conn.close()
 
-    body = seeded_app["client"].get("/library", headers=_auth(seeded_app["analyst_token"])).text
+    body = seeded_app["client"].get("/_legacy/library", headers=_auth(seeded_app["analyst_token"])).text
     row = _row_for(body, "Dual Granted")
     assert "You have it because you are in Analysts and Ops." in row
 
@@ -1012,7 +1012,7 @@ def test_reason_clause_never_takes_the_row_down(seeded_app, monkeypatch):
         raise RuntimeError("groups repo down")
 
     monkeypatch.setattr(StackResolver, "granting_groups", _explode)
-    resp = seeded_app["client"].get("/library", headers=_auth(seeded_app["analyst_token"]))
+    resp = seeded_app["client"].get("/_legacy/library", headers=_auth(seeded_app["analyst_token"]))
     assert resp.status_code == 200
     row = _row_for(resp.text, "Still Renders")
     assert LOCKED_TOOLTIP in row
@@ -1038,7 +1038,7 @@ def test_the_definitions_glyph_is_in_both_sources():
 def test_definitions_link_avoids_a_tab_with_nothing_in_it(seeded_app):
     _seed_definitions(metrics=0, terms=3)
     c = seeded_app["client"]
-    r = c.get("/library", headers=_auth(seeded_app["admin_token"]))
+    r = c.get("/_legacy/library", headers=_auth(seeded_app["admin_token"]))
     assert r.status_code == 200
     assert 'href="/semantic-layer?tab=all_glossary"' in r.text
     assert 'href="/semantic-layer?tab=all_metrics"' not in r.text
@@ -1060,7 +1060,7 @@ def test_one_unreadable_count_does_not_erase_the_definitions_row(seeded_app, mon
     monkeypatch.setattr(router, "metric_repo", _boom)
 
     c = seeded_app["client"]
-    r = c.get("/library", headers=_auth(seeded_app["admin_token"]))
+    r = c.get("/_legacy/library", headers=_auth(seeded_app["admin_token"]))
     assert r.status_code == 200
     assert "glossary term" in r.text, "a failed metric read must not take the glossary count down with it"
     assert "3 glossary term" in r.text

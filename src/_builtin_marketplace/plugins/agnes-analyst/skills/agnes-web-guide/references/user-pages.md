@@ -24,11 +24,10 @@ user sees there, and when to send them.
   their band. **Switch on:** the Library holds only the user's files,
   generated outputs, collections and hosted data apps; the other kinds live
   on the three named pages below, and an old `/library?section=…` link
-  forwards to the right one. Either way: an *Agents use it* toggle narrows
-  the list to what they subscribed to, the *Not added yet* filter (in the
-  Filter menu) shows what they could add, and each row's *Add to my agents*
-  button subscribes it. The *+ Add*
-  menu is for creating things — build a skill/plugin/agent template, new
+  forwards to the right one. Either way: the *Agents use it* filter (in the
+  Filter menu) narrows the list to *Added*, *Always on* or *Not added*, and
+  each row's *Add* button subscribes it. The *+ Add*
+  menu is for creating things — build a skill or plugin, new
   data package (admin), upload a file. Rows open detail pages:
   a collection at `/library/{slug}`, a single file at
   `/library/{slug}/f/{file_id}`, a table at `/catalog/t/{table_id}`

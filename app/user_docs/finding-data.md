@@ -9,12 +9,15 @@ The [Library](/library) is where you see everything your agents can draw on: dat
 
 ## The Library in one minute
 
-Open [Library](/library). It has two tabs:
+Open [Library](/library). It opens on **Overview**: one search across everything, a note when a connection needs you to sign in, a short list of skills your team uses that your agents don't have yet, and one card per kind summarising what you can use. The other tabs list one kind each:
 
-- **Knowledge**: what {{ brand }} *knows*. That means data packages, recipes, your files and artifacts, memory domains and, if your instance has them turned on, hosted apps and the tables those apps collect.
-- **Capabilities**: what your agents can *do*. That means skills, plugins and connections to other systems (see [Skills and plugins](/documentation/skills-and-plugins)).
+- **Skills**: skills and plugins (see [Skills and plugins](/documentation/skills-and-plugins)).
+- **Data**: data packages, recipes and, if your instance has them turned on, the tables hosted apps collect.
+- **Files**: your files and folders, and artifacts shared with you.
+- **Apps**: hosted apps, if your instance has them turned on.
+- **Connections**: connections to other systems.
 
-Use the search box to find something by name or description. Open the **Filter** menu to narrow the list by type or source. Every row opens a detail page.
+Tabs you have nothing in are hidden. **Definitions**, beside the tabs, opens the organization's metrics and glossary. Use the search box to find something by name or description, and the **Filter** menu to narrow the list. Click a row to open its details beside the list: what it is, who owns it, who it is shared with, which of your agents use it, and its actions.
 
 Search queries for document content and unified knowledge search can contain up to 2,000 characters. If a query is longer, shorten it before retrying; the API rejects it with a validation error.
 
@@ -22,15 +25,18 @@ Some instances give data packages and memory their own pages. [Data packages](/d
 
 ### What the Library rows mean
 
-Each row says whether your agents can use it:
+Each row says whether your agents use it:
 
 | The row shows | What it means |
 |---|---|
-| **Agents can query this** | Governed data your agents can already query. |
-| **Agents can use this** | Something already in use by your agents. Hover it to get a **Remove** option. |
-| **Add to my agents** | You can reach this, but your agents won't use it until you click the button. |
+| **Always on** | Your agents use it and you can't turn it off, for example a data package your admin requires. |
+| **Added** | You added it, so your agents can use it. Click it to remove it again. |
+| **Add** | You can reach this, but your agents won't use it until you add it. |
+| **Sign in needed** | A connection that acts as you. Sign in from its details before your agents can use it. |
 
-The set of things your agents can use is sometimes called your **stack**, and the CLI's `agnes stack` commands use that word. To see only what's in it, turn on the **Agents use it** toggle. To see only what you could still add, open **Filter** and choose **Not added yet**.
+Each agent uses only what you attach to it in the agent's settings; the details of an item list the agents that use it under **Used by**.
+
+The set of things your agents can use is sometimes called your **stack**, and the CLI's `agnes stack` commands use that word. To see only what's in it, open **Filter** and choose **Agents use it**.
 
 Your admin decides which data you can reach. You decide what your agents do with it.
 
@@ -38,7 +44,7 @@ Your admin decides which data you can reach. You decide what your agents do with
 
 Admins don't hand out tables one by one. They group tables into **data packages**, such as "Sales", "Finance" or "Web analytics", and grant each package to one or more groups. If a package is granted to one of your groups, you can use it.
 
-On most instances, a granted package is ready to use straight away. Its row says **Agents can query this** and there is nothing to click. Some instances are set up so that you add a granted package yourself. In that case the row shows **Add to my agents**. Click it, and your next session picks the package up.
+On most instances, a granted package is ready to use straight away. Its row says **Always on** and there is nothing to click. Some instances are set up so that you add a granted package yourself. In that case the row shows **Add**. Click it, and your next session picks the package up.
 
 Open a package to see:
 

@@ -14821,7 +14821,7 @@ function _addConnectAction(wrap, result) {
   if (!target || !head || head.querySelector(".cloud-chat-tool-connect")) return;
   const link = document.createElement("a");
   link.className = "cloud-chat-tool-connect";
-  link.href = "/me/connections?source=" + encodeURIComponent(target.sourceId);
+  link.href = "/library?view=connections&sel=" + encodeURIComponent("mcp_source:" + target.sourceId);
   link.target = "_blank";
   link.rel = "noopener";
   link.textContent = "Connect " + target.label;
@@ -15186,7 +15186,7 @@ function _islandStepOutcome(tool, args, result, isError) {
     resultNode,
     inputNodes,
     errorText: errorText || undefined,
-    connect: target ? { label: `Connect ${target.label}`, href: `/me/connections?source=${encodeURIComponent(target.sourceId)}` } : undefined,
+    connect: target ? { label: `Connect ${target.label}`, href: `/library?view=connections&sel=${encodeURIComponent("mcp_source:" + target.sourceId)}` } : undefined,
   };
 }
 

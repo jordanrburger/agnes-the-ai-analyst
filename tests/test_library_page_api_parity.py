@@ -128,7 +128,7 @@ def client(tmp_path, monkeypatch, seeded_app):
 @pytest.mark.parametrize("uid", sorted(_ROLES))
 def test_page_renders_the_same_rows_as_before_the_extraction(client, seeded_app, uid):
     token_key = _ROLES[uid]
-    html = client.get("/library", headers={"Authorization": f"Bearer {seeded_app[token_key]}"}).text
+    html = client.get("/_legacy/library", headers={"Authorization": f"Bearer {seeded_app[token_key]}"}).text
     current = normalized_rows(html)
     with open(FIXTURE_DIR / f"{uid}.json") as f:
         before = json.load(f)
@@ -138,7 +138,7 @@ def test_page_renders_the_same_rows_as_before_the_extraction(client, seeded_app,
 @pytest.mark.parametrize("uid", sorted(_ROLES))
 def test_page_rows_equal_an_independently_built_model(client, seeded_app, uid):
     token_key = _ROLES[uid]
-    html = client.get("/library", headers={"Authorization": f"Bearer {seeded_app[token_key]}"}).text
+    html = client.get("/_legacy/library", headers={"Authorization": f"Bearer {seeded_app[token_key]}"}).text
     page_ids = set(_ROW_ID_RE.findall(html))
     assert page_ids, f"expected at least one rendered row for {uid}"
 
