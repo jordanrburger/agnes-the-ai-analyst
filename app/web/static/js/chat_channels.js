@@ -1193,16 +1193,27 @@
         return true;
       });
       S.channelReady = channelP;
-      const threadsP = loadThreads(tok);
+      let threadsError = null;
+      const threadsP = loadThreads(tok).catch((err) => {
+        threadsError = err;
+        return false;
+      });
+      const reportThreadsError = () => {
+        if (!threadsError || !freshChannel(tok) || handleLock(threadsError)) return;
+        setText(el("cc-thread-error"), "Could not load team topics. Try again.");
+        scheduleList();
+      };
       loadMembers(tok);
       if (preferThreadId) {
         const selectP = selectThread(preferThreadId, true, prefetchedThread);
         const [channelOk, loaded] = await Promise.all([channelP, threadsP, selectP]);
+        reportThreadsError();
         if (!channelOk || !loaded) return;
         scheduleList();
         return;
       }
       const [channelOk, loaded] = await Promise.all([channelP, threadsP]);
+      reportThreadsError();
       if (!channelOk || !loaded) return;
       scheduleList();
       const pick = S.threads.length ? S.threads[0].id : null;
@@ -1213,7 +1224,7 @@
       }
     } catch (err) {
       if (!freshChannel(tok)) return;
-      clearChildren(el("cc-messages"));
+      resetThreadState();
       showFailure(err);
     }
   }
