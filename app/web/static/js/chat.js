@@ -847,14 +847,24 @@ function _moveComposerDraft(fromChatId, toChatId) {
   if (draft) _saveComposerDraft(draft, toChatId);
 }
 
+let _linkedQuestionPending = "";
+
+function _withLinkedQuestion(question, draft) {
+  if (!draft || draft.includes(question)) return draft || question;
+  return `${question}\n\n${draft}`;
+}
+
 function _switchComposerDraft(toChatId) {
   const toKey = toChatId && !_unsentChats.has(toChatId) ? toChatId : null;
   if (toKey === _composerDraftOwner) return;
   const ta = $("chat-input");
-  if (ta) _saveComposerDraft(ta.value, _composerDraftOwner);
+  const question = _linkedQuestionPending;
+  _linkedQuestionPending = "";
+  const keepQuestion = !!(ta && question && ta.value.trim() === question.trim());
+  if (ta && !keepQuestion) _saveComposerDraft(ta.value, _composerDraftOwner);
   _composerDraftOwner = toKey;
   if (!ta) return;
-  ta.value = _readComposerDraft();
+  ta.value = keepQuestion ? _withLinkedQuestion(question, _readComposerDraft()) : _readComposerDraft();
   autosizeComposer();
 }
 
@@ -925,11 +935,16 @@ if (_initialSessionId) {
   const _draftTa = $("chat-input");
   const _savedDraft = _readComposerDraft();
   const _linkedQuestion = new URLSearchParams(window.location.search).get("q");
+  _linkedQuestionPending = _linkedQuestion || "";
   if (_draftTa && _savedDraft && _draftTa.value) {
     if (!_draftTa.value.includes(_savedDraft.trim())) _draftTa.value += `\n\n${_savedDraft}`;
   } else if (_draftTa && _savedDraft && !_linkedQuestion) {
     _draftTa.value = _savedDraft;
     queueMicrotask(autosizeComposer); // deferred for the reason given just above
+  } else if (_draftTa && _savedDraft && _composerDraftOwner) {
+    _draftTa.value = _withLinkedQuestion(_linkedQuestion, _savedDraft);
+    _linkedQuestionPending = "";
+    queueMicrotask(autosizeComposer);
   }
 }
 
@@ -21610,6 +21625,8 @@ if (_recoveredDraftAttachments.length) {
   const _composer = $("chat-input");
   if (_seededQ && _composer && !_composer.value) {
     fillComposer(_seededQ);
+  } else if (_seededQ && _composer && _linkedQuestionPending === "" && !_composer.value.includes(_seededQ)) {
+    fillComposer(_withLinkedQuestion(_seededQ, _composer.value));
   } else if (_composer && $("rdb-actions") && !_composerFocusRaisesKeyboard()) {
     // Dashboard empty state — the Agnes input is the page's main affordance.
     _composer.focus();
