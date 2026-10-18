@@ -9,6 +9,7 @@
   const channelParam = params.get("channel");
   const PAGE = 100;
   const FETCH_LIMIT = 200;
+  const NEW_HIGHLIGHT_MS = 6000;
   const POLL_VISIBLE_MS = 3000;
   const POLL_HIDDEN_MS = 15000;
   const LIST_VISIBLE_MS = 15000;
@@ -103,6 +104,9 @@
     observer: null,
     readSeq: 0,
     markedSeq: 0,
+    newHighlightTimer: null,
+    newFrom: null,
+    newHighlight: false,
     marking: null,
     turn: null,
     threadClosed: false,
@@ -254,6 +258,10 @@
     S.seenTo = 0;
     S.readSeq = 0;
     S.markedSeq = 0;
+    clearTimeout(S.newHighlightTimer);
+    S.newHighlightTimer = null;
+    S.newFrom = null;
+    S.newHighlight = false;
     S.turn = null;
     S.threadClosed = false;
     S.pollFailures = 0;
@@ -611,6 +619,38 @@
     return li;
   }
 
+  function markNewMessages(fromSeq) {
+    if (fromSeq !== undefined) {
+      S.newFrom = fromSeq;
+      S.newHighlight = true;
+      clearTimeout(S.newHighlightTimer);
+      S.newHighlightTimer = setTimeout(() => {
+        S.newHighlight = false;
+        for (const node of el("cc-messages").querySelectorAll(".cc-msg.is-new")) node.classList.remove("is-new");
+      }, NEW_HIGHLIGHT_MS);
+    }
+    if (S.newFrom === null) return;
+    const list = el("cc-messages");
+    const mine = viewerId();
+    for (const old of list.querySelectorAll(".cc-new-divider")) old.remove();
+    let first = null;
+    for (const node of list.children) {
+      const seq = Number(node.dataset.seq);
+      const message = S.bySeq.get(seq);
+      if (!message || seq <= S.newFrom || message.author_kind === "system") continue;
+      if (message.author_user_id && message.author_user_id === mine) continue;
+      if (S.newHighlight) node.classList.add("is-new");
+      if (!first) first = node;
+    }
+    if (!first) return;
+    const divider = document.createElement("li");
+    divider.className = "cc-new-divider";
+    divider.setAttribute("role", "separator");
+    const boundaryLoaded = S.firstSeq <= S.newFrom + 1;
+    divider.textContent = boundaryLoaded ? "New" : "New · more unread above";
+    list.insertBefore(divider, boundaryLoaded ? first : list.firstElementChild);
+  }
+
   function addMessages(incoming) {
     const list = el("cc-messages");
     const stick = nearBottom();
@@ -785,6 +825,7 @@
       );
       if (!fresh(tok)) return;
       addMessages(page.data || []);
+      markNewMessages();
       box.scrollTop += box.scrollHeight - previousHeight;
       maybeMarkRead();
     } catch (err) {
@@ -824,7 +865,9 @@
       S.threadClosed = !!thread.closed_at;
       S.readSeq = thread.read_seq || 0;
       S.fetchedTo = Math.max(0, Number(thread.message_count || 0) - PAGE);
+      const unreadFrom = S.readSeq;
       if (!(await fetchNew(tok))) return;
+      markNewMessages(unreadFrom);
       scrollToBottom();
       paintThreads();
       maybeMarkRead();

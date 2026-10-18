@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
+import { Button } from '@keboola/design'
 import { SidePanel, StateView, useNarrow } from '../../patterns'
+import { LogoOrMonogram } from '../../patterns/LogoOrMonogram'
 import { ApiError } from '../../api/errors'
 import {
   useAgentPanelData,
@@ -9,7 +11,7 @@ import {
 } from '../../features/agent-panel/api'
 import { InstructionsTab } from '../../features/agent-panel/InstructionsTab'
 import { SchedulesTab } from '../../features/agent-panel/SchedulesTab'
-import { TAB_LABEL } from '../../features/agent-panel/model'
+import { TAB_LABEL, relationLine } from '../../features/agent-panel/model'
 import type { AgentSchedulesApi } from '../../features/agent-schedules/api'
 import type { StandingApi } from '../../features/personal-agent/standing'
 import { AboutTab } from './AboutTab'
@@ -106,6 +108,13 @@ function PanelBody({
   const [chosen, setChosen] = useState<string | undefined>(target.tab)
   const tab = tabs.find((t) => t === chosen) ?? tabs[0]
   const [editing, setEditing] = useState(false)
+  const loaded = query.data
+  const settings = loaded?.personal_settings_path
+    ? { href: loaded.personal_settings_path, label: 'Agent settings' }
+    : loaded?.builder_path
+      ? { href: loaded.builder_path, label: 'Settings' }
+      : null
+  const builder = loaded?.personal_settings_path && loaded.builder_path ? loaded.builder_path : null
   const panel = (
     <SidePanel
       open
@@ -114,7 +123,25 @@ function PanelBody({
       onOpenChange={(open) => {
         if (!open) onClose()
       }}
-      title="Agent panel"
+      title={loaded?.name ?? 'Agent panel'}
+      subtitle={loaded ? relationLine(loaded) : undefined}
+      lead={
+        loaded ? <LogoOrMonogram name={loaded.name} seed={loaded.agent_id} size={28} /> : undefined
+      }
+      leadEnd={
+        settings ? (
+          <span className="tw:flex tw:items-center tw:gap-2">
+            <Button asChild variant="secondary" size="small">
+              <a href={settings.href}>{settings.label}</a>
+            </Button>
+            {builder ? (
+              <Button asChild variant="invisible" size="small">
+                <a href={builder}>Open in the agent builder</a>
+              </Button>
+            ) : null}
+          </span>
+        ) : undefined
+      }
       closeLabel="Close agent panel"
       tabs={{
         label: 'Agent panel sections',

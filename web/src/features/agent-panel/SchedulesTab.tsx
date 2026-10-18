@@ -5,19 +5,114 @@ import {
   LongList,
   matchesAllTerms,
   QUICK_FILTER_THRESHOLD,
+  ResourceChip,
   SidePanelSection,
   StateView,
   Timestamp,
 } from '../../patterns'
 import { toast } from '../../patterns/toast'
+import { ApiError } from '../../api/errors'
 import type { AgentSchedulesApi } from '../agent-schedules/api'
 import { nextRunState } from '../agent-schedules/nextRunState'
-import { followRun, runOutcomeMessage } from '../agent-schedules/runs'
+import { TERMINAL_RUN_STATUSES, runOutcomeMessage } from '../agent-schedules/runs'
+import { StatusBadge, runStatusTone } from '../agent-schedules/StatusBadge'
 import type { ScheduleRow } from '../agent-schedules/types'
 
 const SCHEDULES_KEY = ['agent-schedules'] as const
 const REFRESH_MS = 60_000
-const FOLLOW = { firstDelayMs: 2000, delayMs: 3000, maxTries: 200 }
+const POLL_FIRST_MS = 1500
+const POLL_MS = 3000
+const POLL_MAX_ERRORS = 10
+const ACTIVE_REFRESH_MS = 5000
+
+interface LiveRun {
+  runId: string
+  status: string
+  sessionId: string | null
+  at: string | null
+  slug: string
+  name: string
+  stale?: boolean
+  stopped?: boolean
+}
+
+const RUN_STATUS_LABEL: Record<string, string> = {
+  queued: 'Queued',
+  running: 'Running',
+  succeeded: 'Succeeded',
+  failed: 'Failed',
+  needs_input: 'Needs input',
+  needs_attention: 'Needs attention',
+  cancelled: 'Cancelled',
+  expired: 'Expired',
+}
+
+const isActive = (status: string | undefined) => status === 'queued' || status === 'running'
+const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))
+
+function effectiveLive(s: ScheduleRow, live: LiveRun | undefined): LiveRun | undefined {
+  if (!live || TERMINAL_RUN_STATUSES.has(live.status)) return undefined
+  const server = s.last_run
+  if (!server) return live
+  if (server.id === live.runId) return isActive(server.status) ? live : undefined
+  const serverAt = server.started_at ?? ''
+  return live.at && serverAt > live.at ? undefined : live
+}
+
+function lastRunView(s: ScheduleRow, live: LiveRun | undefined) {
+  if (live)
+    return {
+      status: live.status,
+      sessionId: live.sessionId,
+      at: live.at,
+      unknown: live.stopped ? 'stopped' : live.stale ? 'stale' : null,
+    }
+  if (s.last_run)
+    return {
+      status: s.last_run.status,
+      sessionId: s.last_run.session_id ?? null,
+      at: s.last_run.started_at ?? s.last_run_at ?? null,
+    }
+  if (s.last_dispatch_status === 'enqueued' || s.last_dispatch_status === 'backlogged')
+    return { status: null, sessionId: null, at: s.last_run_at ?? null }
+  return null
+}
+
+function LastRunLine({ schedule, live }: { schedule: ScheduleRow; live: LiveRun | undefined }) {
+  const view = lastRunView(schedule, live)
+  if (!view) return <p className="tw:text-sm tw:text-muted-foreground">Hasn’t run yet.</p>
+  if ('unknown' in view && view.unknown)
+    return (
+      <p className="tw:flex tw:flex-wrap tw:items-center tw:gap-2 tw:text-sm" aria-live="polite">
+        <span>{view.unknown === 'stopped' ? 'Status unknown' : 'Running · status unknown'}</span>
+      </p>
+    )
+  if (view.status === null)
+    return (
+      <p className="tw:flex tw:flex-wrap tw:items-center tw:gap-2 tw:text-sm">
+        <span>Started</span>
+        {view.at ? <Timestamp value={view.at} /> : null}
+      </p>
+    )
+  return (
+    <p className="tw:flex tw:flex-wrap tw:items-center tw:gap-2 tw:text-sm" aria-live="polite">
+      <span>{isActive(view.status) ? 'Run' : 'Last run'}</span>
+      <StatusBadge tone={runStatusTone(view.status)}>
+        {RUN_STATUS_LABEL[view.status] ?? view.status.replace(/_/g, ' ')}
+      </StatusBadge>
+      {view.at ? <Timestamp value={view.at} /> : null}
+      {view.sessionId ? (
+        <ResourceChip
+          kind="app"
+          glyph="doc"
+          size="sm"
+          name={isActive(view.status) ? 'Watch it' : 'View result'}
+          href={`/chat?session=${encodeURIComponent(view.sessionId)}`}
+        />
+      ) : null}
+    </p>
+  )
+}
 
 function nextRunWords(s: ScheduleRow) {
   if (s.next_run_at) {
@@ -40,6 +135,7 @@ function ScheduleItem({
   runsAvailable,
   switching,
   running,
+  live,
   onToggle,
   onRunNow,
 }: {
@@ -47,9 +143,13 @@ function ScheduleItem({
   runsAvailable: boolean
   switching: boolean
   running: boolean
+  live: LiveRun | undefined
   onToggle: (s: ScheduleRow) => void
   onRunNow: (s: ScheduleRow) => void
 }) {
+  const current = effectiveLive(schedule, live)
+  const busy =
+    (isActive(current?.status) && !current?.stopped) || isActive(schedule.last_run?.status)
   const next = nextRunWords(schedule)
   const cadence = schedule.schedule_label || schedule.schedule
   return (
@@ -74,16 +174,17 @@ function ScheduleItem({
         </span>
       }
     >
+      <LastRunLine schedule={schedule} live={current} />
       {runsAvailable ? (
         <div>
           <Button
             type="button"
             variant="secondary"
             size="small"
-            disabled={running}
+            disabled={running || busy}
             onClick={() => onRunNow(schedule)}
           >
-            {running ? 'Starting…' : 'Run now'}
+            {running ? 'Starting…' : busy ? 'Running…' : 'Run now'}
           </Button>
         </div>
       ) : null}
@@ -103,7 +204,12 @@ export function SchedulesTab({
   const queryClient = useQueryClient()
   const [switching, setSwitching] = useState<readonly string[]>([])
   const [running, setRunning] = useState<readonly string[]>([])
+  const [liveRuns, setLiveRuns] = useState<Readonly<Record<string, LiveRun>>>({})
   const alive = useRef(true)
+  const activeRef = useRef(active)
+  const liveRef = useRef(liveRuns)
+  const polling = useRef(new Map<string, string>())
+  const resume = useRef<() => void>(() => undefined)
   useEffect(() => {
     alive.current = true
     return () => {
@@ -114,7 +220,12 @@ export function SchedulesTab({
   const query = useQuery({
     queryKey: SCHEDULES_KEY,
     queryFn: api.list,
-    refetchInterval: active ? REFRESH_MS : false,
+    refetchInterval: (q) =>
+      !active
+        ? false
+        : q.state.data?.data.some((r) => isActive(r.last_run?.status))
+          ? ACTIVE_REFRESH_MS
+          : REFRESH_MS,
     refetchOnWindowFocus: active,
   })
   const refetchSchedules = query.refetch
@@ -137,6 +248,80 @@ export function SchedulesTab({
     onError: (e: Error) => toast('Update failed: ' + e.message, 'error'),
   })
 
+  const patchLive = (id: string, runId: string, patch: Partial<LiveRun>) =>
+    setLiveRuns((now) =>
+      now[id]?.runId === runId ? { ...now, [id]: { ...now[id], ...patch } } : now,
+    )
+
+  const startPoll = (id: string, entry: LiveRun) => {
+    if (polling.current.get(id) === entry.runId) return
+    polling.current.set(id, entry.runId)
+    const { runId, slug, name } = entry
+    const keep = () => alive.current && activeRef.current && polling.current.get(id) === runId
+    void (async () => {
+      let errors = 0
+      let first = true
+      try {
+        while (keep()) {
+          await sleep(first ? POLL_FIRST_MS : POLL_MS)
+          first = false
+          if (!keep()) return
+          try {
+            const run = await api.getRun(slug, runId)
+            if (!keep()) return
+            errors = 0
+            patchLive(id, runId, {
+              status: run.status,
+              sessionId: run.session_id ?? null,
+              at: run.started_at ?? undefined,
+              stale: false,
+              stopped: false,
+            })
+            if (TERMINAL_RUN_STATUSES.has(run.status)) {
+              const outcome = runOutcomeMessage(name, run)
+              toast(outcome.text, outcome.kind)
+              void invalidate()
+              return
+            }
+          } catch (e) {
+            if (!keep()) return
+            errors += 1
+            const gone = e instanceof ApiError && e.status === 404
+            if (gone || errors >= POLL_MAX_ERRORS) {
+              patchLive(id, runId, { stale: true, stopped: true })
+              return
+            }
+            patchLive(id, runId, { stale: true })
+          }
+        }
+      } finally {
+        if (polling.current.get(id) === runId) polling.current.delete(id)
+      }
+    })()
+  }
+
+  const resumePolling = () => {
+    for (const [id, entry] of Object.entries(liveRef.current)) {
+      if (TERMINAL_RUN_STATUSES.has(entry.status)) continue
+      if (entry.stopped) patchLive(id, entry.runId, { stopped: false })
+      startPoll(id, { ...entry, stopped: false })
+    }
+  }
+
+  useEffect(() => {
+    liveRef.current = liveRuns
+    activeRef.current = active
+    resume.current = resumePolling
+  })
+
+  useEffect(() => {
+    if (!active) return
+    resume.current()
+    const onFocus = () => resume.current()
+    window.addEventListener('focus', onFocus)
+    return () => window.removeEventListener('focus', onFocus)
+  }, [active])
+
   const runNow = useMutation({
     onMutate: (s: ScheduleRow) => setRunning((now) => [...now, s.id]),
     onSettled: (_r, _e, s: ScheduleRow) => setRunning((now) => now.filter((id) => id !== s.id)),
@@ -146,19 +331,26 @@ export function SchedulesTab({
       const slug = s.agent_slug
       if (result.run_id && slug) {
         const runId = result.run_id
-        void followRun(() => api.getRun(slug, runId), {
-          ...FOLLOW,
-          isCancelled: () => !alive.current,
-        }).then((run) => {
-          if (!run || !alive.current) return
-          const outcome = runOutcomeMessage(s.name, run)
-          toast(outcome.text, outcome.kind)
-          void invalidate()
-        })
+        const entry: LiveRun = {
+          runId,
+          status: 'queued',
+          sessionId: null,
+          at: new Date().toISOString(),
+          slug,
+          name: s.name,
+        }
+        setLiveRuns((now) => ({ ...now, [s.id]: entry }))
+        startPoll(s.id, entry)
       }
       return invalidate()
     },
-    onError: (e: Error) => toast('Could not start run: ' + e.message, 'error'),
+    onError: (e: Error) => {
+      if (e instanceof ApiError && e.status === 409) {
+        toast('This schedule is already running.', 'success')
+        return invalidate()
+      }
+      toast('Could not start run: ' + e.message, 'error')
+    },
   })
 
   if (query.isPending) return <StateView state="loading" message="Loading schedules…" />
@@ -191,6 +383,7 @@ export function SchedulesTab({
                 runsAvailable={query.data.runs_available}
                 switching={switching.includes(s.id)}
                 running={running.includes(s.id)}
+                live={liveRuns[s.id]}
                 onToggle={(row) => toggle.mutate(row)}
                 onRunNow={(row) => runNow.mutate(row)}
               />

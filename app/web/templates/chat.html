@@ -171,6 +171,15 @@
          reader's groups gave access, and a way to see how it is set up. Filled
          by chat.js (_paintSharedAgentLine); empty and hidden for own agents. #}
       <span id="chat-thread-agent-meta" class="cloud-chat-shared-line" hidden></span>
+      <button type="button" id="chat-agent-panel-open" class="cloud-chat-agent-panel-btn"
+              title="Agent panel"
+              aria-label="Agent panel" hidden>
+        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"
+             stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <rect x="2" y="2.5" width="12" height="11" rx="1.5"/>
+          <path d="M10 2.5v11"/>
+        </svg>
+      </button>
       <span id="chat-thread-memory" class="cloud-chat-thread-memory" hidden>{{ ds.icon('notebook') }}Memory off</span>
       {# "Files" — the way OUT for files the agent generated in the session
          workspace (#1611): a skill renders a .docx/.pptx into the sandbox and
