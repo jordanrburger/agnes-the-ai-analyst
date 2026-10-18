@@ -53,3 +53,15 @@ def test_file_posts_the_file_content(monkeypatch, tmp_path):
 
     both = CliRunner().invoke(app, ["channel", "post", "--file", str(text_file), "--", "th_1", "hi"])
     assert both.exit_code == 2
+
+
+def test_an_unreadable_file_is_a_typed_error_and_sends_nothing(monkeypatch, tmp_path):
+    sent = []
+    monkeypatch.setattr("cli.commands.channel.api_post_json", lambda path, payload: sent.append(payload))
+    bad = tmp_path / "message.txt"
+    bad.write_bytes(b"\xff\xfe not utf-8 \xc3")
+    result = CliRunner().invoke(app, ["channel", "post", "--file", str(bad), "--json", "--", "th_1"])
+    assert result.exit_code == 1
+    body = json.loads(result.output.strip().splitlines()[-1])
+    assert body["error"] == "message_file_unreadable"
+    assert sent == []
