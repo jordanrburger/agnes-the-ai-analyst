@@ -8,7 +8,7 @@ public final class AccountModel: ObservableObject {
     case signedIn(AccountIdentity)
     case unavailable(AccountUnavailability)
     case rejected(String)
-    case cliBroken(String)
+    case cliBroken(String, canSignIn: Bool)
   }
 
   public static let unavailableRetryDelays: [TimeInterval] = [5, 15, 30]
@@ -65,6 +65,7 @@ public final class AccountModel: ObservableObject {
   private var lastWorkspaceKey: WorkspaceKey?
   private var lastExecutable: URL?
   private var knownHost: String?
+  private var confirmedProfile: ConfirmedProfile?
   private var recheckPending = false
   private var retryAttempt = 0
   private var retryTask: Task<Void, Never>?
@@ -84,7 +85,7 @@ public final class AccountModel: ObservableObject {
       // a later refresh against a re-found binary in the SAME workspace
       // does not spuriously re-announce (spec 3.9 fires only on a real
       // `(account_id, instance_id)` change).
-      apply(.cliBroken(Vocabulary.cliNotFound), executable: nil)
+      apply(.cliBroken(Vocabulary.cliNotFound, canSignIn: false), executable: nil)
       return
     }
     await refresh(executable: executable)
@@ -130,15 +131,17 @@ public final class AccountModel: ObservableObject {
     case .failure(let error):
       if error is CancellationError { return nil }
       guard let cliError = error as? AgnesCLIError else {
-        return .cliBroken(error.localizedDescription)
+        return .cliBroken(error.localizedDescription, canSignIn: false)
       }
       if cliError.isAuthenticationFailure { return .signedOut }
       if cliError.isCredentialRejected { return .rejected(cliError.localizedDescription) }
-      if cliError.isCommandUnavailable { return .cliBroken(Vocabulary.desktopUpdateCLI) }
+      if cliError.isCommandUnavailable {
+        return .cliBroken(Vocabulary.desktopUpdateCLI, canSignIn: false)
+      }
       if case .typed(_, let message) = cliError {
         return .unavailable(AccountUnavailability(kind: .offline, host: host, detail: message))
       }
-      return .cliBroken(cliError.localizedDescription)
+      return .cliBroken(cliError.localizedDescription, canSignIn: true)
     }
   }
 
@@ -165,7 +168,7 @@ public final class AccountModel: ObservableObject {
     // Agnes CLI" state for this surface — never a raw Click usage error,
     // and never by attempting `whoami` against a binary that predates it.
     guard CLIRequirements.isSatisfied(.whoami, by: cliVersion) else {
-      apply(.cliBroken(Vocabulary.desktopUpdateCLI), executable: executable)
+      apply(.cliBroken(Vocabulary.desktopUpdateCLI, canSignIn: false), executable: executable)
       return
     }
 
@@ -176,21 +179,46 @@ public final class AccountModel: ObservableObject {
       result = .failure(error)
     }
     var host = knownHost ?? instanceHost
-    if case .failure = result, let provisional = Self.classify(whoami: result, host: host),
-      Self.wantsStatusFallback(provisional),
-      let report = try? await cli.status(executable: executable)
-    {
-      if let key = report.workspaceKey { announceWorkspaceIfChanged(key) }
-      host = Self.hostName(report.apiUrl) ?? host
+    guard let provisional = Self.classify(whoami: result, host: host) else { return }
+    var report: CLIStatusReport?
+    if Self.wantsStatusFallback(provisional) {
+      report = try? await cli.status(executable: executable)
+      if let key = report?.workspaceKey { announceWorkspaceIfChanged(key) }
+      host = Self.hostName(report?.apiUrl) ?? host
     }
     guard let next = Self.classify(whoami: result, host: host) else { return }
+    if Self.wantsStatusFallback(next), !confirmsLastWorkspace(whoami: result, report: report) {
+      dropUnconfirmedWorkspace(report: report)
+    }
     apply(next, executable: executable)
+  }
+
+  private func confirmsLastWorkspace(
+    whoami result: Result<AccountIdentity, Error>, report: CLIStatusReport?
+  ) -> Bool {
+    guard let last = lastConfirmedIdentity, let lastKey = last.workspaceKey,
+      let local = confirmedProfile
+    else { return false }
+    if let key = report?.workspaceKey { return key == lastKey }
+    if case .success(let me) = result, me.isCachedTokenFallback {
+      return me.profile == local.profile && me.email == last.email
+        && Self.hostName(me.server) == local.apiHost
+    }
+    guard let report, let profile = report.profile else { return false }
+    return profile == local.profile && Self.hostName(report.apiUrl) == local.apiHost
+  }
+
+  private func dropUnconfirmedWorkspace(report: CLIStatusReport?) {
+    lastConfirmedIdentity = nil
+    confirmedProfile = nil
+    if report?.workspaceKey == nil { announceWorkspaceIfChanged(nil) }
   }
 
   nonisolated private static func wantsStatusFallback(_ state: State) -> Bool {
     switch state {
     case .unavailable: true
-    case .cliBroken(let message): message != Vocabulary.desktopUpdateCLI
+    case .cliBroken(let message, _):
+      message != Vocabulary.desktopUpdateCLI && message != Vocabulary.cliNotFound
     case .unknown, .signedOut, .signedIn, .rejected: false
     }
   }
@@ -221,8 +249,14 @@ public final class AccountModel: ObservableObject {
     case .rejected:
       cancelRetry()
       lastConfirmedIdentity = nil
+      confirmedProfile = nil
+      announceWorkspaceIfChanged(nil)
       state = next
-    case .unknown, .cliBroken:
+    case .cliBroken:
+      cancelRetry()
+      if !Self.wantsStatusFallback(next) { dropUnconfirmedWorkspace(report: nil) }
+      state = next
+    case .unknown:
       cancelRetry()
       state = next
     }
@@ -287,7 +321,9 @@ public final class AccountModel: ObservableObject {
     } catch {
       if error is CancellationError { return }
       if (error as? AgnesCLIError)?.isAuthenticationFailure != true {
-        apply(.cliBroken(error.localizedDescription), executable: executable)
+        apply(
+          .cliBroken(error.localizedDescription, canSignIn: error is AgnesCLIError),
+          executable: executable)
         return
       }
     }
@@ -319,7 +355,16 @@ public final class AccountModel: ObservableObject {
       guard self.lastWorkspaceKey == key, let report, report.workspaceKey == key else { return }
       guard self.publishStatusReport(report, request: request) else { return }
       self.statusReportWorkspace = key
+      self.confirmProfile(from: report, for: key)
     }
+  }
+
+  private func confirmProfile(from report: CLIStatusReport, for key: WorkspaceKey) {
+    guard let me = lastConfirmedIdentity, me.workspaceKey == key,
+      let profile = report.profile, me.profile.isEmpty || me.profile == profile,
+      let apiHost = Self.hostName(report.apiUrl)
+    else { return }
+    confirmedProfile = ConfirmedProfile(profile: profile, apiHost: apiHost)
   }
 
   private func nextStatusRequest() -> Int {
@@ -383,7 +428,10 @@ public final class AccountModel: ObservableObject {
   private func announceWorkspaceIfChanged(_ key: WorkspaceKey?) {
     guard key != lastWorkspaceKey else { return }
     lastWorkspaceKey = key
-    if lastConfirmedIdentity?.workspaceKey != key { lastConfirmedIdentity = nil }
+    if lastConfirmedIdentity?.workspaceKey != key {
+      lastConfirmedIdentity = nil
+      confirmedProfile = nil
+    }
     statusReport = nil
     statusReportWorkspace = nil
     statusReportLoading = nil
@@ -392,6 +440,7 @@ public final class AccountModel: ObservableObject {
 
   private func transitionToSignedOut() {
     lastConfirmedIdentity = nil
+    confirmedProfile = nil
     state = .signedOut
   }
 
@@ -450,7 +499,7 @@ extension AccountModel.State {
     case .signedOut: [.signIn]
     case .unavailable: [.retry, .signOut]
     case .rejected: [.signIn, .retry, .signOut]
-    case .cliBroken: [.retry]
+    case .cliBroken(_, let canSignIn): canSignIn ? [.signIn, .retry] : [.retry]
     case .unknown: []
     }
   }
@@ -480,7 +529,12 @@ extension AccountModel.State {
     case .signedIn, .signedOut, .unknown: nil
     case .unavailable(let unavailability): unavailability.detail
     case .rejected(let reason): reason
-    case .cliBroken(let message): message
+    case .cliBroken(let message, _): message
     }
   }
+}
+
+struct ConfirmedProfile: Equatable, Sendable {
+  let profile: String
+  let apiHost: String
 }

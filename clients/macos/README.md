@@ -63,8 +63,9 @@ for debugging, not for everyday use.
   |---|---|---|
   | typed `not_signed_in` / `credential_expired` | signed out: the full-pane "Sign in to Agnes" | Sign in (runs `agnes auth login`, which opens the browser) |
   | typed `credential_rejected` | rejected: an "Access rejected" pane with the server's reason | Sign in, Try again, Sign out |
-  | `request_failed` (5xx, non-auth 4xx), `source: cached_token` (timeout, DNS, connection) | unavailable: a "Can't reach <host>" banner above the content already loaded, retried after 5, 15 and 30 s | Try again, Sign out |
-  | invalid JSON, missing executable, crash, untyped nonzero exit, too-old CLI | CLI unavailable: a banner | Try again |
+  | `request_failed` (5xx, non-auth 4xx), `source: cached_token` (timeout, DNS, connection) | unavailable: a "Can't reach <host>" banner above the content already loaded, retried after 5, 15 and 30 s, then with every regular refresh while the window is open | Try again, Sign out |
+  | invalid JSON, crash, untyped nonzero exit (a malformed stored token included) | CLI unavailable: a banner | Sign in, Try again |
+  | missing executable, too-old CLI | CLI unavailable: a banner | Try again |
   | cancellation | unchanged | — |
 
   The probe runs on focus, on Try again and on the 60 s cadence in every
@@ -72,8 +73,14 @@ for debugging, not for everyday use.
   its own; content refreshes run only when the probe did not end signed out,
   rejected or unavailable. While unavailable or CLI unavailable, `identity`
   keeps the last confirmed one (`lastConfirmedIdentity`), so the rail's
-  sections, the Inbox row and capability-gated content do not jump; it is
-  dropped on sign-out, a rejected credential or a different workspace key.
+  sections, the Inbox row and capability-gated content do not jump, but only
+  while the CLI's own local output positively confirms the same workspace:
+  `agnes status --json` reporting the same `(account_id, instance_id)`, or,
+  when it cannot reach the server, the same `profile` and `api_url` as the
+  status read at sign-in (and, for whoami's `cached_token` answer, the same
+  email too). When that cannot be confirmed, after sign-out or a rejected
+  credential, the identity is dropped and the workspace's cached data is
+  purged.
   A typed authentication error from any other command
   re-runs the probe instead of signing out, so a late error from an earlier
   login cannot overwrite a newer one. `agnes auth status` is not used for this:

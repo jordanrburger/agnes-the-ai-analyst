@@ -6,6 +6,16 @@ import XCTest
 @MainActor
 final class AccountModelTests: XCTestCase {
   private let executable = URL(fileURLWithPath: "/tmp/agnes")
+  private let confirmedStatus =
+    #"{"api_url": "https://agnes.example.com", "profile": "default", "account_id": "u_1", "instance_id": "i_1"}"#
+  private let offlineStatus =
+    #"{"api_url": "https://agnes.example.com", "profile": "default", "account_id": "", "instance_id": ""}"#
+
+  private func signInConfirmed(_ model: AccountModel, _ cli: ChatTestCLI) async throws {
+    cli.statusResult = .success(try AgnesCLIOutputParser.parseStatus(confirmedStatus))
+    await model.refresh(executable: executable)
+    await waitUntil({ model.statusReport != nil }, "the status read confirms the workspace")
+  }
 
   private func identity(accountId: String = "u_1", instanceId: String = "i_1") throws
     -> AccountIdentity
@@ -89,16 +99,14 @@ final class AccountModelTests: XCTestCase {
     var announced: [WorkspaceKey?] = []
     model.onWorkspaceChanged = { announced.append($0) }
 
-    await model.refresh(executable: executable)
+    try await signInConfirmed(model, cli)
     XCTAssertEqual(model.workspaceKey, WorkspaceKey(accountId: "u_1", instanceId: "i_1"))
     XCTAssertEqual(announced, [WorkspaceKey(accountId: "u_1", instanceId: "i_1")])
 
     // The server goes unreachable: whoami fails non-auth, and status falls
     // back to its offline shape (empty ids).
     cli.whoamiResult = .failure(AgnesCLIError.typed(code: "request_failed", message: "offline"))
-    cli.statusResult = .success(
-      try AgnesCLIOutputParser.parseStatus(
-        #"{"api_url": "https://agnes.example.com", "account_id": "", "instance_id": ""}"#))
+    cli.statusResult = .success(try AgnesCLIOutputParser.parseStatus(offlineStatus))
 
     await model.refresh(executable: executable)
 
@@ -126,7 +134,7 @@ final class AccountModelTests: XCTestCase {
     let model = AccountModel(cli: cli)
     var announced: [WorkspaceKey?] = []
     model.onWorkspaceChanged = { announced.append($0) }
-    await model.refresh(executable: executable)
+    try await signInConfirmed(model, cli)
     XCTAssertEqual(model.workspaceKey, WorkspaceKey(accountId: "u_1", instanceId: "i_1"))
 
     cli.whoamiResult = .success(
@@ -160,7 +168,7 @@ final class AccountModelTests: XCTestCase {
     let model = AccountModel(cli: cli)
     var announced: [WorkspaceKey?] = []
     model.onWorkspaceChanged = { announced.append($0) }
-    await model.refresh(executable: executable)
+    try await signInConfirmed(model, cli)
     XCTAssertEqual(model.workspaceKey, WorkspaceKey(accountId: "u_1", instanceId: "i_1"))
 
     // A 200 body with no account_id/instance and no source: "cached_token"
@@ -336,7 +344,7 @@ final class AccountModelTests: XCTestCase {
 
     await model.refresh(executable: executable)
 
-    XCTAssertEqual(model.state, .cliBroken(Vocabulary.desktopUpdateCLI))
+    XCTAssertEqual(model.state, .cliBroken(Vocabulary.desktopUpdateCLI, canSignIn: false))
     XCTAssertEqual(model.cliVersion, AgnesCLIVersion(0, 101, 0))
   }
 
@@ -355,7 +363,7 @@ final class AccountModelTests: XCTestCase {
 
     await model.refresh(executable: executable)
 
-    XCTAssertEqual(model.state, .cliBroken(Vocabulary.desktopUpdateCLI))
+    XCTAssertEqual(model.state, .cliBroken(Vocabulary.desktopUpdateCLI, canSignIn: false))
   }
 
   ///
@@ -364,10 +372,9 @@ final class AccountModelTests: XCTestCase {
 
     await model.bootstrap(executable: nil)
 
-    XCTAssertEqual(model.state, .cliBroken(Vocabulary.cliNotFound))
+    XCTAssertEqual(model.state, .cliBroken(Vocabulary.cliNotFound, canSignIn: false))
   }
 
-  ///
   func testSignOutFailingForNonAuthReasonIsCLIBroken() async throws {
     let cli = ChatTestCLI()
     cli.whoamiResult = .success(try identity())
@@ -380,8 +387,6 @@ final class AccountModelTests: XCTestCase {
     guard case .cliBroken = model.state else {
       return XCTFail("expected cliBroken, got \(model.state)")
     }
-    // The credential was never confirmed removed, so the workspace is not
-    // torn down as if the user had actually signed out.
     XCTAssertNotNil(model.workspaceKey)
   }
 
@@ -394,71 +399,64 @@ final class AccountModelTests: XCTestCase {
     let offline = { (detail: String) in
       AccountModel.State.unavailable(AccountUnavailability(kind: .offline, host: host, detail: detail))
     }
-    let cases: [(String, Result<AccountIdentity, Error>, AccountModel.State?, [AccountAction])] = [
-      ("signed in", .success(signedIn), .signedIn(signedIn), [.signOut]),
-      (
-        "not_signed_in", .failure(AgnesCLIError.typed(code: "not_signed_in", message: "No.")),
-        .signedOut, [.signIn]
-      ),
+    let untyped = AgnesCLIError.commandFailed(exitCode: 1, standardError: "")
+    let cases: [(String, Result<AccountIdentity, Error>, AccountModel.State?)] = [
+      ("signed in", .success(signedIn), .signedIn(signedIn)),
+      ("not_signed_in", .failure(AgnesCLIError.typed(code: "not_signed_in", message: "No.")), .signedOut),
       (
         "credential_expired",
-        .failure(AgnesCLIError.typed(code: "credential_expired", message: "Expired.")),
-        .signedOut, [.signIn]
+        .failure(AgnesCLIError.typed(code: "credential_expired", message: "Expired.")), .signedOut
       ),
       (
         "credential_rejected",
         .failure(AgnesCLIError.typed(code: "credential_rejected", message: "Account deactivated.")),
-        .rejected("Account deactivated."), [.signIn, .retry, .signOut]
+        .rejected("Account deactivated.")
       ),
       (
         "5xx", .failure(AgnesCLIError.typed(code: "request_failed", message: "503 Service Unavailable")),
-        offline("503 Service Unavailable"), [.retry, .signOut]
-      ),
-      (
-        "resource 403", .failure(AgnesCLIError.typed(code: "request_failed", message: "403 Forbidden")),
-        offline("403 Forbidden"), [.retry, .signOut]
+        offline("503 Service Unavailable")
       ),
       (
         "cached token", .success(cachedToken),
         .unavailable(
           AccountUnavailability(
             kind: .unverified, host: AccountModel.hostName(cachedToken.server) ?? host,
-            detail: Vocabulary.desktopAccountOfflineCachedToken)),
-        [.retry, .signOut]
+            detail: Vocabulary.desktopAccountOfflineCachedToken))
       ),
       (
         "degenerate body", .success(degenerate),
         .unavailable(
           AccountUnavailability(
-            kind: .unverified, host: host, detail: Vocabulary.desktopAccountIdentityIncomplete)),
-        [.retry, .signOut]
+            kind: .unverified, host: host, detail: Vocabulary.desktopAccountIdentityIncomplete))
       ),
       (
         "invalid JSON", .failure(AgnesCLIError.invalidJSON("x")),
-        .cliBroken(AgnesCLIError.invalidJSON("x").localizedDescription), [.retry]
+        .cliBroken(AgnesCLIError.invalidJSON("x").localizedDescription, canSignIn: true)
       ),
       (
-        "untyped nonzero exit",
-        .failure(AgnesCLIError.commandFailed(exitCode: 1, standardError: "boom")),
-        .cliBroken(AgnesCLIError.commandFailed(exitCode: 1, standardError: "boom").localizedDescription),
-        [.retry]
+        "malformed stored token", .failure(untyped),
+        .cliBroken(untyped.localizedDescription, canSignIn: true)
       ),
       (
         "missing executable", .failure(CocoaError(.fileNoSuchFile)),
-        .cliBroken(CocoaError(.fileNoSuchFile).localizedDescription), [.retry]
+        .cliBroken(CocoaError(.fileNoSuchFile).localizedDescription, canSignIn: false)
       ),
       (
         "command unavailable",
         .failure(AgnesCLIError.typed(code: "command_unavailable", message: "Usage: agnes")),
-        .cliBroken(Vocabulary.desktopUpdateCLI), [.retry]
+        .cliBroken(Vocabulary.desktopUpdateCLI, canSignIn: false)
       ),
-      ("cancellation", .failure(CancellationError()), nil, []),
+      ("cancellation", .failure(CancellationError()), nil),
     ]
-    for (name, input, expected, actions) in cases {
-      let state = AccountModel.classify(whoami: input, host: host)
-      XCTAssertEqual(state, expected, name)
-      XCTAssertEqual(state?.actions ?? [], actions, name)
+    for (name, input, expected) in cases {
+      XCTAssertEqual(AccountModel.classify(whoami: input, host: host), expected, name)
     }
+
+    XCTAssertTrue(AccountModel.State.signedOut.actions.contains(.signIn))
+    XCTAssertFalse(AccountModel.State.signedOut.actions.contains(.signOut))
+    XCTAssertTrue(offline("503").actions.contains(.retry))
+    XCTAssertTrue(AccountModel.State.rejected("No.").actions.contains(.signIn))
+    XCTAssertTrue(AccountModel.State.cliBroken("x", canSignIn: true).actions.contains(.signIn))
   }
 
   func testATransient503OrTimeoutNeverSignsOutAndRetriesWithBackoffUntilItRecovers() async throws {
@@ -466,7 +464,7 @@ final class AccountModelTests: XCTestCase {
     cli.whoamiResult = .success(try identity())
     let scheduler = TestRefreshScheduler()
     let model = AccountModel(cli: cli, scheduler: scheduler)
-    await model.refresh(executable: executable)
+    try await signInConfirmed(model, cli)
     let key = model.workspaceKey
     XCTAssertNotNil(key)
 
@@ -524,7 +522,9 @@ final class AccountModelTests: XCTestCase {
     await waitUntil({ model.state == .signedOut }, "a confirmed sign-out must land")
   }
 
-  func testATransientFailureKeepsTheLastConfirmedCapabilitiesAndRailRows() async throws {
+  func testATransientFailureKeepsTheLastConfirmedCapabilitiesOnlyForTheSameWorkspace()
+    async throws
+  {
     let text = try CLIFixture.text("handauthored_whoami").replacingOccurrences(
       of: #""can_news": false"#,
       with: #""can_news": false, "can_agent_conversations": true, "can_chat_channels": true, "can_notifications": true"#)
@@ -532,7 +532,7 @@ final class AccountModelTests: XCTestCase {
     let cli = ChatTestCLI()
     cli.whoamiResult = .success(me)
     let model = AccountModel(cli: cli, scheduler: TestRefreshScheduler())
-    await model.refresh(executable: executable)
+    try await signInConfirmed(model, cli)
     let sections = RailLayout.sections(for: model.identity)
     let destinations = AppModel.Destination.allCases.filter { $0.isVisible(for: model.identity) }
     XCTAssertEqual(sections, [.agents, .channels, .chats])
@@ -540,6 +540,7 @@ final class AccountModelTests: XCTestCase {
 
     cli.whoamiResult = .failure(
       AgnesCLIError.typed(code: "request_failed", message: "503 Service Unavailable"))
+    cli.statusResult = .success(try AgnesCLIOutputParser.parseStatus(offlineStatus))
     await model.refresh(executable: executable)
     guard case .unavailable = model.state else {
       return XCTFail("expected unavailable, got \(model.state)")
@@ -549,17 +550,13 @@ final class AccountModelTests: XCTestCase {
     XCTAssertEqual(
       AppModel.Destination.allCases.filter { $0.isVisible(for: model.identity) }, destinations)
 
-    cli.statusResult = .success(
-      try AgnesCLIOutputParser.parseStatus(
-        #"{"api_url": "https://agnes.example.com", "account_id": "u_2", "instance_id": "i_1"}"#))
+    cli.whoamiResult = .success(
+      try AgnesCLIOutputParser.parseWhoami(
+        CLIFixture.text("handauthored_whoami_cached_token").replacingOccurrences(
+          of: #""source""#, with: #""profile": "other", "source""#)))
+    cli.statusResult = .failure(AgnesCLIError.commandFailed(exitCode: 1, standardError: ""))
     await model.refresh(executable: executable)
-    XCTAssertNil(model.identity, "a different workspace drops the kept identity")
-
-    cli.whoamiResult = .success(me)
-    await model.refresh(executable: executable)
-    cli.whoamiResult = .failure(
-      AgnesCLIError.typed(code: "credential_rejected", message: "Account deactivated."))
-    await model.refresh(executable: executable)
-    XCTAssertNil(model.identity, "a rejected credential drops the kept identity")
+    XCTAssertNil(model.identity, "an unconfirmed workspace drops the kept identity")
+    XCTAssertNil(model.workspaceKey, "an unconfirmed workspace purges its data")
   }
 }

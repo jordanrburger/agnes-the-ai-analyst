@@ -630,6 +630,29 @@ final class RefreshCoordinatorTests: XCTestCase {
       { chat.conversations.map(\.id) == ["s1"] }, "content loads once the probe succeeds")
   }
 
+  func testARejectedOrSignedOutAccountPurgesTheLoadedWorkspaceData() async throws {
+    let cli = ChatTestCLI()
+    cli.sessions = [ConversationRow(id: "s1")]
+    let account = AccountModel(cli: cli)
+    let chat = ChatModel(cli: cli, executableLocator: { .success(self.executable) })
+    let coordinator = RefreshCoordinator(
+      account: account, library: LibraryBrowseModel(cli: cli), agents: AgentsBrowseModel(cli: cli),
+      chats: ChatsBrowseModel(cli: cli), dashboard: ChatDashboardModel(cli: cli),
+      chat: chat, scheduler: TestRefreshScheduler())
+    coordinator.attach()
+
+    for code in ["credential_rejected", "not_signed_in"] {
+      cli.whoamiResult = .success(try signedInIdentity())
+      await coordinator.refreshAll(reason: .foreground, executable: executable)
+      await waitUntil({ chat.conversations.map(\.id) == ["s1"] }, "\(code): rows load")
+
+      cli.whoamiResult = .failure(AgnesCLIError.typed(code: code, message: "Refused."))
+      await coordinator.refreshAll(reason: .foreground, executable: executable)
+      XCTAssertTrue(chat.conversations.isEmpty, "\(code) must purge the workspace's rows")
+      XCTAssertNil(account.identity, code)
+    }
+  }
+
   private func signedInIdentity(accountId: String = "u_1", instanceId: String = "i_1") throws
     -> AccountIdentity
   {
