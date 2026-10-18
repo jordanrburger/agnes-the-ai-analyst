@@ -6,7 +6,7 @@
   "route": {
     "spa": true,
     "legacy": false,
-    "title": "Schedules",
+    "title": "Agents",
     "chrome": "app",
     "guard": "agent_profiles",
     "admin": false
