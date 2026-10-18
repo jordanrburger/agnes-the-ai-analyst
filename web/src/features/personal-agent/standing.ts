@@ -76,6 +76,18 @@ export function standingApi(api: ApiClient) {
           params: { path: item(agentId, instructionId) },
         }),
       ),
+    share: (agentId: string, instructionId: string) =>
+      unwrap(
+        api.PUT('/api/v1/agents/{agent_id}/standing-instructions/{instruction_id}/sharing', {
+          params: { path: item(agentId, instructionId) },
+        }),
+      ),
+    unshare: (agentId: string, instructionId: string) =>
+      unwrap(
+        api.DELETE('/api/v1/agents/{agent_id}/standing-instructions/{instruction_id}/sharing', {
+          params: { path: item(agentId, instructionId) },
+        }),
+      ),
     undo: (agentId: string, revisionId: string) =>
       unwrap(
         api.POST('/api/v1/agents/{agent_id}/standing-instruction-revisions/{revision_id}/undo', {

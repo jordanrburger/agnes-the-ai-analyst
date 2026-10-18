@@ -31,7 +31,7 @@ class OpenQuestionSampleOut(BaseModel):
 class OpenQuestionOut(BaseModel):
     question_id: str
     subject: str
-    status: Literal["open", "answered", "dismissed"]
+    status: Literal["open", "answered", "dismissed", "decided"]
     reopened: bool
     signals: int
     distinct_users: int
@@ -43,6 +43,8 @@ class OpenQuestionOut(BaseModel):
     decided_at: str | None
     answer_signal_id: str | None
     note: str | None
+    decision_id: str | None
+    decision_title: str | None
 
 
 class OpenQuestionListResponse(BaseModel):
@@ -65,7 +67,18 @@ def _iso(value: Any) -> str | None:
     return value.isoformat() if isinstance(value, datetime) else value
 
 
-def _out(question: OpenQuestion) -> OpenQuestionOut:
+def _decision_titles(questions: list[OpenQuestion]) -> dict[str, str]:
+    ids = [q.decision_id for q in questions if q.decision_id]
+    if not ids:
+        return {}
+    from src.repositories import company_decisions_repo
+
+    return {decision_id: row["title"] for decision_id, row in company_decisions_repo().get_many(ids).items()}
+
+
+def _out(question: OpenQuestion, titles: dict[str, str] | None = None) -> OpenQuestionOut:
+    if titles is None:
+        titles = _decision_titles([question])
     return OpenQuestionOut(
         question_id=question.question_id,
         subject=question.subject,
@@ -88,6 +101,8 @@ def _out(question: OpenQuestion) -> OpenQuestionOut:
         decided_at=_iso(question.decided_at),
         answer_signal_id=question.answer_signal_id,
         note=question.note,
+        decision_id=question.decision_id,
+        decision_title=titles.get(question.decision_id) if question.decision_id else None,
     )
 
 
@@ -115,15 +130,17 @@ def list_memory_open_questions(
     """Open knowledge questions: what people needed the organisation to have decided, and it had not.
 
     Each question gathers the `knowledge_missing` memory signals whose wording matches once case and spacing are
-    ignored, most-asked first. An answered or dismissed
+    ignored, most-asked first. An answered, dismissed or decided
     question is open again (`reopened`) when a conversation the decision did not consider asks it. Pass
-    `include_decided=true` to list answered and dismissed questions too. Admin only.
+    `include_decided=true` to list answered, dismissed and decided questions too. A decided question names the
+    company decision that answered it (`decision_id`, `decision_title`). Admin only.
     """
     try:
         questions = list_open_questions(include_decided=include_decided, limit=limit)
     except OpenQuestionError as exc:
         raise _error(exc) from exc
-    return OpenQuestionListResponse(questions=[_out(q) for q in questions])
+    titles = _decision_titles(questions)
+    return OpenQuestionListResponse(questions=[_out(q, titles) for q in questions])
 
 
 @router.post("/{question_id}/answer", response_model=OpenQuestionOut)

@@ -90,7 +90,7 @@ Alembic revisions only, models in `src/db_pg.py`, one PG-only repository
 | `chat_channel_threads` | `id` | `channel_id, title, started_by_user_id, message_seq, closed_at, closed_by_user_id, created_at, last_message_at` | 1 |
 | `chat_channel_messages` | `id`; unique `(thread_id, seq)` | `channel_id, thread_id, seq, author_kind (person, agent, system), author_user_id, turn_id, body, mentions_agent, shared_from_private, created_at` | 1 |
 | `chat_channel_turns` | `id`; partial unique `(thread_id) WHERE status = 'running'` | `thread_id, message_id, kind (mention, scheduled_post), actor_user_id, attempt, lease_expires_at, status (running, done, failed, cancelled, refused), refusal_code, context_epoch, created_at, ended_at` | 1 |
-| `chat_channel_thread_reads` | `(thread_id, user_id)` | `last_read_message_id, updated_at` | 2 |
+| `chat_channel_read_marks` | `(thread_id, user_id)` | `last_read_seq, updated_at`; plus `chat_channel_members.joined_seq_by_thread` (JSONB, thread id to the thread's last seq when the member joined) | 2 |
 | `chat_channel_instruction_proposals` | `id` | `channel_id, action, instruction_id, base_revision_id, text, proposed_by_user_id, source, source_message_id, status (pending, accepted, declined, superseded), decided_by_user_id, revision_id, decided_at, created_at` | 4 |
 | `chat_channel_scheduled_posts` | `id`; unique `(channel_id, name)` | `thread_id, name, schedule, prompt, enabled, sponsor_user_id, paused_reason, last_run_at, last_status` | 5 |
 | `chat_channel_post_occurrences` | `id`; unique `(scheduled_post_id, scheduled_for)` | `scheduled_post_id, scheduled_for, initiator_user_id, kind (schedule, run_now), turn_id, status, created_at` | 5 |
@@ -132,12 +132,10 @@ token is ever created for a channel.
 
 ### 3.2 Per-member read state (PR 2)
 
-- `last_read_message_id` per (thread, member); order is the message `seq`.
-  Unread = a message with a higher seq. Posting moves the author's mark;
-  opening moves it to the last message shown, never backwards. A new member
-  starts at the last message.
-- **Unread follows visibility.** A thread or channel the member cannot open
-  (§4.4) never counts as unread anywhere; one visibility function decides both.
+- **Sequence marks.** A read position is a message `seq` per (thread, member), not a message id. The effective position is the greater of the member's **join baseline** and their explicit mark. Unread = messages with a higher `seq`.
+- **Join baseline.** When a member is added, `chat_channel_members.joined_seq_by_thread` records every thread's last `seq`, closed threads included, in the same transaction and under the same channel lock that every message insert and membership change takes, so a join racing a post gets an exact baseline. A thread missing from the map was created after the join and starts at 0. A rejoin after leaving takes a fresh snapshot; adding someone who is already a member leaves the snapshot alone.
+- **Marks.** `POST /chat-channel-threads/{tid}/read {seq}` is allowed only for a member who can read the thread. It is one atomic `GREATEST`, so it never moves backwards, and a `seq` beyond the thread's last message is `422 read_beyond_thread`. Posting a message moves the author's mark in the same transaction as the insert, also when the mention's turn is then refused. The client sends a mark only for messages it actually displayed while the tab was visible, and holds it back while an unread stretch above the loaded page has not been shown.
+- **Unread follows visibility.** One function decides both reading and unread (`rules.readable_refusal`): a thread or channel the member cannot open (§4.4) never counts as unread anywhere. A blocked channel still shows history to a member who keeps reaching the whole scope; a sealed one hides it from everyone; a member who lost chat access, lost part of the scope or was removed gets no unread and no thread content.
 
 ## 4. Authority model
 
@@ -467,12 +465,13 @@ All three reach only this channel's seats and only members who may read it.
   a reason for members who cannot run the agent), the busy and working states,
   then the finished answer. `/chat` is Jinja, so the change stays there.
 - **PR 2, manage.** `/channels/new` (React `FormPage`) and
-  `/channels/{id}/settings` (React `SettingsArea`: Members, Scope (read-only),
-  Archive; Instructions in PR 4, Scheduled posts in PR 5). The agent builder
+  `/channels/{id}/settings` (React `FormPage`: name, Members, Scope
+  (read-only), Archive and Delete in its danger zone; Instructions in PR 4,
+  Scheduled posts in PR 5; `SettingsArea` is built over the server-config
+  setting registry and cannot hold a member list). The agent builder
   shows `allow_in_channels` and the channels the agent sits in. A user
   documentation page with `requires:` the switch.
-- Live updates of new messages through a channel-level stream in
-  `app/coordination` (several gateway replicas), each frame re-authorised.
+- **Live updates by polling, not a stream (amendment to the earlier design).** While a thread is open and the tab visible, the channel view polls `GET …/messages?after_seq=N` every 3 s, every 15 s while the tab is hidden, with jitter, never two polls at once, backing off on errors and refreshing at once when the tab returns to the foreground. The response carries the thread's content-free running turn (id, status, who asked) so a turn another member started is seen. A message or a started turn can therefore show up 3 s late, 15 s for a background tab; the user documentation says so. Every poll is an ordinary authorised read, so a revoked member's next poll answers 404 or 409 and the view clears what it shows. A channel-level stream through `app/coordination` stays later work.
 
 ## 11. API, CLI, MCP
 
@@ -489,7 +488,7 @@ switch off answers `404`:
 | `GET /chat-channel-turns/{id}`; `POST …/stop` | turn state; stop | 1 |
 | `PUT /agents/{slug}/allow-in-channels` | owner opt-in | 1 |
 | `GET /api/admin/chat-channels`, `POST …/{id}/archive`, `DELETE …/{id}` | admin | 1 |
-| `GET /chat-channels/rail`; `POST /chat-channel-threads/{tid}/read` | rail, read marks | 2 |
+| `GET /chat-channels/rail`; `POST /chat-channel-threads/{tid}/read`; `GET /chat-channels/agent-options` and `…/agent-options/{agent}/scope` | rail, read marks, what the caller may seat and declare | 2 |
 | `POST /chat-channels/{id}/members` with `group_id`; `POST /chat-channel-threads/{tid}/private` | group snapshot; Ask Privately | 3 |
 | `…/standing-instructions`, `…/standing-instruction-revisions/{rid}/undo`, `…/instruction-proposals/{pid}/accept\|decline` | team instructions | 4 |
 | `…/scheduled-posts`, `…/{pid}/run-now`, `GET /chat-channel-scheduled-posts?sponsor=me` | scheduled posts (writes need a session token) | 5 |

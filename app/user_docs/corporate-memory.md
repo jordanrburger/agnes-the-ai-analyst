@@ -75,7 +75,7 @@ If your organization also uses Kai with the same Keboola project, the notes a Ka
 
 ## What you can't do
 
-There are no votes on memory items and no items everyone is required to receive. An item reaches you because a reviewer approved it for an audience that includes you, in a domain you are granted, and it stops reaching you when you dismiss it or a reviewer retires it.
+There are no votes on memory items and no items everyone is required to receive. An item reaches you because a reviewer approved it for everyone, or for a group you are in, in a domain you are granted, and it stops reaching you when you dismiss it or a reviewer retires it.
 
 ## Keeping a session out of it
 

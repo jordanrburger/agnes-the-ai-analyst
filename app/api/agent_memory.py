@@ -44,6 +44,8 @@ before it, and before any `principal.agent[...]` dereference.
 
 from __future__ import annotations
 
+from src.corporate_memory.scope import MemoryReader
+
 import logging
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -188,7 +190,7 @@ def _capture_unconfirmed(
 ) -> dict[str, Any]:
     signals = memory_signals_repo()
     since = datetime.now(UTC) - timedelta(hours=1)
-    recent = signals.count_direct_since(origin="explicit_capture", user_id=user_id, since=since)
+    recent = signals.count_direct_since(origin="explicit_capture", user_id=user_id, since=since, reader=MemoryReader.organisation())
     if recent >= cfg.agent_memory_writes_per_hour:
         raise refuse(429, "memory_rate_limited")
     prepared = prepare_statement(content)
@@ -258,6 +260,7 @@ def write_memory(
     client: str | None = None,
     client_session_id: str | None = None,
     surface: str | None = None,
+    always_pending: bool = False,
 ) -> dict[str, Any]:
     audit_session_id = session_id or ""
     provenance: dict[str, Any] = {"client": client, "client_session_id": client_session_id} if client else {}
@@ -340,7 +343,7 @@ def write_memory(
     if repo.count_pending(agent["id"]) >= cfg.agent_memory_max_pending:
         raise refuse(429, "memory_pending_full")
 
-    status = "pending" if scope == ORGANIZATION_SCOPE or mode != "auto" else "active"
+    status = "pending" if always_pending or scope == ORGANIZATION_SCOPE or mode != "auto" else "active"
     memory_id = str(uuid4())
     write_started_at = datetime.now(UTC)
     turn = read_turn(session_id) if session_id else None

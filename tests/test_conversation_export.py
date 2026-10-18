@@ -860,3 +860,12 @@ class TestIterConversations:
         # the key is the SESSION row's own (last_message_at, id) -- never
         # derived from the built record's conversation_end.
         assert keys == [(rows[0]["last_message_at"], rows[0]["id"]), (rows[2]["last_message_at"], rows[2]["id"])]
+
+
+def test_a_turn_someone_else_wrote_is_flagged_without_its_email():
+    messages = [_msg(sender_email="guest@example.com"), _msg(), _msg(sender_email=None)]
+    record = build_conversation_record(
+        _session(), messages, None, [], [], content_mode="full", owner_email="alice@example.com"
+    )
+    assert [m["by_other_person"] for m in record["messages_json"]] == [True, False, False]
+    assert "guest@example.com" not in str(record) and "alice@example.com" not in str(record)

@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from src.corporate_memory.scope import MemoryReader
+
 import re
 from datetime import UTC, datetime, timedelta
 from typing import Any, Literal
@@ -8,7 +10,13 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, field_validator
 
 from app.api.agent_memory import MEMORY_SCOPES, MemoryWriteRefused, current_memory_config, write_memory
-from app.api.agents_admin import MemoryListResponse, MemoryRow, _in_budget_ids, _serialize_memory
+from app.api.agents_admin import (
+    MemoryListResponse,
+    MemoryRow,
+    _in_budget_ids,
+    _record_personal_decline,
+    _serialize_memory,
+)
 from app.auth.dependencies import is_chat_session_credential, require_person_credential, require_session_or_user_pat
 from app.chat import user_memory
 from src.audit_helpers import log_safe
@@ -153,7 +161,7 @@ def write_personal_note(
         if not explicit_capture.organization_capture_available():
             raise MemoryWriteRefused(501, "organization_scope_unavailable", _HINTS["organization_scope_unavailable"])
         since = datetime.now(UTC) - timedelta(hours=1)
-        recent = memory_signals_repo().count_direct_since(origin="explicit_capture", user_id=user_id, since=since)
+        recent = memory_signals_repo().count_direct_since(origin="explicit_capture", user_id=user_id, since=since, reader=MemoryReader.organisation())
         if recent >= cfg.agent_memory_writes_per_hour:
             raise MemoryWriteRefused(429, "memory_rate_limited")
     written = write_memory(
@@ -248,4 +256,5 @@ def remove_note(memory_id: str, user: dict = Depends(current_user)) -> None:
     if row["status"] == "archived":
         return
     repo.archive(memory_id)
+    _record_personal_decline(agent["id"], row)
     _audit_step(str(user["id"]), agent["id"], "agent.memory.archive", memory_id, "cli")

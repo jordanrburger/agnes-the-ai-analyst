@@ -463,6 +463,19 @@ on [What Agnes remembers about you](/me/memories). See
 - A conversation reads the notebook when it starts, so sharing or unsharing a
   note reaches a colleague's next conversation, not one already running.
 
+**What your agents are taught.** When your organization has turned it on,
+{{ brand }} also learns from conversations with the agents you own and keeps
+what it learns with that agent: a correction someone made, a definition someone
+taught it. Each one waits as a note in the agent's notebook for you to approve,
+with the date of the conversation it came from, and once approved every run of
+the agent uses it. It waits even when the agent's mode is `auto`, for now. You
+see the note itself, never who said it. A note meant for the whole
+organization, with no personal details in it, also goes to your organization's
+review, marked with the agent it came from, so a note nobody approves here is
+not lost. Delete a note and it is not proposed again. Conversations
+with your own default chat are not affected, a Slack channel thread teaches the
+agent nothing, and an agent whose mode is `off` keeps nothing.
+
 Other agents have no memory page yet (your default agent's notes are on What Agnes remembers about you): you review them, and see the current mode
 (`agnes agent show <slug>`), with the CLI commands below. The listing shows who
 wrote each note and whether it is shared. The mode itself is changed through

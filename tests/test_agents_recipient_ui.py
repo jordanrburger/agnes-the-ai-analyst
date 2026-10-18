@@ -151,9 +151,9 @@ def test_meta_line_names_owner_and_via_and_flags_a_deactivated_owner():
     assert "Dana Novak (deactivated)" in gone
 
 
-def test_shared_card_has_no_menu_no_counts_and_chat_when_allowed():
+def test_shared_card_has_a_menu_slot_no_counts_and_chat_when_allowed():
     html = _out("agentCard(a)")
-    assert "data-ag-menu" not in html
+    assert 'data-ag-menu="a1"' in html
     assert "ag-facts" not in html and "ag-fact" not in html
     assert 'href="/chat?agent=pipeline"' in html
     assert "Draft" not in html

@@ -675,7 +675,11 @@ from app.api.agent_memory import router as agent_memory_router
 from app.api.agent_runtime import router as agent_runtime_router
 from app.api.agent_schedules import router as agent_schedules_router
 from app.api.agent_conversations import router as agent_conversations_router
+from app.api.agent_panel import router as agent_panel_router
 from app.api.agent_topics import router as agent_topics_router
+from app.api.chat_channels import admin_router as chat_channels_admin_router
+from app.api.chat_channels import agent_router as chat_channels_agent_router
+from app.api.chat_channels import router as chat_channels_router
 from app.api.standing_instructions import router as standing_instructions_router
 from app.api.agent_sessions import router as agent_sessions_router
 from app.api.agent_tool_approvals import router as agent_tool_approvals_router
@@ -721,6 +725,7 @@ from app.api.cli_auth import router as cli_auth_router
 from app.api.collection_folder_reindex import router as collection_folder_reindex_router
 from app.api.collections import router as collections_router  # Slice 2: file corpus upload
 from app.api.company_decisions import router as company_decisions_router
+from app.api.decision_requests import router as decision_requests_router
 from app.api.config_surface import router as config_surface_router
 from app.api.connectors import router as connectors_router
 from app.api.content_system_examples import router as content_system_examples_router
@@ -3681,6 +3686,7 @@ def create_app() -> FastAPI:
     app.include_router(memory_signals_router)
     app.include_router(memory_open_questions_router)
     app.include_router(company_decisions_router)
+    app.include_router(decision_requests_router)
     app.include_router(memory_review_router)
     app.include_router(memory_received_router)
     app.include_router(memory_router)
@@ -3732,7 +3738,11 @@ def create_app() -> FastAPI:
     app.include_router(agent_runtime_router)
     app.include_router(agent_sessions_router)
     app.include_router(agent_conversations_router)
+    app.include_router(agent_panel_router)
     app.include_router(agent_topics_router)
+    app.include_router(chat_channels_router)
+    app.include_router(chat_channels_agent_router)
+    app.include_router(chat_channels_admin_router)
     app.include_router(standing_instructions_router)
     app.include_router(agent_delegation_router)
     app.include_router(agent_webhooks_router)
