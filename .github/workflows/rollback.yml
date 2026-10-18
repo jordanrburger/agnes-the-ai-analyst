@@ -217,18 +217,32 @@ jobs:
           copy_with_retry "$REPO:stable" "$REPO@$WANT" || GHCR_STATUS=1
           copy_with_retry "$REPO:rapid" "$REPO@$WANT" || GHCR_STATUS=1
           verify_aliases "$WANT" "$REPO:stable" "$REPO:rapid" || GHCR_STATUS=1
-          [ "$GHCR_STATUS" = "0" ] || exit 1
+          if [ "$GHCR_STATUS" = "0" ]; then
+            echo "ghcr=rolled back" >> "$GITHUB_OUTPUT"
+          else
+            echo "ghcr=FAILED" >> "$GITHUB_OUTPUT"
+          fi
 
           AR_STATUS=0
-          if [ "$AR_ENABLED" = "true" ] && [ "$AR_LOGIN" != "success" ]; then
+          if [ "$AR_ENABLED" != "true" ]; then
+            echo "ar=not configured" >> "$GITHUB_OUTPUT"
+          elif [ "$AR_LOGIN" != "success" ]; then
             echo "::error::Artifact Registry authentication failed — the mirror's :stable and :rapid were NOT rolled back"
             AR_STATUS=1
-          elif [ "$AR_ENABLED" = "true" ]; then
+          else
             copy_with_retry "$AR_REPO:stable" "$REPO@$WANT" || AR_STATUS=1
             copy_with_retry "$AR_REPO:rapid" "$REPO@$WANT" || AR_STATUS=1
             verify_aliases "$WANT" "$AR_REPO:stable" "$AR_REPO:rapid" || AR_STATUS=1
           fi
+          if [ "$AR_ENABLED" = "true" ]; then
+            if [ "$AR_STATUS" = "0" ]; then
+              echo "ar=rolled back" >> "$GITHUB_OUTPUT"
+            else
+              echo "ar=FAILED" >> "$GITHUB_OUTPUT"
+            fi
+          fi
 
+          [ "$GHCR_STATUS" = "0" ] || exit 1
           docker pull "$REPO:$FAILED"
           docker tag "$REPO:$FAILED" "$REPO:$DEPRECATED"
           docker push "$REPO:$DEPRECATED"
@@ -242,6 +256,8 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           RETAG_OUTCOME: ${{ steps.retag.outcome }}
+          GHCR_RESULT: ${{ steps.retag.outputs.ghcr || 'unknown' }}
+          AR_RESULT: ${{ steps.retag.outputs.ar || 'unknown' }}
           FAILED: ${{ inputs.failed_image_tag }}
           TARGET: ${{ steps.target.outputs.target }}
           REPO_SLUG: ${{ github.repository }}
@@ -256,13 +272,16 @@ jobs:
           if [ "$RETAG_OUTCOME" = "success" ]; then
             TITLE="Rollback: :stable and :rapid reverted from $FAILED to $TARGET"
             STATE="- Rolled back to: \`ghcr.io/${REPO_SLUG}:${TARGET}\` (\`:stable\` and \`:rapid\`, digest verified)
-          - Deprecated tag: \`ghcr.io/${REPO_SLUG}:${DEPRECATED}\`"
+          - Deprecated tag: \`ghcr.io/${REPO_SLUG}:${DEPRECATED}\`
+          - Artifact Registry mirror \`:stable\`/\`:rapid\`: ${AR_RESULT}"
             NEXT="Investigate before re-deploying."
           else
             TITLE="Rollback INCOMPLETE: $FAILED -> $TARGET did not finish"
             STATE="- Intended target: \`ghcr.io/${REPO_SLUG}:${TARGET}\`
-          - **The re-tag step failed.** \`:stable\` and \`:rapid\` may still point at the failed build, or at different builds, and \`:${DEPRECATED}\` may not exist. The run log names which alias did not move."
-            NEXT="Re-run this workflow with the same inputs; instances following :stable or :rapid may still be on the failed build until both aliases verify."
+          - **The re-tag step failed.** \`:stable\` and \`:rapid\` may still point at the failed build, or at different builds, and \`:${DEPRECATED}\` may not exist. The run log names which alias did not move.
+          - GHCR \`:stable\`/\`:rapid\`: ${GHCR_RESULT}
+          - Artifact Registry mirror \`:stable\`/\`:rapid\`: ${AR_RESULT}"
+            NEXT="Re-run this workflow with the same inputs; instances following :stable or :rapid in either registry may still be on the failed build until every alias verifies."
           fi
           gh issue create \
             --title "$TITLE" \
