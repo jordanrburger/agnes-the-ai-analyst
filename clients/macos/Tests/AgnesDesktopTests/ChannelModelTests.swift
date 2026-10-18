@@ -408,6 +408,51 @@ final class ChannelModelTests: XCTestCase {
     XCTAssertFalse(model.showsPossibleDuplicate)
   }
 
+  func testDiscardingAPossibleDuplicateKeepsLaterEdits() async {
+    let cli = ChannelTestCLI()
+    cli.pages = [
+      ChannelMessagePage(messages: [message(1)], lastSeq: 1),
+      ChannelMessagePage(messages: [mine(2, "Totals?")], lastSeq: 2),
+    ]
+    let model = await openedModel(cli)
+    cli.postError = AgnesCLIError.commandFailed(exitCode: 1, standardError: "timed out")
+    model.draft = "Totals?"
+    await model.send()
+    model.draft = "Totals? And margins?"
+    XCTAssertTrue(model.showsPossibleDuplicate)
+    model.discardDraft()
+    XCTAssertEqual(model.draft, "And margins?")
+    XCTAssertFalse(model.showsPossibleDuplicate)
+
+    cli.pages = [ChannelMessagePage(messages: [mine(3, "Again?")], lastSeq: 3)]
+    model.draft = "Again?"
+    await model.send()
+    model.draft = "Something else"
+    XCTAssertFalse(model.showsPossibleDuplicate)
+    model.discardDraft()
+    XCTAssertEqual(model.draft, "Something else")
+  }
+
+  func testALocalCLIRefusalIsNotSentRatherThanUncertain() async {
+    let cli = ChannelTestCLI()
+    cli.pages = [ChannelMessagePage(messages: [message(1)], lastSeq: 1)]
+    let model = await openedModel(cli)
+    let callsBefore = cli.messageCalls
+    for error: Error in [
+      AgnesCLIError.typed(code: "message_file_unreadable", message: "unreadable"),
+      AgnesCLIError.commandFailed(exitCode: 2, standardError: "Usage: agnes channel post"),
+      CocoaError(.fileWriteUnknown),
+    ] {
+      cli.postError = error
+      model.draft = "Totals?"
+      await model.send()
+      XCTAssertEqual(model.draft, "Totals?")
+      XCTAssertEqual(model.actionError, Vocabulary.channelsSendFailed)
+      XCTAssertFalse(model.showsPossibleDuplicate)
+    }
+    XCTAssertEqual(cli.messageCalls, callsBefore, "a local refusal needs no look at the topic")
+  }
+
   func testComingBackWhileACancelledReadUnwindsStillRefreshesAtOnce() async {
     let cli = ChannelTestCLI()
     cli.pages = [ChannelMessagePage(messages: [message(1)], lastSeq: 1)]

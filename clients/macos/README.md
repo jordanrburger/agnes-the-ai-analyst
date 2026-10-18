@@ -408,9 +408,13 @@ refusal (a lost answer, a timeout, a crashed process) is uncertain: the app
 re-reads the newest messages at once. The draft is never cleared by itself:
 if a message from you with exactly the submitted text appeared after the
 last one it had, the app says so and offers Discard draft (that message may
-come from another of your devices); otherwise it says the message may have
-been posted and to check before sending again. The app never re-sends by
-itself. When `agnes channel post
+come from another of your devices), which removes only the submitted text and
+keeps anything typed since; once the draft no longer starts with that text,
+the offer disappears. Otherwise it says the message may have been posted and
+to check before sending again. The app never re-sends by itself. A refusal
+the CLI makes before contacting the server (an unreadable `--file`, a usage
+error, a missing command, a temporary file that could not be written) is
+"not sent", never uncertain. When `agnes channel post
 --help` offers `--file`, the text travels in a private (0600) temporary file
 that is deleted after the call, never on the command line; an older CLI
 gets it as an argument. Only the submitted text is

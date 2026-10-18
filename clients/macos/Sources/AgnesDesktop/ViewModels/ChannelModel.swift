@@ -36,7 +36,7 @@ public final class ChannelModel: ObservableObject {
   @Published public private(set) var isStopping = false
   @Published public var draft = ""
   @Published public var askAgent = false
-  @Published public private(set) var showsPossibleDuplicate = false
+  @Published public private(set) var possibleDuplicateText: String?
 
   public var onAuthenticationFailure: (@MainActor (Error) -> Void)?
   public var onReadChanged: (@MainActor (_ channelID: String, _ unreadDelta: Int) -> Void)?
@@ -92,6 +92,24 @@ public final class ChannelModel: ObservableObject {
   }
 
   public var agentName: String { channel?.displayAgentName ?? "" }
+
+  public var showsPossibleDuplicate: Bool {
+    guard let possibleDuplicateText else { return false }
+    return draft.hasPrefix(possibleDuplicateText)
+  }
+
+  static func isLocalRefusal(_ error: Error) -> Bool {
+    if error is CocoaError { return true }
+    guard let cliError = error as? AgnesCLIError else { return false }
+    switch cliError {
+    case .typed(let code, _):
+      return code == "message_file_unreadable" || code == AgnesCLIError.commandUnavailableCode
+    case .commandFailed(let exitCode, _):
+      return exitCode == 2
+    default:
+      return false
+    }
+  }
 
   public var isReadOnly: Bool { threadClosed || channel?.isArchived == true || lockedReason != nil }
 
@@ -461,7 +479,7 @@ public final class ChannelModel: ObservableObject {
     let seqBeforeSend = max(fetchedTo, messages.last?.seq ?? 0)
     isSending = true
     actionError = nil
-    showsPossibleDuplicate = false
+    possibleDuplicateText = nil
     defer { if gen == generation { isSending = false } }
     let viaFile = await probe.availability(.channelPostFile, executable: executable, cli: cli) == .available
     guard gen == generation else { return }
@@ -491,12 +509,17 @@ public final class ChannelModel: ObservableObject {
         actionError = Vocabulary.channelsSendFailed
         return
       }
+      if Self.isLocalRefusal(error) {
+        actionError = Vocabulary.channelsSendFailed
+        return
+      }
       if case .typed(let code, _) = error as? AgnesCLIError, let known = ChannelText.knownReason(code) {
         actionError = Vocabulary.channelsNotPosted(reason: known)
         return
       }
       await resolveUncertainPost(
-        text: text, after: seqBeforeSend, executable: executable, generation: gen)
+        text: text, submitted: submitted, after: seqBeforeSend, executable: executable,
+        generation: gen)
     }
   }
 
@@ -510,13 +533,13 @@ public final class ChannelModel: ObservableObject {
   }
 
   public func discardDraft() {
-    draft = ""
-    askAgent = false
-    showsPossibleDuplicate = false
+    guard showsPossibleDuplicate, let submitted = possibleDuplicateText else { return }
+    clearSubmitted(submitted)
+    possibleDuplicateText = nil
   }
 
   private func resolveUncertainPost(
-    text: String, after seq: Int, executable: URL, generation gen: Int
+    text: String, submitted: String, after seq: Int, executable: URL, generation gen: Int
   ) async {
     try? await fetchNew(executable: executable, generation: gen)
     guard gen == generation else { return }
@@ -527,7 +550,7 @@ public final class ChannelModel: ObservableObject {
     }
     if landed {
       actionError = nil
-      showsPossibleDuplicate = true
+      possibleDuplicateText = submitted
       fastUntil = clock().addingTimeInterval(Self.fastPollWindow)
       restartPolling()
     } else {
@@ -760,7 +783,7 @@ public final class ChannelModel: ObservableObject {
     isAcknowledging = false
     isPolling = false
     pollRequested = false
-    showsPossibleDuplicate = false
+    possibleDuplicateText = nil
     isSending = false
     isStopping = false
     isLoadingEarlier = false
