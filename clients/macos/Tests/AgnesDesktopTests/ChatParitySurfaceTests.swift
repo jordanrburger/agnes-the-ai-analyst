@@ -312,7 +312,7 @@ final class ChatParitySurfaceTests: XCTestCase {
     XCTAssertEqual(cli.agentCardsCallCount, 1)
     XCTAssertEqual(model.selectedConversationID, "s1")
     let sends = runner.sentCommands().compactMap { command -> String? in
-      if case .send(_, let input) = command { return input } else { return nil }
+      if case .send(_, let input, _) = command { return input } else { return nil }
     }
     XCTAssertEqual(sends, ["Show revenue"])
   }

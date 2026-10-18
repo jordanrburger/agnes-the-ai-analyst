@@ -10,6 +10,9 @@ struct AgentsView: View {
   @ObservedObject var app: AppModel
   @ObservedObject var chat: ChatModel
   @ObservedObject var account: AccountModel
+  @ObservedObject var agentConversations: AgentConversationsModel
+
+  @State private var detailCard: AgentCard?
 
   private var executable: URL? { app.executableURL }
 
@@ -32,6 +35,15 @@ struct AgentsView: View {
       guard let executable else { return }
       await model.ensureLoaded(executable: executable)
     }
+    .sheet(item: $detailCard) { card in
+      AgentDetailSheet(
+        card: card, app: app, chat: chat, account: account,
+        mainSessionID: mainSessionID(for: card))
+    }
+  }
+
+  private func mainSessionID(for card: AgentCard) -> String? {
+    agentConversations.rows.first { $0.agentID == card.id }?.sessionID
   }
 
   // "+ New agent" is no longer a header button — web evidence §4
@@ -185,7 +197,12 @@ struct AgentsView: View {
             }
           }
           ForEach(cards) { card in
-            AgentCardView(card: card, chat: chat, app: app, account: account)
+            AgentCardView(
+              card: card, chat: chat, app: app, account: account,
+              mainSessionID: mainSessionID(for: card)
+            ) {
+              detailCard = card
+            }
           }
         }
       }
@@ -233,6 +250,8 @@ private struct AgentCardView: View {
   @ObservedObject var chat: ChatModel
   @ObservedObject var app: AppModel
   @ObservedObject var account: AccountModel
+  let mainSessionID: String?
+  let onDetails: () -> Void
 
   /// A server-sent empty string is "no role" too, same as `nil` — `canChat`
   /// already treats an empty slug as absent for the same reason.
@@ -273,6 +292,8 @@ private struct AgentCardView: View {
         .font(AgnesTheme.metaFont)
         .foregroundStyle(AgnesTheme.textMuted)
         Spacer(minLength: 0)
+        Button(Vocabulary.agentsDetails, action: onDetails)
+          .buttonStyle(AgnesSecondaryButtonStyle())
         if let deletePath = AgentsBrowseModel.deleteControl(for: card) {
           Button {
             WebLinkOpener.open(webUrl: account.webUrl, path: deletePath)
@@ -287,7 +308,9 @@ private struct AgentCardView: View {
         }
         if card.canChat, let slug = card.slug {
           Button {
-            Task { await app.openChat(agentSlug: slug, chat: chat) }
+            Task {
+              await app.openAgentConversation(agentSlug: slug, sessionID: mainSessionID, chat: chat)
+            }
           } label: {
             Label(Vocabulary.agentsChat, systemImage: "bubble.left")
           }

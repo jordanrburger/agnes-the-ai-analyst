@@ -89,8 +89,8 @@ public final class AgentConversationsModel: ObservableObject {
   ) async {
     if let capability { self.capability = capability }
     if respectingBackoff, let retryAfter, clock() < retryAfter { return }
-    await loads.run(loadKey(executable), mode: respectingBackoff ? .share : .replace) {
-      await self.performRefresh(executable: executable)
+    await loads.run(loadKey(executable), mode: respectingBackoff ? .share : .replace) { isCurrent in
+      await self.performRefresh(executable: executable, isCurrent: isCurrent)
     }
   }
 
@@ -98,15 +98,17 @@ public final class AgentConversationsModel: ObservableObject {
     LoadKey(epoch: workspaceEpoch, executable: executable)
   }
 
-  private func performRefresh(executable: URL) async -> Bool {
+  private func performRefresh(
+    executable: URL, isCurrent: @escaping @MainActor () -> Bool
+  ) async -> Bool {
     let epoch = workspaceEpoch
     let availability = await probe.availability(.agentConversations, executable: executable, cli: cli)
-    guard epoch == workspaceEpoch else { return false }
+    guard epoch == workspaceEpoch, isCurrent() else { return false }
     self.availability = availability
     guard availability == .available else { return availability == .needsUpdate }
     do {
       let fresh = try await cli.agentConversations(executable: executable)
-      guard epoch == workspaceEpoch else { return false }
+      guard epoch == workspaceEpoch, isCurrent() else { return false }
       rows = fresh
       errorMessage = nil
       isDisabledOnServer = false
@@ -118,7 +120,7 @@ public final class AgentConversationsModel: ObservableObject {
     } catch is CancellationError {
       return false
     } catch {
-      guard epoch == workspaceEpoch else { return false }
+      guard epoch == workspaceEpoch, isCurrent() else { return false }
       apply(error)
       return false
     }
