@@ -661,6 +661,31 @@ class TestHistoryAndUpload:
         r = h.records()[-1]
         assert r["code"] == "http_error" and r["status"] == 404
 
+    def test_paged_history_reads_backward_and_hands_back_the_older_cursor(self, monkeypatch):
+        h = _Harness()
+        seen: list = []
+        body = {
+            "state": "active",
+            "agent_id": "a1",
+            "agent_post_seq": 7,
+            "next_cursor": "older",
+            "messages": [{"id": "9", "role": "assistant", "content": "x", "tool_calls": None, "created_at": "t"}],
+        }
+
+        def fake_get(path, **kw):
+            seen.append(kw.get("params"))
+            return _FakeResp(200, body)
+
+        monkeypatch.setattr(j, "api_get", fake_get)
+        h.coord.handle(j.parse_command(b'{"op":"history","op_id":"h1","before":"c1","limit":20}', set()))
+        h.run_pool()
+        result = h.records()[-1]["result"]
+        assert seen == [{"direction": "backward", "limit": 20, "cursor": "c1"}]
+        assert result["agent_post_seq"] == 7
+        assert (result["has_more"], result["before"], result["history_truncated"]) == (True, "older", True)
+        refused = j.parse_command(b'{"op":"history","op_id":"h2","limit":0}', set())
+        assert isinstance(refused, j.Rejected) and refused.reason == "invalid_field"
+
     def test_upload_posts_multipart_and_returns_body(self, monkeypatch, tmp_path):
         f = tmp_path / "d.csv"
         f.write_text("a,b\n1,2\n")

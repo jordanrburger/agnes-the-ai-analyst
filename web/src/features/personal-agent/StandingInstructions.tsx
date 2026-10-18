@@ -1,6 +1,6 @@
 import { Button, Label, Textarea } from '@keboola/design'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useId, useRef, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import {
   ConfirmAction,
   FactList,
@@ -130,12 +130,27 @@ function AddInstruction({
   )
 }
 
+function sharingNote(item: StandingInstruction): string | null {
+  if (!item.shared) return null
+  return item.shared_outdated
+    ? 'Shared in its earlier wording. Share again to update it.'
+    : 'Shared with everyone who uses this agent.'
+}
+
 export function StandingInstructions({
   api,
   agentId,
+  inPanel = false,
+  canShare = false,
+  active = true,
+  onEditing,
 }: {
   api: StandingApi
   agentId: string | null
+  inPanel?: boolean
+  canShare?: boolean
+  active?: boolean
+  onEditing?: (editing: boolean) => void
 }) {
   const queryClient = useQueryClient()
   const key = standingKeys(agentId ?? '')
@@ -151,11 +166,22 @@ export function StandingInstructions({
     setUnsaved(null)
     setEditing(item)
   }
+  const isEditing = editing !== null
+  useEffect(() => {
+    onEditing?.(isEditing)
+    return () => onEditing?.(false)
+  }, [isEditing, onEditing])
   const list = useQuery({
     queryKey: key,
     queryFn: () => api.list(agentId ?? ''),
     enabled: agentId !== null,
   })
+  const refetchList = list.refetch
+  const wasActive = useRef(active)
+  useEffect(() => {
+    if (active && !wasActive.current && agentId !== null) void refetchList()
+    wasActive.current = active
+  }, [active, agentId, refetchList])
   const refresh = () => queryClient.invalidateQueries({ queryKey: key })
   const fail = (e: Error) => toast.error(standingFailure(e))
 
@@ -192,6 +218,18 @@ export function StandingInstructions({
       setEditFailure({ message: standingFailure(e), superseded: code === 'revision_superseded' })
     },
   })
+  const share = useMutation({
+    mutationFn: ({ id, on }: { id: string; on: boolean }) =>
+      on ? api.share(agentId ?? '', id) : api.unshare(agentId ?? '', id),
+    onSuccess: (_r, { on }) => {
+      toast.success(on ? 'Instruction shared.' : 'Instruction no longer shared.')
+      return refresh()
+    },
+    onError: (e) => {
+      fail(e)
+      return refresh()
+    },
+  })
   const remove = useMutation({
     mutationFn: (id: string) => api.remove(agentId ?? '', id),
     onSuccess: (removed) => {
@@ -225,16 +263,41 @@ export function StandingInstructions({
   if (list.isPending) return <StateView state="loading" message="Loading your instructions…" />
 
   const { data: items, limits } = list.data
-  const busy = edit.isPending || remove.isPending || undo.isPending
+  const busy = edit.isPending || remove.isPending || undo.isPending || share.isPending
+  const mayShare = inPanel && canShare && list.data.is_agent_owner
+  const shareActions = (item: StandingInstruction) => {
+    if (!mayShare) return []
+    const current = item.shared && !item.shared_outdated
+    return [
+      {
+        label: current ? 'Stop sharing' : item.shared ? 'Share again' : 'Share',
+        disabled: busy,
+        onClick: () => share.mutate({ id: item.id, on: !current }),
+      },
+      ...(item.shared && item.shared_outdated
+        ? [
+            {
+              label: 'Stop sharing',
+              disabled: busy,
+              onClick: () => share.mutate({ id: item.id, on: false }),
+            },
+          ]
+        : []),
+    ]
+  }
   const facts: Fact[] = items.map((item, index) => ({
     label: `Instruction ${index + 1}`,
     key: item.id,
     value: (
       <>
-        <span>{item.text}</span>{' '}
+        <span>{item.text}</span>
+        {inPanel && sharingNote(item) ? (
+          <span className="tw:block tw:text-sm tw:text-muted-foreground">{sharingNote(item)}</span>
+        ) : null}{' '}
         <RowActions
           actions={[
             { label: 'Edit', disabled: busy, onClick: () => openEdit(item) },
+            ...shareActions(item),
             { label: 'Remove', disabled: busy, onClick: () => remove.mutate(item.id) },
           ]}
         />
@@ -245,10 +308,37 @@ export function StandingInstructions({
 
   return (
     <>
-      <p>
-        What your agent does for you every time. Say it in a chat, for example “from now on answer
-        in Czech”, or add it here. Only you can see them.
-      </p>
+      {inPanel ? (
+        <p>
+          What this agent does for you every time. Say it in a chat, for example “from now on answer
+          in Czech”, or add it here. These instructions are not used in team channels.
+        </p>
+      ) : (
+        <p>
+          What your agent does for you every time. Say it in a chat, for example “from now on answer
+          in Czech”, or add it here. Only you can see them.
+        </p>
+      )}
+      {inPanel && list.data.shared_with_you.length > 0 ? (
+        <LongList
+          rows={list.data.shared_with_you.map((shared, index) => ({
+            label: `Shared with you ${index + 1}`,
+            key: shared.id,
+            value: shared.text,
+          }))}
+          noun={{ one: 'shared instruction', other: 'shared instructions' }}
+          searchFrom={QUICK_FILTER_THRESHOLD}
+          matches={(fact, term) => matchesAllTerms([fact.label, String(fact.value)], term)}
+        >
+          {(visible, state) =>
+            state === 'nothing_found' ? (
+              <StateView state="nothing_found" message="Nothing matches your search." />
+            ) : (
+              <FactList facts={visible} />
+            )
+          }
+        </LongList>
+      ) : null}
       <AddInstruction adding={add.isPending} onAdd={(text) => add.mutateAsync(text)} />
       {facts.length === 0 ? (
         <p>No standing instructions yet.</p>

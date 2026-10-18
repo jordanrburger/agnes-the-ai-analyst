@@ -140,6 +140,8 @@ router = APIRouter(
     dependencies=[Depends(require_agent_profiles_enabled)],
 )
 
+HISTORY_ROW_LIMIT = 500
+
 #: Per-session in-flight-turn lease. TTL is a ceiling only — the lease is
 #: released explicitly in the streaming generator's `finally` on every exit
 #: path (success, error, idle-timeout, client disconnect); the TTL just
@@ -462,7 +464,7 @@ def require_session_principal(
         raise HTTPException(status_code=404, detail={"code": "session_not_found"})
 
     session = chat_session_repo().get_session(session_id)
-    if session is None:
+    if session is None or getattr(session, "channel_thread_id", None):
         raise HTTPException(status_code=404, detail={"code": "session_not_found"})
 
     pat_agent_id = agent_id_from_request(request)
@@ -1174,6 +1176,7 @@ async def get_session(
     the page just older and is null at the start of the conversation; pass it
     back as ``cursor``. Backward paging needs a Postgres app-state backend."""
     session = principal.session
+    agent_post_seq = int(getattr(session, "thread_agent_post_seq", 0) or 0)
     body: dict[str, Any] = {
         "session_id": session.id,
         "agent_id": session.agent_id,
@@ -1194,8 +1197,13 @@ async def get_session(
         except (ValueError, LookupError):
             raise_invalid_cursor()
         body["next_cursor"] = encode_id_cursor(msgs[0].id, scope=session.id) if more and msgs else None
+        reaches_newest = before_id is None
     else:
-        msgs = chat_message_repo().list_messages(session.id)
+        rows = chat_message_repo().list_messages(session.id, limit=HISTORY_ROW_LIMIT + 1)
+        reaches_newest = len(rows) <= HISTORY_ROW_LIMIT
+        msgs = rows[:HISTORY_ROW_LIMIT]
+    if reaches_newest:
+        body["agent_post_seq"] = agent_post_seq
     body["messages"] = [
         {
             "id": m.id,

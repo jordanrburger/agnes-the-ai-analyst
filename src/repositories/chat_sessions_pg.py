@@ -72,6 +72,7 @@ def _row_to_session(row) -> ChatSession:
         thread_segment_token_base=int(row.get("thread_segment_token_base") or 0),
         thread_closed_at=row.get("thread_closed_at"),
         thread_created_by=row.get("thread_created_by"),
+        channel_thread_id=row.get("channel_thread_id"),
     )
 
 
@@ -266,6 +267,21 @@ class ChatSessionPgRepository:
                 {"user_email": user_email, "since": since},
             ).all()
         return [(r[0], r[1], bool(r[2])) for r in rows]
+
+    def list_agent_sessions(self, user_email: str, agent_id: str) -> list[ChatSession]:
+        with self._engine.connect() as conn:
+            rows = (
+                conn.execute(
+                    sa.text(
+                        "SELECT * FROM chat_sessions WHERE user_email = :user_email AND agent_id = :agent_id "
+                        "ORDER BY started_at DESC, id DESC"
+                    ),
+                    {"user_email": user_email, "agent_id": agent_id},
+                )
+                .mappings()
+                .all()
+            )
+        return [_row_to_session(r) for r in rows]
 
     def list_delegated_children(self, parent_id: str, user_email: str, *, limit: int = 20) -> list[ChatSession]:
         with self._engine.connect() as conn:
@@ -874,6 +890,7 @@ class ChatSessionPgRepository:
                         # starve an older analyst session out of every
                         # sweep). Devin Review, #2736.
                         "AND profile IS NULL "
+                        "AND channel_thread_id IS NULL "
                         "AND lower(user_email) <> ALL(:system_emails) "
                         "AND NOT EXISTS (SELECT 1 FROM users u WHERE u.email = chat_sessions.user_email "
                         "AND u.kind = :system_kind) "
@@ -948,6 +965,7 @@ class ChatSessionPgRepository:
             # still someone configuring an agent rather than a conversation
             # about their data, and it was being extracted and billed as one.
             "profile IS NULL",
+            "channel_thread_id IS NULL",
             "private_since IS NULL",
             "lower(user_email) <> ALL(:system_emails)",
             "NOT EXISTS (SELECT 1 FROM users u WHERE u.email = chat_sessions.user_email AND u.kind = :system_kind)",

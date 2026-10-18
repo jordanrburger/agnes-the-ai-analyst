@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from src.corporate_memory.scope import MemoryReader
+
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -67,8 +69,7 @@ def list_memory_signals(
         signals=[
             MemorySignalOut(**_serialise(row))
             for row in repo.list_signals(
-                limit=limit, kind=kind, prompt_version=SIGNALS_PROMPT_VERSION, include_direct=True
-            )
+                limit=limit, kind=kind, prompt_version=SIGNALS_PROMPT_VERSION, include_direct=True, reader=MemoryReader.organisation())
         ],
-        counts=repo.counts_by_kind(prompt_version=SIGNALS_PROMPT_VERSION, include_direct=True),
+        counts=repo.counts_by_kind(prompt_version=SIGNALS_PROMPT_VERSION, include_direct=True, reader=MemoryReader.organisation()),
     )

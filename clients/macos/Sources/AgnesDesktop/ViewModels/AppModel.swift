@@ -49,6 +49,9 @@ final class AppModel: ObservableObject {
     case chats
     case library
     case agents
+    case inbox
+    case artifacts
+    case channel
 
     var id: String { rawValue }
 
@@ -59,6 +62,9 @@ final class AppModel: ObservableObject {
       case .chats: Vocabulary.railViewAllChats
       case .library: Vocabulary.railLibrary
       case .agents: Vocabulary.railAgents
+      case .inbox: Vocabulary.railInbox
+      case .artifacts: Vocabulary.railArtifacts
+      case .channel: Vocabulary.railChannelsHeading
       }
     }
 
@@ -66,8 +72,11 @@ final class AppModel: ObservableObject {
       switch self {
       case .chat: "plus"
       case .chats: "bubble.left.and.bubble.right"
-      case .library: "doc.text"
+      case .library: "books.vertical"
       case .agents: "cpu"
+      case .inbox: "bell"
+      case .artifacts: RailLayout.artifactsSymbol
+      case .channel: "number"
       }
     }
 
@@ -76,9 +85,28 @@ final class AppModel: ObservableObject {
     /// pre-`whoami` window never flashes a surface the user may not have.
     func isVisible(for identity: AccountIdentity?) -> Bool {
       switch self {
-      case .agents: identity?.features.canAgentProfiles ?? false
-      case .chat, .chats: identity?.features.canChat ?? true
+      case .agents: identity?.features.state(.canAgentProfiles) == .on
+      case .inbox: identity?.features.state(.canNotifications) == .on
+      case .artifacts: identity?.features.state(.canArtifacts) == .on
+      case .channel: identity?.features.state(.canChatChannels) != .off
+      case .chat, .chats: identity?.features.state(.canChat) != .off
       case .library: true
+      }
+    }
+  }
+
+  enum Appearance: String, CaseIterable, Identifiable {
+    case system
+    case light
+    case dark
+
+    var id: String { rawValue }
+
+    var title: String {
+      switch self {
+      case .system: Vocabulary.desktopAppearanceSystem
+      case .light: Vocabulary.desktopAppearanceLight
+      case .dark: Vocabulary.desktopAppearanceDark
       }
     }
   }
@@ -136,6 +164,10 @@ final class AppModel: ObservableObject {
     didSet { defaults.set(isRailCollapsed, forKey: Self.railCollapsedKey) }
   }
   @Published var railSearchTerm = ""
+  @Published var isRailSearchPresented = false
+  @Published var appearance: Appearance {
+    didSet { defaults.set(appearance.rawValue, forKey: Self.appearanceKey) }
+  }
   @Published private(set) var searchResults: SearchResponse?
   @Published private(set) var searchError: String?
   @Published private(set) var isSearching = false
@@ -157,9 +189,6 @@ final class AppModel: ObservableObject {
 
   // MARK: - Developer mode (Task 9, spec 3.6)
 
-  /// Spec 3.6: "one switch, "Show developer tools", off by default,
-  /// persisted per machine" — never per account, so signing out never
-  /// resets it.
   @Published private(set) var isDeveloperModeEnabled: Bool
   /// Whether the one-shot window is currently showing its workspace. This is
   /// a LATCH, not a live recomputation: `oneShotWindowDidAppear()` sets it
@@ -246,6 +275,7 @@ final class AppModel: ObservableObject {
   #endif
 
   private static let railCollapsedKey = "agnesRailCollapsed"
+  static let appearanceKey = "agnesAppearance"
   /// Spec 5.9's default page size for the rail's search popover.
   static let searchResultLimit = 20
 
@@ -288,6 +318,7 @@ final class AppModel: ObservableObject {
     agentSlug = defaults.string(forKey: Self.agentSlugKey) ?? ""
     isRailCollapsed = defaults.bool(forKey: Self.railCollapsedKey)
     isDeveloperModeEnabled = defaults.bool(forKey: Self.developerModeKey)
+    appearance = defaults.string(forKey: Self.appearanceKey).flatMap(Appearance.init(rawValue:)) ?? .system
   }
 
   var resolvedExecutablePath: String? { executableURL?.path }
@@ -390,6 +421,8 @@ final class AppModel: ObservableObject {
       guard request == latestSearch else { return }
       searchResults = results
       searchError = nil
+    } catch is CancellationError {
+      return
     } catch {
       guard request == latestSearch else { return }
       searchResults = nil
@@ -510,6 +543,26 @@ final class AppModel: ObservableObject {
   func openChat(agentSlug: String, chat: ChatModel) async {
     selectedDestination = .chat
     await chat.openNew(agentSlug: agentSlug)
+  }
+
+  func openAgentConversation(agentSlug: String, sessionID: String?, chat: ChatModel) async {
+    selectedDestination = .chat
+    await chat.openAgentConversation(agentSlug: agentSlug, sessionID: sessionID)
+  }
+
+  func openConversation(_ sessionID: String, chat: ChatModel) async {
+    selectedDestination = .chat
+    await chat.select(conversationID: sessionID)
+  }
+
+  func openAgentThread(_ sessionID: String, chat: ChatModel) async {
+    selectedDestination = .chat
+    await chat.openAgentThread(sessionID: sessionID)
+  }
+
+  func openInstancePath(_ path: String, webUrl: String?) {
+    guard InboxRoute.isRelativeInstancePath(path) else { return }
+    linkOpener(webUrl, path)
   }
 
   func submitRun() {

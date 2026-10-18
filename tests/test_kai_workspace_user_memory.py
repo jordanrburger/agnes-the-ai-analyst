@@ -7,6 +7,7 @@ from types import SimpleNamespace
 import pytest
 
 import app.api.kai as kai_mod
+import app.chat.user_memory as um
 
 ARCNAME = ".claude/rules/agnes_memory.md"
 OWNER = {"id": "u1", "email": "analyst@example.com"}
@@ -41,7 +42,17 @@ def world(monkeypatch):
     monkeypatch.setattr(kai_mod, "_chat_user_memory_available", lambda: state.available)
     monkeypatch.setattr(kai_mod, "_agent_row", lambda agent_id: state.agent if agent_id == "a1" else None)
     monkeypatch.setattr(kai_mod, "_active_notes_in_budget", lambda agent, session: list(state.notes))
+    monkeypatch.setattr(um, "personal_mode", lambda user_id: state.agent.get("memory_write_mode") or "propose")
     return state
+
+
+def _notebook_holds(monkeypatch, rows, mode="propose"):
+    from src import repositories
+
+    monkeypatch.setattr(um, "personal_mode", lambda user_id: mode)
+    monkeypatch.setattr(
+        repositories, "memory_notes_repo", lambda: SimpleNamespace(list_active=lambda *, reader: list(rows))
+    )
 
 
 def test_a_default_agents_own_solo_session_is_in_scope(world):
@@ -92,7 +103,8 @@ def test_an_auto_mode_agent_gets_the_saving_recipe(world):
 
 def test_a_conversation_without_memory_and_a_user_who_turned_it_off_get_nothing(world):
     assert kai_mod._user_memory_members(_session(memory_off=True), world.agent) == {}
-    assert kai_mod._user_memory_members(_session(), _agent(memory_write_mode="off")) == {}
+    world.agent = _agent(memory_write_mode="off")
+    assert kai_mod._user_memory_members(_session(), world.agent) == {}
 
 
 def test_a_failure_reading_the_notes_ships_nothing_and_does_not_raise(world, monkeypatch):
@@ -129,7 +141,7 @@ def test_only_notes_active_by_the_start_of_the_conversation_are_pinned(monkeypat
         {"id": "before", "content": "e", "activated_at": as_of - timedelta(days=1)},
     ]
     monkeypatch.setattr(
-        repositories, "agent_memories_repo", lambda: SimpleNamespace(list_active=lambda agent_id: list(rows))
+        repositories, "memory_notes_repo", lambda: SimpleNamespace(list_active=lambda *, reader: list(rows))
     )
     monkeypatch.setattr(repositories, "users_repo", lambda: SimpleNamespace(get_by_email=lambda email: OWNER))
 
@@ -164,17 +176,12 @@ def test_the_built_archive_swaps_the_inert_notebook_file_for_the_rule_file(seede
     import uuid
 
     from app.chat.types import Surface
-    from src.repositories import agent_memories_repo, agents_repo, chat_session_repo, users_repo
+    from src.repositories import agents_repo, chat_session_repo, users_repo
 
     owner = users_repo().get_by_email("analyst@test.com")
     agent = agents_repo().get_or_create_default(owner["id"])
-    agent_memories_repo().create(
-        id="m1",
-        agent_id=agent["id"],
-        owner_user_id=owner["id"],
-        content="Answer in Czech.",
-        source_session_id=None,
-        status="active",
+    _notebook_holds(
+        monkeypatch, [{"id": "m1", "content": "Answer in Czech.", "created_at": datetime.now(UTC), "activated_at": None}]
     )
     session = chat_session_repo().create_session(
         user_email="analyst@test.com", surface=Surface.WEB, session_id=str(uuid.uuid4()), agent_id=agent["id"]
@@ -248,20 +255,13 @@ def test_another_users_default_agent_gets_no_rule_file_in_the_built_archive(seed
     import uuid
 
     from app.chat.types import Surface
-    from src.repositories import agent_memories_repo, agents_repo, chat_session_repo, users_repo
+    from src.repositories import agents_repo, chat_session_repo, users_repo
 
     monkeypatch.setattr(kai_mod, "_chat_user_memory_available", lambda: True)
     owner = users_repo().get_by_email("analyst@test.com")
     other = users_repo().get_by_email("viewer@test.com")
     foreign_agent = agents_repo().get_or_create_default(other["id"])
-    agent_memories_repo().create(
-        id="m-foreign",
-        agent_id=foreign_agent["id"],
-        owner_user_id=other["id"],
-        content="Answer in Czech.",
-        source_session_id=None,
-        status="active",
-    )
+    _notebook_holds(monkeypatch, [{"id": "m-foreign", "content": "Answer in Czech.", "activated_at": None}])
     session = chat_session_repo().create_session(
         user_email="analyst@test.com", surface=Surface.WEB, session_id=str(uuid.uuid4()), agent_id=foreign_agent["id"]
     )

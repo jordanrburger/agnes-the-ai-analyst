@@ -663,6 +663,7 @@ from app.api.admin_telemetry_ingest import router as admin_telemetry_ingest_rout
 from app.api.admin_upgrade_freeze import router as admin_upgrade_freeze_router
 from app.api.admin_usage import router as admin_usage_router
 from app.api.admin_usage_summary import router as admin_usage_summary_router
+from app.api.admin_user_memory import router as admin_user_memory_router
 from app.api.admin_user_sessions import router as admin_user_sessions_router
 from app.api.admin_voice_secrets import router as admin_voice_secrets_router
 from app.api.admin_wallet_secrets import router as admin_wallet_secrets_router
@@ -675,9 +676,14 @@ from app.api.agent_memory import router as agent_memory_router
 from app.api.agent_runtime import router as agent_runtime_router
 from app.api.agent_schedules import router as agent_schedules_router
 from app.api.agent_conversations import router as agent_conversations_router
+from app.api.agent_panel import router as agent_panel_router
 from app.api.agent_topics import router as agent_topics_router
+from app.api.chat_channels import admin_router as chat_channels_admin_router
+from app.api.chat_channels import agent_router as chat_channels_agent_router
+from app.api.chat_channels import router as chat_channels_router
 from app.api.standing_instructions import router as standing_instructions_router
 from app.api.agent_sessions import router as agent_sessions_router
+from app.api.agent_templates import router as agent_templates_router
 from app.api.agent_tool_approvals import router as agent_tool_approvals_router
 from app.api.agent_triggers import public_router as agent_triggers_public_router
 from app.api.agent_triggers import router as agent_triggers_router
@@ -721,6 +727,8 @@ from app.api.cli_auth import router as cli_auth_router
 from app.api.collection_folder_reindex import router as collection_folder_reindex_router
 from app.api.collections import router as collections_router  # Slice 2: file corpus upload
 from app.api.company_decisions import router as company_decisions_router
+from app.api.decision_requests import router as decision_requests_router
+from app.api.desktop_artifacts import router as desktop_artifacts_router
 from app.api.config_surface import router as config_surface_router
 from app.api.connectors import router as connectors_router
 from app.api.content_system_examples import router as content_system_examples_router
@@ -3681,6 +3689,7 @@ def create_app() -> FastAPI:
     app.include_router(memory_signals_router)
     app.include_router(memory_open_questions_router)
     app.include_router(company_decisions_router)
+    app.include_router(decision_requests_router)
     app.include_router(memory_review_router)
     app.include_router(memory_received_router)
     app.include_router(memory_router)
@@ -3713,6 +3722,7 @@ def create_app() -> FastAPI:
     app.include_router(metadata_router)
     app.include_router(query_hybrid_router)
     app.include_router(cli_artifacts_router)
+    app.include_router(desktop_artifacts_router)
     # /llms.txt: root-level, unauthenticated setup doc — must precede web_router's catch-all.
     app.include_router(llms_txt_router)
     app.include_router(cli_auth_router)
@@ -3722,6 +3732,7 @@ def create_app() -> FastAPI:
     app.include_router(tokens_admin_router)
     app.include_router(admin_service_accounts_router)
     app.include_router(agents_admin_router)
+    app.include_router(agent_templates_router)
     app.include_router(agent_instructions_router)
     app.include_router(agent_voice_router)
     app.include_router(voice_browser_router)
@@ -3732,7 +3743,11 @@ def create_app() -> FastAPI:
     app.include_router(agent_runtime_router)
     app.include_router(agent_sessions_router)
     app.include_router(agent_conversations_router)
+    app.include_router(agent_panel_router)
     app.include_router(agent_topics_router)
+    app.include_router(chat_channels_router)
+    app.include_router(chat_channels_agent_router)
+    app.include_router(chat_channels_admin_router)
     app.include_router(standing_instructions_router)
     app.include_router(agent_delegation_router)
     app.include_router(agent_webhooks_router)
@@ -3933,6 +3948,7 @@ def create_app() -> FastAPI:
     app.include_router(semantic_sources_refresh_router)
     app.include_router(activity_router)
     app.include_router(observability_router)
+    app.include_router(admin_user_memory_router)
     app.include_router(admin_user_sessions_router)
     app.include_router(admin_sessions_router)
     app.include_router(otlp_router)
@@ -4071,6 +4087,7 @@ def create_app() -> FastAPI:
         "/api/",
         "/auth/",
         "/cli/",
+        "/desktop/",
         "/openapi.json",
         "/webhooks/",
         "/marketplace.zip",
@@ -4632,6 +4649,7 @@ _PUBLIC_API_PATHS = frozenset(
         # (see app/api/agent_triggers.py). It can never answer 403.
         "/api/v1/triggers/{trigger_id}/fire",
         "/api/issue-file-links/{issue_id}/{upload_id}/{expires}/{signature}",
+        "/api/issue-screenshot-links/{issue_id}/{expires}/{signature}",
     }
 )
 

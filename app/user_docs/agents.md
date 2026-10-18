@@ -445,23 +445,44 @@ on [What Agnes remembers about you](/me/memories). See
 
 **Who a note reaches.** Every note records whose run wrote it.
 
-- Your own runs use every note in the notebook, whoever wrote it.
+- Your own runs use the notes you shared and the notes your own runs wrote. A
+  note a colleague's run wrote does not reach your runs until you share it; you
+  still see it in the notebook and can share it.
 - A colleague you shared the agent with gets the notes their own runs wrote,
   plus the notes you shared. Notes from your runs or from other colleagues' runs
   do not reach them.
+- A conversation with more than one person in it gets only the notes you
+  shared.
 - Share a note with `agnes agent memory share <slug> <memory-id>` once you have
   checked that it holds nothing a colleague should not see; a shared note
   reaches everyone who runs the agent, like its instructions.
-  `agnes agent memory unshare` takes it back. Sharing a note needs a
-  Postgres-backed instance; without one, colleagues get none of the notebook.
+  `agnes agent memory unshare` takes it back. Agent notebooks need a
+  Postgres-backed instance.
 - A note from before this rule counts as written by whoever had the
   conversation it came from, and a note with no conversation counts as yours.
-- A scheduled run runs as you, so it uses the whole notebook.
+- A scheduled run runs as you, so it uses the notes you shared and your own.
+- An admin can open an agent's notebook and sees only the notes you shared,
+  never the notes kept for one person. Nobody but you can open your default
+  agent's notebook; an admin sees only how many notes you have and can erase
+  them.
 - In a Slack channel bound to the agent, replies are posted in the thread and
   everyone in the channel reads them, so a channel conversation uses only the
   notes you shared — even when you are the one who mentions it.
 - A conversation reads the notebook when it starts, so sharing or unsharing a
   note reaches a colleague's next conversation, not one already running.
+
+**What your agents are taught.** When your organization has turned it on,
+{{ brand }} also learns from conversations with the agents you own and keeps
+what it learns with that agent: a correction someone made, a definition someone
+taught it. Each one waits as a note in the agent's notebook for you to approve,
+with the date of the conversation it came from, and once approved every run of
+the agent uses it. It waits even when the agent's mode is `auto`, for now. You
+see the note itself, never who said it. A note meant for the whole
+organization, with no personal details in it, also goes to your organization's
+review, marked with the agent it came from, so a note nobody approves here is
+not lost. Delete a note and it is not proposed again. Conversations
+with your own default chat are not affected, a Slack channel thread teaches the
+agent nothing, and an agent whose mode is `off` keeps nothing.
 
 Other agents have no memory page yet (your default agent's notes are on What Agnes remembers about you): you review them, and see the current mode
 (`agnes agent show <slug>`), with the CLI commands below. The listing shows who

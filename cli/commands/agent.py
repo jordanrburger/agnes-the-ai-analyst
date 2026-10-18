@@ -23,6 +23,7 @@ Each subcommand maps 1:1 to one HTTP endpoint:
   - ``scope set``  -> ``PUT  /api/v1/agents/{id}/scope``
   - ``token``      -> ``POST /api/v1/agents/{id}/tokens``
   - ``delete``     -> ``DELETE /api/v1/agents/{id}``
+  - ``duplicate``  -> ``POST /api/v1/agents/{id}/duplicate``
   - ``run show``   -> ``GET  /api/v1/agents/{slug}/runs/{run_id}`` (the bare
                        ``run <slug> <run_id>`` spelling routes here too)
   - ``run outcome`` -> ``POST /api/v1/agents/{slug}/runs/{run_id}/outcome``
@@ -335,6 +336,238 @@ def list_agents(as_json: bool = typer.Option(False, "--json")):
         )
 
 
+@agent_app.command("templates")
+def list_agent_templates(as_json: bool = typer.Option(False, "--json")):
+    """List agent templates: your team's, your own, and the built-in ones."""
+    resp = api_get("/api/v1/agent-templates")
+    if resp.status_code != 200:
+        _fail(resp)
+    sections = resp.json().get("sections", [])
+    if as_json:
+        typer.echo(json.dumps(sections, indent=2))
+        return
+    for section in sections:
+        typer.echo(f"{section['key']}: {len(section['templates'])}")
+        for t in section["templates"]:
+            typer.echo(f"  {t['id']}  {t['name']}  [{t['access']}]")
+
+
+@agent_app.command("template")
+def show_agent_template(
+    template_id: str = typer.Argument(..., help="Template id (see `agnes agent templates`)"),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """Show one agent template: its instructions, greeting, tone, suggested schedule and data."""
+    resp = api_get(f"/api/v1/agent-templates/{_segment(template_id, 'template')}")
+    if resp.status_code != 200:
+        _fail(resp)
+    t = resp.json()
+    if as_json:
+        typer.echo(json.dumps(t, indent=2))
+        return
+    typer.echo(f"{t['name']}  ({t['id']})")
+    if t.get("description"):
+        typer.echo(t["description"])
+    for label, value in (
+        ("Category", t.get("category")),
+        ("From", t.get("owner_name")),
+        ("Used by", t.get("used_count") or None),
+        ("Tone", t.get("tone")),
+        ("Greeting", t.get("greeting")),
+        ("Suggested schedule", (t.get("suggested_schedule") or {}).get("text")),
+        ("Works best with", ", ".join(d["name"] for d in t.get("suggested_data") or []) or None),
+        ("Shared with", ", ".join(t.get("shared_with") or []) or None),
+        ("Waiting for approval", ", ".join(t.get("waiting_for") or []) or None),
+    ):
+        if value:
+            typer.echo(f"{label}: {value}")
+    typer.echo("")
+    typer.echo(t.get("instructions") or "")
+
+
+@agent_app.command("save-template")
+def save_agent_template(
+    slug: str = typer.Argument(..., help="Agent slug or id"),
+    name: Optional[str] = typer.Option(None, "--name", help="Template display name (default: the agent's name)"),
+    description: Optional[str] = typer.Option(
+        None, "--description", help="What the template does (default: the agent's description)"
+    ),
+    access: str = typer.Option("private", "--access", help="private or everyone"),
+    group: list[str] = typer.Option([], "--group", help="Group id to share the template with (repeatable)"),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """Save an agent as a reusable template: its instructions, role, tone and greeting only.
+
+    Data, connections, memory, schedules and sharing are never copied. Needs an
+    interactive (web) sign-in; the server refuses personal access tokens.
+    """
+    agent_id = slug if _is_uuid(slug) else _resolve_agent(slug)["id"]
+    body: dict = {"access": access}
+    if name:
+        body["name"] = name
+    if description:
+        body["description"] = description
+    if group:
+        body["group_ids"] = list(group)
+    resp = api_post(f"/api/v1/agents/{_segment(agent_id, 'agent')}/template", json=body)
+    if resp.status_code != 201:
+        _fail(resp)
+    item = resp.json()
+    if as_json:
+        typer.echo(json.dumps(item, indent=2))
+        return
+    typer.echo(f"Saved template {item['name']} ({item['id']}) as {item['access']}")
+
+
+_LEFT_OUT_NOUN = {
+    "data_package": ("data package", "data packages"),
+    "memory_domain": ("memory domain", "memory domains"),
+    "collection": ("collection", "collections"),
+    "connection": ("connection", "connections"),
+    "skill": ("skill", "skills"),
+}
+
+
+def _left_out_words(kind: str, count: int) -> str:
+    if kind == "missing":
+        return f"{count} attached {'item that no longer exists' if count == 1 else 'items that no longer exist'}"
+    one, many = _LEFT_OUT_NOUN.get(kind, ("item", "items"))
+    return f"{count} {one if count == 1 else many} you can't access"
+
+
+@agent_app.command("duplicate")
+def duplicate_agent(
+    slug: str = typer.Argument(..., help="Agent slug or id"),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """Make your own copy of an agent you can use, including one shared with you.
+
+    Keeps the role, instructions, tone, greeting and the data you have access to.
+    Schedules and sharing are never copied. Needs an interactive (web) sign-in;
+    the server refuses personal access tokens.
+    """
+    agent_ref = _resolve_runtime_ref(slug)
+    rows = _list_accessible_agents() or []
+    owned = [r for r in rows if r.get("mine") and r.get("slug") == slug and r.get("id")]
+    if owned and not _is_uuid(slug):
+        agent_ref = quote(str(owned[0]["id"]), safe="")
+    resp = api_post(f"/api/v1/agents/{agent_ref}/duplicate")
+    if resp.status_code != 201:
+        _fail(resp)
+    item = resp.json()
+    if as_json:
+        typer.echo(json.dumps(item, indent=2))
+        return
+    typer.echo(f"Duplicated as {item['name']} ({item['slug']})")
+    kinds = [d for d in item.get("dropped") or [] if d.get("count")]
+    dropped = item.get("dropped_items") or 0
+    if kinds:
+        typer.echo(f"Left out: {', '.join(_left_out_words(d['type'], d['count']) for d in kinds)}.")
+    elif dropped:
+        typer.echo(f"{dropped} attached item(s) you don't have access to were left out of the copy.")
+
+
+@agent_app.command("edit-template")
+def edit_agent_template(
+    template_id: str = typer.Argument(..., help="Template id (see `agnes agent templates`)"),
+    name: str | None = typer.Option(None, "--name", help="New template name"),
+    description: str | None = typer.Option(None, "--description", help="New description"),
+    instructions_file: Optional[Path] = typer.Option(
+        None, "--instructions-file", help="File with the new instructions", exists=True, dir_okay=False
+    ),
+    role: str | None = typer.Option(None, "--role", help="New role"),
+    tone: str | None = typer.Option(None, "--tone", help="New tone, e.g. concise or friendly"),
+    greeting: str | None = typer.Option(None, "--greeting", help="New greeting"),
+    category: str | None = typer.Option(None, "--category", help="Template category; empty clears it"),
+    schedule: str | None = typer.Option(
+        None, "--schedule", help='Suggested schedule, e.g. "cron 0 7 * * 1"; empty clears it'
+    ),
+    schedule_prompt: str | None = typer.Option(None, "--schedule-prompt", help="What each scheduled run is asked"),
+    data: list[str] = typer.Option([], "--data", help="Data package it works best with (repeatable)"),
+    clear_data: bool = typer.Option(False, "--clear-data", help="Remove every suggested data package"),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """Edit one of your agent templates: name, description, instructions, greeting, tone, category, schedule or data.
+
+    Agents already made from it do not change. Needs an interactive (web)
+    sign-in; the server refuses personal access tokens.
+    """
+    body: dict = {}
+    for key, value in (
+        ("name", name),
+        ("description", description),
+        ("role", role),
+        ("tone", tone),
+        ("greeting", greeting),
+        ("category", category),
+        ("suggested_schedule", schedule),
+        ("suggested_schedule_prompt", schedule_prompt),
+    ):
+        if value is not None:
+            body[key] = value
+    if instructions_file is not None:
+        body["instructions"] = instructions_file.read_text(encoding="utf-8")
+    if data or clear_data:
+        body["suggested_data"] = [] if clear_data else list(data)
+    if not body:
+        typer.echo("Error: pass at least one field to change", err=True)
+        raise typer.Exit(2)
+    resp = api_patch(f"/api/v1/agent-templates/{_segment(template_id, 'template')}", json=body)
+    if resp.status_code != 200:
+        _fail(resp)
+    item = resp.json()
+    if as_json:
+        typer.echo(json.dumps(item, indent=2))
+        return
+    typer.echo(f"Updated template {item['name']} ({item['id']})")
+
+
+@agent_app.command("update-template")
+def update_agent_template(
+    template_id: str = typer.Argument(..., help="Template id (see `agnes agent templates`)"),
+    agent: str | None = typer.Option(
+        None, "--agent", help="Copy from this agent of yours instead; the template remembers it as its agent."
+    ),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """Copy the role, instructions, tone and greeting again from the agent the template was saved from.
+
+    Pass --agent to copy from another of your agents, which also links a
+    template saved before templates remembered their agent. Agents already
+    made from the template do not change. Needs an interactive (web) sign-in;
+    the server refuses personal access tokens.
+    """
+    resp = api_post(
+        f"/api/v1/agent-templates/{_segment(template_id, 'template')}/update-from-agent",
+        json={"agent_id": agent} if agent else None,
+    )
+    if resp.status_code != 200:
+        _fail(resp)
+    item = resp.json()
+    if as_json:
+        typer.echo(json.dumps(item, indent=2))
+        return
+    suffix = " (waiting for review)" if item.get("pending_review") else ""
+    typer.echo(f"Updated template {item['name']} from {item.get('source_agent_name') or 'its agent'}{suffix}")
+
+
+@agent_app.command("delete-template")
+def delete_agent_template(
+    template_id: str = typer.Argument(..., help="Template id (see `agnes agent templates`)"),
+    yes: bool = typer.Option(False, "--yes", "-y", help="Skip the confirmation prompt"),
+):
+    """Delete one of your agent templates. Agents already made from it keep working.
+
+    Needs an interactive (web) sign-in; the server refuses personal access tokens.
+    """
+    if not yes:
+        typer.confirm(f"Delete template {template_id}?", abort=True)
+    resp = api_delete(f"/api/v1/agent-templates/{_segment(template_id, 'template')}")
+    if resp.status_code != 204:
+        _fail(resp)
+    typer.echo(f"Deleted template {template_id}")
+
+
 def _read_prompt_file(prompt_file: str) -> str:
     if prompt_file == "-":
         return sys.stdin.read().strip()
@@ -359,7 +592,7 @@ def create_agent(
     tone: str | None = typer.Option(None, "--tone", help="Response tone"),
     greeting: str | None = typer.Option(None, "--greeting", help="Agent greeting"),
     status: str | None = typer.Option(None, "--status", click_type=click.Choice(["draft", "ready"])),
-    template: str | None = typer.Option(None, "--template", help="Library Agent Template entity id"),
+    template: str | None = typer.Option(None, "--template", help="Agent template id (see `agnes agent templates`)"),
     graph_mode: str | None = typer.Option(
         None,
         "--graph-mode",
@@ -1806,7 +2039,7 @@ def memory_approve(
     """Approve a pending memory, promoting it to active.
 
     A no-op (still `200`) if the memory isn't currently `pending` — mirrors
-    the server's `agent_memories_repo().approve` semantics.
+    the server's `memory_notes_repo().approve` semantics.
 
     Needs an interactive (web) sign-in; the server refuses personal access tokens.
     """

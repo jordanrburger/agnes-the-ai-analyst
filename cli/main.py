@@ -105,16 +105,19 @@ from cli.commands.certification_request import certification_request_app
 from cli.commands.certified_query import certified_query_app
 from cli.commands.changelog import changelog_app
 from cli.commands.chat import chat_app
+from cli.commands.channel import channel_app
 from cli.commands.collections import collections_app
 from cli.commands.config import config_app
 from cli.commands.connectors import connectors_app
 from cli.commands.data_apps import data_apps_app
 from cli.commands.decision import decision_app
+from cli.commands.decision_request import decision_request_app
 from cli.commands.describe import describe
 from cli.commands.content_system import content_system_app
 from cli.commands.design_system import design_system_app
 from cli.commands.diagnose import diagnose_app
 from cli.commands.disk_info import disk_info_app
+from cli.commands.desktop import desktop_app
 from cli.commands.docs import docs_app
 from cli.commands.memory_user import memory_app
 from cli.commands.doctor import doctor_app
@@ -544,6 +547,7 @@ app.add_typer(notifications_app, name="notifications", rich_help_panel=_PANEL_GE
 app.add_typer(update_app, name="update", rich_help_panel=_PANEL_GETTING_STARTED)
 app.add_typer(changelog_app, name="changelog", rich_help_panel=_PANEL_GETTING_STARTED)
 app.add_typer(self_upgrade_app, name="self-upgrade", rich_help_panel=_PANEL_GETTING_STARTED)
+app.add_typer(desktop_app, name="desktop", rich_help_panel=_PANEL_GETTING_STARTED)
 # Hidden verb alias: `agnes self-update` resolves to the SAME callback as
 # `agnes self-upgrade` (issue #617 asked for `self-update`; `self-upgrade`
 # stays canonical and is what the out-of-date banner recommends). Both
@@ -587,11 +591,13 @@ app.add_typer(graph_app, name="facts", hidden=True)
 app.add_typer(docs_app, name="docs", rich_help_panel=_PANEL_SEMANTICS_KNOWLEDGE)
 app.add_typer(memory_app, name="memory", rich_help_panel=_PANEL_SEMANTICS_KNOWLEDGE)
 app.add_typer(decision_app, name="decision", rich_help_panel=_PANEL_SEMANTICS_KNOWLEDGE)
+app.add_typer(decision_request_app, name="decision-request", rich_help_panel=_PANEL_SEMANTICS_KNOWLEDGE)
 app.add_typer(attachment_app, name="attachment", rich_help_panel=_PANEL_SEMANTICS_KNOWLEDGE)
 app.add_typer(skills_app, name="skills", rich_help_panel=_PANEL_SEMANTICS_KNOWLEDGE)
 
 # --- Agents & Tools ---
 app.add_typer(chat_app, name="chat", rich_help_panel=_PANEL_AGENTS_TOOLS)
+app.add_typer(channel_app, name="channel", rich_help_panel=_PANEL_AGENTS_TOOLS)
 app.add_typer(agent_app, name="agent", rich_help_panel=_PANEL_AGENTS_TOOLS)
 app.add_typer(wallet_app, name="wallet", rich_help_panel=_PANEL_AGENTS_TOOLS)
 # Visible: `connect` / `disconnect` / `my-secret` are supported user commands

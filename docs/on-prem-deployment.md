@@ -50,7 +50,7 @@ Each of these changes what you do later; none is comfortable to revisit. If you 
 | **TLS terminator** | bundled Caddy, or your own (nginx / load balancer / ingress) | The app speaks plain HTTP on `:8000` and is indifferent — `config/.env.template:222-225` names "Caddy, Cloudflare Tunnel, nginx, GCP LB, etc." Caddy is one container and gets you the internal-CA rotation script; your own terminator means you own cert rotation. |
 | **Certificate source** | internal CA (recommended), public ACME, self-signed | Internal CA is the **default** regime — leave `CADDY_TLS` unset. ACME needs public DNS plus ports 80 and 443 reachable from the internet. |
 | **Identity** | `microsoft` (your own Entra tenant), `sso` (Entra, Okta or another OIDC issuer, configured at runtime), `password`, `email` | For a self-hosted instance on Entra **you are the operator**, so the env-configured `microsoft` provider is the right one; the runtime-configured `sso` provider exists for the inverse case, where someone else hosts the instance and your tenant is external ([`auth-microsoft-oauth.md`](auth-microsoft-oauth.md):19-23) — and it is the only door for Okta ([`auth-sso-okta.md`](auth-sso-okta.md)), needing no environment variable and no restart. `password` needs no configuration at all and is the safe rescue door. |
-| **Container registry** | pull upstream, or mirror into your own | `AGNES_IMAGE_REPO`, `AGNES_CADDY_IMAGE` and `AGNES_POSTGRES_IMAGE` all take overrides. Mirror if your hosts have no egress, or if you want a pin nobody upstream can move. |
+| **Container registry** | pull upstream, or mirror into your own | `AGNES_IMAGE_REPO`, `AGNES_CADDY_IMAGE` and `AGNES_POSTGRES_IMAGE` all take overrides. Mirror if your hosts have no egress, or if you want a pin nobody upstream can move. The upstream image at `ghcr.io/keboola/agnes-the-ai-analyst` is being made private: pulling it will need `docker login ghcr.io` with a GitHub account that can read the package (a token with `read:packages`), or your own mirror named in `AGNES_IMAGE_REPO`. |
 
 **Artifacts reader hostname, if you will ever use Artifacts.** Artifacts are
 served on a second hostname of their own (for example
@@ -142,6 +142,10 @@ Two ways to get them, and the second is the better one.
 at `/opt/agnes-host/`, which means you need registry access and nothing else —
 no source tree on the host, and the host files are pinned to the same tag as
 the application:
+
+Once the upstream image is private, run `docker login ghcr.io` first (a
+GitHub username and a token with `read:packages`), or pull from your own
+mirror instead.
 
 ```bash
 mkdir -p /opt/agnes && cd /opt/agnes

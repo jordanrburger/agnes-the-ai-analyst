@@ -961,7 +961,7 @@ def test_reextract_runs_extraction_and_persists_the_row(seeded_app, monkeypatch)
     monkeypatch.setattr(mod, "get_memory_config", lambda: None)
     received_knowledge_signals = []
 
-    def _fake_extract_facets(rec, extractor, *, model, timeout_s=None, knowledge_signals=False):
+    def _fake_extract_facets(rec, extractor, *, model, timeout_s=None, knowledge_signals=False, personal_signals=False):
         received_knowledge_signals.append(knowledge_signals)
         deterministic = compute_deterministic(rec)
         llm = LlmFacets(
@@ -1029,7 +1029,7 @@ def test_reextract_passes_knowledge_signals_through_when_memory_is_enabled(seede
     monkeypatch.setattr(mod, "_build_extractor", lambda cfg: (object(), "test-model"))
     received = {}
 
-    def _fake_extract_facets(rec, extractor, *, model, timeout_s=None, knowledge_signals=False):
+    def _fake_extract_facets(rec, extractor, *, model, timeout_s=None, knowledge_signals=False, personal_signals=False):
         received["knowledge_signals"] = knowledge_signals
         deterministic = compute_deterministic(rec)
         llm = LlmFacets(
@@ -1083,3 +1083,25 @@ def test_the_signals_estimate_covers_the_longer_prompt(seeded_app, monkeypatch):
     monkeypatch.setattr(mod, "get_memory_config", lambda: {"enabled": True})
     signals = seeded_app["client"].post(url, headers=headers).json()["per_conversation_usd"]
     assert signals > base
+
+
+def test_a_chat_read_with_the_personal_prompt_is_faithful_while_personal_capture_is_on(seeded_app, monkeypatch):
+    import app.api.admin_session_analysis as mod
+    import src.corporate_memory.personal_capture as personal_capture
+    from src.session_analysis.record import PERSONAL_SIGNALS_PROMPT_VERSION, Message
+
+    row = _facet_row(prompt_version=PERSONAL_SIGNALS_PROMPT_VERSION)
+    record = _fake_record(messages=(Message(role="user", content="hi"), Message(role="assistant", content="hello")))
+    monkeypatch.setattr(mod, "get_memory_config", lambda: {"enabled": True})
+    monkeypatch.setattr(personal_capture, "personal_capture_on", lambda: True)
+    monkeypatch.setattr(mod, "_repo", lambda: _FakeExtractionRepo(row))
+    monkeypatch.setattr(mod, "_locate_record", lambda source, thread_id: record)
+    body = (
+        seeded_app["client"]
+        .get(
+            "/api/admin/session-analysis/facets/chat/th-1/extraction",
+            headers=_auth(seeded_app["admin_token"]),
+        )
+        .json()
+    )
+    assert (body["state"], body["prompt_version"]) == ("faithful", PERSONAL_SIGNALS_PROMPT_VERSION)

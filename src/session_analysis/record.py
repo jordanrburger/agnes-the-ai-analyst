@@ -86,10 +86,13 @@ SUCCESS_SIGNAL_SOURCES = (
 #: facet row and reprocesses the whole backlog at real LLM cost.
 PROMPT_VERSION = 2
 SIGNALS_PROMPT_VERSION = 5
+PERSONAL_SIGNALS_PROMPT_VERSION = 6
 
 
-def facets_prompt_version(*, knowledge_signals: bool) -> int:
-    return SIGNALS_PROMPT_VERSION if knowledge_signals else PROMPT_VERSION
+def facets_prompt_version(*, knowledge_signals: bool, personal_signals: bool = False) -> int:
+    if not knowledge_signals:
+        return PROMPT_VERSION
+    return PERSONAL_SIGNALS_PROMPT_VERSION if personal_signals else SIGNALS_PROMPT_VERSION
 
 
 def already_extracted(cached: tuple | None, conversation_end, version: int = PROMPT_VERSION) -> bool:
@@ -130,6 +133,8 @@ class Message:
 
     role: str
     content: str
+    by_other_person: bool = False
+    author_user_id: str | None = None
 
 
 @dataclass(frozen=True)

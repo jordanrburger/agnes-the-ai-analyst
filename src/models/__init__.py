@@ -58,6 +58,15 @@ from src.models.artifacts import (
 )
 from src.models.audit import AuditLog
 from src.models.chat import ChatMessage, ChatSession, UserWorkdir
+from src.models.chat_channels import (
+    ChatChannel,
+    ChatChannelMember,
+    ChatChannelMessage,
+    ChatChannelReadMark,
+    ChatChannelScopeItem,
+    ChatChannelThread,
+    ChatChannelTurn,
+)
 from src.models.chat_broker_tickets import ChatBrokerTicket
 from src.models.chat_turns import ChatOwner, ChatTurn
 from src.models.chat_upload_conversions import ChatUploadConversion
@@ -185,6 +194,7 @@ from src.models.session_annotations import SessionAnnotation
 from src.models.session_facets import SessionFacet
 from src.models.session_failure_issues import SessionFailureIssue
 from src.models.session_saved_views import SessionSavedView
+from src.models.session_taxonomy import SessionTaxonomyEvent, SessionTaxonomyNode
 from src.models.session_topics import (
     SessionFacetEmbedding,
     SessionTopic,
@@ -220,6 +230,7 @@ from src.models.telemetry import (
     UserObservabilityView,
 )
 from src.models.user_journey import UserJourneyState
+from src.models.user_memory_settings import UserMemorySetting
 from src.models.user_preferences import UserPreference
 from src.models.voice import (
     AgentInstructionArtifact,
@@ -311,6 +322,13 @@ __all__ = [
     "ChatSession",
     "ChatOwner",
     "ChatTurn",
+    "ChatChannel",
+    "ChatChannelMember",
+    "ChatChannelMessage",
+    "ChatChannelReadMark",
+    "ChatChannelScopeItem",
+    "ChatChannelThread",
+    "ChatChannelTurn",
     "ChatUpload",
     "ChatUploadConversion",
     "Claim",
@@ -449,6 +467,8 @@ __all__ = [
     "SessionProcessorState",
     "SessionSavedView",
     "UiPreviewFeedback",
+    "SessionTaxonomyEvent",
+    "SessionTaxonomyNode",
     "SessionTopic",
     "SessionTopicAssignment",
     "SessionTopicRun",
@@ -483,6 +503,7 @@ __all__ = [
     "UsageTurn",
     "User",
     "UserExternalIdentity",
+    "UserMemorySetting",
     "UserGroup",
     "UserGroupMember",
     "UserJourneyState",

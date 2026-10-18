@@ -45,6 +45,7 @@ _REASONS: dict[str, str] = {
     "artifact_access_request_declined": "You asked for access to an artifact",
     "artifact_share": "Someone shared an artifact with you",
     "artifact_mention": "You were mentioned",
+    "channel_mention": "You were mentioned in a team channel",
     "artifact_watch": "You watch this artifact",
     "personal_agent_message": "Your artifact agent wrote this",
     "personal_agent_budget": "Your artifact agent ran out of budget",
@@ -62,12 +63,20 @@ _REASONS: dict[str, str] = {
     "agent_share_decision": "You asked to share this agent",
     "agent_share_declined": "You asked to share this agent",
     "agent_share_changed": "You own this agent",
+    "agent_transferred": "An admin made you this agent's owner",
     "agent_shared_with_you": "You're in a group it was shared with",
+    "template_share_decision": "You asked to share this template",
+    "template_share_declined": "You asked to share this template",
+    "template_shared_with_you": "You're in a group it was shared with",
     "folder_reindex": "You asked to reindex this folder",
     "memory_auto_default": "Your memory setting changed",
     "decision_confirmation_requested": "A decision was recorded in your name",
     "decision_rejected": "You decided or recorded this decision",
     "decision_retired": "You decided or recorded this decision",
+    "decision_linked": "You decide for this decision's domain",
+    "decision_request_routed": "You decide for this request's domain",
+    "decision_request_draft": "Your agent drafted this decision request",
+    "decision_request_resolved": "You asked for or voted on this decision",
 }
 NEEDS_YOU_KINDS: frozenset[str] = frozenset(
     {
@@ -75,10 +84,13 @@ NEEDS_YOU_KINDS: frozenset[str] = frozenset(
         "artifact_access_request",
         "agent_schedule_attention",
         "agent_share_declined",
+        "template_share_declined",
         "artifact_expiry",
         "artifact_code_review",
         "sharepoint_crawl_overdue",
         "decision_confirmation_requested",
+        "decision_request_routed",
+        "decision_request_draft",
     }
 )
 NOTIFICATION_SECTIONS: tuple[str, ...] = ("needs_you", "updates")

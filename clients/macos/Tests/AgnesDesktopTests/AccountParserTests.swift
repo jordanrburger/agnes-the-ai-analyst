@@ -20,6 +20,19 @@ final class AccountParserTests: XCTestCase {
     XCTAssertFalse(me.isCachedTokenFallback)
   }
 
+  func testCapabilitiesAreOnOffOrUnknownWhenAnOlderServerOmitsTheKey() throws {
+    let me = try AgnesCLIOutputParser.parseWhoami(
+      CLIFixture.text("handauthored_whoami").replacingOccurrences(
+        of: "\"data_apps\": true}",
+        with: "\"data_apps\": true, \"can_artifacts\": false, \"can_wallet\": \"yes\"}"))
+    XCTAssertEqual(me.features.state(.canAgentProfiles), .on)
+    XCTAssertEqual(me.features.state(.canNews), .off)
+    XCTAssertEqual(me.features.state(.canArtifacts), .off)
+    XCTAssertEqual(me.features.state(.canNotifications), .unknown)
+    XCTAssertEqual(me.features.state(.canWallet), .unknown)
+    XCTAssertFalse(me.features.isOn(.canNotifications))
+  }
+
   func testBrandShortComesFromTheWireAndFallsBackToTheFullName() throws {
     let withShort = try AgnesCLIOutputParser.parseWhoami(
       CLIFixture.text("handauthored_whoami").replacingOccurrences(

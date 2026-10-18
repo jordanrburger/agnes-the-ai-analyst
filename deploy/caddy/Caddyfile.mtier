@@ -5,7 +5,10 @@
 	# line per request; Caddy redacts the Authorization header itself.
 	log {
 		output stdout
-		format json
+		format filter {
+			wrap json
+			request>uri regexp `(/api/(?:issue-(?:file|screenshot)-links/[^?]*/|v1/files/shared/))[^/?]+` ${1}REDACTED
+		}
 	}
 
 	# Gateway-role paths (chat HA — see docs/DEPLOYMENT.md -> "Multi-replica
@@ -18,7 +21,7 @@
 	# producer path is the fallback — not the other way around. This
 	# matcher-scoped reverse_proxy is evaluated BEFORE the api catch-all
 	# below (Caddy preserves the order of same-name directives).
-	@gateway path /api/chat/* /api/notifications/ws /api/slack/*
+	@gateway path /api/chat/* /api/notifications/ws /api/slack/* /api/v1/chat-channel-threads/*/messages
 	reverse_proxy @gateway gateway:8000 {
 		health_uri /readyz
 		health_interval 5s

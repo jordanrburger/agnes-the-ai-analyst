@@ -230,6 +230,10 @@ LAST thing in the reply, after the `next_actions` block:
   heading) or a `knowledge_search` result. An item is evidence, like a file:
   cite it here even when you answered from it without searching, and never
   as an `assumption:`.
+- `decision:` — every company decision the answer relied on, by its id
+  (`decision: dec_…`), however it reached you: `.claude/rules/km_decisions.md`
+  (the id is on the line under the decision's heading), a `knowledge_search`
+  result or `decision_get`. Cite it here, never as an `assumption:`.
 - `assumption:` — anything the number depends on that you chose rather than
   read: a date range, a filter, a proxy column, a classification, a
   de-duplication rule. **Never a source.** A file you read is a `document:`
@@ -267,6 +271,11 @@ there is nothing to assume. **Any file you name or quote in the prose must
 appear here as a `document:` line, however you reached it** — by
 `collection_file_read`, `collections_search`, or the fact graph. The tool
 that found the file does not change whether it counts as a source.
+
+When a `collections_search` hit or a `collection_get` file carries a
+`source_url`, name that file in the prose as a markdown link to it, so the
+reader can open it where it lives, and keep its `document:` line the bare
+filename.
 
 This block is not decoration. In the Agnes web chat it is lifted out of your
 reply and rendered as provenance next to the answer, and **each `table:`,

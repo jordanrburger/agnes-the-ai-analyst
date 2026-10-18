@@ -922,6 +922,7 @@ def verify_row_counts(duckdb_path: Path, target_url: str) -> list[dict]:
     import duckdb as _duckdb
     import sqlalchemy as sa
 
+    from scripts.migrate_duckdb_to_pg.notes import NOTE_MOVE_TABLES
     from src.db_pg import Base
     from src.sql_ident import quote_ident
 
@@ -941,6 +942,8 @@ def verify_row_counts(duckdb_path: Path, target_url: str) -> list[dict]:
             try:
                 src_count = duck_conn.execute(f"SELECT COUNT(*) FROM {quote_ident(table)}").fetchone()[0]
             except _duckdb.CatalogException:
+                if table in NOTE_MOVE_TABLES:
+                    continue
                 src_count = 0
             try:
                 with pg_engine.connect() as pg_conn:

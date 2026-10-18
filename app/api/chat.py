@@ -14,7 +14,7 @@ from typing import Annotated, Any, Literal
 
 import duckdb
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, Response, WebSocket, WebSocketDisconnect
-from pydantic import BaseModel, Field, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from sqlalchemy import exc as sa_exc
 from starlette.websockets import WebSocketState
 
@@ -594,6 +594,352 @@ async def create_session(
         "ws_ticket": ticket,
         "ws_url": f"/api/chat/sessions/{s.id}/stream?ticket={ticket}",
     }
+
+
+def _conversation_agent(agent_ref: str, user: dict) -> dict:
+    _reject_restricted_principal(user, "open an agent conversation")
+    row = agents_repo().get_by_id(_resolve_agent_id(agent_ref, user)) or {}
+    if row.get("is_default"):
+        raise HTTPException(status_code=400, detail={"error": "default_agent_has_chats", "hint": agent_ref})
+    return row
+
+
+def _conversation_sessions(repo: Any, user: dict, agent_id: str) -> list[Any]:
+    """The caller's conversations with ``agent_id``, newest first. With agent
+    conversations on, that is only the main conversation; otherwise the
+    ordinary web chats with the agent: no builder/profile sessions, no
+    co-sessions, no topics, no automated runs."""
+    from app.chat.agent_conversations import conversations_enabled, is_main_conversation
+
+    listed = repo.list_agent_sessions(user["email"], agent_id)
+    if conversations_enabled():
+        return [s for s in listed if is_main_conversation(s) and not s.archived]
+    rows = [
+        s
+        for s in listed
+        if s.surface == Surface.WEB
+        and not s.profile
+        and not s.is_co_session
+        and not s.delegated_from
+        and not is_topic(s)
+    ]
+    unattended = unattended_session_ids(s.id for s in rows)
+    return [s for s in rows if s.id not in unattended]
+
+
+def _live_conversation(rows: list[Any]) -> Any | None:
+    live = [s for s in rows if not s.archived]
+    return next((s for s in live if s.message_count), live[0] if live else None)
+
+
+async def _conversation_payload(s: Any, user: dict) -> dict:
+    ticket = _issue_ticket(s.id, user["email"])
+    toolset = await asyncio.to_thread(_run_start_toolset, s, user)
+    return {
+        **(toolset or {}),
+        "id": s.id,
+        "surface": s.surface.value,
+        "title": s.title,
+        "agent_id": s.agent_id,
+        "memory_off": bool(getattr(s, "memory_off", False) or False),
+        "attached_upload_ids": [],
+        "subject": None,
+        "ws_ticket": ticket,
+        "ws_url": f"/api/chat/sessions/{s.id}/stream?ticket={ticket}",
+    }
+
+
+def _agent_conversations(agent_ref: str, request: Request, user: dict) -> tuple[dict, Any, list[Any]]:
+    agent = _conversation_agent(agent_ref, user)
+    repo = _get_repo(request)
+    return agent, repo, _conversation_sessions(repo, user, str(agent["id"]))
+
+
+def _conversation_items(rows: list[Any], live_id: str | None) -> list[dict]:
+    return [
+        {
+            "id": s.id,
+            "title": s.title,
+            "started_at": s.started_at,
+            "last_message_at": s.last_message_at,
+            "message_count": s.message_count,
+            "archived": s.archived,
+            "live": s.id == live_id,
+        }
+        for s in rows
+        if s.message_count or s.id == live_id
+    ]
+
+
+class ConversationSession(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+    id: str
+    surface: str
+    title: str | None = None
+    agent_id: str | None = None
+    memory_off: bool
+    attached_upload_ids: list[str]
+    subject: dict[str, Any] | None = None
+    ws_ticket: str
+    ws_url: str
+
+
+class ConversationResponse(BaseModel):
+    session: ConversationSession
+
+
+class ConversationListItem(BaseModel):
+    id: str
+    title: str | None = None
+    started_at: datetime | None = None
+    last_message_at: datetime | None = None
+    message_count: int
+    archived: bool
+    live: bool
+
+
+class ConversationListResponse(BaseModel):
+    live_session_id: str | None = None
+    items: list[ConversationListItem]
+
+
+class RunCardFile(BaseModel):
+    name: str
+    url: str
+    kind: str
+
+
+class RunCardFix(BaseModel):
+    label: str
+    href: str | None = None
+
+
+class RunCardError(BaseModel):
+    text: str | None = None
+    code: str | None = None
+    cause: str | None = None
+    raw: str | None = None
+    fix: RunCardFix | None = None
+
+
+class RunCard(BaseModel):
+    run_id: str
+    schedule_id: str | None = None
+    schedule_name: str | None = None
+    run_now: bool
+    status: str
+    live: bool
+    report_kind: str | None = None
+    headline: str | None = None
+    summary: str | None = None
+    body: str | None = None
+    started_at: str | None = None
+    finished_at: str | None = None
+    moment: str | None = None
+    error: RunCardError | None = None
+    superseded_by_run_id: str | None = None
+    files: list[RunCardFile]
+    session_id: str | None = None
+    can_cancel: bool = False
+
+
+class RunCardListResponse(BaseModel):
+    items: list[RunCard]
+    live: bool
+
+
+class RunConversationResponse(BaseModel):
+    session_id: str
+    live: bool
+
+
+@router.get("/agents/{agent_ref}/conversation", response_model=ConversationResponse)
+async def get_agent_conversation(
+    agent_ref: str,
+    request: Request,
+    user: dict = Depends(require_chat_access),
+):
+    """The caller's one ongoing conversation with a named agent. Never creates one:
+    `404 conversation_not_found` until the first message starts it."""
+    _agent, _repo, rows = await asyncio.to_thread(_agent_conversations, agent_ref, request, user)
+    live = _live_conversation(rows)
+    if live is None:
+        raise HTTPException(status_code=404, detail={"code": "conversation_not_found"})
+    return {"session": await _conversation_payload(live, user)}
+
+
+@router.get("/agents/{agent_ref}/conversations", response_model=ConversationListResponse)
+async def list_agent_conversations(
+    agent_ref: str,
+    request: Request,
+    user: dict = Depends(require_chat_access),
+):
+    _reject_restricted_principal(user, "list agent conversations")
+    _agent, _repo, rows = await asyncio.to_thread(_agent_conversations, agent_ref, request, user)
+    live = _live_conversation(rows)
+    live_id = live.id if live is not None else None
+    return {"live_session_id": live_id, "items": _conversation_items(rows, live_id)}
+
+
+def _owned_agent_runs(agent: dict, user: dict) -> bool:
+    return str(agent.get("owner_user_id") or "") == str(user.get("id") or "")
+
+
+RUN_CARD_DETAIL_LIMIT = 30
+
+
+def _owned_schedule_run(agent: dict, run_id: str, user: dict) -> dict:
+    from src.repositories import agent_runs_repo
+
+    run = agent_runs_repo().get(run_id)
+    if (
+        run is None
+        or run["agent_id"] != agent["id"]
+        or run["trigger_kind"] != "schedule"
+        or run.get("owner_user_id") != user["id"]
+        or not _owned_agent_runs(agent, user)
+    ):
+        raise HTTPException(status_code=404, detail={"code": "run_not_found"})
+    return run
+
+
+def _agent_run_cards(
+    agent: dict, rows: list[dict], user: dict, *, detail_limit: int = RUN_CARD_DETAIL_LIMIT
+) -> list[dict]:
+    from app.api.chat_session_files import _harvested_entries
+    from app.chat import agent_run_cards
+    from app.services.agent_activity import agent_connection_issues
+    from app.services.per_user_connections import connection_statuses
+    from src.agent_runs import cleared_by, run_report
+    from src.repositories import agent_runs_repo, agent_schedules_repo
+
+    names: dict[str, str | None] = {}
+    schedules = agent_schedules_repo()
+    runs = agent_runs_repo()
+    detailed: set[str] = set()
+    for row in sorted(rows, key=agent_run_cards.run_moment, reverse=True):
+        if len(detailed) == detail_limit:
+            break
+        if row["status"] in ("succeeded", "needs_attention") and row.get("session_id") and run_report(row)[0] != "none":
+            detailed.add(row["id"])
+    first_success: dict[str, list[dict]] = {}
+    for row in sorted(rows, key=lambda r: (r["started_at"], r["id"])):
+        if row["status"] == "succeeded" and row.get("trigger_ref"):
+            first_success.setdefault(row["trigger_ref"], []).append(row)
+    issue: list[Any] = []
+
+    def connection_issue() -> dict | None:
+        if not issue:
+            try:
+                found = agent_connection_issues(str(agent["id"]), connection_statuses(user))
+            except Exception:
+                logger.exception("run cards: reading per-user connections failed")
+                found = []
+            issue.append(found[0] if found else None)
+        return issue[0]
+
+    from app.api.agent_runtime import AGENT_RUN_CANCEL_SWITCH
+    from app.switches import switch_value
+
+    cancel_enabled = bool(switch_value(AGENT_RUN_CANCEL_SWITCH))
+    items: list[dict] = []
+    for row in rows:
+        ref = row.get("trigger_ref")
+        if ref and ref not in names:
+            schedule = schedules.get(ref)
+            names[ref] = schedule["name"] if schedule and schedule.get("agent_id") == agent["id"] else None
+        superseded = None
+        if row["status"] == "failed" and cleared_by(row) == "later_success" and ref:
+            later = next((s for s in first_success.get(ref, []) if s["started_at"] > row["started_at"]), None)
+            superseded = later["id"] if later else runs.next_success_id(ref, row["started_at"])
+        files: list[dict[str, str]] = []
+        body = None
+        if row["id"] in detailed:
+            files = agent_run_cards.run_files(row["session_id"], _harvested_entries(row["session_id"]))
+            body = agent_run_cards.run_body(row["session_id"], row.get("turn_id"))
+        items.append(
+            agent_run_cards.card_item(
+                row,
+                schedule_name=names.get(ref) if ref else None,
+                files=files,
+                superseded_by=superseded,
+                body=body,
+                connection_issue=connection_issue,
+            )
+        )
+        items[-1]["can_cancel"] = cancel_enabled and items[-1]["live"] and row.get("cancel_requested_at") is None
+    return items
+
+
+def _conversation_windows(rows: list[Any]) -> dict[str, tuple[Any, Any]]:
+    from app.chat import agent_run_cards
+
+    live = _live_conversation(rows)
+    shown = [s for s in rows if s.message_count or (live is not None and s.id == live.id)]
+    return agent_run_cards.conversation_windows(shown)
+
+
+@router.get("/agents/{agent_ref}/runs", response_model=RunCardListResponse)
+async def list_agent_conversation_runs(
+    agent_ref: str,
+    request: Request,
+    session_id: str = Query(..., min_length=1, max_length=128),
+    user: dict = Depends(require_chat_access),
+):
+    """The owner's scheduled and Run now runs of an agent that belong to one of their
+    conversations with it: those that finished (or started, while live) inside the
+    conversation's window. Anyone else the agent is shared with gets an empty list."""
+    from src.repositories import agent_runs_repo
+
+    _reject_restricted_principal(user, "list agent runs")
+    agent, _repo, rows = await asyncio.to_thread(_agent_conversations, agent_ref, request, user)
+    live = _live_conversation(rows)
+    live_id = live.id if live is not None else None
+    windows = _conversation_windows(rows)
+    if session_id not in windows:
+        raise HTTPException(status_code=404, detail={"code": "session_not_found"})
+    if not _owned_agent_runs(agent, user):
+        return {"items": [], "live": session_id == live_id}
+    start, end = windows[session_id]
+    run_rows = await asyncio.to_thread(
+        lambda: agent_runs_repo().list_schedule_runs_in_window(str(agent["id"]), str(user["id"]), start=start, end=end)
+    )
+    items = await asyncio.to_thread(_agent_run_cards, agent, run_rows, user)
+    return {"items": items, "live": session_id == live_id}
+
+
+@router.get("/agents/{agent_ref}/runs/{run_id}", response_model=RunCard)
+async def get_agent_conversation_run(
+    agent_ref: str,
+    run_id: str,
+    user: dict = Depends(require_chat_access),
+):
+    """One scheduled or Run now run of the caller's agent as its result card, with the findings and files."""
+    agent = await asyncio.to_thread(_conversation_agent, agent_ref, user)
+    run = await asyncio.to_thread(_owned_schedule_run, agent, run_id, user)
+    items = await asyncio.to_thread(_agent_run_cards, agent, [run], user)
+    return items[0]
+
+
+@router.get("/agents/{agent_ref}/runs/{run_id}/conversation", response_model=RunConversationResponse)
+async def get_agent_run_conversation(
+    agent_ref: str,
+    run_id: str,
+    request: Request,
+    user: dict = Depends(require_chat_access),
+):
+    """Which of the caller's conversations with the agent holds this run's card."""
+    from app.chat import agent_run_cards
+
+    agent, _repo, rows = await asyncio.to_thread(_agent_conversations, agent_ref, request, user)
+    run = await asyncio.to_thread(_owned_schedule_run, agent, run_id, user)
+    live = _live_conversation(rows)
+    live_id = live.id if live is not None else None
+    found = agent_run_cards.window_containing(_conversation_windows(rows), agent_run_cards.run_moment(run))
+    if found is None:
+        raise HTTPException(status_code=404, detail={"code": "conversation_not_found"})
+    return {"session_id": found, "live": found == live_id}
 
 
 #: The web's label for a session whose agent has no name to show — an
@@ -3078,10 +3424,13 @@ async def _backward_page(s: Any, user: dict, *, cursor: str | None, limit: int |
         stamp_artifacts=False,
         files_by_turn=await asyncio.to_thread(_files_by_turn, s.id) if s.user_email == user["email"] else {},
     )
-    return {
+    body: dict[str, Any] = {
         "messages": page,
         "next_cursor": encode_id_cursor(rows[0].id, scope=s.id) if more and rows else None,
     }
+    if before_id is None:
+        body["agent_post_seq"] = int(getattr(s, "thread_agent_post_seq", 0) or 0)
+    return body
 
 
 @router.get("/sessions/{chat_id}/messages")
@@ -3221,10 +3570,13 @@ async def list_messages(
     # reload's own payload) sees the whole bounded history in one call and
     # does not have this gap.
     page = await asyncio.to_thread(_message_rows, rows, user, stamp_artifacts=False)
-    return {
+    body: dict[str, Any] = {
         "messages": page,
         "next_cursor": encode_id_cursor(rows[-1].id, scope=chat_id) if more and rows else None,
     }
+    if not more:
+        body["agent_post_seq"] = int(getattr(s, "thread_agent_post_seq", 0) or 0)
+    return body
 
 
 @router.delete("/sessions/{chat_id}", status_code=204)
@@ -3661,6 +4013,26 @@ async def _refuse_paused_agent_turn(ws: WebSocket, chat_id: str, client_msg_id: 
     await _send_answer_frame(ws, chat_id, nack)
 
 
+def _text_about_run(repo: Any, chat_id: str, user_email: str, run_id: Any, text: str) -> str:
+    from app.api.chat_session_files import _harvested_entries
+    from app.chat import agent_run_cards, run_context
+
+    try:
+        run = run_context.run_for_reply(repo, chat_id, user_email, run_id)
+        if run is None:
+            return text
+        names = [
+            f["name"]
+            for f in agent_run_cards.run_files(
+                run.get("session_id"), _harvested_entries(run["session_id"]) if run.get("session_id") else []
+            )
+        ]
+        return run_context.compose(run, names, text)
+    except Exception:
+        logger.warning("chat: could not attach run %s to a message in %s", run_id, chat_id, exc_info=True)
+        return text
+
+
 async def _submit_with_selection(
     ws: WebSocket,
     mgr: Any,
@@ -3977,6 +4349,15 @@ async def ws_stream(ws: WebSocket, chat_id: str, ticket: str, last_seq: int = 0)
                     if await pause_check.paused():
                         await _refuse_paused_agent_turn(ws, chat_id_v, client_msg_id)
                         continue
+                    if frame.get("reply_to_run_id") and isinstance(text, str):
+                        text = await asyncio.to_thread(
+                            _text_about_run,
+                            ws.app.state.chat_repo,
+                            chat_id_v,
+                            user_email,
+                            frame.get("reply_to_run_id"),
+                            text,
+                        )
                     # Ask Agnes (C3): a companion page's staged quote rides
                     # as `selection`; grounded server-side or the frame is
                     # refused (`_compose_user_msg`). The composer's

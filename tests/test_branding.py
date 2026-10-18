@@ -258,13 +258,13 @@ def test_token_overlay_wins_over_derived_colour(tmp_path, monkeypatch):
 
 def test_spa_tokens_are_kebab_case_rgb_triplets():
     tokens = branding.brand_spa_tokens(branding.get_brand())
-    assert tokens["--background"] == "243 246 250"
-    assert tokens["--primary"] == "3 105 161"
-    assert tokens["--muted-foreground"] == "71 85 105"
+    assert tokens["--background"] == "250 251 252"
+    assert tokens["--primary"] == "43 66 146"
+    assert tokens["--muted-foreground"] == "71 84 103"
     assert tokens["--primary-foreground"] == "255 255 255"
     css = branding.brand_spa_tokens_css(branding.get_brand())
     assert css.startswith(branding.SPA_TOKEN_SELECTOR + " { ")
-    assert "--background: 243 246 250;" in css
+    assert "--background: 250 251 252;" in css
     assert css.endswith(" }")
 
 

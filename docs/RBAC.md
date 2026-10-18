@@ -382,6 +382,23 @@ The `path_template` argument is a Python format string resolved against the requ
 
 Admin short-circuits both helpers — admins never need explicit grants.
 
+### Content exemption: personal Memory Notes
+
+The first content exemption from the Admin short-circuit, and a deliberate
+one: an admin does **not** read a person's own Memory Notes (scope
+`user:<id>`) or the notes a caller's runs wrote in an agent
+(`agent:<id>/user:<caller>`). The notebook routes answer an admin exactly as
+they answer any other non-owner (`404 agent_not_found` on someone's default
+agent). An admin sees counts and can erase one person's personal memory
+(`GET /api/admin/users/{user_id}/memory/summary`,
+`DELETE /api/admin/users/{user_id}/memory`, `agnes admin user memory
+summary|erase`), both audited. An admin still reads an agent's shared notes
+(`agent:<id>`), which every caller of the agent receives, for governance.
+Do not restore the short-circuit for these notes: the reads go through a
+`MemoryReader` that admits only the owner, and the memory isolation sweep
+(`tests/db_pg/test_memory_isolation_sweep_pg.py`) fails if any route or
+repository read returns one to anyone else.
+
 ### Admin elevation consent gate
 
 The short-circuit is subject to a per-browser consent gate

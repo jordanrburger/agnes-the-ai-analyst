@@ -190,8 +190,8 @@ apiSemanticEngine -> appState "semantic_models, their projections, semantic_anno
 apiKnowledgeApi -> apiKnowledgeSearch "Fans one query over collections, knowledge and tables" "in-process"
 apiKnowledgeApi -> wkMemoryCapture "Proposal review, item retirement, problem reports queued for the improvement agent, moving a semantic proposal to memory and answering an open knowledge question, which queues a direct-only corporate-memory-improve run" "in-process"
 apiKnowledgeApi -> appState "memory_items with their usage and dismissals, proposals, memory_open_questions, memory signals from problem reports and answered questions, memory domains, digests and suggestions" "SQL"
-apiDecisions -> apiRepositories "company_decisions, resource_grants, memory_domains, users" "in-process"
-apiDecisions -> apiNotify "Confirmation requests, rejections and retirements" "in-process"
+apiDecisions -> apiRepositories "company_decisions, company_decision_usage, decision_requests, decision_request_votes, memory_open_questions, improvement_proposals, resource_grants, memory_domains, users" "in-process"
+apiDecisions -> apiNotify "Confirmation requests, rejections, retirements, routed and drafted decision requests and their outcomes" "in-process"
 
 apiCollectionsApi -> apiCollectionsIngest "Ingests uploads when the process holds the worker role" "in-process"
 apiCollectionsApi -> gwFileIntake "Upload type allowlists" "in-process"
@@ -214,6 +214,7 @@ apiCollectionsIngest -> coordination "Per-collection ingest lease" "Redis"
 apiCollectionsIngest -> appState "corpus_files, corpus_chunks and the derived table's registry row" "SQL"
 
 apiKnowledgeSearch -> apiRepositories "Candidate chunks, memory items, metrics and glossary" "in-process"
+apiKnowledgeSearch -> apiDecisions "Active decisions in the caller's audience as binding results" "in-process"
 apiKnowledgeSearch -> appState "BM25 indexes on the DuckDB backend" "DuckDB"
 
 apiAgentsApi -> apiAgentAuthority "Owner grants intersected with the declared scope; trigger verification" "in-process"
@@ -234,6 +235,7 @@ apiBuilders -> apiCatalog "Reads a candidate table's RBAC-checked columns for th
 
 apiBroker -> apiAgentAuthority "Binds the restricted principal to every brokered request" "in-process"
 apiBroker -> gwTurnHandoff "Reads the turn record; keyless upstream credentials" "in-process"
+apiBroker -> gwChatChannels "Refuses a channel seat's ticket unless its turn still qualifies; mints the seat credential" "in-process"
 apiBroker -> apiAppFactory "Replays agnes API and MCP calls in-process under a minted session token" "ASGI"
 apiBroker -> apiDataApps "Data-app control-plane replay" "in-process"
 apiBroker -> apiMcp "Relays the kai engine's MCP requests" "HTTP"

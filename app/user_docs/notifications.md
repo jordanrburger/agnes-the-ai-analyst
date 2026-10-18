@@ -129,6 +129,7 @@ You still get the same messages by email, Telegram or Slack where your instance 
 - `agnes notifications list` lists your notifications, most recent first. Items that still need you are marked `!`. Add `--needs-you` for only those, `--updates` for the rest, `--unread` for the unread ones, `--limit N` to show more, `--json` for the raw data. When there are older ones it prints the `--before` value that lists the next page.
 - `agnes notifications read <id>` marks one as read; `agnes notifications read --all` marks all of them, or add `--needs-you` or `--updates` to mark only that part. `agnes notifications unread <id>` marks one as unread again.
 - `agnes notifications delete <id>` deletes one update, and `agnes notifications delete --read --updates` deletes every read update. Work that still needs you is refused until it is handled.
+- `agnes notifications count` shows what the bell counts: the work that still needs you and how much of it is new, the unread updates and the unread total. `agnes notifications seen` records that you have looked at your Inbox, which only resets the "new" count: nothing is marked read and nothing is handled. Both take `--json`.
 
 Your own assistant can read the same list through the MCP tools `notifications_list` (with `section="needs_you"` for work waiting on you) `notification_mark_read` and `notification_mark_unread`. There is no tool to delete. An agent profile's own token cannot read your notifications.
 

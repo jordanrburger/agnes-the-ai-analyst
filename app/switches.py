@@ -266,6 +266,41 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="personal_memory_capture",
+        config_keys=("features", "personal_memory_capture"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Session analysis proposes notes to each person from what they said about themselves, their work "
+            "and the people they work with, in conversations they typed themselves (web chat and Slack direct "
+            "messages); each note waits for the person on their notes page until they save or dismiss it. "
+            "Requires corporate memory, session "
+            "analysis and chat user memory to be on, and a Postgres-backed instance. Off: no personal note is "
+            "proposed; notes already saved stay."
+        ),
+    ),
+    Switch(
+        name="agent_memory_capture",
+        config_keys=("features", "agent_memory_capture"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "What session analysis finds people teaching a named agent in its conversations also waits as a "
+            "note in that agent's notebook for its owner to approve; a note meant for everyone still goes to "
+            "the organisation's review, marked with the agent it came from. Requires corporate memory and agent "
+            "profiles, and a Postgres-backed instance. Off: what people teach named agents goes only to the "
+            "organisation's review, as before."
+        ),
+    ),
+    Switch(
         name="chat_durable_turns",
         config_keys=("features", "chat_durable_turns"),
         env_var="",
@@ -1571,6 +1606,26 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="chat_channels",
+        config_keys=("features", "chat_channels_enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Team conversations with a shared agent (Chat Channels): a team keeps one conversation space with "
+            "one agent, several lasting threads, and the agent answers only when a member who may run it "
+            "@mentions it. The agent uses only data every member may read, fixed when the channel is created; "
+            "answers appear once finished and checked against the current members, and whoever @mentions the "
+            "agent pays for the answer. Memory, standing instructions and agent writes are not available in "
+            "channels. Needs `agent_conversations`. Off: channel routes answer `404 chat_channels_disabled`, "
+            "running channel turns are cancelled and nothing is deleted. Postgres only. Turn on only once every "
+            "gateway, API process and worker runs a release that carries it."
+        ),
+    ),
+    Switch(
         name="personal_agent_group_precedence",
         config_keys=("personal_agent", "group_precedence"),
         env_var="",
@@ -1601,6 +1656,23 @@ SWITCHES: tuple[Switch, ...] = (
             "timeline of what is new, reached from the Help menu, plus their API "
             "(/api/agnes-features*). Off by default. Off: the pages and the API answer 404 "
             "and the Help menu keeps pointing at the documentation and the changelog. "
+            "Read on every request."
+        ),
+    ),
+    Switch(
+        name="desktop_app_download",
+        config_keys=("features", "desktop_app_download"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "macOS app download: signed-in people can download the prebuilt Agnes app for macOS "
+            "baked into this image, from How it works, `agnes desktop download` and "
+            "/api/desktop/macos/latest. Off by default. Off: the section is hidden and the API and "
+            "the download answer 404. An image built without the app reports it unavailable. "
             "Read on every request."
         ),
     ),
