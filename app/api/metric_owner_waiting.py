@@ -50,7 +50,7 @@ def get_metric_waiting(
     The metric's owner or an admin; 404 for anyone else, and while metric governance is off.
     """
     from src.repositories import metric_repo
-    from src.semantic.metric_owner_routes import governance_on, live_owners
+    from src.semantic.metric_owner_routes import governance_on, live_owners, metric_id_for_finding
 
     if not governance_on() or metric_repo().get(metric_id) is None:
         raise _not_found(metric_id)
@@ -58,7 +58,11 @@ def get_metric_waiting(
     if not is_admin_session(user) and (owner is None or owner != user.get("id")):
         raise _not_found(metric_id)
     waiting = repo.owner_waiting(metric_id)
-    return MetricWaitingOut.model_validate({"metric_id": metric_id, "owner_user_id": owner, **waiting})
+    models: dict[str, Any] = {}
+    findings = [f for f in waiting["findings"] if metric_id_for_finding(f, models) == metric_id]
+    return MetricWaitingOut.model_validate(
+        {"metric_id": metric_id, "owner_user_id": owner, "findings": findings, "reports": waiting["reports"]}
+    )
 
 
 def _not_found(metric_id: str) -> HTTPException:

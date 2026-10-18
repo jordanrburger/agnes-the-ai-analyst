@@ -230,6 +230,7 @@ from src.models.telemetry import (
     UserObservabilityView,
 )
 from src.models.user_journey import UserJourneyState
+from src.models.user_memory_settings import UserMemorySetting
 from src.models.user_preferences import UserPreference
 from src.models.voice import (
     AgentInstructionArtifact,
@@ -502,6 +503,7 @@ __all__ = [
     "UsageTurn",
     "User",
     "UserExternalIdentity",
+    "UserMemorySetting",
     "UserGroup",
     "UserGroupMember",
     "UserJourneyState",

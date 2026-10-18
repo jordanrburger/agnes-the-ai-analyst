@@ -24,7 +24,10 @@ import uuid
 import pytest
 from fastapi.testclient import TestClient
 
+pytestmark = pytest.mark.pg
+
 from app.auth.jwt import create_access_token
+from tests._notebook import add_note, note, reader_of
 
 
 class _AuthedClient:
@@ -56,29 +59,24 @@ class _AuthedClient:
 
 
 @pytest.fixture
-def env(tmp_path, monkeypatch, shared_app):
-    monkeypatch.setenv("DATA_DIR", str(tmp_path))
-    monkeypatch.setenv("JWT_SECRET_KEY", "test-secret-key-minimum-32-characters!!")
+def env(state_backend, seeded_app_both):
+    if state_backend != "pg":
+        pytest.skip("agent notebooks are Postgres-only")
+    from src.repositories import agents_repo, users_repo
 
-    from src.db import get_system_db
-    from src.repositories import agents_repo
-    from src.repositories.users import UserRepository
-
-    conn = get_system_db()
-    UserRepository(conn).create(id="owner1", email="owner@test.com", name="Owner")
-    UserRepository(conn).create(id="other1", email="other@test.com", name="Other")
-    conn.close()
+    users_repo().create(id="owner1", email="owner@test.com", name="Owner")
+    users_repo().create(id="other1", email="other@test.com", name="Other")
 
     agent_id = str(uuid.uuid4())
     agents_repo().create(id=agent_id, owner_user_id="owner1", name="Support Bot", slug="support-bot")
     other_agent_id = str(uuid.uuid4())
     agents_repo().create(id=other_agent_id, owner_user_id="other1", name="Other's Bot", slug="others-bot")
 
-    client = TestClient(shared_app)
     return {
-        "client": client,
+        "client": seeded_app_both["client"],
         "owner_token": create_access_token("owner1", "owner@test.com"),
         "other_token": create_access_token("other1", "other@test.com"),
+        "admin_token": seeded_app_both["admin_token"],
         "agent_id": agent_id,
         "other_agent_id": other_agent_id,
     }
@@ -94,18 +92,9 @@ def other_client(env):
     return _AuthedClient(env["client"], env["other_token"])
 
 
-def _create_memory(agent_id, *, content="note", status="pending", owner_user_id="owner1"):
-    from src.repositories import agent_memories_repo
-
+def _create_memory(agent_id, *, content="note", status="pending", written_by=None, shared=False):
     memory_id = str(uuid.uuid4())
-    agent_memories_repo().create(
-        id=memory_id,
-        agent_id=agent_id,
-        owner_user_id=owner_user_id,
-        content=content,
-        source_session_id=None,
-        status=status,
-    )
+    add_note(agent_id, memory_id, content, status=status, written_by=written_by, shared=shared)
     return memory_id
 
 
@@ -216,28 +205,15 @@ def grantee_env(env):
     memory notebook is private regardless of what data scope the agent
     carries.
     """
-    from src.db import SYSTEM_ADMIN_GROUP, get_system_db
-    from src.repositories.resource_grants import ResourceGrantsRepository
-    from src.repositories.user_group_members import UserGroupMembersRepository
-    from src.repositories.user_groups import UserGroupsRepository
-    from src.repositories.users import UserRepository
+    from src.repositories import resource_grants_repo, user_group_members_repo, user_groups_repo, users_repo
 
-    conn = get_system_db()
-    UserRepository(conn).create(id="grantee1", email="grantee@test.com", name="Grantee")
-    UserRepository(conn).create(id="admin1", email="admin@test.com", name="Admin")
-
-    admin_gid = conn.execute("SELECT id FROM user_groups WHERE name = ?", [SYSTEM_ADMIN_GROUP]).fetchone()[0]
-    UserGroupMembersRepository(conn).add_member("admin1", admin_gid, source="system_seed")
-
-    shared_group = UserGroupsRepository(conn).create(name="grantee-shared-agent-group", created_by="owner1")
-    UserGroupMembersRepository(conn).add_member("grantee1", shared_group["id"], source="admin", added_by="owner1")
-    # Library "Share" action: the exact grant C2.3 introduced.
-    ResourceGrantsRepository(conn).create(shared_group["id"], "agent", env["agent_id"], assigned_by="owner1")
-    conn.close()
+    users_repo().create(id="grantee1", email="grantee@test.com", name="Grantee")
+    shared_group = user_groups_repo().create(name="grantee-shared-agent-group", created_by="owner1")
+    user_group_members_repo().add_member("grantee1", shared_group["id"], source="admin", added_by="owner1")
+    resource_grants_repo().create(shared_group["id"], "agent", env["agent_id"], assigned_by="owner1")
 
     env = dict(env)
     env["grantee_token"] = create_access_token("grantee1", "grantee@test.com")
-    env["admin_token"] = create_access_token("admin1", "admin@test.com")
     return env
 
 
@@ -271,14 +247,26 @@ def test_list_memories_owner_still_reads_their_own(grantee_env):
     assert {row["id"] for row in resp.json()["data"]} == {memory_id}
 
 
-def test_list_memories_admin_still_reads_god_mode(grantee_env):
-    client = _AuthedClient(grantee_env["client"], grantee_env["admin_token"])
-    memory_id = _create_memory(grantee_env["agent_id"], content="owner note", status="active")
+def test_an_admin_sees_an_agents_shared_notes_and_nobodys_private_ones(grantee_env):
+    from src.repositories import agents_repo
 
-    resp = client.get(f"/api/v1/agents/{grantee_env['agent_id']}/memories")
+    admin = _AuthedClient(grantee_env["client"], grantee_env["admin_token"])
+    owner = _AuthedClient(grantee_env["client"], grantee_env["owner_token"])
+    shared = _create_memory(grantee_env["agent_id"], content="for every caller", status="active", shared=True)
+    _create_memory(grantee_env["agent_id"], content="the owner's own", status="active")
+    _create_memory(grantee_env["agent_id"], content="a caller's own", status="active", written_by="grantee1")
+    default = agents_repo().get_or_create_default("owner1")
+    _create_memory(default["id"], content="OWNER PRIVATE default note", status="active")
 
-    assert resp.status_code == 200, resp.text
-    assert {row["id"] for row in resp.json()["data"]} == {memory_id}
+    listed = admin.get(f"/api/v1/agents/{grantee_env['agent_id']}/memories")
+    assert listed.status_code == 200, listed.text
+    assert {row["id"] for row in listed.json()["data"]} == {shared}
+
+    refused = admin.get(f"/api/v1/agents/{default['id']}/memories")
+    assert (refused.status_code, refused.json()["detail"]["code"]) == (404, "agent_not_found")
+    assert "OWNER PRIVATE" not in refused.text
+    assert owner.get(f"/api/v1/agents/{default['id']}/memories").status_code == 200
+    assert len(owner.get(f"/api/v1/agents/{grantee_env['agent_id']}/memories").json()["data"]) == 3
 
 
 def test_grantee_still_sees_the_agent_itself(grantee_env):
@@ -309,9 +297,8 @@ def test_patch_approve_flips_pending_to_active(owner_client, env):
     assert resp.status_code == 200, resp.text
     assert resp.json()["status"] == "active"
 
-    from src.repositories import agent_memories_repo
 
-    row = agent_memories_repo().get(memory_id)
+    row = note(env["agent_id"], memory_id)
     assert row["status"] == "active"
     assert row["activated_at"] is not None
 
@@ -366,9 +353,8 @@ def test_patch_approve_with_content_on_an_active_note_is_a_conflict(owner_client
 
     assert resp.status_code == 409
     assert resp.json()["detail"]["code"] == "memory_not_pending"
-    from src.repositories import agent_memories_repo
 
-    assert agent_memories_repo().get(memory_id)["content"] == "kept"
+    assert note(env["agent_id"], memory_id)["content"] == "kept"
 
 
 def test_patch_approve_with_over_long_content_is_refused(owner_client, env):
@@ -504,9 +490,8 @@ def test_delete_memory_returns_204(owner_client, env):
     resp = owner_client.delete(f"/api/v1/agents/{env['agent_id']}/memories/{memory_id}")
     assert resp.status_code == 204
 
-    from src.repositories import agent_memories_repo
 
-    assert agent_memories_repo().get(memory_id) is None
+    assert note(env["agent_id"], memory_id) is None
 
 
 def test_delete_unknown_memory_returns_404(owner_client, env):
@@ -523,9 +508,8 @@ def test_delete_cross_owner_agent_returns_404(other_client, env):
     assert resp.status_code == 404
     assert resp.json()["detail"]["code"] == "agent_not_found"
 
-    from src.repositories import agent_memories_repo
 
-    assert agent_memories_repo().get(memory_id) is not None
+    assert note(env["agent_id"], memory_id) is not None
 
 
 def test_list_memories_flags_a_note_with_contact_details(owner_client, env):
@@ -582,24 +566,24 @@ def test_an_edit_that_loses_the_race_to_a_removal_is_a_conflict(owner_client, en
     import app.api.agents_admin as agents_admin
 
     note = _create_memory(env["agent_id"], content="old", status="active")
-    real_repo = agents_admin.agent_memories_repo()
+    real_repo = agents_admin.memory_notes_repo()
 
     class _RemovedMeanwhile:
         def __getattr__(self, name):
             return getattr(real_repo, name)
 
-        def update_content(self, id, content):
-            real_repo.archive(id)
+        def update_content(self, id, content, *, reader):
+            real_repo.archive(id, reader=reader)
             return False
 
-    monkeypatch.setattr(agents_admin, "agent_memories_repo", lambda: _RemovedMeanwhile())
+    monkeypatch.setattr(agents_admin, "memory_notes_repo", lambda: _RemovedMeanwhile())
     url = f"/api/v1/agents/{env['agent_id']}/memories/{note}"
 
     r = owner_client.patch(url, json={"action": "edit", "content": "new"})
 
     assert r.status_code == 409
     assert r.json()["detail"]["code"] == "memory_not_active"
-    assert real_repo.get(note)["content"] == "old"
+    assert real_repo.get(note, reader=reader_of(env["agent_id"]))["content"] == "old"
 
 
 def test_patch_suggest_hands_the_note_to_corporate_memory(owner_client, env, monkeypatch):
@@ -609,10 +593,10 @@ def test_patch_suggest_hands_the_note_to_corporate_memory(owner_client, env, mon
     seen = {}
 
     def fake_suggest(*, note, user_id, content, cfg):
-        from src.repositories import agent_memories_repo
+        from src.repositories import memory_notes_repo
 
         seen.update(note_id=note["id"], user_id=user_id, content=content)
-        agent_memories_repo().archive(note["id"])
+        memory_notes_repo().archive(note["id"], reader=reader_of(env["agent_id"]))
         return {"id": "msig_1"}
 
     monkeypatch.setattr(admin, "suggest_memory_note", fake_suggest)
@@ -664,20 +648,18 @@ def test_patch_suggest_is_refused_for_a_chat_session_credential(env):
     ],
 )
 def test_a_suggested_note_refuses_every_management_action(owner_client, env, body):
-    from src.repositories import agent_memories_repo
 
     memory_id = _create_memory(env["agent_id"], content="handed over", status="suggested")
-    before = agent_memories_repo().get(memory_id)
+    before = note(env["agent_id"], memory_id)
 
     resp = _patch(owner_client, env, memory_id, body)
 
     assert resp.status_code == 409
     assert resp.json()["detail"]["code"] == "memory_suggested"
-    assert agent_memories_repo().get(memory_id) == before
+    assert note(env["agent_id"], memory_id) == before
 
 
 def test_a_suggested_note_can_still_be_deleted(owner_client, env):
-    from src.repositories import agent_memories_repo
 
     memory_id = _create_memory(env["agent_id"], status="suggested")
     kept = _create_memory(env["agent_id"], status="active")
@@ -685,5 +667,21 @@ def test_a_suggested_note_can_still_be_deleted(owner_client, env):
     resp = owner_client.delete(f"/api/v1/agents/{env['agent_id']}/memories/{memory_id}")
 
     assert resp.status_code == 204
-    assert agent_memories_repo().get(memory_id) is None
-    assert agent_memories_repo().get(kept)["status"] == "active"
+    assert note(env["agent_id"], memory_id) is None
+    assert note(env["agent_id"], kept)["status"] == "active"
+
+
+def test_deleting_an_agent_erases_its_notebook(owner_client, env):
+    kept = _create_memory(env["other_agent_id"], content="another agent's", status="active")
+    _create_memory(env["agent_id"], content="the owner's own", status="active")
+    _create_memory(env["agent_id"], content="for every caller", status="active", shared=True)
+
+    assert owner_client.delete(f"/api/v1/agents/{env['agent_id']}").status_code == 204
+
+    import sqlalchemy as sa
+
+    from src.db_pg import get_engine
+
+    with get_engine().connect() as conn:
+        left = conn.execute(sa.text("SELECT id FROM memory_items WHERE provenance = 'note'")).scalars().all()
+    assert left == [kept]

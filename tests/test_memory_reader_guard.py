@@ -7,6 +7,7 @@ from src.repositories.improvement_proposals_pg import ImprovementProposalsPgRepo
 from src.repositories.memory_checks_pg import MemoryChecksPgRepository
 from src.repositories.memory_item_usage_pg import MemoryItemUsagePgRepository
 from src.repositories.memory_items_pg import MemoryItemsPgRepository
+from src.repositories.memory_notes_pg import MemoryNotesPgRepository
 from src.repositories.memory_open_questions_pg import MemoryOpenQuestionsPgRepository
 from src.repositories.memory_signals_pg import MemorySignalsPgRepository
 
@@ -17,6 +18,7 @@ REPOSITORIES = (
     MemoryChecksPgRepository,
     MemoryItemUsagePgRepository,
     MemoryOpenQuestionsPgRepository,
+    MemoryNotesPgRepository,
 )
 
 WRITES = {
@@ -26,6 +28,8 @@ WRITES = {
     "add_revision",
     "adopt_for_item",
     "agent_routing_lock",
+    "approve",
+    "archive",
     "claim_direct",
     "claim_for_evaluation",
     "close_evaluation",
@@ -47,6 +51,9 @@ WRITES = {
     "delete_threads",
     "dismiss",
     "ensure_run",
+    "erase",
+    "erase_agent",
+    "erase_user",
     "exclusive",
     "finish_attempt",
     "finish_evaluation",
@@ -86,17 +93,21 @@ WRITES = {
     "restore_evidence",
     "retire",
     "retire_checks",
+    "revert",
     "set_regression_checks",
+    "set_shared",
     "set_verification",
     "suggest_note",
     "supersede_signal_evidence",
     "transaction",
+    "undo",
+    "update_content",
     "upsert_external",
     "withdraw_evidence_rows",
     "withdraw_external",
 }
 
-ERASURE = {"agent_notes_from_user", "agents_with_signals_from_user"}
+ERASURE = {"agent_notes_from_user", "agents_with_signals_from_user", "summary_for_user"}
 
 
 def _public_methods(cls):

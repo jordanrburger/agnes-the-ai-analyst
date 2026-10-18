@@ -58,7 +58,7 @@ def owner_may_see(owned: frozenset[str], proposal: Mapping[str, Any]) -> bool:
     return metric_id_for_finding(payload) in owned
 
 
-def metric_id_for_finding(payload: Mapping[str, Any]) -> str | None:
+def metric_id_for_finding(payload: Mapping[str, Any], models: dict[str, Any] | None = None) -> str | None:
     from src.repositories import semantic_model_repo
     from src.semantic.addresses import AddressError, parse_address
 
@@ -66,7 +66,13 @@ def metric_id_for_finding(payload: Mapping[str, Any]) -> str | None:
         address = parse_address(str(payload.get("address") or ""))
     except AddressError:
         return None
-    row = semantic_model_repo().get(str(payload.get("model_id") or ""))
+    model_id = str(payload.get("model_id") or "")
+    if models is None:
+        row = semantic_model_repo().get(model_id)
+    else:
+        if model_id not in models:
+            models[model_id] = semantic_model_repo().get(model_id)
+        row = models[model_id]
     return metric_id_for_address(row, address) if row is not None else None
 
 

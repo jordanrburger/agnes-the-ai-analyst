@@ -54,10 +54,11 @@ def refresh_metric_ids() -> int:
     from src.semantic.metric_owner_routes import finding_metric_id, metric_id_for_finding
 
     proposals = improvement_proposals_repo()
+    models: dict[str, Any] = {}
     changed = 0
     for proposal in proposals.open_for_target_kind(TARGET_KIND, reader=MemoryReader.organisation()):
         payload = proposal.get("payload") or {}
-        current = metric_id_for_finding(payload)
+        current = metric_id_for_finding(payload, models)
         if current != finding_metric_id(payload) and proposals.set_payload_value(proposal["id"], "metric_id", current):
             changed += 1
     return changed

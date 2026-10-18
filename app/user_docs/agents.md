@@ -445,18 +445,26 @@ on [What Agnes remembers about you](/me/memories). See
 
 **Who a note reaches.** Every note records whose run wrote it.
 
-- Your own runs use every note in the notebook, whoever wrote it.
+- Your own runs use the notes you shared and the notes your own runs wrote. A
+  note a colleague's run wrote does not reach your runs until you share it; you
+  still see it in the notebook and can share it.
 - A colleague you shared the agent with gets the notes their own runs wrote,
   plus the notes you shared. Notes from your runs or from other colleagues' runs
   do not reach them.
+- A conversation with more than one person in it gets only the notes you
+  shared.
 - Share a note with `agnes agent memory share <slug> <memory-id>` once you have
   checked that it holds nothing a colleague should not see; a shared note
   reaches everyone who runs the agent, like its instructions.
-  `agnes agent memory unshare` takes it back. Sharing a note needs a
-  Postgres-backed instance; without one, colleagues get none of the notebook.
+  `agnes agent memory unshare` takes it back. Agent notebooks need a
+  Postgres-backed instance.
 - A note from before this rule counts as written by whoever had the
   conversation it came from, and a note with no conversation counts as yours.
-- A scheduled run runs as you, so it uses the whole notebook.
+- A scheduled run runs as you, so it uses the notes you shared and your own.
+- An admin can open an agent's notebook and sees only the notes you shared,
+  never the notes kept for one person. Nobody but you can open your default
+  agent's notebook; an admin sees only how many notes you have and can erase
+  them.
 - In a Slack channel bound to the agent, replies are posted in the thread and
   everyone in the channel reads them, so a channel conversation uses only the
   notes you shared — even when you are the one who mentions it.

@@ -21,7 +21,7 @@ from app.auth.dependencies import is_chat_session_credential, require_person_cre
 from app.chat import user_memory
 from src.audit_helpers import log_safe
 from src.corporate_memory import explicit_capture
-from src.repositories import agent_memories_repo, agents_repo, client_sessions_repo, memory_signals_repo
+from src.repositories import agents_repo, client_sessions_repo, memory_notes_repo, memory_signals_repo
 from src.sharepoint_access.manifest import readable_agent_memories
 from src.sharepoint_access.scope import read_scope_for_request
 
@@ -180,7 +180,8 @@ def write_personal_note(
         client_session_id=client_session_id,
         surface=surface,
     )
-    repo = agent_memories_repo()
+    repo = memory_notes_repo()
+    reader = MemoryReader.notebook_of_user(user_id)
     result: dict[str, Any] = {
         **written,
         "agent_id": agent["id"],
@@ -188,16 +189,16 @@ def write_personal_note(
         "client_session_id": client_session_id,
     }
     if organization:
-        note = repo.get(written["id"])
+        note = repo.get(written["id"], reader=reader)
         try:
             signal = explicit_capture.suggest_memory_note(note=note, user_id=user_id, content=None, cfg=cfg)
         except explicit_capture.SuggestRefused as exc:
-            repo.delete(written["id"])
+            repo.erase(written["id"], reader=reader)
             raise MemoryWriteRefused(exc.status_code, exc.code, _HINTS.get(exc.code)) from exc
         _audit_step(user_id, agent["id"], "agent.memory.suggest", written["id"], surface, signal_id=signal["id"])
         return {**result, "status": "suggested", "signal_id": signal["id"]}
     if written["status"] == "pending":
-        repo.approve(written["id"])
+        repo.approve(written["id"], reader=reader)
         _audit_step(user_id, agent["id"], "agent.memory.approve", written["id"], surface)
         result["status"] = "active"
     return result
@@ -212,8 +213,9 @@ def list_notes(status: str | None = None, user: dict = Depends(current_user)) ->
         raise _err(exc) from exc
     if agent is None:
         return {"data": [], "has_more": False, "next_cursor": None}
-    rows = readable_agent_memories([read_scope_for_request(user)], agent_memories_repo().list_for_agent(agent["id"], status))
-    in_budget = _in_budget_ids(agent["id"])
+    reader = MemoryReader.notebook_of_user(str(user["id"]))
+    rows = readable_agent_memories([read_scope_for_request(user)], memory_notes_repo().list(reader=reader, status=status))
+    in_budget = _in_budget_ids(agent, reader)
     return {
         "data": [MemoryRow(**_serialize_memory(r, in_budget)) for r in rows],
         "has_more": False,
@@ -247,14 +249,15 @@ def remove_note(memory_id: str, user: dict = Depends(current_user)) -> None:
         agent = personal_notebook(user, create=False)
     except MemoryWriteRefused as exc:
         raise _err(exc) from exc
-    repo = agent_memories_repo()
-    row = repo.get(memory_id)
+    repo = memory_notes_repo()
+    reader = MemoryReader.notebook_of_user(str(user["id"]))
+    row = repo.get(memory_id, reader=reader)
     if agent is None or row is None or row["agent_id"] != agent["id"]:
         raise _err(MemoryWriteRefused(404, "memory_not_found"))
     if row["status"] == "suggested":
         raise _err(MemoryWriteRefused(409, "memory_suggested"))
     if row["status"] == "archived":
         return
-    repo.archive(memory_id)
+    repo.archive(memory_id, reader=reader)
     _record_personal_decline(agent["id"], row)
     _audit_step(str(user["id"]), agent["id"], "agent.memory.archive", memory_id, "cli")

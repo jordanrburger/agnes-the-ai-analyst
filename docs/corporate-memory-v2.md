@@ -433,7 +433,7 @@ deletes the capture. Direct signals carry `prompt_version = 0` and
 `0258_memory_explicit_capture`).
 
 **The line path.** `remember` with `scope: "organization"` and a confirm line
-writes the same pending row in `agent_memories` that the personal line writes
+writes the same pending note in the person's own scope that the personal line writes
 (forced to `pending` in `auto` notebook mode) and no signal. The chat line then
 offers **Save for me** and **Suggest for everyone**. Suggest for everyone calls
 `PATCH /api/v1/agents/{agent_id}/memories/{memory_id}` with
