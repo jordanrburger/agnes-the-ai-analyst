@@ -26,7 +26,7 @@ def _known_user(user_id: str) -> None:
 
 
 @router.get("/{user_id}/memory/summary", response_model=UserMemorySummary)
-async def user_memory_summary(user_id: str, admin: dict = Depends(require_admin)) -> UserMemorySummary:
+def user_memory_summary(user_id: str, admin: dict = Depends(require_admin)) -> UserMemorySummary:
     """Counts of one person's own Memory Notes and the notes their runs wrote in agents: active, waiting for them, removed, and the last write. The text of a note is never returned."""
     _known_user(user_id)
     summary = memory_notes_repo().summary_for_user(user_id)
@@ -41,7 +41,7 @@ async def user_memory_summary(user_id: str, admin: dict = Depends(require_admin)
 
 
 @router.delete("/{user_id}/memory", status_code=204)
-async def erase_user_memory(user_id: str, admin: dict = Depends(require_admin)) -> Response:
+def erase_user_memory(user_id: str, admin: dict = Depends(require_admin)) -> Response:
     """Erase one person's personal memory for good: their own notes, the notes their runs wrote in agents, their captured and declined notes, and their memory setting. Notes an agent's owner shared stay with that agent."""
     _known_user(user_id)
     erased = memory_notes_repo().erase_user(user_id)
