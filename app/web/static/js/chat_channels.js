@@ -1048,7 +1048,7 @@
     }
   }
 
-  const MENTION_TOKEN = /(^|\s)@([\p{L}\p{N}_.+@-]{0,64})$/u;
+  const MENTION_TOKEN = /(^|\s)@([\p{L}\p{N}_.+@ -]{0,64})$/u;
 
   function localPart(email) {
     return String(email || "").split("@", 1)[0].toLowerCase();
@@ -1184,6 +1184,7 @@
     if (!S.menu.open && Date.now() - S.membersAt > MEMBERS_REFRESH_MS) loadMembers(token());
     const options = [agentOption(), ...memberOptions()].filter(Boolean);
     S.menu.items = options.filter((option) => matches(option, context.query));
+    if (/\s/.test(context.query) && !S.menu.items.length) return closeMenu();
     S.menu.start = context.start;
     if (!S.menu.open || S.menu.selected >= S.menu.items.length || (S.menu.items[S.menu.selected] || {}).disabled) {
       S.menu.selected = firstEnabled(S.menu.items);
