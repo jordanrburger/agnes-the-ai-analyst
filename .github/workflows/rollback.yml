@@ -205,7 +205,7 @@ jobs:
             for alias in "$@"; do
               got=$(digest_of "$alias" || echo "unresolved")
               if [ "$got" != "$want" ]; then
-                echo "::error::$alias is $got, not the rollback target $TARGET ($want) — re-run this workflow with the same inputs"
+                echo "::error::$alias is $got, not $want — re-run this workflow with the same inputs"
                 status=1
               fi
             done
@@ -234,18 +234,32 @@ jobs:
             copy_with_retry "$AR_REPO:rapid" "$REPO@$WANT" || AR_STATUS=1
             verify_aliases "$WANT" "$AR_REPO:stable" "$AR_REPO:rapid" || AR_STATUS=1
           fi
+
+          if [ "$GHCR_STATUS" = "0" ]; then
+            docker pull "$REPO:$FAILED"
+            docker tag "$REPO:$FAILED" "$REPO:$DEPRECATED"
+            docker push "$REPO:$DEPRECATED"
+          fi
+
+          if [ "$AR_ENABLED" = "true" ] && [ "$AR_LOGIN" = "success" ]; then
+            BROKEN=$(digest_of "$REPO:$FAILED" || echo "")
+            if [ -z "$BROKEN" ]; then
+              echo "::error::could not resolve $REPO:$FAILED — the mirror's :$DEPRECATED was NOT written"
+              AR_STATUS=1
+            else
+              copy_with_retry "$AR_REPO:$DEPRECATED" "$REPO@$BROKEN" || AR_STATUS=1
+              verify_aliases "$BROKEN" "$AR_REPO:$DEPRECATED" || AR_STATUS=1
+            fi
+          fi
           if [ "$AR_ENABLED" = "true" ]; then
             if [ "$AR_STATUS" = "0" ]; then
-              echo "ar=rolled back" >> "$GITHUB_OUTPUT"
+              echo "ar=rolled back, :$DEPRECATED written" >> "$GITHUB_OUTPUT"
             else
               echo "ar=FAILED" >> "$GITHUB_OUTPUT"
             fi
           fi
 
           [ "$GHCR_STATUS" = "0" ] || exit 1
-          docker pull "$REPO:$FAILED"
-          docker tag "$REPO:$FAILED" "$REPO:$DEPRECATED"
-          docker push "$REPO:$DEPRECATED"
           [ "$AR_STATUS" = "0" ] || exit 1
 
       - name: Open tracking issue
