@@ -387,9 +387,15 @@ list`; Done team topics adds `--closed`). A topic loads its last 100 messages
 (`--after-seq` = message count − 100, pages of 200 until `has_more` is
 false); "Load earlier messages" reads the 100 before the first one shown.
 Collapsing Done team topics drops their list, so expanding it again reads
-it fresh. Leaving the channel cancels a refresh still in flight, and its
-answer is discarded; coming back while that refresh is still unwinding runs a
-new one as soon as it ends. A failed load of the channel or its topics shows the error with Try again;
+it fresh. Leaving the channel cancels a refresh still in flight, discards
+its answer and drops the cached topics and transcript; coming back reloads
+the channel (`channel show`, topics, messages) before anything is shown
+again, so an access change in between is honoured, and a refusal (removed,
+sealed, data access lost) purges what was shown. A topic whose first load
+fails shows the error with Try again and keeps polling with backoff, so it
+recovers on its own. After a read acknowledgement the rail drops the
+channel's @ marker and refreshes at once, so the marker follows the server
+rather than the unread total. A failed load of the channel or its topics shows the error with Try again;
 "No team topics yet" appears only after a list that loaded empty. A topic
 that another member marks done while it is open stays selected, read-only
 with Reopen, even with Done team topics collapsed.
@@ -436,6 +442,13 @@ gets it as an argument. Only the submitted text is
 cleared, so whatever was typed while the post was in flight stays in the box.
 The message box starts at two lines and grows to eight, with the "Ask
 <agent>" choice, the @ hint and the round Send button on one row under it.
+As on the web, Return (also Shift- or Option-Return) starts a new line and
+Cmd+Return sends: a vertical `TextField` on macOS would otherwise submit on
+Return and Shift-Return and break the line only on Option-Return, so the
+composer intercepts Return and inserts the line break itself. Each topic
+keeps its own draft while you switch topics; a send still in flight finishes
+against the topic it was sent from, and its refusal or "may have been
+posted" note is shown when you come back to that topic.
 
 Read acknowledgements follow the same "never more than displayed" rule as
 agent conversations: `channel read <thread> --seq N` with N at most the

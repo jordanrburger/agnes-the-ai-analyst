@@ -115,10 +115,13 @@ public final class ChannelsModel: ObservableObject {
     errorMessage = error.localizedDescription
   }
 
-  public func markRead(channelID: String, threadUnreadDelta: Int) {
-    guard let index = rows.firstIndex(where: { $0.id == channelID }) else { return }
-    rows[index].unread = max(rows[index].unread - threadUnreadDelta, 0)
-    if rows[index].unread == 0 { rows[index].mentioned = false }
+  public func markRead(channelID: String, threadUnreadDelta: Int, executable: URL?) async {
+    if let index = rows.firstIndex(where: { $0.id == channelID }) {
+      rows[index].unread = max(rows[index].unread - threadUnreadDelta, 0)
+      rows[index].mentioned = false
+    }
+    guard let executable else { return }
+    await refresh(executable: executable, respectingBackoff: false)
   }
 
   public func cancelLoads() {

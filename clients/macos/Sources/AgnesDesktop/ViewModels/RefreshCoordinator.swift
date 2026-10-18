@@ -221,7 +221,9 @@ public final class RefreshCoordinator: ObservableObject {
       self?.reconcileOpenConversation()
     }
     channel?.onReadChanged = { [weak self] channelID, delta in
-      self?.channels?.markRead(channelID: channelID, threadUnreadDelta: delta)
+      guard let self, let channels = self.channels else { return }
+      let executable = self.currentExecutable
+      Task { await channels.markRead(channelID: channelID, threadUnreadDelta: delta, executable: executable) }
     }
   }
 

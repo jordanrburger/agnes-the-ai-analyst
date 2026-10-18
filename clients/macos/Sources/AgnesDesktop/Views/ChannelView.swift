@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 struct ChannelView: View {
@@ -296,6 +297,20 @@ struct ChannelView: View {
     return ScrollViewReader { proxy in
       ScrollView {
         LazyVStack(alignment: .leading, spacing: 0) {
+          if let error = model.threadLoadError, model.messages.isEmpty {
+            VStack(spacing: 10) {
+              Text(error)
+                .font(AgnesTheme.bodyFont)
+                .foregroundStyle(AgnesTheme.textMuted)
+                .multilineTextAlignment(.center)
+              Button(Vocabulary.desktopRetry) {
+                Task { await model.retryThread() }
+              }
+              .buttonStyle(AgnesSecondaryButtonStyle())
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 24)
+          }
           if model.hasEarlierMessages {
             Button(Vocabulary.chatLoadEarlier) {
               Task { await model.loadEarlier() }
@@ -484,7 +499,15 @@ struct ChannelView: View {
         .foregroundStyle(AgnesTheme.text)
         .lineLimit(2...8)
         .focused($isComposerFocused)
-        .onSubmit { Task { await model.send() } }
+        .onKeyPress(.return, phases: .down) { press in
+          if press.modifiers.contains(.command) {
+            Task { await model.send() }
+            return .handled
+          }
+          guard let editor = NSApp.keyWindow?.firstResponder as? NSTextView else { return .ignored }
+          editor.insertNewlineIgnoringFieldEditor(nil)
+          return .handled
+        }
         .padding(.horizontal, 5)
         .padding(.top, 4)
         .accessibilityLabel(Vocabulary.channelsWriteMessage)
