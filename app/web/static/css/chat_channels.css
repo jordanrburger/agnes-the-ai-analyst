@@ -87,6 +87,13 @@
   background: var(--ds-surface-dim);
 }
 
+.cc-threads-title {
+  margin: 0 0 8px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ds-text-muted);
+}
+
 .cc-new-thread {
   display: flex;
   gap: 6px;

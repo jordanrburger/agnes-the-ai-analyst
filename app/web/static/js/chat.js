@@ -1875,7 +1875,7 @@ function _ensureThreadMoreMenu(header) {
         },
         _currentTopicMeta() && _openTopicIsCurrent() && !_openTopic.closed_at && {
           id: "close-topic",
-          label: "Close topic",
+          label: "Mark done",
           run: () => closeOpenTopic(),
         },
         _currentMainConversation() && {
@@ -7781,7 +7781,7 @@ function _paintTopicBanner(closed) {
     if (ta) {
       if (!("topicPlaceholderSaved" in ta.dataset)) ta.dataset.topicPlaceholderSaved = ta.placeholder;
       ta.disabled = true;
-      ta.placeholder = "This topic is closed";
+      ta.placeholder = "This topic is done";
     }
     if (send) send.disabled = true;
     return;
@@ -7909,7 +7909,7 @@ async function renameOpenTopic() {
 }
 
 async function closeOpenTopic() {
-  await _patchOpenTopic({ closed: true }, "The topic could not be closed. Try again.");
+  await _patchOpenTopic({ closed: true }, "The topic could not be marked done. Try again.");
 }
 
 async function reopenOpenTopic() {

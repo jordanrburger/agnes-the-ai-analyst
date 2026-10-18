@@ -11353,7 +11353,11 @@ def register_foundation_tools(
         deliver_to: Literal["agnes", "telegram", "slack"] = "agnes",
         digest_minutes: int = 15,
     ) -> dict:
-        """Create one of YOUR watch channels — where changes to artifacts you watch are delivered.
+        """Create one of YOUR artifact watch channels — a notification destination (an agent run or a URL) for changes to artifacts you watch.
+
+        This is not a team chat channel: the shared team conversation spaces
+        (Chat Channels, shown as ``# name`` in the sidebar) have no tool here,
+        so never answer a question about them from this tool.
 
         Set it up once and reuse it for every artifact you watch
         (``artifact_watch_add``). Changes arriving within ``digest_minutes``
@@ -11398,7 +11402,10 @@ def register_foundation_tools(
 
     @tool(read_only=True, title="List Artifact Watch Channels")
     async def artifact_watch_channel_list() -> dict:
-        """List YOUR watch channels, with each one's last delivery status.
+        """List YOUR artifact watch channels (notification destinations for artifact changes), with each one's last delivery status.
+
+        These are not team chat channels: the team channels a person belongs to
+        (``# name`` in the sidebar) are never listed here.
 
         Returns ``{"data": [{"id", "name", "target_kind", "agent_slug",
         "deliver_to", "digest_minutes", "active", "watch_count",
@@ -11421,7 +11428,7 @@ def register_foundation_tools(
         digest_minutes: int | None = None,
         active: bool | None = None,
     ) -> dict:
-        """Rename, retune or switch one of your watch channels on/off.
+        """Rename, retune or switch one of your artifact watch channels (artifact-change notification destinations, not team chat channels) on/off.
 
         Args:
             channel:        The channel's name or id.
@@ -11451,7 +11458,7 @@ def register_foundation_tools(
 
     @tool(read_only=False, destructive=True, title="Remove Artifact Watch Channel")
     async def artifact_watch_channel_remove(channel: str) -> dict:
-        """Delete one of your watch channels and every watch that uses it.
+        """Delete one of your artifact watch channels (an artifact-change notification destination, not a team chat channel) and every watch that uses it.
 
         Args:
             channel: The channel's name or id.
@@ -11466,7 +11473,7 @@ def register_foundation_tools(
 
     @tool(read_only=False, title="Test Artifact Watch Channel")
     async def artifact_watch_channel_test(channel: str) -> dict:
-        """Send one test through one of your watch channels.
+        """Send one test through one of your artifact watch channels (artifact-change notification destinations, not team chat channels).
 
         A url channel gets one signed POST now (``{ok, status_code, error,
         duration_ms}``); an agent channel runs your agent once with a test
