@@ -164,6 +164,7 @@
     const topicsOn = agentsSection.dataset.topics === "1";
     const channelsOn = agentsSection.dataset.channels === "1";
     let channelRows = [];
+    let channelAgentIds = new Set();
     let activeChannelId = null;
     let channelOpenHandler = null;
     const expandedAgents = new Set();
@@ -547,7 +548,7 @@
         none.textContent = "No channels yet.";
         channelsList.appendChild(none);
       }
-      channelsSection.hidden = !channelsOn || (flat.length === 0 && rows.length === 0);
+      channelsSection.hidden = !channelsOn;
     }
 
     function makeRow(row) {
@@ -604,7 +605,7 @@
           actionButton("rail-agent-new-topic", `New topic with ${row.agent_name}`, PLUS_SVG, () => startNewTopic(row)),
         );
       }
-      if (channelsOn) {
+      if (channelsOn && channelAgentIds.has(row.agent_id)) {
         const newChannel = document.createElement("a");
         newChannel.className = "rail-agent-action rail-agent-new-channel";
         newChannel.href = `/channels/new?agent=${encodeURIComponent(row.agent_id)}`;
@@ -795,10 +796,19 @@
         });
         if (!r.ok) {
           channelRows = [];
+          channelAgentIds = new Set();
           return;
         }
         const body = await r.json();
         channelRows = body && Array.isArray(body.data) ? body.data : [];
+        const options = await fetch("/api/v1/chat-channels/agent-options", {
+          credentials: "same-origin",
+          headers: { Accept: "application/json" },
+        });
+        const optionBody = options.ok ? await options.json() : null;
+        channelAgentIds = new Set(
+          optionBody && Array.isArray(optionBody.data) ? optionBody.data.map((agent) => agent.id) : [],
+        );
       } catch (_) {
         return;
       }

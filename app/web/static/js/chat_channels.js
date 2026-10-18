@@ -837,7 +837,7 @@
 
   function showNoThreads() {
     const empty = el("cc-empty");
-    empty.textContent = "No team topics yet. Start one on the left to begin talking with your team.";
+    empty.textContent = "No team topics yet. Start one in the Team topics list to begin talking with your team.";
     empty.hidden = false;
   }
 
@@ -913,12 +913,12 @@
     }
   }
 
-  async function patchThread(payload, failure) {
-    if (S.locked || !S.threadId) return null;
+  async function patchThread(payload, failure, threadId = S.threadId) {
+    if (S.locked || !threadId || threadId !== S.threadId) return null;
     const tok = token();
     setText(el("cc-error"), "");
     try {
-      const updated = await api("PATCH", `/api/v1/chat-channel-threads/${enc(S.threadId)}`, payload);
+      const updated = await api("PATCH", `/api/v1/chat-channel-threads/${enc(threadId)}`, payload);
       if (!fresh(tok)) return null;
       S.thread = updated;
       S.threadClosed = !!updated.closed_at;
@@ -1071,6 +1071,9 @@
   el("cc-rename-cancel").addEventListener("click", closeRename);
   el("cc-rename").addEventListener("submit", saveRename);
   el("cc-close-thread").addEventListener("click", async () => {
+    const targetThreadId = S.threadId;
+    const targetChannelId = S.channelId;
+    const closing = !S.threadClosed;
     if (!S.threadClosed && typeof window.confirmModal === "function") {
       const confirmed = await window.confirmModal({
         title: "Mark this team topic done?",
@@ -1079,8 +1082,9 @@
         danger: false,
       });
       if (!confirmed) return;
+      if (S.threadId !== targetThreadId || S.channelId !== targetChannelId) return;
     }
-    patchThread({ closed: !S.threadClosed }, "Could not change the team topic. Try again.");
+    patchThread({ closed: closing }, "Could not change the team topic. Try again.", targetThreadId);
   });
 
   document.addEventListener("visibilitychange", () => {

@@ -20,11 +20,11 @@ When a matter is resolved, mark its topic done. A done topic leaves your list an
 
 With topics switched on, open [Chat](/chat) and find the **Agents** section of the navigation, which lists only agents, each with its initials. Each agent has an arrow; open it to see **Your topics** with that agent, indented under it. A topic you have not read is bold with a dot, and the agent shows a dot too when any of its topics, or the main conversation, has something new. Which agents are open is forgotten when you reload the page.
 
-To start a topic, use **+ New topic** above the list (or the plus button next to the agent), type a title and press Enter. If you are at the limit, you are told to mark one done first. Selecting a topic opens it in [Chat](/chat) and marks it read.
+To start a topic, use **+ New topic** in the **Your topics** header (or the **New topic** button on the agent's row), type a title and press Enter. If you are at the limit, you are told to mark one done first. Selecting a topic opens it in [Chat](/chat) and marks it read.
 
 In a topic, the title is shown as the conversation heading. Its more-actions menu offers **Rename topic** and **Mark done**; marking done is refused while the agent is still answering, so try again when the answer is done. A done topic shows **This topic is done** with **Reopen**, and you cannot write until you reopen it. If a done topic is the one you wrote in from another tab, the same notice appears.
 
-At the end of the list, the **Done topics** link shows the done ones; select **Reopen** beside a topic to bring it back, or its title to read it. A long list loads more on request with **Load more**.
+At the end of the list, the **Done topics** link shows the done ones; select **Reopen** on a topic to bring it back, or its title to read it. A long list loads more on request with **Load more**.
 
 ## From the command line
 
