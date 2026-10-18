@@ -3,7 +3,7 @@
 the ``claims()`` row cap, and the batched per-hop endpoint check in
 ``neighbors()``.
 
-Why this exists (measured on a customer instance, 2026-09-02): a one-hop
+Why this exists (measured on the Cuesta instance, 2026-09-02): a one-hop
 relationship question cost 8 tool calls and 2-4 minutes, a G1-shaped
 question 252k tokens in one turn, because the five primitives are shaped by
 the security model (what can I see) rather than by the questions (how does X

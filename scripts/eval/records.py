@@ -45,10 +45,6 @@ class Turn:
 
 @dataclass(frozen=True)
 class TokenCounts:
-    """Whatever token counts are actually known for this run. Every field
-    is optional because visibility differs by arm -- an absent count must
-    never render as a misleading 0."""
-
     input_tokens: int | None = None
     output_tokens: int | None = None
     cache_read_tokens: int | None = None

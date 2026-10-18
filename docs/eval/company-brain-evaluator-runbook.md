@@ -13,8 +13,10 @@ Every command runs from a checkout of this repository with its virtualenv active
 - **No secret goes into a file.** A key lives in the shell as an environment variable, and commands name only the
   variable (`--api-key-env`).
 - **No paid run starts without spend approval.** A run prints its estimate and answer count before its first call and
-  stops at `--max-usd`. Paid runs go to Jordan through the brain coordinator first. `--provider scripted` makes no
-  model call and needs no approval.
+  stops at `--max-usd`. Paid runs go to Jordan through the brain coordinator first. `--provider scripted` replaces
+  the judge only: the answers still come from the stack, so a run is free only on a stack whose chat engine is the
+  model-free stub (`services/kai_engine_stub`). On a stack with a real model, any spend the stack reports stops a
+  `--max-usd 0` run before its next call.
 
 ## The fixture
 
@@ -38,7 +40,10 @@ is missing.
 
 ## Running a check
 
-A model-free run, for checking the plumbing end to end:
+`--lock` takes a lock that pins `eval_agent`, the answer and judge models, `runs_per_case` and `margin`;
+`run_eval check` refuses a lock without them. The mini lock pins them.
+
+A run with a scripted judge, for checking the plumbing end to end (free on the stub stack):
 
 ```bash
 .venv/bin/python -m scripts.eval.run_eval check --tier proposal --kind prompt --candidate prompt.md \
@@ -50,7 +55,7 @@ A paid run names its judge credential and a cap:
 
 ```bash
 .venv/bin/python -m scripts.eval.run_eval check --tier proposal --kind prompt --candidate prompt.md \
-  --targets <target cases>.yaml --lock tests/fixtures/eval/outfitters/protocol.lock \
+  --targets <target cases>.yaml --lock <a lock that pins the models> \
   --provider anthropic --api-key-env ANTHROPIC_API_KEY --max-usd 2 --out <dir>
 ```
 

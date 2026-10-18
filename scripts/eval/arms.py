@@ -3,11 +3,6 @@
 
   A0  Claude, no connectors, no tools -- the frozen prompt string verbatim
       through the Anthropic Messages API. The hallucination floor.
-  A3  Claude + seed/context pack, no connector, no tools -- the SAME
-      `AnthropicArm` as A0 with the pack as a prompt-cached `system` turn
-      (`system` / `system_file` in the run-config), so A0 and A3 differ in
-      exactly one request field and A3's token counts come from
-      `response.usage` like A0's.
   A4  Agnes -- run as a given persona (a bearer token per persona, read from
       an env var named in the run-config) through a PLUGGABLE surface. Two
       surfaces are named in the design: `chat` (implemented here, against
