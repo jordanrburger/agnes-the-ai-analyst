@@ -14,13 +14,14 @@ Hook = Callable[[Connection, dict[str, Any]], None]
 
 
 def question_upsert(question_key: str, decided_by: str | None) -> Callable[[Connection, str], None]:
+    from src.corporate_memory.scope import MemoryReader
     from src.repositories import memory_open_questions_repo
     from src.repositories.decision_requests_pg import question_id_for
     from src.repositories.memory_open_questions_pg import QUESTION_DECIDED
     from src.session_analysis.record import SIGNALS_PROMPT_VERSION
 
     questions = memory_open_questions_repo()
-    threads = questions.threads(question_key, prompt_version=SIGNALS_PROMPT_VERSION)
+    threads = questions.threads(question_key, prompt_version=SIGNALS_PROMPT_VERSION, reader=MemoryReader.organisation())
 
     def upsert(conn: Connection, decision_id: str) -> None:
         existing = questions.get(question_key, conn=conn)

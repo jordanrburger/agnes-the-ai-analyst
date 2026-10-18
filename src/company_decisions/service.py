@@ -47,7 +47,9 @@ def can_see_row(user: Any, row: dict[str, Any], *, person_credential: bool) -> b
     return can_see(visibility(user, person_credential=person_credential), row)
 
 
-def visible_predecessors(user: Any, rows: list[dict[str, Any]], *, person_credential: bool) -> dict[str, dict[str, Any]]:
+def visible_predecessors(
+    user: Any, rows: list[dict[str, Any]], *, person_credential: bool
+) -> dict[str, dict[str, Any]]:
     view = visibility(user, person_credential=person_credential)
     predecessor_ids = {row["supersedes_id"] for row in rows if row.get("supersedes_id")}
     fetched = company_decisions_repo().get_many(predecessor_ids)
@@ -55,11 +57,7 @@ def visible_predecessors(user: Any, rows: list[dict[str, Any]], *, person_creden
         predecessor_id: predecessor if can_see(view, predecessor) else None
         for predecessor_id, predecessor in fetched.items()
     }
-    return {
-        row["id"]: found[row["supersedes_id"]]
-        for row in rows
-        if found.get(row.get("supersedes_id")) is not None
-    }
+    return {row["id"]: found[row["supersedes_id"]] for row in rows if found.get(row.get("supersedes_id")) is not None}
 
 
 def _person_row(user: Any, decision_id: str) -> dict[str, Any]:
@@ -219,9 +217,7 @@ def reject(user: Any, decision_id: str, note: str) -> dict[str, Any]:
     actor = person_id(user)
     if actor is None or actor not in (row["decided_by_user_id"], row["recorded_by"]):
         raise DecisionError("not_a_party", 403)
-    rejected = _state(
-        company_decisions_repo().reject, decision_id, actor_id=actor, note=note, then=request_reopener()
-    )
+    rejected = _state(company_decisions_repo().reject, decision_id, actor_id=actor, note=note, then=request_reopener())
     notify.rejected(rejected, actor, "Withdrawn" if actor == rejected["recorded_by"] else "Not confirmed")
     return rejected
 

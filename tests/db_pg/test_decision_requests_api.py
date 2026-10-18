@@ -48,10 +48,11 @@ def _knowledge_missing(subject: str, user: str, thread: str) -> None:
 
 
 def _open_count() -> int:
+    from src.corporate_memory.scope import MemoryReader
     from src.repositories import memory_open_questions_repo
     from src.session_analysis.record import SIGNALS_PROMPT_VERSION
 
-    return memory_open_questions_repo().count_open(SIGNALS_PROMPT_VERSION)
+    return memory_open_questions_repo().count_open(SIGNALS_PROMPT_VERSION, reader=MemoryReader.organisation())
 
 
 def _inbox_kinds(user_id: str) -> list[str]:
@@ -157,6 +158,7 @@ def test_a_decision_recorded_for_another_decider_closes_the_request_only_on_conf
 def test_a_contradicted_memory_item_gets_a_retire_proposal_that_stays_in_review(env, monkeypatch):
     from src.corporate_memory import delivery, review
     from src.corporate_memory.policy import policy_decision
+    from src.corporate_memory.scope import MemoryReader
     from src.repositories import improvement_proposals_repo
 
     config = {"enabled": True, "approval_policy": "auto", "min_distinct_users": 1}
@@ -170,7 +172,7 @@ def test_a_contradicted_memory_item_gets_a_retire_proposal_that_stays_in_review(
             "title": "Flights",
             "statement": "Book business class on any flight.",
             "entities": [],
-            "audience": "all",
+            "scope": "all",
             "domain_ids": [finance],
             "conflict_item_ids": [],
         },
@@ -188,7 +190,11 @@ def test_a_contradicted_memory_item_gets_a_retire_proposal_that_stays_in_review(
         headers=_h(tokens["owner"]),
     )
     assert recorded.status_code == 201, recorded.text
-    proposals = [p for p in improvement_proposals_repo().list(action="retire") if p["target_id"] == item_id]
+    proposals = [
+        p
+        for p in improvement_proposals_repo().list(action="retire", reader=MemoryReader.organisation())
+        if p["target_id"] == item_id
+    ]
     assert len(proposals) == 1
     assert proposals[0]["payload"]["decision_id"] == recorded.json()["id"]
     assert policy_decision(proposals[0], config) == "review"
