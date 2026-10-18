@@ -23,7 +23,9 @@ from typing import Any
 
 from app.services.usage_stats import period_start as _period_start
 from src.repositories import (
+    RequiresPostgresBackend,
     audit_repo,
+    org_snapshot_repo,
     usage_repo,
     user_group_members_repo,
     user_groups_repo,
@@ -75,6 +77,8 @@ _TOOLS_SCAN_LIMIT = 200
 #: every tied row (competition ranking — see ``_ranked``), so the rendered
 #: list can be slightly longer than this.
 _LEADERBOARD_TOP_N = 10
+
+ORG_UNIT_EMPTY_LABEL = "Brain org team empty"
 
 
 #: Re-exported: the one window boundary every ``days`` read shares — see
@@ -394,6 +398,40 @@ def _team_stats(name: str, member_ids: list[str], activity_by_user: dict[str, di
     }
 
 
+def _org_snapshot_members() -> dict[str, dict]:
+    try:
+        return org_snapshot_repo().members_by_user()
+    except RequiresPostgresBackend:
+        return {}
+
+
+def _org_unit(member: dict | None) -> str:
+    member = member or {}
+    return member.get("team") or member.get("tribe") or ORG_UNIT_EMPTY_LABEL
+
+
+def _org_unit_teams(org_members: dict[str, dict], all_users: list[dict]) -> dict[str, list[str]]:
+    teams: dict[str, list[str]] = {}
+    for u in all_users:
+        teams.setdefault(_org_unit(org_members.get(u["id"])), []).append(u["id"])
+    return teams
+
+
+def _group_teams(
+    groups: list[dict], members_by_group: dict[str, list[dict]], all_users: list[dict]
+) -> dict[str, list[str]]:
+    teams: dict[str, list[str]] = {}
+    for g in groups:
+        member_ids = [m["id"] for m in members_by_group.get(g["id"], [])]
+        if member_ids:
+            teams.setdefault(g["name"], []).extend(member_ids)
+    grouped_user_ids = {uid for ids in teams.values() for uid in ids}
+    no_team_ids = [u["id"] for u in all_users if u["id"] not in grouped_user_ids]
+    if no_team_ids:
+        teams["No team"] = no_team_ids
+    return teams
+
+
 def build_activity_leaderboard(current_user_id: str, period_days: int) -> dict | None:
     """Returns ``None`` when the ``activity_leaderboard`` switch is off — the
     caller must not render the section at all in that case, not even a
@@ -404,12 +442,7 @@ def build_activity_leaderboard(current_user_id: str, period_days: int) -> dict |
       claim as "no one has been active".
     - ``"empty"`` — no user has any session in the selected period.
     - ``"ready"`` — ``rows`` (the leaderboard, with the caller's own row
-      always present even when outside the top 10) and ``teams`` (every
-      non-system group's roll-up, plus a synthetic "No team" bucket for
-      anyone in zero groups).
-
-    Teams are the instance's non-system ``user_groups``; a person in several
-    groups counts toward each, and "No team" catches everyone in none.
+      always present even when outside the top 10) and ``teams``.
     """
     from app.switches import switch_value
 
@@ -424,6 +457,7 @@ def build_activity_leaderboard(current_user_id: str, period_days: int) -> dict |
             g["id"]: user_group_members_repo().list_members_for_group(g["id"]) for g in groups
         }
         all_users = users_repo().list_all()
+        org_members = _org_snapshot_members()
     except Exception:
         logger.warning("could not build the activity leaderboard", exc_info=True)
         return {"state": "unavailable", "rows": [], "teams": []}
@@ -434,12 +468,13 @@ def build_activity_leaderboard(current_user_id: str, period_days: int) -> dict |
     info_by_id = {u["id"]: {"email": u.get("email"), "name": u.get("name")} for u in all_users}
     activity_by_user = {r["user_id"]: r for r in rows}
 
+    teams = (
+        _org_unit_teams(org_members, all_users) if org_members else _group_teams(groups, members_by_group, all_users)
+    )
     teams_for_user: dict[str, list[str]] = {}
-    grouped_user_ids: set[str] = set()
-    for g in groups:
-        for m in members_by_group.get(g["id"], []):
-            teams_for_user.setdefault(m["id"], []).append(g["name"])
-            grouped_user_ids.add(m["id"])
+    for name, member_ids in teams.items():
+        for uid in member_ids:
+            teams_for_user.setdefault(uid, []).append(name)
 
     ranked_all = _ranked(rows)
     top = [r for r in ranked_all if r["rank"] <= _LEADERBOARD_TOP_N]
@@ -464,14 +499,7 @@ def build_activity_leaderboard(current_user_id: str, period_days: int) -> dict |
         mine = next(r for r in ranked_all if r["user_id"] == current_user_id)
         leaderboard_rows.append(_row_payload(mine))
 
-    team_rollup = [
-        _team_stats(g["name"], [m["id"] for m in members_by_group.get(g["id"], [])], activity_by_user)
-        for g in groups
-        if members_by_group.get(g["id"])
-    ]
-    no_team_ids = [u["id"] for u in all_users if u["id"] not in grouped_user_ids]
-    if no_team_ids:
-        team_rollup.append(_team_stats("No team", no_team_ids, activity_by_user))
+    team_rollup = [_team_stats(name, member_ids, activity_by_user) for name, member_ids in teams.items()]
 
     return {
         "state": "ready",

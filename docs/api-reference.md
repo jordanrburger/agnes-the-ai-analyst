@@ -4137,6 +4137,34 @@ within 15 minutes whichever door the person used. Admin only; Postgres app-state
 - /api/admin/group-sources/entra/bindings
 - /api/admin/group-sources/entra/bindings/{user_id}
 
+### `/api/admin/org-snapshot` — Org snapshot import
+
+An admin pushes the company's reporting structure from an outside directory: per person an
+email plus optional `manager_email`, `manager_name`, `tribe`, `team`, `leader` (the STeam leader)
+and `title`. `POST` replaces every row an earlier push from the same `source` stored; each row is
+matched to an Agnes user by email, case-insensitively, and rows that match nobody are counted and
+returned in `unmatched_emails`, never stored. `GET` lists the stored snapshots (source, generated
+and imported times, row, matched and unmatched counts). Both are audited (`org_snapshot.push`,
+`org_snapshot.read`). Admin only; Postgres app-state only (`501 requires_postgres_backend`
+otherwise). CLI: `agnes admin org-snapshot push <file.json|file.csv> --source <name>` and
+`agnes admin org-snapshot status`.
+
+While any snapshot is stored, the Activity center leaderboard (switch `activity_leaderboard`)
+labels each person and builds the Teams panel from their org unit instead of their groups: the
+team, else the tribe, else `Brain org team empty`.
+
+Agnes does not call any directory itself. Example with Brain as the source, where the export is
+extended with an `emailWork` column before the push (the CLI fills `manager_name` and
+`manager_email` from the rows' `workerId`/`managerWorkerId`, and maps `jobTitle` and
+`steamLeader`):
+
+```bash
+brain org export --format csv > org.csv   # then add an emailWork column
+agnes admin org-snapshot push org.csv --source brain
+```
+
+- /api/admin/org-snapshot
+
 ### `/api/admin/db` — Database state and migration
 
 - /api/admin/db/cancel/{job_id}

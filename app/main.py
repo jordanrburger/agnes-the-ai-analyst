@@ -640,6 +640,7 @@ from app.api.admin_extraction import router as admin_extraction_router
 from app.api.admin_graph import legacy_router as admin_graph_legacy_router
 from app.api.admin_graph import router as admin_graph_router
 from app.api.admin_group_sources import router as admin_group_sources_router
+from app.api.admin_org_snapshot import router as admin_org_snapshot_router
 from app.api.admin_group_sources_entra import router as admin_group_sources_entra_router
 from app.api.admin_jira_secrets import router as admin_jira_secrets_router
 from app.api.admin_kai_e2b_key import router as admin_kai_e2b_key_router
@@ -3784,6 +3785,7 @@ def create_app() -> FastAPI:
     app.include_router(admin_jira_secrets_router)
     app.include_router(admin_sso_router)
     app.include_router(admin_group_sources_router)
+    app.include_router(admin_org_snapshot_router)
     app.include_router(admin_group_sources_entra_router)
     app.include_router(source_connections_admin_router)
     app.include_router(admin_sharepoint_router)

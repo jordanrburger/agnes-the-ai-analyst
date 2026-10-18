@@ -2017,6 +2017,12 @@ _EXEMPT: dict[str, str] = {
         "memberships and the credential it authenticates with (the 'admin "
         "credential-provisioning writes' standing exemption in CONTRIBUTING.md)"
     ),
+    "/api/admin/org-snapshot": (
+        "Org snapshot import (2026-10-18) — CLI-reachable via `agnes admin org-snapshot push` and `status`, "
+        "deliberately never MCP-exposed: the push replaces the reporting line, title and team of every "
+        "matched person in one call from a bulk personnel file, a human admin action rather than an agent "
+        "tool, and the read only reports import counts an agent has no use for"
+    ),
     "/api/admin/group-sources/entra": (
         "Entra group source (TEAG-398) — CLI-reachable via `agnes admin group-source entra status`, "
         "deliberately never MCP-exposed: it enumerates the instance's auth posture (the 'operator security-posture diagnostics' standing exemption in CONTRIBUTING.md)"

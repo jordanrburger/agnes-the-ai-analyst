@@ -53097,6 +53097,256 @@
         "title": "OpenQuestionTopicOut",
         "type": "object"
       },
+      "OrgSnapshotHeader": {
+        "properties": {
+          "generated_at": {
+            "format": "date-time",
+            "title": "Generated At",
+            "type": "string"
+          },
+          "imported_at": {
+            "format": "date-time",
+            "title": "Imported At",
+            "type": "string"
+          },
+          "imported_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Imported By"
+          },
+          "matched_count": {
+            "title": "Matched Count",
+            "type": "integer"
+          },
+          "row_count": {
+            "title": "Row Count",
+            "type": "integer"
+          },
+          "source": {
+            "title": "Source",
+            "type": "string"
+          },
+          "unmatched_count": {
+            "title": "Unmatched Count",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "source",
+          "generated_at",
+          "imported_at",
+          "imported_by",
+          "row_count",
+          "matched_count",
+          "unmatched_count"
+        ],
+        "title": "OrgSnapshotHeader",
+        "type": "object"
+      },
+      "OrgSnapshotPush": {
+        "description": "A full org snapshot from one source. It replaces every row an earlier push from the same source stored.",
+        "properties": {
+          "generated_at": {
+            "description": "When the source produced the snapshot.",
+            "format": "date-time",
+            "title": "Generated At",
+            "type": "string"
+          },
+          "rows": {
+            "items": {
+              "$ref": "#/components/schemas/OrgSnapshotRowIn"
+            },
+            "maxItems": 100000,
+            "title": "Rows",
+            "type": "array"
+          },
+          "source": {
+            "description": "Free-text name of the directory, e.g. `brain`.",
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Source",
+            "type": "string"
+          }
+        },
+        "required": [
+          "source",
+          "generated_at",
+          "rows"
+        ],
+        "title": "OrgSnapshotPush",
+        "type": "object"
+      },
+      "OrgSnapshotPushResult": {
+        "properties": {
+          "generated_at": {
+            "format": "date-time",
+            "title": "Generated At",
+            "type": "string"
+          },
+          "imported_at": {
+            "format": "date-time",
+            "title": "Imported At",
+            "type": "string"
+          },
+          "imported_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Imported By"
+          },
+          "matched_count": {
+            "title": "Matched Count",
+            "type": "integer"
+          },
+          "row_count": {
+            "title": "Row Count",
+            "type": "integer"
+          },
+          "source": {
+            "title": "Source",
+            "type": "string"
+          },
+          "unmatched_count": {
+            "title": "Unmatched Count",
+            "type": "integer"
+          },
+          "unmatched_emails": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Unmatched Emails",
+            "type": "array"
+          }
+        },
+        "required": [
+          "source",
+          "generated_at",
+          "imported_at",
+          "imported_by",
+          "row_count",
+          "matched_count",
+          "unmatched_count",
+          "unmatched_emails"
+        ],
+        "title": "OrgSnapshotPushResult",
+        "type": "object"
+      },
+      "OrgSnapshotRowIn": {
+        "description": "One person in the snapshot, matched to an Agnes user by email (case-insensitive).",
+        "properties": {
+          "email": {
+            "maxLength": 320,
+            "minLength": 1,
+            "title": "Email",
+            "type": "string"
+          },
+          "leader": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The STeam leader the person rolls up to.",
+            "title": "Leader"
+          },
+          "manager_email": {
+            "anyOf": [
+              {
+                "maxLength": 320,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Manager Email"
+          },
+          "manager_name": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Manager Name"
+          },
+          "team": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Team"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          },
+          "tribe": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tribe"
+          }
+        },
+        "required": [
+          "email"
+        ],
+        "title": "OrgSnapshotRowIn",
+        "type": "object"
+      },
+      "OrgSnapshotStatus": {
+        "properties": {
+          "snapshots": {
+            "items": {
+              "$ref": "#/components/schemas/OrgSnapshotHeader"
+            },
+            "title": "Snapshots",
+            "type": "array"
+          }
+        },
+        "required": [
+          "snapshots"
+        ],
+        "title": "OrgSnapshotStatus",
+        "type": "object"
+      },
       "OtlpExportStatus": {
         "properties": {
           "content_export": {
@@ -101650,6 +101900,126 @@
         "summary": "Ontology Dry Run",
         "tags": [
           "ontology"
+        ]
+      }
+    },
+    "/api/admin/org-snapshot": {
+      "get": {
+        "description": "The stored org snapshots, one per source: when each was generated and imported, and how many rows matched an Agnes user.",
+        "operationId": "get_org_snapshot_api_admin_org_snapshot_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OrgSnapshotStatus"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Org Snapshot",
+        "tags": [
+          "admin-org-snapshot"
+        ]
+      },
+      "post": {
+        "description": "Replace the org snapshot of `source` with `rows`. Each row is matched to an Agnes user by email; rows that match nobody are counted and listed in `unmatched_emails`, never stored. When a person appears twice, the last row wins. While any snapshot is stored, the Activity center leaderboard groups people by team (or tribe when the team is empty) instead of by group.",
+        "operationId": "push_org_snapshot_api_admin_org_snapshot_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OrgSnapshotPush"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OrgSnapshotPushResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Push Org Snapshot",
+        "tags": [
+          "admin-org-snapshot"
         ]
       }
     },

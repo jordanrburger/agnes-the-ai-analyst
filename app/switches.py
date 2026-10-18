@@ -1417,7 +1417,8 @@ SWITCHES: tuple[Switch, ...] = (
         editable=True,
         description=(
             "Add a top-10 leaderboard and per-team participation panel to the bottom "
-            "of /me/activity, ranked by tokens used in the selected period. Off by "
+            "of /me/activity, ranked by tokens used in the selected period. Teams are "
+            "the org units of the imported org snapshot when one exists, else groups. Off by "
             "default: it names colleagues and their teams, which is a deliberate "
             "opt-in for an instance culture that wants gamified engagement, not a "
             "default every workspace should get. The caller's own numbers (active "

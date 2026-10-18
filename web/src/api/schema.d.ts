@@ -5712,6 +5712,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/org-snapshot": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Org Snapshot
+         * @description The stored org snapshots, one per source: when each was generated and imported, and how many rows matched an Agnes user.
+         */
+        get: operations["get_org_snapshot_api_admin_org_snapshot_get"];
+        put?: never;
+        /**
+         * Push Org Snapshot
+         * @description Replace the org snapshot of `source` with `rows`. Each row is matched to an Agnes user by email; rows that match nobody are counted and listed in `unmatched_emails`, never stored. When a person appears twice, the last row wins. While any snapshot is stored, the Activity center leaderboard groups people by team (or tribe when the team is empty) instead of by group.
+         */
+        post: operations["push_org_snapshot_api_admin_org_snapshot_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/processes/restart": {
         parameters: {
             query?: never;
@@ -49672,6 +49696,101 @@ export interface components {
             /** Topic Name */
             topic_name: string | null;
         };
+        /** OrgSnapshotHeader */
+        OrgSnapshotHeader: {
+            /**
+             * Generated At
+             * Format: date-time
+             */
+            generated_at: string;
+            /**
+             * Imported At
+             * Format: date-time
+             */
+            imported_at: string;
+            /** Imported By */
+            imported_by: string | null;
+            /** Matched Count */
+            matched_count: number;
+            /** Row Count */
+            row_count: number;
+            /** Source */
+            source: string;
+            /** Unmatched Count */
+            unmatched_count: number;
+        };
+        /**
+         * OrgSnapshotPush
+         * @description A full org snapshot from one source. It replaces every row an earlier push from the same source stored.
+         */
+        OrgSnapshotPush: {
+            /**
+             * Generated At
+             * Format: date-time
+             * @description When the source produced the snapshot.
+             */
+            generated_at: string;
+            /** Rows */
+            rows: components["schemas"]["OrgSnapshotRowIn"][];
+            /**
+             * Source
+             * @description Free-text name of the directory, e.g. `brain`.
+             */
+            source: string;
+        };
+        /** OrgSnapshotPushResult */
+        OrgSnapshotPushResult: {
+            /**
+             * Generated At
+             * Format: date-time
+             */
+            generated_at: string;
+            /**
+             * Imported At
+             * Format: date-time
+             */
+            imported_at: string;
+            /** Imported By */
+            imported_by: string | null;
+            /** Matched Count */
+            matched_count: number;
+            /** Row Count */
+            row_count: number;
+            /** Source */
+            source: string;
+            /** Unmatched Count */
+            unmatched_count: number;
+            /** Unmatched Emails */
+            unmatched_emails: string[];
+        };
+        /**
+         * OrgSnapshotRowIn
+         * @description One person in the snapshot, matched to an Agnes user by email (case-insensitive).
+         */
+        OrgSnapshotRowIn: {
+            /** Email */
+            email: string;
+            /**
+             * Leader
+             * @description The STeam leader the person rolls up to.
+             */
+            leader?: string | null;
+            /** Manager Email */
+            manager_email?: string | null;
+            /** Manager Name */
+            manager_name?: string | null;
+            /** Team */
+            team?: string | null;
+            /** Title */
+            title?: string | null;
+            /** Tribe */
+            tribe?: string | null;
+        };
+        /** OrgSnapshotStatus */
+        OrgSnapshotStatus: {
+            /** Snapshots */
+            snapshots: components["schemas"]["OrgSnapshotHeader"][];
+        };
         /** OtlpExportStatus */
         OtlpExportStatus: {
             content_export: components["schemas"]["ContentExportSummary"];
@@ -72097,6 +72216,100 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["OntologyDryRunOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_org_snapshot_api_admin_org_snapshot_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OrgSnapshotStatus"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    push_org_snapshot_api_admin_org_snapshot_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OrgSnapshotPush"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OrgSnapshotPushResult"];
                 };
             };
             /** @description Not authenticated */

@@ -204,6 +204,8 @@ _PK_COLUMNS: dict[str, list[str]] = {
     "export_watermarks": ["name"],
     # Per-user Google group sync clock (PG-only, migration 0175)
     "google_group_sync_state": ["user_id"],
+    "org_snapshots": ["source"],
+    "org_snapshot_members": ["user_id"],
     "source_user_credentials": ["connection_key", "user_id"],
     "source_oauth_flows": ["nonce"],
     "group_sync_state": ["user_id", "source"],

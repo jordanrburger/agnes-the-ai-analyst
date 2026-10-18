@@ -823,6 +823,14 @@ _Avoid_: Owner credentials, borrowed login, delegated auth, credential sharing
 
 How an admin shapes the instance itself, apart from who may reach what.
 
+**Org Snapshot**:
+A copy of the company's reporting structure that an admin imports from an outside directory: for each person their manager, tribe, team, leader and title, as the directory had them at one moment. Each import from a source replaces the previous one; it does not change who may reach what.
+_Avoid_: Org sync, HR feed, org chart (for the stored copy)
+
+**Org Unit**:
+The one team a person counts toward on the Activity center when an Org Snapshot is stored: their team, else their tribe. A person with neither is shown under an explicit empty label.
+_Avoid_: Department, squad, group (Group is the access concept)
+
 **Instance settings**:
 The admin page where an admin sets how this instance looks and behaves: its name and logo, sign-in, limits, feature switches and the connections it uses. Most changes apply as soon as they are saved, and the page says when one needs a restart.
 _Avoid_: Server config, server configuration (for the page; the file an operator edits by hand is the instance configuration file), settings page
