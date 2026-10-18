@@ -123,6 +123,7 @@
     members: [],
     membersGen: -1,
     membersAt: 0,
+    membersLoading: false,
     menu: { open: false, items: [], selected: 0, start: 0 },
   };
 
@@ -290,9 +291,6 @@
     resetThreadState();
     S.channelId = null;
     S.channel = null;
-    S.members = [];
-    S.membersGen = -1;
-    closeMenu();
     S.threads = [];
     S.closedThreads = null;
     S.closedOpen = false;
@@ -891,6 +889,11 @@
   async function openChannel(channelId, preferThreadId) {
     S.locked = false;
     S.channelGen += 1;
+    S.members = [];
+    S.membersGen = -1;
+    S.membersAt = 0;
+    S.membersLoading = false;
+    closeMenu();
     stopTimers();
     resetThreadState();
     S.channelId = channelId;
@@ -1045,21 +1048,30 @@
     }
   }
 
-  const MENTION_TOKEN = /(^|\s)@([\w.+@-]{0,64})$/;
+  const MENTION_TOKEN = /(^|\s)@([\p{L}\p{N}_.+@-]{0,64})$/u;
 
   function localPart(email) {
     return String(email || "").split("@", 1)[0].toLowerCase();
   }
 
   async function loadMembers(tok) {
+    if (S.membersLoading) return;
+    S.membersLoading = true;
     try {
       const page = await api("GET", `/api/v1/chat-channels/${enc(S.channelId)}/members`);
       if (!freshChannel(tok)) return;
       S.members = Array.isArray(page && page.data) ? page.data : [];
       S.membersGen = S.channelGen;
       S.membersAt = Date.now();
+      if (S.menu.open) refreshMenu();
     } catch (_) {
-      if (freshChannel(tok)) S.members = [];
+      if (freshChannel(tok)) {
+        S.members = [];
+        S.membersGen = -1;
+        S.membersAt = 0;
+      }
+    } finally {
+      S.membersLoading = false;
     }
   }
 
@@ -1084,14 +1096,14 @@
     if (!channel || !channel.agent_slug) return null;
     const state = askState();
     const archived = channel.status === "archived";
-    const blocked = archived || S.threadClosed || channel.can_ask_agent === false;
+    const blocked = archived || !state.allowed;
     return {
       kind: "agent",
       handle: channel.agent_slug,
       label: agentName(),
       detail: "agent",
       disabled: blocked,
-      reason: archived ? "This channel is archived." : blocked ? state.reason : "",
+      reason: archived ? "This channel is archived." : state.reason,
     };
   }
 
@@ -1105,14 +1117,18 @@
     return { query: found[2].toLowerCase(), start: caret - found[2].length - 1, end: caret };
   }
 
+  function foldText(text) {
+    return String(text || "")
+      .normalize("NFD")
+      .replace(/[\u0300-\u036f]/g, "")
+      .toLowerCase();
+  }
+
   function matches(option, query) {
-    if (!query) return true;
-    const label = option.label.toLowerCase();
-    return (
-      option.handle.startsWith(query) ||
-      label.startsWith(query) ||
-      label.split(/\s+/).some((word) => word.startsWith(query))
-    );
+    const terms = foldText(query).split(/\s+/).filter(Boolean);
+    if (!terms.length) return true;
+    const haystack = foldText(`${option.handle} ${option.label} ${option.detail}`);
+    return terms.every((term) => haystack.includes(term));
   }
 
   function closeMenu() {
@@ -1165,11 +1181,7 @@
   function refreshMenu() {
     const context = mentionContext();
     if (!context) return closeMenu();
-    const stale = S.members.length !== (S.channel && S.channel.member_count);
-    if (stale && S.membersGen === S.channelGen && Date.now() - S.membersAt > MEMBERS_REFRESH_MS) {
-      S.membersAt = Date.now();
-      loadMembers(token());
-    }
+    if (!S.menu.open && Date.now() - S.membersAt > MEMBERS_REFRESH_MS) loadMembers(token());
     const options = [agentOption(), ...memberOptions()].filter(Boolean);
     S.menu.items = options.filter((option) => matches(option, context.query));
     S.menu.start = context.start;
