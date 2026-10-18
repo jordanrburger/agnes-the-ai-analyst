@@ -8503,7 +8503,7 @@ Audited as `metric.approve`, `metric.revoke`, `metric.policy_update`, `metric.re
   `POST /api/notifications/seen` — `204` with no body: records that the
   caller has just looked at the Inbox. Only `needs_you_new` moves; no item
   becomes read. Idempotent, caller-scoped, no request body. Audited as
-  `notification.seen`. UI-only: no CLI command and no MCP tool.
+  `notification.seen`. CLI: `agnes notifications seen`; no MCP tool.
 
   `POST /api/notifications/{notification_id}/read` — `200 {id, read: true}`;
   idempotent; `404 notification_not_found` for an id that is not the

@@ -2599,10 +2599,23 @@ def chat_topic_read(
     as_json: bool = typer.Option(False, "--json"),
 ) -> None:
     """Mark a topic read up to the agent post `--seq` you showed the user; the main conversation is not touched."""
+    missing = f"No topic {topic_id} of yours. See: agnes chat conversations"
+    try:
+        thread = api_get_json(f"/api/v1/agent-threads/{encode_segment(topic_id)}")
+    except (V2ClientError, AuthError) as exc:
+        _render_read_error(exc, as_json=as_json, hint=missing)
+        return
+    if thread.get("kind") != "topic":
+        agent = thread.get("agent_slug") or "<agent>"
+        _typed_error(
+            "main_conversation",
+            f"{topic_id} is your main conversation, not a topic. Use: agnes chat conversation read {agent} --seq {seq}",
+            as_json=as_json,
+        )
     try:
         body = api_post_json(f"/api/v1/agent-threads/{encode_segment(topic_id)}/read", {"seq": seq})
     except (V2ClientError, AuthError) as exc:
-        _render_read_error(exc, as_json=as_json, hint=f"No topic {topic_id} of yours. See: agnes chat conversations")
+        _render_read_error(exc, as_json=as_json, hint=missing)
         return
     _print_read(body, as_json=as_json, what=f"topic {topic_id}")
 
@@ -2704,9 +2717,15 @@ def chat_conversations(
         mark = "*" if row.get("unread") else " "
         personal = "  (personal agent)" if row.get("is_personal_agent") else ""
         typer.echo(f"{mark} {row.get('agent_slug', '')}  {row.get('agent_name', '')}{personal}")
+        link = conversation_link(row.get("url"), row.get("session_id"))
+        if link:
+            typer.echo(f"    {link}")
         for topic in row["topics"]:
             topic_mark = "*" if topic.get("unread") else " "
             typer.echo(f"    {topic_mark} {topic.get('session_id', '')}  {topic.get('title') or 'Untitled topic'}")
+            topic_link = conversation_link(topic.get("url"), topic.get("session_id"))
+            if topic_link:
+                typer.echo(f"        {topic_link}")
     typer.echo("Open one: agnes chat <agent>  ·  a topic: agnes chat <agent> --topic <id>")
     typer.echo("source: server")
 
