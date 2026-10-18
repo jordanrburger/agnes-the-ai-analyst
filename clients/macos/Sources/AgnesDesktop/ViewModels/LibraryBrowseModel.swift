@@ -172,27 +172,30 @@ public final class LibraryBrowseModel: ObservableObject {
   /// latest query always wins and a superseded one is silently discarded
   /// rather than raced against it.
   public func refresh(executable: URL) async {
-    await loads.run(loadKey(executable), mode: .replace) {
-      await self.performRefresh(executable: executable)
+    await loads.run(loadKey(executable), mode: .replace) { isCurrent in
+      await self.performRefresh(executable: executable, isCurrent: isCurrent)
     }
   }
 
   public func ensureLoaded(executable: URL) async {
     await loads.run(
       loadKey(executable), mode: .ensure(maxAge: RefreshCoordinator.visibleRefreshInterval)
-    ) {
-      await self.performRefresh(executable: executable)
+    ) { isCurrent in
+      await self.performRefresh(executable: executable, isCurrent: isCurrent)
     }
   }
 
   public func refreshSharingInFlight(executable: URL) async {
-    await loads.run(loadKey(executable), mode: .share) {
-      await self.performRefresh(executable: executable)
+    await loads.run(loadKey(executable), mode: .share) { isCurrent in
+      await self.performRefresh(executable: executable, isCurrent: isCurrent)
     }
   }
 
   public func searchTermChanged(executable: URL) {
     searchDebounce?.cancel()
+    loads.cancel()
+    latestRefreshSequence += 1
+    isLoading = false
     searchDebounce = Task { [weak self] in
       do {
         try await Task.sleep(nanoseconds: UInt64(Self.searchDebounceSeconds * 1_000_000_000))
@@ -207,7 +210,9 @@ public final class LibraryBrowseModel: ObservableObject {
     LoadKey(epoch: workspaceEpoch, executable: executable, query: query())
   }
 
-  private func performRefresh(executable: URL) async -> Bool {
+  private func performRefresh(
+    executable: URL, isCurrent: @escaping @MainActor () -> Bool
+  ) async -> Bool {
     latestRefreshSequence += 1
     let sequence = latestRefreshSequence
     releaseLoadMore()
@@ -217,7 +222,7 @@ public final class LibraryBrowseModel: ObservableObject {
     defer { if sequence == latestRefreshSequence { isLoading = false } }
     do {
       let result = try await cli.libraryList(executable: executable, query: query())
-      guard sequence == latestRefreshSequence else { return false }
+      guard sequence == latestRefreshSequence, isCurrent() else { return false }
       model = result
       errorMessage = nil
       needsCLIUpdate = false
@@ -230,7 +235,7 @@ public final class LibraryBrowseModel: ObservableObject {
     } catch is CancellationError {
       return false
     } catch {
-      guard sequence == latestRefreshSequence else { return false }
+      guard sequence == latestRefreshSequence, isCurrent() else { return false }
       apply(error)
       return false
     }

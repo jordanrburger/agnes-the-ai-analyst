@@ -199,6 +199,65 @@ final class AccountModelTests: XCTestCase {
     XCTAssertNil(model.statusReport)
   }
 
+  func testConnectionCheckFailsForAnIdentityWithoutAWorkspaceKey() async throws {
+    let cli = ChatTestCLI()
+    cli.whoamiResult = .success(try identity(accountId: ""))
+    cli.statusResult = .success(
+      try AgnesCLIOutputParser.parseStatus(
+        #"{"api_url": "https://agnes.example.com", "account_id": "u_1", "instance_id": "i_1"}"#))
+    let model = AccountModel(cli: cli)
+
+    let check = await model.checkConnection(executable: executable)
+
+    guard case .failure = check.whoami else {
+      return XCTFail("an identity with no account or instance id must not pass the check")
+    }
+  }
+
+  func testConnectionCheckReportsACLIProfileSwitchedOutsideTheAppAndSwitches() async throws {
+    let cli = ChatTestCLI()
+    cli.versionResult = "agnes, version 0.102.0"
+    cli.whoamiResult = .success(try identity())
+    let model = AccountModel(cli: cli)
+    await model.refresh(executable: executable)
+    XCTAssertEqual(model.workspaceKey, WorkspaceKey(accountId: "u_1", instanceId: "i_1"))
+
+    cli.whoamiResult = .success(try identity(accountId: "u_2"))
+    cli.statusResult = .success(
+      try AgnesCLIOutputParser.parseStatus(
+        #"{"api_url": "https://agnes.example.com", "account_id": "u_2", "instance_id": "i_1"}"#))
+    let check = await model.checkConnection(executable: executable)
+
+    guard case .failure(let statusFailure) = check.status,
+      case .failure(let whoamiFailure) = check.whoami
+    else {
+      return XCTFail("a different workspace must not read as two passing checks")
+    }
+    XCTAssertTrue(statusFailure.isWorkspaceChange)
+    XCTAssertTrue(whoamiFailure.isWorkspaceChange)
+    XCTAssertEqual(model.workspaceKey, WorkspaceKey(accountId: "u_2", instanceId: "i_1"))
+  }
+
+  func testATransientStatusFailureIsRetriedOnTheNextRefresh() async throws {
+    let cli = ChatTestCLI()
+    cli.versionResult = "agnes, version 0.102.0"
+    cli.whoamiResult = .success(try identity())
+    cli.statusResult = .failure(AgnesCLIError.commandFailed(exitCode: 1, standardError: "blip"))
+    let model = AccountModel(cli: cli)
+    await model.refresh(executable: executable)
+    await waitUntil({ cli.statusCallCount == 1 }, "the first status read must run")
+    for _ in 0..<20 { await Task.yield() }
+    XCTAssertNil(model.statusReport)
+
+    cli.statusResult = .success(
+      try AgnesCLIOutputParser.parseStatus(
+        #"{"api_url": "https://agnes.example.com", "account_id": "u_1", "instance_id": "i_1"}"#))
+    await model.refresh(executable: executable)
+
+    await waitUntil({ model.statusReport != nil }, "a failed status read must be retried")
+    XCTAssertEqual(model.instanceHost, "agnes.example.com")
+  }
+
   func testSignOutRunsLogoutAndLandsInTheSignedOutState() async throws {
     let cli = ChatTestCLI()
     cli.whoamiResult = .success(try identity())

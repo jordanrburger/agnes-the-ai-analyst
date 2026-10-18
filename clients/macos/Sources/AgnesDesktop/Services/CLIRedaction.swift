@@ -2,16 +2,18 @@ import Foundation
 
 enum CLIRedaction {
   static let commandPaths: [[String]] = [
+    ["agent", "instructions", "add"], ["agent", "instructions", "edit"],
     ["agent", "instructions"], ["agent", "list"], ["agent", "usage"],
-    ["artifact", "list"], ["artifact", "read"], ["artifact", "show"],
+    ["artifact", "comment"], ["artifact", "list"], ["artifact", "read"], ["artifact", "show"],
     ["auth", "login"], ["auth", "logout"], ["auth", "status"],
-    ["channel", "rail"], ["channel", "turn"],
+    ["channel", "post"], ["channel", "rail"], ["channel", "turn"],
     ["chat", "conversation", "read"], ["chat", "conversations"],
     ["chat", "sessions", "archive"], ["chat", "sessions", "delete"],
     ["chat", "sessions", "files", "download"], ["chat", "sessions", "files"],
     ["chat", "sessions", "pin"], ["chat", "sessions", "rename"],
     ["chat", "sessions", "unarchive"], ["chat", "sessions", "unpin"],
-    ["chat", "sessions"], ["chat", "suggestions"], ["chat", "topic", "read"],
+    ["chat", "sessions"], ["chat", "suggestions"], ["chat", "topic", "new"],
+    ["chat", "topic", "read"], ["chat", "topic", "rename"],
     ["chat", "transcript"],
     ["library", "add"], ["library", "list"], ["library", "remove"], ["library", "show"],
     ["library", "upload"],
@@ -24,8 +26,16 @@ enum CLIRedaction {
     "--body", "--token", "--password", "--file", "--path", "--content", "--note",
   ]
 
+  static let contentPositionalsAfter: [String: Int] = [
+    "chat sessions rename": 1, "chat topic new": 1, "chat topic rename": 1,
+    "agent instructions add": 1, "agent instructions edit": 2, "channel post": 1,
+    "artifact comment": 1, "library upload": 0,
+  ]
+
   static let mutatingOperations: Set<String> = [
-    "agent instructions", "auth login", "auth logout", "chat", "chat conversation read",
+    "agent instructions", "agent instructions add", "agent instructions edit", "artifact comment",
+    "auth login", "auth logout", "channel post", "chat", "chat conversation read",
+    "chat topic new", "chat topic rename",
     "chat sessions archive", "chat sessions delete", "chat sessions files download",
     "chat sessions pin", "chat sessions rename", "chat sessions unarchive", "chat sessions unpin",
     "chat topic read", "library add", "library remove", "library upload", "notifications seen",
@@ -56,7 +66,10 @@ enum CLIRedaction {
   }
 
   static func redact(arguments: [String]) -> RedactedArguments {
-    let operationLength = operation(for: arguments).split(separator: " ").count
+    let operationName = operation(for: arguments)
+    let operationLength = operationName.split(separator: " ").count
+    let keptPositionals = contentPositionalsAfter[operationName]
+    var positionalIndex = 0
     var output: [String] = []
     var secrets: [String] = []
     var afterTerminator = false
@@ -93,7 +106,9 @@ enum CLIRedaction {
         redactNext = contentFlags.contains(argument)
         continue
       }
-      if looksSensitive(argument) {
+      let isContent = keptPositionals.map { positionalIndex >= $0 } ?? false
+      positionalIndex += 1
+      if isContent || looksSensitive(argument) {
         output.append(placeholder(for: argument))
         secrets.append(argument)
       } else {
@@ -135,6 +150,16 @@ enum CLIRedaction {
         in: result, options: [], range: range, withTemplate: template)
     }
     return result
+  }
+
+  private static let quoted = try? NSRegularExpression(
+    pattern: "\"[^\"]*\"|'[^']*'|\u{201C}[^\u{201D}]*\u{201D}|\u{2018}[^\u{2019}]*\u{2019}")
+
+  static func redactQuoted(_ text: String) -> String {
+    guard let quoted else { return text }
+    let range = NSRange(text.startIndex..., in: text)
+    return quoted.stringByReplacingMatches(
+      in: text, options: [], range: range, withTemplate: "<redacted:quoted>")
   }
 
   static func tail(_ text: String, maxBytes: Int) -> String {

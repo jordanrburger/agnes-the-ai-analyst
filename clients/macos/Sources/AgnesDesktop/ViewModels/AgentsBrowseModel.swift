@@ -56,22 +56,22 @@ public final class AgentsBrowseModel: ObservableObject {
   /// no `next_cursor`; it always fetches the caller's entire agent roster
   /// in one call. There is no page to load more of.
   public func refresh(executable: URL) async {
-    await loads.run(loadKey(executable), mode: .replace) {
-      await self.performRefresh(executable: executable)
+    await loads.run(loadKey(executable), mode: .replace) { isCurrent in
+      await self.performRefresh(executable: executable, isCurrent: isCurrent)
     }
   }
 
   public func ensureLoaded(executable: URL) async {
     await loads.run(
       loadKey(executable), mode: .ensure(maxAge: RefreshCoordinator.visibleRefreshInterval)
-    ) {
-      await self.performRefresh(executable: executable)
+    ) { isCurrent in
+      await self.performRefresh(executable: executable, isCurrent: isCurrent)
     }
   }
 
   public func refreshSharingInFlight(executable: URL) async {
-    await loads.run(loadKey(executable), mode: .share) {
-      await self.performRefresh(executable: executable)
+    await loads.run(loadKey(executable), mode: .share) { isCurrent in
+      await self.performRefresh(executable: executable, isCurrent: isCurrent)
     }
   }
 
@@ -79,14 +79,16 @@ public final class AgentsBrowseModel: ObservableObject {
     LoadKey(epoch: workspaceEpoch, executable: executable)
   }
 
-  private func performRefresh(executable: URL) async -> Bool {
+  private func performRefresh(
+    executable: URL, isCurrent: @escaping @MainActor () -> Bool
+  ) async -> Bool {
     latestRefreshSequence += 1
     let sequence = latestRefreshSequence
     isLoading = true
     defer { if sequence == latestRefreshSequence { isLoading = false } }
     do {
       let cards = try await cli.agentCards(executable: executable)
-      guard sequence == latestRefreshSequence else { return false }
+      guard sequence == latestRefreshSequence, isCurrent() else { return false }
       ready = cards.filter { $0.status == .ready }
       // Spec principle 6: a status this build does not recognise is never
       // coerced into a known case — it lands in Drafts, rendered with its
@@ -98,7 +100,7 @@ public final class AgentsBrowseModel: ObservableObject {
     } catch is CancellationError {
       return false
     } catch {
-      guard sequence == latestRefreshSequence else { return false }
+      guard sequence == latestRefreshSequence, isCurrent() else { return false }
       apply(error)
       return false
     }

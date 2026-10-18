@@ -1818,7 +1818,7 @@
       "rationale": "Merge with main (2026-09-25): the web chat landing was redesigned after this key was authored (app/web/templates/chat.html no longer renders it at \"#chat-agent-intro-role\"). The desktop landing keeps its current copy until it adopts the new web layout; moved here so the rendered-page guard does not assert a web location that no longer exists."
     },
     "desktop.expert_mode_lede": {
-      "text": "Adds Agnes debug tools to the sidebar: a log of every CLI call, the environment, the chat protocol inspector and a diagnostics report. Expert tools never change anything on the server.",
+      "text": "Adds Agnes debug tools to the sidebar: a log of every CLI call, the environment, the chat protocol inspector and a diagnostics report. These tools only read, except the one-shot runner, which starts a real, possibly billable agent run.",
       "vars": [],
       "rationale": "Explains the Expert mode switch in Desktop settings."
     },
@@ -2166,6 +2166,33 @@
       "text": "Settings",
       "vars": [],
       "rationale": "The account menu's entry to Desktop settings; the web menu has no app settings."
+    },
+    "desktop.expert_workspace_changed": {
+      "text": "The CLI is now signed in to a different account or instance; the app is switching to it.",
+      "vars": [],
+      "rationale": "Expert tools only; the web has no equivalent surface."
+    },
+    "chat.suggestion_from": {
+      "text": "from {source}",
+      "vars": [
+        "source"
+      ],
+      "rationale": "The provenance suffix of a suggestion row (the web's chat_dashboard.js builds `from ${src.name}` in JavaScript, so no static text exists to verify against)."
+    },
+    "desktop.agent_status_needs_you": {
+      "text": "Needs you",
+      "vars": [],
+      "rationale": "Agents card status word (frontend decision D32 vocabulary); the classic web card renders statuses from JavaScript."
+    },
+    "desktop.agent_status_paused": {
+      "text": "Paused",
+      "vars": [],
+      "rationale": "Agents card status word (frontend decision D32 vocabulary)."
+    },
+    "desktop.agent_status_not_published": {
+      "text": "Not published yet",
+      "vars": [],
+      "rationale": "Agents card status word for a draft (frontend decision D32 vocabulary)."
     }
   }
 }

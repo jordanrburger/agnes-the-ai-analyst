@@ -20,6 +20,17 @@ final class CLIInvocationLogTests: XCTestCase {
       arguments: ["library", "upload", "/Users/alice/q3.csv", "--json"])
     XCTAssertEqual(upload.arguments, ["library", "upload", "<redacted:19 chars>", "--json"])
 
+    let rename = CLIRedaction.redact(
+      arguments: ["chat", "sessions", "rename", "s_1", "Budget", "--json"])
+    XCTAssertEqual(
+      rename.arguments, ["chat", "sessions", "rename", "s_1", "<redacted:6 chars>", "--json"])
+
+    let instruction = CLIRedaction.redact(
+      arguments: ["agent", "instructions", "edit", "sales", "2", "Concise", "--json"])
+    XCTAssertEqual(
+      instruction.arguments,
+      ["agent", "instructions", "edit", "sales", "2", "<redacted:7 chars>", "--json"])
+
     let show = CLIRedaction.redact(arguments: ["library", "show", "skill", "s_1", "--json"])
     XCTAssertEqual(show.arguments, ["library", "show", "skill", "s_1", "--json"])
     XCTAssertEqual(CLIRedaction.operation(for: show.arguments), "library show")
@@ -30,18 +41,30 @@ final class CLIInvocationLogTests: XCTestCase {
     let token = log.begin(arguments: ["chat", "--agent", "sales", "--once", "leak me", "--json"])
     let jwt = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJ1In0.c2lnbmF0dXJl"
     let noise = String(repeating: "x", count: CLIInvocationLog.standardErrorTailBytes)
-    log.finish(
-      token, outcome: .failed, exitStatus: 1,
-      standardError: noise + " prompt was leak me, token \(jwt), Bearer abcdefghijk")
+    let stderr =
+      noise + " prompt was leak me, token \(jwt), Bearer abcdefghijk,"
+      + " document \u{201C}Board minutes\u{201D} and \"Q3 plan\" not found"
+    log.finish(token, outcome: .failed, exitStatus: 1, standardError: stderr)
 
     let entry = try XCTUnwrap(log.snapshot().first)
     XCTAssertEqual(entry.operation, "chat")
+    XCTAssertEqual(entry.errorCategory, "process_error")
     XCTAssertFalse(entry.arguments.joined().contains("leak me"))
-    XCTAssertFalse(entry.standardErrorTail.contains("leak me"))
-    XCTAssertFalse(entry.standardErrorTail.contains(jwt))
-    XCTAssertFalse(entry.standardErrorTail.contains("abcdefghijk"))
+    for leaked in ["leak me", jwt, "abcdefghijk", "Board minutes", "Q3 plan"] {
+      XCTAssertFalse(entry.standardErrorTail.contains(leaked), "stderr kept \(leaked)")
+    }
     XCTAssertLessThanOrEqual(
-      entry.standardErrorTail.utf8.count, CLIInvocationLog.standardErrorTailBytes)
+      entry.standardErrorTail.utf8.count, CLIInvocationLog.standardErrorSummaryBytes)
+
+    log.setCapturingResponses(true)
+    let captured = log.begin(arguments: ["library", "list", "--json"])
+    log.finish(captured, outcome: .failed, exitStatus: 1, standardError: stderr)
+    let full = try XCTUnwrap(log.snapshot().last)
+    XCTAssertGreaterThan(
+      full.standardErrorTail.utf8.count, CLIInvocationLog.standardErrorSummaryBytes)
+    XCTAssertLessThanOrEqual(
+      full.standardErrorTail.utf8.count, CLIInvocationLog.standardErrorTailBytes)
+    XCTAssertFalse(full.standardErrorTail.contains(jwt))
   }
 
   func testTheRingBufferKeepsTheNewestEntries() {

@@ -389,6 +389,25 @@ final class LibraryBrowseModelTests: XCTestCase {
     XCTAssertNil(model.errorMessage)
   }
 
+  func testANewSearchTermDropsTheOldTermsAnswerDuringTheDebounce() async throws {
+    let cli = ChatTestCLI()
+    cli.libraryListResultsQueue = [.success(try Self.markerModel(credential: "old-term"))]
+    let model = LibraryBrowseModel(cli: cli)
+    model.searchTerm = "old"
+
+    cli.blockNextLibraryList()
+    let oldTerm = Task { await model.refresh(executable: executable) }
+    await cli.waitUntilLibraryListIsBlocked()
+    model.searchTerm = "new"
+    model.searchTermChanged(executable: executable)
+    cli.resumeLibraryList()
+    await oldTerm.value
+    model.cancelLoads()
+
+    XCTAssertNil(model.model, "the old term's rows must not land under the new term")
+    XCTAssertNil(model.errorMessage)
+  }
+
   /// A load failure (signed-out, network, server error — anything besides
   /// the missing-command state) must never be indistinguishable from a
   /// genuinely empty library.

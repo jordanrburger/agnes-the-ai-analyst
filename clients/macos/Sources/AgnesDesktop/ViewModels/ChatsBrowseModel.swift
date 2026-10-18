@@ -113,22 +113,22 @@ public final class ChatsBrowseModel: ObservableObject {
   public var hasMoreRows: Bool { nextCursor != nil }
 
   public func refresh(executable: URL) async {
-    await loads.run(loadKey(executable), mode: .replace) {
-      await self.performRefresh(executable: executable)
+    await loads.run(loadKey(executable), mode: .replace) { isCurrent in
+      await self.performRefresh(executable: executable, isCurrent: isCurrent)
     }
   }
 
   public func ensureLoaded(executable: URL) async {
     await loads.run(
       loadKey(executable), mode: .ensure(maxAge: RefreshCoordinator.visibleRefreshInterval)
-    ) {
-      await self.performRefresh(executable: executable)
+    ) { isCurrent in
+      await self.performRefresh(executable: executable, isCurrent: isCurrent)
     }
   }
 
   public func refreshSharingInFlight(executable: URL) async {
-    await loads.run(loadKey(executable), mode: .share) {
-      await self.performRefresh(executable: executable)
+    await loads.run(loadKey(executable), mode: .share) { isCurrent in
+      await self.performRefresh(executable: executable, isCurrent: isCurrent)
     }
   }
 
@@ -136,7 +136,9 @@ public final class ChatsBrowseModel: ObservableObject {
     LoadKey(epoch: workspaceEpoch, executable: executable, showsArchived: showsArchived)
   }
 
-  private func performRefresh(executable: URL) async -> Bool {
+  private func performRefresh(
+    executable: URL, isCurrent: @escaping @MainActor () -> Bool
+  ) async -> Bool {
     latestRefreshSequence += 1
     let sequence = latestRefreshSequence
     releaseLoadMore()
@@ -147,7 +149,7 @@ public final class ChatsBrowseModel: ObservableObject {
     do {
       let page = try await cli.listChatSessionsPage(
         executable: executable, scope: scope, limit: Self.pageSize, cursor: nil)
-      guard sequence == latestRefreshSequence else { return false }
+      guard sequence == latestRefreshSequence, isCurrent() else { return false }
       // Belt-and-suspenders on top of the server's own `--archived`/`--all`
       // filter: a row that does not actually match the requested filter
       // (an older CLI that ignored the flag, say) is never shown as if it
@@ -160,7 +162,7 @@ public final class ChatsBrowseModel: ObservableObject {
     } catch is CancellationError {
       return false
     } catch {
-      guard sequence == latestRefreshSequence else { return false }
+      guard sequence == latestRefreshSequence, isCurrent() else { return false }
       apply(error)
       return false
     }

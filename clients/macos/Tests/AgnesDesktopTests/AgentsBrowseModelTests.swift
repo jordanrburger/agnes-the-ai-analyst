@@ -224,6 +224,23 @@ final class AgentsBrowseModelTests: XCTestCase {
     XCTAssertFalse(model.isLoading)
   }
 
+  func testALoadCancelledWhileInFlightPublishesNothingWhenItLaterSucceeds() async throws {
+    let cli = ChatTestCLI()
+    cli.agentCardsResult = .success(try cards())
+    let model = AgentsBrowseModel(cli: cli)
+    cli.blockNextAgentCards()
+
+    let inFlight = Task { await model.ensureLoaded(executable: executable) }
+    await cli.waitUntilAgentCardsIsBlocked()
+    model.cancelLoads()
+    cli.resumeAgentCards()
+    await inFlight.value
+
+    XCTAssertTrue(model.isEmpty, "a cancelled load must not publish its late answer")
+    XCTAssertNil(model.errorMessage)
+    XCTAssertFalse(model.isLoading)
+  }
+
   func testInvalidateClearsState() async throws {
     let cli = ChatTestCLI()
     cli.agentCardsResult = .success(try cards())

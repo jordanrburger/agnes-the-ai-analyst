@@ -18,8 +18,9 @@ for debugging, not for everyday use.
 
 ## What it demonstrates
 
-- **Chat** — one long-lived `agnes chat --jsonl` process per conversation: an
-  empty state with suggestions, a streamed transcript with tool activity and
+- **Chat** — one long-lived `agnes chat --jsonl` process per conversation: the
+  web's empty state (greeting, orb, lead, composer, suggestion rows with their
+  source), a streamed transcript with tool activity and
   follow-up chips, a Files drawer, Copy transcript, Copy, Ask again, Stop, file
   upload, and resume of any conversation the CLI reports.
 - **Chats** — every conversation (not just the sidebar's Pinned/Recent slice),
@@ -113,7 +114,14 @@ instead of racing a second process. Owned loads are cancelled on sign-out, a
 workspace change and quit. `AgnesCLIClient` checks cancellation before it
 spawns and again when the child returns, before it reads the exit status, and
 reports any cancelled call as `CancellationError`; every browse model ignores
-that error without touching its data or its error message.
+that error without touching its data or its error message. A load cancelled
+or superseded while in flight publishes nothing, even when its CLI call later
+succeeds, and a new Library search term drops the old term's answer at once.
+
+A refresh sweep reads the account first, then runs every other load side by
+side. The composer's agent list is one shared load: until it has arrived, a
+new chat's first message or suggestion waits for it, and "No default agent is
+available yet" appears only once the list has loaded without one.
 
 ### Capabilities
 
@@ -157,7 +165,9 @@ row opens a window with four tabs:
   email pseudonymized. It never carries prompts, replies, tool data, document
   bodies, file names, tokens, cookies or signed URL parameters.
 
-Expert mode adds no mutation and no arbitrary CLI execution.
+Expert tools only read; the one exception is the one-shot runner, which
+starts a real, possibly billable agent run. Expert mode adds no other
+mutation and no arbitrary CLI execution.
 
 ### Icon and theme
 
@@ -202,16 +212,16 @@ test suite).
   refuses PATs for these) — an Agents card's Manage / New agent / Delete
   actions (`Views/AgentsView.swift`).
 - Onboarding card: native as a card, but its individual steps open the
-  browser (5.5 `journey`) — the rail's onboarding card and Chat's empty-state
-  doors (`Views/RailView.swift`, `Views/ChatEmptyStateView.swift`,
-  `Vocabulary.Path.howItWorks` / `.howItWorksConnect`).
+  browser (5.5 `journey`) — the rail's Getting started card
+  (`Views/RailView.swift`, `Vocabulary.Path.howItWorks`).
 - Inbox, Artifacts, Apps and Wallet — rail rows marked with an "opens in
   browser" glyph until their native pages land (`Models/RailLayout.swift`).
 - Agents, when the server does not report `can_agent_profiles` (an older
   server) — the same rail row, pointed at `/agents`.
 - Profile, Change password (only with password auth), My connections, What
   Agnes remembers, My watches, Your artifact agent, My reports, Activity
-  center, Documentation, What's new and News — the account menu
+  center, Documentation, What's new, News and Take {brand} to your tools
+  (`Vocabulary.Path.howItWorksConnect`) — the account menu
   (`Views/UserMenuView.swift`, items from `RailLayout.accountMenu`).
 
 **Deferred** (present on the web, absent here):

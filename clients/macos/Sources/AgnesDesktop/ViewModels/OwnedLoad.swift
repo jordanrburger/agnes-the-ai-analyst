@@ -26,7 +26,10 @@ final class OwnedLoad<Key: Equatable> {
   var isInFlight: Bool { flight != nil }
   var lastCompletedAt: Date? { completed?.at }
 
-  func run(_ key: Key, mode: Mode, _ body: @escaping @MainActor () async -> Bool) async {
+  func run(
+    _ key: Key, mode: Mode,
+    _ body: @escaping @MainActor (_ isCurrent: @escaping @MainActor () -> Bool) async -> Bool
+  ) async {
     switch mode {
     case .ensure(let maxAge):
       if let completed, completed.key == key, clock().timeIntervalSince(completed.at) < maxAge {
@@ -48,7 +51,7 @@ final class OwnedLoad<Key: Equatable> {
     nextID += 1
     let id = nextID
     let task = Task { @MainActor [weak self] in
-      let succeeded = await body()
+      let succeeded = await body { [weak self] in self?.flight?.id == id }
       guard let self, self.flight?.id == id else { return }
       self.flight = nil
       if succeeded { self.completed = (key, self.clock()) }

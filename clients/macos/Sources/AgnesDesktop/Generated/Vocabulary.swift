@@ -347,7 +347,7 @@ public enum Vocabulary {
   }
   public static let chatAgentIntroEyebrow = "You’re chatting with"
   public static let chatAgentIntroRoleFallback = "One of your agents, with its own knowledge and permissions."
-  public static let desktopExpertModeLede = "Adds Agnes debug tools to the sidebar: a log of every CLI call, the environment, the chat protocol inspector and a diagnostics report. Expert tools never change anything on the server."
+  public static let desktopExpertModeLede = "Adds Agnes debug tools to the sidebar: a log of every CLI call, the environment, the chat protocol inspector and a diagnostics report. These tools only read, except the one-shot runner, which starts a real, possibly billable agent run."
   public static let desktopExpertServerUnreachable = "The server did not answer; the CLI reported cached details instead."
   public static let desktopExpertTools = "Expert tools"
   public static let desktopExpertToolsMenuItem = "Expert tools…"
@@ -431,6 +431,13 @@ public enum Vocabulary {
   public static let desktopAppearanceLight = "Light"
   public static let desktopAppearanceDark = "Dark"
   public static let desktopMenuSettings = "Settings"
+  public static let desktopExpertWorkspaceChanged = "The CLI is now signed in to a different account or instance; the app is switching to it."
+  public static func chatSuggestionFrom(source: CustomStringConvertible) -> String {
+    "from \(source)"
+  }
+  public static let desktopAgentStatusNeedsYou = "Needs you"
+  public static let desktopAgentStatusPaused = "Paused"
+  public static let desktopAgentStatusNotPublished = "Not published yet"
 
   /// Spec section 4: the registry a review reads on every addition.
   public static let exceptions: [VocabularyException] = [
@@ -569,7 +576,7 @@ public enum Vocabulary {
     VocabularyException(key: "chat.see_how_agnes_works", text: "See how {brand} works", rationale: "Merge with main (2026-09-25): the web chat landing was redesigned after this key was authored (app/web/templates/chat.html no longer renders it at \".cld-trust-link\"). The desktop landing keeps its current copy until it adopts the new web layout; moved here so the rendered-page guard does not assert a web location that no longer exists."),
     VocabularyException(key: "chat.agent_intro_eyebrow", text: "You’re chatting with", rationale: "Merge with main (2026-09-25): the web chat landing was redesigned after this key was authored (app/web/templates/chat.html no longer renders it at \"#chat-agent-intro .cld-agent-intro-eyebrow\"). The desktop landing keeps its current copy until it adopts the new web layout; moved here so the rendered-page guard does not assert a web location that no longer exists."),
     VocabularyException(key: "chat.agent_intro_role_fallback", text: "One of your agents, with its own knowledge and permissions.", rationale: "Merge with main (2026-09-25): the web chat landing was redesigned after this key was authored (app/web/templates/chat.html no longer renders it at \"#chat-agent-intro-role\"). The desktop landing keeps its current copy until it adopts the new web layout; moved here so the rendered-page guard does not assert a web location that no longer exists."),
-    VocabularyException(key: "desktop.expert_mode_lede", text: "Adds Agnes debug tools to the sidebar: a log of every CLI call, the environment, the chat protocol inspector and a diagnostics report. Expert tools never change anything on the server.", rationale: "Explains the Expert mode switch in Desktop settings."),
+    VocabularyException(key: "desktop.expert_mode_lede", text: "Adds Agnes debug tools to the sidebar: a log of every CLI call, the environment, the chat protocol inspector and a diagnostics report. These tools only read, except the one-shot runner, which starts a real, possibly billable agent run.", rationale: "Explains the Expert mode switch in Desktop settings."),
     VocabularyException(key: "desktop.expert_server_unreachable", text: "The server did not answer; the CLI reported cached details instead.", rationale: "Expert tools only; the web has no equivalent surface."),
     VocabularyException(key: "desktop.expert_tools", text: "Expert tools", rationale: "Expert tools only; the web has no equivalent surface."),
     VocabularyException(key: "desktop.expert_tools_menu_item", text: "Expert tools…", rationale: "Expert tools only; the web has no equivalent surface."),
@@ -635,5 +642,10 @@ public enum Vocabulary {
     VocabularyException(key: "desktop.appearance_light", text: "Light", rationale: "Desktop settings appearance option."),
     VocabularyException(key: "desktop.appearance_dark", text: "Dark", rationale: "Desktop settings appearance option."),
     VocabularyException(key: "desktop.menu_settings", text: "Settings", rationale: "The account menu's entry to Desktop settings; the web menu has no app settings."),
+    VocabularyException(key: "desktop.expert_workspace_changed", text: "The CLI is now signed in to a different account or instance; the app is switching to it.", rationale: "Expert tools only; the web has no equivalent surface."),
+    VocabularyException(key: "chat.suggestion_from", text: "from {source}", rationale: "The provenance suffix of a suggestion row (the web's chat_dashboard.js builds `from ${src.name}` in JavaScript, so no static text exists to verify against)."),
+    VocabularyException(key: "desktop.agent_status_needs_you", text: "Needs you", rationale: "Agents card status word (frontend decision D32 vocabulary); the classic web card renders statuses from JavaScript."),
+    VocabularyException(key: "desktop.agent_status_paused", text: "Paused", rationale: "Agents card status word (frontend decision D32 vocabulary)."),
+    VocabularyException(key: "desktop.agent_status_not_published", text: "Not published yet", rationale: "Agents card status word for a draft (frontend decision D32 vocabulary)."),
   ]
 }

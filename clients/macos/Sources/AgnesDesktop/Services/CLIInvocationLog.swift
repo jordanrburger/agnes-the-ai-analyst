@@ -17,6 +17,7 @@ public struct CLILogEntry: Identifiable, Equatable, Sendable {
   public internal(set) var outcome: Outcome
   public internal(set) var exitStatus: Int32?
   public internal(set) var errorCode: String?
+  public internal(set) var errorCategory: String?
   public internal(set) var standardOutputBytes: Int
   public internal(set) var standardErrorTail: String
   public internal(set) var capturedResponse: String?
@@ -35,6 +36,7 @@ public struct CLILogEntry: Identifiable, Equatable, Sendable {
     if let duration { lines.append("duration: \(Int((duration * 1000).rounded())) ms") }
     if let exitStatus { lines.append("exit: \(exitStatus)") }
     if let errorCode { lines.append("error: \(errorCode)") }
+    if let errorCategory { lines.append("category: \(errorCategory)") }
     lines.append("stdout: \(standardOutputBytes) bytes")
     if !standardErrorTail.isEmpty { lines.append("stderr:\n\(standardErrorTail)") }
     if let capturedResponse { lines.append("response:\n\(capturedResponse)") }
@@ -48,6 +50,7 @@ public final class CLIInvocationLog: @unchecked Sendable {
   public static let maxEntries = 200
   public static let maxRetainedBytes = 2 * 1_024 * 1_024
   public static let standardErrorTailBytes = 2 * 1_024
+  public static let standardErrorSummaryBytes = 300
   public static let maxCapturedResponseBytes = 128 * 1_024
   public static let captureWindow: TimeInterval = 5 * 60
 
@@ -110,7 +113,8 @@ public final class CLIInvocationLog: @unchecked Sendable {
     let started = clock()
     let entry = CLILogEntry(
       id: UUID(), operation: operation, arguments: redacted.arguments, startedAt: started,
-      duration: nil, outcome: .running, exitStatus: nil, errorCode: nil, standardOutputBytes: 0,
+      duration: nil, outcome: .running, exitStatus: nil, errorCode: nil, errorCategory: nil,
+      standardOutputBytes: 0,
       standardErrorTail: "", capturedResponse: nil)
     lock.withLock {
       entries.append(entry)
@@ -127,14 +131,18 @@ public final class CLIInvocationLog: @unchecked Sendable {
     standardOutputBytes: Int? = nil, standardError: String = ""
   ) {
     let window = CLIRedaction.tail(standardError, maxBytes: Self.standardErrorTailBytes * 4)
-    let tail = CLIRedaction.tail(
-      CLIRedaction.redact(text: window, secrets: token.secrets),
-      maxBytes: Self.standardErrorTailBytes)
+    let redacted = CLIRedaction.redact(text: window, secrets: token.secrets)
+    let tail =
+      isCapturingResponses
+      ? CLIRedaction.tail(redacted, maxBytes: Self.standardErrorTailBytes)
+      : CLIRedaction.tail(
+        CLIRedaction.redactQuoted(redacted), maxBytes: Self.standardErrorSummaryBytes)
     let errorCode =
       outcome == .ok
       ? nil : Self.errorCode(standardError: standardError, standardOutput: standardOutput)
     let resolved: CLILogEntry.Outcome =
       outcome == .failed && Self.looksTimedOut(window) ? .timedOut : outcome
+    let category = Self.errorCategory(outcome: resolved, errorCode: errorCode)
     let response =
       token.isRead && outcome == .ok && isCapturingResponses
       ? Self.capture(standardOutput, secrets: token.secrets) : nil
@@ -145,6 +153,7 @@ public final class CLIInvocationLog: @unchecked Sendable {
       entries[index].outcome = resolved
       entries[index].exitStatus = exitStatus
       entries[index].errorCode = errorCode
+      entries[index].errorCategory = category
       entries[index].standardOutputBytes = standardOutputBytes ?? standardOutput.utf8.count
       entries[index].standardErrorTail = tail
       entries[index].capturedResponse = response
@@ -176,6 +185,15 @@ public final class CLIInvocationLog: @unchecked Sendable {
       return code
     }
     return nil
+  }
+
+  static func errorCategory(outcome: CLILogEntry.Outcome, errorCode: String?) -> String? {
+    switch outcome {
+    case .running, .ok: return nil
+    case .cancelled: return "cancelled"
+    case .timedOut: return "timeout"
+    case .failed: return errorCode == nil ? "process_error" : "typed_error"
+    }
   }
 
   static func looksTimedOut(_ standardError: String) -> Bool {

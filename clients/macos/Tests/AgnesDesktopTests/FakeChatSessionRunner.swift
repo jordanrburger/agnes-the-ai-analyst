@@ -278,6 +278,7 @@ final class ChatTestCLI: AgnesCLIProviding, @unchecked Sendable {
   /// What `status(executable:)` answers. `nil` falls back to the
   /// shared "not used" default.
   private var _statusResult: Result<CLIStatusReport, Error>?
+  private var _statusCallCount = 0
   // Satisfies `CLIRequirements` by default so a test that does not care
   // about the version gate does not have to restate it; the too-old and
   // command-unavailable paths override this explicitly.
@@ -300,6 +301,7 @@ final class ChatTestCLI: AgnesCLIProviding, @unchecked Sendable {
   /// Task 5 (Agents): what `agentCards(executable:)` answers. `nil` falls
   /// back to the shared "not used" default (empty array).
   private var _agentCardsResult: Result<[AgentCard], Error>?
+  private var _agentCardsCallCount = 0
   /// Lets a test suspend an in-flight `agentCards` call — after it has
   /// already claimed its result — until `resumeAgentCards()` releases it,
   /// so a workspace-switch `invalidate()` can be interleaved before the old
@@ -406,6 +408,7 @@ final class ChatTestCLI: AgnesCLIProviding, @unchecked Sendable {
     get { lock.withLock { _whoamiResult } }
     set { lock.withLock { _whoamiResult = newValue } }
   }
+  var statusCallCount: Int { lock.withLock { _statusCallCount } }
   var statusResult: Result<CLIStatusReport, Error>? {
     get { lock.withLock { _statusResult } }
     set { lock.withLock { _statusResult = newValue } }
@@ -457,6 +460,7 @@ final class ChatTestCLI: AgnesCLIProviding, @unchecked Sendable {
     get { lock.withLock { _agentCardsResult } }
     set { lock.withLock { _agentCardsResult = newValue } }
   }
+  var agentCardsCallCount: Int { lock.withLock { _agentCardsCallCount } }
 
   func blockNextAgentCards() {
     lock.withLock { _blockNextAgentCards = true }
@@ -720,6 +724,7 @@ final class ChatTestCLI: AgnesCLIProviding, @unchecked Sendable {
     try whoamiResult.get()
   }
   func status(executable: URL) async throws -> CLIStatusReport {
+    lock.withLock { _statusCallCount += 1 }
     guard let statusResult else { throw AgnesCLIError.invalidJSON("not used") }
     return try statusResult.get()
   }
@@ -793,6 +798,7 @@ final class ChatTestCLI: AgnesCLIProviding, @unchecked Sendable {
     let (shouldBlock, result) = lock.withLock { () -> (Bool, Result<[AgentCard], Error>?) in
       let block = _blockNextAgentCards
       _blockNextAgentCards = false
+      _agentCardsCallCount += 1
       return (block, _agentCardsResult)
     }
     if shouldBlock {
