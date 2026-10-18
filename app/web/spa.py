@@ -36,7 +36,7 @@ from dataclasses import dataclass
 from html.parser import HTMLParser
 from pathlib import Path
 from typing import Any, Final
-from urllib.parse import quote, urlsplit
+from urllib.parse import quote, urlencode, urlsplit
 
 from fastapi import APIRouter, Depends, FastAPI, HTTPException, Request
 from fastapi.concurrency import run_in_threadpool
@@ -221,6 +221,26 @@ ACCESS: dict[str, Callable[[dict[str, Any]], bool]] = {
 CHROMES: Final = frozenset({"admin", "app", "bare"})
 
 
+def _agents_builder_redirect(request: Request, _user: dict[str, Any] | None) -> str | None:
+    query = request.query_params
+    if (query.get("open") and query.get("section")) or query.get("new") or query.get("template"):
+        return "/agents/build?" + urlencode(list(query.items()))
+    return None
+
+
+def _library_named_redirect(request: Request, _user: dict[str, Any] | None) -> str | None:
+    from app.instance_config import get_named_browse_destinations_enabled
+    from app.web.router import _agent_template_redirect, _library_redirect_when_named
+
+    template = _agent_template_redirect(request)
+    if template is not None:
+        return template.headers["location"]
+    if not get_named_browse_destinations_enabled():
+        return None
+    redirect = _library_redirect_when_named(request)
+    return redirect.headers["location"] if redirect is not None else None
+
+
 def _local_dev_login_redirect(_request: Request, _user: dict[str, Any] | None) -> str | None:
     if not is_local_dev_mode():
         return None
@@ -264,6 +284,8 @@ REDIRECTS: dict[str, Callable[[Request, dict[str, Any] | None], str | None]] = {
     "signed_out_login": lambda _request, user: "/login" if user is None else None,
     "password_reset": _password_reset_redirect,
     "password_setup": _password_setup_redirect,
+    "agents_builder": _agents_builder_redirect,
+    "library_named": _library_named_redirect,
 }
 _SHELL_TEMPLATES: Final = {
     "admin": "spa_shell_admin.html",
@@ -1326,11 +1348,7 @@ def render_shell(request: Request, user: dict | None, route: SpaRoute, routes: l
 
 def _make_handler(route: SpaRoute, routes: list[SpaRoute]) -> Callable[..., Any]:
     dependency = (
-        require_admin
-        if route.admin
-        else get_optional_user
-        if route.public or route.session_only
-        else get_current_user
+        require_admin if route.admin else get_optional_user if route.public or route.session_only else get_current_user
     )
     params = _PARAM_RE.findall(route.path)
     param = params[0] if params else None

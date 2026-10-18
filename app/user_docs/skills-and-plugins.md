@@ -24,9 +24,9 @@ decided by your groups, so a colleague may see a different list.
 ## Finding and adding them
 
 Open [Library](/library). It lists everything you can have — data, knowledge
-and files as well as skills, plugins and agent templates. (Some instances
-keep skills, plugins and agent templates on a separate Marketplace page
-instead, reached from the navigation.)
+and files as well as skills and plugins. (Some instances keep skills and
+plugins on a separate Marketplace page instead, reached from the navigation.)
+Agent templates now live on the [Agents](/agents?from_template=1) page, in the New agent window.
 
 - Search by name or topic, or filter by kind.
 - Open **Filter** and choose **Not added yet** to see what you could add;

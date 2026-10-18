@@ -212,7 +212,7 @@
     if (chatHits.length) groups.push({ label: "Chats", rows: chatHits, tagless: true });
     const agentHits = titleFirst(
       (st.agents || [])
-        .filter((a) => matches((a.name || "") + " " + (a.description || ""), terms))
+        .filter((a) => !a.is_default && matches((a.name || "") + " " + (a.description || ""), terms))
         .map((a) => ({
           key: "agent:" + a.id,
           icon: "agent",

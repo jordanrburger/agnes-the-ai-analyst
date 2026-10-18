@@ -199,7 +199,7 @@ class TestRedirectsOn:
             "/library?section=memory_domain": "/memory",
             "/library?section=skill": "/marketplace?section=skill",
             "/library?section=plugin": "/marketplace?section=plugin",
-            "/library?section=agent": "/marketplace?section=agent",
+            "/library?section=agent": "/agents?view=templates",
             "/library?scope=available": "/marketplace",
         }
         for src, dest in cases.items():
@@ -252,7 +252,7 @@ class TestDestinationPages:
     def test_marketplace_heading_and_lede(self, seeded_app):
         text = _get(seeded_app, "/marketplace").text
         assert '<h1 class="page-title">Marketplace</h1>' in text
-        assert "Skills, plugins and agent templates" in text
+        assert "Skills and plugins built by your organization" in text
 
     def test_data_packages_heading_and_lede(self, seeded_app):
         text = _get(seeded_app, "/data-packages").text
