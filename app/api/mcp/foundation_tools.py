@@ -5218,6 +5218,8 @@ def register_foundation_tools(
         type: str = "skill",
         description: str | None = None,
         category: str | None = None,
+        what_it_does: str | None = None,
+        try_asking: str | None = None,
     ) -> dict:
         """Publish a skill or agent to the store from Markdown content — no ZIP needed.
 
@@ -5237,6 +5239,10 @@ def register_foundation_tools(
             category:    Optional store category (case-insensitive). Must be
                          one of the store's fixed taxonomy — an invalid value
                          is rejected with the list of valid categories.
+            what_it_does: Skills only. One outcome sentence for the people who
+                         will use it (max 120 chars); saved into frontmatter.
+            try_asking:  Skills only. One example question someone could ask an
+                         agent (max 200 chars); saved into frontmatter.
 
         Returns the created entity — ``{"id", "name", "invocation_name",
         "version", "visibility_status", …}``.
@@ -5248,6 +5254,10 @@ def register_foundation_tools(
             payload["description"] = description
         if category:
             payload["category"] = category
+        if what_it_does is not None:
+            payload["what_it_does"] = what_it_does
+        if try_asking is not None:
+            payload["try_asking"] = try_asking
         async with httpx.AsyncClient() as c:
             r = await c.post(
                 f"{base_url}/api/store/entities/from-markdown",
@@ -5292,6 +5302,8 @@ def register_foundation_tools(
         skill_md: str,
         description: str | None = None,
         category: str | None = None,
+        what_it_does: str | None = None,
+        try_asking: str | None = None,
     ) -> dict:
         """Revise a skill or agent template you own from its Markdown.
 
@@ -5310,6 +5322,10 @@ def register_foundation_tools(
             skill_md:    The full replacement Markdown (frontmatter optional).
             description: One-line *use when …* trigger.
             category:    Optional store category (case-insensitive).
+            what_it_does: Skills only. One outcome sentence (max 120 chars);
+                         omit to keep it, "" to clear it.
+            try_asking:  Skills only. One example question (max 200 chars);
+                         omit to keep it, "" to clear it.
 
         Returns the updated entity — ``{"id", "version", "visibility_status", …}``.
         """
@@ -5318,6 +5334,10 @@ def register_foundation_tools(
             payload["description"] = description
         if category:
             payload["category"] = category
+        if what_it_does is not None:
+            payload["what_it_does"] = what_it_does
+        if try_asking is not None:
+            payload["try_asking"] = try_asking
         async with httpx.AsyncClient() as c:
             r = await c.put(
                 f"{base_url}/api/store/entities/{_path_segment(entity_id)}/from-markdown",

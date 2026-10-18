@@ -1101,8 +1101,7 @@
      the tile toward `--ds-surface` would darken it while the ink stayed dark).
      A COLLECTION is set apart by a ring on its tile rather than a weaker fill,
      on top of the folder glyph, the row tint and the heavier name. */
-  .lib-icon { background: var(--lib-kind-soft); color: var(--lib-kind); }
-  .lib-icon--folder { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--lib-kind) 28%, transparent); }
+  .lib-icon { background: var(--lib-kind-soft); color: var(--lib-kind-mark, var(--lib-kind)); }
 
   /* ── Table (shared .data-table primitive + row chrome) ──
      One table PER GROUP (that is what lets each group's header be sticky — see
@@ -1998,7 +1997,7 @@
      container rather than as a coloured smudge behind the glyph, and a small
      radius so it stays a square. This is the ONLY colour a regular item card
      carries — the folder treatment below is reserved for collections. */
-  .lib-card .cc-icon { width: 30px; height: 30px; border-radius: 8px; box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--lib-kind) 16%, transparent); }
+  .lib-card .cc-icon { width: 30px; height: 30px; border-radius: 8px; }
   .lib-card .cc-icon svg { width: 17px; height: 17px; }
 
   /* The folder shape — COLLECTIONS ONLY. The card carries no padding of its own,
@@ -2938,7 +2937,7 @@
      the count below. Written AFTER `data-lib-sec` so the attribute order the
      section-order guard matches on is untouched. #}
   <section class="fbar-group lib-group" data-lib-sec="{{ sec.key }}"{% if sec.tab != library_active_tab %} hidden{% endif %}{% if sec.key == 'recipe' %} id="recipes"{% else %} id="lib-sec-{{ sec.key }}"{% endif %}
-           style="--lib-kind: var(--ds-kind-{{ sec.kind }}); --lib-kind-soft: var(--ds-kind-{{ sec.kind }}-soft);">
+           style="--lib-kind: var(--ds-kind-{{ sec.kind }}); --lib-kind-soft: var(--ds-kind-{{ sec.kind }}-soft); --lib-kind-mark: var(--ds-kind-{{ sec.kind }}-mark, var(--ds-kind-{{ sec.kind }}));">
     {# The band is the block host of the shared component (`.fbar-groupband`),
        sticky at the top of its own section so the group you are reading stays
        named while its rows scroll. #}
@@ -3355,7 +3354,7 @@
         : '';
       const shown = escapeHtml(name) || 'Untitled ' + escapeHtml(t.label.toLowerCase());
       return '<div class="lib-draft-row"' +
-             ' style="--lib-kind: var(--ds-kind-' + t.kind + '); --lib-kind-soft: var(--ds-kind-' + t.kind + '-soft);">' +
+             ' style="--lib-kind: var(--ds-kind-' + t.kind + '); --lib-kind-soft: var(--ds-kind-' + t.kind + '-soft); --lib-kind-mark: var(--ds-kind-' + t.kind + '-mark, var(--ds-kind-' + t.kind + '));">' +
         '<a class="lib-draft" href="/skills?type=' + k + '">' +
           '<span class="lib-draft__icon lib-icon">' + t.svg + '</span>' +
         '<span class="lib-draft__body">' +

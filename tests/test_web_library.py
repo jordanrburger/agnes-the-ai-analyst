@@ -298,7 +298,7 @@ def test_library_admin_sees_every_collection_labeling_the_ungranted_ones(seeded_
         assert col["name"] in analyst_body
     for col in private_cols:
         assert col["name"] not in analyst_body
-    assert "Not shared with you" not in analyst_body
+    assert "Visible to you as admin" not in analyst_body
 
     # An admin sees all 5 — the 2 reached through the shared group like any
     # other grant (unlabeled), and the 3 reached only via admin authority
@@ -309,7 +309,7 @@ def test_library_admin_sees_every_collection_labeling_the_ungranted_ones(seeded_
     # Twice per row (the `data-meta` attribute and the visible name-desc
     # line share the same meta text) — 3 admin-only rows, never on the 2
     # shared ones.
-    assert admin_body.count("Not shared with you") == 6
+    assert admin_body.count("Visible to you as admin") == 6
     assert admin_body.count('data-ownership="admin_visible"') == 3
 
 

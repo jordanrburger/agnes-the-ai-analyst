@@ -10,6 +10,7 @@ const domTestsInTs = [
   'src/artifact-review-helper.test.ts',
   'src/features/notifications/railBadges.test.ts',
   'src/features/wallet/overview/spend.test.ts',
+  'src/features/library/library.test.ts',
   'src/patterns/savedViews.test.ts',
 ]
 
