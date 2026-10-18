@@ -8046,6 +8046,7 @@ the page is `/me/profile`.
 - /api/memory/items/{item_id}/retire
 - /api/memory/items/{item_id}/usage
 - /api/memory/open-questions
+- /api/memory/open-questions/{question_id}
 - /api/memory/open-questions/{question_id}/answer
 - /api/memory/open-questions/{question_id}/dismissal
 - /api/memory/overview
@@ -8098,14 +8099,29 @@ the current signals prompt version. Postgres-only: the typed
 
 `GET /api/memory/open-questions` (`include_decided`, default `false`;
 `limit`, 1-200, default 50) lists open knowledge questions, admin only: each
-gathers the `knowledge_missing` memory signals of the current signals prompt
-version whose subject matches once case and spacing are ignored, most-asked
-first, as `{questions: [{question_id, subject, status, reopened, signals,
-distinct_users, conversations, first_seen_at, last_seen_at, samples,
-decided_by, decided_at, answer_signal_id, note}]}`. `status` is `open`,
+gathers the `knowledge_missing` memory signals whose subject matches once
+case and spacing are ignored, most-asked first, as `{questions: [{question_id,
+subject, status, reopened, signals, distinct_users, conversations, versions,
+topics, paraphrases, first_seen_at, last_seen_at, samples, decided_by,
+decided_at, answer_signal_id, note}]}`. History carries across signals prompt
+versions: each conversation counts with the signals of the newest prompt
+version that captured it, and `versions` maps a prompt version to the signals
+it contributes. `topics` lists `{topic_id, topic_name, conversations}` for the
+Conversation Topics the question's conversations fall in, most first;
+`paraphrases` lists the ids of questions that share its dominant Conversation
+Topic and whose wording overlaps (empty with no taxonomy yet).
+`GET /api/memory/open-questions/{question_id}` returns one question as
+`{question, conversations, paraphrase_group}`: `question` as in the list,
+`conversations` holds its most recent conversations, newest first and at most
+200 (compare with `question.conversations` to tell a cut list), as `{source, thread_id, conversation_end, prompt_version, topic_id,
+topic_name}`, and `paraphrase_group` counts the whole group as `{question_ids,
+signals, distinct_users, conversations}`. `404 question_not_found` for an
+unknown id; audited as `memory.signals_browse`, like the list. `status` is `open`,
 `answered` or `dismissed`; a decided question is `open` again with
-`reopened: true` once a conversation the decision did not consider asks it
-(re-analysing a conversation the decision saw does not reopen it).
+`reopened: true` once a conversation the decision did not consider asks it in
+a signal recorded after the decision (re-analysing a conversation the decision
+saw does not reopen it, and neither does older history joining on a prompt
+bump).
 `samples` holds up
 to three `{source, thread_id, conversation_end}`.
 `POST /api/memory/open-questions/{question_id}/answer` (`{"answer"}`, 1-4000
