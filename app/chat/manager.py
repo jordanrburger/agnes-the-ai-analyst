@@ -3250,7 +3250,7 @@ class ChatManager:
                 if not time_due and (live is not None or session.sandbox_id is not None):
                     time_due = (datetime.now(UTC) - started).total_seconds() > seconds_cap
             tools_due = False
-            if live is not None and live.tool_set_fingerprint is not None:
+            if live is not None:
                 current_tools = _current_tool_fingerprint()
                 tools_due = (
                     current_tools is not None
