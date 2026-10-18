@@ -81,9 +81,7 @@ struct AgentRailSection: View {
 
   @ViewBuilder
   private var content: some View {
-    if model.availability == .needsUpdate {
-      note(Vocabulary.desktopUpdateCLI)
-    } else if model.rows.isEmpty, let error = model.errorMessage {
+    if model.rows.isEmpty, let error = model.errorMessage {
       note(Vocabulary.railAgentConversationsError).help(error)
     } else if model.rows.isEmpty, model.hasLoaded {
       Button {

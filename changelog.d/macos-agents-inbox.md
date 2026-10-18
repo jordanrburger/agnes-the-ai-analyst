@@ -27,7 +27,6 @@
 ### Changed
 - **Chat on the macOS Agents page continues your main conversation with the
   agent** instead of starting a new one.
-- **Older Agnes CLIs keep working in the macOS app.** The Agents section, the
-  Inbox and standing instructions each show "Update the Agnes CLI" when the
-  installed CLI does not have their commands yet; the app checks once per CLI
-  binary.
+- **Older Agnes CLIs keep working in the macOS app.** When the installed CLI
+  does not have the new commands yet, the Agents section stays hidden and the
+  Inbox opens in your browser as before; the app checks once per CLI binary.

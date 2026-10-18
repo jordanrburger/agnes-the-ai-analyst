@@ -19,6 +19,10 @@ struct InboxView: View {
     .task(id: executable) {
       guard let executable else { return }
       await model.markSeen(executable: executable)
+      guard model.availability != .needsUpdate else {
+        fallBackToBrowser()
+        return
+      }
       await model.load(model.section, executable: executable)
     }
     .onChange(of: model.section) { _, section in
@@ -52,6 +56,11 @@ struct InboxView: View {
     .padding(.horizontal, 24)
     .padding(.top, 20)
     .padding(.bottom, 12)
+  }
+
+  private func fallBackToBrowser() {
+    app.openInstancePath(Vocabulary.Path.inbox, webUrl: account.webUrl)
+    app.selectedDestination = .chat
   }
 
   private func hasUnread(in section: InboxSection) -> Bool {
@@ -90,7 +99,7 @@ struct InboxView: View {
   @ViewBuilder
   private var content: some View {
     if model.availability == .needsUpdate {
-      centered(title: Vocabulary.desktopUpdateCLI, lede: Vocabulary.inboxUpdateCliLede)
+      Color.clear
     } else if model.isDisabledOnServer {
       centered(title: Vocabulary.inboxUnavailable, lede: Vocabulary.inboxUnavailableLede)
     } else if !model.loadedSections.contains(model.section) {

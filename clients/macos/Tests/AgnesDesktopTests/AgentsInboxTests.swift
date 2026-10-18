@@ -214,6 +214,46 @@ final class AgentsInboxTests: XCTestCase {
       "no watermark in the snapshot, no acknowledgement")
   }
 
+  func testTextAroundACardAppearsOnceWhenTheFinalAnswerRepeatsIt() async throws {
+    let lines = try fixtureLines("approval_allow")
+    await connect(hello: lines[0], session: lines[1])
+    let turn = try await sendTurn()
+    let request = lines[3].replacingOccurrences(of: #""op_id":"t1""#, with: #""op_id":"\#(turn)""#)
+    func event(_ body: String) -> String {
+      #"{"type":"EVENT","op_id":"\#(turn)","sse_id":null,"event":\#(body)}"#
+    }
+    runner.emitLine(event(#"{"type":"RUN_STARTED"}"#))
+    runner.emitLine(event(#"{"type":"TEXT_MESSAGE_CONTENT","delta":"Let me check the folder."}"#))
+    runner.emitLine(request)
+    runner.emitLine(event(#"{"type":"APPROVAL_RESOLVED","request_id":"appr-1","decision":"allow"}"#))
+    runner.emitLine(event(#"{"type":"TEXT_MESSAGE_CONTENT","delta":" It holds two files."}"#))
+    runner.emitLine(
+      event(#"{"type":"TEXT_MESSAGE_END","content":"Let me check the folder. It holds two files."}"#))
+    runner.emitLine(event(#"{"type":"RUN_FINISHED"}"#))
+    runner.emitLine(lines[8].replacingOccurrences(of: #""op_id":"t1""#, with: #""op_id":"\#(turn)""#))
+    await waitForRecords(10)
+
+    let shown = model.currentState.items.filter { $0.kind != .activity }
+    XCTAssertEqual(shown.map(\.kind), [.user, .agent, .card, .agent])
+    XCTAssertEqual(
+      shown.filter { $0.kind == .agent }.map(\.text),
+      ["Let me check the folder.", "It holds two files."])
+  }
+
+  func testAgentThreadsStayOutOfTheChatsList() async throws {
+    let hello = try fixtureLines("approval_allow")[0]
+    async let opened: Void = model.openAgentConversation(agentSlug: "bot", sessionID: nil)
+    await runner.waitUntilStarted()
+    runner.emitLine(hello)
+    runner.emitLine(
+      #"{"type":"SESSION","op_id":null,"session_id":"main_9","agent_id":"a1","agent_slug":"bot","state":"active","resumed":false,"messages":[],"history_truncated":false}"#
+    )
+    await opened
+    runner.emitLine(#"{"type":"CLI_EXIT","op_id":null,"reason":"exit","exit_code":0,"session_id":"main_9"}"#)
+    await waitForRecords(3)
+    XCTAssertFalse(model.conversations.contains { $0.id == "main_9" }, "a main conversation is not a chat")
+  }
+
   func testAgentThreadsResumeWithoutNewAndAreNeverReportedDeleted() async throws {
     let cli = ChatTestCLI()
     cli.chatHelp = "  --new   opens a fresh session instead."
@@ -281,6 +321,19 @@ final class AgentsInboxTests: XCTestCase {
     await conversations.refresh(executable: executable, respectingBackoff: false)
     XCTAssertEqual(conversations.availability, .needsUpdate)
     XCTAssertEqual(cli.conversationCalls, 0, "an older CLI is never sent a command it does not know")
+    XCTAssertFalse(conversations.isVisible, "the section is left out, not replaced by an update notice")
+
+    let identity = try AgnesCLIOutputParser.parseWhoami(
+      CLIFixture.text("handauthored_whoami")
+        .replacingOccurrences(of: #""can_chat": true"#, with: #""can_chat": true, "can_notifications": true"#))
+    let inbox = try XCTUnwrap(
+      RailLayout.primary(for: identity, inboxAvailability: .needsUpdate)
+        .first { $0.id == RailLayout.inboxItemID })
+    XCTAssertEqual(inbox.target, .browser(path: Vocabulary.Path.inbox))
+    XCTAssertEqual(
+      RailLayout.primary(for: identity, inboxAvailability: .available)
+        .first { $0.id == RailLayout.inboxItemID }?.target,
+      .native(.inbox))
 
     cli.available = true
     cli.conversationsJSON = #"{"data":[{"session_id":"m1","agent_id":"a1","agent_slug":"sales","agent_post_seq":1,"read_seq":0,"topics":[]}],"source":"server"}"#

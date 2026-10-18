@@ -236,8 +236,12 @@ modification time), the app runs `agnes chat conversations --help`,
 `agnes notifications count --help` or `agnes agent instructions list --help`
 and accepts the feature only when the help's usage line names that command
 (an older `agnes chat` routes an unknown word to its REPL and prints the REPL's
-usage instead). A CLI without the command gets "Update the Agnes CLI" on that
-surface; the app never sends it the command itself.
+usage instead). The app never sends a CLI a command it lacks: without
+`chat conversations` the Agents rail section is left out, without
+`notifications count` the Inbox row opens the web Inbox (its tooltip says an
+updated CLI brings it into the app), and without `agent instructions` the
+Details sheet shows a one-line "Update the Agnes CLI" note in place of the
+instructions.
 
 ### Agent conversations
 
@@ -543,8 +547,8 @@ release gate.
 20. An approval card is allowed and a question card answered (and another
     dismissed) from the desktop; answering one on the web while the desktop
     shows it resolves the desktop card.
-21. With a CLI that predates `agnes chat conversations`, the Agents section,
-    the Inbox and standing instructions each say "Update the Agnes CLI".
+21. With a CLI that predates `agnes chat conversations`, the Agents section
+    is absent and the Inbox row opens the web Inbox.
 
 ## Build a local app bundle
 

@@ -13,6 +13,19 @@ public enum ReadAckPolicy {
 extension ChatModel {
   public static let historyPageLimit = 200
 
+  static func removingSealedPrefix(_ content: String, sealed: [String]) -> String {
+    guard !sealed.isEmpty else { return content }
+    var rest = Substring(content)
+    for segment in sealed {
+      let piece = segment.trimmingCharacters(in: .whitespacesAndNewlines)
+      guard !piece.isEmpty else { continue }
+      let trimmed = rest.drop(while: \.isWhitespace)
+      guard trimmed.hasPrefix(piece) else { return content }
+      rest = trimmed.dropFirst(piece.count)
+    }
+    return String(rest.drop(while: \.isWhitespace))
+  }
+
   public var rendersInteractiveCards: Bool {
     supports(.approve) && supports(.answer)
   }

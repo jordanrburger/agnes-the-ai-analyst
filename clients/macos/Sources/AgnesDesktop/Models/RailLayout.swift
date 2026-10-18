@@ -11,6 +11,7 @@ struct RailItem: Identifiable, Equatable {
   let title: String
   let systemImage: String
   let target: RailTarget
+  var hint: String? = nil
 
   var opensInBrowser: Bool {
     if case .browser = target { return true }
@@ -42,14 +43,16 @@ enum RailLayout {
     return identity.features.state(capability) != .off
   }
 
-  static func primary(for identity: AccountIdentity?) -> [RailItem] {
+  static func primary(
+    for identity: AccountIdentity?, inboxAvailability: CLIFeatureAvailability = .unknown
+  ) -> [RailItem] {
     var items: [RailItem] = []
     if AppModel.Destination.chat.isVisible(for: identity) {
       items.append(
         RailItem(
           id: "new-chat", title: Vocabulary.railNewChat, systemImage: "plus", target: .newChat))
     }
-    if let inbox = inboxItem(for: identity) {
+    if let inbox = inboxItem(for: identity, availability: inboxAvailability) {
       items.append(inbox)
     }
     if browserLinkVisible(.canArtifacts, for: identity) {
@@ -82,9 +85,15 @@ enum RailLayout {
 
   static let inboxItemID = "inbox"
 
-  private static func inboxItem(for identity: AccountIdentity?) -> RailItem? {
+  private static func inboxItem(
+    for identity: AccountIdentity?, availability: CLIFeatureAvailability
+  ) -> RailItem? {
     guard let identity else { return nil }
     switch identity.features.state(.canNotifications) {
+    case .on where availability == .needsUpdate:
+      return RailItem(
+        id: inboxItemID, title: Vocabulary.railInbox, systemImage: "bell",
+        target: .browser(path: Vocabulary.Path.inbox), hint: Vocabulary.railInboxCliUpdateHint)
     case .on:
       return RailItem(
         id: inboxItemID, title: Vocabulary.railInbox, systemImage: "bell", target: .native(.inbox))

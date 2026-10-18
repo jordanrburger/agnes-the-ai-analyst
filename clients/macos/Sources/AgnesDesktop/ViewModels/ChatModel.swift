@@ -43,6 +43,7 @@ public final class ChatModel: ObservableObject {
   public private(set) var selectionTicket: UInt64 = 0
   private let featureProbe = CLIFeatureProbe()
   private(set) var agentThreadIDs: Set<String> = []
+  private var agentThreadLaunchKeys: Set<String> = []
   @Published public private(set) var states: [String: ConversationState] = [:]
 
   // Live-connection state.
@@ -420,6 +421,7 @@ public final class ChatModel: ObservableObject {
   /// workspace A's rows.
   public func invalidateWorkspace() {
     agentThreadIDs = []
+    agentThreadLaunchKeys = []
     // Everything below is synchronous. The old child's records already
     // queued behind this call (a late SESSION, an answer, CLI_EXIT) carry
     // the old `connectionGeneration` and are dropped by `apply`'s check; a
@@ -959,6 +961,7 @@ public final class ChatModel: ObservableObject {
       arguments = ["chat", "--agent", slug, "--jsonl"]
     case .agentConversation(let slug):
       key = "new:\(UUID().uuidString)"
+      agentThreadLaunchKeys.insert(key)
       arguments = ["chat", "--agent", slug, "--jsonl"]
     case .resume(let conversationID):
       key = conversationID
@@ -1077,7 +1080,7 @@ public final class ChatModel: ObservableObject {
   }
 
   private func adopt(_ info: ChatSessionInfo, key: String) {
-    if info.resumed, key.hasPrefix("new:") {
+    if agentThreadLaunchKeys.remove(key) != nil || (info.resumed && key.hasPrefix("new:")) {
       agentThreadIDs.insert(info.sessionID)
     }
     // A brand-new conversation is keyed locally until SESSION names it.
@@ -1093,7 +1096,9 @@ public final class ChatModel: ObservableObject {
       $0.isReadOnly = info.isArchived
       $0.lastFatal = nil
     }
-    if !conversations.contains(where: { $0.id == info.sessionID }) {
+    if !agentThreadIDs.contains(info.sessionID),
+      !conversations.contains(where: { $0.id == info.sessionID })
+    {
       conversations.insert(
         ConversationRow(id: info.sessionID, agentID: info.agentID), at: 0)
       pendingConversationIDs.insert(info.sessionID)
@@ -1315,7 +1320,9 @@ public final class ChatModel: ObservableObject {
     case .fatal(let fatal):
       mutate(key) { $0.lastFatal = "\(fatal.code): \(fatal.message)" }
       appendActivity("Fatal: \(fatal.code) — \(fatal.message)", raw: fatal.body, key: key)
-      if let sessionID = fatal.sessionID, !conversations.contains(where: { $0.id == sessionID }) {
+      if let sessionID = fatal.sessionID, !agentThreadIDs.contains(sessionID),
+        !conversations.contains(where: { $0.id == sessionID })
+      {
         conversations.insert(ConversationRow(id: sessionID), at: 0)
         pendingConversationIDs.insert(sessionID)
       }
@@ -1327,7 +1334,9 @@ public final class ChatModel: ObservableObject {
       watchdog = nil
 
     case .cliExit(let reason, let exitCode, let sessionID):
-      if let sessionID, !conversations.contains(where: { $0.id == sessionID }) {
+      if let sessionID, !agentThreadIDs.contains(sessionID),
+        !conversations.contains(where: { $0.id == sessionID })
+      {
         conversations.insert(ConversationRow(id: sessionID), at: 0)
         pendingConversationIDs.insert(sessionID)
       }
@@ -1394,7 +1403,11 @@ public final class ChatModel: ObservableObject {
       appendDelta(delta, key: key)
     case .textEnd(let content):
       // `content` replaces the accumulated text — never appends.
-      closeOpenItem(replacingWith: content.isEmpty ? nil : content, tags: [], key: key)
+      let unsealed = Self.removingSealedPrefix(
+        content, sealed: sealedAgentItemIDs.compactMap { id in
+          state(for: key).items.first { $0.id == id }?.text
+        })
+      closeOpenItem(replacingWith: unsealed.isEmpty ? nil : unsealed, tags: [], key: key)
     case .toolCallStart(let name, let args):
       appendActivity(name, raw: args ?? raw, key: key, role: ToolSteps.callRole)
     case .toolCallEnd(let result):

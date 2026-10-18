@@ -51,7 +51,7 @@ public final class AgentConversationsModel: ObservableObject {
   }
 
   public var isVisible: Bool {
-    !isDisabledOnServer && (hasLoaded || availability == .needsUpdate || errorMessage != nil)
+    !isDisabledOnServer && availability != .needsUpdate && (hasLoaded || errorMessage != nil)
   }
 
   public func row(forSession sessionID: String) -> AgentConversationRow? {

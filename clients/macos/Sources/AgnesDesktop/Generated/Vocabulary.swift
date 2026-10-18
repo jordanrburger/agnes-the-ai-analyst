@@ -559,7 +559,7 @@ public enum Vocabulary {
   public static let inboxStillNeedsYou = "Still needs you"
   public static let inboxUnavailable = "This server keeps no inbox"
   public static let inboxUnavailableLede = "Notifications need the server's Postgres app-state backend. Ask your administrator."
-  public static let inboxUpdateCliLede = "This Agnes CLI does not have the inbox commands yet. Run agnes update, then open the Inbox again."
+  public static let railInboxCliUpdateHint = "Opens in your browser. Update the Agnes CLI to see the Inbox in the app."
   public static let inboxUpdates = "Updates"
   public static let inboxUpdatesEmpty = "No updates yet"
   public static let inboxUpdatesEmptyLede = "News about your work, such as shares, mentions and finished runs, shows up here."
@@ -889,7 +889,7 @@ public enum Vocabulary {
     VocabularyException(key: "inbox.still_needs_you", text: "Still needs you", rationale: "The native Inbox page (web: web/src/features/notifications)."),
     VocabularyException(key: "inbox.unavailable", text: "This server keeps no inbox", rationale: "The native Inbox page (web: web/src/features/notifications)."),
     VocabularyException(key: "inbox.unavailable_lede", text: "Notifications need the server's Postgres app-state backend. Ask your administrator.", rationale: "The native Inbox page (web: web/src/features/notifications)."),
-    VocabularyException(key: "inbox.update_cli_lede", text: "This Agnes CLI does not have the inbox commands yet. Run agnes update, then open the Inbox again.", rationale: "The native Inbox page (web: web/src/features/notifications)."),
+    VocabularyException(key: "rail.inbox_cli_update_hint", text: "Opens in your browser. Update the Agnes CLI to see the Inbox in the app.", rationale: "Tooltip of the Inbox rail row when the installed CLI lacks the inbox commands, so it falls back to the web page."),
     VocabularyException(key: "inbox.updates", text: "Updates", rationale: "The native Inbox page (web: web/src/features/notifications)."),
     VocabularyException(key: "inbox.updates_empty", text: "No updates yet", rationale: "The native Inbox page (web: web/src/features/notifications)."),
     VocabularyException(key: "inbox.updates_empty_lede", text: "News about your work, such as shares, mentions and finished runs, shows up here.", rationale: "The native Inbox page (web: web/src/features/notifications)."),

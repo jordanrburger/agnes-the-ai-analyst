@@ -2766,10 +2766,10 @@
       "vars": [],
       "rationale": "The native Inbox page (web: web/src/features/notifications)."
     },
-    "inbox.update_cli_lede": {
-      "text": "This Agnes CLI does not have the inbox commands yet. Run agnes update, then open the Inbox again.",
+    "rail.inbox_cli_update_hint": {
+      "text": "Opens in your browser. Update the Agnes CLI to see the Inbox in the app.",
       "vars": [],
-      "rationale": "The native Inbox page (web: web/src/features/notifications)."
+      "rationale": "Tooltip of the Inbox rail row when the installed CLI lacks the inbox commands, so it falls back to the web page."
     },
     "inbox.updates": {
       "text": "Updates",

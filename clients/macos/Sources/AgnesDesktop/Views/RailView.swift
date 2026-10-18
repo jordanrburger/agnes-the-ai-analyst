@@ -55,7 +55,7 @@ struct RailView: View {
       ScrollView {
         VStack(alignment: .leading, spacing: 2) {
           if isCollapsed { collapsedSearchRow }
-          ForEach(RailLayout.primary(for: identity)) { item in
+          ForEach(RailLayout.primary(for: identity, inboxAvailability: inbox.availability)) { item in
             primaryRow(item)
           }
           ForEach(RailLayout.sections(for: identity)) { section in
@@ -204,7 +204,7 @@ struct RailView: View {
     }
     .buttonStyle(.plain)
     .agnesRowHighlight(isSelected: selected)
-    .help(item.opensInBrowser ? Vocabulary.opensInYourBrowser : item.title)
+    .help(item.hint ?? (item.opensInBrowser ? Vocabulary.opensInYourBrowser : item.title))
   }
 
   private func badge(for item: RailItem) -> RailBadge? {

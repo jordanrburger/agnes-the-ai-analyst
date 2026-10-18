@@ -80,7 +80,7 @@ struct ChatView: View {
         .font(AgnesTheme.font(size: 14, weight: .semibold))
         .foregroundStyle(AgnesTheme.text)
         .lineLimit(1)
-      if let agentName = model.agentForCurrentConversation?.name {
+      if let agentName = model.agentForCurrentConversation?.name, agentName != threadTitle {
         Text(agentName)
           .font(.caption2.weight(.semibold))
           .padding(.horizontal, 7)
