@@ -6,12 +6,12 @@ client_dir="$(cd "$script_dir/.." && pwd)"
 repo_dir="$(cd "$client_dir/../.." && pwd)"
 bundle_dir="$client_dir/dist/Agnes.app"
 
-arch_args=()
+universal=0
 short_version=""
 bundle_version=""
 while (( $# > 0 )); do
   case "$1" in
-    --universal) arch_args=(--arch arm64 --arch x86_64) ;;
+    --universal) universal=1 ;;
     --version) short_version="${2:-}"; shift ;;
     --bundle-version) bundle_version="${2:-}"; shift ;;
     *) echo "usage: build-app.sh [--universal] [--version X.Y.Z] [--bundle-version N[.N[.N]]]" >&2; exit 2 ;;
@@ -30,9 +30,21 @@ done
 rm -rf "$bundle_dir"
 mkdir -p "$bundle_dir/Contents/MacOS" "$bundle_dir/Contents/Resources"
 
-swift build --configuration release --product AgnesDesktop --package-path "$client_dir" "${arch_args[@]}"
-bin_dir="$(swift build --configuration release --package-path "$client_dir" "${arch_args[@]}" --show-bin-path)"
-cp "$bin_dir/AgnesDesktop" "$bundle_dir/Contents/MacOS/AgnesDesktop"
+if (( universal )); then
+  slices=()
+  for triple in arm64-apple-macosx14.0 x86_64-apple-macosx14.0; do
+    scratch="$client_dir/.build/universal-$triple"
+    swift build --configuration release --product AgnesDesktop --package-path "$client_dir" --triple "$triple" --scratch-path "$scratch"
+    slice_dir="$(swift build --configuration release --package-path "$client_dir" --triple "$triple" --scratch-path "$scratch" --show-bin-path)"
+    slices+=("$slice_dir/AgnesDesktop")
+    bin_dir="$slice_dir"
+  done
+  lipo -create "${slices[@]}" -output "$bundle_dir/Contents/MacOS/AgnesDesktop"
+else
+  swift build --configuration release --product AgnesDesktop --package-path "$client_dir"
+  bin_dir="$(swift build --configuration release --package-path "$client_dir" --show-bin-path)"
+  cp "$bin_dir/AgnesDesktop" "$bundle_dir/Contents/MacOS/AgnesDesktop"
+fi
 cp -R "$bin_dir/AgnesDesktop_AgnesDesktop.bundle" "$bundle_dir/Contents/Resources/"
 cp "$client_dir/App/Info.plist" "$bundle_dir/Contents/Info.plist"
 cp "$repo_dir/LICENSE" "$bundle_dir/Contents/Resources/LICENSE"
