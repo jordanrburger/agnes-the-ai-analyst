@@ -1,0 +1,55 @@
+name: macOS app package
+
+on:
+  workflow_call:
+    inputs:
+      ref:
+        description: "Commit SHA to build; the image that carries the app is built from the same commit"
+        type: string
+        required: true
+      version:
+        description: "Release version, X.Y.Z (CFBundleShortVersionString)"
+        type: string
+        required: true
+      build_id:
+        description: "Shared build id, YYYY.MM.RUN_ID"
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    name: Universal macOS app
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref }}
+
+      - name: Build, verify and package the app
+        env:
+          APP_VERSION: ${{ inputs.version }}
+          BUILD_ID: ${{ inputs.build_id }}
+          SOURCE_SHA: ${{ inputs.ref }}
+        run: |
+          set -euo pipefail
+          if [ "$(git rev-parse HEAD)" != "$SOURCE_SHA" ]; then
+            echo "::error::checked out $(git rev-parse HEAD), expected $SOURCE_SHA"
+            exit 1
+          fi
+          clients/macos/scripts/package-app.sh \
+            --version "$APP_VERSION" \
+            --build-id "$BUILD_ID" \
+            --source-sha "$SOURCE_SHA" \
+            --out "$RUNNER_TEMP/desktop-dist"
+
+      - name: Upload the packaged app
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: macos-app
+          path: ${{ runner.temp }}/desktop-dist/
+          if-no-files-found: error
+          retention-days: 7
