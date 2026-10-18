@@ -471,15 +471,23 @@ def questions_show(question_id: str, as_json: bool = typer.Option(False, "--json
     versions = ", ".join(f"v{version}={n}" for version, n in sorted(question["versions"].items()))
     typer.echo(f"  signals by prompt version: {versions or 'none'}")
     for topic in question["topics"]:
-        typer.echo(f"  topic {topic['topic_id']}  conversations={topic['conversations']}  {topic['topic_name'] or ''}")
+        typer.echo(
+            f"  topic {_plain_excerpt(topic['topic_id'])}  conversations={topic['conversations']}  "
+            f"{_plain_excerpt(topic['topic_name'])}"
+        )
     group = body["paraphrase_group"]
     if question["paraphrases"]:
         typer.echo(
-            f"  paraphrases: {', '.join(question['paraphrases'])}  (group: people={group['distinct_users']} "
+            f"  paraphrases: {_plain_excerpt(', '.join(question['paraphrases']))}  (group: people={group['distinct_users']} "
             f"conversations={group['conversations']})"
         )
     for row in body["conversations"]:
-        typer.echo(f"  {row['source']}/{row['thread_id']}  v{row['prompt_version']}  {row['conversation_end'] or ''}")
+        typer.echo(
+            f"  {_plain_excerpt(row['source'])}/{_plain_excerpt(row['thread_id'])}  v{row['prompt_version']}  "
+            f"{_plain_excerpt(row['conversation_end'])}"
+        )
+    if len(body["conversations"]) < question["conversations"]:
+        typer.echo(f"  showing the {len(body['conversations'])} most recent of {question['conversations']} conversations")
     typer.echo("source: server")
 
 

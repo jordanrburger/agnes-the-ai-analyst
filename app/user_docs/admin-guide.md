@@ -945,7 +945,7 @@ and `/api/admin/telemetry/identities`.
   Conversation Topics it keeps coming back in, and names the other questions
   that ask the same thing in different words (same Topic, overlapping
   wording); `agnes admin memory questions show <id>` prints one question with
-  every conversation behind it. The same review is in the CLI as `agnes admin
+  its 200 most recent conversations and says when there are more. The same review is in the CLI as `agnes admin
   memory proposals`. Its [Loop health](/admin/improvement/health) tab shows
   whether each memory job runs, what memory costs, and what became of the
   memory signals session analysis found in conversations: the ones

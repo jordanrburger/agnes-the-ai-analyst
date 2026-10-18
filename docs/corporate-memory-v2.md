@@ -1045,7 +1045,7 @@ taxonomy yet, `topics` and `paraphrases` are empty.
 
 Routes (admin only, person credential, Postgres-only):
 `GET /api/memory/open-questions`, `GET /api/memory/open-questions/{id}` (one
-question with every conversation behind it and its paraphrase group's
+question with its 200 most recent conversations and its paraphrase group's
 counts), `POST /api/memory/open-questions/{id}/answer`,
 `PUT /api/memory/open-questions/{id}/dismissal` and `DELETE` on the same path.
 CLI: `agnes admin memory questions list [--all] | show <id> | answer <id> --answer "…" |

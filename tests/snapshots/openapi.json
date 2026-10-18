@@ -146648,7 +146648,7 @@
     },
     "/api/memory/open-questions/{question_id}": {
       "get": {
-        "description": "One open knowledge question with its full history: every conversation behind it across signals prompt\nversions (newest first, at most 200) with the prompt version that read it and its Conversation Topic, the\nConversation Topics it recurs in, and the paraphrases it is merged with. Paraphrases are questions whose\nconversations share a dominant Conversation Topic and whose wording overlaps; `paraphrase_group` counts the\nwhole group. Admin only; `404 question_not_found` for an unknown id.",
+        "description": "One open knowledge question with its history: its most recent conversations across signals prompt versions\n(newest first, at most 200; `question.conversations` is the full count) with the prompt version that read\neach and its Conversation Topic, the\nConversation Topics it recurs in, and the paraphrases it is merged with. Paraphrases are questions whose\nconversations share a dominant Conversation Topic and whose wording overlaps; `paraphrase_group` counts the\nwhole group. Admin only; `404 question_not_found` for an unknown id.",
         "operationId": "get_memory_open_question_api_memory_open_questions__question_id__get",
         "parameters": [
           {

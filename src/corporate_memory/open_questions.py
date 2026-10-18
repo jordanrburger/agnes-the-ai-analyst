@@ -8,7 +8,7 @@ from datetime import datetime
 from typing import Any
 
 from src.corporate_memory.explicit_capture import prepare_statement
-from src.corporate_memory.retrieval import lexical_score
+from src.corporate_memory.retrieval import tokens
 from src.repositories import memory_open_questions_repo, memory_signals_repo
 from src.repositories.improvement_proposals_pg import normalise_statement
 from src.repositories.memory_open_questions_pg import QUESTION_ANSWERED, QUESTION_DISMISSED
@@ -100,41 +100,43 @@ class ParaphraseCandidate:
     topic_id: str
 
 
-def paraphrase_groups(candidates: list[ParaphraseCandidate]) -> dict[str, list[ParaphraseCandidate]]:
-    parent = {c.question_key: c.question_key for c in candidates}
+def paraphrase_group(start: ParaphraseCandidate, topic: list[ParaphraseCandidate]) -> list[ParaphraseCandidate]:
+    words = {c.question_key: tokens(c.subject) for c in topic}
 
-    def root(key: str) -> str:
-        while parent[key] != key:
-            parent[key] = parent[parent[key]]
-            key = parent[key]
-        return key
+    def overlap(a: str, b: str) -> bool:
+        left, right = words[a], words[b]
+        return bool(left and right) and len(left & right) / len(left | right) >= PARAPHRASE_SCORE
 
-    by_topic: dict[str, list[ParaphraseCandidate]] = {}
-    for candidate in candidates:
-        by_topic.setdefault(candidate.topic_id, []).append(candidate)
-    for members in by_topic.values():
-        for i, left in enumerate(members):
-            for right in members[i + 1 :]:
-                if lexical_score(left.subject, right.subject) >= PARAPHRASE_SCORE:
-                    parent[root(left.question_key)] = root(right.question_key)
-    groups: dict[str, list[ParaphraseCandidate]] = {}
-    for candidate in candidates:
-        groups.setdefault(root(candidate.question_key), []).append(candidate)
-    return {c.question_key: groups[root(c.question_key)] for c in candidates}
+    group = [start]
+    seen = {start.question_key}
+    frontier = [start]
+    while frontier:
+        current = frontier.pop()
+        for other in topic:
+            if other.question_key not in seen and overlap(current.question_key, other.question_key):
+                seen.add(other.question_key)
+                group.append(other)
+                frontier.append(other)
+    return group
 
 
 def _enrich(questions: list[OpenQuestion]) -> dict[str, list[str]]:
-    repo = memory_open_questions_repo()
-    candidates = [
-        ParaphraseCandidate(row["k"], row["question_id"], " ".join(str(row["subject"]).split()), row["topic_id"])
-        for row in repo.dominant_topics(prompt_version=SIGNALS_PROMPT_VERSION, reader=MemoryReader.organisation())
-    ]
-    groups = paraphrase_groups(candidates)
     topics = _topics_by_key([q.question_key for q in questions])
+    dominant = {key: rows[0]["topic_id"] for key, rows in topics.items() if rows}
+    by_topic: dict[str, list[ParaphraseCandidate]] = {}
+    for row in memory_open_questions_repo().dominant_topics(
+        sorted(set(dominant.values())), prompt_version=SIGNALS_PROMPT_VERSION, reader=MemoryReader.organisation()
+    ):
+        candidate = ParaphraseCandidate(
+            row["k"], row["question_id"], " ".join(str(row["subject"]).split()), row["topic_id"]
+        )
+        by_topic.setdefault(candidate.topic_id, []).append(candidate)
     members: dict[str, list[str]] = {}
     for question in questions:
         question.topics = topics.get(question.question_key, [])
-        group = groups.get(question.question_key, [])
+        topic = by_topic.get(dominant.get(question.question_key, ""), [])
+        start = next((c for c in topic if c.question_key == question.question_key), None)
+        group = paraphrase_group(start, topic) if start is not None else []
         question.paraphrases = sorted(c.question_id for c in group if c.question_key != question.question_key)
         members[question.question_key] = [c.question_key for c in group] or [question.question_key]
     return members

@@ -8088,8 +8088,8 @@ Conversation Topics the question's conversations fall in, most first;
 Topic and whose wording overlaps (empty with no taxonomy yet).
 `GET /api/memory/open-questions/{question_id}` returns one question as
 `{question, conversations, paraphrase_group}`: `question` as in the list,
-`conversations` holds every conversation behind it, newest first and at most
-200, as `{source, thread_id, conversation_end, prompt_version, topic_id,
+`conversations` holds its most recent conversations, newest first and at most
+200 (compare with `question.conversations` to tell a cut list), as `{source, thread_id, conversation_end, prompt_version, topic_id,
 topic_name}`, and `paraphrase_group` counts the whole group as `{question_ids,
 signals, distinct_users, conversations}`. `404 question_not_found` for an
 unknown id; audited as `memory.signals_browse`, like the list. `status` is `open`,

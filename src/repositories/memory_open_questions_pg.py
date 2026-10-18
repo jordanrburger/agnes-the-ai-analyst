@@ -73,7 +73,7 @@ _DOMINANT = sa.text(
     "d AS (SELECT DISTINCT ON (k) k, topic_id FROM t ORDER BY k, n DESC, topic_id), "
     "sub AS (SELECT k, (array_agg(subject ORDER BY created_at DESC))[1] AS subject FROM s GROUP BY k) "
     "SELECT d.k, d.topic_id, sub.subject, left(encode(sha256(convert_to(d.k, 'UTF8')), 'hex'), 16) AS question_id "
-    "FROM d JOIN sub ON sub.k = d.k ORDER BY d.topic_id, d.k"
+    "FROM d JOIN sub ON sub.k = d.k WHERE d.topic_id = ANY(:topics) ORDER BY d.topic_id, d.k"
 )
 _CONVERSATIONS = sa.text(
     f"WITH s AS ({_SIGNALS}) SELECT s.k, s.source, s.thread_id, s.user_id, s.conversation_end, s.created_at, "
@@ -120,10 +120,15 @@ class MemoryOpenQuestionsPgRepository:
         with self._engine.connect() as conn:
             return [dict(r._mapping) for r in conn.execute(_TOPICS, params)]
 
-    def dominant_topics(self, *, prompt_version: int, reader: MemoryReader) -> list[dict[str, Any]]:
+    def dominant_topics(
+        self, topic_ids: Sequence[str], *, prompt_version: int, reader: MemoryReader
+    ) -> list[dict[str, Any]]:
         reader.require_organisation()
+        if not topic_ids:
+            return []
+        params = {"pv": prompt_version, "topics": list(topic_ids)}
         with self._engine.connect() as conn:
-            return [dict(r._mapping) for r in conn.execute(_DOMINANT, {"pv": prompt_version})]
+            return [dict(r._mapping) for r in conn.execute(_DOMINANT, params)]
 
     def threads(self, question_key: str, *, prompt_version: int, reader: MemoryReader) -> list[str]:
         reader.require_organisation()

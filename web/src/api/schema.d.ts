@@ -21972,8 +21972,9 @@ export interface paths {
         };
         /**
          * Get Memory Open Question
-         * @description One open knowledge question with its full history: every conversation behind it across signals prompt
-         *     versions (newest first, at most 200) with the prompt version that read it and its Conversation Topic, the
+         * @description One open knowledge question with its history: its most recent conversations across signals prompt versions
+         *     (newest first, at most 200; `question.conversations` is the full count) with the prompt version that read
+         *     each and its Conversation Topic, the
          *     Conversation Topics it recurs in, and the paraphrases it is merged with. Paraphrases are questions whose
          *     conversations share a dominant Conversation Topic and whose wording overlaps; `paraphrase_group` counts the
          *     whole group. Admin only; `404 question_not_found` for an unknown id.
