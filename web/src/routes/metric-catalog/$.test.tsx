@@ -1,6 +1,6 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { createMemoryHistory, RouterProvider } from '@tanstack/react-router'
-import { render, screen, waitFor } from '@testing-library/react'
+import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createApiClient } from '../../api/client'
@@ -11,6 +11,8 @@ const PAGE = '/metric-catalog/revenue/mrr'
 const DETAIL = 'GET /api/metrics/revenue%2Fmrr'
 const PREVIEW = 'GET /api/metric-approvals/revenue%2Fmrr/preview'
 const APPROVE = 'PUT /api/metric-approvals/revenue%2Fmrr'
+const WAITING = 'GET /api/metric-catalog/revenue%2Fmrr/waiting'
+const RESOLUTION = 'POST /api/semantic-feedback/fb1/resolution'
 
 type Handler = (req: Request) => Response | Promise<Response>
 const handlers = new Map<string, Handler>()
@@ -236,5 +238,35 @@ describe('Metric detail', () => {
     expect(await screen.findByText('q1')).toBeVisible()
     expect(screen.queryByRole('link', { name: 'q1' })).toBeNull()
     expect(screen.queryByRole('link', { name: 'monthly-revenue' })).toBeNull()
+  })
+
+  it('lists what waits on the owner and resolves a report with a note', async () => {
+    handlers.set(WAITING, () =>
+      json({
+        metric_id: 'revenue/mrr',
+        owner_user_id: 'u1',
+        findings: [{ id: 'p1', title: 'Refunds excluded', address: null, created_at: null }],
+        reports: [{ id: 'fb1', question: 'Why zero?', comment: null, created_at: null }],
+      }),
+    )
+    handlers.set(RESOLUTION, () => json({ id: 'fb1', status: 'resolved', resolved_by: 'u1' }))
+    mount()
+
+    expect(await screen.findByRole('link', { name: /Refunds excluded/ })).toHaveAttribute(
+      'href',
+      '/admin/improvement/proposals/p1',
+    )
+    const dialog = await screen.findByRole('dialog', { name: /Resolve this report/ })
+    const row = screen.getAllByRole('button', { name: 'Resolve' }).find((b) => !dialog.contains(b))
+    if (!row) throw new Error('no Resolve button on the report row')
+    await userEvent.click(row)
+    await userEvent.type(within(dialog).getByRole('textbox'), 'Fixed the filter')
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Resolve' }))
+
+    await waitFor(() =>
+      expect(calls.find((c) => c.method === 'POST')?.body).toEqual({
+        resolution_note: 'Fixed the filter',
+      }),
+    )
   })
 })

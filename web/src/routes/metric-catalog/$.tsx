@@ -14,6 +14,7 @@ import { certificationApi } from '../../features/metrics/certificationApi'
 import { RequestCertification } from '../../features/metrics/RequestCertification'
 import { StateBadge, metricTitle } from '../../features/metrics/columns'
 import { DefinitionSection } from '../../features/metrics/DefinitionSection'
+import { WaitingSection } from '../../features/metrics/WaitingSection'
 import { LeaveGuard } from '../../features/metrics/LeaveGuard'
 import type { MetricRow } from '../../features/metrics/types'
 import { chatSessionId } from '../../features/semantic-model-overview/links'
@@ -39,7 +40,22 @@ function MetricDetailRoute() {
     queryFn: () => client.detail(metricId),
   })
 
+  const waiting = useQuery({
+    queryKey: ['metrics', 'waiting', metricId],
+    queryFn: () => client.waiting(metricId),
+  })
+  const waitingCount = waiting.data ? waiting.data.findings.length + waiting.data.reports.length : 0
+
   const sections = (row: MetricRow): DetailSection[] => [
+    ...(waiting.data && waitingCount > 0
+      ? [
+          {
+            id: 'waiting',
+            title: `Waiting on you (${waitingCount})`,
+            body: <WaitingSection waiting={waiting.data} client={client} toast={toast} />,
+          },
+        ]
+      : []),
     { id: 'definition', title: 'Definition', body: <DefinitionSection row={row} /> },
     {
       id: 'approval',
