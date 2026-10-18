@@ -809,7 +809,7 @@ def test_da_login_sends_password(monkeypatch):
         )
 
     monkeypatch.setattr(auth_mod, "api_post", fake_post, raising=False)
-    monkeypatch.setenv("AGNES_SERVER", "http://example.test")
+    monkeypatch.setenv("AGNES_SERVER", "https://example.test")
 
     runner = CliRunner()
     # Provide email and password via stdin (typer prompts). --password selects
