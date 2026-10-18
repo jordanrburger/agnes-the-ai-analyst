@@ -238,14 +238,15 @@ extension ChatModel {
     }
   }
 
-  func applyHistoryResult(_ result: JSONValue, key: String) {
-    guard let info = ChatRecordDecoder.decodeHistoryResult(result) else { return }
+  @discardableResult
+  func applyHistoryResult(_ result: JSONValue, key: String) -> Bool {
+    guard let info = ChatRecordDecoder.decodeHistoryResult(result) else { return false }
     // `decodeHistoryResult` happily decodes a `result` object with no
     // `messages` field at all into `messages: []`, which would otherwise
     // wipe every persisted row and the truncation marker.
     guard result["messages"]?.arrayValue != nil else {
       appendActivity("History result carried no messages.", raw: result, key: key)
-      return
+      return false
     }
     // `decodeSession` defaults a missing/null `state` to `"active"`, so
     // applying `info.isArchived` unconditionally would clear a legitimate
@@ -266,7 +267,9 @@ extension ChatModel {
     if let seq = info.agentPostSeq {
       mutate(key) { $0.agentPostSeq = seq }
     }
+    noteSnapshot()
     evaluateReadAck()
+    return true
   }
 
   /// Persisted messages replace persisted items; local items that never got

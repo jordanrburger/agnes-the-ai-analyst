@@ -98,20 +98,37 @@ extension ChatModel {
     else { return }
     if let known = currentState.agentPostSeq, known >= railSeq { return }
     if let attempted = reconciledRailSeq[sessionID], attempted >= railSeq { return }
-    reconciledRailSeq[sessionID] = railSeq
     let opID = nextOpID()
     pending.watermark = opID
+    watermarkAttempt = (sessionID, railSeq)
     do {
       try await controller.send(.historyPage(opID: opID, before: nil, limit: Self.historyPageLimit))
     } catch {
-      pending.watermark = nil
+      if pending.watermark == opID {
+        pending.watermark = nil
+        watermarkAttempt = nil
+      }
     }
   }
 
   public func setTranscriptBottomVisible(_ visible: Bool) {
     guard isTranscriptBottomVisible != visible else { return }
     isTranscriptBottomVisible = visible
+    visibleGeneration = visible ? snapshotGeneration : nil
     evaluateReadAck()
+  }
+
+  public func reportTranscriptBottomVisible(generation: Int) {
+    guard generation == snapshotGeneration else { return }
+    isTranscriptBottomVisible = true
+    visibleGeneration = generation
+    evaluateReadAck()
+  }
+
+  func noteSnapshot() {
+    snapshotGeneration += 1
+    isTranscriptBottomVisible = false
+    visibleGeneration = nil
   }
 
   public func setWindowKey(_ key: Bool) {
@@ -125,7 +142,8 @@ extension ChatModel {
     let state = state(for: sessionID)
     guard
       let seq = ReadAckPolicy.seqToAcknowledge(
-        snapshotSeq: state.agentPostSeq, newestVisible: isTranscriptBottomVisible,
+        snapshotSeq: state.agentPostSeq,
+        newestVisible: isTranscriptBottomVisible && visibleGeneration == snapshotGeneration,
         windowKey: isWindowKey, alreadyAcknowledged: acknowledgedSeq[sessionID])
     else { return }
     acknowledgedSeq[sessionID] = seq

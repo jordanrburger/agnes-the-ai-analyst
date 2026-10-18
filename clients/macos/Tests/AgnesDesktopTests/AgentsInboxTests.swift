@@ -38,6 +38,14 @@ final class AgentConversationsTestCLI: AgnesCLIProviding, @unchecked Sendable {
   ) async throws -> ConversationPage { ConversationPage(rows: [], nextCursor: nil) }
   func listAgents(executable: URL) async throws -> [AgentRow] { [] }
   func commandAvailable(executable: URL, path: [String]) async throws -> Bool { available }
+  private var _notificationPages: [InboxSection: [NotificationItem]] = [:]
+  var notificationPages: [InboxSection: [NotificationItem]] {
+    get { lock.withLock { _notificationPages } }
+    set { lock.withLock { _notificationPages = newValue } }
+  }
+  func notifications(executable: URL, section: InboxSection, before: String?, limit: Int)
+    async throws -> NotificationPage
+  { NotificationPage(items: notificationPages[section] ?? [], nextCursor: nil) }
   func agentConversations(executable: URL) async throws -> [AgentConversationRow] {
     let text = lock.withLock { () -> String in
       _conversationCalls += 1
@@ -205,8 +213,12 @@ final class AgentsInboxTests: XCTestCase {
       #"{"type":"OP_RESULT","op_id":"\#(opID)","op":"history","ok":true,"result":{"state":"active","agent_id":"a1","messages":[{"id":"m1","role":"assistant","content":"hi"},{"id":"m2","role":"assistant","content":"news"}],"history_truncated":false,"agent_post_seq":9,"has_more":false,"before":null}}"#
     )
     await waitForRecords(3)
-    XCTAssertEqual(acks.map { $0.1 }, [5, 9])
     XCTAssertEqual(model.currentState.items.map(\.id), ["m1", "m2"])
+    XCTAssertEqual(acks.map { $0.1 }, [5], "the new post is not acknowledged before the view shows it")
+    model.reportTranscriptBottomVisible(generation: model.snapshotGeneration - 1)
+    XCTAssertEqual(acks.map { $0.1 }, [5], "a visibility report for an older snapshot does not count")
+    model.reportTranscriptBottomVisible(generation: model.snapshotGeneration)
+    XCTAssertEqual(acks.map { $0.1 }, [5, 9])
 
     XCTAssertNil(
       ReadAckPolicy.seqToAcknowledge(
@@ -286,6 +298,49 @@ final class AgentsInboxTests: XCTestCase {
     XCTAssertEqual(model.lastLaunch?.arguments, ["chat", "--session", "topic_1", "--jsonl"])
     model.reconcileSelectedConversation(with: [], listedAt: model.selectionTicket)
     XCTAssertNil(model.deletedElsewhereNotice, "nor a topic")
+  }
+
+  func testAFailedWatermarkFetchIsTriedAgain() async throws {
+    let hello = try fixtureLines("approval_allow")[0]
+    let session = #"{"type":"SESSION","op_id":null,"session_id":"s1","agent_id":"a1","agent_slug":"bot","state":"active","resumed":true,"messages":[],"history_truncated":false,"agent_post_seq":2}"#
+    await connect(hello: hello, session: session)
+
+    await model.reconcileWatermark(sessionID: "s1", railSeq: 4)
+    guard case .historyPage(let first, _, _) = try XCTUnwrap(lastCommand()) else {
+      return XCTFail("expected a history page")
+    }
+    runner.emitLine(
+      #"{"type":"CLI_ERROR","op_id":"\#(first)","op":"history","code":"transport_error","message":"down"}"#)
+    await waitForRecords(3)
+
+    await model.reconcileWatermark(sessionID: "s1", railSeq: 4)
+    guard case .historyPage(let second, _, _) = try XCTUnwrap(lastCommand()), second != first else {
+      return XCTFail("a failed fetch must not mark the post as reconciled")
+    }
+    runner.emitLine(
+      #"{"type":"OP_RESULT","op_id":"\#(second)","op":"history","ok":true,"result":{"state":"active"}}"#)
+    await waitForRecords(4)
+    await model.reconcileWatermark(sessionID: "s1", railSeq: 4)
+    guard case .historyPage(let third, _, _) = try XCTUnwrap(lastCommand()), third != second else {
+      return XCTFail("a result without messages is not a snapshot")
+    }
+  }
+
+  func testInboxSelectionStaysWithinTheOpenTab() async throws {
+    let cli = AgentConversationsTestCLI()
+    cli.notificationPages = [
+      .needsYou: [NotificationItem(id: "n1", kind: "k", title: "Review", needsYou: true)],
+      .updates: [NotificationItem(id: "u1", kind: "k", title: "Shared")],
+    ]
+    let inbox = InboxModel(cli: cli, probe: CLIFeatureProbe())
+    await inbox.load(.needsYou, executable: executable)
+    await inbox.load(.updates, executable: executable)
+    await inbox.open(try XCTUnwrap(inbox.rows(.needsYou).first), executable: executable)
+    XCTAssertEqual(inbox.selectedItem?.id, "n1")
+
+    inbox.section = .updates
+    XCTAssertNil(inbox.selectedItem, "an item of the other tab is never shown as selected")
+    XCTAssertNil(inbox.selectedID)
   }
 
   func testUnreadAggregatesTopicsButReadingMainLeavesTopicsUnread() throws {

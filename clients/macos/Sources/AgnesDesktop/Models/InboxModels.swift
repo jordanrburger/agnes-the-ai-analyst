@@ -146,7 +146,7 @@ public enum InboxRoute: Equatable, Sendable {
   }
 
   static func isRelativeInstancePath(_ url: String) -> Bool {
-    url.hasPrefix("/") && !url.hasPrefix("//") && !url.contains("\\")
+    WebLinkOpener.isSafeRelativePath(url)
   }
 }
 

@@ -48,6 +48,23 @@ final class WebLinkOpenerTests: XCTestCase {
       WebLinkOpener.url(webUrl: "https://agnes.example.com", path: "//evil.com"))
   }
 
+  func testHostilePathsNeverLeaveTheInstance() {
+    let hostile = [
+      "//evil.com/x", "/\\evil.com", "/\\\\evil.com", "/%2F%2Fevil.com", "/%2f%2fevil.com",
+      "/%5Cevil.com", "/a\\b", "/x\u{0000}y", "/x\ny", "/x y", "/\tevil", "/@evil.com",
+      "/x%40evil.com", "javascript:alert(1)", "https:evil.com", "/%E0%A4%A",
+    ]
+    for path in hostile {
+      XCTAssertNil(WebLinkOpener.url(webUrl: "https://agnes.example.com", path: path), path)
+      XCTAssertEqual(
+        InboxRoute.resolve(NotificationItem(id: "n", kind: "k", title: "t", url: path)), .none, path)
+    }
+    XCTAssertEqual(
+      WebLinkOpener.url(webUrl: "https://agnes.example.com:8443", path: "/inbox?x=a@b")?
+        .absoluteString,
+      "https://agnes.example.com:8443/inbox?x=a@b")
+  }
+
   func testAbsoluteURLAsPathIsRejected() {
     XCTAssertNil(
       WebLinkOpener.url(webUrl: "https://agnes.example.com", path: "https://evil.com"))

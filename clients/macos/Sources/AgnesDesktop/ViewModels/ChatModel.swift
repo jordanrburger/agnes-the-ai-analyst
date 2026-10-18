@@ -172,6 +172,9 @@ public final class ChatModel: ObservableObject {
   var cardExpiryTasks: [String: Task<Void, Never>] = [:]
   var acknowledgedSeq: [String: Int] = [:]
   var reconciledRailSeq: [String: Int] = [:]
+  var watermarkAttempt: (sessionID: String, railSeq: Int)?
+  @Published public internal(set) var snapshotGeneration = 0
+  var visibleGeneration: Int?
   public internal(set) var isTranscriptBottomVisible = false
   public internal(set) var isWindowKey = false
   public var onReadAckCandidate: (@MainActor (String, Int) -> Void)?
@@ -890,6 +893,7 @@ public final class ChatModel: ObservableObject {
     openAgentItemID = nil
     turnAgentItemID = nil
     sealedAgentItemIDs = []
+    watermarkAttempt = nil
     watchdog?.cancel()
     watchdog = nil
     for task in cardExpiryTasks.values { task.cancel() }
@@ -940,6 +944,7 @@ public final class ChatModel: ObservableObject {
     connectionError = nil
     sessionInfo = nil
     isTranscriptBottomVisible = false
+    visibleGeneration = nil
     // Spec 3.9: any earlier "deleted on the web" notice belongs to whatever
     // was open before this transition — every destination (a fresh
     // conversation, a resumed one, or the empty state) starts without it.
@@ -1109,6 +1114,7 @@ public final class ChatModel: ObservableObject {
       $0.earlierCursor = info.before
       $0.hasLoadedEarlier = false
     }
+    noteSnapshot()
     evaluateReadAck()
   }
 
@@ -1595,7 +1601,11 @@ public final class ChatModel: ObservableObject {
     }
     if let opID, pending.watermark == opID {
       pending.watermark = nil
-      applyHistoryResult(result, key: key)
+      let attempt = watermarkAttempt
+      watermarkAttempt = nil
+      if applyHistoryResult(result, key: key), let attempt {
+        reconciledRailSeq[attempt.sessionID] = attempt.railSeq
+      }
       return
     }
     if let opID, let requestID = pending.cardOps.removeValue(forKey: opID) {
@@ -1628,7 +1638,10 @@ public final class ChatModel: ObservableObject {
     if let opID = error.opID, pending.upload == opID { pending.upload = nil }
     if let opID = error.opID, pending.history == opID { pending.history = nil }
     if let opID = error.opID, pending.earlier == opID { pending.earlier = nil }
-    if let opID = error.opID, pending.watermark == opID { pending.watermark = nil }
+    if let opID = error.opID, pending.watermark == opID {
+      pending.watermark = nil
+      watermarkAttempt = nil
+    }
     if let opID = error.opID, let requestID = pending.cardOps.removeValue(forKey: opID) {
       applyCardOpError(error, requestID: requestID, key: key)
     }

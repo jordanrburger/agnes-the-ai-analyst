@@ -9,8 +9,29 @@ public enum WebLinkOpener {
     guard let webUrl, let base = URL(string: webUrl),
       base.scheme == "https" || base.scheme == "http"
     else { return nil }
-    guard path.hasPrefix("/"), !path.hasPrefix("//") else { return nil }
-    return URL(string: path, relativeTo: base)?.absoluteURL
+    guard isSafeRelativePath(path), let host = base.host, !host.isEmpty,
+      let url = URL(string: path, relativeTo: base)?.absoluteURL,
+      url.scheme == base.scheme, url.host == host, url.port == base.port,
+      url.user == nil, url.password == nil
+    else { return nil }
+    return url
+  }
+
+  public static func isSafeRelativePath(_ path: String) -> Bool {
+    guard isSafeShape(path) else { return false }
+    let routed = path.prefix { $0 != "?" && $0 != "#" }
+    guard let decoded = String(routed).removingPercentEncoding else { return false }
+    return isSafeShape(decoded) && !routed.contains("@") && !decoded.contains("@")
+  }
+
+  private static func isSafeShape(_ path: String) -> Bool {
+    let scalars = Array(path.unicodeScalars)
+    guard scalars.count >= 1, scalars[0] == "/" else { return false }
+    if scalars.count > 1, scalars[1] == "/" || scalars[1] == "\\" { return false }
+    return !scalars.contains { scalar in
+      scalar == "\\" || CharacterSet.controlCharacters.contains(scalar)
+        || CharacterSet.whitespacesAndNewlines.contains(scalar)
+    }
   }
 
   /// `opener` is a seam, not a production knob: every caller uses the

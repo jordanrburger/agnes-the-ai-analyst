@@ -6,7 +6,14 @@ public final class InboxModel: ObservableObject {
 
   @Published public private(set) var counts: NotificationCounts?
   @Published public private(set) var availability: CLIFeatureAvailability = .unknown
-  @Published public var section: InboxSection = .needsYou
+  @Published public var section: InboxSection = .needsYou {
+    didSet {
+      guard oldValue != section, let selectedID,
+        !rows(section).contains(where: { $0.id == selectedID })
+      else { return }
+      self.selectedID = nil
+    }
+  }
   @Published public private(set) var items: [InboxSection: [NotificationItem]] = [:]
   @Published public private(set) var nextCursor: [InboxSection: String] = [:]
   @Published public private(set) var loadedSections: Set<InboxSection> = []
@@ -41,7 +48,7 @@ public final class InboxModel: ObservableObject {
 
   public var selectedItem: NotificationItem? {
     guard let selectedID else { return nil }
-    return InboxSection.allCases.lazy.compactMap { self.rows($0).first { $0.id == selectedID } }.first
+    return rows(section).first { $0.id == selectedID }
   }
 
   public func count(for section: InboxSection) -> Int? {

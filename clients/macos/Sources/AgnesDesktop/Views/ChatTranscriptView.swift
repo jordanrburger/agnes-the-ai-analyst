@@ -67,6 +67,13 @@ struct ChatTranscriptView: View {
       }
       .defaultScrollAnchor(.bottom)
       .id(model.selectedConversationID)
+      .onChange(of: model.snapshotGeneration) { _, generation in
+        guard isPinnedToBottom else { return }
+        Task { @MainActor in
+          proxy.scrollTo(Self.bottomAnchor, anchor: .bottom)
+          model.reportTranscriptBottomVisible(generation: generation)
+        }
+      }
       .onChange(of: model.isLoadingEarlier) { wasLoading, isLoading in
         guard wasLoading, !isLoading, let anchor = earlierAnchor else { return }
         earlierAnchor = nil
