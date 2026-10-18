@@ -979,6 +979,7 @@ class LiveSession:
     #: turn-targeted cancel and the one-delegation-per-turn budget key on the
     #: head; emptied whenever the runner is replaced (``_install_runner``).
     turns_undone: deque[str] = field(default_factory=deque)
+    completed_turn_seen: bool = False
     owner_generation: int | None = None
     owner_renewed_at: float = 0.0
     durable_turns: set[str] = field(default_factory=set)
@@ -2119,6 +2120,8 @@ class ChatManager:
         error the turn itself reported.
         """
         turn_id = turn_id if turn_id is not None else _executing_turn_id(live)
+        if frame.get("type") == "done":
+            live.completed_turn_seen = True
         self._end_standing_capture(live.chat_id, turn_id)
         # Taken off the session BEFORE the span bookkeeping, which returns
         # early when there is no span to end: a run whose span never opened
@@ -3250,11 +3253,12 @@ class ChatManager:
                 if not time_due and (live is not None or session.sandbox_id is not None):
                     time_due = (datetime.now(UTC) - started).total_seconds() > seconds_cap
             tools_due = False
-            if live is not None and live.tool_set_fingerprint is not None:
+            if live is not None:
                 current_tools = _current_tool_fingerprint()
                 tools_due = (
                     current_tools is not None
                     and live.tool_set_fingerprint != current_tools
+                    and (live.tool_set_fingerprint is not None or live.completed_turn_seen)
                     and bool(live.sinks)
                     and not live.turns_undone
                 )
