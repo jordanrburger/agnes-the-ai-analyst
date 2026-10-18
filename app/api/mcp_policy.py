@@ -222,8 +222,12 @@ def agent_sign_in_modes(agent_id: Optional[str]) -> Optional[dict[str, str]]:
         return {}
     from src.repositories import RequiresPostgresBackend, agent_connection_sign_ins_repo
 
+    from src.request_memo import memoized
+
     try:
-        return agent_connection_sign_ins_repo().modes_for_agent(str(agent_id))
+        return memoized(
+            ("sign_in_modes", str(agent_id)), lambda: agent_connection_sign_ins_repo().modes_for_agent(str(agent_id))
+        )
     except RequiresPostgresBackend:
         return {}
     except Exception:
@@ -536,8 +540,12 @@ def agent_tool_policy(agent_id: Optional[str]) -> Optional[dict[str, dict[str, A
         return None
     from src.repositories import RequiresPostgresBackend, agent_action_policy_repo
 
+    from src.request_memo import memoized
+
     try:
-        policy = agent_action_policy_repo().policy_for_agent(str(agent_id))
+        policy = memoized(
+            ("action_policy", str(agent_id)), lambda: agent_action_policy_repo().policy_for_agent(str(agent_id))
+        )
     except RequiresPostgresBackend:
         return None
     except Exception as exc:

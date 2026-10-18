@@ -142,7 +142,9 @@ def _user_group_ids(user_id: str, conn: Optional[duckdb.DuckDBPyConnection] = No
         from src.repositories.user_group_members import UserGroupMembersRepository
 
         return set(UserGroupMembersRepository(conn).list_groups_for_user(user_id))
-    return set(user_group_members_repo().list_groups_for_user(user_id))
+    from src.request_memo import memoized
+
+    return set(memoized(("group_ids", user_id), lambda: set(user_group_members_repo().list_groups_for_user(user_id))))
 
 
 def _reaches_everyone_scope(user_id: str, conn: Optional[duckdb.DuckDBPyConnection] = None) -> bool:
@@ -167,7 +169,9 @@ def _reaches_everyone_scope(user_id: str, conn: Optional[duckdb.DuckDBPyConnecti
         # drops the argument. Skip the lookup rather than spend a query on a
         # value nothing reads.
         return True
-    row = users_repo().get_by_id(user_id)
+    from src.request_memo import memoized
+
+    row = memoized(("user_row", user_id), lambda: users_repo().get_by_id(user_id))
     if not row:
         return True
     from app.auth.system_users import is_check_runner

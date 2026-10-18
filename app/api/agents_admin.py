@@ -72,6 +72,7 @@ from src.repositories import (
     use_pg,
     users_repo,
 )
+from src.request_memo import prime, request_memo
 from src.sharepoint_access.disclosure import agent_sharepoint_collections, agent_sharepoint_collections_for
 from src.sharepoint_access.manifest import readable_agent_memories, reader_scopes
 from src.sharepoint_access.scope import read_scope_for_request
@@ -1078,6 +1079,11 @@ def list_agents(
 
 
 def _agent_rows(user: dict, *, runnable: bool = False) -> list[dict[str, Any]]:
+    with request_memo():
+        return _agent_rows_in_request(user, runnable)
+
+
+def _agent_rows_in_request(user: dict, runnable: bool) -> list[dict[str, Any]]:
     from app.api.agents_builder_shared import _granted_agent_ids
 
     repo = agents_repo()
@@ -1085,10 +1091,9 @@ def _agent_rows(user: dict, *, runnable: bool = False) -> list[dict[str, Any]]:
     rows: list[dict[str, Any]] = list(repo.list_for_user(uid))
     seen = {r["id"] for r in rows}
     granted_for_caller = _granted_agent_ids(uid)
+    granted_rows = repo.get_by_ids([a for a in granted_for_caller if a not in seen])
     for agent_id in granted_for_caller:
-        if agent_id in seen:
-            continue
-        row = repo.get_by_id(agent_id)
+        row = granted_rows.get(agent_id)
         if row and row.get("deleted_at") is None:
             rows.append(row)
             seen.add(agent_id)
@@ -1123,6 +1128,10 @@ def _agent_rows(user: dict, *, runnable: bool = False) -> list[dict[str, Any]]:
     auth = build_auth_context(user)
     modes_by_agent = _sign_in_modes_by_agent([r["id"] for r in rows])
     policies_by_agent = _action_policies_by_agent([r["id"] for r in rows])
+    for r in rows:
+        prime(("agent_row", r["id"]), r)
+        prime(("sign_in_modes", r["id"]), modes_by_agent.get(r["id"], {}))
+        prime(("action_policy", r["id"]), policies_by_agent.get(r["id"], {}))
     # ONE grant resolution for every shared card's "via <group>" line.
     shared_via = shared_via_by_agent(uid) if any(r.get("owner_user_id") != uid for r in rows) else {}
     caller_is_admin = is_user_admin(uid)
@@ -1459,9 +1468,8 @@ def list_agent_action_tools(
         raise RequiresPostgresBackend("agent action policies")
     agent = _load_agent(agent_id, user, conn, require_owner=True)
     from app.api.agent_tool_approvals import _reachable_passthrough_tools
-    from src.wallet.access_classify import without_purchased
-
     from app.api.mcp_policy import uses_personal_login
+    from src.wallet.access_classify import without_purchased
 
     sources = {s["id"]: s for s in without_purchased(mcp_sources_repo().list_all(enabled_only=True))}
     tools = []
