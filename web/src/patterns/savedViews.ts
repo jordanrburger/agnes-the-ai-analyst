@@ -66,12 +66,13 @@ function writeViews<S, D>(
 
 export function useSavedViews<S, D>(config: SavedViewsConfig<S, D>) {
   const [views, setViews] = useState<SavedView<S, D>[]>(() => readViews(config))
-  const latest = useRef(views)
+  const unsaved = useRef<SavedView<S, D>[] | null>(null)
   const commit = (change: (current: SavedView<S, D>[]) => SavedView<S, D>[]): boolean => {
-    const next = change(latest.current)
-    latest.current = next
+    const next = change(unsaved.current ?? readViews(config))
     setViews(next)
-    return writeViews(config, next)
+    const stored = writeViews(config, next)
+    unsaved.current = stored ? null : next
+    return stored
   }
   return {
     views,

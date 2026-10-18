@@ -55,6 +55,15 @@ describe('useSavedViews', () => {
     refuse.mockRestore()
   })
 
+  it('adds to views another tab saved meanwhile instead of overwriting them', () => {
+    const tabA = renderHook(() => useSavedViews(CONFIG))
+    const tabB = renderHook(() => useSavedViews(CONFIG))
+    act(() => void tabA.result.current.create({ name: 'Mine' }, {}, { group: false }))
+    act(() => void tabB.result.current.create({ name: 'Team' }, {}, { group: false }))
+    const reloaded = renderHook(() => useSavedViews(CONFIG))
+    expect(reloaded.result.current.views.map((v) => v.name)).toEqual(['Mine', 'Team'])
+  })
+
   it('updates, removes and restores a view at its old position', () => {
     const { result } = renderHook(() => useSavedViews(CONFIG))
     let a = ''
