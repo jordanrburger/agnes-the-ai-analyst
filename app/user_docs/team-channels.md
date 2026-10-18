@@ -57,7 +57,7 @@ The agent answers one question at a time in a thread. While it works the thread 
 
 Open [New channel](/channels/new), choose the agent, name the channel and tick the data it may use. Only agents you may run and whose owner allows channels are offered, and only data both you and the agent can read, without row-level or per-document restrictions. The data cannot be changed afterwards: for different data, create a new channel.
 
-In a private conversation with one of your own agents, **Schedules** in the conversation's header opens that agent's schedules.
+In a private conversation with one of your own agents, choose the agent's name in the header to open the agent panel; its **Schedules** tab lists that agent's schedules.
 
 A channel's **Settings** page, opened from the channel, lists its members and the fixed data. Owners and managers add people by email, remove them, rename the channel and archive it; only owners change a role or erase the channel. Anyone can leave a channel from there; the last owner has to name another owner first.
 

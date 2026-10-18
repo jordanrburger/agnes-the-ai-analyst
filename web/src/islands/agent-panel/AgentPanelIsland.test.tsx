@@ -1,7 +1,10 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { act, render, screen } from '@testing-library/react'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import userEvent from '@testing-library/user-event'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { createApiClient } from '../../api/client'
 import type { AgentPanel, AgentPanelApi } from '../../features/agent-panel/api'
+import { agentSchedulesApi } from '../../features/agent-schedules/api'
 import { ApiError } from '../../api/errors'
 import { AgentPanelIsland } from './AgentPanelIsland'
 import { CLOSE, CONTEXT, OPEN, SHOWN } from './events'
@@ -33,7 +36,13 @@ function setup(get: AgentPanelApi['get']) {
   document.addEventListener(SHOWN, (e) => shown.push((e as CustomEvent).detail))
   render(
     <QueryClientProvider client={client}>
-      <AgentPanelIsland mount={mount} api={{ get }} />
+      <AgentPanelIsland
+        mount={mount}
+        api={{
+          panel: { get },
+          schedules: agentSchedulesApi(createApiClient('', 'http://localhost')),
+        }}
+      />
     </QueryClientProvider>,
   )
   return { mount, shown }
@@ -44,7 +53,60 @@ const open = (agentId = 'a1') =>
     document.dispatchEvent(new CustomEvent(OPEN, { detail: { agentId } }))
   })
 
+const calls: { method: string; path: string; body: unknown }[] = []
+const MORNING = {
+  agent_id: 'a1',
+  agent_initials: 'PD',
+  agent_is_draft: false,
+  agent_kind: 'named',
+  agent_name: 'Pipeline digest',
+  agent_slug: 'pipeline-digest',
+  attention_count: 0,
+  attention_run_ids: [],
+  connection_issues: [],
+  enabled: true,
+  id: 's1',
+  last_dispatch_status: null,
+  last_job_id: null,
+  last_run: null,
+  last_run_at: null,
+  name: 'Morning digest',
+  next_run_at: null,
+  prompt: 'Summarize',
+  run_count: 0,
+  schedule: 'daily 07:00',
+  schedule_label: 'Every day at 07:00 UTC',
+}
+
+function json(body: unknown, status = 200) {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { 'Content-Type': 'application/json' },
+  })
+}
+
+beforeEach(() => {
+  calls.length = 0
+  vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+    const req = new Request(input, init)
+    const url = new URL(req.url)
+    const text = await req.clone().text()
+    calls.push({ method: req.method, path: url.pathname, body: text ? JSON.parse(text) : null })
+    if (req.method === 'GET' && url.pathname === '/api/v1/agent-schedules')
+      return json({
+        data: [MORNING, { ...MORNING, id: 's9', agent_id: 'other', name: 'Not this agent' }],
+        runs_available: true,
+        attention_total: 0,
+        lapsed_connections: [],
+      })
+    if (req.method === 'PATCH') return json({ ...MORNING, enabled: false })
+    if (req.method === 'POST') return json({ run_id: null }, 202)
+    return json({ detail: 'unhandled' }, 500)
+  })
+})
+
 afterEach(() => {
+  vi.unstubAllGlobals()
   document.body.innerHTML = ''
 })
 
@@ -119,5 +181,42 @@ describe('AgentPanelIsland', () => {
     open()
     await screen.findByText('Digests the pipeline')
     expect(get).toHaveBeenCalledTimes(2)
+  })
+
+  it('lets the owner switch a schedule off and run it now, only for this agent', async () => {
+    setup(vi.fn().mockResolvedValue({ ...base, tabs: ['about', 'schedules'] }))
+    open()
+    await userEvent.click(await screen.findByRole('radio', { name: 'Schedules' }))
+    expect(await screen.findByText('Morning digest')).toBeTruthy()
+    expect(screen.queryByText('Not this agent')).toBeNull()
+    await userEvent.click(screen.getByRole('switch', { name: 'Morning digest is on' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Run now' }))
+    await vi.waitFor(() => {
+      expect(calls.map((c) => `${c.method} ${c.path}`)).toEqual(
+        expect.arrayContaining([
+          'PATCH /api/v1/agents/pipeline-digest/schedules/s1',
+          'POST /api/v1/agents/pipeline-digest/schedules/s1/runs',
+        ]),
+      )
+    })
+    expect(calls.find((c) => c.method === 'PATCH')?.body).toEqual({ enabled: false })
+  })
+
+  it('offers a recipient no Schedules tab', async () => {
+    setup(
+      vi.fn().mockResolvedValue({
+        ...base,
+        relation: 'recipient',
+        can_manage: false,
+        builder_path: null,
+        channels: [],
+        other_channel_count: 0,
+        tabs: ['about'],
+      }),
+    )
+    open()
+    await screen.findByText('Shared by Dana Novak')
+    expect(screen.queryByRole('radio', { name: 'Schedules' })).toBeNull()
+    expect(calls.some((c) => c.path === '/api/v1/agent-schedules')).toBe(false)
   })
 })

@@ -33741,7 +33741,7 @@ export interface components {
             /** Slug */
             slug: string;
             /** Tabs */
-            tabs: "about"[];
+            tabs: ("about" | "schedules")[];
         };
         /** AgentPostBody */
         AgentPostBody: {

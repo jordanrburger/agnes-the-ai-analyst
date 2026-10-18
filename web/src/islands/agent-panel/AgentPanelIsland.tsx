@@ -7,7 +7,9 @@ import {
   type AgentPanelApi,
   type PanelTab,
 } from '../../features/agent-panel/api'
+import { SchedulesTab } from '../../features/agent-panel/SchedulesTab'
 import { TAB_LABEL } from '../../features/agent-panel/model'
+import type { AgentSchedulesApi } from '../../features/agent-schedules/api'
 import { AboutTab } from './AboutTab'
 import {
   CLOSE,
@@ -23,7 +25,12 @@ import {
 
 const FALLBACK_TABS: PanelTab[] = ['about']
 
-export function AgentPanelIsland({ mount, api }: { mount: HTMLElement; api: AgentPanelApi }) {
+export interface PanelApis {
+  panel: AgentPanelApi
+  schedules: AgentSchedulesApi
+}
+
+export function AgentPanelIsland({ mount, api }: { mount: HTMLElement; api: PanelApis }) {
   const [target, setTarget] = useState<PanelTarget | null>(null)
   const returnFocus = useRef<HTMLElement | null>(null)
   const phone = useNarrow()
@@ -86,12 +93,12 @@ function PanelBody({
   docked,
   onClose,
 }: {
-  api: AgentPanelApi
+  api: PanelApis
   target: PanelTarget
   docked: boolean
   onClose: () => void
 }) {
-  const query = useAgentPanelData(api, target.agentId)
+  const query = useAgentPanelData(api.panel, target.agentId)
   const tabs = query.data?.tabs ?? FALLBACK_TABS
   const [chosen, setChosen] = useState<string | undefined>(target.tab)
   const tab = tabs.find((t) => t === chosen) ?? tabs[0]
@@ -111,7 +118,7 @@ function PanelBody({
         items: tabs.map((t) => ({ value: t, label: TAB_LABEL[t] })),
       }}
     >
-      <Body query={query} tab={tab ?? 'about'} />
+      <Body query={query} tab={tab ?? 'about'} schedules={api.schedules} />
     </SidePanel>
   )
   return docked ? <div className="agent-panel-frame">{panel}</div> : panel
@@ -120,9 +127,11 @@ function PanelBody({
 function Body({
   query,
   tab,
+  schedules,
 }: {
   query: { data?: AgentPanel; isPending: boolean; error: Error | null }
   tab: PanelTab
+  schedules: AgentSchedulesApi
 }) {
   if (query.isPending) return <StateView state="loading" message="Loading the agent…" />
   if (query.error || !query.data) {
@@ -136,5 +145,6 @@ function Body({
       />
     )
   }
-  return tab === 'about' ? <AboutTab panel={query.data} /> : null
+  if (tab === 'schedules') return <SchedulesTab api={schedules} agentId={query.data.agent_id} />
+  return <AboutTab panel={query.data} />
 }
