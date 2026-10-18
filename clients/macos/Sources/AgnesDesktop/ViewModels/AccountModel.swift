@@ -17,6 +17,8 @@ public final class AccountModel: ObservableObject {
   @Published public private(set) var state: State = .unknown
   @Published public private(set) var cliVersion: AgnesCLIVersion?
   @Published public private(set) var isBusy = false
+  @Published public private(set) var statusReport: CLIStatusReport?
+  private var statusReportWorkspace: WorkspaceKey?
 
   /// Called exactly once per observed change of `(account_id, instance_id)`,
   /// before anything refreshes, so caches can be dropped (spec 3.9).
@@ -54,6 +56,11 @@ public final class AccountModel: ObservableObject {
   public var workspaceKey: WorkspaceKey? { lastWorkspaceKey }
 
   public var webUrl: String? { identity?.instance.webUrl }
+
+  public var instanceHost: String? {
+    let candidates = [statusReport?.apiUrl, identity?.instance.webUrl]
+    return candidates.lazy.compactMap { $0.flatMap(URL.init(string:))?.host }.first
+  }
 
   private let cli: any AgnesCLIProviding
   private var lastWorkspaceKey: WorkspaceKey?
@@ -127,6 +134,10 @@ public final class AccountModel: ObservableObject {
       if !wasSignedIn {
         onSignedIn?()
       }
+      if statusReportWorkspace != key {
+        statusReportWorkspace = key
+        loadStatusReport(for: key, executable: executable)
+      }
     } catch {
       if handle(error) { return }
       if (error as? AgnesCLIError)?.isCommandUnavailable == true {
@@ -197,9 +208,43 @@ public final class AccountModel: ObservableObject {
     await performRefresh(executable: executable)
   }
 
+  private func loadStatusReport(for key: WorkspaceKey, executable: URL) {
+    let cli = self.cli
+    Task { [weak self] in
+      let report = try? await cli.status(executable: executable)
+      guard let self, self.lastWorkspaceKey == key, let report else { return }
+      self.statusReport = report
+    }
+  }
+
+  public func checkConnection(executable: URL) async -> ConnectionCheck {
+    let clock = ContinuousClock()
+    var status: Result<Void, ConnectionCheckFailure> = .success(())
+    var whoami: Result<Void, ConnectionCheckFailure> = .success(())
+    let statusStart = clock.now
+    do {
+      statusReport = try await cli.status(executable: executable)
+    } catch {
+      status = .failure(ConnectionCheckFailure(message: error.localizedDescription))
+    }
+    let statusDuration = clock.now - statusStart
+    let whoamiStart = clock.now
+    do {
+      _ = try await cli.whoami(executable: executable)
+    } catch {
+      whoami = .failure(ConnectionCheckFailure(message: error.localizedDescription))
+    }
+    let whoamiDuration = clock.now - whoamiStart
+    return ConnectionCheck(
+      status: status, statusDuration: statusDuration, whoami: whoami,
+      whoamiDuration: whoamiDuration)
+  }
+
   private func announceWorkspaceIfChanged(_ key: WorkspaceKey?) {
     guard key != lastWorkspaceKey else { return }
     lastWorkspaceKey = key
+    statusReport = nil
+    statusReportWorkspace = nil
     onWorkspaceChanged?(key)
   }
 
@@ -216,4 +261,15 @@ public final class AccountModel: ObservableObject {
   func onWorkspaceChangedForTesting(_ key: WorkspaceKey?) {
     announceWorkspaceIfChanged(key)
   }
+}
+
+public struct ConnectionCheck: Sendable {
+  public let status: Result<Void, ConnectionCheckFailure>
+  public let statusDuration: Duration
+  public let whoami: Result<Void, ConnectionCheckFailure>
+  public let whoamiDuration: Duration
+}
+
+public struct ConnectionCheckFailure: Error, Sendable {
+  public let message: String
 }

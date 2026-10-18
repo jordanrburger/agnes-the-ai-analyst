@@ -62,6 +62,16 @@ public final class ChatsBrowseModel: ObservableObject {
   /// call, no error — and no longer holds `isMutating`.
   private var workspaceEpoch = 0
 
+  private struct LoadKey: Equatable {
+    let epoch: Int
+    let executable: URL
+    let showsArchived: Bool
+  }
+
+  private let loads = OwnedLoad<LoadKey>()
+
+  public var lastLoadedAt: Date? { loads.lastCompletedAt }
+
   public init(cli: any AgnesCLIProviding = AgnesCLIClient()) {
     self.cli = cli
   }
@@ -103,6 +113,30 @@ public final class ChatsBrowseModel: ObservableObject {
   public var hasMoreRows: Bool { nextCursor != nil }
 
   public func refresh(executable: URL) async {
+    await loads.run(loadKey(executable), mode: .replace) {
+      await self.performRefresh(executable: executable)
+    }
+  }
+
+  public func ensureLoaded(executable: URL) async {
+    await loads.run(
+      loadKey(executable), mode: .ensure(maxAge: RefreshCoordinator.visibleRefreshInterval)
+    ) {
+      await self.performRefresh(executable: executable)
+    }
+  }
+
+  public func refreshSharingInFlight(executable: URL) async {
+    await loads.run(loadKey(executable), mode: .share) {
+      await self.performRefresh(executable: executable)
+    }
+  }
+
+  private func loadKey(_ executable: URL) -> LoadKey {
+    LoadKey(epoch: workspaceEpoch, executable: executable, showsArchived: showsArchived)
+  }
+
+  private func performRefresh(executable: URL) async -> Bool {
     latestRefreshSequence += 1
     let sequence = latestRefreshSequence
     releaseLoadMore()
@@ -113,7 +147,7 @@ public final class ChatsBrowseModel: ObservableObject {
     do {
       let page = try await cli.listChatSessionsPage(
         executable: executable, scope: scope, limit: Self.pageSize, cursor: nil)
-      guard sequence == latestRefreshSequence else { return }
+      guard sequence == latestRefreshSequence else { return false }
       // Belt-and-suspenders on top of the server's own `--archived`/`--all`
       // filter: a row that does not actually match the requested filter
       // (an older CLI that ignored the flag, say) is never shown as if it
@@ -122,9 +156,13 @@ public final class ChatsBrowseModel: ObservableObject {
       nextCursor = page.nextCursor
       errorMessage = nil
       needsCLIUpdate = false
+      return true
+    } catch is CancellationError {
+      return false
     } catch {
-      guard sequence == latestRefreshSequence else { return }
+      guard sequence == latestRefreshSequence else { return false }
       apply(error)
+      return false
     }
   }
 
@@ -150,6 +188,8 @@ public final class ChatsBrowseModel: ObservableObject {
       let newRows = page.rows.filter { ($0.archived == true) == requestedShowsArchived }
       rows += newRows
       nextCursor = page.nextCursor
+    } catch is CancellationError {
+      return
     } catch {
       guard sequence == latestRefreshSequence else { return }
       apply(error)
@@ -235,6 +275,7 @@ public final class ChatsBrowseModel: ObservableObject {
         executable: executable, conversationID: row.id, permanent: permanent)
       guard epoch == workspaceEpoch else { return }
       rows.removeAll { $0.id == row.id }
+      loads.markStale()
       onConversationDeleted?(row.id)
       errorMessage = nil
       needsCLIUpdate = false
@@ -249,8 +290,14 @@ public final class ChatsBrowseModel: ObservableObject {
     isLoadingMore = false
   }
 
+  public func cancelLoads() {
+    loads.cancel()
+  }
+
   public func invalidate() {
+    cancelLoads()
     latestRefreshSequence += 1
+    isLoading = false
     workspaceEpoch += 1
     // The previous workspace's in-flight mutation no longer owns the lock.
     isMutating = false
@@ -288,6 +335,7 @@ public final class ChatsBrowseModel: ObservableObject {
       if let index = rows.firstIndex(where: { $0.id == updated.id }) {
         rows[index] = rows[index].merging(updated)
       }
+      loads.markStale()
       errorMessage = nil
       needsCLIUpdate = false
       return updated

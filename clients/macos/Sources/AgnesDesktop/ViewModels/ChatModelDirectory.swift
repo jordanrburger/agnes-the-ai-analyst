@@ -170,6 +170,8 @@ extension ChatModel {
       guard epoch == workspaceEpoch else { return }
       agentCards = cards
       agentCardsError = nil
+    } catch is CancellationError {
+      return
     } catch {
       guard epoch == workspaceEpoch else { return }
       agentCardsError = error.localizedDescription

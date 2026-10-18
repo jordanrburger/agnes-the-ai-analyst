@@ -336,6 +336,59 @@ final class LibraryBrowseModelTests: XCTestCase {
     XCTAssertFalse(model.isLoading)
   }
 
+  func testAViewCancelledMidLoadLeavesNoErrorAndTheLoadCompletesForTheNextAppearance()
+    async throws
+  {
+    let cli = ChatTestCLI()
+    cli.libraryListResult = .success(try Self.markerModel(credential: "loaded"))
+    let model = LibraryBrowseModel(cli: cli)
+
+    cli.blockNextLibraryList()
+    let appearance = Task { await model.ensureLoaded(executable: executable) }
+    await cli.waitUntilLibraryListIsBlocked()
+    appearance.cancel()
+    cli.resumeLibraryList()
+    await appearance.value
+
+    XCTAssertNil(model.errorMessage)
+    XCTAssertEqual(model.model?.generatedFor.credential, "loaded")
+    XCTAssertFalse(model.isLoading)
+
+    await model.ensureLoaded(executable: executable)
+    XCTAssertEqual(cli.libraryQueries.count, 1)
+  }
+
+  func testIdenticalLoadsCoalesceIntoOneCLICallAndAChangedQuerySupersedes() async throws {
+    let cli = ChatTestCLI()
+    cli.libraryListResultsQueue = [
+      .success(try Self.markerModel(credential: "first")),
+      .success(try Self.markerModel(credential: "second")),
+    ]
+    let model = LibraryBrowseModel(cli: cli)
+
+    cli.blockNextLibraryList()
+    let firstAppearance = Task { await model.ensureLoaded(executable: executable) }
+    await cli.waitUntilLibraryListIsBlocked()
+    let sweep = Task { await model.refreshSharingInFlight(executable: executable) }
+    let secondAppearance = Task { await model.ensureLoaded(executable: executable) }
+    for _ in 0..<20 { await Task.yield() }
+    XCTAssertEqual(cli.libraryQueries.count, 1)
+
+    model.searchTerm = "changed"
+    await model.ensureLoaded(executable: executable)
+    XCTAssertEqual(model.model?.generatedFor.credential, "second")
+
+    cli.resumeLibraryList()
+    await firstAppearance.value
+    await sweep.value
+    await secondAppearance.value
+
+    XCTAssertEqual(cli.libraryQueries.count, 2)
+    XCTAssertEqual(cli.libraryQueries.last?.query, "changed")
+    XCTAssertEqual(model.model?.generatedFor.credential, "second")
+    XCTAssertNil(model.errorMessage)
+  }
+
   /// A load failure (signed-out, network, server error — anything besides
   /// the missing-command state) must never be indistinguishable from a
   /// genuinely empty library.

@@ -749,6 +749,9 @@ final class ChatTestCLI: AgnesCLIProviding, @unchecked Sendable {
       await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
         lock.withLock { _libraryListContinuation = continuation }
       }
+      if Task.isCancelled {
+        throw AgnesCLIError.commandFailed(exitCode: 2, standardError: "KeyboardInterrupt")
+      }
     }
     if let queued { return try queued.get() }
     guard let result = libraryListResult else {

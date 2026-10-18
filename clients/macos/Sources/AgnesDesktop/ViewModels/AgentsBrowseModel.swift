@@ -34,6 +34,16 @@ public final class AgentsBrowseModel: ObservableObject {
   /// instead of racing the newer one for the last write.
   private var latestRefreshSequence = 0
 
+  private struct LoadKey: Equatable {
+    let epoch: Int
+    let executable: URL
+  }
+
+  private let loads = OwnedLoad<LoadKey>()
+  private var workspaceEpoch = 0
+
+  public var lastLoadedAt: Date? { loads.lastCompletedAt }
+
   public init(cli: any AgnesCLIProviding = AgnesCLIClient()) {
     self.cli = cli
   }
@@ -46,13 +56,37 @@ public final class AgentsBrowseModel: ObservableObject {
   /// no `next_cursor`; it always fetches the caller's entire agent roster
   /// in one call. There is no page to load more of.
   public func refresh(executable: URL) async {
+    await loads.run(loadKey(executable), mode: .replace) {
+      await self.performRefresh(executable: executable)
+    }
+  }
+
+  public func ensureLoaded(executable: URL) async {
+    await loads.run(
+      loadKey(executable), mode: .ensure(maxAge: RefreshCoordinator.visibleRefreshInterval)
+    ) {
+      await self.performRefresh(executable: executable)
+    }
+  }
+
+  public func refreshSharingInFlight(executable: URL) async {
+    await loads.run(loadKey(executable), mode: .share) {
+      await self.performRefresh(executable: executable)
+    }
+  }
+
+  private func loadKey(_ executable: URL) -> LoadKey {
+    LoadKey(epoch: workspaceEpoch, executable: executable)
+  }
+
+  private func performRefresh(executable: URL) async -> Bool {
     latestRefreshSequence += 1
     let sequence = latestRefreshSequence
     isLoading = true
     defer { if sequence == latestRefreshSequence { isLoading = false } }
     do {
       let cards = try await cli.agentCards(executable: executable)
-      guard sequence == latestRefreshSequence else { return }
+      guard sequence == latestRefreshSequence else { return false }
       ready = cards.filter { $0.status == .ready }
       // Spec principle 6: a status this build does not recognise is never
       // coerced into a known case — it lands in Drafts, rendered with its
@@ -60,9 +94,13 @@ public final class AgentsBrowseModel: ObservableObject {
       drafts = cards.filter { $0.status != .ready }
       errorMessage = nil
       needsCLIUpdate = false
+      return true
+    } catch is CancellationError {
+      return false
     } catch {
-      guard sequence == latestRefreshSequence else { return }
+      guard sequence == latestRefreshSequence else { return false }
       apply(error)
+      return false
     }
   }
 
@@ -71,8 +109,15 @@ public final class AgentsBrowseModel: ObservableObject {
   /// still-in-flight call, landing after this `invalidate()`, is discarded
   /// as superseded rather than published under the new workspace (spec 3.9:
   /// "a CLI configuration switch can never mix workspaces").
+  public func cancelLoads() {
+    loads.cancel()
+  }
+
   public func invalidate() {
+    cancelLoads()
+    workspaceEpoch += 1
     latestRefreshSequence += 1
+    isLoading = false
     ready = []
     drafts = []
     errorMessage = nil
