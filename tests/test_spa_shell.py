@@ -868,6 +868,15 @@ def test_route_entry_carries_its_stylesheets_so_a_hosted_page_can_load_them() ->
     assert "stylesheets" not in by_path["/admin/old"]
 
 
+
+def test_route_entry_marks_an_app_screen_so_the_inbox_keeps_it_out_of_its_pane() -> None:
+    screen = spa.SpaRoute(path="/agents", spa=True, app_screen=True)
+    plain = spa.SpaRoute(path="/inbox", spa=True)
+    boot = spa.build_bootstrap(PLAIN_USER, "tok", plain, [screen, plain])
+    by_path = {r["path"]: r for r in boot["routes"]}
+    assert by_path["/agents"]["app_screen"] is True
+    assert "app_screen" not in by_path["/inbox"]
+
 # ---------------------------------------------------------------- shell rendering
 
 
@@ -1405,7 +1414,10 @@ class TestDocumentationPageShell:
         ({"path": "/p", "spa": True, "chrome": "bare", "public": True, "admin": True}, "public route"),
         ({"path": "/p", "spa": True, "chrome": "app", "admin": False, "public": True}, "go together"),
         ({"path": "/p", "spa": True, "chrome": "bare", "admin": False}, "go together"),
-        ({"path": "/p", "spa": True, "chrome": "bare", "admin": False, "public": True, "redirect": "nope"}, "unknown redirect"),
+        (
+            {"path": "/p", "spa": True, "chrome": "bare", "admin": False, "public": True, "redirect": "nope"},
+            "unknown redirect",
+        ),
     ],
 )
 def test_public_route_rules(entry: dict, needle: str) -> None:
@@ -1459,8 +1471,57 @@ def test_support_parts_separate_blocks(monkeypatch: pytest.MonkeyPatch) -> None:
 
 @pytest.mark.parametrize(
     "href",
-    ["https://", "https:///evil", "https://a b.example", "https://a.example\\@evil", "http:evil.example", "ftp://a.example"],
+    [
+        "https://",
+        "https:///evil",
+        "https://a b.example",
+        "https://a.example\\@evil",
+        "http:evil.example",
+        "ftp://a.example",
+    ],
 )
 def test_support_parts_drop_malformed_links(monkeypatch: pytest.MonkeyPatch, href: str) -> None:
     monkeypatch.setattr(spa, "get_instance_support", lambda: f'<a href="{href}">x</a>')
     assert spa.support_parts() == [{"text": "x", "href": None}]
+
+
+@pytest.mark.parametrize(
+    ("path", "target"),
+    [
+        ("/agents/b93e4027", "/agents?open=b93e4027"),
+        ("/agents/close-checker?view=attention", "/agents?open=close-checker&view=attention"),
+        ("/agents/templates", "/agents?view=templates"),
+        ("/agents/templates/tpl_42", "/agents?view=templates&tpl=tpl_42"),
+        ("/agents/templates?category=finance", "/agents?view=templates&category=finance"),
+    ],
+)
+def test_an_agent_address_opens_it_beside_the_list(shared_app, path: str, target: str) -> None:
+    r = TestClient(shared_app).get(path, follow_redirects=False)
+    assert r.status_code == 307
+    assert r.headers["location"] == target
+
+
+@pytest.mark.parametrize(("path", "is_spa"), [("/agents/build", False), ("/agents/schedules", True)])
+def test_the_agents_sub_pages_are_not_agent_addresses(seeded_app_fresh, path: str, is_spa: bool) -> None:
+    token = seeded_app_fresh["analyst_token"]
+    r = seeded_app_fresh["client"].get(path, headers={"Authorization": f"Bearer {token}"}, follow_redirects=False)
+    assert r.status_code == 200
+    assert (_bootstrap(r) is not None) is is_spa
+
+
+def test_the_default_agents_builder_address_opens_chat(seeded_app_fresh) -> None:
+    from src.repositories import agents_repo
+
+    default = agents_repo().get_or_create_default("analyst1")
+    agents_repo().create(id="named-agent", owner_user_id="analyst1", name="Named", slug="named-agent")
+    token = seeded_app_fresh["analyst_token"]
+
+    def get(agent_id: str):
+        return seeded_app_fresh["client"].get(
+            f"/agents/build?open={agent_id}", headers={"Authorization": f"Bearer {token}"}, follow_redirects=False
+        )
+
+    r = get(default["id"])
+    assert r.status_code == 307
+    assert r.headers["location"] == "/chat"
+    assert get("named-agent").status_code == 200

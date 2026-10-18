@@ -65,7 +65,18 @@ user sees there, and when to send them.
   The old address `/corporate-memory` forwards to `/memory` (switch on) or
   to the Library's Memory band, and shows the Memory listing's empty state
   when no domain has anything for the user.
-- `/agents` — the agent builder: create a named, scoped agent over the
+- `/agents` — the user's agents as a list; picking one opens the
+  conversation with it beside the list. The *Needs you* view lists agents
+  with a scheduled run that failed, asked a question or is stuck; the
+  *Scheduled* view lists agents with schedules by their next run (Late, Due
+  now, Running now). Scheduled runs show up as cards in the agent's
+  conversation with one next step (Run again, Answer, Allow the tool it
+  needed, Run details). The agent's panel has a *Runs* tab: its schedules,
+  each with Run now, and its run history, filterable by schedule; a run opens
+  there with what happened and its transcript. A run stuck for over an hour
+  can be stopped on the agent or dismissed on the run. Run outcomes need the
+  Postgres app-state backend.
+- `/agents/build` — the agent builder: create a named, scoped agent over the
   user's own stack — identity, knowledge, capabilities, surfaces,
   schedules, boundaries. The model and other boundaries are admin-set
   (shown read-only); issuing a PAT for calling the agent as an API happens
@@ -75,15 +86,9 @@ user sees there, and when to send them.
   the phone number that reaches it, this month's usage) and *Instructions
   from artifact* (follow an artifact's latest version instead of the typed
   prompt; lists the artifact's Editors).
-- `/agents/schedules` — the second tab on `/agents`: every schedule the user
-  owns, across all of their agents, with when each next runs and how its
-  last run went. Opening a row shows that schedule's recent runs — what
-  each one concluded, what it cost, how long it took, and a link into the
-  conversation it produced. A failed run shows why it failed and has no
-  conversation to open (it never got that far). Schedules can be paused and
-  resumed here; editing and deleting them stays in the builder. Run
-  outcomes need the Postgres app-state backend — on an instance without it
-  the page says so rather than showing an empty column.
+- `/agents/schedules` — an old address that now opens `/agents`; there is
+  no separate schedules page. Editing and deleting schedules stays in the
+  builder.
 - `/home` — the landing hub. For a user whose workspace is not set up yet
   it walks through the install; once onboarded it is a shortcut hub.
 - `/artifacts` — every Artifact (self-contained HTML/Markdown

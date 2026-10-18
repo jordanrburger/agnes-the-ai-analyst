@@ -20930,6 +20930,17 @@
       },
       "ChatRow": {
         "properties": {
+          "agent_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Agent Id"
+          },
           "agent_initials": {
             "title": "Agent Initials",
             "type": "string"
@@ -86795,7 +86806,7 @@
   "info": {
     "description": "Self-hosted AI harness: governed data access, skills marketplace, corporate memory, and agent workspaces",
     "title": "AI Harness",
-    "version": "1.3.0"
+    "version": "1.6.0"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -89445,6 +89456,56 @@
       "get": {
         "description": "Agents \u2014 build a focused assistant out of the caller's own stack.\n\nTwo panes: a conversation that fills the configuration in\n(``POST /api/agents/{id}/builder/turn``) and the configuration itself,\nhand-editable throughout. Agents persist server-side in the ``agents``\nregistry behind ``/api/agents``.\n\nThe builder's ingredient lists are REAL and RBAC-scoped:\n``knowledge_sources_for`` resolves the caller's own data packages, memory\ndomains and artifact collections \u2014 the same list the builder assistant is\ngiven as its candidate set, so it can never offer access the picker does\nnot \u2014 and capabilities hydrate client-side from\n``/api/marketplace/items?tab=my`` (the caller's subscribed plugins).",
         "operationId": "agents_page_agents_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "text/html": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Agents Page",
+        "tags": [
+          "web"
+        ]
+      }
+    },
+    "/agents/build": {
+      "get": {
+        "description": "Agents \u2014 build a focused assistant out of the caller's own stack.\n\nTwo panes: a conversation that fills the configuration in\n(``POST /api/agents/{id}/builder/turn``) and the configuration itself,\nhand-editable throughout. Agents persist server-side in the ``agents``\nregistry behind ``/api/agents``.\n\nThe builder's ingredient lists are REAL and RBAC-scoped:\n``knowledge_sources_for`` resolves the caller's own data packages, memory\ndomains and artifact collections \u2014 the same list the builder assistant is\ngiven as its candidate set, so it can never offer access the picker does\nnot \u2014 and capabilities hydrate client-side from\n``/api/marketplace/items?tab=my`` (the caller's subscribed plugins).",
+        "operationId": "agents_page_agents_build_get",
         "parameters": [
           {
             "in": "header",
@@ -180508,7 +180569,6 @@
     },
     "/library/facets/{facet}": {
       "get": {
-        "description": "\"Search facets\" typeahead for one entity facet (client / industry /\noffering / document type) \u2014 the way to reach a value past the index's\nown top-`_LIBRARY_ENTITY_FACET_LIMIT` menu (round 3 of the 2026-09-03\nincident) without ever inlining the full vocabulary. Bounded, ranked by\ndocument count exactly like the menu itself, through the SAME\n`facet_top_values_for_collections` query.\n\nRBAC: the same boundary `/library` itself uses \u2014 every value returned is\nscoped to collections `accessible_collection_ids` says this caller can\nsee (`None` for an admin, meaning no filter), never the whole graph.\nAn unknown `facet` name is a 404: the four legal keys come from\n`_entity_facet_spec()`, the same source the index's own menu columns do,\nso this route can never offer a category the page does not have.\n\nPlain ``def``, not ``async def`` \u2014 purely blocking `graph_pg` /\n`accessible_collection_ids` DB work, zero ``await``s (Tier-1\nconvention, `tests/test_event_loop_offload_guard.py`).",
         "operationId": "library_facet_search_library_facets__facet__get",
         "parameters": [
           {

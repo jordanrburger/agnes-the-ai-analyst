@@ -20,9 +20,10 @@ const PANEL_MESSAGE = 'agnes:agent-panel'
 const PANEL_STATE_MESSAGE = 'agnes:agent-panel-state'
 const PANEL_READY_MESSAGE = 'agnes:agent-panel-ready'
 
-export function conversationSrc(agentId: string, sessionId?: string): string {
+export function conversationSrc(agentId: string, sessionId?: string, question?: string): string {
   const params = new URLSearchParams({ agent: agentId })
   if (sessionId) params.set('session', sessionId)
+  if (question) params.set('q', question)
   params.set('embedded', '1')
   return `/chat?${params.toString()}`
 }
@@ -31,6 +32,7 @@ export function ConversationPane({
   agentId,
   agentName,
   sessionId,
+  question,
   fullScreen,
   panelOpen,
   onPanel,
@@ -46,6 +48,7 @@ export function ConversationPane({
   agentId: string
   agentName: string
   sessionId?: string
+  question?: string
   fullScreen: boolean
   panelOpen: boolean
   onPanel: (open: boolean | 'toggle') => void
@@ -59,7 +62,10 @@ export function ConversationPane({
   onDelete?: () => void
 }) {
   const [unavailable, setUnavailable] = useState(false)
-  const [frame, setFrame] = useState(() => ({ src: conversationSrc(agentId, sessionId), epoch: 0 }))
+  const [frame, setFrame] = useState(() => ({
+    src: conversationSrc(agentId, sessionId, question),
+    epoch: 0,
+  }))
   const ignore = useCallback(() => undefined, [])
   const frameWindow = useRef<MessageEventSource | null>(null)
   const shown = useRef(`${agentId}:${sessionId ?? ''}`)

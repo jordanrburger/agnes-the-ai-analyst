@@ -529,14 +529,9 @@ class TestRailOptIn:
         # header (it moved here from the My Stack header).
         assert 'class="cbn cbn--bar"' in text
         assert "Connect your AI tools to give them access to the same knowledge." in text
-        # Agents are NOT a Library kind — they live on /agents, but the create
-        # menu deep-links there via "Build an agent" (TCRD-281). An agent
-        # TEMPLATE is a Library kind, though (store `type='agent'`, renamed in
-        # AGT-4), and its menu item reads "Build an agent template" — the two
-        # labels share a prefix, so the match is on the closing tag.
         assert 'data-kind="agent"' not in text
         assert ">Build an agent<" in text
-        assert ">Build an agent template<" in text
+        assert 'href="/agents?from_template=1"' in text
 
     def test_artefacts_redirects_to_library(self, web_client, admin_cookie, monkeypatch):
         """/artefacts was renamed to /library and redirects there, so old links,
@@ -551,7 +546,7 @@ class TestRailOptIn:
         capabilities hydration off everything available to the caller. Agent
         definitions persist SERVER-SIDE in the v103 agents registry, so they
         follow the user across devices and can be shared from the Library."""
-        resp = web_client.get("/agents", cookies=admin_cookie)
+        resp = web_client.get("/_legacy/agents", cookies=admin_cookie)
         assert resp.status_code == 200
         text = resp.text
         assert "Agents" in text
@@ -595,7 +590,7 @@ class TestRailOptIn:
         builder on a fresh agent, and `?open=<id>` (the Library's agent cards)
         opens that agent. Without this the page always rendered the LIST and
         both deep links silently dead-ended one click short of the builder."""
-        resp = web_client.get("/agents", cookies=admin_cookie)
+        resp = web_client.get("/agents/build", cookies=admin_cookie)
         assert resp.status_code == 200
         text = resp.text
         assert "routeFromQuery" in text
@@ -610,12 +605,12 @@ class TestRailOptIn:
         assert "createAgent(null)" in text
 
     def test_agent_builder_has_delete_action(self, web_client, admin_cookie, monkeypatch):
-        resp = web_client.get("/agents", cookies=admin_cookie)
+        resp = web_client.get("/agents/build", cookies=admin_cookie)
         assert resp.status_code == 200
         text = resp.text
         fn = re.search(r"function headActionsHtml\(a\) \{(.*?)\n  \}", text, re.DOTALL)
         assert fn, "headActionsHtml not found"
-        existing = fn.group(1).rsplit("return statusPill(a) +", 1)[-1]
+        existing = fn.group(1).rsplit("return headerStatusPill(a) +", 1)[-1]
         assert existing.index("data-ag-build-menu") < existing.index("data-ag-save")
         menu = re.search(r"function builderMenuActions\(a\) \{(.*?)\n  \}", text, re.DOTALL)
         assert menu, "builderMenuActions not found"
@@ -629,7 +624,7 @@ class TestRailOptIn:
         """/agents lists the caller's OWN agents only — the always-on baseline
         assistant is not a card here (it is configured from the caller's
         Stack — /library?stack=in_stack, #1088)."""
-        resp = web_client.get("/agents", cookies=admin_cookie)
+        resp = web_client.get("/_legacy/agents", cookies=admin_cookie)
         assert resp.status_code == 200
         text = resp.text
         assert "ag-card--default" not in text
@@ -2643,9 +2638,16 @@ class TestRailDashboard:
         # The ordinary landing's title is the AGENT IDENTITY — an <h1> around
         # the switcher — not `.rdb-ask-heading`, which is now the zero state's
         # own heading and disappears with it.
-        assert 'class="cld-identity"' in text
+        assert '<h1 class="cld-identity">' in text
         assert 'class="rdb-ask-heading"' not in text
         assert 'id="chat-input"' in text
+
+    def test_embedded_landing_leaves_the_h1_to_the_page_around_it(self, web_client, admin_cookie, monkeypatch):
+        self._enable_chat(web_client, monkeypatch)
+        self._tables_registered(monkeypatch)
+        text = web_client.get("/chat?embedded=1", cookies=admin_cookie, follow_redirects=False).text
+        assert '<h2 class="cld-identity">' in text
+        assert '<h1 class="cld-identity">' not in text
 
     def test_non_admin_never_sees_the_admin_notice(self, web_client, monkeypatch):
         """A member cannot act on it, so it would be a dead end."""

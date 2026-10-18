@@ -65,15 +65,6 @@ from src.sharepoint_access.scope import ReadScope
 
 router = APIRouter(prefix="/api/library", tags=["library"])
 
-#: The detail builder per wire kind (`app.library_model.LIBRARY_DISPATCH`'s
-#: own key vocabulary — `"agent_template"`, never the row's internal
-#: `type_key` spelling `"agent"`). Each target is `module:function`, resolved
-#: lazily (`build_library_detail`) so importing this module never pulls in
-#: every other API module's dependency graph up front. Every target is an
-#: EXISTING kind-owning module's own detail builder, extracted from its
-#: route handler where the route was the only caller — never a second,
-#: independent query over the same row (task-3 brief).
-#:
 #: `data_package` and `memory_domain` point at `app.api.stack_views` — the
 #: grant-gated, member-facing drill-down readers (`view_data_package` /
 #: `view_memory_domain`), NOT the admin-only CRUD routes in
@@ -87,7 +78,6 @@ router = APIRouter(prefix="/api/library", tags=["library"])
 _DETAIL_BUILDERS: dict[str, str] = {
     "plugin": "app.api.marketplace:curated_detail_payload",
     "skill": "app.api.store:entity_detail_payload",
-    "agent_template": "app.api.store:entity_detail_payload",
     "data_package": "app.api.stack_views:package_detail_payload",
     "memory_domain": "app.api.stack_views:domain_detail_payload",
     "data_app": "app.api.data_apps:app_detail_payload",
@@ -389,17 +379,6 @@ def build_library_detail(kind: str, item_id: str, auth: AuthContext, conn: duckd
     return detail
 
 
-#: `LibraryQuery.section` speaks the Library's internal `type_key`
-#: vocabulary (`app.library_model._SECTION_ORDER`), not the spec's wire
-#: `kind` — the two disagree for exactly one entry: an agent template's
-#: `type_key` is the ambiguous `"agent"`, overridden to the wire kind
-#: `"agent_template"` (`app.library_model._WIRE_KIND_OVERRIDES`). Reversed
-#: here so `GET /api/library/agent_template/{id}` can filter
-#: `build_library_model` down to the one section that can possibly hold it,
-#: same as every other kind does by passing its own name straight through.
-_SECTION_FOR_WIRE_KIND = {"agent_template": "agent"}
-
-
 def _resolve_row(kind: str, item_id: str, auth: AuthContext, conn: duckdb.DuckDBPyConnection) -> LibraryRowModel:
     """The caller's own Library row for `kind`/`item_id`, or the shared
     `_not_found()` — the SAME lookup `get_library_item` (show) and the
@@ -412,7 +391,7 @@ def _resolve_row(kind: str, item_id: str, auth: AuthContext, conn: duckdb.DuckDB
     and a successful add/remove calls this twice (before and after
     dispatch). Acceptable for a click-rate surface; flagged here so the
     next reader does not assume otherwise."""
-    section = _SECTION_FOR_WIRE_KIND.get(kind, kind)
+    section = kind
     try:
         # `limit=0` ("no cap" — see `LibraryQuery.limit`'s docstring) so a
         # section with more rows than one API page cannot hide the very row
@@ -427,10 +406,6 @@ def _resolve_row(kind: str, item_id: str, auth: AuthContext, conn: duckdb.DuckDB
             # caller's whole Library — including a store sweep that pages to
             # exhaustion — to answer about one id (Devin Review on #2529,
             # round 13).
-            # The row's `key` is `"<WIRE kind>:<id>"` — the same vocabulary
-            # this route speaks, not the internal section key (they differ
-            # for exactly one kind: `agent_template` sits in section
-            # `agent`).
             LibraryQuery(section=section, limit=0, only_key=f"{kind}:{item_id}"),
             conn,
         )
@@ -880,7 +855,7 @@ def _dispatch_membership(
             add_artefact(user, item_id)
         else:
             remove_artefact(user, item_id)
-    elif kind in ("skill", "agent_template"):
+    elif kind == "skill":
         from app.api.store import install_store_entity, uninstall_store_entity
 
         if adding:

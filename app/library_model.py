@@ -479,7 +479,6 @@ _SECTION_ORDER = [
     "data_app_table",
     "plugin",
     "skill",
-    "agent",
     "mcp_source",
     "recipe",
     # Loose files + collections-as-folders.
@@ -501,7 +500,6 @@ _SECTION_TAB = {
     "memory_domain": _TAB_KNOWLEDGE,
     "plugin": _TAB_CAPABILITIES,
     "skill": _TAB_CAPABILITIES,
-    "agent": _TAB_CAPABILITIES,
     "mcp_source": _TAB_CAPABILITIES,
 }
 #: Data apps used to land INSIDE the Files band (``_SECTION_OF``). They
@@ -522,7 +520,6 @@ _SECTION_LABELS = {
     "files": "Files",
     "skill": "Skills",
     "plugin": "Plugins",
-    "agent": "Agent templates",
     "mcp_source": "Connections",
     "recipe": "Recipes",
     "data_package": "Data packages",
@@ -545,11 +542,6 @@ _SECTION_HINTS = {
     "files": "Files you upload and the outputs your agent generates.",
     "skill": "Skills built here.",
     "plugin": "Bundles of skills and commands.",
-    # NOT "assistants": these are definitions, and the thing they define
-    # is not running. Says both jobs, because installing one does both —
-    # every agent gains the specialist, and you can start an agent of your
-    # own from it (the row's second action).
-    "agent": "Reusable role definitions. Install one and your agents gain a ready-made specialist — or start an agent of your own from it.",
     "mcp_source": "External systems your agents can use.",
     "recipe": "Prepared analyses you can run.",
     "data_package": "Governed data you can query.",
@@ -578,9 +570,6 @@ _SECTION_KINDS = {
     "files": ("library", "library"),
     "skill": ("skill", "skill"),
     "plugin": ("plugin", "plugins"),
-    # Colour stays the agent hue; the GLYPH is the template's own — the
-    # band lists role definitions, not the running agents /agents holds.
-    "agent": ("agent", "agent_template"),
     "mcp_source": ("plugin", "connection"),
     "recipe": ("recipe", "recipes"),
     "data_package": ("data", "data"),
@@ -633,16 +622,7 @@ REASON_ADMIN_ONLY = "admin_only"
 REASON_UNSUPPORTED_KIND = "unsupported_kind"
 REASON_INTERACTIVE_SESSION_REQUIRED = "interactive_session_required"
 
-#: The Library's own row vocabulary (`type_key`, from `_library_row_base`)
-#: is not the spec's wire `kind`: every kind matches except agent templates,
-#: whose `type_key` is the ambiguous `"agent"` (spec 5.1: *"`kind`
-#: distinguishes `agent_template` from a runnable agent (which never appears
-#: in Library)"* — `"agent"` is exactly the spelling that must not be
-#: ambiguous). Computed once per row and reused by every structured block
-#: and by `LIBRARY_DISPATCH`'s own keys below, so the wire value, the
-#: dispatch lookup and `key`/`backing` can never name three different kinds
-#: for the same row.
-_WIRE_KIND_OVERRIDES = {"agent": "agent_template"}
+_WIRE_KIND_OVERRIDES: dict[str, str] = {}
 
 
 def _wire_kind_for(type_key: str) -> str:
@@ -652,9 +632,6 @@ def _wire_kind_for(type_key: str) -> str:
 #: Backing service per wire kind — normative for `agnes library add|remove`
 #: (spec 5.1) and for this extraction. `add`/`remove` are (method,
 #: path-template) or None when the kind has no membership action at all.
-#: Keyed by the WIRE kind (`_wire_kind_for`), matching the spec's own
-#: dispatch table exactly — `"agent_template"`, not the row's internal
-#: `type_key` spelling `"agent"`.
 LIBRARY_DISPATCH: dict[str, dict] = {
     "data_package": {
         "service": "stack",
@@ -688,11 +665,6 @@ LIBRARY_DISPATCH: dict[str, dict] = {
         "service": "marketplace",
         "add": ("POST", "/api/marketplace/curated/{marketplace_id}/{plugin_name}/install"),
         "remove": ("DELETE", "/api/marketplace/curated/{marketplace_id}/{plugin_name}/install"),
-    },
-    "agent_template": {
-        "service": "marketplace",
-        "add": ("POST", "/api/store/entities/{id}/install"),
-        "remove": ("DELETE", "/api/store/entities/{id}/install"),
     },
 }
 
@@ -999,7 +971,7 @@ def _validate_filter_token(token: str) -> None:
 
     `kind=<v>` is checked against `LIBRARY_DISPATCH`'s own keys — the exact
     wire-kind vocabulary (`data_package`, `memory_domain`, `files`,
-    `data_app`, `recipe`, `skill`, `plugin`, `agent_template`) — rather than
+    `data_app`, `recipe`, `skill`, `plugin`) — rather than
     accepted unconditionally: a caller filtering on a kind that does not
     exist got an unfiltered result back, indistinguishable from "matched
     everything" (D1, ledger fix round 2)."""
@@ -1128,7 +1100,7 @@ def usage_text(active: int, calls: int, installed: int) -> str:
 
 
 def _attach_marketplace_usage(items: list[dict]) -> None:
-    """Give every skill/plugin/agent-template row its 30-day usage.
+    """Give every skill/plugin row its 30-day usage.
 
     Two bulk reads per source at most — the same `invocation_stats` rollup and
     curated stack counts `GET /api/marketplace/items` already renders its cards
@@ -1472,7 +1444,7 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
 
     #: What a lost content group is CALLED to the person reading the page —
     #: the internal type name means nothing to them.
-    _ETYPE_LABELS = {"skill": "skills", "plugin": "plugins", "agent": "agent templates"}
+    _ETYPE_LABELS = {"skill": "skills", "plugin": "plugins"}
     _RT_LABELS = {"data_package": "data packages", "memory_domain": "memory"}
 
     def _lost(label: str, exc: Exception) -> None:
@@ -1858,14 +1830,8 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
         for inst in user_store_installs_repo().list_for_user(uid):
             installed_store[inst["id"]] = inst
     except Exception as e:
-        _lost("skills, plugins and agent templates", e)
+        _lost("skills and plugins", e)
 
-    # Agent templates were missing from this tuple, so a published one appeared
-    # in no listing at all — while the error label three lines up, the type
-    # label map, and the builder's own "Open in Library" success action all
-    # said otherwise. The author followed their own success banner to a page
-    # that did not contain their work.
-    # Resolved ONCE for all three sweeps — one grant read per request.
     try:
         _granted_entity_ids = _granted_store_entity_ids(auth)
     except Exception as e:  # noqa: BLE001 — a lost grant read must not lose the sweep
@@ -1883,7 +1849,7 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
     # Gated like every other sweep read: a single-row lookup on another
     # section must not pay for every store-entity grant in the instance.
     store_shared_groups: dict[str, set[str]] = {}
-    if _sweep_needed("skill", "plugin", "agent"):
+    if _sweep_needed("skill", "plugin"):
         try:
             for g in resource_grants_repo().list_all(resource_type=ResourceType.STORE_ENTITY.value):
                 key = EVERYONE_TARGET_ID if reaches_everyone(g, _carrier) else g["group_id"]
@@ -1891,7 +1857,7 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
         except Exception as e:
             logger.warning("/library: could not resolve store-entity grants: %s", e)
 
-    for _etype, _type_label in (("skill", "Skill"), ("plugin", "Plugin"), ("agent", "Agent template")):
+    for _etype, _type_label in (("skill", "Skill"), ("plugin", "Plugin")):
         if not _sweep_needed(_etype):
             continue
         try:
@@ -1970,7 +1936,7 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
                     title=s.get("name") or "",
                     description=s.get("description") or "",
                     href=f"/marketplace/flea/{s['id']}?from=library",
-                    glyph={"plugin": "plugins", "agent": "agent_template"}.get(_etype, "doc"),
+                    glyph={"plugin": "plugins"}.get(_etype, "doc"),
                     type_key=_etype,
                     type_label=_type_label,
                     origin=origin,
@@ -2481,64 +2447,6 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
     except Exception as e:
         _lost("plugins from your organization", e)
 
-    # Installed AGENT TEMPLATES the sweep did not already list.
-    #
-    # The sweep covers approved entities and the caller's own, of all three
-    # types. This pass exists for the remainder: an entity the caller
-    # installed that the sweep will not show them — someone else's item that
-    # has since been archived, or one shared with them rather than published.
-    # It used to be "agents are never swept", and when they joined the sweep
-    # this loop started listing an installed one a second time. Skipping what
-    # is already on the page is the durable form of that rule: it stays right
-    # whichever types the sweep covers next.
-    _listed_ids = {row.get("id") for row in items}
-    try:
-        for inst in installed_store.values() if _sweep_needed("agent") else ():
-            if (inst.get("type") or "").lower() != "agent":
-                continue
-            if inst["id"] in _listed_ids:
-                continue
-            _add_shared_row(
-                item_id=inst["id"],
-                title=inst.get("name"),
-                description=inst.get("description"),
-                href=f"/marketplace/flea/{inst['id']}?from=library",
-                glyph="agent_template",
-                type_key="agent",
-                # "Agent" was the row's tag while the section above it said
-                # "Agent templates" and /agents held something else entirely
-                # (#1956 item 3). The two are different things: a template is
-                # a portable role DEFINITION, an agent is a running one with
-                # its own scope, budget and address. The `/agents` picker
-                # already spells this out for the same entity; the Library
-                # never got the fix.
-                type_label="Agent template",
-                origin="installed",
-                origin_label="From the marketplace",
-                added=inst.get("installed_at") or inst.get("created_at"),
-                meta_text=inst.get("category") or "",
-                owner_label=inst.get("owner_display_name") or inst.get("owner_username") or "Someone",
-                tags=[inst["category"]] if inst.get("category") else [],
-                owner_key=inst.get("owner_user_id") or "",
-            )
-            # Installing a store item IS its Stack membership, and the caller may
-            # undo it — the same install endpoint, removed.
-            items[-1]["stack_state"] = "in_stack"
-            items[-1]["stack_pill"] = _AGENT_HAS
-            items[-1]["stack_action"] = _AGENT_ADD
-            items[-1]["stack_undo"] = _AGENT_REMOVE
-            items[-1]["stack_removable"] = True
-            items[-1]["stack_endpoint"] = f"/api/store/entities/{inst['id']}/install"
-            items[-1]["stack_title"] = _AGENT_HAS_TOOLTIP
-            # Same usage as a swept template: an installed one is still used.
-            items[-1]["_usage_key"] = (
-                "flea",
-                inst.get("synthetic_name") or "",
-                int(inst.get("install_count") or 0),
-            )
-    except Exception as e:
-        _lost("agent templates", e)
-
     # ── Hosted data apps ───────────────────────────────────────────────
     # Same visibility set as the /apps page (data_apps_list_page): the
     # caller's own apps plus apps granted to their groups, minus drafts and
@@ -2957,18 +2865,7 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
                 "rows": _section_rows(key, rows),
                 "kind": kind,
                 "glyph": glyph,
-                # One link across to the OTHER half of the story: the band
-                # explains what a template IS, and this is the one thing you do
-                # with it that does not happen here. It opens the builder's
-                # template picker directly, so the label is literally true
-                # rather than a signpost to a page you then have to work out.
-                #
-                # Band-level, not per row. A row already carries the act that
-                # belongs to it — adding the template to your agents — and a
-                # second link beside that one competed with it for a fixed
-                # 170px column while offering something true of every row in
-                # the band equally.
-                "band_link": _band_link(key, auth),
+                "band_link": None,
                 # Top-level entries only — a folder counts once, not once per
                 # file inside it (its own count rides the folder row).
                 "count": len(rows),

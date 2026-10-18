@@ -357,7 +357,7 @@
             <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M6 16.5V11a6 6 0 0 1 12 0v5.5l1.5 2H4.5z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><path d="M10 20.5a2 2 0 0 0 4 0" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>
             <span class="rail-i-label">Inbox</span>
             {% if _bell.needs_you %}
-            <span class="rail-i-attn{% if not _bell.needs_you_new %} is-quiet{% endif %}{% if _bell.needs_you > 99 %} is-wide{% endif %}" data-rail-badge="notifications" aria-hidden="true">{{ _bell.needs_you if _bell.needs_you < 100 else '99+' }}</span>
+            <span class="rail-i-attn{% if not _bell.needs_you_new %} is-quiet{% endif %}{% if _bell.needs_you > 99 %} is-wide{% endif %}" data-rail-badge="notifications" aria-hidden="true" title="{{ _bell.needs_you }} {{ 'item needs' if _bell.needs_you == 1 else 'items need' }} you">{{ _bell.needs_you if _bell.needs_you < 100 else '99+' }}</span>
             {% elif _bell.updates_unread %}
             <span class="rail-i-dot" data-rail-dot="notifications" aria-hidden="true"></span>
             {% endif %}
@@ -1326,6 +1326,7 @@
 <script src="{{ static_url('js/chat_session_status.js') }}" defer></script>
 <script src="{{ static_url('js/components/chat_row_menu.js') }}" defer></script>
 <script src="{{ static_url('js/components/agent_mark.js') }}" defer></script>
+{{ spa_island_tags('src/islands/agent-avatar/main.ts') }}
 <script src="{{ static_url('js/rail_history.js') }}" defer></script>
 {# No topbar-specific history module. In the bar the conversation history is
    not on screen at all: "Chats" sits inside the "…" menu and simply
