@@ -118,7 +118,9 @@ def _get_group_id_by_name(name: str, conn: Optional[duckdb.DuckDBPyConnection] =
 
         row = UserGroupsRepository(conn).get_by_name(name)
     else:
-        row = user_groups_repo().get_by_name(name)
+        from src.request_memo import memoized
+
+        row = memoized(("group_by_name", name), lambda: user_groups_repo().get_by_name(name))
     return row["id"] if row else None
 
 
@@ -412,6 +414,7 @@ def _allowed_ids_for_user(
     # group model could not express and the reason the scope exists. The
     # repositories answer an empty list correctly; short-circuiting here
     # would deny access the grants say exists.
+    from src import request_memo
     from src.repositories import use_pg, resource_grants_repo
 
     include_everyone = _reaches_everyone_scope(user_id, conn=conn)
@@ -423,6 +426,16 @@ def _allowed_ids_for_user(
             resource_type,
             include_everyone=include_everyone,
         )
+    elif conn is None and use_pg() and request_memo.active():
+        all_rows = request_memo.memoized(
+            ("grants_for_user", user_id),
+            lambda: resource_grants_repo().list_for_groups(
+                list(group_ids),
+                None,
+                include_everyone=include_everyone,
+            ),
+        )
+        rows = [r for r in all_rows if r["resource_type"] == resource_type]
     else:
         rows = resource_grants_repo().list_for_groups(
             list(group_ids),

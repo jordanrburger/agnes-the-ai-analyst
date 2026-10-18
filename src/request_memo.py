@@ -1,9 +1,11 @@
 from __future__ import annotations
 
-from collections.abc import Callable, Hashable, Iterator
+from collections.abc import AsyncIterator, Callable, Hashable, Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
 from typing import Any, TypeVar
+
+from fastapi import Request
 
 T = TypeVar("T")
 
@@ -28,7 +30,22 @@ def memoized(key: Hashable, compute: Callable[[], T]) -> T:
     return store[key]
 
 
+def active() -> bool:
+    return _memo.get() is not None
+
+
 def prime(key: Hashable, value: Any) -> None:
     store = _memo.get()
     if store is not None:
         store[key] = value
+
+
+async def request_memo_scope(request: Request) -> AsyncIterator[None]:
+    if request.method not in ("GET", "HEAD"):
+        yield
+        return
+    _memo.set({})
+    try:
+        yield
+    finally:
+        _memo.set(None)

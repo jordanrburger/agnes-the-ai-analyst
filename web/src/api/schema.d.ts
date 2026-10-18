@@ -113881,6 +113881,8 @@ export interface operations {
             query?: {
                 /** @description When true, the response is scoped to exactly the agents the caller may start a session against (owned, or shared via a ResourceType.AGENT grant) — the data source for a runtime agent picker (e.g. `agnes chat`). */
                 runnable?: boolean;
+                /** @description `picker` returns only what an agent picker shows (id, slug, name, role, greeting, status, monogram, ownership) for the same owned-or-granted agents, without the card, counts, toolset or sharing detail. It always lists runnable agents. */
+                view?: "full" | "picker";
             };
             header?: {
                 authorization?: string | null;

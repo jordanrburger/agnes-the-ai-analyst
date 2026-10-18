@@ -7228,6 +7228,21 @@ function _viaGroupsPhrase(groups) {
   return `${names[0]} +${names.length - 1}`;
 }
 
+const _sharedAgentToolsPending = new Set();
+
+function _loadSharedAgentTools(agent) {
+  if (Array.isArray(agent.tools_unavailable) || _sharedAgentToolsPending.has(agent.id)) return;
+  _sharedAgentToolsPending.add(agent.id);
+  fetch(`/api/v1/agents/${encodeURIComponent(agent.id)}`, { credentials: "same-origin", cache: "no-store" })
+    .then((r) => (r.ok ? r.json() : Promise.reject(new Error(`HTTP ${r.status}`))))
+    .then((row) => {
+      agent.tools_unavailable = Array.isArray(row.tools_unavailable) ? row.tools_unavailable : [];
+      if (_namedAgentForSession() === agent) _syncAgentIdentity();
+    })
+    .catch(() => { agent.tools_unavailable = []; })
+    .finally(() => { _sharedAgentToolsPending.delete(agent.id); });
+}
+
 /** Fill `host` with the second line for a shared agent:
  *  `Dana Novak's agent · via Sales Ops · About`, plus a warning chip when some
  *  of its tools are unavailable to this reader. Everything is textContent: the
@@ -7253,6 +7268,7 @@ function _paintSharedAgentLine(host, agent) {
   about.href = aboutHref;
   about.textContent = "About";
   host.appendChild(about);
+  _loadSharedAgentTools(agent);
   const unavailable = Array.isArray(agent.tools_unavailable) ? agent.tools_unavailable.length : 0;
   if (unavailable) {
     const chip = document.createElement("a");
@@ -7574,7 +7590,7 @@ async function _refreshAgents() {
   try {
     // Re-pointed from this page's own now-deleted /api/agents (Task C1.2) —
     // /api/v1/agents absorbed its wire shape, `mine` included, in Task C1.1.
-    const res = await api("/api/v1/agents?runnable=true");
+    const res = await api("/api/v1/agents?runnable=true&view=picker");
     // Ready agents only — a draft is unfinished by its author's own say-so,
     // and offering one here invites a conversation with something half-built.
     //
