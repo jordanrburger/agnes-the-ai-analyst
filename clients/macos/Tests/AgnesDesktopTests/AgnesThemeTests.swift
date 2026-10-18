@@ -15,6 +15,7 @@ final class AgnesThemeTests: XCTestCase {
     XCTAssertTrue(
       found.resolvingSymlinksInPath().path.hasPrefix(
         packaged.bundleURL.resolvingSymlinksInPath().path))
+    XCTAssertNotNil(NSImage(contentsOf: found))
 
     let empty = try makeApp(at: root.appendingPathComponent("Empty.app"), withOrb: false)
     XCTAssertNil(AgnesTheme.resourceURL(named: "AgnesOrb", withExtension: "png", in: empty))
@@ -31,7 +32,10 @@ final class AgnesThemeTests: XCTestCase {
     try PropertyListSerialization.data(fromPropertyList: plist, format: .xml, options: 0)
       .write(to: contents.appendingPathComponent("Info.plist"))
     if withOrb {
-      try Data([0x89, 0x50, 0x4E, 0x47]).write(to: resources.appendingPathComponent("AgnesOrb.png"))
+      let shipped = URL(fileURLWithPath: #filePath)
+        .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        .appendingPathComponent("Sources/AgnesDesktop/Resources/AgnesOrb.png")
+      try FileManager.default.copyItem(at: shipped, to: resources.appendingPathComponent("AgnesOrb.png"))
     }
     return try XCTUnwrap(Bundle(url: app))
   }
