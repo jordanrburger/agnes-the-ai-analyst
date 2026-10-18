@@ -3514,6 +3514,16 @@ async def create_entity(
     # answer without having to know the rule.
     if access == "private" and publisher_kind == "organization":
         publisher_kind = "user"
+    from app.services.library_sharing import share_approval_required
+
+    template_for_everyone = (
+        type == "agent"
+        and access == "everyone"
+        and share_approval_required("store_entity")
+        and not is_user_admin(user["id"], conn)
+    )
+    if template_for_everyone:
+        access = "private"
 
     try:
         username = sanitize_username(user["email"])
@@ -3791,6 +3801,8 @@ async def create_entity(
             store_entities_repo().set_visibility(entity_id, "hidden")
         except Exception:
             logger.exception("store: could not mark entity %s private", entity_id)
+    if template_for_everyone:
+        _share_template_by_access(entity_id, "everyone", user, conn, background_tasks)
 
     _invalidate_etag()
     entity = store_entities_repo().get(entity_id)
@@ -3878,6 +3890,32 @@ async def update_entity(
             user=user,
             conn=conn,
         )
+
+
+def _share_template_by_access(entity_id: str, access: str, user: dict, conn, background_tasks) -> None:
+    from app.services.library_sharing import (
+        current_share_group_ids,
+        pending_share_group_ids,
+        set_shares,
+        shareable_group_ids,
+    )
+    from src.grant_scopes import EVERYONE_TARGET_ID
+
+    admin = is_user_admin(user["id"], conn)
+    reach = current_share_group_ids("store_entity", entity_id) | pending_share_group_ids("store_entity", entity_id)
+    wanted = (
+        (reach & shareable_group_ids(user["id"], is_admin=admin)) | {EVERYONE_TARGET_ID}
+        if access == "everyone"
+        else set()
+    )
+    set_shares(
+        resource_type="store_entity",
+        resource_id=entity_id,
+        group_ids=sorted(wanted),
+        actor_id=user["id"],
+        is_admin=admin,
+        background_tasks=background_tasks,
+    )
 
 
 async def _update_entity_locked(
@@ -3973,6 +4011,10 @@ async def _update_entity_locked(
             status_code=409,
             detail="private_entity_cannot_be_org_published",
         )
+
+    if access is not None and entity.get("type") == "agent":
+        _share_template_by_access(entity_id, access, user, conn, background_tasks)
+        return _entity_to_response(conn, repo.get(entity_id))  # type: ignore[arg-type]
 
     # Type is immutable — reject change attempts up front.
     if type is not None and type != entity["type"]:
@@ -4871,10 +4913,13 @@ def _notify_submitter(sub: dict, *, decision: str, note: str | None = None, acto
     submitter_id = sub.get("submitter_id")
     if not submitter_id:
         return
-    name = " ".join(str(sub.get("name") or "Your submission").split())
     entity_id = str(sub.get("entity_id") or "")
     try:
         from app.notifications import publish_notification
+        from app.services.admin_queue_notify import display_name
+
+        entity = store_entities_repo().get(entity_id) if entity_id else None
+        name = (entity or {}).get("title") or display_name(sub.get("name")) or "Your submission"
 
         publish_notification(
             submitter_id,

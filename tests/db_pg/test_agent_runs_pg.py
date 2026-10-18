@@ -144,7 +144,9 @@ class TestClosingARun:
     def test_the_refused_tool_is_kept_as_data(self, repo):
         """0173: "Allow the tool it needed" opens the approvals list on it."""
         _open(repo, "run_1", started=_T0)
-        repo.close_run("run_1", "needs_attention", attention_reason="auto-denied", attention_tool="mcp__agnes__artifact_comment")
+        repo.close_run(
+            "run_1", "needs_attention", attention_reason="auto-denied", attention_tool="mcp__agnes__artifact_comment"
+        )
         assert repo.get("run_1")["attention_tool"] == "mcp__agnes__artifact_comment"
         _open(repo, "run_2", started=_T0)
         repo.close_run("run_2", "succeeded")
@@ -607,10 +609,22 @@ class TestNewestAskingRunPerSchedule:
         with pg_engine_at_head.begin() as c:
             c.execute(sa.text("INSERT INTO agents (id, owner_user_id, name, slug, status, created_at, updated_at) VALUES ('ag_n','u_owner','n','n','ready',now(),now()) ON CONFLICT DO NOTHING"))
             for sid in ("s_old", "s_burst"):
-                c.execute(sa.text("INSERT INTO agent_schedules (id, agent_id, name, schedule, prompt, enabled, created_at, updated_at) VALUES (:i,'ag_n',:i,'every 1h','p',true,now(),now()) ON CONFLICT DO NOTHING"), {"i": sid})
+                c.execute(
+                    sa.text(
+                        "INSERT INTO agent_schedules (id, agent_id, name, schedule, prompt, enabled, created_at, updated_at) VALUES (:i,'ag_n',:i,'every 1h','p',true,now(),now()) ON CONFLICT DO NOTHING"
+                    ),
+                    {"i": sid},
+                )
         for rid, ref, hours in (("old_1", "s_old", 50), ("burst_1", "s_burst", 2), ("burst_2", "s_burst", 1)):
-            repo.open_run(id=rid, agent_id="ag_n", owner_user_id="u_owner", trigger_kind="schedule", prompt="p",
-                          trigger_ref=ref, started_at=_T0 + timedelta(hours=100 - hours))
+            repo.open_run(
+                id=rid,
+                agent_id="ag_n",
+                owner_user_id="u_owner",
+                trigger_kind="schedule",
+                prompt="p",
+                trigger_ref=ref,
+                started_at=_T0 + timedelta(hours=100 - hours),
+            )
             repo.close_run(rid, "failed", error_code="boom")
         newest = repo.newest_attention_by_schedule("u_owner")
         assert newest["s_old"]["id"] == "old_1"
@@ -739,6 +753,177 @@ def test_list_for_agent_filters_to_one_trigger_ref(repo):
     assert repo.list_for_agent("a1", trigger_ref="no-such-schedule") == []
 
 
+def test_list_for_agent_filters_to_who_started_the_run(repo):
+    for run_id, by in (("r_dana", "u_dana"), ("r_tomas", "u_tomas"), ("r_sched", None)):
+        repo.open_run(
+            id=run_id,
+            agent_id="a_who",
+            owner_user_id="u_dana",
+            trigger_kind="manual",
+            prompt="p",
+            triggered_by_user_id=by,
+        )
+
+    assert [r["id"] for r in repo.list_for_agent("a_who", triggered_by_user_id="u_tomas")] == ["r_tomas"]
+    assert len(repo.list_for_agent("a_who")) == 3
+
+
+class TestScheduleHealthForAgents:
+    def test_counts_the_last_week_of_scheduled_runs_per_agent(self, repo):
+        now = _T0 + timedelta(days=10)
+        _open(repo, "old", trigger_ref="s1", started=now - timedelta(days=8))
+        repo.close_run("old", "failed", error_code="boom")
+        for i, status in enumerate(["succeeded", "failed", "failed", "succeeded"]):
+            _open(repo, f"r{i}", trigger_ref="s1", started=now - timedelta(days=3, hours=-i))
+            repo.close_run(f"r{i}", status, error_code="boom" if status == "failed" else None)
+        _open(repo, "chat", kind="manual", started=now - timedelta(hours=1))
+        repo.close_run("chat", "failed", error_code="boom")
+        _open(repo, "other", agent="ag_2", trigger_ref="s2", started=now - timedelta(days=1))
+
+        found = repo.schedule_health_for_agents(["ag_1", "ag_2", "ag_none"], since=now - timedelta(days=7))
+
+        assert set(found) == {"ag_1", "ag_2"}
+        one = found["ag_1"]
+        assert (one["runs"], one["failed"]) == (4, 2)
+        assert one["last_finished_status"] == "succeeded"
+        assert one["last_status"] == "succeeded"
+        assert one["last_run_at"] == now - timedelta(days=3, hours=-3)
+        assert found["ag_2"]["last_status"] == "queued"
+        assert found["ag_2"]["last_run_at"] == now - timedelta(days=1)
+        assert found["ag_2"]["last_finished_status"] is None
+
+    def test_the_newest_finished_run_decides_failing_even_with_one_going(self, repo):
+        now = _T0 + timedelta(days=1)
+        _open(repo, "a", trigger_ref="s1", started=now - timedelta(hours=3))
+        repo.close_run("a", "failed", error_code="boom")
+        _open(repo, "b", trigger_ref="s1", started=now - timedelta(hours=2))
+
+        found = repo.schedule_health_for_agents(["ag_1"], since=now - timedelta(days=7))
+
+        assert found["ag_1"]["last_finished_status"] == "failed"
+        assert found["ag_1"]["last_status"] == "queued"
+        assert found["ag_1"]["last_run_at"] == now - timedelta(hours=2)
+
+    def test_an_old_run_left_going_does_not_count_once_a_newer_one_finished(self, repo):
+        now = _T0 + timedelta(days=1)
+        _open(repo, "orphan", trigger_ref="s1", started=now - timedelta(hours=9))
+        _open(repo, "newer", trigger_ref="s1", started=now - timedelta(hours=1))
+        repo.close_run("newer", "succeeded")
+
+        found = repo.schedule_health_for_agents(["ag_1"], since=now - timedelta(days=7))
+
+        assert found["ag_1"]["last_status"] == "succeeded"
+        assert found["ag_1"]["last_run_at"] == now - timedelta(hours=1)
+
+    def test_any_schedule_whose_newest_run_is_still_going_counts(self, repo, pg_engine):
+        now = _T0 + timedelta(days=1)
+        morning = _live_schedule(pg_engine, "sch_morning")
+        hourly = _live_schedule(pg_engine, "sch_hourly")
+        _open(repo, "m1", trigger_ref=morning, started=now - timedelta(hours=7))
+        _open(repo, "h1", trigger_ref=hourly, started=now - timedelta(minutes=5))
+        repo.close_run("h1", "succeeded")
+        _open(repo, "gone", trigger_ref="sch_deleted", started=now - timedelta(hours=9))
+        _open(repo, "gone2", trigger_ref="sch_deleted", started=now - timedelta(hours=8))
+        repo.close_run("gone2", "succeeded")
+
+        found = repo.schedule_health_for_agents(["ag_1"], since=now - timedelta(days=7))
+
+        assert found["ag_1"]["last_status"] == "succeeded"
+        assert found["ag_1"]["oldest_active_at"] == now - timedelta(hours=7)
+
+    def test_a_schedule_whose_newest_run_finished_is_not_going(self, repo, pg_engine):
+        now = _T0 + timedelta(days=1)
+        sid = _live_schedule(pg_engine)
+        _open(repo, "orphan", trigger_ref=sid, started=now - timedelta(hours=9))
+        _open(repo, "newer", trigger_ref=sid, started=now - timedelta(hours=1))
+        repo.close_run("newer", "succeeded")
+
+        found = repo.schedule_health_for_agents(["ag_1"], since=now - timedelta(days=7))
+
+        assert found["ag_1"]["oldest_active_at"] is None
+
+    def test_a_failure_the_owner_marked_handled_is_not_unhandled(self, repo, pg_engine):
+        now = _T0 + timedelta(days=1)
+        morning = _live_schedule(pg_engine, "sch_morning")
+        hourly = _live_schedule(pg_engine, "sch_hourly")
+        _open(repo, "m1", trigger_ref=morning, started=now - timedelta(hours=3))
+        repo.close_run("m1", "failed", error_code="boom")
+        _open(repo, "h1", trigger_ref=hourly, started=now - timedelta(hours=2))
+        repo.close_run("h1", "failed", error_code="boom")
+        repo.acknowledge("m1", "u_owner")
+
+        found = repo.schedule_health_for_agents(["ag_1"], since=now - timedelta(days=7))
+        assert found["ag_1"]["failed_unhandled"] is True
+
+        repo.acknowledge("h1", "u_owner")
+
+        found = repo.schedule_health_for_agents(["ag_1"], since=now - timedelta(days=7))
+        assert found["ag_1"]["failed_unhandled"] is False
+        assert found["ag_1"]["last_finished_status"] == "failed"
+
+    def test_marking_a_schedule_handled_clears_a_failed_try_again(self, repo, pg_engine):
+        now = _T0 + timedelta(days=1)
+        sid = _live_schedule(pg_engine)
+        _open(repo, "sched", trigger_ref=sid, started=now - timedelta(hours=3))
+        repo.close_run("sched", "failed", error_code="boom")
+        _open(repo, "retry", trigger_ref=sid, started=now - timedelta(hours=1), triggered_by_user_id="u_owner")
+        repo.close_run("retry", "failed", error_code="boom")
+        assert repo.schedule_health_for_agents(["ag_1"], since=now - timedelta(days=7))["ag_1"]["failed_unhandled"]
+
+        assert repo.acknowledge_attention_for_owner("u_owner", "u_owner", trigger_ref=sid) == 1
+
+        found = repo.schedule_health_for_agents(["ag_1"], since=now - timedelta(days=7))["ag_1"]
+        assert found["failed_unhandled"] is False
+        assert found["owner_notified"] is False
+        assert repo.get("retry")["acknowledged_by"] == "u_owner"
+
+    def test_marking_one_schedule_handled_leaves_the_others_failures(self, repo, pg_engine):
+        now = _T0 + timedelta(days=1)
+        one = _live_schedule(pg_engine, "sch_one")
+        two = _live_schedule(pg_engine, "sch_two")
+        _open(repo, "r1", trigger_ref=one, started=now - timedelta(hours=2), triggered_by_user_id="u_owner")
+        repo.close_run("r1", "failed", error_code="boom")
+        _open(repo, "r2", trigger_ref=two, started=now - timedelta(hours=1), triggered_by_user_id="u_owner")
+        repo.close_run("r2", "failed", error_code="boom")
+
+        repo.acknowledge_attention_for_owner("u_owner", "u_owner", trigger_ref=one)
+
+        assert repo.get("r1")["acknowledged_at"] is not None
+        assert repo.get("r2")["acknowledged_at"] is None
+
+    def test_owner_notified_ignores_runs_whose_schedule_is_gone(self, repo, pg_engine):
+        now = _T0 + timedelta(days=1)
+        _live_agent(pg_engine)
+        _open(repo, "orphan", trigger_ref="sch_deleted", started=now - timedelta(hours=1))
+        repo.close_run("orphan", "failed", error_code="boom")
+
+        found = repo.schedule_health_for_agents(["ag_1"], since=now - timedelta(days=7))
+
+        assert found["ag_1"]["owner_notified"] is False
+
+    def test_no_agents_asks_nothing(self, repo):
+        assert repo.schedule_health_for_agents([], since=_T0) == {}
+
+    def test_owner_notified_while_a_run_still_asks_the_owner(self, repo, pg_engine):
+        sid = _live_schedule(pg_engine)
+        now = _T0 + timedelta(days=1)
+        for i in range(2):
+            _open(repo, f"f{i}", trigger_ref=sid, started=now - timedelta(hours=3 - i))
+            repo.close_run(f"f{i}", "failed", error_code="boom")
+        repo.acknowledge("f0", "u_owner")
+
+        found = repo.schedule_health_for_agents(["ag_1"], since=now - timedelta(days=7))
+
+        assert found["ag_1"]["owner_notified"] is True
+        assert found["ag_1"]["failed"] == 2
+
+        repo.acknowledge("f1", "u_owner")
+
+        assert (
+            repo.schedule_health_for_agents(["ag_1"], since=now - timedelta(days=7))["ag_1"]["owner_notified"] is False
+        )
+
+
 def test_latest_for_trigger_returns_the_newest_run_a_schedule_caused(repo):
     """What "did it work last time" reads. Ordered by the same
     `(started_at, id)` pair as every other read, so "newest" means one thing —
@@ -779,6 +964,8 @@ def test_latest_for_trigger_does_not_match_across_kinds(repo):
 
 def test_latest_for_trigger_is_none_when_nothing_has_run(repo):
     assert repo.latest_for_trigger("schedule", "never_fired") is None
+
+
 class TestMergingAnOutcome:
     """``merge_outcome`` — the external-outcome endpoint's write
     (autonomous-coding-agents design §G). It adds keys to ``outcome_json``;
@@ -822,3 +1009,41 @@ class TestMergingAnOutcome:
 
     def test_an_unknown_run_is_a_no_op(self, repo):
         assert repo.merge_outcome("run_nope", {"external_outcome": {}}) is False
+
+
+class TestRunReport:
+    def test_close_stores_the_report(self, repo):
+        _open(repo, "run_1")
+        repo.close_run("run_1", "succeeded", summary="Two tables changed.", report_kind="findings", headline="Two tables")
+        row = repo.get("run_1")
+        assert (row["report_kind"], row["headline"]) == ("findings", "Two tables")
+
+    def test_an_unknown_report_kind_is_refused_by_the_database(self, repo):
+        import sqlalchemy as sa
+
+        _open(repo, "run_1")
+        with pytest.raises(sa.exc.DBAPIError):
+            repo.close_run("run_1", "succeeded", report_kind="bogus")
+
+    def test_window_lists_the_owners_schedule_runs_oldest_first(self, repo):
+        _open(repo, "r_in", trigger_ref="s1", started=_T0)
+        repo.close_run("r_in", "succeeded", finished_at=_T0 + timedelta(minutes=5))
+        _open(repo, "r_late", trigger_ref="s1", started=_T0 + timedelta(days=2))
+        repo.close_run("r_late", "succeeded", finished_at=_T0 + timedelta(days=2, minutes=5))
+        _open(repo, "r_live", trigger_ref="s1", started=_T0 + timedelta(hours=1))
+        _open(repo, "r_chat", kind="chat", started=_T0)
+        _open(repo, "r_other_owner", owner="u_other", trigger_ref="s1", started=_T0)
+        got = repo.list_schedule_runs_in_window("ag_1", "u_owner", start=_T0, end=_T0 + timedelta(days=1))
+        assert [r["id"] for r in got] == ["r_in", "r_live"]
+        everything = repo.list_schedule_runs_in_window("ag_1", "u_owner")
+        assert [r["id"] for r in everything] == ["r_in", "r_live", "r_late"]
+        newest_two = repo.list_schedule_runs_in_window("ag_1", "u_owner", limit=2)
+        assert [r["id"] for r in newest_two] == ["r_live", "r_late"]
+
+    def test_next_success_id_is_the_run_that_cleared_a_failure(self, repo):
+        _open(repo, "r_fail", trigger_ref="s1", started=_T0)
+        repo.close_run("r_fail", "failed", finished_at=_T0 + timedelta(minutes=1))
+        _open(repo, "r_ok", trigger_ref="s1", started=_T0 + timedelta(hours=1))
+        repo.close_run("r_ok", "succeeded", finished_at=_T0 + timedelta(hours=1, minutes=1))
+        assert repo.next_success_id("s1", _T0) == "r_ok"
+        assert repo.next_success_id("s1", _T0 + timedelta(hours=2)) is None

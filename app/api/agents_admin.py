@@ -23,20 +23,24 @@ import logging
 import re
 import uuid
 from datetime import UTC, datetime, timedelta
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
 import duckdb
-from fastapi import APIRouter, Depends, HTTPException, Query
-from pydantic import BaseModel, model_serializer
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request
+from pydantic import BaseModel, Field, model_serializer
 from sqlalchemy import exc as sa_exc
+from starlette.concurrency import run_in_threadpool
 
+from app.agent_templates import BUILTIN_PREFIX
 from app.agents_model import build_agent_card, may_manage_agent, shared_via_by_agent, sharing_summaries
-from app.auth.access import is_user_admin, require_agent_profiles_enabled
+from app.api.agent_templates import AgentTemplateItem
+from app.auth.access import _allowed_ids_for_user, is_user_admin, require_agent_profiles_enabled
 from app.auth.dependencies import _get_db, require_session_or_user_pat, require_session_token
 from app.auth.jwt import create_access_token
 from app.auth_context import AuthContext, build_auth_context
 from app.chat.agent_display import initials as agent_initials
 from app.resource_types import ResourceType
+from app.services.agent_activity import RunStates
 from app.services.agent_attention_notify import resolve_schedule_attention
 from app.services.journey import mark_journey
 from app.services.library_sharing import withdraw_pending_shares
@@ -64,6 +68,7 @@ from src.repositories import (
     memory_notes_repo,
     memory_signals_repo,
     resource_grants_repo,
+    store_entities_repo,
     use_pg,
     users_repo,
 )
@@ -240,8 +245,9 @@ def _err(status_code: int, code: str, message: str) -> HTTPException:
 def _schedule_counts(owner_user_id: str) -> dict[str, int]:
     """Schedules per agent for the caller's OWN agents, in one read — a
     listing that counted per row would be the same N+1 the scope and binding
-    reads above avoid. A shared agent's schedules are its owner's business and
-    are not counted here. Fails soft: a card without the figure beats no card."""
+    reads above avoid. A shared agent's schedules are counted apart, enabled
+    ones only (`_running_schedule_counts`). Fails soft: a card without the
+    figure beats no card."""
     from src.repositories import agent_schedules_repo
 
     counts: dict[str, int] = {}
@@ -250,6 +256,23 @@ def _schedule_counts(owner_user_id: str) -> dict[str, int]:
             counts[str(row.get("agent_id") or "")] = counts.get(str(row.get("agent_id") or ""), 0) + 1
     except Exception:
         logger.warning("agents: counting schedules for %s failed", owner_user_id, exc_info=True)
+    return counts
+
+
+def _running_schedule_counts(agent_ids: set[str]) -> dict[str, int]:
+    """Enabled schedules per agent for agents shared with the caller, in one
+    read: a count only, so a recipient can tell that the owner runs it on a
+    schedule. Fails soft like `_schedule_counts`."""
+    from src.repositories import agent_schedules_repo
+
+    counts: dict[str, int] = {}
+    try:
+        for row in agent_schedules_repo().list_enabled():
+            agent_id = str(row.get("agent_id") or "")
+            if agent_id in agent_ids:
+                counts[agent_id] = counts.get(agent_id, 0) + 1
+    except Exception:
+        logger.warning("agents: counting shared agents' schedules failed", exc_info=True)
     return counts
 
 
@@ -656,6 +679,18 @@ def _validate_mode_values(updates: dict[str, Any]) -> None:
         )
 
 
+def _agent_is_shared(agent_id: str) -> bool:
+    from app.services.library_sharing import current_share_group_ids
+    from src.repositories import RequiresPostgresBackend, share_requests_repo
+
+    if current_share_group_ids("agent", agent_id):
+        return True
+    try:
+        return bool(share_requests_repo().list_pending_for_resource("agent", agent_id))
+    except RequiresPostgresBackend:
+        return False
+
+
 def _validate_status(value: str | None) -> None:
     if value not in {"draft", "ready"}:
         raise _err(400, "invalid_status", f"status must be one of ['draft', 'ready'], got '{value}'")
@@ -750,7 +785,9 @@ def _validated_action_policy(
         properties = schema.get("properties") if isinstance(schema, dict) else None
         if not isinstance(properties, dict):
             if constraints and warnings is not None:
-                warnings.append(f"{tool_id}: the tool publishes no argument schema, so its constraints were not checked")
+                warnings.append(
+                    f"{tool_id}: the tool publishes no argument schema, so its constraints were not checked"
+                )
             continue
         bad = sorted(set(constraints) - set(properties))
         if bad:
@@ -854,15 +891,15 @@ async def create_agent(
     user: dict = Depends(require_session_token),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
-    name = payload.name.strip()
-    if not name:
-        raise _err(400, "invalid_name", "name is required")
-
-    prefill: dict[str, str] = {}
+    prefill: dict[str, Any] = {}
     if payload.template_entity_id:
         from app.api.agents_builder_shared import _template_prefill
 
         prefill = _template_prefill(payload.template_entity_id, user)
+
+    name = payload.name.strip() or prefill.get("name", "").strip()
+    if not name:
+        raise _err(400, "invalid_name", "name is required")
 
     def _field(key: str, given: str | None, fallback: str = "") -> str:
         """Caller's value, else the template's, else a fallback — mirrored
@@ -872,7 +909,11 @@ async def create_agent(
             return given
         return prefill.get(key) or fallback
 
-    slug = (payload.slug or "").strip()
+    if payload.knowledge is None and prefill.get("knowledge"):
+        payload.knowledge = list(prefill["knowledge"])
+
+    named_by_template = not payload.name.strip()
+    slug = "" if named_by_template else (payload.slug or "").strip()
     if slug:
         _validate_new_slug(slug)
     else:
@@ -909,7 +950,13 @@ async def create_agent(
     graph_mode = payload.graph_mode or "all"
     _validate_mode_values({"graph_mode": graph_mode})
 
-    agent_id = str(uuid.uuid4())
+    from app.agent_avatar import new_agent_id
+
+    named = [a for a in repo.list_for_admin() if not a.get("is_default")]
+    agent_id = new_agent_id(
+        (a["id"] for a in named if a["owner_user_id"] == user["id"]),
+        (a["id"] for a in named if a["owner_user_id"] != user["id"]),
+    )
     try:
         # API-created agents default all four scope modes to 'selected'
         # (spec §1) — the repo's own defaults are 'all', which is only
@@ -963,12 +1010,24 @@ async def create_agent(
     if action_policy:
         agent_action_policy_repo().replace(agent_id, action_policy, user["id"])
 
+    template_id = (payload.template_entity_id or "").strip()
+    if template_id and not template_id.startswith(BUILTIN_PREFIX):
+        try:
+            store_entities_repo().bump_install_count(template_id, 1)
+        except Exception:
+            logger.warning("agents: could not count a use of template %s", template_id, exc_info=True)
+
     row = repo.get_by_id(agent_id)
     _audit(
         user["id"],
         "agent.create",
         agent_id,
-        {"slug": slug, "sign_in_modes": sign_in_modes or {}, "action_tools": sorted(action_policy or {})},
+        {
+            "slug": slug,
+            "sign_in_modes": sign_in_modes or {},
+            "action_tools": sorted(action_policy or {}),
+            **({"template_id": template_id} if template_id else {}),
+        },
     )
     # Same "Create your first agent" onboarding step the retired /agents
     # builder router marked (Task C1.2) — v1 create had never marked it, so
@@ -1003,6 +1062,14 @@ def list_agents(
     second time, so the two cannot drift apart later (e.g. a per-agent
     runtime precondition added down the line).
     """
+    return {
+        "data": _agent_rows(user, runnable=runnable),
+        "has_more": False,
+        "next_cursor": None,
+    }
+
+
+def _agent_rows(user: dict, *, runnable: bool = False) -> list[dict[str, Any]]:
     from app.api.agents_builder_shared import _granted_agent_ids
 
     repo = agents_repo()
@@ -1030,6 +1097,9 @@ def list_agents(
     voice_enabled_ids = _voice_enabled_agent_ids() if rows else set()
     # ONE schedule count for the whole page, same reason.
     schedules_by_agent = _schedule_counts(uid) if rows else {}
+    shared_ids = {str(r["id"]) for r in rows if r.get("owner_user_id") != uid}
+    if shared_ids:
+        schedules_by_agent.update(_running_schedule_counts(shared_ids))
     # ONE owner-name read for every shared row (`_serialize` would otherwise
     # resolve each foreign owner one query at a time — same N+1 shape as the
     # scope read above).
@@ -1079,11 +1149,161 @@ def list_agents(
     for d in data:
         if d["id"] in sharing:
             d["card"]["sharing"] = sharing[d["id"]]
-    return {
-        "data": data,
-        "has_more": False,
-        "next_cursor": None,
-    }
+    return data
+
+
+class AgentIndexOwnership(BaseModel):
+    kind: str
+    owner_name: str | None = None
+    owner_active: bool = True
+    via_groups: list[str] = []
+    via_everyone: bool = False
+
+
+class AgentIndexSharing(BaseModel):
+    visibility: str
+    groups: list[str] = []
+    pending: list[str] = []
+    rejected: list[str] = []
+    rejected_notes: dict[str, str] = Field(
+        default={},
+        description="The reason an admin gave for each declined group, by group name, when they gave one.",
+    )
+    approval_required: bool = False
+
+
+class AgentIndexCounts(BaseModel):
+    knowledge: int = 0
+    tools: int = 0
+    schedules: int = 0
+
+
+class AgentIndexRow(BaseModel):
+    id: str
+    slug: str | None = None
+    name: str
+    role: str | None = None
+    status: str
+    is_default: bool = False
+    mine: bool = False
+    editable: bool = False
+    deletable: bool = False
+    voice_enabled: bool = False
+    updated_at: str | None = None
+    counts: AgentIndexCounts
+    ownership: AgentIndexOwnership
+    sharing: AgentIndexSharing | None = None
+    ingredients: list[str] = []
+    tools_unavailable: int = 0
+    attention: int = 0
+    asking: int = Field(
+        default=0,
+        description="How many of the agent's schedules have a question or approval waiting for the owner.",
+    )
+    running: bool = False
+    failed: bool = Field(
+        default=False,
+        description="A scheduled run failed and its owner has not marked it handled.",
+    )
+    stuck: bool = Field(
+        default=False,
+        description="One of the agent's schedules has its newest run still going after the stuck threshold.",
+    )
+
+
+class AgentsIndexResponse(BaseModel):
+    agents: list[AgentIndexRow]
+    attention_total: int = 0
+    chat_enabled: bool = False
+    can_chat: bool = False
+    is_admin: bool = False
+    run_cancel_enabled: bool = Field(
+        default=False,
+        description="Whether a running agent run can be stopped on this instance (the `agent_run_cancel` switch).",
+    )
+
+
+def _ingredient_label(ref: str) -> str:
+    tail = ref.rsplit("/", 1)[-1].replace("-", " ").replace("_", " ").strip()
+    return tail[:1].upper() + tail[1:] if tail else ref
+
+
+def _index_row(
+    d: dict[str, Any],
+    *,
+    names: dict[str, str],
+    runs: RunStates,
+    health: dict[str, dict[str, Any]],
+) -> AgentIndexRow:
+    card = d.get("card") if isinstance(d.get("card"), dict) else {}
+    ownership = card.get("ownership") or {}
+    management = card.get("management") or {}
+    sharing = card.get("sharing")
+    refs = [str(k) for k in d.get("knowledge") or []] + [str(p) for p in d.get("plugins") or []]
+    return AgentIndexRow(
+        id=d["id"],
+        slug=d.get("slug"),
+        name=d.get("name") or "",
+        role=card.get("role") or d.get("role"),
+        status=card.get("status") or d.get("status") or "draft",
+        is_default=bool(d.get("is_default")),
+        mine=bool(d.get("mine")),
+        editable=bool((management.get("edit") or {}).get("available")),
+        deletable=bool((management.get("delete") or {}).get("available")),
+        voice_enabled=bool(d.get("voice_enabled")),
+        updated_at=str(d["updated_at"]) if d.get("updated_at") else None,
+        counts=AgentIndexCounts(
+            **{
+                k: int(v or 0)
+                for k, v in (card.get("counts") or {}).items()
+                if k in {"knowledge", "tools", "schedules"}
+            }
+        ),
+        ownership=AgentIndexOwnership(
+            kind=ownership.get("kind") or ("mine" if d.get("mine") else "shared"),
+            owner_name=ownership.get("owner_name"),
+            owner_active=ownership.get("owner_active", True) is not False,
+            via_groups=[g.get("name", "") for g in ownership.get("via_groups") or [] if isinstance(g, dict)],
+            via_everyone=bool(ownership.get("via_everyone")),
+        ),
+        sharing=AgentIndexSharing(**sharing) if isinstance(sharing, dict) else None,
+        ingredients=[names.get(r) or _ingredient_label(r) for r in refs],
+        tools_unavailable=len(d.get("tools_unavailable") or []),
+        attention=runs.attention.get(d["id"], 0),
+        asking=runs.asking.get(d["id"], 0),
+        running=d["id"] in runs.running,
+        failed=d["id"] in runs.failed,
+        stuck=bool(d.get("mine")) and (health.get(d["id"]) or {}).get("state") == "stuck",
+    )
+
+
+@router.get("/index", response_model=AgentsIndexResponse)
+def agents_index(
+    request: Request,
+    user: dict = Depends(require_session_token),
+) -> AgentsIndexResponse:
+    """Everything the agents list draws: the caller's own and shared agents as
+    cards, with what each one is doing (a run going, a run that failed,
+    schedules that need the owner) and whether this caller can chat with them."""
+    from app.api.chat import chat_is_available
+    from app.auth.access import can_access
+    from app.services.agent_activity import run_health_for_agents, run_states_for_owner
+    from app.services.agent_ingredients import knowledge_sources_for
+    from app.switches import switch_value
+
+    rows = _agent_rows(user)
+    names = {str(k["id"]): str(k.get("name") or "") for k in knowledge_sources_for(user) if k.get("id")}
+    runs = run_states_for_owner(user["id"])
+    health = run_health_for_agents([d["id"] for d in rows if d.get("mine")]) or {}
+    chat_enabled = chat_is_available(request.app)
+    return AgentsIndexResponse(
+        agents=[_index_row(d, names=names, runs=runs, health=health) for d in rows],
+        attention_total=sum(runs.attention.values()),
+        chat_enabled=chat_enabled,
+        can_chat=chat_enabled and can_access(user["id"], ResourceType.CHAT.value, "chat"),
+        is_admin=is_user_admin(user["id"]),
+        run_cancel_enabled=bool(switch_value("agent_run_cancel")),
+    )
 
 
 def _attach_sharing(out: dict[str, Any], user: dict, auth: Any) -> None:
@@ -1118,16 +1338,51 @@ async def get_agent(
 
 
 class ReachItem(BaseModel):
+    """One thing the agent reaches that the caller may see, with the page that opens it."""
+
     type: str
     name: str
+    id: str | None = None
+    href: str | None = Field(default=None, description="The item's own page, only when the caller can open it.")
+    state: Literal["expired", "not_connected"] | None = Field(
+        default=None,
+        description="Connections only: the caller's own sign-in is expired or missing, so the agent cannot use it for them.",
+    )
+    fix_href: str | None = Field(default=None, description="Where the caller fixes `state`.")
+    logo: str | None = Field(default=None, description="Connections only: the service's logo, when one ships.")
+    acts_as_owner: bool | None = Field(
+        default=None, description="Connections only: runs with the owner's login, not the caller's."
+    )
+    owner_state: Literal["ok", "expired", "not_connected"] | None = Field(
+        default=None,
+        description="Connections that run with the owner's login only: whether the owner's own sign-in works, so the people it is shared with can be told when runs that need it will fail.",
+    )
+    acts_as_sentence: str | None = Field(
+        default=None,
+        description="Connections that run with the owner's login only: the sentence to show about it, whose account it uses, or that it fails on the owner's side.",
+    )
+
+
+class ReachHidden(BaseModel):
+    type: str
+    count: int
+    label: str | None = None
 
 
 class ReachArea(BaseModel):
     area: str
     open_ended: bool
+    access: Literal["owner", "viewer"] | None = Field(
+        default=None,
+        description="People the agent is shared with only: whose access the agent uses in this area, the owner's (limited to the agent's scope) or the viewer's own sign-in.",
+    )
+    heading: str | None = Field(
+        default=None, description="People the agent is shared with only: the sentence that introduces this area."
+    )
     items: list[ReachItem] = []
     hidden_count: int = 0
     hidden_label: str | None = None
+    hidden: list[ReachHidden] = []
     unresolved: bool | None = None
 
 
@@ -1142,6 +1397,10 @@ class AgentReachResponse(BaseModel):
     acts_as_owner: list[ReachActor] = []
     acts_as_owner_hidden: int = 0
     unavailable: bool | None = None
+    missing: int = Field(
+        default=0,
+        description="Attached data packages, memory domains or collections that no longer exist, so the agent cannot use them.",
+    )
 
 
 @router.get("/{agent_id}/reach", response_model=AgentReachResponse, response_model_exclude_unset=True)
@@ -1157,7 +1416,9 @@ async def get_agent_reach(
     from app.services.agent_recipient_reach import build_recipient_reach
 
     row = _load_agent(agent_id, user, conn, require_owner=False)
-    return build_recipient_reach(row, caller_id=user["id"], caller_is_admin=is_user_admin(user["id"], conn))
+    return build_recipient_reach(
+        row, caller_id=user["id"], caller_is_admin=is_user_admin(user["id"], conn), viewer=user
+    )
 
 
 class ActionToolOut(BaseModel):
@@ -1302,6 +1563,19 @@ async def update_agent(
         _validate_status(updates["status"])
         if before.get("is_default") and updates["status"] != "ready":
             raise _err(400, "invalid_status", "the default agent is always 'ready'")
+        was_ready = (before.get("status") or "draft") == "ready"
+        if updates["status"] == "ready" and not was_ready:
+            name = str(updates.get("name", before.get("name")) or "").strip()
+            role = str(updates.get("role", before.get("role")) or "").strip()
+            instructions = str(updates.get("system_prompt", before.get("system_prompt")) or "").strip()
+            if not name or not (role or instructions):
+                raise _err(400, "agent_not_ready_to_publish", "an agent needs a name and a role before it is ready")
+        if updates["status"] == "draft" and was_ready and _agent_is_shared(agent_id):
+            raise _err(
+                409,
+                "agent_is_shared",
+                "remove its shares and withdraw its requests before moving it back to draft",
+            )
 
     # Widen-to-'all' guard (spec §2): agent PATs are issuable only while all
     # four scope modes are 'selected', but that's an issuance-time check —
@@ -1352,7 +1626,11 @@ async def update_agent(
     if "connections" in supplied:
         from app.api.agents_builder_shared import _validated_connections
 
-        _validated_connections(supplied["connections"], user["id"])
+        _validated_connections(
+            supplied["connections"],
+            user["id"],
+            {i["item_id"] for i in agents_repo().get_scope(agent_id) if i.get("item_type") == "connection"},
+        )
 
     if sign_in_modes is not None and sign_in_modes != _sign_in_modes_by_agent([agent_id]).get(agent_id, {}):
         agent_connection_sign_ins_repo().replace(agent_id, sign_in_modes, user["id"])
@@ -1425,6 +1703,228 @@ async def update_agent(
         out["action_policy_warnings"] = action_policy_warnings
     _attach_sharing(out, user, auth)
     return out
+
+
+class SaveAgentTemplateRequest(BaseModel):
+    name: str | None = None
+    description: str | None = None
+    access: Literal["private", "everyone"] = "private"
+    group_ids: list[str] | None = None
+
+
+@router.post("/{agent_id}/template", status_code=201, response_model=AgentTemplateItem)
+async def save_agent_as_template(
+    agent_id: str,
+    payload: SaveAgentTemplateRequest,
+    background_tasks: BackgroundTasks,
+    request: Request,
+    user: dict = Depends(require_session_token),
+    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
+):
+    from app.api.agent_templates import ShareView, _slug_for, own_template_item, template_markdown
+    from app.api.store import CreateFromMarkdownBody, _resolve_owner_displays, create_entity_from_markdown
+    from app.services.library_sharing import set_shares, shareable_group_ids
+    from src.grant_scopes import EVERYONE_TARGET_ID
+    from src.store_guardrails.content_check import _min_body_chars, _min_desc_chars
+
+    row = _load_agent(agent_id, user, conn, require_owner=True)
+    if row.get("is_default"):
+        raise _err(400, "default_agent_not_templatable", "the default agent cannot be saved as a template")
+    if not (row.get("system_prompt") or "").strip():
+        raise _err(400, "agent_has_no_instructions", "the agent has no instructions to save")
+
+    title = (payload.name or "").strip() or row["name"]
+    description = (
+        (payload.description or "").strip()
+        or (row.get("description") or "").strip()
+        or (row.get("role") or "").strip()
+        or title
+    )
+    min_description = _min_desc_chars()
+    if len(description) < min_description:
+        raise HTTPException(
+            status_code=400,
+            detail={
+                "code": "template_description_too_short",
+                "message": f"the description needs at least {min_description} characters",
+                "min": min_description,
+            },
+        )
+    min_body = _min_body_chars()
+    if len((row.get("system_prompt") or "").strip()) < min_body:
+        raise HTTPException(
+            status_code=400,
+            detail={
+                "code": "template_instructions_too_short",
+                "message": f"the instructions need at least {min_body} characters",
+                "min": min_body,
+            },
+        )
+    group_ids = [g for g in (payload.group_ids or []) if g]
+    if payload.access == "everyone" and EVERYONE_TARGET_ID not in group_ids:
+        group_ids.append(EVERYONE_TARGET_ID)
+    admin = is_user_admin(user["id"], conn)
+    if set(group_ids) - shareable_group_ids(user["id"], is_admin=admin):
+        raise _err(403, "group_not_shareable", "you cannot share into one of those groups")
+
+    slug = _slug_for(title, user["id"])
+    created = await create_entity_from_markdown(
+        CreateFromMarkdownBody(
+            type="agent",
+            name=slug,
+            title=title,
+            description=description,
+            skill_md=template_markdown(row, slug, title, description),
+            access="private",
+        ),
+        background_tasks,
+        request,
+        user=user,
+        conn=conn,
+    )
+    if group_ids:
+        set_shares(
+            resource_type="store_entity",
+            resource_id=created.id,
+            group_ids=group_ids,
+            actor_id=user["id"],
+            is_admin=admin,
+            background_tasks=background_tasks,
+        )
+    entity = await run_in_threadpool(lambda: store_entities_repo().get(created.id))
+    owners = _resolve_owner_displays([user["id"]])
+    _audit(user["id"], "agent.save_template", agent_id, {"entity_id": created.id})
+    return own_template_item(entity, ShareView([created.id], user["id"]), owners)
+
+
+def _plugin_visible(plugin_id: str, user: dict, conn: duckdb.DuckDBPyConnection) -> bool:
+    from app.api.agents_builder_shared import _canonical_plugin_id
+    from app.api.store import _enforce_visibility
+
+    canonical = _canonical_plugin_id(plugin_id.strip())
+    if "/" in canonical:
+        return canonical in _allowed_ids_for_user(user["id"], ResourceType.MARKETPLACE_PLUGIN.value, conn)
+    entity = store_entities_repo().get(canonical)
+    if not entity or entity.get("visibility_status") == "archived":
+        return False
+    try:
+        _enforce_visibility(entity, user, conn)
+    except HTTPException:
+        return False
+    return True
+
+
+class DroppedKind(BaseModel):
+    type: str = Field(
+        description="What was left out: data_package, memory_domain, collection, connection, skill, or missing (attached but no longer exists)."
+    )
+    count: int
+
+
+class DuplicatedAgentOut(BaseModel):
+    id: str
+    slug: str
+    name: str
+    status: str
+    dropped_items: int
+    dropped: list[DroppedKind] = Field(
+        default_factory=list,
+        description="The left-out items counted by kind, never by name: they are items the caller cannot see.",
+    )
+
+
+@router.post("/{agent_id}/duplicate", status_code=201, response_model=DuplicatedAgentOut)
+async def duplicate_agent(
+    agent_id: str,
+    user: dict = Depends(require_session_token),
+    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
+):
+    """Make your own copy of an agent you can use.
+
+    The copy is named "<name> (copy)" and keeps the role, instructions, tone,
+    greeting and model. Attached data, memory domains, plugins and connections
+    are copied only where you have access yourself; the rest are left out,
+    counted in `dropped_items` and by kind in `dropped` (never by name). Schedules, sharing, tokens, memories, sign-in modes and the
+    action policy are never copied. Any user who can use the agent may copy it;
+    the default agent cannot be copied (`default_agent_not_duplicable`).
+    """
+    from app.api.agents_builder_shared import _classify_knowledge, _decode
+    from src.agent_scope_intersection import first_inaccessible_data_item
+
+    row = _load_agent(agent_id, user, conn, require_owner=False)
+    if row.get("is_default"):
+        raise _err(400, "default_agent_not_duplicable", "the default agent cannot be duplicated")
+
+    scope = await run_in_threadpool(lambda: agents_repo().get_scope(agent_id))
+    knowledge_ids = [str(k) for k in (_decode(row.get("knowledge"), []) or [])]
+    knowledge_ids += [r["item_id"] for r in scope if r["item_type"] in {"data_package", "memory_domain", "collection"}]
+    knowledge_ids = list(dict.fromkeys(knowledge_ids))
+    connection_ids = list(dict.fromkeys(r["item_id"] for r in scope if r["item_type"] == "connection"))
+
+    admin = is_user_admin(user["id"], conn)
+    classified = _classify_knowledge(knowledge_ids)
+    left_out: dict[str, int] = {}
+
+    def _leave_out(kind: str, n: int = 1) -> None:
+        if n > 0:
+            left_out[kind] = left_out.get(kind, 0) + n
+
+    _leave_out("missing", len(knowledge_ids) - len(classified))
+    readable_domains = (
+        frozenset() if admin else _allowed_ids_for_user(user["id"], ResourceType.MEMORY_DOMAIN.value, conn)
+    )
+    kept_knowledge: list[str] = []
+    for pair in classified:
+        if pair[0] == "memory_domain":
+            readable = admin or pair[1] in readable_domains
+        else:
+            readable = first_inaccessible_data_item(user["id"], [pair]) is None
+        if readable:
+            kept_knowledge.append(pair[1])
+        else:
+            _leave_out(pair[0])
+    kept_connections: list[str] = []
+    for connection_id in connection_ids:
+        if first_inaccessible_data_item(user["id"], [("connection", connection_id)]) is None:
+            kept_connections.append(connection_id)
+        else:
+            _leave_out("connection")
+
+    is_owner = row["owner_user_id"] == user["id"]
+    status = "draft" if is_owner and row.get("status") == "draft" else "ready"
+    plugins = _decode(row.get("plugins"), None)
+    kept_plugins: list[str] | None = None
+    if isinstance(plugins, list):
+        kept_plugins = [p for p in (str(x) for x in plugins) if admin or _plugin_visible(p, user, conn)]
+        _leave_out("skill", len(plugins) - len(kept_plugins))
+    dropped = sum(left_out.values())
+    created = await create_agent(
+        CreateAgentRequest(
+            name=f"{row['name']} (copy)",
+            description=row.get("description"),
+            instructions=row.get("system_prompt"),
+            model=row.get("model"),
+            role=row.get("role"),
+            tone=row.get("tone"),
+            greeting=row.get("greeting"),
+            graph_mode=row.get("graph_mode"),
+            knowledge=kept_knowledge,
+            plugins=kept_plugins,
+            connections=kept_connections,
+            status=status,
+        ),
+        user=user,
+        conn=conn,
+    )
+    _audit(user["id"], "agent.duplicate", created["id"], {"source_agent_id": agent_id, "dropped": dropped})
+    return DuplicatedAgentOut(
+        id=created["id"],
+        slug=created["slug"],
+        name=created["name"],
+        status=created["status"],
+        dropped_items=dropped,
+        dropped=[DroppedKind(type=kind, count=n) for kind, n in left_out.items()],
+    )
 
 
 @router.delete("/{agent_id}", status_code=204)
@@ -1677,15 +2177,12 @@ async def set_agent_scope(
     # `src.agent_scope_intersection` module docstring for the full contract.
     from src.agent_scope_intersection import first_inaccessible_data_item
 
-    offender = first_inaccessible_data_item(user["id"], items, conn)
+    held = {(i["item_type"], i["item_id"]) for i in agents_repo().get_scope(agent_id)}
+    offender = first_inaccessible_data_item(user["id"], [pair for pair in items if pair not in held], conn)
     if offender is not None:
-        item_type, item_id = offender
-        raise _err(
-            403,
-            "scope_item_not_accessible",
-            f"you do not currently have access to {item_type} '{item_id}' — "
-            "grant yourself access first, or ask an admin to grant it to this agent",
-        )
+        from app.api.agents_builder_shared import scope_item_refused
+
+        raise scope_item_refused(*offender)
 
     has_binding = any(item_type == "slack_channel" for item_type, _ in items)
     if has_binding:
@@ -2083,14 +2580,10 @@ async def update_agent_memory(
             f"action must be one of {sorted(_MEMORY_ACTIONS)}, got '{payload.action}'",
         )
     if target["status"] == "suggested":
-        raise _err(
-            409, "memory_suggested", "This note was suggested for everyone; it is no longer in your notebook"
-        )
+        raise _err(409, "memory_suggested", "This note was suggested for everyone; it is no longer in your notebook")
 
     if payload.content is not None and payload.action not in ("approve", "edit", "suggest"):
-        raise _err(
-            400, "content_not_allowed", "content can only be sent with the approve, edit or suggest action"
-        )
+        raise _err(400, "content_not_allowed", "content can only be sent with the approve, edit or suggest action")
     if payload.action == "edit" and payload.content is None:
         raise _err(400, "content_required", "The edit action needs the new text")
     if payload.action == "approve" and payload.content is not None and target["status"] != "pending":

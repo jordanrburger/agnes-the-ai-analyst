@@ -12,7 +12,7 @@
 {% set page_hero_eyebrow = "Content" %}
 {% set page_hero_title = "Agents" %}
 {% set page_hero_plain = True %}
-{% set page_hero_subtitle = "Every agent people have built on this instance, whoever owns it. An agent works within its owner's access, plus anything an admin granted it directly — so this is where to see what a person's agents reach, who can use them, and what to do when that person leaves." %}
+{% set page_hero_subtitle = "Every agent on this instance: what people built, then the platform's own. An agent works within its owner's access, plus anything an admin granted it directly, so this is where to see what a person's agents reach, who can use them, and what to do when that person leaves." %}
 
 {% block head_extra %}
 <link rel="stylesheet" href="{{ static_url('css/filter_toolbar.css') }}">
@@ -111,7 +111,7 @@
            ('status', 'State', ['Ready', 'Draft']),
            ('shared', 'Who can use it', ['Shared with a group', 'Owner only']),
            ('tokens', 'Tokens', ['Has live tokens', 'No live tokens']),
-           ('reach', 'Reach', ['Everything the owner has', 'Narrowed']),
+           ('reach', 'Reach', reach_facets),
          ] %}
       <div class="fbar-cat" data-cat="{{ cat_key }}">
         <button type="button" class="fbar-cat__btn" aria-haspopup="true" aria-expanded="false">
@@ -179,7 +179,7 @@
           data-status="{{ 'Ready' if r.status == 'ready' else 'Draft' }}"
           data-shared="{{ 'Shared with a group' if r.shares else 'Owner only' }}"
           data-tokens="{{ 'Has live tokens' if r.live_tokens else 'No live tokens' }}"
-          data-reach="{{ 'Narrowed' if r.reach.kind == 'narrowed' else 'Everything the owner has' }}">
+          data-reach="{{ reach_words(r).facet }}">
         <td>
           <div class="adm-ag-name">
             <span class="adm-ag-glyph" aria-hidden="true">{{ kind_glyph('agent') }}</span>
@@ -203,12 +203,9 @@
           {% endif %}
         </td>
         <td>
-          {% if r.reach.kind == 'all' %}
-            <span title="No knowledge or capability attached and every scope mode is open — the agent reaches exactly what the owner does">Everything the owner has</span>
-          {% else %}
-            <span title="The owner narrowed this agent — a scope mode is pinned or something is attached; the agent reaches that subset of the owner's access">Narrowed</span>
-            {% if r.reach.knowledge or r.reach.plugins %}<small class="adm-ag-muted"> · {{ r.reach.knowledge }} source{{ '' if r.reach.knowledge == 1 else 's' }}, {{ r.reach.plugins }} tool{{ '' if r.reach.plugins == 1 else 's' }}</small>{% else %}<small class="adm-ag-muted" title="A scope mode is pinned to a selection and nothing has been selected — on that axis the agent reaches nothing"> · pinned scope, nothing selected</small>{% endif %}
-          {% endif %}
+          {% set reach = reach_words(r) %}
+          <span>{{ reach.text }}</span>
+          {% if reach.extra %}<div><small>{{ reach.extra }}</small></div>{% endif %}
         </td>
         <td>
           {% if not r.shares_known %}<span class="adm-ag-muted" title="The grants table could not be read">Unknown</span>

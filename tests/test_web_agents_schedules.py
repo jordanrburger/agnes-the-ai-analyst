@@ -902,6 +902,9 @@ class TestTheCardCountsAddUpToTheBadge:
                     raise raise_
                 return counts
 
+            def stuck_by_schedule(self, owner):
+                return {}
+
         class Schedules:
             def list_for_owner(self, owner):
                 return schedules

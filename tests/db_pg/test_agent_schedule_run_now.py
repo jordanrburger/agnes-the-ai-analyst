@@ -14,6 +14,8 @@ import uuid
 
 import pytest
 
+from src.agent_runs import RUN_REPORT_DIRECTIVE
+
 
 def _headers(env) -> dict:
     return {"Authorization": f"Bearer {env['analyst_token']}"}
@@ -67,7 +69,8 @@ def test_it_starts_a_run_and_leaves_the_cadence_alone(pg_env):
     assert run["trigger_kind"] == "schedule" and run["trigger_ref"] == "sch_run"
     assert run["triggered_by_user_id"] == "analyst1"
     job = jobs_repo().get(body["job_id"])
-    assert job["payload_json"]["prompt"] == "brief me"
+    assert job["payload_json"]["prompt"].startswith("brief me\n\n")
+    assert RUN_REPORT_DIRECTIVE in job["payload_json"]["prompt"]
     assert job["payload_json"]["metadata"]["manual"] is True
     after = agent_schedules_repo().get("sch_run")
     for col in ("last_run_at", "last_status", "last_job_id"):

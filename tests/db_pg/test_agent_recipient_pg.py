@@ -204,7 +204,7 @@ def _reach_world(w):
 def test_reach_names_only_what_the_caller_can_see(tmp_path, monkeypatch, pg_engine, backend):
     client, admin_token = _client(backend, tmp_path, monkeypatch, pg_engine)
     w = _world()
-    _reach_world(w)
+    pipeline, _ = _reach_world(w)
 
     r = client.get("/api/v1/agents/ag1/reach", headers=_auth(w["tok"]["tomas"]))
     assert r.status_code == 200, r.text
@@ -216,9 +216,14 @@ def test_reach_names_only_what_the_caller_can_see(tmp_path, monkeypatch, pg_engi
             {
                 "area": "data",
                 "open_ended": False,
-                "items": [{"type": "data_package", "name": "Sales pipeline"}],
+                "access": "owner",
+                "heading": "your access, within what Dana attached",
+                "items": [
+                    {"type": "data_package", "id": pipeline, "name": "Sales pipeline", "href": "/catalog/p/pipeline"}
+                ],
                 "hidden_count": 1,
                 "hidden_label": "1 data package you can’t see",
+                "hidden": [{"type": "data_package", "count": 1, "label": "1 data package you can’t see"}],
             }
         ],
         "acts_as_owner": [],
@@ -280,12 +285,103 @@ def test_reach_flags_connections_that_run_as_the_owner(tmp_path, monkeypatch, pg
     body = client.get("/api/v1/agents/ag1/reach", headers=_auth(w["tok"]["tomas"])).json()
     assert body["acts_as_owner"] == [{"name": "Keboola"}]
     conn = body["areas"][0]
-    assert conn["items"] == [{"type": "connection", "name": "Keboola"}]
+    assert conn["items"] == [
+        {
+            "type": "connection",
+            "id": "s1",
+            "name": "Keboola",
+            "acts_as_owner": True,
+            "owner_state": "not_connected",
+            "acts_as_sentence": "Keboola isn’t connected on Dana’s side, so runs that need it fail.",
+        }
+    ]
     assert conn["hidden_count"] == 1 and "Hidden CRM" not in json.dumps(body)
     assert body["acts_as_owner_hidden"] == 1
     owner_view = client.get("/api/v1/agents/ag1/reach", headers=_auth(w["tok"]["dana"])).json()
     assert owner_view["acts_as_owner"] == []
     assert owner_view["acts_as_owner_hidden"] == 0
+
+
+@pytest.mark.parametrize("backend", BACKENDS)
+def test_reach_links_only_what_the_caller_can_open_and_flags_their_own_sign_in(
+    tmp_path, monkeypatch, pg_engine, backend
+):
+    import app.services.agent_recipient_reach as svc
+    from src.repositories import data_packages_repo, resource_grants_repo
+
+    client, _ = _client(backend, tmp_path, monkeypatch, pg_engine)
+    w = _world()
+    _agent("ag1")
+    _grant(w["sales"])
+    p_open = data_packages_repo().create(
+        name="Pipeline", slug="open", description=None, icon=None, color=None, created_by="dana"
+    )
+    resource_grants_repo().create(w["sales"], "data_package", p_open, assigned_by="admin1")
+    fake = {
+        "items": [
+            {"type": "data_package", "area": "data", "id": p_open, "name": "Pipeline", "href": "/catalog/p/open"},
+            {"type": "data_package", "area": "data", "id": "p_closed", "name": "Payroll", "href": "/catalog/p/closed"},
+            {
+                "type": "connection",
+                "area": "connections",
+                "id": "s1",
+                "name": "Linear",
+                "href": "/connections/s1",
+                "acts_as_owner": False,
+            },
+            {
+                "type": "connection",
+                "area": "connections",
+                "id": "s2",
+                "name": "CRM",
+                "href": "/connections/s2",
+                "acts_as_owner": True,
+            },
+        ],
+        "everything_areas": [],
+        "unresolved_areas": [],
+    }
+    monkeypatch.setattr(svc.preview_svc, "build_share_preview", lambda *a, **k: fake)
+    monkeypatch.setattr("app.api.mcp_policy.visible_mcp_source_ids", lambda uid, ids: frozenset({"s1", "s2"}))
+    monkeypatch.setattr("app.api.mcp_passthrough.visible_passthrough_sources", lambda user: [{"id": "s1"}])
+    monkeypatch.setattr(
+        "app.services.per_user_connections.connection_state_by_source",
+        lambda user: {"s1": "sign_in_needed", "s2": "sign_in_needed"} if user["id"] == "tomas" else {},
+    )
+
+    tomas = client.get("/api/v1/agents/ag1/reach", headers=_auth(w["tok"]["tomas"])).json()
+    data, conns = tomas["areas"]
+    assert data["items"] == [{"type": "data_package", "id": p_open, "name": "Pipeline", "href": "/catalog/p/open"}]
+    assert data["hidden"] == [{"type": "data_package", "count": 1, "label": "1 data package you can’t see"}]
+    assert conns["items"] == [
+        {
+            "type": "connection",
+            "id": "s1",
+            "name": "Linear",
+            "href": "/connections/s1",
+            "state": "not_connected",
+            "fix_href": "/library?view=connections&sel=mcp_source%3As1",
+        },
+        {
+            "type": "connection",
+            "id": "s2",
+            "name": "CRM",
+            "acts_as_owner": True,
+            "owner_state": "not_connected",
+            "acts_as_sentence": "CRM isn’t connected on Dana’s side, so runs that need it fail.",
+        },
+    ]
+
+    dana = client.get("/api/v1/agents/ag1/reach", headers=_auth(w["tok"]["dana"])).json()
+    owner_data, owner_conns = dana["areas"]
+    assert owner_data["items"] == [
+        {"type": "data_package", "id": p_open, "name": "Pipeline", "href": "/catalog/p/open"},
+        {"type": "data_package", "id": "p_closed", "name": "Payroll"},
+    ]
+    assert owner_conns["items"] == [
+        {"type": "connection", "id": "s1", "name": "Linear", "href": "/connections/s1"},
+        {"type": "connection", "id": "s2", "name": "CRM"},
+    ]
 
 
 @pytest.mark.parametrize("backend", BACKENDS)
