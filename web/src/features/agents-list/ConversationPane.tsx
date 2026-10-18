@@ -1,0 +1,189 @@
+import { Button } from '@keboola/design'
+import { ChevronLeftIcon } from '@keboola/design/icons'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { StateView } from '../../patterns'
+import {
+  DELETE_MESSAGE,
+  DUPLICATE_MESSAGE,
+  OPEN_AGENT_EVENT,
+  OPEN_SESSION_EVENT,
+  PANEL_FOCUS_MESSAGE,
+  RUN_DETAILS_MESSAGE,
+  SAVE_TEMPLATE_MESSAGE,
+  SESSION_MESSAGE,
+  SHARE_MESSAGE,
+  SHOW_RUN_MESSAGE,
+} from '../agent-conversation/model'
+import { FramedPage } from '../notifications/FramedPage'
+
+const PANEL_MESSAGE = 'agnes:agent-panel'
+const PANEL_STATE_MESSAGE = 'agnes:agent-panel-state'
+const PANEL_READY_MESSAGE = 'agnes:agent-panel-ready'
+
+export function conversationSrc(agentId: string, sessionId?: string): string {
+  const params = new URLSearchParams({ agent: agentId })
+  if (sessionId) params.set('session', sessionId)
+  params.set('embedded', '1')
+  return `/chat?${params.toString()}`
+}
+
+export function ConversationPane({
+  agentId,
+  agentName,
+  sessionId,
+  fullScreen,
+  panelOpen,
+  onPanel,
+  onClose,
+  show = null,
+  onRunDetails,
+  onSession,
+  onSaveTemplate,
+  onShare,
+  onDuplicate,
+  onDelete,
+}: {
+  agentId: string
+  agentName: string
+  sessionId?: string
+  fullScreen: boolean
+  panelOpen: boolean
+  onPanel: (open: boolean | 'toggle') => void
+  onClose: () => void
+  show?: { id: string; n: number } | null
+  onRunDetails?: (runId: string) => void
+  onSession?: (sessionId: string | null) => void
+  onSaveTemplate?: () => void
+  onShare?: () => void
+  onDuplicate?: () => void
+  onDelete?: () => void
+}) {
+  const [unavailable, setUnavailable] = useState(false)
+  const [frame, setFrame] = useState(() => ({ src: conversationSrc(agentId, sessionId), epoch: 0 }))
+  const ignore = useCallback(() => undefined, [])
+  const frameWindow = useRef<MessageEventSource | null>(null)
+  const shown = useRef(`${agentId}:${sessionId ?? ''}`)
+
+  useEffect(() => {
+    const next = `${agentId}:${sessionId ?? ''}`
+    if (shown.current === next) return
+    shown.current = next
+    const target = frameWindow.current as Window | null
+    if (target && !unavailable) {
+      target.postMessage(
+        sessionId
+          ? { type: OPEN_SESSION_EVENT, sessionId, agentId }
+          : { type: OPEN_AGENT_EVENT, agentRef: agentId },
+        window.location.origin,
+      )
+      return
+    }
+    frameWindow.current = null
+    setUnavailable(false)
+    setFrame((current) => ({ src: conversationSrc(agentId, sessionId), epoch: current.epoch + 1 }))
+  }, [agentId, sessionId, unavailable])
+
+  const tell = useCallback((target: MessageEventSource | null, open: boolean) => {
+    ;(target as Window | null)?.postMessage(
+      { type: PANEL_STATE_MESSAGE, open },
+      window.location.origin,
+    )
+  }, [])
+
+  useEffect(() => tell(frameWindow.current, panelOpen), [panelOpen, tell])
+
+  const root = useRef<HTMLDivElement>(null)
+  const wasOpen = useRef(panelOpen)
+  useEffect(() => {
+    const closed = wasOpen.current && !panelOpen
+    wasOpen.current = panelOpen
+    if (!closed) return
+    const active = document.activeElement
+    if (active && active !== document.body) return
+    const target = frameWindow.current as Window | null
+    const iframe = root.current?.querySelector('iframe')
+    if (target && iframe) {
+      iframe.focus()
+      target.postMessage({ type: PANEL_FOCUS_MESSAGE }, window.location.origin)
+    } else {
+      document.querySelector<HTMLElement>(`[data-agent-row="${CSS.escape(agentId)}"]`)?.focus()
+    }
+  }, [panelOpen, agentId])
+
+  const showRef = useRef(show)
+  const showRun = useCallback((target: MessageEventSource | null, id: string) => {
+    ;(target as Window | null)?.postMessage(
+      { type: SHOW_RUN_MESSAGE, runId: id },
+      window.location.origin,
+    )
+  }, [])
+  useEffect(() => {
+    showRef.current = show
+    if (show) showRun(frameWindow.current, show.id)
+  }, [show, showRun])
+
+  const onMessage = useCallback(
+    (message: Record<string, unknown>, source: MessageEventSource | null) => {
+      if (message.type === PANEL_READY_MESSAGE) {
+        frameWindow.current = source
+        tell(source, panelOpen)
+        if (showRef.current) showRun(source, showRef.current.id)
+      } else if (message.type === RUN_DETAILS_MESSAGE) {
+        if (typeof message.runId === 'string' && message.runId) onRunDetails?.(message.runId)
+      } else if (message.type === SESSION_MESSAGE) {
+        if (message.agentId === agentId)
+          onSession?.(typeof message.sessionId === 'string' ? message.sessionId : null)
+      } else if (message.type === SAVE_TEMPLATE_MESSAGE) {
+        if (message.agentId === agentId) onSaveTemplate?.()
+      } else if (message.type === SHARE_MESSAGE) {
+        if (message.agentId === agentId) onShare?.()
+      } else if (message.type === DUPLICATE_MESSAGE) {
+        if (message.agentId === agentId) onDuplicate?.()
+      } else if (message.type === DELETE_MESSAGE) {
+        if (message.agentId === agentId) onDelete?.()
+      } else if (message.type === PANEL_MESSAGE) {
+        const open = message.open
+        if (open === 'toggle' || typeof open === 'boolean') onPanel(open)
+      }
+    },
+    [
+      agentId,
+      onDelete,
+      onDuplicate,
+      onPanel,
+      onRunDetails,
+      onSaveTemplate,
+      onSession,
+      onShare,
+      panelOpen,
+      showRun,
+      tell,
+    ],
+  )
+
+  return (
+    <div ref={root} className="agent-detail agents-conversation" data-pane="conversation">
+      {fullScreen ? (
+        <div className="agent-detail__back">
+          <Button variant="invisible" size="small" onClick={onClose}>
+            <ChevronLeftIcon aria-hidden size={18} />
+            Agents
+          </Button>
+        </div>
+      ) : null}
+      {unavailable ? (
+        <StateView state="failed" message="This conversation could not be opened here." />
+      ) : (
+        <FramedPage
+          key={frame.epoch}
+          src={frame.src}
+          title={`Conversation with ${agentName}`}
+          onLocation={ignore}
+          onEscape={ignore}
+          onUnavailable={() => setUnavailable(true)}
+          onMessage={onMessage}
+        />
+      )}
+    </div>
+  )
+}
