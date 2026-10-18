@@ -8,6 +8,7 @@ import {
   FactList,
   IndexBody,
   KpiTiles,
+  ListSearch,
   Note,
   StateView,
   ViewTabs,
@@ -17,6 +18,7 @@ import {
   TimeRange,
   Timestamp,
   formatTimestamp,
+  matchesAllTerms,
 } from '../../patterns'
 import { formatCount, formatUsd } from '../admin-adoption/sections'
 import { plural } from '../admin-users/format'
@@ -882,6 +884,41 @@ const contributorColumns: Column<ContributorRow>[] = [
   { id: 'updates', header: 'Updates', cell: (row) => number.format(row.updates) },
 ]
 
+function SearchableRows<T>({
+  rows,
+  columns,
+  rowKey,
+  searchText,
+  noun,
+}: {
+  rows: T[]
+  columns: Column<T>[]
+  rowKey: (row: T) => string
+  searchText: (row: T) => string[]
+  noun: { one: string; other: string }
+}) {
+  const [term, setTerm] = useState('')
+  const shown = rows.filter((row) => matchesAllTerms(searchText(row), term))
+  return (
+    <>
+      <ListSearch count={rows.length} noun={noun} value={term} onChange={setTerm} />
+      <IndexBody
+        columns={columns}
+        rows={shown}
+        rowKey={rowKey}
+        state={shown.length === 0 ? 'nothing_found' : 'ready'}
+        tableClassName="ds-table"
+        onClear={() => setTerm('')}
+        messages={{
+          loading: `Loading ${noun.other}…`,
+          empty: `No ${noun.other} yet.`,
+          nothingFound: `No ${noun.other} match.`,
+        }}
+      />
+    </>
+  )
+}
+
 function skillsSections(skills: ActivitySkills, days: number): DetailSection[] {
   const meta = `What people reach for, who wrote it, and who is adding to the shelf. Everyone in the workspace · last ${days} days`
   if (skills.state === 'unavailable')
@@ -908,13 +945,12 @@ function skillsSections(skills: ActivitySkills, days: number): DetailSection[] {
             {`No session called a skill in the last ${days} days.`}
           </Note>
         ) : (
-          <IndexBody
+          <SearchableRows
             columns={skillColumns}
             rows={skills.top_skills}
             rowKey={(row) => row.skill}
-            state="ready"
-            tableClassName="ds-table"
-            messages={{ loading: 'Loading skills…', empty: 'No skill has been used yet.' }}
+            searchText={(row) => [row.skill, row.author]}
+            noun={{ one: 'skill', other: 'skills' }}
           />
         ),
       footer:
@@ -942,18 +978,17 @@ function skillsSections(skills: ActivitySkills, days: number): DetailSection[] {
               ]}
               empty="No new or updated skills in any week of this period."
             />
-            <IndexBody
+            <SearchableRows
               columns={contributorColumns}
               rows={skills.contributors.map((row, position) => ({ ...row, position }))}
               rowKey={(row) => String(row.position)}
-              state="ready"
-              tableClassName="ds-table"
-              messages={{ loading: 'Loading contributors…', empty: 'No contributors yet.' }}
+              searchText={(row) => [row.author]}
+              noun={{ one: 'contributor', other: 'contributors' }}
             />
           </>
         ),
       footer:
-        'New counts store items (skills, agents, plugins) first published, and plugins added to a git marketplace after the day it was registered; updates count new versions uploaded to the store. Weeks start on Monday.',
+        'New counts approved store items (skills, agents, plugins) in the week they were uploaded, and plugins a git marketplace gained after its first sync; updates count new versions uploaded to approved store items. Weeks start on Monday.',
     },
   ]
 }

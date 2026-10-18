@@ -841,7 +841,7 @@ class StoreEntitiesPgRepository:
         with self._engine.connect() as conn:
             result = conn.execute(
                 sa.text(
-                    "SELECT id, type, synthetic_name, owner_user_id, owner_username, created_at, version_history"
+                    "SELECT id, type, synthetic_name, visibility_status, owner_user_id, owner_username, created_at, version_history"
                     " FROM store_entities"
                     " WHERE visibility_status IN ('approved', 'hidden', 'archived')"
                     " AND (created_at >= :since OR updated_at >= :since"

@@ -428,11 +428,15 @@ def _seed_skill_event(conn, n, skill, source, ref_id, user_id, occurred_at):
 
 class TestBuildActivitySkills:
 
-    def test_initial_import_exclusion_compares_utc_days(self):
+    def test_a_plugin_synced_later_on_the_registration_day_counts_as_new(self):
         since = datetime(2026, 10, 1, tzinfo=UTC)
-        plugin = {"marketplace_id": "m", "author_name": "A", "created_at": "2026-10-11T00:45:00+02:00"}
-        registry = {"id": "m", "registered_at": "2026-10-10T22:30:00+00:00"}
-        assert act._contributions(since, [], [plugin], [registry], lambda *_: "A") == []
+        plugins = [
+            {"marketplace_id": "m", "author_name": "A", "created_at": "2026-10-10T09:00:00+00:00"},
+            {"marketplace_id": "m", "author_name": "B", "created_at": "2026-10-10T09:00:00+00:00"},
+            {"marketplace_id": "m", "author_name": "C", "created_at": "2026-10-10T18:00:00+02:00"},
+        ]
+        events = act._contributions(since, [], plugins, [{"id": "m", "name": "M"}], lambda *_: "")
+        assert [(label, kind) for _, _, label, kind in events] == [("C", "new")]
 
     def test_switch_off_returns_none(self, conn, monkeypatch):
         monkeypatch.delenv("AGNES_ACTIVITY_LEADERBOARD", raising=False)
@@ -468,6 +472,12 @@ class TestBuildActivitySkills:
             " version_no, version_history, title, synthetic_name, created_at, updated_at)"
             " VALUES ('e1', 'u1', 'alice', 'skill', 'xlsx', 'h2', 'approved', 2, ?, 'Xlsx', 'xlsx-by-alice', ?, ?)",
             [history, now - timedelta(days=2), now - timedelta(days=1)],
+        )
+        conn.execute(
+            "INSERT INTO store_entities (id, owner_user_id, owner_username, type, name, version, visibility_status,"
+            " title, synthetic_name, created_at, updated_at)"
+            " VALUES ('e2', 'u2', 'bob', 'skill', 'secret', 'h1', 'hidden', 'Secret', 'secret-by-bob', ?, ?)",
+            [now, now],
         )
         events = [
             ("grpn:design", "curated", "grpn", "u1", now),

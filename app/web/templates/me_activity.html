@@ -40,6 +40,7 @@
 
 {% block head_extra %}
 <link rel="stylesheet" href="{{ static_url('css/section_card.css') }}">
+<link rel="stylesheet" href="{{ static_url('css/filter_toolbar.css') }}">
 <link rel="stylesheet" href="{{ static_url('css/catalog_card.css') }}">
 <style>
 /* Page-specific only — tables ride the canonical `.data-table`, tiles
@@ -650,13 +651,19 @@
         <div class="dsec-empty" style="padding: 18px;"><strong>No skill has been used yet</strong>
           No session called a skill in the last {{ period_days }} days.</div>
         {% else %}
+        <div class="fbar" role="group" aria-label="Search skills">
+          <div class="fbar__search" role="search">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+            <input type="search" data-act-find="act-skill-rows" placeholder="Search {{ activity_skills.top_skills | length }} {{ 'skill' if activity_skills.top_skills | length == 1 else 'skills' }}" autocomplete="off" aria-label="Search skills">
+          </div>
+        </div>
         <div class="act-tablewrap">
           <table class="data-table act-lb">
             <thead><tr>
               <th>Skill</th><th>Author</th>
               <th class="num">Invocations</th><th class="num">Users</th>
             </tr></thead>
-            <tbody>
+            <tbody id="act-skill-rows">
             {% for row in activity_skills.top_skills %}
             <tr>
               <td><strong>{{ row.skill }}</strong></td>
@@ -699,17 +706,23 @@
           </div>
           {% endfor %}
         </div>
+        <div class="fbar" role="group" aria-label="Search contributors">
+          <div class="fbar__search" role="search">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+            <input type="search" data-act-find="act-contrib-rows" placeholder="Search {{ activity_skills.contributors | length }} {{ 'contributor' if activity_skills.contributors | length == 1 else 'contributors' }}" autocomplete="off" aria-label="Search contributors">
+          </div>
+        </div>
         <div class="act-tablewrap">
           <table class="data-table act-lb">
             <thead><tr><th>Author</th><th class="num">New</th><th class="num">Updates</th></tr></thead>
-            <tbody>
+            <tbody id="act-contrib-rows">
             {% for row in activity_skills.contributors %}
             <tr><td>{{ row.author }}</td><td class="num">{{ row.new }}</td><td class="num">{{ row.updates }}</td></tr>
             {% endfor %}
             </tbody>
           </table>
         </div>
-        <p class="act-team-note">{{ ico.icon('info', 13) }}New counts store items (skills, agents, plugins) first published, and plugins added to a git marketplace after the day it was registered; updates count new versions uploaded to the store. Weeks start on Monday.</p>
+        <p class="act-team-note">{{ ico.icon('info', 13) }}New counts approved store items (skills, agents, plugins) in the week they were uploaded, and plugins a git marketplace gained after its first sync; updates count new versions uploaded to approved store items. Weeks start on Monday.</p>
         {% else %}
         <div class="dsec-empty"><strong>No new or updated skills in this period</strong>
           Publishing a skill to the store, or a new plugin landing in a marketplace, shows here.</div>
@@ -1412,6 +1425,24 @@
     });
     // The summary panel needs the token read whichever view is open.
     ensureLoaded('tokens');
+})();
+</script>
+<script>
+(function () {
+    function fold(text) {
+        return (text || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+    }
+    document.querySelectorAll('input[data-act-find]').forEach(function (input) {
+        const body = document.getElementById(input.dataset.actFind);
+        if (!body) return;
+        input.addEventListener('input', function () {
+            const terms = fold(input.value).split(/\s+/).filter(Boolean);
+            body.querySelectorAll('tr').forEach(function (row) {
+                const text = fold(row.textContent);
+                row.hidden = !terms.every(function (term) { return text.includes(term); });
+            });
+        });
+    });
 })();
 </script>
 {% endblock %}

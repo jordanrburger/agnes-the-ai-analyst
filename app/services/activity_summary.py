@@ -552,6 +552,8 @@ def _contributions(
 ) -> list[tuple[datetime, str, str, str]]:
     events: list[tuple[datetime, str, str, str]] = []
     for entity in entities:
+        if entity.get("visibility_status") != "approved":
+            continue
         owner = entity["owner_user_id"]
         created = _aware(entity.get("created_at"))
         if created and created >= since:
@@ -568,14 +570,17 @@ def _contributions(
             fallback = entity["owner_username"] if uploader == owner else uploader
             events.append((uploaded, f"user:{uploader}", person(uploader, fallback), "updates"))
     registry_by_id = {r["id"]: r for r in registries}
+    first_sync: dict[str, datetime] = {}
     for plugin in plugins:
         created = _aware(plugin.get("created_at"))
-        if created is None or created < since:
+        if created is not None:
+            mid = plugin["marketplace_id"]
+            first_sync[mid] = min(first_sync.get(mid, created), created)
+    for plugin in plugins:
+        created = _aware(plugin.get("created_at"))
+        if created is None or created < since or created == first_sync.get(plugin["marketplace_id"]):
             continue
         registry = registry_by_id.get(plugin["marketplace_id"]) or {}
-        registered = _aware(registry.get("registered_at"))
-        if registered and registered.date() == created.date():
-            continue
         label = (plugin.get("author_name") or "").strip() or (registry.get("name") or "").strip() or UNKNOWN_AUTHOR
         events.append((created, f"marketplace:{label}", label, "new"))
     return events

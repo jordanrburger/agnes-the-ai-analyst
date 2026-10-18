@@ -1043,7 +1043,7 @@ class StoreEntitiesRepository:
 
     def list_contribution_facts(self, since: datetime, synthetic_names: List[str]) -> list[dict[str, Any]]:
         cur = self.conn.execute(
-            "SELECT id, type, synthetic_name, owner_user_id, owner_username, created_at, version_history"
+            "SELECT id, type, synthetic_name, visibility_status, owner_user_id, owner_username, created_at, version_history"
             " FROM store_entities"
             " WHERE visibility_status IN ('approved', 'hidden', 'archived')"
             " AND (created_at >= ? OR updated_at >= ? OR list_contains(?, synthetic_name))"
