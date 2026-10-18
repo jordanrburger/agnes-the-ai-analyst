@@ -2950,7 +2950,6 @@ _STATIC_EDITABLE_SECTIONS: tuple[str, ...] = (
     "personal_agent",
     "agent_conversations",
     "chat_channels",
-    "agent_panel",
     "standing_instructions",
 )
 
@@ -3210,7 +3209,6 @@ _SECTION_BASELINE_EFFECT: dict[str, str] = {
     "personal_agent": "live",
     "agent_conversations": "live",
     "chat_channels": "live",
-    "agent_panel": "live",
     "standing_instructions": "live",
     "graph": "live",  # both switches (enabled/visibility_mode) are read per-call — feature_enabled()/switch_value(), no cached object
     "sharepoint": "live",
