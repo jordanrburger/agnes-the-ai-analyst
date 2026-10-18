@@ -868,6 +868,7 @@ def _record_tool_called(
             "tool.called",
             actor=caller if caller is not None and not isinstance(caller, str) else {"id": caller_user_id},
             tool_name=name,
+            object_id=name,
             ok=ok,
             error_type=None if ok else result_marker.split(":", 1)[1],
             duration_ms=duration_ms,

@@ -115,6 +115,7 @@ def record_client_tool_call(
         "tool.called",
         actor=user,
         tool_name=body.tool_name,
+        object_id=body.tool_name,
         ok=body.ok,
         error_type=_error_type(body.error_type),
         duration_ms=None if body.duration_ms is None else min(body.duration_ms, MAX_DURATION_MS),
