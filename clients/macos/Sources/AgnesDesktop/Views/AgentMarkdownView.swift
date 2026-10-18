@@ -89,8 +89,13 @@ private struct AgentInlineMarkdownText: View {
   let source: String
 
   var body: some View {
-    Text(AgentInlineMarkdown.attributedString(for: source))
-      .tint(AgnesTheme.action)
+    ChatInlineIcons.segments(source).reduce(Text(verbatim: "")) { text, segment in
+      switch segment {
+      case .text(let part): text + Text(AgentInlineMarkdown.attributedString(for: part))
+      case .icon(let symbol): text + Text(Image(systemName: symbol)).foregroundColor(AgnesTheme.action)
+      }
+    }
+    .tint(AgnesTheme.action)
   }
 }
 
