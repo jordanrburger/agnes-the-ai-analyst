@@ -624,6 +624,7 @@
       if (!freshChannel(tok)) return false;
       S.closedThreads = (all.data || []).filter((t) => t.closed_at);
     }
+    setText(el("cc-thread-error"), "");
     paintThreads();
     return true;
   }
@@ -638,7 +639,8 @@
     if (S.membersOpen || (typeof channel.member_count === "number" && channel.member_count !== S.members.length)) {
       loadMembers(tok);
     }
-    await loadThreads(tok);
+    const loaded = await loadThreads(tok);
+    if (loaded && !S.threadId && S.threads.length && !S.locked) await selectThread(S.threads[0].id, false);
   }
 
   function listDelay() {
