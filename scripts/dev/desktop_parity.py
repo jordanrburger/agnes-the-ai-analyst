@@ -1352,10 +1352,27 @@ def classify(candidates: list[Candidate], index: FeatureIndex) -> tuple[list[str
     features = sorted({f for c in candidates for f in c.features})
     review = sorted({f for c in candidates for f in c.features if relevant(c, index.features[f])})
     queues = [NEEDS_REVIEW] if review else []
-    unmatched = [c for c in candidates if c.user_facing and not c.features]
-    if any(c.kind != "changelog" or not features for c in unmatched):
+    if any(c.user_facing and not c.features for c in candidates):
         queues.append(UNMAPPED)
     return queues or [IGNORED], features, review
+
+
+def attribute_bullets(candidates: list[Candidate], index: FeatureIndex) -> None:
+    out_of_scope = sorted(
+        {
+            fid
+            for c in candidates
+            if c.kind != "changelog"
+            for fid in c.features
+            if index.features[fid]["intent"] == "out_of_scope"
+        }
+    )
+    if not out_of_scope:
+        return
+    for candidate in candidates:
+        if candidate.kind == "changelog" and candidate.user_facing and not candidate.features:
+            candidate.features = out_of_scope
+            candidate.extra["attributed_by"] = "commit paths"
 
 
 def pr_number(subject: str) -> str | None:
@@ -1380,6 +1397,7 @@ def analyse_commit(
         candidate.features = index.match(candidate)
         if candidate.features:
             candidates.append(candidate)
+    attribute_bullets(candidates, index)
     release = None
     try:
         release = release_version(ctx)

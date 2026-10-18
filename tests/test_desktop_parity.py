@@ -87,7 +87,7 @@ def test_first_parent_range_recovers_a_fragment_the_release_cut_deleted(tmp_path
         "A topic can be renamed.",
     ]
     assert all(c.user_facing for c in merged.candidates if c.kind == "changelog")
-    assert merged.queues == [dp.NEEDS_REVIEW]
+    assert merged.queues == [dp.NEEDS_REVIEW, dp.UNMAPPED]
     assert merged.review_features == ["agents.topics"]
     assert cut.release == "1.1.0"
     assert not [c for c in cut.candidates if c.kind == "changelog"]
@@ -143,7 +143,30 @@ def test_classification_weighs_a_candidate_by_where_the_feature_stands():
     internal_bullet = dp.Candidate("changelog", "changelog.d/y.md", "added", "Refactor", group="Internal")
     assert queues(added_bullet) == [dp.UNMAPPED]
     assert queues(internal_bullet) == [dp.IGNORED]
-    assert queues(dp.Candidate("docs", "notifications", "changed", user_facing=True), added_bullet) == [dp.NEEDS_REVIEW]
+    assert queues(dp.Candidate("docs", "notifications", "changed", user_facing=True), added_bullet) == [
+        dp.NEEDS_REVIEW,
+        dp.UNMAPPED,
+    ]
+
+    def attributed(*candidates: dp.Candidate) -> list[str]:
+        for candidate in candidates:
+            candidate.features = index.match(candidate)
+        dp.attribute_bullets(list(candidates), index)
+        return dp.classify(list(candidates), index)[0]
+
+    def bullet() -> dp.Candidate:
+        return dp.Candidate("changelog", "changelog.d/z.md", "added", "Admin page", user_facing=True, group="Added")
+
+    assert attributed(dp.Candidate("route", "admin", "changed"), bullet()) == [dp.IGNORED]
+    assert attributed(
+        dp.Candidate("route", "admin", "changed"),
+        dp.Candidate("docs", "notifications", "changed", user_facing=True),
+        bullet(),
+    ) == [dp.NEEDS_REVIEW]
+    assert attributed(dp.Candidate("docs", "notifications", "changed", user_facing=True), bullet()) == [
+        dp.NEEDS_REVIEW,
+        dp.UNMAPPED,
+    ]
 
 
 def test_a_single_head_page_is_tracked_through_its_route_file_and_feature_folder(tmp_path):

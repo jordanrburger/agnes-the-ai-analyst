@@ -51,6 +51,11 @@
           "auth.password.reset",
           "auth.password.setup",
           "cli.auth.start"
+        ],
+        "keywords": [
+          "SSO",
+          "sign-in",
+          "sign in"
         ]
       },
       "evidence": "Sign in runs agnes auth login, which completes in the browser (clients/macos/README.md: What it demonstrates, account controls)"
@@ -62,7 +67,8 @@
       "intent": "native",
       "sources": {
         "rail": [
-          "new-chat"
+          "new-chat",
+          "/chat"
         ],
         "paths": [
           "app/web/templates/_app_rail.html"
@@ -80,7 +86,11 @@
       "intent": "native",
       "sources": {
         "rail": [
-          "rail-search-trigger"
+          "rail-search-trigger",
+          "agnes-search",
+          "agnes-search-asks",
+          "agnes-search-pages",
+          "global-search"
         ],
         "cli": [
           "search"
@@ -108,7 +118,8 @@
       "intent": "native",
       "sources": {
         "rail": [
-          "rail-agents"
+          "rail-agents",
+          "agent-conversation-list"
         ],
         "cli": [
           "chat conversations"
@@ -136,7 +147,8 @@
       "intent": "native",
       "sources": {
         "rail": [
-          "rail-channels"
+          "rail-channels",
+          "channel-list"
         ],
         "cli": [
           "channel rail"
@@ -163,7 +175,10 @@
       "sources": {
         "rail": [
           "rail-chats",
-          "nav-chats"
+          "nav-chats",
+          "/chats",
+          "chat-list",
+          "pinned-chat-list"
         ],
         "cli": [
           "chat sessions"
@@ -191,7 +206,11 @@
       "sources": {
         "rail": [
           "rail-getstarted-toggle",
-          "rail-setupchain-toggle"
+          "rail-setupchain-toggle",
+          "chat-journey",
+          "railGetStarted",
+          "railSetupChain",
+          "rail-show-setup"
         ],
         "switches": [
           "onboarding"
@@ -238,6 +257,15 @@
         ],
         "switches": [
           "issue_reports"
+        ],
+        "paths": [
+          "app/api/support.py",
+          "app/services/support_sender.py"
+        ],
+        "keywords": [
+          "Report a problem",
+          "issue report",
+          "support"
         ]
       },
       "evidence": "The web help menu opens a report dialog; the desktop account menu only links My reports"
@@ -286,7 +314,12 @@
         "keywords": [
           "agnes chat",
           "--jsonl",
-          "web chat"
+          "web chat",
+          "chat answer",
+          "message box",
+          "welcome screen",
+          "chat link",
+          "chat agent picker"
         ]
       },
       "evidence": "clients/macos/README.md: Chat"
@@ -456,6 +489,9 @@
         "routes": [
           "me.memories"
         ],
+        "rail": [
+          "/me/memories"
+        ],
         "switches": [
           "chat_user_memory"
         ],
@@ -492,6 +528,9 @@
         ],
         "vocabulary": [
           "chats."
+        ],
+        "keywords": [
+          "Chats page"
         ]
       },
       "evidence": "Views/ChatsView.swift; README: What it demonstrates"
@@ -506,7 +545,8 @@
           "agents"
         ],
         "rail": [
-          "nav-agents"
+          "nav-agents",
+          "/agents"
         ],
         "cli": [
           "agent list",
@@ -694,7 +734,13 @@
           "desktop.manage_agent"
         ],
         "keywords": [
-          "agent builder"
+          "agent builder",
+          "agent template",
+          "agent templates",
+          "Agent API",
+          "Spending",
+          "spending budget",
+          "instruction artifact"
         ]
       },
       "evidence": "The server refuses PATs for these (README: Browser and deferred surfaces)"
@@ -721,7 +767,10 @@
         ],
         "keywords": [
           "agent schedule",
-          "agent schedules"
+          "agent schedules",
+          "scheduled run",
+          "schedule",
+          "webhook"
         ]
       },
       "evidence": "Agents Details sheet: Open schedules and runs (/agents?open=<id>)"
@@ -732,14 +781,22 @@
       "current": "missing",
       "intent": "browser",
       "sources": {
+        "cli": [
+          "agent voice-settings"
+        ],
         "switches": [
           "voice_calls"
         ],
         "docs": [
           "voice-calls"
         ],
-        "cli": [
-          "agent voice-settings"
+        "paths": [
+          "src/voice/"
+        ],
+        "keywords": [
+          "voice",
+          "phone call",
+          "Twilio"
         ]
       },
       "evidence": "app/user_docs/voice-calls.md: the call starts from the agent's card in the browser; the desktop Agents card has no Call action"
@@ -777,6 +834,11 @@
           "rail.inbox",
           "rail.badge_*",
           "paths.inbox"
+        ],
+        "keywords": [
+          "Inbox",
+          "notification",
+          "notifications"
         ]
       },
       "evidence": "PR #4794; README: Inbox"
@@ -791,7 +853,8 @@
           "artifacts"
         ],
         "rail": [
-          "nav-artifacts"
+          "nav-artifacts",
+          "/artifacts"
         ],
         "cli": [
           "artifact list --envelope",
@@ -810,6 +873,10 @@
           "artifacts.",
           "rail.artifacts",
           "paths.artifacts"
+        ],
+        "keywords": [
+          "Artifacts list",
+          "Artifacts page"
         ]
       },
       "evidence": "PR #4796; README: Artifacts"
@@ -852,6 +919,11 @@
         "paths": [
           "app/web/templates/artifact_detail.html",
           "app/api/artifacts.py"
+        ],
+        "keywords": [
+          "agnes artifact read",
+          "review page",
+          "artifact's page"
         ]
       },
       "evidence": "Views/ArtifactDetailSheet.swift; README: Artifacts"
@@ -871,7 +943,9 @@
         ],
         "keywords": [
           "artifact comment",
-          "artifact comments"
+          "artifact comments",
+          "Passage comments",
+          "passage comment"
         ]
       },
       "evidence": "PR #4796; README: Artifacts"
@@ -902,6 +976,9 @@
       "sources": {
         "routes": [
           "me.artifact-watches"
+        ],
+        "rail": [
+          "/me/artifact-watches"
         ],
         "paths": [
           "app/web/templates/me_artifact_watches.html"
@@ -937,6 +1014,13 @@
         ],
         "vocabulary": [
           "paths.artifacts_new"
+        ],
+        "keywords": [
+          "design system",
+          "content system",
+          "artifact settings",
+          "sharing",
+          "reader host"
         ]
       },
       "evidence": "README: Browser and deferred surfaces (New artifact, Open)"
@@ -1028,6 +1112,9 @@
         "routes": [
           "channels.new"
         ],
+        "rail": [
+          "/channels/new"
+        ],
         "cli": [
           "channel create"
         ],
@@ -1065,7 +1152,8 @@
           "library"
         ],
         "rail": [
-          "nav-artefacts"
+          "nav-artefacts",
+          "/library"
         ],
         "cli": [
           "library list",
@@ -1084,6 +1172,9 @@
         "vocabulary": [
           "library.",
           "rail.library"
+        ],
+        "keywords": [
+          "Library"
         ]
       },
       "evidence": "Views/LibraryView.swift, Views/LibraryDetailSheet.swift"
@@ -1115,7 +1206,13 @@
         "rail": [
           "nav-marketplace",
           "nav-data-packages",
-          "nav-memory"
+          "nav-memory",
+          "/data-packages",
+          "/library?scope=available",
+          "/library?section=data_package",
+          "/library?section=memory_domain",
+          "/marketplace",
+          "/memory"
         ],
         "switches": [
           "rail_library_bands",
@@ -1146,6 +1243,14 @@
         "docs": [
           "finding-data",
           "connect-bigquery-account"
+        ],
+        "keywords": [
+          "data package",
+          "data packages",
+          "catalog",
+          "table registry",
+          "collection",
+          "collections"
         ]
       },
       "evidence": "A Library row's detail_path opens these in the browser (README: Browser and deferred surfaces)"
@@ -1168,6 +1273,11 @@
         ],
         "docs": [
           "semantic-annotations"
+        ],
+        "keywords": [
+          "semantic layer",
+          "semantic model",
+          "Ossie"
         ]
       },
       "evidence": "README: Browser and deferred surfaces"
@@ -1191,6 +1301,12 @@
         ],
         "docs": [
           "metrics-and-definitions"
+        ],
+        "keywords": [
+          "metric",
+          "metrics",
+          "certified query",
+          "certified queries"
         ]
       },
       "evidence": "Reached through Library rows' detail_path"
@@ -1211,6 +1327,13 @@
         ],
         "docs": [
           "corporate-memory"
+        ],
+        "keywords": [
+          "corporate memory",
+          "memory item",
+          "memory items",
+          "memory domain",
+          "Memory checks"
         ]
       },
       "evidence": "Reached through Library rows' detail_path"
@@ -1234,6 +1357,14 @@
           "paths.build_skill",
           "paths.build_plugin",
           "paths.build_agent_template"
+        ],
+        "keywords": [
+          "skill",
+          "skills",
+          "plugin",
+          "plugins",
+          "marketplace",
+          "store"
         ]
       },
       "evidence": "Library + Add menu: Build a skill / plugin / agent template (README: Browser and deferred surfaces)"
@@ -1254,7 +1385,8 @@
           "decisions.requests.{request_id}.decide"
         ],
         "rail": [
-          "nav-decisions"
+          "nav-decisions",
+          "/decisions"
         ],
         "cli": [
           "decision",
@@ -1265,6 +1397,10 @@
         ],
         "docs": [
           "company-decisions"
+        ],
+        "keywords": [
+          "company decision",
+          "decisions"
         ]
       },
       "evidence": "The web rail shows Decisions when can_company_decisions is on; Models/RailLayout.swift has no row for it"
@@ -1280,7 +1416,8 @@
           "apps.detail.{slug}"
         ],
         "rail": [
-          "nav-apps"
+          "nav-apps",
+          "/apps"
         ],
         "switches": [
           "data_apps"
@@ -1291,6 +1428,11 @@
         "vocabulary": [
           "rail.apps",
           "paths.apps"
+        ],
+        "keywords": [
+          "data app",
+          "data apps",
+          "app's page"
         ]
       },
       "evidence": "Models/RailLayout.swift: apps row opens the browser"
@@ -1317,7 +1459,8 @@
           "wallet.settings"
         ],
         "rail": [
-          "nav-wallet"
+          "nav-wallet",
+          "/wallet"
         ],
         "cli": [
           "wallet"
@@ -1333,6 +1476,12 @@
         "vocabulary": [
           "rail.wallet",
           "paths.wallet"
+        ],
+        "keywords": [
+          "Agent Wallet",
+          "wallet",
+          "x402",
+          "merchant"
         ]
       },
       "evidence": "Models/RailLayout.swift: wallet row opens the browser"
@@ -1357,6 +1506,10 @@
           "menu.change_password",
           "paths.profile",
           "paths.change_password"
+        ],
+        "keywords": [
+          "Profile",
+          "password"
         ]
       },
       "evidence": "Models/RailLayout.swift accountMenu"
@@ -1377,6 +1530,10 @@
         "vocabulary": [
           "menu.my_connections",
           "paths.connections"
+        ],
+        "keywords": [
+          "My connections",
+          "credential"
         ]
       },
       "evidence": "Models/RailLayout.swift accountMenu"
@@ -1402,6 +1559,11 @@
         "vocabulary": [
           "menu.my_activity",
           "paths.activity"
+        ],
+        "keywords": [
+          "usage",
+          "Activity center",
+          "leaderboard"
         ]
       },
       "evidence": "Models/RailLayout.swift accountMenu"
@@ -1421,6 +1583,11 @@
         "vocabulary": [
           "menu.my_reports",
           "paths.my_reports"
+        ],
+        "keywords": [
+          "issue reply",
+          "issue",
+          "report"
         ]
       },
       "evidence": "Models/RailLayout.swift accountMenu"
@@ -1453,6 +1620,11 @@
         "vocabulary": [
           "menu.documentation",
           "paths.documentation"
+        ],
+        "keywords": [
+          "user guide",
+          "documentation",
+          "/privacy"
         ]
       },
       "evidence": "Models/RailLayout.swift accountMenu"
@@ -1473,7 +1645,8 @@
         "rail": [
           "/whats-new",
           "/features/whats-new",
-          "/news"
+          "/news",
+          "/features"
         ],
         "switches": [
           "agnes_features",
@@ -1488,6 +1661,11 @@
           "paths.whats_new",
           "paths.features_whats_new",
           "paths.news"
+        ],
+        "keywords": [
+          "What's new",
+          "news",
+          "/api/whats-new"
         ]
       },
       "evidence": "Models/RailLayout.swift accountMenu"
@@ -1511,7 +1689,8 @@
         ],
         "rail": [
           "nav-connect",
-          "/how-it-works"
+          "/how-it-works",
+          "/how-it-works#connect"
         ],
         "switches": [
           "mcp_connector_ui"
@@ -1526,6 +1705,11 @@
           "rail.take_to_your_tools",
           "paths.how_it_works",
           "paths.how_it_works_connect"
+        ],
+        "keywords": [
+          "Codex",
+          "How it works",
+          "connect your tools"
         ]
       },
       "evidence": "Models/RailLayout.swift accountMenu"
@@ -1588,6 +1772,364 @@
       "evidence": "The flow starts from Slack and finishes in the browser"
     },
     {
+      "id": "connectors",
+      "title": "Data source connectors",
+      "current": "missing",
+      "intent": "out_of_scope",
+      "sources": {
+        "cli": [
+          "sources",
+          "tools"
+        ],
+        "paths": [
+          "connectors/"
+        ],
+        "keywords": [
+          "connector",
+          "Keboola",
+          "BigQuery",
+          "Snowflake",
+          "Databricks",
+          "Jira",
+          "SharePoint",
+          "extract.duckdb",
+          "OCR",
+          "crawl",
+          "synced"
+        ]
+      },
+      "evidence": "Server-side extraction; nothing a desktop user operates"
+    },
+    {
+      "id": "cli.analyst",
+      "title": "Analyst workspace CLI (pull, push, query, snapshot, catalog, init, update and the rest)",
+      "current": "missing",
+      "intent": "out_of_scope",
+      "sources": {
+        "cli": [
+          "pull",
+          "push",
+          "query",
+          "snapshot",
+          "catalog",
+          "schema",
+          "describe",
+          "sample",
+          "explore",
+          "init",
+          "update",
+          "update-workspace",
+          "global",
+          "semantic-model",
+          "glossary",
+          "collections",
+          "graph",
+          "skills",
+          "stack",
+          "store",
+          "refresh-marketplace",
+          "telemetry",
+          "mcp",
+          "onboard",
+          "setup",
+          "config",
+          "profile",
+          "doctor",
+          "diagnose",
+          "self-upgrade",
+          "changelog",
+          "statusline",
+          "mark-private",
+          "disk-info",
+          "watch",
+          "certified-query",
+          "certification-request",
+          "attachment",
+          "design-system",
+          "content-system",
+          "app"
+        ],
+        "paths": [
+          "cli/commands/pull.py",
+          "cli/commands/push.py",
+          "cli/commands/query.py",
+          "cli/commands/snapshot.py",
+          "cli/commands/catalog.py",
+          "cli/commands/schema.py",
+          "cli/commands/describe.py",
+          "cli/commands/sample.py",
+          "cli/commands/explore.py",
+          "cli/commands/init.py",
+          "cli/commands/update.py",
+          "cli/commands/update_workspace.py",
+          "cli/commands/global_scope.py",
+          "cli/commands/semantic_model.py",
+          "cli/commands/glossary.py",
+          "cli/commands/collections.py",
+          "cli/commands/graph.py",
+          "cli/commands/skills.py",
+          "cli/commands/stack.py",
+          "cli/commands/store.py",
+          "cli/commands/refresh_marketplace.py",
+          "cli/commands/telemetry.py",
+          "cli/commands/mcp.py",
+          "cli/commands/onboard.py",
+          "cli/commands/onboarded.py",
+          "cli/commands/setup.py",
+          "cli/commands/config.py",
+          "cli/commands/profile.py",
+          "cli/commands/doctor.py",
+          "cli/commands/diagnose.py",
+          "cli/commands/self_upgrade.py",
+          "cli/commands/changelog.py",
+          "cli/commands/statusline.py",
+          "cli/commands/mark_private.py",
+          "cli/commands/disk_info.py",
+          "cli/commands/watch.py",
+          "cli/commands/certified_query.py",
+          "cli/commands/certification_request.py",
+          "cli/commands/attachment.py",
+          "cli/commands/design_system.py",
+          "cli/commands/content_system.py",
+          "cli/commands/data_apps.py",
+          "cli/commands/hook.py",
+          "cli/commands/sources.py",
+          "cli/commands/connectors.py",
+          "cli/commands/db.py",
+          "cli/commands/tokens.py",
+          "cli/mcp/",
+          "cli/clients/",
+          "cli/skills/",
+          "cli/templates/",
+          "cli/lib/"
+        ],
+        "keywords": [
+          "CLI",
+          "agnes update",
+          "agnes init",
+          "agnes pull",
+          "agnes push",
+          "agnes query",
+          "agnes snapshot",
+          "agnes catalog",
+          "agnes self-upgrade",
+          "Claude Code"
+        ]
+      },
+      "evidence": "Terminal and Claude Code workflow; the desktop drives the CLI only through the commands its own features list"
+    },
+    {
+      "id": "server.internal",
+      "title": "Server internals (workers, scheduler, services, migrations, infrastructure, build and dev tooling)",
+      "current": "missing",
+      "intent": "out_of_scope",
+      "sources": {
+        "paths": [
+          "services/",
+          "app/worker/",
+          "app/coordination/",
+          "app/observability/",
+          "app/middleware/",
+          "migrations/",
+          "infra/",
+          "scripts/",
+          "config/",
+          "src/db.py",
+          "src/db_pg.py",
+          "src/session_analysis/",
+          "src/corporate_memory/",
+          "src/audit_posture.py",
+          "src/audit_events.py",
+          "app/api/broker.py",
+          "pyproject.toml",
+          "uv.lock",
+          "Dockerfile",
+          "docker-compose.yml",
+          ".github/",
+          ".claude/",
+          ".agents/",
+          ".codex/"
+        ],
+        "keywords": [
+          "Postgres",
+          "DuckDB",
+          "migration",
+          "scheduler",
+          "worker",
+          "background job",
+          "container restart",
+          "deployment",
+          "Terraform",
+          "release cut",
+          "OpenTelemetry",
+          "/api/health",
+          "server memory"
+        ]
+      },
+      "evidence": "No user-facing surface of its own"
+    },
+    {
+      "id": "integrations.mcp_server",
+      "title": "Agnes as an MCP server for external tools",
+      "current": "missing",
+      "intent": "out_of_scope",
+      "sources": {
+        "paths": [
+          "app/api/mcp/",
+          "app/api/mcp_http.py",
+          "app/api/mcp_streamable.py",
+          "app/api/mcp_passthrough.py",
+          "app/api/mcp_per_table.py",
+          "app/api/mcp_policy.py",
+          "cli/mcp/"
+        ],
+        "keywords": [
+          "MCP"
+        ]
+      },
+      "evidence": "Consumed by Claude Code, Codex and other MCP clients, not by the desktop"
+    },
+    {
+      "id": "rail.chrome",
+      "title": "Rail chrome (collapse, overflow, user and help menu containers)",
+      "current": "missing",
+      "intent": "out_of_scope",
+      "sources": {
+        "rail": [
+          "rail-back",
+          "rail-chats-body",
+          "rail-chats-toggle",
+          "rail-collapse-toggle",
+          "rail-collapsible",
+          "rail-getstarted-count",
+          "rail-getstarted-panel",
+          "rail-getstarted-title",
+          "rail-history",
+          "rail-history-body",
+          "rail-history-panel",
+          "rail-overflow",
+          "rail-overflow-panel",
+          "rail-overflow-toggle",
+          "rail-setupchain-panel",
+          "rail-shortcuts",
+          "rail-shortcuts-title",
+          "rail-toggle",
+          "railHelpMenu",
+          "railHelpPanel",
+          "railHelpTrigger",
+          "userMenu",
+          "userMenuPanel",
+          "userMenuTrigger",
+          "globalSearchResults",
+          "globalSearchStatus",
+          "cloud-chat-empty-state"
+        ]
+      },
+      "evidence": "Web layout containers; the desktop has its own window chrome. The rows inside them are mapped to their features"
+    },
+    {
+      "id": "server.query_engine",
+      "title": "Server-side query engine (/api/query, remote engines, snapshots)",
+      "current": "missing",
+      "intent": "out_of_scope",
+      "sources": {
+        "paths": [
+          "app/api/query.py",
+          "app/api/query_hybrid.py",
+          "src/remote_query.py",
+          "src/remote_engines.py",
+          "src/source_access/",
+          "src/orchestrator.py",
+          "app/api/sync.py"
+        ],
+        "keywords": [
+          "/api/query",
+          "remote query",
+          "snapshot",
+          "query mode"
+        ]
+      },
+      "evidence": "Analyst query path through the CLI; the desktop does not run queries"
+    },
+    {
+      "id": "server.chat_runtime",
+      "title": "Server-side chat runtime (engine, sandbox, broker)",
+      "current": "missing",
+      "intent": "out_of_scope",
+      "sources": {
+        "paths": [
+          "app/chat/manager.py",
+          "app/chat/headless.py",
+          "app/api/kai.py",
+          "services/kai_engine_stub/"
+        ],
+        "keywords": [
+          "kai-agent",
+          "chat engine",
+          "sandbox",
+          "Vertex",
+          "model"
+        ]
+      },
+      "evidence": "Runs on the server for every client; the desktop gets it through agnes chat without a change"
+    },
+    {
+      "id": "content.builtin_plugins",
+      "title": "Built-in marketplace plugins and their skills",
+      "current": "missing",
+      "intent": "out_of_scope",
+      "sources": {
+        "paths": [
+          "src/_builtin_marketplace/"
+        ],
+        "keywords": [
+          "Built-in"
+        ]
+      },
+      "evidence": "Content the agents use, not a surface of the app"
+    },
+    {
+      "id": "web.chrome",
+      "title": "Web page chrome, themes and shared patterns",
+      "current": "missing",
+      "intent": "out_of_scope",
+      "sources": {
+        "paths": [
+          "web/src/patterns/",
+          "app/web/static/css/",
+          "web/gates/",
+          "app/web/templates/base.html",
+          "app/web/templates/base_page.html",
+          "app/web/templates/base_ds.html"
+        ],
+        "keywords": [
+          "theme",
+          "WCAG",
+          "screen reader",
+          "screen-reader",
+          "dark mode",
+          "React pages",
+          "design-system"
+        ]
+      },
+      "evidence": "The desktop has its own native chrome and themes (README: Icon and theme)"
+    },
+    {
+      "id": "desktop.self",
+      "title": "Changes to the macOS app itself",
+      "current": "missing",
+      "intent": "out_of_scope",
+      "sources": {
+        "keywords": [
+          "macOS app",
+          "macOS chat",
+          "macOS Agents page",
+          "macOS conversations"
+        ]
+      },
+      "evidence": "The desktop's own PRs reconcile themselves; their changelog bullets are not web changes to triage"
+    },
+    {
       "id": "admin.console",
       "title": "Admin pages and admin mode",
       "current": "missing",
@@ -1598,7 +2140,9 @@
           "admin.server-config"
         ],
         "rail": [
-          "rail-admin-link"
+          "rail-admin-link",
+          "/admin",
+          "/me/profile#admin-mode"
         ],
         "cli": [
           "admin"
@@ -1608,7 +2152,17 @@
           "admin-access"
         ],
         "paths": [
-          "app/web/templates/admin/"
+          "app/web/templates/admin/",
+          "app/api/admin*.py",
+          "app/web/templates/admin*",
+          "web/src/features/admin-*",
+          "web/src/routes/admin/",
+          "cli/commands/admin*.py"
+        ],
+        "keywords": [
+          "admin",
+          "server-config",
+          "Admin ›"
         ]
       },
       "evidence": "Admin pages are deliberately out of scope for the desktop (clients/macos/README.md)"
