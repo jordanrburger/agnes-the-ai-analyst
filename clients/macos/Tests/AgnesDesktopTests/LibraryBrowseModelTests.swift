@@ -408,6 +408,26 @@ final class LibraryBrowseModelTests: XCTestCase {
     XCTAssertNil(model.errorMessage)
   }
 
+  func testANewSearchTermDisablesLoadMoreUntilItsFirstPageLands() async throws {
+    let cli = ChatTestCLI()
+    cli.libraryListResult = .success(
+      try AgnesCLIOutputParser.parseLibraryList(
+        CLIFixture.text("handauthored_library_list").replacingOccurrences(
+          of: "\"next_cursor\": null", with: "\"next_cursor\": \"page-2\"")))
+    let model = LibraryBrowseModel(cli: cli)
+    await model.refresh(executable: executable)
+    XCTAssertTrue(model.hasMoreRows)
+
+    model.searchTerm = "new"
+    model.searchTermChanged(executable: executable)
+    let queriesBefore = cli.libraryQueries.count
+    await model.loadMore(executable: executable)
+    model.cancelLoads()
+
+    XCTAssertFalse(model.hasMoreRows)
+    XCTAssertEqual(cli.libraryQueries.count, queriesBefore, "no page of the old cursor is fetched")
+  }
+
   /// A load failure (signed-out, network, server error — anything besides
   /// the missing-command state) must never be indistinguishable from a
   /// genuinely empty library.

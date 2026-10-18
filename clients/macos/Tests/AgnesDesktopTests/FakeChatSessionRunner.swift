@@ -725,6 +725,7 @@ final class ChatTestCLI: AgnesCLIProviding, @unchecked Sendable {
   }
   func status(executable: URL) async throws -> CLIStatusReport {
     lock.withLock { _statusCallCount += 1 }
+    await gate("status")
     guard let statusResult else { throw AgnesCLIError.invalidJSON("not used") }
     return try statusResult.get()
   }

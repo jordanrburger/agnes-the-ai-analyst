@@ -258,6 +258,31 @@ final class AccountModelTests: XCTestCase {
     XCTAssertEqual(model.instanceHost, "agnes.example.com")
   }
 
+  func testALateBackgroundStatusNeverOverwritesAFresherConnectionCheck() async throws {
+    let cli = ChatTestCLI()
+    cli.versionResult = "agnes, version 0.102.0"
+    cli.whoamiResult = .success(try identity())
+    cli.blockNext("status")
+    let model = AccountModel(cli: cli)
+    await model.refresh(executable: executable)
+    await cli.waitUntilBlocked("status")
+
+    cli.statusResult = .success(
+      try AgnesCLIOutputParser.parseStatus(
+        #"{"api_url": "https://fresh.example.com", "account_id": "u_1", "instance_id": "i_1"}"#))
+    _ = await model.checkConnection(executable: executable)
+    XCTAssertEqual(model.statusReport?.apiUrl, "https://fresh.example.com")
+
+    cli.statusResult = .success(
+      try AgnesCLIOutputParser.parseStatus(
+        #"{"api_url": "https://stale.example.com", "account_id": "u_1", "instance_id": "i_1"}"#))
+    cli.resume("status")
+    await waitUntil({ cli.statusCallCount == 2 }, "both status reads ran")
+    for _ in 0..<20 { await Task.yield() }
+
+    XCTAssertEqual(model.statusReport?.apiUrl, "https://fresh.example.com")
+  }
+
   func testSignOutRunsLogoutAndLandsInTheSignedOutState() async throws {
     let cli = ChatTestCLI()
     cli.whoamiResult = .success(try identity())

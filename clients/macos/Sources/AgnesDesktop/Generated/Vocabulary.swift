@@ -191,6 +191,21 @@ public enum Vocabulary {
   public static let menuMyReports = "My reports"
   public static let menuDocumentation = "Documentation"
   public static let menuWhatsNew = "What’s new"
+  public static let chatSourcesLabel = "Sources"
+  public static let chatSourcesNone = "none declared"
+  public static let chatAssumptionsLabel = "Assumptions"
+  public static let chatClaimTable = "table"
+  public static let chatClaimMetric = "metric"
+  public static let chatClaimGlossary = "glossary"
+  public static let chatClaimDocument = "document"
+  public static let chatClaimArtifact = "artifact"
+  public static let chatClaimMemory = "memory item"
+  public static let chatClaimDecision = "company decision"
+  public static let chatOriginUser = "from your question"
+  public static let chatOriginDefinition = "from a definition"
+  public static let chatOriginData = "data gap"
+  public static let chatOriginJudgment = "own judgment"
+  public static let chatOriginUnstated = "origin not stated"
 
   public static let railAdminTag = "Admin"
   public static let desktopAgentsLede = "An agent is a narrower version of the chat in your sidebar: one role, only the data you give it, only the tools you enable — and never more than you can reach yourself. Build one here and try it in Preview before you mark it ready."
@@ -438,6 +453,17 @@ public enum Vocabulary {
   public static let desktopAgentStatusNeedsYou = "Needs you"
   public static let desktopAgentStatusPaused = "Paused"
   public static let desktopAgentStatusNotPublished = "Not published yet"
+  public static func chatAssumptionsJudged(count: CustomStringConvertible) -> String {
+    "\(count) on own judgment"
+  }
+  public static func chatStepsCount(count: CustomStringConvertible) -> String {
+    "\(count) steps"
+  }
+  public static let chatStepsOne = "1 step"
+  public static func chatStepRunning(step: CustomStringConvertible, seconds: CustomStringConvertible) -> String {
+    "\(step) · \(seconds)s"
+  }
+  public static let chatStepResult = "Result"
 
   /// Spec section 4: the registry a review reads on every addition.
   public static let exceptions: [VocabularyException] = [
@@ -647,5 +673,10 @@ public enum Vocabulary {
     VocabularyException(key: "desktop.agent_status_needs_you", text: "Needs you", rationale: "Agents card status word (frontend decision D32 vocabulary); the classic web card renders statuses from JavaScript."),
     VocabularyException(key: "desktop.agent_status_paused", text: "Paused", rationale: "Agents card status word (frontend decision D32 vocabulary)."),
     VocabularyException(key: "desktop.agent_status_not_published", text: "Not published yet", rationale: "Agents card status word for a draft (frontend decision D32 vocabulary)."),
+    VocabularyException(key: "chat.assumptions_judged", text: "{count} on own judgment", rationale: "Built by chat.js from a template literal, so no static text exists to verify against."),
+    VocabularyException(key: "chat.steps_count", text: "{count} steps", rationale: "Built by chat.js from a template literal, so no static text exists to verify against."),
+    VocabularyException(key: "chat.steps_one", text: "1 step", rationale: "Built by chat.js from a template literal, so no static text exists to verify against."),
+    VocabularyException(key: "chat.step_running", text: "{step} · {seconds}s", rationale: "Built by chat.js from a template literal, so no static text exists to verify against."),
+    VocabularyException(key: "chat.step_result", text: "Result", rationale: "Labels a tool step's collapsed result in the desktop transcript; the web shows the result inside the step card without a label."),
   ]
 }

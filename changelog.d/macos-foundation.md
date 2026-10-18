@@ -23,8 +23,10 @@
   new, Take Agnes to your tools, Settings and Sign out. Chat matches the web
   too: a greeting, the orb and suggested questions (with where each comes
   from) on a new chat, replies as plain text in a centred column, your
-  messages in a bubble on the right, and a rounded composer with the agent
-  picker beside "+" and a round send button. Agent cards show the agent's
+  messages in a bubble on the right, a turn's tool calls folded into one
+  "N steps" line, an answer's sources as chips and its assumptions in a
+  collapsible row, and a one-line composer that grows as you type, with the
+  agent picker beside "+" and a round send button. Agent cards show the agent's
   initials and its status in the web's words.
 - **The macOS app keeps working against older servers.** A capability the
   server does not report yet is treated as unknown, never as off: a sidebar

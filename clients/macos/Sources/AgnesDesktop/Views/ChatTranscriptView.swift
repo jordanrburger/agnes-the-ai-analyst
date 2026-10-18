@@ -6,6 +6,8 @@ struct ChatTranscriptView: View {
   let cache: ChatMarkdownCache
 
   @State private var isPinnedToBottom = true
+  @State private var expandedSteps: Set<String> = []
+  @State private var expandedAssumptions: Set<String> = []
 
   private static let bottomAnchor = "transcript-bottom"
 
@@ -29,8 +31,17 @@ struct ChatTranscriptView: View {
               icon: "clock.arrow.circlepath",
               tint: AgnesTheme.textMuted)
           }
-          ForEach(model.currentState.items) { item in
-            row(item, column: column).id(item.id)
+          let blocks = ToolSteps.blocks(from: model.currentState.items)
+          ForEach(blocks) { block in
+            switch block {
+            case .item(let item):
+              row(item, column: column).id(item.id)
+            case .steps(let id, let steps):
+              stepsRow(
+                id: id, steps: steps,
+                isRunning: model.turn.isActive && block.id == blocks.last?.id
+              ).id(id)
+            }
           }
           // A zero-height sentinel: visible exactly when the reader is at the
           // bottom, which is the only time auto-scroll should follow.
@@ -182,14 +193,18 @@ struct ChatTranscriptView: View {
   }
 
   private func agentBubble(_ item: TranscriptItem) -> some View {
-    VStack(alignment: .leading, spacing: 8) {
+    let parsed = SourcesTrailer.parse(item.text)
+    return VStack(alignment: .leading, spacing: 8) {
       if ChatRenderPolicy.rendersAsPlainText(isStreaming: item.isOpen, byteCount: item.byteCount) {
-        Text(item.text)
+        Text(parsed.text)
           .font(AgnesTheme.font(size: 14))
           .foregroundStyle(AgnesTheme.text)
           .textSelection(.enabled)
       } else {
-        CachedMarkdown(cache: cache, id: item.id, revision: item.revision, text: item.text)
+        CachedMarkdown(cache: cache, id: item.id, revision: item.revision, text: parsed.text)
+      }
+      if let block = parsed.block {
+        sourcesRows(block, itemID: item.id)
       }
       if item.contentTruncated {
         Text(Vocabulary.chatMessageTruncated)
@@ -212,6 +227,183 @@ struct ChatTranscriptView: View {
       tagRow(item)
     }
     .frame(maxWidth: .infinity, alignment: .leading)
+  }
+
+  private func stepsRow(id: String, steps: [ToolSteps.Step], isRunning: Bool) -> some View {
+    let isExpanded = expandedSteps.contains(id)
+    return VStack(alignment: .leading, spacing: 6) {
+      Button {
+        if isExpanded { expandedSteps.remove(id) } else { expandedSteps.insert(id) }
+      } label: {
+        HStack(spacing: 6) {
+          Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
+            .font(AgnesTheme.font(size: 9, weight: .semibold))
+            .frame(width: 10)
+          if isRunning, let current = steps.last {
+            RunningStepLabel(title: current.title)
+          } else {
+            Text(steps.count == 1 ? Vocabulary.chatStepsOne : Vocabulary.chatStepsCount(count: steps.count))
+          }
+        }
+        .font(AgnesTheme.metaFont)
+        .foregroundStyle(AgnesTheme.textMuted)
+        .contentShape(Rectangle())
+      }
+      .buttonStyle(.plain)
+      if isExpanded {
+        VStack(alignment: .leading, spacing: 6) {
+          ForEach(steps) { step in
+            stepDetail(step)
+          }
+        }
+        .padding(.leading, 16)
+      }
+    }
+    .frame(maxWidth: .infinity, alignment: .leading)
+  }
+
+  private func stepDetail(_ step: ToolSteps.Step) -> some View {
+    VStack(alignment: .leading, spacing: 4) {
+      Text(step.title)
+        .font(AgnesTheme.font(size: 12, weight: .medium))
+        .foregroundStyle(AgnesTheme.textSecondary)
+        .help(step.name)
+      if let result = step.result {
+        DisclosureGroup {
+          LazyRawJSONView(raw: result).frame(minHeight: 120)
+        } label: {
+          Text(Vocabulary.chatStepResult)
+            .font(AgnesTheme.metaFont)
+            .foregroundStyle(AgnesTheme.textMuted)
+        }
+      }
+    }
+  }
+
+  @ViewBuilder
+  private func sourcesRows(_ block: SourcesBlock, itemID: String) -> some View {
+    VStack(alignment: .leading, spacing: 8) {
+      HStack(alignment: .firstTextBaseline, spacing: 10) {
+        Text(Vocabulary.chatSourcesLabel).agnesSectionLabel()
+        if block.provenance.isEmpty {
+          Text(Vocabulary.chatSourcesNone)
+            .font(AgnesTheme.metaFont)
+            .foregroundStyle(AgnesTheme.textMuted)
+        } else {
+          FlowLayout(spacing: 6) {
+            ForEach(Array(block.provenance.enumerated()), id: \.offset) { _, claim in
+              sourceChip(claim)
+            }
+          }
+        }
+      }
+      if !block.assumptions.isEmpty {
+        assumptionsRow(block, itemID: itemID)
+      }
+    }
+    .frame(maxWidth: .infinity, alignment: .leading)
+  }
+
+  private func sourceChip(_ claim: SourceClaim) -> some View {
+    HStack(spacing: 4) {
+      Text(Self.claimLabel(claim.kind))
+        .foregroundStyle(AgnesTheme.textMuted)
+      Text(claim.ref)
+        .foregroundStyle(AgnesTheme.text)
+        .lineLimit(1)
+        .truncationMode(.middle)
+    }
+    .font(AgnesTheme.metaFont)
+    .padding(.horizontal, 8)
+    .padding(.vertical, 3)
+    .background(AgnesTheme.surfaceMuted, in: Capsule())
+    .help(claim.ref)
+  }
+
+  private func assumptionsRow(_ block: SourcesBlock, itemID: String) -> some View {
+    let isExpanded = expandedAssumptions.contains(itemID)
+    return VStack(alignment: .leading, spacing: 8) {
+      Button {
+        if isExpanded {
+          expandedAssumptions.remove(itemID)
+        } else {
+          expandedAssumptions.insert(itemID)
+        }
+      } label: {
+        HStack(alignment: .firstTextBaseline, spacing: 6) {
+          Text(Vocabulary.chatAssumptionsLabel).agnesSectionLabel()
+          Text(String(block.assumptions.count))
+            .font(AgnesTheme.metaFont)
+            .foregroundStyle(AgnesTheme.textSecondary)
+          if block.judgedCount > 0 {
+            Text(Vocabulary.chatAssumptionsJudged(count: block.judgedCount))
+              .font(AgnesTheme.metaFont)
+              .foregroundStyle(AgnesTheme.warnInk)
+          }
+          Image(systemName: isExpanded ? "chevron.up" : "chevron.down")
+            .font(AgnesTheme.font(size: 9, weight: .semibold))
+            .foregroundStyle(AgnesTheme.textMuted)
+        }
+        .contentShape(Rectangle())
+      }
+      .buttonStyle(.plain)
+      if isExpanded {
+        VStack(alignment: .leading, spacing: 8) {
+          ForEach(Array(block.assumptions.enumerated()), id: \.offset) { _, claim in
+            assumptionDetail(claim)
+          }
+        }
+      }
+    }
+  }
+
+  private func assumptionDetail(_ claim: SourceClaim) -> some View {
+    VStack(alignment: .leading, spacing: 3) {
+      HStack(alignment: .firstTextBaseline, spacing: 6) {
+        Text(Self.originLabel(claim.origin))
+          .font(AgnesTheme.font(size: 11, weight: .medium))
+          .foregroundStyle(claim.origin == "judgment" ? AgnesTheme.warnInk : AgnesTheme.textSecondary)
+          .padding(.horizontal, 6)
+          .padding(.vertical, 1)
+          .background(
+            claim.origin == "judgment" ? AgnesTheme.warnBackground : AgnesTheme.surfaceMuted,
+            in: Capsule())
+        Text(claim.ref)
+          .font(AgnesTheme.bodyFont)
+          .foregroundStyle(AgnesTheme.text)
+          .fixedSize(horizontal: false, vertical: true)
+      }
+      if let why = claim.why {
+        Text(why)
+          .font(AgnesTheme.metaFont)
+          .foregroundStyle(AgnesTheme.textMuted)
+          .fixedSize(horizontal: false, vertical: true)
+      }
+    }
+    .textSelection(.enabled)
+  }
+
+  static func claimLabel(_ kind: String) -> String {
+    switch kind {
+    case "table": Vocabulary.chatClaimTable
+    case "metric": Vocabulary.chatClaimMetric
+    case "glossary": Vocabulary.chatClaimGlossary
+    case "document": Vocabulary.chatClaimDocument
+    case "artifact": Vocabulary.chatClaimArtifact
+    case "memory": Vocabulary.chatClaimMemory
+    case "decision": Vocabulary.chatClaimDecision
+    default: kind
+    }
+  }
+
+  static func originLabel(_ origin: String?) -> String {
+    switch origin {
+    case "user": Vocabulary.chatOriginUser
+    case "definition": Vocabulary.chatOriginDefinition
+    case "data": Vocabulary.chatOriginData
+    case "judgment": Vocabulary.chatOriginJudgment
+    default: Vocabulary.chatOriginUnstated
+    }
   }
 
   private func activityRow(_ item: TranscriptItem) -> some View {
@@ -280,5 +472,69 @@ private struct CachedMarkdown: View {
       renderedRevision = revision
       blocks = parsed
     }
+  }
+}
+
+private struct RunningStepLabel: View {
+  let title: String
+  @State private var startedAt = Date()
+
+  var body: some View {
+    TimelineView(.periodic(from: .now, by: 1)) { context in
+      Text(
+        Vocabulary.chatStepRunning(
+          step: title, seconds: max(0, Int(context.date.timeIntervalSince(startedAt)))))
+    }
+  }
+}
+
+struct FlowLayout: Layout {
+  var spacing: CGFloat = 6
+
+  func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+    let rows = arrange(width: proposal.width ?? .infinity, subviews: subviews)
+    let height = rows.reduce(0) { $0 + $1.height } + spacing * CGFloat(max(0, rows.count - 1))
+    let width = rows.map(\.width).max() ?? 0
+    return CGSize(width: proposal.width ?? width, height: height)
+  }
+
+  func placeSubviews(
+    in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()
+  ) {
+    var y = bounds.minY
+    for row in arrange(width: bounds.width, subviews: subviews) {
+      var x = bounds.minX
+      for index in row.indices {
+        let size = subviews[index].sizeThatFits(ProposedViewSize(width: bounds.width, height: nil))
+        subviews[index].place(
+          at: CGPoint(x: x, y: y), proposal: ProposedViewSize(width: min(size.width, bounds.width), height: size.height))
+        x += min(size.width, bounds.width) + spacing
+      }
+      y += row.height + spacing
+    }
+  }
+
+  private struct Row {
+    var indices: [Int] = []
+    var width: CGFloat = 0
+    var height: CGFloat = 0
+  }
+
+  private func arrange(width: CGFloat, subviews: Subviews) -> [Row] {
+    var rows: [Row] = []
+    var current = Row()
+    for index in subviews.indices {
+      let size = subviews[index].sizeThatFits(ProposedViewSize(width: width, height: nil))
+      let itemWidth = min(size.width, width)
+      if !current.indices.isEmpty, current.width + spacing + itemWidth > width {
+        rows.append(current)
+        current = Row()
+      }
+      current.width += (current.indices.isEmpty ? 0 : spacing) + itemWidth
+      current.height = max(current.height, size.height)
+      current.indices.append(index)
+    }
+    if !current.indices.isEmpty { rows.append(current) }
+    return rows
   }
 }

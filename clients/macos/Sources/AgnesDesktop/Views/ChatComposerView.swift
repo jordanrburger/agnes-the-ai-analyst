@@ -91,23 +91,14 @@ struct ChatComposerView: View {
       agentSelectorButton
         .padding(.bottom, 6)
 
-      ZStack(alignment: .topLeading) {
-        if draft.wrappedValue.isEmpty {
-          Text(Vocabulary.chatComposerPlaceholder)
-            .font(AgnesTheme.font(size: 14))
-            .foregroundStyle(AgnesTheme.textMuted)
-            .padding(.horizontal, 5)
-            .padding(.vertical, 8)
-            .allowsHitTesting(false)
-        }
-        TextEditor(text: draft)
-          .font(AgnesTheme.font(size: 14))
-          .foregroundStyle(AgnesTheme.text)
-          .scrollContentBackground(.hidden)
-          .focused($isEditorFocused)
-      }
-      .frame(minHeight: 32, maxHeight: 160)
-      .padding(.vertical, 6)
+      TextField(Vocabulary.chatComposerPlaceholder, text: draft, axis: .vertical)
+        .textFieldStyle(.plain)
+        .font(AgnesTheme.font(size: 14))
+        .foregroundStyle(AgnesTheme.text)
+        .lineLimit(1...8)
+        .focused($isEditorFocused)
+        .onSubmit { Task { await model.send() } }
+        .frame(minHeight: AgnesTheme.sendButtonSize, alignment: .center)
 
       sendOrStopButton
     }

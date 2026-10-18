@@ -635,7 +635,9 @@ public final class ChatModel: ObservableObject {
   }
 
   private func resolveDefaultAgentSlug() async -> String? {
+    let ticket = selectionTicket
     if defaultAgentSlug == nil { await refreshAgentCards() }
+    guard ticket == selectionTicket, isEmptyChatState else { return nil }
     return defaultAgentSlug
   }
 
@@ -680,10 +682,12 @@ public final class ChatModel: ObservableObject {
   /// it.
   private func sendFirstMessageFromEmptyState() async {
     guard firstMessageBlockedReason == nil else { return }
-    guard let slug = await resolveDefaultAgentSlug(), firstMessageBlockedReason == nil else {
+    let emptyKey = conversationKey
+    guard let slug = await resolveDefaultAgentSlug(), firstMessageBlockedReason == nil,
+      conversationKey == emptyKey
+    else {
       return
     }
-    let emptyKey = conversationKey
     let text = currentState.draft
     await openNew(agentSlug: slug)
     guard conversationKey != emptyKey else { return }
@@ -1341,9 +1345,9 @@ public final class ChatModel: ObservableObject {
       // `content` replaces the accumulated text — never appends.
       closeOpenItem(replacingWith: content.isEmpty ? nil : content, tags: [], key: key)
     case .toolCallStart(let name, let args):
-      appendActivity(name, raw: args ?? raw, key: key)
+      appendActivity(name, raw: args ?? raw, key: key, role: ToolSteps.callRole)
     case .toolCallEnd(let result):
-      appendActivity("Tool result", raw: result ?? raw, key: key)
+      appendActivity("Tool result", raw: result ?? raw, key: key, role: ToolSteps.resultRole)
     case .runFinished:
       break
     case .runError(let message, let code):
@@ -1722,7 +1726,9 @@ public final class ChatModel: ObservableObject {
   /// of hand-rolling its own copy of the same `TranscriptItem(kind: .activity,
   /// …)` shape — the same reasoning already applied to `pending` and
   /// `conversationsError`/`agentsError` above.
-  func appendActivity(_ text: String, raw: JSONValue?, key: String? = nil) {
+  func appendActivity(
+    _ text: String, raw: JSONValue?, key: String? = nil, role: String = "system"
+  ) {
     // The raw payload is stored as-is, never pretty-printed here.
     // `JSONValue.prettyPrinted`'s own doc comment says this is never done on
     // arrival; formatting a `HELLO.limits. event_payload_bytes`-sized (up to
@@ -1734,7 +1740,7 @@ public final class ChatModel: ObservableObject {
       TranscriptItem(
         id: Self.activityID(),
         kind: .activity,
-        role: "system",
+        role: role,
         text: text,
         raw: raw
       ),

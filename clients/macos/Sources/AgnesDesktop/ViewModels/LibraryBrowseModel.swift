@@ -196,6 +196,8 @@ public final class LibraryBrowseModel: ObservableObject {
     loads.cancel()
     latestRefreshSequence += 1
     isLoading = false
+    releaseLoadMore()
+    if let current = model { model = current.withNextCursor(nil) }
     searchDebounce = Task { [weak self] in
       do {
         try await Task.sleep(nanoseconds: UInt64(Self.searchDebounceSeconds * 1_000_000_000))

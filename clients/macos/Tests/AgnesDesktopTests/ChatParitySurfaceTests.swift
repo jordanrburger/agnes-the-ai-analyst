@@ -317,6 +317,34 @@ final class ChatParitySurfaceTests: XCTestCase {
     XCTAssertEqual(sends, ["Show revenue"])
   }
 
+  func testAFirstMessageWaitingForAgentCardsIsNotSentIntoAConversationOpenedMeanwhile()
+    async throws
+  {
+    cli.agentCardsResult = .success(
+      try AgnesCLIOutputParser.parseAgentCards(
+        agentCardJSON(id: "a1", slug: "bot", name: "Bot", ownershipKind: "default")))
+    await model.beginNewConversation()
+    model.setDraft("hello")
+    cli.blockNextAgentCards()
+
+    async let sent: Void = model.send()
+    await cli.waitUntilAgentCardsIsBlocked()
+    async let switched: Void = model.select(conversationID: "s1")
+    await runner.waitUntilStarted()
+    runner.emitLine(hello(capabilities: ["send", "cancel", "upload", "history", "delete", "exit"]))
+    runner.emitLine(session)
+    await switched
+    cli.resumeAgentCards()
+    await sent
+
+    XCTAssertEqual(runner.startCount, 1, "only the selected conversation started")
+    let sends = runner.sentCommands().compactMap { command -> String? in
+      if case .send(_, let input) = command { return input } else { return nil }
+    }
+    XCTAssertEqual(sends, [], "the waiting first message must not land in the other conversation")
+    XCTAssertEqual(model.selectedConversationID, "s1")
+  }
+
   /// New chat lands on the empty state with no connection; typing a first
   /// message and pressing Send must open the default agent and send that
   /// text as the conversation's first message, exactly like a suggestion

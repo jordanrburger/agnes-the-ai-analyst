@@ -1,0 +1,75 @@
+import Foundation
+
+enum ToolSteps {
+  static let callRole = "tool_call"
+  static let resultRole = "tool_result"
+
+  struct Step: Identifiable, Equatable {
+    let id: String
+    let name: String
+    let call: JSONValue?
+    var result: JSONValue?
+
+    var title: String { ToolSteps.humanize(name) }
+  }
+
+  enum Block: Identifiable, Equatable {
+    case item(TranscriptItem)
+    case steps(id: String, steps: [Step])
+
+    var id: String {
+      switch self {
+      case .item(let item): item.id
+      case .steps(let id, _): id
+      }
+    }
+  }
+
+  static func blocks(from items: [TranscriptItem]) -> [Block] {
+    var blocks: [Block] = []
+    var pending: [Step] = []
+    var pendingID: String?
+
+    func flush() {
+      if let pendingID, !pending.isEmpty {
+        blocks.append(.steps(id: pendingID, steps: pending))
+      }
+      pending = []
+      pendingID = nil
+    }
+
+    for item in items {
+      guard item.kind == .activity, item.role == callRole || item.role == resultRole else {
+        flush()
+        blocks.append(.item(item))
+        continue
+      }
+      if pendingID == nil { pendingID = "steps-" + item.id }
+      if item.role == resultRole, let last = pending.indices.last, pending[last].result == nil {
+        pending[last].result = item.raw
+      } else if item.role == resultRole {
+        pending.append(Step(id: item.id, name: item.text, call: nil, result: item.raw))
+      } else {
+        pending.append(Step(id: item.id, name: item.text, call: item.raw, result: nil))
+      }
+    }
+    flush()
+    return blocks
+  }
+
+  private static let mcpPrefix = try? NSRegularExpression(pattern: "^mcp__.+?__(.+)$")
+
+  static func humanize(_ name: String) -> String {
+    var plain = name
+    if let mcpPrefix,
+      let match = mcpPrefix.firstMatch(in: name, range: NSRange(name.startIndex..., in: name)),
+      let range = Range(match.range(at: 1), in: name)
+    {
+      plain = String(name[range])
+    }
+    let words = plain.replacingOccurrences(of: "_", with: " ")
+      .split(whereSeparator: \.isWhitespace).joined(separator: " ")
+    guard let first = words.first else { return name }
+    return first.uppercased() + words.dropFirst()
+  }
+}

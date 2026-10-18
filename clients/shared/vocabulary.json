@@ -1115,6 +1115,141 @@
         "file": "app/web/templates/_app_rail.html",
         "selector": "#railHelpPanel a[href='/whats-new']"
       }
+    },
+    "chat.sources_label": {
+      "text": "Sources",
+      "vars": [],
+      "web": {
+        "file": "app/web/static/js/chat.js",
+        "selector": null,
+        "js": true
+      }
+    },
+    "chat.sources_none": {
+      "text": "none declared",
+      "vars": [],
+      "web": {
+        "file": "app/web/static/js/chat.js",
+        "selector": null,
+        "js": true
+      }
+    },
+    "chat.assumptions_label": {
+      "text": "Assumptions",
+      "vars": [],
+      "web": {
+        "file": "app/web/static/js/chat.js",
+        "selector": null,
+        "js": true
+      }
+    },
+    "chat.claim_table": {
+      "text": "table",
+      "vars": [],
+      "web": {
+        "file": "app/web/static/js/chat.js",
+        "selector": null,
+        "js": true
+      }
+    },
+    "chat.claim_metric": {
+      "text": "metric",
+      "vars": [],
+      "web": {
+        "file": "app/web/static/js/chat.js",
+        "selector": null,
+        "js": true
+      }
+    },
+    "chat.claim_glossary": {
+      "text": "glossary",
+      "vars": [],
+      "web": {
+        "file": "app/web/static/js/chat.js",
+        "selector": null,
+        "js": true
+      }
+    },
+    "chat.claim_document": {
+      "text": "document",
+      "vars": [],
+      "web": {
+        "file": "app/web/static/js/chat.js",
+        "selector": null,
+        "js": true
+      }
+    },
+    "chat.claim_artifact": {
+      "text": "artifact",
+      "vars": [],
+      "web": {
+        "file": "app/web/static/js/chat.js",
+        "selector": null,
+        "js": true
+      }
+    },
+    "chat.claim_memory": {
+      "text": "memory item",
+      "vars": [],
+      "web": {
+        "file": "app/web/static/js/chat.js",
+        "selector": null,
+        "js": true
+      }
+    },
+    "chat.claim_decision": {
+      "text": "company decision",
+      "vars": [],
+      "web": {
+        "file": "app/web/static/js/chat.js",
+        "selector": null,
+        "js": true
+      }
+    },
+    "chat.origin_user": {
+      "text": "from your question",
+      "vars": [],
+      "web": {
+        "file": "app/web/static/js/chat.js",
+        "selector": null,
+        "js": true
+      }
+    },
+    "chat.origin_definition": {
+      "text": "from a definition",
+      "vars": [],
+      "web": {
+        "file": "app/web/static/js/chat.js",
+        "selector": null,
+        "js": true
+      }
+    },
+    "chat.origin_data": {
+      "text": "data gap",
+      "vars": [],
+      "web": {
+        "file": "app/web/static/js/chat.js",
+        "selector": null,
+        "js": true
+      }
+    },
+    "chat.origin_judgment": {
+      "text": "own judgment",
+      "vars": [],
+      "web": {
+        "file": "app/web/static/js/chat.js",
+        "selector": null,
+        "js": true
+      }
+    },
+    "chat.origin_unstated": {
+      "text": "origin not stated",
+      "vars": [],
+      "web": {
+        "file": "app/web/static/js/chat.js",
+        "selector": null,
+        "js": true
+      }
     }
   },
   "desktop_only": {
@@ -2193,6 +2328,38 @@
       "text": "Not published yet",
       "vars": [],
       "rationale": "Agents card status word for a draft (frontend decision D32 vocabulary)."
+    },
+    "chat.assumptions_judged": {
+      "text": "{count} on own judgment",
+      "vars": [
+        "count"
+      ],
+      "rationale": "Built by chat.js from a template literal, so no static text exists to verify against."
+    },
+    "chat.steps_count": {
+      "text": "{count} steps",
+      "vars": [
+        "count"
+      ],
+      "rationale": "Built by chat.js from a template literal, so no static text exists to verify against."
+    },
+    "chat.steps_one": {
+      "text": "1 step",
+      "vars": [],
+      "rationale": "Built by chat.js from a template literal, so no static text exists to verify against."
+    },
+    "chat.step_running": {
+      "text": "{step} \u00b7 {seconds}s",
+      "vars": [
+        "step",
+        "seconds"
+      ],
+      "rationale": "Built by chat.js from a template literal, so no static text exists to verify against."
+    },
+    "chat.step_result": {
+      "text": "Result",
+      "vars": [],
+      "rationale": "Labels a tool step's collapsed result in the desktop transcript; the web shows the result inside the step card without a label."
     }
   }
 }

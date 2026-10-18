@@ -20,7 +20,10 @@ for debugging, not for everyday use.
 
 - **Chat** — one long-lived `agnes chat --jsonl` process per conversation: the
   web's empty state (greeting, orb, lead, composer, suggestion rows with their
-  source), a streamed transcript with tool activity and
+  source), a streamed transcript whose tool calls fold into one "N steps" line
+  per turn (the running step and its seconds while it works), the answer's
+  `sources` block shown as Sources chips and a collapsible Assumptions row
+  with each assumption's origin and why, and
   follow-up chips, a Files drawer, Copy transcript, Copy, Ask again, Stop, file
   upload, and resume of any conversation the CLI reports.
 - **Chats** — every conversation (not just the sidebar's Pinned/Recent slice),

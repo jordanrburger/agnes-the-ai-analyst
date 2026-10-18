@@ -20,6 +20,8 @@ public final class AccountModel: ObservableObject {
   @Published public private(set) var statusReport: CLIStatusReport?
   private var statusReportWorkspace: WorkspaceKey?
   private var statusReportLoading: WorkspaceKey?
+  private var statusRequestSequence = 0
+  private var publishedStatusSequence = 0
 
   /// Called exactly once per observed change of `(account_id, instance_id)`,
   /// before anything refreshes, so caches can be dropped (spec 3.9).
@@ -210,15 +212,29 @@ public final class AccountModel: ObservableObject {
 
   private func loadStatusReport(for key: WorkspaceKey, executable: URL) {
     statusReportLoading = key
+    let request = nextStatusRequest()
     let cli = self.cli
     Task { [weak self] in
       let report = try? await cli.status(executable: executable)
       guard let self else { return }
       if self.statusReportLoading == key { self.statusReportLoading = nil }
       guard self.lastWorkspaceKey == key, let report, report.workspaceKey == key else { return }
-      self.statusReport = report
+      guard self.publishStatusReport(report, request: request) else { return }
       self.statusReportWorkspace = key
     }
+  }
+
+  private func nextStatusRequest() -> Int {
+    statusRequestSequence += 1
+    return statusRequestSequence
+  }
+
+  @discardableResult
+  private func publishStatusReport(_ report: CLIStatusReport, request: Int) -> Bool {
+    guard request > publishedStatusSequence else { return false }
+    publishedStatusSequence = request
+    statusReport = report
+    return true
   }
 
   public func checkConnection(executable: URL) async -> ConnectionCheck {
@@ -227,6 +243,7 @@ public final class AccountModel: ObservableObject {
     var status: Result<Void, ConnectionCheckFailure> = .success(())
     var whoami: Result<Void, ConnectionCheckFailure> = .success(())
     let statusStart = clock.now
+    let statusRequest = nextStatusRequest()
     do {
       let report = try await cli.status(executable: executable)
       if report.workspaceKey == nil {
@@ -234,7 +251,7 @@ public final class AccountModel: ObservableObject {
       } else if workspace != nil, report.workspaceKey != workspace {
         status = .failure(ConnectionCheckFailure(message: Vocabulary.desktopExpertWorkspaceChanged, isWorkspaceChange: true))
       } else if lastWorkspaceKey == workspace, report.workspaceKey == workspace {
-        statusReport = report
+        publishStatusReport(report, request: statusRequest)
       }
     } catch {
       status = .failure(ConnectionCheckFailure(message: error.localizedDescription))
