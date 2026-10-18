@@ -27,6 +27,11 @@ for value in "$short_version" "$bundle_version"; do
   fi
 done
 
+if grep -rn "Bundle.module" "$client_dir/Sources"; then
+  echo "error: use AgnesTheme.resourceURL, not Bundle.module: a CI-built Bundle.module looks for resources at the app root and in the build machine's folder, so the shipped app crashes on launch" >&2
+  exit 1
+fi
+
 rm -rf "$bundle_dir"
 mkdir -p "$bundle_dir/Contents/MacOS" "$bundle_dir/Contents/Resources"
 
