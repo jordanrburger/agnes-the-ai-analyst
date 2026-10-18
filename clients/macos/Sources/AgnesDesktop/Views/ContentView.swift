@@ -60,11 +60,18 @@ struct ContentView: View {
       Divider().overlay(AgnesTheme.border)
 
       Group {
-        if account.state == .signedOut {
+        switch account.state {
+        case .signedOut:
           SignedOutView(account: account, executable: model.executableURL)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-        } else {
-          detail
+        case .rejected(let reason):
+          AccountRejectedView(account: account, reason: reason, executable: model.executableURL)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        case .unknown, .signedIn, .unavailable, .cliBroken:
+          VStack(spacing: 0) {
+            AccountStatusBanner(account: account, executable: model.executableURL)
+            detail
+          }
         }
       }
       .frame(maxWidth: .infinity, maxHeight: .infinity)

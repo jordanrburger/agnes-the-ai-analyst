@@ -26,6 +26,27 @@ agnes whoami --json
 
 If that prints your account, the app will find it.
 
+## Your sign-in in the app
+
+The app uses the CLI's sign-in, and its account menu says which state it is in:
+
+- **Signed out.** The app shows **Sign in to Agnes**, and the account menu
+  offers **Sign in…**. Both open your browser, the same as `agnes auth login`.
+  Signing in from a terminal works too: the app notices on its own the next
+  time it checks, when you switch back to it or within a minute.
+- **Can't reach** your server. The server did not answer, or answered with an
+  error. You are still signed in, and as long as the CLI still points at the
+  same account, what was already loaded stays on screen.
+  The app tries again on its own after 5, 15 and 30 seconds, then every minute
+  while its window is open; **Try again** checks right away.
+- **Access rejected.** The server refused your credential and the app shows
+  its reason. **Sign in…** can fix a wrong or outdated credential, but not a
+  deactivated account: ask your administrator.
+- **Agnes CLI unavailable.** The app could not run the CLI or understand its
+  answer. Run `agnes whoami --json` in a terminal, and check the CLI path in
+  the app's Settings. When the CLI runs but its stored sign-in is damaged,
+  **Sign in…** replaces it.
+
 ## Downloading the app
 
 Open [How it works](/how-it-works#cli), choose the **Terminal & data agent**
