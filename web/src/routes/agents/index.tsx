@@ -1115,7 +1115,9 @@ function AgentsRoute() {
             setSharingTemplate(null)
             restoreFocus()
           }}
-          onDeclinesSeen={() => undefined}
+          onDeclinesSeen={() => {
+            void queryClient.invalidateQueries({ queryKey: ['agent-templates'] })
+          }}
         />
       ) : null}
       {sharing ? (

@@ -41,6 +41,7 @@ type Availability =
   | { state: 'live' }
   | { state: 'owner_left'; agent: AgentIndexRow; isAdmin: boolean }
   | { state: 'gone' }
+  | { state: 'unknown' }
 
 function useAvailability(api: ApiClient, agentId: string): Availability {
   const client = useMemo(() => agentsListApi(api), [api])
@@ -48,7 +49,7 @@ function useAvailability(api: ApiClient, agentId: string): Availability {
   if (index.isPending) return { state: 'loading' }
   if (index.isError) {
     const status = index.error instanceof ApiError ? index.error.status : 0
-    return status === 403 || status === 404 ? { state: 'gone' } : { state: 'live' }
+    return status === 403 || status === 404 ? { state: 'gone' } : { state: 'unknown' }
   }
   const agent = index.data.agents.find((a) => a.id === agentId)
   if (!agent) return { state: 'gone' }
@@ -97,6 +98,8 @@ export function AgentSharedPanel({
     actions = availability.isAdmin ? link(MANAGE_IN_ADMIN.href, MANAGE_IN_ADMIN.label, false) : null
   }
   if (availability.state === 'gone') description = AGENT_GONE_TEXT
+  if (availability.state === 'unknown')
+    description = 'We couldn’t check this agent right now. Open the Agents page to try again.'
 
   return (
     <OutcomeView

@@ -209,6 +209,17 @@ export function ShareDialog({
     setBusy(true)
     setError(null)
     setNotReady(false)
+    let justReadied = false
+    const undoReady = async () => {
+      if (!justReadied) return
+      await api
+        .PUT('/api/v1/agents/{agent_id}', {
+          params: { path: { agent_id: id } },
+          body: { status: 'draft' },
+        })
+        .catch(() => null)
+      setReadied(false)
+    }
     if (!readied && needsMarkReady(request, model)) {
       try {
         await agentsListApi(api).markReady(id)
@@ -218,12 +229,9 @@ export function ShareDialog({
         setBusy(false)
         return
       }
+      justReadied = true
       setReadied(true)
       onMarkedReady?.()
-    }
-    if (!(await clearDeclines(model))) {
-      setBusy(false)
-      return
     }
     try {
       const {
@@ -252,6 +260,7 @@ export function ShareDialog({
         return
       }
       if (!res.ok) {
+        await undoReady()
         setError(
           model.agent
             ? friendlySaveError(res.status, data.detail)
@@ -267,8 +276,10 @@ export function ShareDialog({
         savedToast(request, res.status === 202, data, added, removed, withdrawn, nameOf),
         'success',
       )
+      if (!(await clearDeclines(model))) return
       onSaved({ state: data, queued: res.status === 202 })
     } catch {
+      await undoReady()
       setError("Sharing couldn't be saved. Try again.")
     } finally {
       setBusy(false)

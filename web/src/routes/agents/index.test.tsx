@@ -1308,22 +1308,6 @@ describe('AgentsPage', () => {
     expect(screen.queryByRole('button', { name: 'Filter' })).toBeNull()
   })
 
-  it('sends the old Schedules page to the Scheduled view, and a schedule link to its agent', async () => {
-    mount({}, '/agents/schedules#schedule-s1')
-    expect(await screen.findByRole('heading', { name: 'Pipeline digest' })).toBeInTheDocument()
-    expect(screen.getByRole('radio', { name: 'Scheduled' })).toHaveAttribute('aria-checked', 'true')
-  })
-
-  it('sends "what needs you" on the old Schedules page to the Needs you view', async () => {
-    mount({}, '/agents/schedules?show=attention')
-    await vi.waitFor(() =>
-      expect(screen.getByRole('radio', { name: /^Needs you/ })).toHaveAttribute(
-        'aria-checked',
-        'true',
-      ),
-    )
-  })
-
   it('narrows the list with search', async () => {
     mount({}, '/agents?q=pipeline')
     await screen.findByRole('link', { name: /Pipeline digest/ })

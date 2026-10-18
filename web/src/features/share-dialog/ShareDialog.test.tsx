@@ -27,6 +27,7 @@ let readyResponse: () => Response
 let sharedWith: string[]
 let declined: unknown[]
 let seenResponse: () => Response
+let shareResponse: () => Response
 
 beforeEach(() => {
   calls = []
@@ -34,6 +35,7 @@ beforeEach(() => {
   sharedWith = []
   declined = []
   seenResponse = () => json({ acknowledged: 1 })
+  shareResponse = () => json({ resource_type: 'agent', resource_id: 'a3', group_ids: ['g_fin'] })
   vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
     const req = new Request(input, init)
     const { pathname } = new URL(req.url)
@@ -46,7 +48,7 @@ beforeEach(() => {
     }
     if (req.method === 'PUT' && pathname === '/api/sharing/agent/a3') {
       calls.push({ method: 'PUT', path: pathname, body: await req.json() })
-      return json({ resource_type: 'agent', resource_id: 'a3', group_ids: ['g_fin'] })
+      return shareResponse()
     }
     if (req.method === 'POST' && pathname === '/api/sharing/agent/a3/declines/seen') {
       calls.push({ method: 'POST', path: pathname, body: await req.json() })
@@ -115,6 +117,21 @@ describe('ShareDialog on a draft agent', () => {
     expect(calls[0]?.body).toEqual({ status: 'ready' })
     expect(calls[1]?.body).toMatchObject({ group_ids: ['g_fin'] })
     expect(onMarkedReady).toHaveBeenCalledTimes(1)
+  })
+
+  it('puts the agent back to draft when the sharing save fails', async () => {
+    shareResponse = () => json({ detail: 'nope' }, 500)
+    const { onSaved } = mount(true)
+    await addFinance()
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }))
+    expect(await screen.findByRole('alert')).toBeInTheDocument()
+    expect(calls.map((c) => c.path)).toEqual([
+      '/api/v1/agents/a3',
+      '/api/sharing/agent/a3',
+      '/api/v1/agents/a3',
+    ])
+    expect(calls[2]?.body).toEqual({ status: 'draft' })
+    expect(onSaved).not.toHaveBeenCalled()
   })
 
   it('does not mark it ready when saving only removes a group', async () => {
@@ -204,10 +221,23 @@ describe('ShareDialog Got it on a declined group', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Save' }))
     await waitFor(() => expect(onSaved).toHaveBeenCalled())
     expect(calls.map((c) => `${c.method} ${c.path}`)).toEqual([
-      'POST /api/sharing/agent/a3/declines/seen',
       'PUT /api/sharing/agent/a3',
+      'POST /api/sharing/agent/a3/declines/seen',
     ])
     expect(onDeclinesSeen).toHaveBeenCalledTimes(1)
+  })
+
+  it('keeps the decline when the sharing save fails', async () => {
+    sharedWith = ['everyone']
+    shareResponse = () => json({ detail: 'nope' }, 500)
+    const { onSaved, onDeclinesSeen } = mount(false)
+    await gotIt()
+    await userEvent.click(screen.getByRole('button', { name: 'Remove Everyone' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }))
+    expect(await screen.findByRole('alert')).toBeInTheDocument()
+    expect(calls.map((c) => `${c.method} ${c.path}`)).toEqual(['PUT /api/sharing/agent/a3'])
+    expect(onSaved).not.toHaveBeenCalled()
+    expect(onDeclinesSeen).not.toHaveBeenCalled()
   })
 
   it('keeps the dialog open with an error when clearing fails', async () => {

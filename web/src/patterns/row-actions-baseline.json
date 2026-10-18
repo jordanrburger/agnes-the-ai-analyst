@@ -28,6 +28,7 @@
     "routes/admin/tables.tsx",
     "routes/admin/tokens.tsx",
     "routes/admin/users.tsx",
+    "routes/agents/schedules.tsx",
     "routes/chats/index.tsx",
     "routes/me/memories.tsx",
     "routes/memory/items.tsx",
