@@ -432,7 +432,7 @@ def channel_messages(
 @channel_app.command("post")
 def channel_post(
     thread_id: str = typer.Argument(..., help="Thread id"),
-    text: str = typer.Argument(..., help="Message text; @<agent-slug> in it asks the agent"),
+    text: str = typer.Argument(..., help="Message text; @<agent-slug> asks the agent, @<handle> of a member notifies them"),
     ask: bool = typer.Option(False, "--ask", help="Ask the channel's agent even without an @mention in the text"),
     as_json: bool = typer.Option(False, "--json"),
 ) -> None:

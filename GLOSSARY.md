@@ -392,7 +392,7 @@ An opt-in alternative version of a page that an admin can switch on, which peopl
 _Avoid_: Beta, experiment, feature flag (a UI preview is one page, and the rating is part of it)
 
 **Mention**:
-A named person in an artifact comment or reply, stored as data so they can be notified; only someone who can read that thread can be mentioned.
+A named person in an artifact comment or reply, or in a Channel Thread message, stored as data so they can be notified; only someone who can read that thread can be mentioned. Naming a Chat Channel's agent is not a Mention: it asks the agent and notifies nobody.
 _Avoid_: Tag, ping
 
 **Follow**:

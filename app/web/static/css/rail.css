@@ -4599,6 +4599,21 @@ html[data-ui-layout="rail"] .rail-channel-state {
     color: var(--ds-text-muted);
 }
 
+html[data-ui-layout="rail"] .rail-channel-mention {
+    flex: 0 0 auto;
+    min-width: 16px;
+    height: 16px;
+    padding: 0 4px;
+    box-sizing: border-box;
+    border-radius: var(--ds-radius-pill);
+    background: var(--ds-primary);
+    color: var(--ds-text-inverse);
+    font-size: 11px;
+    font-weight: 600;
+    line-height: 16px;
+    text-align: center;
+}
+
 html[data-ui-layout="rail"] .rail-agent-unread-dot {
     flex: 0 0 auto;
     width: 8px;
