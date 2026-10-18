@@ -10,6 +10,8 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 
 from src.models.session_taxonomy import SessionTaxonomyEvent, SessionTaxonomyNode
 from src.models.session_topics import SessionTopic, SessionTopicRun
+from src.session_analysis.fit import cosine_matrix
+from src.session_analysis.naming import TOPIC_NAMES_PER_CATEGORY, TaxonomyView, ViewCategory, ViewTheme
 from src.session_analysis.taxonomy import FitCluster, MatchPolicy, TaxonomyMatch, TopicNode, match_fit
 
 PLACEMENTS = ("placed", "unplaced", "probe")
@@ -113,6 +115,12 @@ def apply_fit_match(
     return match
 
 
+def _drifted(centroid: list[float] | None, named: list[float] | None, below: float) -> bool:
+    if not centroid or not named:
+        return False
+    return cosine_matrix([centroid], [named])[0][0] < below
+
+
 class SessionTaxonomyPgRepository:
     def __init__(self, engine: Engine) -> None:
         self._engine = engine
@@ -153,3 +161,121 @@ class SessionTaxonomyPgRepository:
         counts: dict[str, int] = dict.fromkeys(PLACEMENTS, 0)
         counts.update({row.placement: int(row.n) for row in rows})
         return counts
+
+    def run_topics(self, run_id: str) -> list[dict[str, Any]]:
+        n = SessionTaxonomyNode
+        t = SessionTopic
+        stmt = (
+            select(
+                t.topic_id,
+                t.size,
+                t.provisional_name,
+                n.id.label("node_id"),
+                n.name,
+                n.description,
+                n.parent_id,
+                n.centroid,
+                n.named_centroid,
+                n.named_at,
+                n.name_pinned,
+            )
+            .select_from(t.__table__.join(n.__table__, n.id == t.node_id))
+            .where(t.run_id == run_id, t.is_misc.is_(False), n.level == "topic", n.status == "active")
+            .order_by(t.size.desc(), t.topic_id)
+        )
+        with self._engine.connect() as conn:
+            return [dict(r) for r in conn.execute(stmt).mappings()]
+
+    def naming_queue(self, run_id: str, *, rename_check_below: float, placing: bool = True) -> list[dict[str, Any]]:
+        queue = []
+        for row in self.run_topics(run_id):
+            if row["name_pinned"]:
+                continue
+            if row["named_at"] is None:
+                queue.append({**row, "drifted": False})
+            elif (placing and row["parent_id"] is None) or _drifted(
+                row["centroid"], row["named_centroid"], rename_check_below
+            ):
+                queue.append({**row, "drifted": True})
+        return queue
+
+    def taxonomy_view(self, run_id: str) -> TaxonomyView:
+        n = SessionTaxonomyNode
+        with self._engine.connect() as conn:
+            groups = conn.execute(
+                select(n.id, n.level, n.name, n.description, n.parent_id)
+                .where(n.level.in_(("theme", "category")), n.status == "active")
+                .order_by(n.created_at, n.id)
+            ).all()
+        topics = self.run_topics(run_id)
+        sizes: dict[str, int] = {}
+        names: dict[str, list[str]] = {}
+        for topic in topics:
+            if topic["parent_id"] is None:
+                continue
+            sizes[topic["parent_id"]] = sizes.get(topic["parent_id"], 0) + int(topic["size"] or 0)
+            if topic["name"] and len(names.setdefault(topic["parent_id"], [])) < TOPIC_NAMES_PER_CATEGORY:
+                names[topic["parent_id"]].append(topic["name"])
+        themes = tuple(
+            ViewTheme(row.id, row.name or "", row.description or "") for row in groups if row.level == "theme"
+        )
+        categories = tuple(
+            ViewCategory(
+                row.id,
+                row.name or "",
+                row.description or "",
+                row.parent_id,
+                sizes.get(row.id, 0),
+                tuple(names.get(row.id, ())),
+            )
+            for row in groups
+            if row.level == "category"
+        )
+        return TaxonomyView(themes=themes, categories=categories)
+
+    def apply_naming(
+        self,
+        *,
+        run_id: str,
+        now: datetime,
+        new_nodes: list[dict[str, Any]],
+        updates: list[tuple[str, dict[str, Any]]],
+        events: list[dict[str, Any]],
+    ) -> bool:
+        n = SessionTaxonomyNode
+        r = SessionTopicRun
+        with self._engine.begin() as conn:
+            status = conn.execute(select(r.status).where(r.id == run_id).with_for_update(read=True)).scalar()
+            if status != "active":
+                return False
+            if new_nodes:
+                conn.execute(
+                    pg_insert(n.__table__),
+                    [
+                        {
+                            "status": "active",
+                            "created_at": now,
+                            "updated_at": now,
+                            "named_at": now,
+                            "first_run_id": run_id,
+                            "last_run_id": run_id,
+                            **node,
+                        }
+                        for node in new_nodes
+                    ],
+                )
+            for node_id, values in updates:
+                conn.execute(
+                    update(n.__table__)
+                    .where(n.id == node_id, n.name_pinned.is_(False), n.last_run_id == run_id)
+                    .values(updated_at=now, **values)
+                )
+            if events:
+                conn.execute(
+                    pg_insert(SessionTaxonomyEvent.__table__),
+                    [
+                        {"id": str(uuid.uuid4()), "created_at": now, "run_id": run_id, "actor_user_id": None, **event}
+                        for event in events
+                    ],
+                )
+        return True

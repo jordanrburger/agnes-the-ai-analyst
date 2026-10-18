@@ -1057,6 +1057,55 @@ FIELDS: dict[str, _Field] = {
         "help": "How many full refits in a row a Conversation Topic can go unmatched "
         "before it is retired. Until then it is paused and can come back. 1 to 100.",
     },
+    "session_analysis.taxonomy.model": {
+        "label": "Model for naming Conversation Topics",
+        "area": "knowledge",
+        "group": "Session analysis",
+        "tier": "advanced",
+        "help": "Writes Conversation Topic names and groups them into Conversation Categories and Themes. Blank uses the session analysis model.",
+    },
+    "session_analysis.taxonomy.rename_check_below": {
+        "label": "When to recheck a Conversation Topic's name",
+        "area": "knowledge",
+        "group": "Session analysis",
+        "tier": "advanced",
+        "help": "When a Conversation Topic's conversations have moved this far from where it was named, the next run asks whether the name still fits. 0.5 to 1.0.",
+    },
+    "session_analysis.taxonomy.max_naming_calls_per_run": {
+        "label": "Naming calls per run",
+        "area": "knowledge",
+        "group": "Session analysis",
+        "tier": "advanced",
+        "help": "Most AI calls one naming run makes; the rest wait for the next run. 0 to 10000.",
+    },
+    "session_analysis.taxonomy.max_new_categories_per_run": {
+        "label": "New Conversation Categories per run",
+        "area": "knowledge",
+        "group": "Session analysis",
+        "tier": "advanced",
+        "help": "Most new Conversation Categories one run may add; more go to the closest existing one. 0 to 100.",
+    },
+    "session_analysis.taxonomy.max_new_themes_per_run": {
+        "label": "New Conversation Themes per run",
+        "area": "knowledge",
+        "group": "Session analysis",
+        "tier": "advanced",
+        "help": "Most new Conversation Themes one run may add; more go to the closest existing one. 0 to 50.",
+    },
+    "session_analysis.taxonomy.induction_max_topics": {
+        "label": "Conversation Topics per grouping call",
+        "area": "knowledge",
+        "group": "Session analysis",
+        "tier": "advanced",
+        "help": "Most Conversation Topics sent in one grouping call; above it they are grouped in batches. 20 to 5000.",
+    },
+    "session_analysis.taxonomy.naming_backfill_threshold": {
+        "label": "Wait for embeddings before naming",
+        "area": "knowledge",
+        "group": "Session analysis",
+        "tier": "advanced",
+        "help": "While more than this share of analysed conversations still waits for an embedding, naming waits. 0.0 to 1.0.",
+    },
     "session_analysis.failure_issues.enabled": {
         "label": "File recurring tool failures as issue reports",
         "area": "knowledge",
@@ -2345,6 +2394,14 @@ FIELDS: dict[str, _Field] = {
         "help": "How much of an agent's rules the active decisions may take. Decisions that "
         "don't fit in full are listed by title, then counted. Between 500 and 50000.",
     },
+    "company_decisions.request_file_per_minute": {
+        "label": "Decision requests a minute",
+        "area": "knowledge",
+        "group": "Company decisions",
+        "tier": "advanced",
+        "unit": "requests",
+        "help": "How many decision requests one person, or their agents, may file a minute. Between 1 and 120.",
+    },
     "semantic_layer.annotations_enabled": {
         "label": "Turn on semantic annotations",
         "area": "knowledge",
@@ -3525,7 +3582,10 @@ _ONLY_WHEN_RULES: list[tuple[tuple[str, ...], _OnlyWhen]] = [
         {"key": "features.agent_run_cancel", "values": [True]},
     ),
     (("corporate_memory_v2.min_distinct_users",), {"key": "corporate_memory_v2.approval_policy", "values": ["auto"]}),
-    (("company_decisions.bundle_token_budget",), {"key": "company_decisions.enabled", "values": [True]}),
+    (
+        ("company_decisions.bundle_token_budget", "company_decisions.request_file_per_minute"),
+        {"key": "company_decisions.enabled", "values": [True]},
+    ),
     (
         ("data_source.snowflake.private_key_env", "data_source.snowflake.private_key_passphrase_env"),
         {"key": "data_source.snowflake.auth_type", "values": ["key_pair"]},

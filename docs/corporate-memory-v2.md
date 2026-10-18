@@ -1018,7 +1018,15 @@ still counts. A question has no state until it is decided:
   queues a direct improvement run. The answer reaches Review as an
   improvement proposal like any taught fact; nothing is written to memory
   until a reviewer approves it.
-- **Dismiss** takes an optional note.
+- **Dismiss** takes an optional note. A question answered by a company
+  decision cannot be dismissed.
+- **Request a decision** files a decision request from the question
+  (`POST /api/decision-requests` with `open_question_id`, behind the
+  `company_decisions` switch). The request goes to the decision owners of its
+  domain. When it is decided, the question is marked `decided` with the
+  `decision_id`, and no memory signal is written: the decision reaches agents
+  through `km_decisions.md` and the `decision` result of `knowledge_search`.
+  See [Company decisions](../app/user_docs/company-decisions.md).
 - **Reopen** clears the decision.
 
 A decision stores the conversations it considered. The question is open again
