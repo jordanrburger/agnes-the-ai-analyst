@@ -295,8 +295,8 @@ jobs:
             TITLE="Rollback INCOMPLETE: $FAILED -> $TARGET did not finish"
             STATE="- Intended target: \`ghcr.io/${REPO_SLUG}:${TARGET}\`
           - **The re-tag step failed.** \`:stable\` and \`:rapid\` may still point at the failed build, or at different builds, and \`:${DEPRECATED}\` may not exist. The run log names which alias did not move.
-          - GHCR \`:stable\`/\`:rapid\`: ${GHCR_RESULT}
-          - Artifact Registry mirror \`:stable\`/\`:rapid\`: ${AR_RESULT}"
+          - GHCR \`:stable\`/\`:rapid\` and \`:${DEPRECATED}\`: ${GHCR_RESULT}
+          - Artifact Registry mirror \`:stable\`/\`:rapid\` and \`:${DEPRECATED}\`: ${AR_RESULT}"
             NEXT="Re-run this workflow with the same inputs; instances following :stable or :rapid in either registry may still be on the failed build until every alias verifies."
           fi
           gh issue create \
