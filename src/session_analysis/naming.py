@@ -340,12 +340,12 @@ def _taxonomy_block(view: TaxonomyView) -> str:
     if not view.categories:
         return "The organization has no Conversation Categories yet."
     lines = ["Current Conversation Themes:"]
-    lines += [f'- id {t.id}: "{_clean(t.name, 80)}" — {_clean(t.description, 200)}' for t in view.themes]
+    lines += [f"- id {t.id}: {json.dumps(_clean(t.name, 80))} — {_clean(t.description, 200)}" for t in view.themes]
     lines.append("Current Conversation Categories:")
     for c in view.categories:
         topics = "; ".join(_clean(n, 80) for n in c.topic_names[:TOPIC_NAMES_PER_CATEGORY])
         lines.append(
-            f'- id {c.id} (theme {c.theme_id or "none"}): "{_clean(c.name, 80)}" — {_clean(c.description, 200)}'
+            f"- id {c.id} (theme {c.theme_id or 'none'}): {json.dumps(_clean(c.name, 80))} — {_clean(c.description, 200)}"
             + (f" Topics include: {topics}" if topics else "")
         )
     return "\n".join(lines)
@@ -363,7 +363,7 @@ def naming_prompt(
         parts.append(_taxonomy_block(view))
     if current is not None:
         parts.append(
-            f'{DRIFT_SECTION}\nCurrent name: "{_clean(current[0], 80)}"\nCurrent description: {_clean(current[1], 300)}'
+            f"{DRIFT_SECTION}\nCurrent name: {json.dumps(_clean(current[0], 80))}\nCurrent description: {_clean(current[1], 300)}"
         )
     if taken_names:
         parts.append(COLLISION_SECTION + "\n" + "\n".join(f"- {_clean(n, 80)}" for n in taken_names))
