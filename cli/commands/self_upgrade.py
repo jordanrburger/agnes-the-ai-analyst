@@ -1134,11 +1134,10 @@ def self_upgrade(
     prior_sentinel = os.environ.get(_SENTINEL_ENV)
     os.environ[_SENTINEL_ENV] = "1"
     try:
-        if is_app_bundle_install():
+        if is_app_bundle_install() and not check_only:
             if not quiet:
                 typer.echo(f"agnes self-upgrade: {APP_BUNDLE_MESSAGE}", err=True)
-            if not check_only:
-                _try_refresh_hooks(quiet=quiet)
+            _try_refresh_hooks(quiet=quiet)
             raise typer.Exit(0)
 
         info = _resolve_info(force)

@@ -7,7 +7,7 @@ import httpx
 import typer
 
 from cli.auth_errors import AuthError, NotSignedIn, emit
-from cli.client import api_patch, api_post, error_detail
+from cli.client import RedirectHardStop, api_patch, api_post, error_detail
 from cli.config import (
     clear_token,
     get_server_url,
@@ -179,7 +179,7 @@ def exchange_cli_auth_code(
         body["code_verifier"] = code_verifier
     try:
         resp = _post_exchange(server_url, body)
-    except Exception as e:
+    except (RedirectHardStop, Exception) as e:
         raise ExchangeCodeError(str(e), status_code=None) from e
 
     if resp.status_code != 200:
@@ -331,7 +331,14 @@ def login(
 
 
 def _login(server: str | None, *, password: bool, no_browser: bool, login_timeout: int) -> None:
+    from cli.lib.server_origin import validate_login_server
+
     server_url = _require_server(server)
+    try:
+        validate_login_server(server_url)
+    except ValueError as e:
+        typer.echo(f"Refusing to sign in to {server_url}: {e}", err=True)
+        raise typer.Exit(1)
 
     if password:
         try:

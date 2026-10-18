@@ -526,6 +526,17 @@ def test_app_bundle_is_never_upgraded_by_self_upgrade(monkeypatch, tmp_path, fla
         assert "update the app" in result.output
 
 
+def test_app_bundle_check_only_still_reports_an_outdated_cli(monkeypatch, tmp_path):
+    _as_app_bundle(monkeypatch, tmp_path)
+    with (
+        patch("cli.commands.self_upgrade.check", return_value=_outdated_info()),
+        patch("cli.commands.self_upgrade.subprocess.run") as mock_run,
+    ):
+        result = runner.invoke(app, ["self-upgrade", "--check-only"])
+    assert result.exit_code == 1, result.output
+    mock_run.assert_not_called()
+
+
 def test_app_bundle_install_boundary_reports_a_typed_skip(monkeypatch, tmp_path):
     from cli.commands import self_upgrade as su
     from cli.commands.update import _step_cli

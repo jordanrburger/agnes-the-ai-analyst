@@ -43,7 +43,7 @@ def _make_response(status_code=200, json_data=None, text=""):
 class TestAuthLogin:
     def test_login_browser_success(self, monkeypatch):
         """Default browser flow: capture a code, exchange it, save the token."""
-        monkeypatch.setenv("AGNES_SERVER", "http://example.test")
+        monkeypatch.setenv("AGNES_SERVER", "https://example.test")
         exch = _make_response(
             200,
             {
@@ -59,14 +59,24 @@ class TestAuthLogin:
         assert result.exit_code == 0, result.output
         assert "alice@example.com" in result.output
         mock_save.assert_called_once_with("tok123", "alice@example.com")
-        assert mock_post.call_args[0][0] == "http://example.test"
+        assert mock_post.call_args[0][0] == "https://example.test"
         body = mock_post.call_args[0][1]
         assert body["code"] == "code-xyz"
         assert body["code_verifier"] == "v" * 43
 
+    def test_login_refuses_a_configured_plaintext_remote_server(self, monkeypatch):
+        monkeypatch.setenv("AGNES_SERVER", "http://example.test")
+        with patch("cli.lib.loopback.capture_code_via_browser") as mock_capture:
+            with patch("cli.commands.auth._post_exchange") as mock_post:
+                result = runner.invoke(app, ["auth", "login", "--no-browser"])
+        assert result.exit_code == 1
+        assert "https" in result.output
+        mock_capture.assert_not_called()
+        mock_post.assert_not_called()
+
     def test_login_browser_timeout_prints_manual_hint(self, monkeypatch):
         """A timeout exits 1 and points the user at the manual import path."""
-        monkeypatch.setenv("AGNES_SERVER", "http://example.test")
+        monkeypatch.setenv("AGNES_SERVER", "https://example.test")
         with patch(
             "cli.lib.loopback.capture_code_via_browser",
             side_effect=TimeoutError("no callback"),
@@ -78,7 +88,7 @@ class TestAuthLogin:
 
     def test_login_server_too_old(self, monkeypatch):
         """A 404 from /cli/auth/exchange means the server predates this flow."""
-        monkeypatch.setenv("AGNES_SERVER", "http://example.test")
+        monkeypatch.setenv("AGNES_SERVER", "https://example.test")
         exch = _make_response(404, {"detail": "Not Found"})
         with patch("cli.lib.loopback.capture_code_via_browser", return_value=_cap("c")):
             with patch("cli.commands.auth._post_exchange", return_value=exch):
@@ -88,7 +98,7 @@ class TestAuthLogin:
 
     def test_login_password_mode(self, monkeypatch):
         """--password keeps the terminal-only email+password path."""
-        monkeypatch.setenv("AGNES_SERVER", "http://example.test")
+        monkeypatch.setenv("AGNES_SERVER", "https://example.test")
         resp = _make_response(200, {"access_token": "tokP", "email": "bob@example.com"})
         with patch("cli.commands.auth.api_post", return_value=resp) as mock_post:
             with patch("cli.commands.auth.save_token") as mock_save:
@@ -104,7 +114,7 @@ class TestAuthLogin:
 
     def test_login_password_mode_invalid_credentials(self, monkeypatch):
         """Bad password creds exit with error under --password."""
-        monkeypatch.setenv("AGNES_SERVER", "http://example.test")
+        monkeypatch.setenv("AGNES_SERVER", "https://example.test")
         mock_resp = _make_response(401, {"detail": "Invalid credentials"})
         with patch("cli.commands.auth.api_post", return_value=mock_resp):
             result = runner.invoke(
@@ -366,7 +376,6 @@ class TestExchangeCliAuthCode:
     def test_exchange_does_not_follow_a_redirect_and_names_the_new_server(self, monkeypatch):
         import httpx
 
-        from cli.client import RedirectHardStop
         from cli.commands import auth as auth_mod
 
         hits = []
@@ -380,9 +389,10 @@ class TestExchangeCliAuthCode:
             "cli.client.httpx.Client", lambda **kw: real_client(transport=httpx.MockTransport(handler), **kw)
         )
         with patch("cli.commands.auth.save_token") as mock_save:
-            with pytest.raises(RedirectHardStop) as exc_info:
+            with pytest.raises(auth_mod.ExchangeCodeError) as exc_info:
                 auth_mod.exchange_cli_auth_code("c" * 43, server_url="https://agnes.example.com", token_name="n")
         assert "other.example.com" in str(exc_info.value)
+        assert exc_info.value.status_code is None
         assert hits == ["agnes.example.com"]
         mock_save.assert_not_called()
 
