@@ -31600,11 +31600,7 @@ export interface paths {
         };
         /**
          * Setup Wizard
-         * @description First-time setup wizard. Redirects to login if users already exist.
-         *
-         *     Counts users through the repo factory, not a raw ``_get_db`` connection:
-         *     on a Postgres instance the users live in PG, so a raw DuckDB count returned
-         *     0 and the wizard stayed open forever even on a fully-provisioned instance.
+         * @description First-time setup wizard. Redirects to login once the instance is initialized.
          */
         get: operations["setup_wizard_first_time_setup_get"];
         put?: never;
@@ -57535,6 +57531,58 @@ export interface components {
              */
             title: string;
         };
+        /** SourceConnection */
+        SourceConnection: {
+            /** Chat Tools Source Id */
+            chat_tools_source_id?: string | null;
+            /** Config */
+            config: {
+                [key: string]: unknown;
+            } | string;
+            /** Created At */
+            created_at?: string | null;
+            /** Created By */
+            created_by?: string | null;
+            /** Enforcement Mode */
+            enforcement_mode?: string | null;
+            /**
+             * Has Chat Tools
+             * @default false
+             */
+            has_chat_tools: boolean;
+            /**
+             * Has Master Secret
+             * @default false
+             */
+            has_master_secret: boolean;
+            /**
+             * Has Passphrase Secret
+             * @default false
+             */
+            has_passphrase_secret: boolean;
+            /**
+             * Has Secret
+             * @default false
+             */
+            has_secret: boolean;
+            /** Id */
+            id: string;
+            /**
+             * Is Default
+             * @default false
+             */
+            is_default: boolean;
+            /** Name */
+            name: string;
+            /** Passphrase State */
+            passphrase_state?: string | null;
+            /** Source Type */
+            source_type: string;
+            /** Token Env */
+            token_env?: string | null;
+        } & {
+            [key: string]: unknown;
+        };
         /**
          * SourceCostCell
          * @description BigQuery / Snowflake / Databricks query caps, as the operator wrote them.
@@ -82916,7 +82964,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["SourceConnection"];
                 };
             };
             /** @description Not authenticated */

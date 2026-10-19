@@ -48,6 +48,7 @@ REQUIRED_AGENTS = [
     "agnes-reviewer-architecture",
     "agnes-reviewer-rbac",
     "agnes-reviewer-parity",
+    "agnes-reviewer-ui",
     "agnes-review-consolidator",
     "agnes-builder",
     "agnes-decomposer",
@@ -90,6 +91,7 @@ def test_required_reviewers_present_for_command():
         "agnes-reviewer-architecture",
         "agnes-reviewer-rbac",
         "agnes-reviewer-parity",
+        "agnes-reviewer-ui",
         "agnes-review-consolidator",
     }
     missing = sorted(roster - agent_names())
@@ -104,6 +106,7 @@ def test_required_reviewers_present_for_command():
         "agnes-reviewer-architecture",
         "agnes-reviewer-rbac",
         "agnes-reviewer-parity",
+        "agnes-reviewer-ui",
     ],
 )
 def test_reviewers_reference_sync_map(agent):
@@ -113,7 +116,7 @@ def test_reviewers_reference_sync_map(agent):
 
 SKILLS_DIR = REPO_ROOT / ".claude" / "skills"
 CONVENTIONS = SKILLS_DIR / "agnes-conventions"
-PLAYBOOKS = ["connector", "repo-parity", "migration", "endpoint-rbac", "web-page"]
+PLAYBOOKS = ["connector", "repo-parity", "migration", "endpoint-rbac", "web-page", "ui"]
 
 
 def test_builder_references_conventions_and_sync_map():

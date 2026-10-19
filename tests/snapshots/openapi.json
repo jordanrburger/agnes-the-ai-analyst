@@ -73236,6 +73236,135 @@
         "title": "SlidePreview",
         "type": "object"
       },
+      "SourceConnection": {
+        "additionalProperties": true,
+        "properties": {
+          "chat_tools_source_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Chat Tools Source Id"
+          },
+          "config": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "title": "Config"
+          },
+          "created_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created At"
+          },
+          "created_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created By"
+          },
+          "enforcement_mode": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Enforcement Mode"
+          },
+          "has_chat_tools": {
+            "default": false,
+            "title": "Has Chat Tools",
+            "type": "boolean"
+          },
+          "has_master_secret": {
+            "default": false,
+            "title": "Has Master Secret",
+            "type": "boolean"
+          },
+          "has_passphrase_secret": {
+            "default": false,
+            "title": "Has Passphrase Secret",
+            "type": "boolean"
+          },
+          "has_secret": {
+            "default": false,
+            "title": "Has Secret",
+            "type": "boolean"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "is_default": {
+            "default": false,
+            "title": "Is Default",
+            "type": "boolean"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "passphrase_state": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Passphrase State"
+          },
+          "source_type": {
+            "title": "Source Type",
+            "type": "string"
+          },
+          "token_env": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Token Env"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "source_type",
+          "config"
+        ],
+        "title": "SourceConnection",
+        "type": "object"
+      },
       "SourceCostCell": {
         "description": "BigQuery / Snowflake / Databricks query caps, as the operator wrote them.",
         "properties": {
@@ -118575,7 +118704,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/SourceConnection"
+                }
               }
             },
             "description": "Successful Response"
@@ -182228,7 +182359,7 @@
     },
     "/first-time-setup": {
       "get": {
-        "description": "First-time setup wizard. Redirects to login if users already exist.\n\nCounts users through the repo factory, not a raw ``_get_db`` connection:\non a Postgres instance the users live in PG, so a raw DuckDB count returned\n0 and the wizard stayed open forever even on a fully-provisioned instance.",
+        "description": "First-time setup wizard. Redirects to login once the instance is initialized.",
         "operationId": "setup_wizard_first_time_setup_get",
         "responses": {
           "200": {
