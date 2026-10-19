@@ -324,6 +324,7 @@ export function AddSourcePanel({
       setSavedId(result.id)
       setConnected(result)
       setPicks(new Map())
+      setEarlier(NOTHING_REGISTERED)
       return null
     } catch (error) {
       if (error instanceof ConnectError) {
@@ -361,9 +362,15 @@ export function AddSourcePanel({
     }
   }
 
+  const hasEarlier = earlier.ok.length + earlier.already.length > 0
+
   const register = async (): Promise<string | null> => {
     if (!connectionId) return 'Connect a project first.'
     const ready = [...picks.values()]
+    if (ready.length === 0 && hasEarlier) {
+      setRegistered(earlier)
+      return null
+    }
     const unnamed = ready.find((p) => !passesRegisterCheck(p.name))
     if (unnamed)
       return `“${unnamed.name || unnamed.table}” is not a valid table name — use lowercase letters, digits and underscores, starting with a letter.`
@@ -371,15 +378,16 @@ export function AddSourcePanel({
       ok: [...earlier.ok],
       already: [...earlier.already],
       failed: [],
-      syncError: null,
+      syncError: earlier.syncError,
     }
+    const fresh: string[] = []
     const settled = new Set<string>()
     const taken: TablePick[] = []
     let registry: RegistryRow[] | null = null
     for (const pick of ready) {
       try {
         const row = await client.register(registerBody(pick, connectionId))
-        outcome.ok.push(row.id)
+        fresh.push(row.id)
         settled.add(pick.key)
       } catch (error) {
         if (!(error instanceof ApiError && error.status === 409)) {
@@ -399,6 +407,13 @@ export function AddSourcePanel({
       }
     }
     void queryClient.invalidateQueries({ queryKey: ['admin-data-sources'] })
+    outcome.ok.push(...fresh)
+    if (fresh.length > 0)
+      outcome.syncError =
+        (await client.sync(fresh).then(
+          () => null,
+          (error: unknown) => detailOf(error),
+        )) ?? outcome.syncError
     if (taken.length > 0) {
       setEarlier(outcome)
       setPicks((current) => {
@@ -408,15 +423,10 @@ export function AddSourcePanel({
         return next
       })
       const names = taken.map((t) => `“${t.name}”`).join(', ')
-      return `${names} ${taken.length === 1 ? 'is' : 'are'} already used by another table. Give ${taken.length === 1 ? 'it' : 'them'} a different name in the list, then register again.`
+      return `${names} ${taken.length === 1 ? 'is' : 'are'} already used by another table. Give ${taken.length === 1 ? 'it' : 'them'} a different name in the list, then register again, or untick ${taken.length === 1 ? 'it' : 'them'} to finish with the tables already registered.`
     }
     if (outcome.ok.length === 0 && outcome.already.length === 0)
       return `No table was registered. ${outcome.failed.map((f) => `${f.name}: ${f.error}`).join(' · ')}`
-    if (outcome.ok.length > 0)
-      outcome.syncError = await client.sync(outcome.ok).then(
-        () => null,
-        (error: unknown) => detailOf(error),
-      )
     setRegistered(outcome)
     return null
   }
@@ -464,6 +474,7 @@ export function AddSourcePanel({
           onChange={(next) => {
             setChoice(next)
             setPicks(new Map())
+            setEarlier(NOTHING_REGISTERED)
           }}
         />
         {projects.isPending && (
@@ -565,7 +576,7 @@ export function AddSourcePanel({
         )}
       </>
     ),
-    validate: () => (picks.size > 0 ? null : 'Select at least one table.'),
+    validate: () => (picks.size > 0 || hasEarlier ? null : 'Select at least one table.'),
   }
 
   const tableFlow = choice === 'keboola' || chosenProject !== null
@@ -585,7 +596,9 @@ export function AddSourcePanel({
   const count = picks.size
   const finishLabel = tableFlow
     ? count === 0
-      ? 'Register & sync'
+      ? hasEarlier
+        ? 'Finish'
+        : 'Register & sync'
       : `Register ${count === 1 ? '1 table' : `${count} tables`} & sync`
     : choice === 'csv'
       ? 'Upload a file'
