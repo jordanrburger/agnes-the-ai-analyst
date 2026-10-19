@@ -44,6 +44,7 @@ from app.auth.dependencies import _get_db, require_session_or_user_pat, require_
 from app.chat import agent_jobs
 from app.chat.structured_output import response_format_error, schema_directive
 from app.worker.registry import job_max_attempts
+from src.agent_runs import RUN_REPORT_DIRECTIVE
 from src.audit_helpers import log_safe
 from src.repositories import (
     RequiresPostgresBackend,
@@ -498,6 +499,15 @@ async def run_schedule_now(
 # ---------------------------------------------------------------------------
 
 
+def _ensure_owner_conversation(owner: dict[str, Any], agent: dict[str, Any]) -> None:
+    from app.chat.agent_conversations import ensure_main_for_run
+
+    try:
+        ensure_main_for_run(owner["email"], agent["id"])
+    except Exception:
+        logger.warning("agent_schedule: could not ensure the owner's conversation with %s", agent["id"], exc_info=True)
+
+
 def _enqueue_schedule_job(
     row: dict[str, Any],
     agent: dict[str, Any],
@@ -521,6 +531,7 @@ def _enqueue_schedule_job(
     prompt = row["prompt"]
     if response_format is not None:
         prompt = f"{prompt}\n\n{schema_directive(response_format, keep_prose=True)}"
+    prompt = f"{prompt}\n\n{RUN_REPORT_DIRECTIVE}"
     metadata: dict[str, Any] = {"trigger": "agent_schedule", "schedule_id": row["id"], "schedule_name": row["name"]}
     if manual:
         # Nothing branches on this today; it says, in the job itself, that a
@@ -536,6 +547,7 @@ def _enqueue_schedule_job(
         "response_format": response_format,
         "origin": "schedule",
     }
+    _ensure_owner_conversation(owner, agent)
     run = {
         "id": f"run_{uuid.uuid4().hex[:16]}",
         "agent_id": agent["id"],
@@ -599,6 +611,15 @@ def _dispatch_if_due(row: dict[str, Any], now: datetime) -> bool:
     if not is_table_due(row["schedule"], last_run_iso, now=now):
         return False
 
+    from app.auth.run_identity import dispatch_guard
+
+    with dispatch_guard(agent["id"]) as paused:
+        if paused:
+            return False
+        return _claim_and_enqueue(row, agent, last_run_at, now)
+
+
+def _claim_and_enqueue(row: dict[str, Any], agent: dict[str, Any], last_run_at: Any, now: datetime) -> bool:
     repo = agent_schedules_repo()
     # Backlog guard: if this schedule's previous run is still sitting queued
     # (no worker has claimed it — e.g. a process topology where nothing

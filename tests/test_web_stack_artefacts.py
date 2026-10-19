@@ -94,7 +94,7 @@ class TestArtefactStackApi:
         # Still owned, still reachable on /artefacts — only Stack access dropped.
         get_r = c.get(f"/api/collections/{col['id']}", headers=_auth(seeded_app["analyst_token"]))
         assert get_r.status_code == 200
-        artefacts_text = c.get("/library", headers=_auth(seeded_app["analyst_token"])).text
+        artefacts_text = c.get("/_legacy/library", headers=_auth(seeded_app["analyst_token"])).text
         assert "Keep Me" in artefacts_text
 
     def test_candidates_excludes_inaccessible_and_already_in_stack(self, seeded_app):

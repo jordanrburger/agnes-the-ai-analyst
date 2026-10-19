@@ -7,6 +7,7 @@ const MIN_HEIGHT = 384
 export interface SplitViewProps {
   list: ReactNode
   pane: ReactNode | null
+  aside?: ReactNode
   empty?: ReactNode
 }
 
@@ -26,7 +27,7 @@ function useViewportRest(ref: React.RefObject<HTMLElement | null>): number {
   return height
 }
 
-export function SplitView({ list, pane, empty }: SplitViewProps) {
+export function SplitView({ list, pane, empty, aside }: SplitViewProps) {
   const ref = useRef<HTMLDivElement>(null)
   const height = useViewportRest(ref)
   const narrow = useNarrow(SPLIT_QUERY)
@@ -43,6 +44,9 @@ export function SplitView({ list, pane, empty }: SplitViewProps) {
             {list}
           </div>
           <div className="split-view__column split-view__column--pane">{pane ?? empty ?? null}</div>
+          {aside && pane ? (
+            <div className="split-view__column split-view__column--aside">{aside}</div>
+          ) : null}
         </>
       )}
     </div>

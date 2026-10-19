@@ -89,6 +89,8 @@ _CLOSE = "```"
 #: format. Same tolerant shape, same linear-scan rules as `_OPEN_RE`.
 _NEXT_ACTIONS_OPEN_RE = re.compile(r"```next_actions[ \t]*\r?\n", re.IGNORECASE)
 
+_RUN_REPORT_OPEN_RE = re.compile(r"```run_report[ \t]*\r?\n", re.IGNORECASE)
+
 #: One claim per line: `kind: ref`. Anything else in the block is ignored
 #: rather than treated as an error — a stray blank line or a comment must not
 #: cost the reader the whole block.
@@ -430,6 +432,34 @@ def strip_next_actions_block(content: str) -> str:
     if not content:
         return content
     return _strip_blocks(content, _NEXT_ACTIONS_OPEN_RE)
+
+
+def strip_run_report_block(content: str) -> str:
+    """The answer without its ``run_report`` trailer."""
+    if not content:
+        return content
+    return _strip_blocks(content, _RUN_REPORT_OPEN_RE)
+
+
+def extract_run_report(content: str | None) -> dict[str, Any] | None:
+    """``{"kind", "headline"}`` from the LAST complete ``run_report`` block, or
+    ``None`` when there is none or it is not a JSON object."""
+    if not content:
+        return None
+    found: dict[str, Any] | None = None
+    offset = 0
+    while True:
+        span = _first_block_span(content[offset:], _RUN_REPORT_OPEN_RE)
+        if span is None:
+            return found
+        _start, body_start, body_end, end = span
+        try:
+            parsed = json.loads(content[offset + body_start : offset + body_end])
+        except ValueError:
+            parsed = None
+        if isinstance(parsed, dict):
+            found = parsed
+        offset += end
 
 
 def _strip_blocks(content: str, open_re: re.Pattern[str]) -> str:

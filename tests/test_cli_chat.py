@@ -2379,8 +2379,15 @@ class TestSessionsFiles:
 class TestTranscript:
     def test_command_pages_until_the_server_stops(self):
         pages = [
-            {"messages": [{"role": "user", "content": "a", "created_at": "t"}], "next_cursor": "c2"},
-            {"messages": [{"role": "assistant", "content": "b", "created_at": "t"}], "next_cursor": None},
+            {
+                "messages": [{"role": "user", "content": "a", "created_at": "t"}],
+                "next_cursor": "c2",
+            },
+            {
+                "messages": [{"role": "assistant", "content": "b", "created_at": "t"}],
+                "next_cursor": None,
+                "agent_post_seq": 4,
+            },
         ]
         calls = []
 
@@ -2394,6 +2401,7 @@ class TestTranscript:
             result = runner.invoke(app, ["chat", "transcript", "c1", "--json"])
         assert result.exit_code == 0
         assert len(json.loads(result.stdout)["messages"]) == 2, "transcript is never capped (spec §5.3)"
+        assert json.loads(result.stdout)["agent_post_seq"] == 4
         assert calls[0] == {"limit": chat_mod._TRANSCRIPT_PAGE_SIZE}
         assert calls[1] == {"limit": chat_mod._TRANSCRIPT_PAGE_SIZE, "cursor": "c2"}
 
@@ -2949,3 +2957,113 @@ class TestResumedOnce:
         self._assert_session_untouched(calls)
         assert _BUSY_SENTENCE in " ".join(_clean(result.stderr).split())
         assert "turn_in_flight" in result.stderr
+
+
+class TestAgentConversations:
+    _ROWS: ClassVar[list[dict]] = [
+        {
+            "session_id": "chat_main",
+            "agent_id": "agent-1",
+            "agent_slug": "research-bot",
+            "agent_name": "Researcher",
+            "is_default": False,
+            "is_personal_agent": False,
+            "last_message_at": None,
+            "agent_post_seq": 2,
+            "read_seq": 2,
+            "unread": True,
+            "topics": [
+                {
+                    "session_id": "chat_topic",
+                    "title": "Q3 close",
+                    "last_message_at": None,
+                    "agent_post_seq": 1,
+                    "read_seq": 0,
+                    "unread": True,
+                    "created_by": "agent",
+                }
+            ],
+        }
+    ]
+
+    def test_conversations_lists_agents_with_main_and_topic_unread(self):
+        read_row = {
+            **self._ROWS[0],
+            "session_id": "chat_quiet",
+            "agent_id": "agent-2",
+            "agent_slug": "quiet-bot",
+            "unread": False,
+            "topics": [],
+        }
+        with patch("cli.commands.chat.api_get_json", return_value=[*self._ROWS, read_row]) as mock_get:
+            as_json = runner.invoke(app, ["chat", "conversations", "--json"])
+            human = runner.invoke(app, ["chat", "conversations"])
+        assert as_json.exit_code == 0 and human.exit_code == 0, as_json.output + human.output
+        body = json.loads(as_json.stdout)
+        row = body["data"][0]
+        assert body["source"] == "server"
+        assert (row["unread"], row["main_unread"]) == (True, False)
+        assert row["url"] == "/chat?agent=agent-1"
+        assert row["topics"][0]["url"] == "/chat?session=chat_topic"
+        assert mock_get.call_args.args[0] == "/api/v1/agent-conversations"
+        lines = _clean(human.stdout).splitlines()
+        unread_line = next(line for line in lines if "research-bot" in line)
+        read_line = next(line for line in lines if "quiet-bot" in line)
+        assert unread_line.split()[0] != read_line.split()[0]
+        for url, session_id in (("/chat?agent=agent-1", "chat_main"), ("/chat?session=chat_topic", "chat_topic")):
+            assert chat_mod.conversation_link(url, session_id) in human.stdout
+        assert chat_mod.conversation_link("/chat?agent=agent-2", "chat_quiet") in human.stdout
+        assert lines[-1] == "source: server"
+
+    def test_conversations_disabled_is_the_typed_server_error(self):
+        from cli.v2_client import V2ClientError
+
+        refusal = V2ClientError(status_code=409, body={"detail": {"code": "agent_conversations_disabled"}})
+        with patch("cli.commands.chat.api_get_json", side_effect=refusal):
+            result = runner.invoke(app, ["chat", "conversations", "--json"])
+        assert result.exit_code == 1
+        assert json.loads(result.stdout)["error"] == "agent_conversations_disabled"
+
+    def test_read_acknowledges_exactly_the_given_seq(self):
+        acked = {"session_id": "chat_main", "agent_id": "agent-1", "read_seq": 2, "unread": False}
+        topic = {"session_id": "chat_topic", "kind": "topic", "agent_slug": "research-bot"}
+        with (
+            patch("cli.commands.chat.api_post_json", return_value=acked) as mock_post,
+            patch("cli.commands.chat.api_get_json", return_value=topic),
+        ):
+            main = runner.invoke(app, ["chat", "conversation", "read", "research-bot", "--seq", "2", "--json"])
+            topic = runner.invoke(app, ["chat", "topic", "read", "chat_topic", "--seq", "1"])
+        assert main.exit_code == 0 and topic.exit_code == 0, main.output + topic.output
+        assert [(c.args[0], c.args[1]) for c in mock_post.call_args_list] == [
+            ("/api/v1/agents/research-bot/conversation/read", {"seq": 2}),
+            ("/api/v1/agent-threads/chat_topic/read", {"seq": 1}),
+        ]
+        assert json.loads(main.stdout)["read_seq"] == 2
+
+    def test_read_without_seq_is_refused_before_any_request(self):
+        with patch("cli.commands.chat.api_post_json") as mock_post:
+            result = runner.invoke(app, ["chat", "conversation", "read", "research-bot"])
+        assert result.exit_code == 2
+        assert mock_post.call_count == 0
+
+    def test_topic_read_refuses_a_main_conversation_id_and_never_acknowledges_it(self):
+        main = {"session_id": "chat_main", "kind": "main", "agent_slug": "research-bot"}
+        with (
+            patch("cli.commands.chat.api_get_json", return_value=main),
+            patch("cli.commands.chat.api_post_json") as mock_post,
+        ):
+            result = runner.invoke(app, ["chat", "topic", "read", "chat_main", "--seq", "3", "--json"])
+        assert result.exit_code == 1
+        body = json.loads(result.stdout)
+        assert body["error"] == "main_conversation"
+        assert mock_post.call_count == 0
+
+    def test_read_of_an_unknown_topic_points_at_the_listing(self):
+        from cli.v2_client import V2ClientError
+
+        missing = V2ClientError(status_code=404, body={"detail": {"code": "thread_not_found"}})
+        with patch("cli.commands.chat.api_get_json", side_effect=missing):
+            result = runner.invoke(app, ["chat", "topic", "read", "nope", "--seq", "1", "--json"])
+        assert result.exit_code == 1
+        body = json.loads(result.stdout)
+        assert body["error"] == "thread_not_found" and "agnes chat conversations" in body["message"]

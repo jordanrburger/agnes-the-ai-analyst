@@ -298,10 +298,19 @@ def test_resolve_target_closes_every_open_item_about_one_object_and_says_how(rep
 
 
 def test_resolve_target_can_be_limited_to_one_person(repo):
-    _add(repo, key="s1", kind="agent_schedule_attention", target_type="agent_schedule", target_id="sch_1")
-    _add(repo, user_id="u2", key="s2", kind="agent_schedule_attention", target_type="agent_schedule", target_id="sch_2")
-    assert repo.resolve_target("agent_schedule_attention", "agent_schedule", None, "Dismissed", "u1") == 1
+    _add(repo, key="s1", kind="artifact_expiry", target_type="artifact", target_id="a1")
+    _add(repo, user_id="u2", key="s2", kind="artifact_expiry", target_type="artifact", target_id="a2")
+    assert repo.resolve_target("artifact_expiry", "artifact", None, "Dismissed", "u1") == 1
     assert repo.unread_count("u2") == 1
+
+
+def test_agent_run_alerts_stay_out_of_the_inbox_list_and_counts(repo):
+    _add(repo, key="a1", kind="agent_schedule_attention", target_type="agent_schedule", target_id="sch_1")
+    _add(repo, key="m1", kind="artifact_mention")
+    assert [r["kind"] for r in repo.list_for_user("u1")] == ["artifact_mention"]
+    assert repo.unread_count("u1") == 1
+    counts = repo.counts("u1", ["agent_schedule_attention"])
+    assert counts["unread"] == 1 and counts["needs_you"] == 0
 
 
 def test_bringing_a_handled_item_back_clears_how_it_was_handled(repo):

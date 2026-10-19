@@ -110,7 +110,7 @@ _PG_ONLY_ROUTE_EXEMPTIONS: dict[str, str] = {
         "answers 422 for the sweep's parameter-less call"
     ),
     "GET /api/admin/org-snapshot": (
-        "org_snapshot_repo() is PG-only (0354_org_snapshot, A3 ratchet); the gate dependency answers the "
+        "org_snapshot_repo() is PG-only (0360_org_snapshot, A3 ratchet); the gate dependency answers the "
         "typed 501 on DuckDB, see app/api/admin_org_snapshot.py"
     ),
     "GET /api/admin/telemetry/web-journeys": (

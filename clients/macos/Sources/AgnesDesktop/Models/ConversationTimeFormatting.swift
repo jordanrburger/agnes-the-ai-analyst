@@ -83,6 +83,38 @@ public enum ConversationTimeFormatting {
     return dateFormatter(timeZone: timeZone).string(from: date)
   }
 
+  public static func timestamp(
+    from iso: String, now: Date = Date(), timeZone: TimeZone = .current, locale: Locale = .current
+  ) -> String? {
+    guard let date = parse(iso) else { return nil }
+    if now.timeIntervalSince(date) < 7 * 24 * 3600 {
+      return relative(from: iso, now: now, timeZone: timeZone)
+    }
+    return localizedFormatter(timeZone: timeZone, locale: locale).string(from: date)
+  }
+
+  public static func exactTooltip(
+    from iso: String, timeZone: TimeZone = .current, locale: Locale = .current
+  ) -> String? {
+    guard let date = parse(iso) else { return nil }
+    let local = localizedFormatter(timeZone: timeZone, locale: locale, seconds: true).string(from: date)
+    let utc = localizedFormatter(
+      timeZone: TimeZone(identifier: "UTC") ?? timeZone, locale: locale, seconds: true
+    ).string(from: date)
+    return Vocabulary.commonTimeExact(local: local, utc: utc)
+  }
+
+  private static func localizedFormatter(
+    timeZone: TimeZone, locale: Locale, seconds: Bool = false
+  ) -> DateFormatter {
+    let formatter = DateFormatter()
+    formatter.locale = locale
+    formatter.timeZone = timeZone
+    formatter.dateStyle = .medium
+    formatter.timeStyle = seconds ? .medium : .short
+    return formatter
+  }
+
   private static func dateTimeFormatter(timeZone: TimeZone) -> DateFormatter {
     let formatter = DateFormatter()
     formatter.locale = Locale(identifier: "en_US_POSIX")

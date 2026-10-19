@@ -1,33 +1,54 @@
-import { render, screen } from '@testing-library/react'
-import { describe, expect, it } from 'vitest'
-import { DialogHost, DialogShell } from './DialogShell'
+import { render, screen, waitFor } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { useState } from 'react'
+import { describe, expect, it, vi } from 'vitest'
+import { DialogShell } from './DialogShell'
 
-function Shell() {
-  return <DialogShell open title="Make it public?" actions={null} onDismiss={() => {}} />
+function Harness({ onDismiss = () => {} }: { onDismiss?: () => void }) {
+  const [open, setOpen] = useState(false)
+  return (
+    <>
+      <button onClick={() => setOpen(true)}>Open it</button>
+      <DialogShell
+        open={open}
+        title="Make it public?"
+        body="Everyone can see it."
+        actions={
+          <>
+            <button onClick={() => setOpen(false)}>Cancel</button>
+            <button>Confirm</button>
+          </>
+        }
+        onDismiss={() => {
+          onDismiss()
+          setOpen(false)
+        }}
+      >
+        <input id="reason" aria-label="Reason" />
+      </DialogShell>
+    </>
+  )
 }
 
 describe('DialogShell', () => {
-  it('renders in place without a host', () => {
-    const { container } = render(
-      <div data-testid="place">
-        <Shell />
-      </div>,
-    )
-    expect(container.querySelector('[data-testid="place"] .modal-backdrop')).not.toBeNull()
+  it('is absent while closed and exposes a named dialog with its description when open', async () => {
+    render(<Harness />)
+    expect(screen.queryByRole('dialog')).toBeNull()
+    await userEvent.click(screen.getByRole('button', { name: 'Open it' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Make it public?' })
+    expect(dialog).toHaveTextContent('Everyone can see it.')
   })
 
-  it('renders into the host it is given, out of the scrolling body it was opened from', () => {
-    const host = document.createElement('div')
-    document.body.append(host)
-    render(
-      <div data-testid="body">
-        <DialogHost host={host}>
-          <Shell />
-        </DialogHost>
-      </div>,
-    )
-    expect(host.querySelector('.modal-backdrop')).not.toBeNull()
-    expect(screen.getByTestId('body').querySelector('.modal-backdrop')).toBeNull()
-    host.remove()
+  it('focuses the first action, dismisses on Escape and returns focus to the opener', async () => {
+    const onDismiss = vi.fn()
+    render(<Harness onDismiss={onDismiss} />)
+    const opener = screen.getByRole('button', { name: 'Open it' })
+    await userEvent.click(opener)
+    await screen.findByRole('dialog')
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Cancel' })).toHaveFocus())
+    await userEvent.keyboard('{Escape}')
+    expect(onDismiss).toHaveBeenCalledTimes(1)
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(opener).toHaveFocus()
   })
 })

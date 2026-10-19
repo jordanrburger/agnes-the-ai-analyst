@@ -156,7 +156,14 @@ final class VocabularyTests: XCTestCase {
       // two independent lists, one word. Both are desktop_only since
       // the main merge (the web pages page by cursor without a "Load
       // more" control of their own).
-      ["desktop_only:chats.load_more", "desktop_only:library.load_more"],
+      [
+        "desktop_only:artifacts.load_more", "desktop_only:chats.load_more",
+        "desktop_only:library.load_more",
+      ],
+      ["desktop_only:artifacts.sort_title", "desktop_only:chats.column_title"],
+      ["channels.kind_agent", "desktop_only:chats.column_agent", "desktop_only:desktop.inspector_agent"],
+      ["desktop_only:artifacts.comment_dismissed", "desktop_only:chat.question_dismissed"],
+      ["desktop_only:artifacts.watch", "desktop_only:inbox.kind_watch"],
       // The Agents card's "Shared with you" lock badge and the Library
       // ownership filter's "Shared with you" chip (the web's own
       // `_OWNERSHIP_LABELS['shared_with_me']`) are the same relationship
@@ -174,6 +181,7 @@ final class VocabularyTests: XCTestCase {
       // screen already uses for its own sharing state — two different
       // surfaces, one correct phrase each.
       ["agents.shared_with_you", "library.filter_shared"],
+      ["rail.artifacts", "search.group_artifacts"],
     ]
 
     for (text, keys) in textToKeys where keys.count > 1 {
