@@ -16,6 +16,11 @@ import { sectionTabsFor } from '../../bootstrap'
 import { toast } from '../../patterns/toast'
 import { adminTablesApi } from '../../features/admin-tables/api'
 import { AssignDialog } from '../../features/admin-tables/AssignDialog'
+import {
+  RegisterPanel,
+  registryName,
+  type RegisterForm,
+} from '../../features/admin-tables/RegisterPanel'
 import { editHref, TABLE_COLUMNS } from '../../features/admin-tables/columns'
 import {
   DEFAULT_SORT,
@@ -111,6 +116,8 @@ function AdminTablesRoute() {
   const [widening, setWidening] = useState<{ rows: TableRow[]; count: number } | null>(null)
   const [nudgeDismissed, setNudgeDismissed] = useState(readDismissed)
   const [busy, setBusy] = useState(false)
+  const [registering, setRegistering] = useState(false)
+  const [registerBusy, setRegisterBusy] = useState(false)
 
   useEffect(() => {
     document.title = `Tables — ${bootstrap.instance.name}`
@@ -205,6 +212,63 @@ function AdminTablesRoute() {
         : failed === n
           ? `None of the ${n} tables could be ${verb === 'sync' ? 'synced' : verb + 'ed'}: ${errorText(first)}`
           : `${failed} of ${n} tables failed: ${errorText(first)} The rest succeeded.`,
+      'error',
+    )
+  }
+
+  const registerTables = async (form: RegisterForm) => {
+    const { tables } = form
+    if (tables.length === 0) return
+    setRegisterBusy(true)
+    const results = await Promise.allSettled(
+      tables.map((t) =>
+        client.register({
+          name: registryName(t.table),
+          source_type: 'keboola',
+          bucket: t.bucket,
+          source_table: t.table,
+          connection_id: form.connectionId,
+          query_mode: 'local',
+          sync_strategy: 'full_refresh',
+          server_only: false,
+          profile_after_sync: true,
+          defer_rebuild: false,
+          ...(form.folder ? { folder: form.folder } : {}),
+          ...(form.description ? { description: form.description } : {}),
+        }),
+      ),
+    )
+    const registered = results.flatMap((r) => (r.status === 'fulfilled' ? [r.value.id] : []))
+    const syncError =
+      registered.length > 0
+        ? await client.sync(registered).then(
+            () => null,
+            (error: unknown) => error,
+          )
+        : null
+    setRegisterBusy(false)
+    void refresh()
+    const failed = results.flatMap((r, i) =>
+      r.status === 'rejected' ? [{ table: tables[i], reason: r.reason as unknown }] : [],
+    )
+    const done = tables.length - failed.length
+    if (failed.length === 0) {
+      toast(
+        syncError
+          ? `Registered ${done === 1 ? `“${tables[0]?.table ?? ''}”` : `${done} tables`}, but the first sync could not start: ${errorText(syncError)} Select ${done === 1 ? 'it' : 'them'} and choose Sync now.`
+          : done === 1
+            ? `Registered “${tables[0]?.table ?? ''}”. Its first sync has started.`
+            : `Registered ${done} tables. Their first sync has started.`,
+        syncError ? 'error' : 'success',
+      )
+      setRegistering(false)
+      return
+    }
+    const first = failed[0]
+    toast(
+      tables.length === 1
+        ? `Could not register “${first?.table?.table ?? ''}”: ${errorText(first?.reason)} Check the table still exists in Keboola, then try again.`
+        : `${failed.length} of ${tables.length} tables could not be registered: ${errorText(first?.reason)} ${done > 0 ? (syncError ? `The rest were registered, but their first sync could not start: ${errorText(syncError)} Select them and choose Sync now. ` : 'The rest were registered and their first sync has started. ') : ''}Untick the ones already listed and try again.`,
       'error',
     )
   }
@@ -394,6 +458,7 @@ function AdminTablesRoute() {
       }}
       tabs={<SectionTabs items={sectionTabsFor(bootstrap, '/admin/tables')} />}
       notice={notice}
+      primaryAction={{ label: 'Register table', onClick: () => setRegistering(true) }}
       query={{
         data: rows,
         isPending: registry.isPending,
@@ -519,6 +584,13 @@ function AdminTablesRoute() {
         tone="danger"
         onCancel={() => setWidening(null)}
         onConfirm={() => widening && void unregister(widening.rows, true)}
+      />
+      <RegisterPanel
+        open={registering}
+        onOpenChange={setRegistering}
+        client={client}
+        busy={registerBusy}
+        onSubmit={(form) => void registerTables(form)}
       />
     </IndexPage>
   )

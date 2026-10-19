@@ -23696,6 +23696,62 @@
         "title": "ConnectionAccessStatus",
         "type": "object"
       },
+      "ConnectionBucket": {
+        "additionalProperties": true,
+        "description": "One Keboola bucket with the tables a connection's token can read in it.",
+        "properties": {
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "stage": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stage"
+          },
+          "tables": {
+            "items": {
+              "$ref": "#/components/schemas/ConnectionTable"
+            },
+            "title": "Tables",
+            "type": "array"
+          }
+        },
+        "required": [
+          "id",
+          "tables"
+        ],
+        "title": "ConnectionBucket",
+        "type": "object"
+      },
       "ConnectionIssueOut": {
         "description": "A per-user connection a schedule's agent reaches that would not pass\n`enforce_per_user_credential` right now, and the card that fixes it.",
         "properties": {
@@ -23734,6 +23790,76 @@
           "href"
         ],
         "title": "ConnectionIssueOut",
+        "type": "object"
+      },
+      "ConnectionTable": {
+        "additionalProperties": true,
+        "description": "One Keboola table a connection's token can read.",
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "rows": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rows"
+          },
+          "size_bytes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Size Bytes"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "title": "ConnectionTable",
+        "type": "object"
+      },
+      "ConnectionTablesListing": {
+        "description": "Buckets and tables reachable through one Keboola connection.",
+        "properties": {
+          "buckets": {
+            "items": {
+              "$ref": "#/components/schemas/ConnectionBucket"
+            },
+            "title": "Buckets",
+            "type": "array"
+          },
+          "scope": {
+            "title": "Scope",
+            "type": "string"
+          }
+        },
+        "required": [
+          "buckets",
+          "scope"
+        ],
+        "title": "ConnectionTablesListing",
         "type": "object"
       },
       "ConnectionTestRecord": {
@@ -33014,6 +33140,32 @@
         "title": "DisablePluginRequest",
         "type": "object"
       },
+      "DiscoveredDataset": {
+        "additionalProperties": true,
+        "description": "One BigQuery dataset the configured project offers for browsing.",
+        "properties": {
+          "dataset_id": {
+            "title": "Dataset Id",
+            "type": "string"
+          },
+          "full_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Full Id"
+          }
+        },
+        "required": [
+          "dataset_id"
+        ],
+        "title": "DiscoveredDataset",
+        "type": "object"
+      },
       "DiscoveredService": {
         "properties": {
           "description": {
@@ -33055,6 +33207,145 @@
           "scheme"
         ],
         "title": "DiscoveredService",
+        "type": "object"
+      },
+      "DiscoveredTable": {
+        "additionalProperties": true,
+        "description": "One table or dataset the configured data source offers for registration.",
+        "properties": {
+          "bucket_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bucket Id"
+          },
+          "bucket_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bucket Name"
+          },
+          "id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Id"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "row_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Row Count"
+          }
+        },
+        "title": "DiscoveredTable",
+        "type": "object"
+      },
+      "DiscoveredTables": {
+        "additionalProperties": true,
+        "description": "What the instance's configured data source offers for registration.",
+        "properties": {
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          },
+          "dataset": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dataset"
+          },
+          "datasets": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/DiscoveredDataset"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Datasets"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "source": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source"
+          },
+          "tables": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/DiscoveredTable"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tables"
+          }
+        },
+        "required": [
+          "count"
+        ],
+        "title": "DiscoveredTables",
         "type": "object"
       },
       "DiscoveryView": {
@@ -62416,6 +62707,88 @@
         "title": "RegisterTableRequest",
         "type": "object"
       },
+      "RegisteredTable": {
+        "additionalProperties": true,
+        "description": "The registry row a registration created, and what happens to it next.",
+        "properties": {
+          "detail": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Detail"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Message"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status"
+          },
+          "view_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "View Name"
+          },
+          "warnings": {
+            "anyOf": [
+              {
+                "items": {},
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Warnings"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "title": "RegisteredTable",
+        "type": "object"
+      },
       "RegistryGotcha": {
         "description": "One entry of a table's ``gotchas`` docs column (v56).",
         "properties": {
@@ -87857,7 +88230,7 @@
   "info": {
     "description": "Self-hosted AI harness: governed data access, skills marketplace, corporate memory, and agent workspaces",
     "title": "AI Harness",
-    "version": "1.5.0"
+    "version": "1.6.0"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -97286,7 +97659,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/DiscoveredTables"
+                }
               }
             },
             "description": "Successful Response"
@@ -107222,15 +107597,31 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/RegisteredTable"
+                }
               }
             },
             "description": "BigQuery row registered + materialized synchronously"
           },
           "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RegisteredTable"
+                }
+              }
+            },
             "description": "Non-BigQuery row registered (no post-insert materialize)"
           },
           "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RegisteredTable"
+                }
+              }
+            },
             "description": "BigQuery row registered; materialize continues in background"
           },
           "401": {
@@ -119093,7 +119484,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/ConnectionTablesListing"
+                }
               }
             },
             "description": "Successful Response"
