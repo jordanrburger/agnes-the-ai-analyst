@@ -2161,7 +2161,7 @@ Durable jobs: lane slots claim with claim_next (FOR UPDATE SKIP LOCKED, a fresh 
   - → `apiJiraConnector` Jira connector — jira-refresh updates \_meta; jira-org-refresh rebuilds organizations [in-process]
   - → `apiNotify` Notifications and operator mirrors — admin-queue-notifications and sharepoint-crawl-watch [in-process]
   - → `wkSpPermissions` SharePoint permission store — sp-acl-walk, sp-membership-refresh [in-process]
-  - → `wkSpFreshness` SharePoint freshness — sp-delta, sp-content-delta, sp-acl-refresh, sp-reconcile, sp-freshness-dispatch [in-process]
+  - → `wkSpFreshness` SharePoint freshness — sp-delta, sp-content-delta, sp-acl-refresh, sp-reconcile, sp-freshness-dispatch, sp-directory-delta [in-process]
 - Used by:
   - ← `apiAppFactory` App factory and process roles — Starts the worker loop when the worker role is enabled [in-process]
   - ← `apiAuthProviders` Sign-in providers — An Entra sign-in with a missing or stale Membership Snapshot marks it due now and queues the users part [job queue]
@@ -2481,16 +2481,17 @@ Admin-started permission walk per drive: one Graph delta listing with the sharin
 
 *Component · Python, Microsoft Graph*
 
-Keeps a drive whose permissions have been read current. A change notification or the 5-minute dispatcher bumps the drive's requested generation, and a change notification also queues a refresh of the drive's site groups, at most one per site every 30 seconds; sp-delta reads the drive's Graph delta and applies permission changes through the ACL Set and ACL Binding store, sp-content-delta applies content changes to the corpus (honouring excluded subtrees by item ancestry) and stores the drive's folder tree, sp-acl-refresh re-reads the permissions of known ACL Sets when a delta answers 410 or an admin asks, and sp-reconcile re-checks every drive every few hours. A 410 starts a background permission re-walk while content keeps flowing. Reads are fenced on the drive lease and a completed generation; a connection's webhook secret lives in the vault once its first walk is done.
+Keeps a drive whose permissions have been read current. A change notification or the 5-minute dispatcher bumps the drive's requested generation, and a change notification also queues a refresh of the drive's site groups, at most one per site every 30 seconds; sp-delta reads the drive's Graph delta and applies permission changes through the ACL Set and ACL Binding store, sp-content-delta applies content changes to the corpus (honouring excluded subtrees by item ancestry) and stores the drive's folder tree, sp-acl-refresh re-reads the permissions of known ACL Sets when a delta answers 410 or an admin asks, and sp-reconcile re-checks every drive every few hours. A 410 starts a background permission re-walk while content keeps flowing. Reads are fenced on the drive lease and a completed generation; a connection's webhook secret lives in the vault once its first walk is done. In the document read model the dispatcher also starts Membership Change Tracking: sp-directory-delta reads the tenant's group and user delta feeds and marks each linked person affected due 30 seconds later, storing the marks and the cursor in one transaction; a 403 turns the feed off for an hour and a lost cursor marks everyone due.
 
 - Uses:
   - → `sharepoint` Microsoft SharePoint — Drive delta, item permissions and change subscriptions [Microsoft Graph]
   - → `wkSpPermissions` SharePoint permission store — Permission reads, mapper and the fenced commit of ACL Sets and ACL Bindings [in-process]
   - → `wkCrawler` SharePoint crawler — Corpus ingest and purge of changed content, Graph transport [in-process]
-  - → `appState` App state — Drive generations, delta cursors, folder tree, ACL Sets, ACL Bindings and corpus_files; the webhook secret in the vault [SQL]
+  - → `entra` Microsoft Entra ID — Directory delta of groups and users (Membership Change Tracking), members of a changed group [Microsoft Graph]
+  - → `appState` App state — Drive generations, delta cursors, folder tree, ACL Sets, ACL Bindings and corpus_files; directory delta cursors and due-now marks on Membership Snapshots; the webhook secret in the vault [SQL]
   - → `coordination` Coordination backend — Publishes sp-readability-invalidate after a permission delta, refresh or reconcile [Redis]
 - Used by:
-  - ← `wkRuntime` Job runtime — sp-delta, sp-content-delta, sp-acl-refresh, sp-reconcile, sp-freshness-dispatch [in-process]
+  - ← `wkRuntime` Job runtime — sp-delta, sp-content-delta, sp-acl-refresh, sp-reconcile, sp-freshness-dispatch, sp-directory-delta [in-process]
 
 ##### Document conversion — `wkConvert`
 
@@ -3015,7 +3016,7 @@ Users, groups, grants, table_registry, jobs, chat, knowledge, semantic models, a
   - ← `wkExtractContract` Extract contract and remote-attach gate — source_connections, connection secrets and remote table_registry rows [SQL]
   - ← `wkProfiler` Data profiler — Reads the metric-to-table map [SQL]
   - ← `wkSpPermissions` SharePoint permission store — ACL Sets, ACL Bindings, drive leases, Membership Snapshots and their due-now marks [SQL]
-  - ← `wkSpFreshness` SharePoint freshness — Drive generations, delta cursors, folder tree, ACL Sets, ACL Bindings and corpus_files; the webhook secret in the vault [SQL]
+  - ← `wkSpFreshness` SharePoint freshness — Drive generations, delta cursors, folder tree, ACL Sets, ACL Bindings and corpus_files; directory delta cursors and due-now marks on Membership Snapshots; the webhook secret in the vault [SQL]
   - ← `wkCrawler` SharePoint crawler — corpus_files, extraction_runs, connection state, mirrored groups and grants [SQL]
   - ← `wkAnonymize` Anonymization — Reads or provisions the anonymization/hmac_key vault row [SQL]
   - ← `wkFacts` Fact extraction — Graph facts, the LLM response cache and per-connection facts state [SQL]
@@ -3466,7 +3467,7 @@ The second agent client the CLI converges: config.toml with Agnes's MCP entry an
 - **Snowflake** — `snowflake`: Attached through DuckDB's snowflake extension for remote rows and materialized SQL; semantic views. Linked to: `agnes`, `apiDuckdbSessions`, `apiQuery`, `apiSemanticEngine`, `apiSourceConnections`, `wkOrchestrator`, `wkSnowflake`.
 - **Atlassian Jira** — `jira`: HMAC-signed webhooks plus REST fetches, SLA polls and consistency checks. Linked to: `agnes`, `apiJiraConnector`, `apiSourceConnections`.
 - **Microsoft SharePoint** — `sharepoint`: Per-drive Graph delta crawl with change notifications; item permissions mirrored into grants. Linked to: `agnes`, `apiCollectionsApi`, `wkCrawler`, `wkSpFreshness`, `wkSpPermissions`.
-- **Microsoft Entra ID** — `entra`: Single-tenant OIDC sign-in, Graph group sync at sign-in and from the Entra group source, and app-only tokens for SharePoint. Linked to: `agnes`, `apiAuthProviders`, `apiGroupSync`, `apiIdentityApi`, `wkCrawler`, `wkSpPermissions`.
+- **Microsoft Entra ID** — `entra`: Single-tenant OIDC sign-in, Graph group sync at sign-in and from the Entra group source, and app-only tokens for SharePoint. Linked to: `agnes`, `apiAuthProviders`, `apiGroupSync`, `apiIdentityApi`, `wkCrawler`, `wkSpFreshness`, `wkSpPermissions`.
 - **Google Workspace** — `googleWorkspace`: OIDC sign-in, Admin SDK group sync at sign-in and on a 15-minute staleness check, per-user OAuth for BigQuery passthrough. Linked to: `agnes`, `apiAuthProviders`, `apiGroupSync`, `apiSourceAccess`, `apiSourceConnections`.
 - **OIDC identity provider** — `oidcIdp`: Okta or another OIDC provider configured at runtime for sign-in; the Okta Management API for group sync. Linked to: `agnes`, `apiAuthProviders`, `apiGroupSync`, `apiIdentityApi`.
 - **Anthropic API** — `anthropic`: Claude models, reached through the broker or by server-side components. Linked to: `agnes`, `apiBroker`, `gwChatManager`, `gwTurnHandoff`, `wkAnonymize`, `wkConvert`, `wkFacts`, `wkLlmClient`, `wkPersonalAgent`.

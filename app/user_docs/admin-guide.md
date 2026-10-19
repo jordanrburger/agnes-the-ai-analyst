@@ -633,10 +633,13 @@ above).
 registration needs read-only consent: Microsoft Graph `Sites.Selected` and
 SharePoint `Sites.Selected`, both with the site role `read` on every
 connected site (one grant serves both), plus Microsoft Graph
-`User.Read.All`. The connection must use a certificate: SharePoint does not
-accept a client secret for these reads. `agnes admin sharepoint access
-consent-check <connection-id>` tests each of these and shows which one
-answers; once the panel below is shown, *Check consent* on the connection's
+`User.Read.All`. For group changes to arrive within minutes (Membership
+Change Tracking, below) it also needs Microsoft Graph `GroupMember.Read.All`;
+if you granted it to the app of an Entra group source, grant it to the
+SharePoint app too, or use one app registration for both. The connection must
+use a certificate: SharePoint does not accept a client secret for these reads.
+`agnes admin sharepoint access consent-check <connection-id>` tests each of
+these and shows which one answers; once the panel below is shown, *Check consent* on the connection's
 card does the same.
 
 **Permission walk.** `agnes admin sharepoint access walk <connection-id>`
@@ -768,12 +771,23 @@ lapsed, delays a change by about 5 minutes instead of losing it. What the
 switch starts is described under
 [SharePoint read model](#sharepoint-read-model).
 
-**How membership changes arrive.** Microsoft sends no notification when
-someone joins or leaves an Entra or Microsoft 365 group, so such a change
-reaches {{ brand }} only when that person's snapshot is renewed: after at most
+**How membership changes arrive.** In the `document` read model,
+**Membership Change Tracking** reads Microsoft's list of directory changes
+every 5 minutes for each connection: people added to or removed from an Entra
+or Microsoft 365 group (as a member or an owner, also through a nested group),
+deleted and restored groups, and disabled or deleted accounts. Each person
+affected has their snapshot renewed 30 seconds later, so a change takes effect
+within about 5.5 minutes. The *Document permissions* panel and `agnes admin
+sharepoint access status <connection-id>` show it as *live* with the time of
+the last read, or *off* with the permission the app lacks. It is off when the
+app has no `GroupMember.Read.All`; it turns live by itself within an hour of
+the consent being granted, and while it is off every admin gets one
+notification, *Membership Change Tracking needs attention*. When it is off,
+and in the `collection` read model, a group change reaches {{ brand }} only
+when that person's snapshot is renewed: after at most
 `membership_refresh_interval_hours` plus about 15 minutes, which is about 2
-hours 15 minutes at the default settings, and about half of that on average. A
-grant and a removal take the same time. A change of a SharePoint site group's
+hours 15 minutes at the default settings. A grant and a removal take the same
+time. A change of a SharePoint site group's
 members arrives within about two minutes when the library has change
 notifications, and within about 15 minutes otherwise.
 

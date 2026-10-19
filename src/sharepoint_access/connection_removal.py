@@ -19,19 +19,34 @@ def remove_connection_state(connection: dict[str, Any]) -> dict[str, list[str]]:
 
 
 def purge_connection_state(connection_id: str) -> None:
-    from src.repositories import sharepoint_acl_repo, sharepoint_crawl_items_repo, sharepoint_state_repo
+    from src.repositories import (
+        sharepoint_acl_repo,
+        sharepoint_crawl_items_repo,
+        sharepoint_directory_sync_repo,
+        sharepoint_state_repo,
+    )
     from src.sharepoint_access.readability_cache import publish_invalidation
 
     sharepoint_acl_repo().purge_connection(connection_id)
+    sharepoint_directory_sync_repo().delete_connection(connection_id)
     sharepoint_crawl_items_repo().delete_connection(connection_id)
     sharepoint_state_repo().delete_connection(connection_id)
     publish_invalidation()
 
 
 def prune_removed_connections() -> list[str]:
-    from src.repositories import sharepoint_acl_repo, sharepoint_state_repo, source_connections_repo
+    from src.repositories import (
+        sharepoint_acl_repo,
+        sharepoint_directory_sync_repo,
+        sharepoint_state_repo,
+        source_connections_repo,
+    )
 
-    known = sharepoint_acl_repo().connection_ids() | set(sharepoint_state_repo().connection_ids())
+    known = (
+        sharepoint_acl_repo().connection_ids()
+        | set(sharepoint_state_repo().connection_ids())
+        | sharepoint_directory_sync_repo().connection_ids()
+    )
     live = {str(c["id"]) for c in source_connections_repo().list()}
     removed = sorted(known - live)
     for connection_id in removed:
