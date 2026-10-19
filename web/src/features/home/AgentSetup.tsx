@@ -1,7 +1,16 @@
-import { Button, ButtonInline, Card, Collapsible, Label, TextInput, Toggle } from '@keboola/design'
+import {
+  Button,
+  ButtonInline,
+  Card,
+  Collapsible,
+  Label,
+  TextInput,
+  RadioGroup,
+  Textarea,
+} from '@keboola/design'
 import { useQuery } from '@tanstack/react-query'
 import { useEffect, useRef, useState } from 'react'
-import { CodeBlock, CopyValue, StateView } from '../../patterns'
+import { CopyValue, KindTile, StateView } from '../../patterns'
 import { AppLink } from '../../patterns/AppLink'
 import type { HomeAgent, HomeApi } from './api'
 import { ClaudeCodeInstall } from './ClaudeCodeInstall'
@@ -154,31 +163,27 @@ export function AgentSetup({
           </Collapsible.Content>
         </Collapsible>
 
-        <div
-          ref={gridRef}
-          role="group"
-          aria-label="Which agent are you using?"
-          className="tw:flex tw:flex-wrap tw:gap-2"
-        >
-          {agents.map((item) => (
-            <Toggle
-              variant="ghost"
-              key={item.id}
-              pressed={item.id === agentId}
-              onPressedChange={() => select(item.id)}
-              icon={
-                item.icon_url ? (
-                  <img src={item.icon_url} alt="" className="tw:size-4" />
-                ) : (
-                  <span aria-hidden="true" className="tw:font-semibold">
-                    {item.label[0]}
-                  </span>
-                )
-              }
-            >
-              {item.label}
-            </Toggle>
-          ))}
+        <div ref={gridRef}>
+          <RadioGroup
+            aria-label="Which agent are you using?"
+            variant="radio-block"
+            value={agentId}
+            onValueChange={(value: string) => select(value)}
+            className="tw:grid tw:grid-cols-2 tw:gap-2 tw:lg:grid-cols-4"
+          >
+            {agents.map((item) => (
+              <RadioGroup.Item key={item.id} value={item.id}>
+                <span className="tw:flex tw:items-center tw:gap-2">
+                  {item.icon_url ? (
+                    <img src={item.icon_url} alt="" className="tw:size-5" />
+                  ) : (
+                    <KindTile kind="app" size={20} />
+                  )}
+                  {item.label}
+                </span>
+              </RadioGroup.Item>
+            ))}
+          </RadioGroup>
         </div>
 
         {agent?.capability === 'connector' ? (
@@ -205,7 +210,15 @@ export function AgentSetup({
                 }}
               />
             </div>
-            <CodeBlock label="Setup prompt" code={promptText(revealed && code ? code : MASK)} />
+            <Textarea
+              readOnly
+              aria-label="Setup prompt"
+              className="tw:font-mono"
+              minRows={5}
+              maxRows={12}
+              value={promptText(revealed && code ? code : MASK)}
+              onValueChange={() => undefined}
+            />
             <div className="tw:flex tw:flex-wrap tw:items-start tw:gap-2">
               <CopyValue
                 key={`${generation}-${agentId}-${chosenFolder}`}

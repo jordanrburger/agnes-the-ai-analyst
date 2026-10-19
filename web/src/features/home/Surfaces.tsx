@@ -5,6 +5,7 @@ import { AppLink } from '../../patterns/AppLink'
 import { Code, Eyebrow, Keys, SectionHead } from './parts'
 
 function Surface({
+  icon,
   title,
   badge,
   what,
@@ -12,7 +13,9 @@ function Surface({
   steps,
   extra,
   foot,
+  featured = false,
 }: {
+  icon: string
   title: string
   badge?: string
   what: ReactNode
@@ -20,16 +23,24 @@ function Surface({
   steps: ReactNode[]
   extra?: ReactNode
   foot: ReactNode
+  featured?: boolean
 }) {
-  return (
-    <Card bordered padding="medium" className="tw:flex tw:min-w-0 tw:flex-col tw:gap-3">
-      <h3 className="tw:m-0 tw:flex tw:items-center tw:gap-2 tw:text-base tw:font-semibold">
-        {title}
-        {badge ? <Badge>{badge}</Badge> : null}
-      </h3>
+  const body = (
+    <div className="tw:flex tw:min-w-0 tw:flex-1 tw:flex-col tw:gap-4">
+      <div className="tw:flex tw:items-center tw:gap-3">
+        <span
+          aria-hidden="true"
+          className="tw:flex tw:size-10 tw:shrink-0 tw:items-center tw:justify-center tw:rounded-lg tw:bg-muted tw:text-xl"
+        >
+          {icon}
+        </span>
+        <h3 className="tw:m-0 tw:flex tw:items-center tw:gap-2 tw:text-lg tw:font-semibold">
+          {title}
+          {badge ? <Badge color="blue">{badge}</Badge> : null}
+        </h3>
+      </div>
       <p className="tw:m-0 tw:text-sm tw:text-muted-foreground">{what}</p>
-      {extra}
-      <div className="tw:flex tw:flex-col tw:gap-1">
+      <div className="tw:flex tw:flex-col tw:gap-2 tw:rounded-lg tw:bg-muted tw:p-4">
         <Eyebrow>{eyebrow}</Eyebrow>
         <ol className="tw:m-0 tw:flex tw:flex-col tw:gap-1 tw:pl-5 tw:text-sm">
           {steps.map((step, index) => (
@@ -38,6 +49,24 @@ function Surface({
         </ol>
       </div>
       <p className="tw:m-0 tw:mt-auto tw:text-sm tw:text-muted-foreground">{foot}</p>
+    </div>
+  )
+  if (featured) {
+    return (
+      <Card
+        bordered
+        padding="large"
+        className="tw:flex tw:min-w-0 tw:flex-col tw:gap-6 tw:ring-2 tw:ring-primary tw:md:flex-row"
+      >
+        {body}
+        <div className="tw:flex tw:min-w-0 tw:flex-1 tw:flex-col tw:gap-4">{extra}</div>
+      </Card>
+    )
+  }
+  return (
+    <Card bordered padding="medium" className="tw:flex tw:min-w-0 tw:flex-col tw:gap-4">
+      {body}
+      {extra}
     </Card>
   )
 }
@@ -58,47 +87,50 @@ export function Surfaces({
         title="Four places, one workspace"
         lede="Same plugins, same data access, same credentials — pick whichever fits the moment. VS Code is the most comfortable for most people; the others are useful when the situation calls for it."
       />
-      <div className="tw:grid tw:gap-4 tw:md:grid-cols-2">
+      <Surface
+        featured
+        icon="📝"
+        title="VS Code"
+        badge="Recommended"
+        what={`The best place to live in ${brandShort}. Multi-panel layout, built-in file editor, diff viewer, and a terminal Claude runs in — all in one window. Easier than a bare terminal for most people.`}
+        extra={
+          <ExpandableImage
+            src="/static/img/vscode-layout.png"
+            alt="VS Code with terminal-centric layout"
+            title="Recommended VS Code layout"
+            loading="lazy"
+            className="tw:h-auto tw:max-w-full"
+          />
+        }
+        eyebrow="Daily use"
+        steps={[
+          <>
+            Open VS Code → <strong>File → Open Folder</strong> → select your{' '}
+            <Code>~/{workspaceDir}</Code> folder.
+          </>,
+          <>
+            Open terminal: <Keys keys={['⌘', '`']} /> (macOS) or <Keys keys={['Ctrl', '`']} />{' '}
+            (Windows).
+          </>,
+          <>
+            Right-click the terminal tab → <em>"Move Terminal into Editor Area"</em>. Split with{' '}
+            <Keys keys={['⌘', '\\']} /> — one panel for the conversation, one for diffs.
+          </>,
+          <>
+            Type <Code>{launcher}</Code> (or <Code>claude</Code>). The welcome menu fires — pick a
+            project or describe what you want.
+          </>,
+        ]}
+        foot={
+          <>
+            <strong>Full step-by-step guide:</strong>{' '}
+            <AppLink href="/setup-advanced#vscode">Open VS Code setup guide →</AppLink>
+          </>
+        }
+      />
+      <div className="tw:grid tw:gap-4 tw:lg:grid-cols-3">
         <Surface
-          title="VS Code"
-          badge="Recommended"
-          what={`The best place to live in ${brandShort}. Multi-panel layout, built-in file editor, diff viewer, and a terminal Claude runs in — all in one window. Easier than a bare terminal for most people.`}
-          extra={
-            <ExpandableImage
-              src="/static/img/vscode-layout.png"
-              alt="VS Code with terminal-centric layout"
-              title="Recommended VS Code layout"
-              loading="lazy"
-              className="tw:h-auto tw:max-w-full"
-            />
-          }
-          eyebrow="Daily use"
-          steps={[
-            <>
-              Open VS Code → <strong>File → Open Folder</strong> → select your{' '}
-              <Code>~/{workspaceDir}</Code> folder.
-            </>,
-            <>
-              Open terminal: <Keys keys={['⌘', '`']} /> (macOS) or <Keys keys={['Ctrl', '`']} />{' '}
-              (Windows).
-            </>,
-            <>
-              Right-click the terminal tab → <em>"Move Terminal into Editor Area"</em>. Split with{' '}
-              <Keys keys={['⌘', '\\']} /> — one panel for the conversation, one for diffs.
-            </>,
-            <>
-              Type <Code>{launcher}</Code> (or <Code>claude</Code>). The welcome menu fires — pick a
-              project or describe what you want.
-            </>,
-          ]}
-          foot={
-            <>
-              <strong>Full step-by-step guide:</strong>{' '}
-              <AppLink href="/setup-advanced#vscode">Open VS Code setup guide →</AppLink>
-            </>
-          }
-        />
-        <Surface
+          icon="⌨️"
           title="Terminal"
           what="Quick access — when you don't want a whole IDE open. Same Claude, same plugins, just bare. Best for short questions and one-off scripts."
           eyebrow="Quick access"
@@ -130,6 +162,7 @@ export function Surfaces({
           }
         />
         <Surface
+          icon="🖥️"
           title="Claude Code (Desktop app)"
           what={
             <>
@@ -162,6 +195,7 @@ export function Surfaces({
           }
         />
         <Surface
+          icon="🤝"
           title="Cowork (claude.ai)"
           what={
             <>

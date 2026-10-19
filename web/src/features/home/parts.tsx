@@ -1,5 +1,5 @@
 import { Button, Kbd, ToggleGroup } from '@keboola/design'
-import { CodeBlock, CopyValue, Note } from '../../patterns'
+import { CopyValue, Note } from '../../patterns'
 import { createContext, useContext, useState, type ReactNode } from 'react'
 
 export type Os = 'unix' | 'windows'
@@ -109,7 +109,22 @@ export function Keys({ keys }: { keys: string[] }) {
 }
 
 export function Terminal({ title, text }: { title: string; text: string }) {
-  return <CodeBlock label={title} code={text} />
+  return (
+    <figure
+      aria-label={title}
+      className="tw:m-0 tw:overflow-hidden tw:rounded-lg tw:bg-neutral-800 tw:text-white"
+    >
+      <div className="tw:flex tw:items-center tw:gap-2 tw:px-4 tw:py-3" aria-hidden="true">
+        <span className="tw:size-3 tw:rounded-full tw:bg-error-500" />
+        <span className="tw:size-3 tw:rounded-full tw:bg-warning-500" />
+        <span className="tw:size-3 tw:rounded-full tw:bg-green-500" />
+        <span className="tw:ml-2 tw:font-mono tw:text-xs tw:text-neutral-400">{title}</span>
+      </div>
+      <div className="tw:overflow-x-auto tw:px-4 tw:pb-4 tw:font-mono tw:text-[13px] tw:leading-relaxed tw:whitespace-pre-wrap">
+        {text}
+      </div>
+    </figure>
+  )
 }
 
 export function ScrollToButton({

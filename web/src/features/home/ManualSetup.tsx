@@ -1,4 +1,4 @@
-import { Button, ButtonInline, Collapsible, copyToClipboard } from '@keboola/design'
+import { Badge, Button, ButtonInline, Collapsible, copyToClipboard } from '@keboola/design'
 import { useId, useState, type ReactNode } from 'react'
 import { errorDetail } from '../../api/errors'
 import { CodeBlock, ConfirmAction, CopyValue, DialogShell, Note, StateView } from '../../patterns'
@@ -89,11 +89,11 @@ export function ManualSetup({
               I'm already set up
             </Button>
           </div>
-          <div className="tw:flex tw:flex-wrap tw:gap-2 tw:text-xs tw:text-muted-foreground">
-            <span className="tw:font-semibold tw:text-foreground">5 steps</span>
-            <span>· ~15 min total</span>
-            <span>· One-time setup</span>
-            <span>· Reversible — remove with one command</span>
+          <div className="tw:flex tw:flex-wrap tw:gap-2">
+            <Badge color="blue">5 steps</Badge>
+            <Badge>~15 min total</Badge>
+            <Badge>One-time setup</Badge>
+            <Badge>Reversible — remove with one command</Badge>
           </div>
 
           <Step number={1} title="Install Claude Code on your computer">

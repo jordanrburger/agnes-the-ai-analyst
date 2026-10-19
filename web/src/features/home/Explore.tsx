@@ -1,6 +1,7 @@
-import { Card } from '@keboola/design'
+import { Badge, Card } from '@keboola/design'
 import type { ReactNode } from 'react'
-import { IndexCardLink } from '../../patterns'
+import { IndexCardLink, KindTile } from '../../patterns'
+import { AgnesIcon } from '../../patterns/icons/AgnesIcon'
 import { AppLink } from '../../patterns/AppLink'
 import { ProseHtml, type ServerSanitizedHtml } from '../../patterns/ProseView'
 import { SectionHead } from './parts'
@@ -9,6 +10,8 @@ interface Destination {
   href: string
   title: string
   desc: ReactNode
+  mark: ReactNode
+  isNew?: boolean
 }
 
 export function Explore({ brandShort, isAdmin }: { brandShort: string; isAdmin: boolean }) {
@@ -16,6 +19,7 @@ export function Explore({ brandShort, isAdmin }: { brandShort: string; isAdmin: 
     {
       href: '/marketplace',
       title: 'Plugin marketplace',
+      mark: <KindTile kind="plugins" size={40} />,
       desc: (
         <>
           Two tiers: <strong>Curated</strong> (official, vetted — Asana, Jira, GWS, GitHub) and{' '}
@@ -26,11 +30,14 @@ export function Explore({ brandShort, isAdmin }: { brandShort: string; isAdmin: 
     {
       href: '/catalog',
       title: 'Data packages',
+      mark: <KindTile kind="data" size={40} />,
       desc: 'Tables, schema, metric definitions registered by your team. Subscribe + query.',
     },
     {
       href: '/marketplace?type=skills',
       title: 'Skills',
+      mark: <KindTile kind="skill" size={40} />,
+      isNew: true,
       desc: (
         <>
           Two tiers: <strong>Curated</strong> (official workflow templates — brainstorming,
@@ -42,6 +49,7 @@ export function Explore({ brandShort, isAdmin }: { brandShort: string; isAdmin: 
     {
       href: '/corporate-memory',
       title: 'Memory',
+      mark: <KindTile kind="memory" size={40} />,
       desc: 'Shared analyst knowledge and prior solutions. Searchable, versioned.',
     },
   ]
@@ -49,6 +57,11 @@ export function Explore({ brandShort, isAdmin }: { brandShort: string; isAdmin: 
     destinations.push({
       href: '/activity-center',
       title: 'Activity center',
+      mark: (
+        <KindTile kind="group" size={40}>
+          <AgnesIcon name="activity" size={20} />
+        </KindTile>
+      ),
       desc: 'Adoption analytics across your team. Sessions, plugins, prompt patterns.',
     })
   }
@@ -65,7 +78,15 @@ export function Explore({ brandShort, isAdmin }: { brandShort: string; isAdmin: 
           <Card bordered padding="medium" key={destination.href}>
             <IndexCardLink
               href={destination.href}
-              title={`${destination.title} →`}
+              title={
+                <span className="tw:flex tw:flex-col tw:gap-3">
+                  <span className="tw:flex tw:items-center tw:justify-between tw:gap-2">
+                    {destination.mark}
+                    {destination.isNew ? <Badge color="blue">New</Badge> : null}
+                  </span>
+                  <span>{destination.title} →</span>
+                </span>
+              }
               description={destination.desc}
             />
           </Card>
