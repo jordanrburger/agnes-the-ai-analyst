@@ -1,6 +1,9 @@
 import { Button } from '@keboola/design'
-import { useState, type FormEvent, type ReactNode } from 'react'
+import { useMemo, useState, type FormEvent, type ReactNode } from 'react'
 import { AppLink, Note, PanelStepsIndicator } from '../../patterns'
+import type { AdminTablesClient } from '../admin-tables/api'
+import { RegisterPanel, type RegisterForm } from '../admin-tables/RegisterPanel'
+import { errorText, registerPicked } from '../admin-tables/register'
 import { ConfirmationRequired, type FirstTimeSetupApi, type SourceSettings } from './api'
 import {
   AdminStep,
@@ -20,6 +23,7 @@ const SYNC = 3
 interface Props {
   brand: string
   client: FirstTimeSetupApi
+  tablesClient: (token: string) => AdminTablesClient
 }
 
 /**
@@ -28,7 +32,7 @@ interface Props {
  * - The admin's bearer token lives in state only; the browser gets no session.
  * - The last step sends the admin to /login to sign in with the new account.
  */
-export function FirstTimeSetupWizard({ brand, client }: Props) {
+export function FirstTimeSetupWizard({ brand, client, tablesClient }: Props) {
   const [step, setStep] = useState(ADMIN)
   const [skipped, setSkipped] = useState<number[]>([])
   const [token, setToken] = useState<string | null>(null)
@@ -40,6 +44,14 @@ export function FirstTimeSetupWizard({ brand, client }: Props) {
   const [synced, setSynced] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [pending, setPending] = useState(false)
+  const [browsing, setBrowsing] = useState(false)
+  const [registerBusy, setRegisterBusy] = useState(false)
+  const [registered, setRegistered] = useState<{
+    count: number
+    text: string
+    failed: boolean
+  } | null>(null)
+  const tables = useMemo(() => (token ? tablesClient(token) : null), [token, tablesClient])
 
   async function run(work: () => Promise<void>) {
     setError(null)
@@ -91,6 +103,24 @@ export function FirstTimeSetupWizard({ brand, client }: Props) {
   function skipSource() {
     setSkipped([SOURCE, TABLES])
     go(SYNC)
+  }
+
+  async function registerTables(form: RegisterForm) {
+    if (!tables || form.tables.length === 0) return
+    setRegisterBusy(true)
+    const outcome = await registerPicked(tables, form, { sync: false })
+    setRegisterBusy(false)
+    const count = (registered?.count ?? 0) + outcome.registered.length
+    const failure = outcome.failed[0]
+    const tablesWord = count === 1 ? '1 table' : `${count} tables`
+    setRegistered({
+      count,
+      failed: failure !== undefined,
+      text: failure
+        ? `Registered ${tablesWord}. ${outcome.failed.length} could not be registered: ${errorText(failure.reason)} Browse again and pick them to retry, or continue and register them in Admin → Tables later.`
+        : `Registered ${tablesWord}. The first sync starts in the next step.`,
+    })
+    setBrowsing(false)
   }
 
   function startSync() {
@@ -157,17 +187,48 @@ export function FirstTimeSetupWizard({ brand, client }: Props) {
       </StepForm>
     )
   } else if (step === TABLES) {
+    const canBrowse = source.dataSource === 'keboola' && verified && tables !== null
     body = (
-      <StepForm title="Discover Tables" lead="Find and register tables from your data source.">
-        {verified ? <Note tone="neutral">Connection verified!</Note> : null}
-        <Note tone="neutral">
-          Register tables in Admin → Tables once you're signed in to {brand}.
-        </Note>
+      <StepForm
+        title="Discover Tables"
+        lead="Browse your data source and register the tables you want. Use “Select all” for the fast path."
+      >
+        {registered ? (
+          <Note tone={registered.failed ? 'danger' : 'neutral'}>{registered.text}</Note>
+        ) : verified ? (
+          <Note tone="neutral">Connection verified!</Note>
+        ) : null}
+        {canBrowse ? null : (
+          <Note tone="neutral">
+            No table browser for this data source yet. Register tables in Admin → Tables once you're
+            signed in to {brand}.
+          </Note>
+        )}
         <div className="tw:flex tw:gap-2">
-          <Button type="button" onClick={() => go(SYNC)}>
-            Continue
-          </Button>
+          {canBrowse && (!registered?.count || registered.failed) ? (
+            <>
+              <Button type="button" onClick={() => setBrowsing(true)}>
+                Browse tables
+              </Button>
+              <Button type="button" variant="secondary" onClick={() => go(SYNC)}>
+                {registered?.count ? 'Continue' : 'Skip (register tables later)'}
+              </Button>
+            </>
+          ) : (
+            <Button type="button" onClick={() => go(SYNC)}>
+              Continue
+            </Button>
+          )}
         </div>
+        {tables && canBrowse ? (
+          <RegisterPanel
+            open={browsing}
+            onOpenChange={setBrowsing}
+            client={tables}
+            busy={registerBusy}
+            onSubmit={(form) => void registerTables(form)}
+          />
+        ) : null}
       </StepForm>
     )
   } else {

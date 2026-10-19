@@ -15,4 +15,4 @@
 ### Changed
 - `GET /api/memory/open-questions` lists one row per group of paraphrased questions instead of one per
   wording, with each wording under `wordings` and the group's `domain`; the Inbox's open-questions count
-  counts groups. Postgres-only, with migration `0363_memory_open_question_groups`.
+  counts groups. Postgres-only, with migration `0364_memory_open_question_groups`.

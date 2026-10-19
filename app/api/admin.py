@@ -3943,6 +3943,14 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                     "default": 2,
                     "hint": "Hours between permission refreshes (1 to 24). With 20% jitter it must stay below max_age_hours.",
                 },
+                "membership_refresh_interval_hours": {
+                    "kind": "int",
+                    "default": 2,
+                    "hint": (
+                        "Hours between scheduled refreshes of each person's group memberships (1 to 24). "
+                        "With 20% jitter it must stay below max_age_hours."
+                    ),
+                },
                 "reconcile_interval_hours": {
                     "kind": "int",
                     "default": 3,
@@ -16617,6 +16625,13 @@ def configure_instance(
     from app.instance_config import reset_cache
 
     reset_cache()
+    if request.data_source == "keboola":
+        from app.connections_seed import point_setup_keboola_connection
+
+        try:
+            point_setup_keboola_connection(request.keboola_url)
+        except Exception:
+            logger.exception("Could not point the Keboola source connection at the configured stack")
     rebuild_bigquery_extract_if_projects_moved(background, projects_before)
 
     # Changed key NAMES only — never values (secret-bearing keys/config
@@ -18900,6 +18915,7 @@ class DataSourcesOverview(BaseModel):
     """Every source on this instance, connection rows first, derived ones last."""
 
     can_store_secrets: bool
+    admin_uploads_shared: bool = False
     sources: list[DataSourceCard]
 
 
@@ -18942,6 +18958,7 @@ def get_data_sources_overview(
     - Plain ``def``: every call below is blocking I/O, so it runs in the thread pool.
     """
     from app.secrets_vault import can_store_secrets
+    from app.switches import switch_value
     from app.web.router import _source_inventory
 
     inventory = _source_inventory(user=user)
@@ -18949,6 +18966,7 @@ def get_data_sources_overview(
     rows = [*inventory["connections"], *inventory["derived"]]
     return DataSourcesOverview(
         can_store_secrets=can_store_secrets(),
+        admin_uploads_shared=bool(switch_value("library_auto_share_admin_uploads")),
         sources=[_data_source_card(row, pipelines.get(str(row["id"]), {})) for row in rows],
     )
 

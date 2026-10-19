@@ -95,9 +95,23 @@ def access_walk(connection_id: str = typer.Argument(..., help="SharePoint source
 
 
 @access_app.command("membership-refresh")
-def access_membership_refresh(connection_id: str = typer.Argument(..., help="SharePoint source_connections id")):
-    """Refresh site-group and user membership snapshots now, once."""
-    body = _body_or_exit(api_post(_path(connection_id, "/membership-refresh")))
+def access_membership_refresh(
+    connection_id: str | None = typer.Argument(None, help="SharePoint source_connections id"),
+    user_id: str | None = typer.Option(None, "--user", help="Agnes user id: refresh only this user's snapshot"),
+):
+    """Refresh membership snapshots now: every linked user of the connection's tenant and its site groups, or
+    with --user one user in every SharePoint connection of that user's tenant."""
+    if (connection_id is None) == (user_id is None):
+        typer.echo("Give either a connection id or --user <user id>.", err=True)
+        raise typer.Exit(2)
+    if user_id is not None:
+        body = _body_or_exit(api_post(f"/api/admin/sharepoint/users/{user_id}/membership-refresh"))
+        for job in body.get("jobs") or []:
+            typer.echo(
+                f"connection {job['connection_id']}: job {job['job_id']}{' (already queued)' if job['deduped'] else ''}"
+            )
+        return
+    body = _body_or_exit(api_post(_path(str(connection_id), "/membership-refresh")))
     typer.echo(f"job {body.get('job_id')}{' (already queued)' if body.get('deduped') else ''}")
 
 

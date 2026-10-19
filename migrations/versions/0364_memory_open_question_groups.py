@@ -1,7 +1,7 @@
 """open questions: stored grouping (pinned groups, split-outs, owning domain) per question key
 
-Revision ID: 0363_memory_open_question_groups
-Revises: 0362_push_notifications
+Revision ID: 0364_memory_open_question_groups
+Revises: 0363_sp_membership_tracking
 Create Date: 2026-10-19
 """
 
@@ -12,8 +12,8 @@ from collections.abc import Sequence
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = "0363_memory_open_question_groups"
-down_revision: str | Sequence[str] | None = "0362_push_notifications"
+revision: str = "0364_memory_open_question_groups"
+down_revision: str | Sequence[str] | None = "0363_sp_membership_tracking"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

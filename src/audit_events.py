@@ -1554,7 +1554,8 @@ CATALOG: dict[str, AuditEvent] = {
     "sharepoint.membership_refresh_requested": AuditEvent(
         "sharepoint.membership_refresh_requested",
         "mutation",
-        "An admin asked for a one-off refresh of a SharePoint connection's membership snapshots.",
+        "An admin asked for a refresh of membership snapshots now: every linked user of a SharePoint "
+        "connection's tenant (params.scope=connection) or one user (params.scope=user).",
     ),
     "sharepoint.acl_refresh_requested": AuditEvent(
         "sharepoint.acl_refresh_requested",
