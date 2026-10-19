@@ -82,7 +82,7 @@ export type IndexHeader = Omit<PageHeaderProps, 'title' | 'count'> & {
   count?: ReactNode | 'auto'
 }
 
-export type PageAction = { label: string; hint?: string; group?: string } & (
+export type PageAction = { label: string; hint?: string; group?: string; icon?: ReactNode } & (
   { onClick: () => void } | { href: string }
 )
 
@@ -253,8 +253,11 @@ export function PrimaryActionButton({ action }: { action: PrimaryAction }) {
           const opensGroup = item.group !== undefined && item.group !== action.menu[i - 1]?.group
           const body = (
             <>
-              <span className="page-action-menu__label">{item.label}</span>
-              {item.hint && <span className="page-action-menu__hint">{item.hint}</span>}
+              {item.icon}
+              <span className="page-action-menu__text">
+                <span>{item.label}</span>
+                {item.hint && <span className="page-action-menu__hint">{item.hint}</span>}
+              </span>
             </>
           )
           return (

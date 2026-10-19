@@ -1,3 +1,6 @@
+import { createElement } from 'react'
+import { KindTile } from '../../patterns/KindTile'
+import type { KindGlyphName } from '../../patterns/KindGlyph'
 import type { ViewId } from './types'
 import type { PageAction, PrimaryAction } from '../../patterns'
 import type { Entry, LibraryPage } from './types'
@@ -12,6 +15,8 @@ export type Dialog =
 
 const ADMIN = 'Admin'
 
+const menuTile = (kind: KindGlyphName) => createElement(KindTile, { kind, size: 28 })
+
 export function addMenu(
   data: LibraryPage | undefined,
   open: (dialog: Dialog) => void,
@@ -24,6 +29,7 @@ export function addMenu(
       menu.build,
       {
         label: 'Build a skill',
+        icon: menuTile('skill'),
         hint: 'One skill or a bundle of several',
         href: '/skills?type=skill',
       },
@@ -33,6 +39,7 @@ export function addMenu(
       menu.upload,
       {
         label: 'Upload files',
+        icon: menuTile('doc'),
         hint: 'Documents your agents can search',
         onClick: () => open({ type: 'upload' }),
       },
@@ -42,6 +49,7 @@ export function addMenu(
       menu.source,
       {
         label: 'Connect a data source',
+        icon: menuTile('data'),
         hint: 'Keboola, BigQuery, Snowflake, Databricks',
         href: '/admin/data-sources?add=1',
       },
@@ -52,6 +60,7 @@ export function addMenu(
       menu.package,
       {
         label: 'New data package',
+        icon: menuTile('table'),
         hint: 'Governed tables analysts can query',
         href: '/admin/data-packages/new',
       },
@@ -62,6 +71,7 @@ export function addMenu(
       menu.apps,
       {
         label: 'Add an app from a tool',
+        icon: menuTile('app'),
         hint: 'Apps a connected tool offers',
         href: '/admin/linked-apps',
       },
@@ -72,6 +82,7 @@ export function addMenu(
       menu.tools,
       {
         label: 'Connect a tool',
+        icon: menuTile('connection'),
         hint: 'Notion, Linear, Slack and more',
         href: '/admin/mcp-sources/new',
       },

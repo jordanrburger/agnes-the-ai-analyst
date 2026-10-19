@@ -9,13 +9,19 @@
    of the codebase. */
 
 .page-action-menu {
-  max-width: 320px;
+  max-width: 360px;
 }
 
 .page-action-menu__item {
-  flex-direction: column;
   align-items: flex-start;
+  gap: 10px;
+}
+
+.page-action-menu__text {
+  display: flex;
+  flex-direction: column;
   gap: 2px;
+  min-width: 0;
 }
 
 .page-action-menu__hint {
