@@ -84,6 +84,7 @@ from app.web.router import (
     _detail_back,
     _get_or_mint_web_csrf,
     _issue_reporting_available,
+    _notifications_nav_enabled,
     _personal_agent_conversation_agent_id,
     _set_web_csrf_cookie,
     _static_url,
@@ -1298,6 +1299,7 @@ def _settings_flags(request: Request | None, user: dict[str, Any]) -> dict[str, 
         "watches": safe(_artifacts_nav_enabled),
         "personal_agent": safe(lambda: request is not None and _personal_agent_available(request, user)),
         "personal_agent_href": _personal_agent_href(user),
+        "inbox": safe(lambda: _notifications_nav_enabled(user)),
     }
 
 

@@ -6,9 +6,11 @@ import {
   FactList,
   IndexSection,
   StateView,
-  formatTimestamp,
   type Column,
   type Fact,
+  type Facet,
+  type FacetSelection,
+  type IndexGroup,
 } from '../../patterns'
 import { plural } from '../admin-users/format'
 import type { AccessItem, EffectiveAccess, Membership } from './api'
@@ -17,14 +19,17 @@ import { policyReadout, policyVerdict } from './tablePolicy'
 const SOURCE_LABELS: Record<string, string> = {
   google_sync: 'Synced from Google Workspace',
   microsoft_sync: 'Synced from Microsoft Entra ID',
-  auto: 'Auto-joined — everyone here is a member',
+  okta_sync: 'Synced from Okta',
+  keboola_sync: 'Synced from Keboola',
   admin: 'Added by an admin',
 }
 
 export function sourceLabel(membership: Membership): string {
   const source = membership.source ?? ''
-  const label = SOURCE_LABELS[source] ?? `Added via ${source || 'unknown'}`
-  return membership.added_at ? `${label} · ${formatTimestamp(membership.added_at)}` : label
+  if (membership.name === 'Everyone' && membership.is_system) return 'Everyone is a member'
+  if (source === 'auto') return 'Everyone is a member'
+  if (source === 'system_seed') return 'Set up with this instance'
+  return SOURCE_LABELS[source] ?? 'Member'
 }
 
 export function GroupsBody({ memberships }: { memberships: Membership[] }) {
@@ -42,8 +47,9 @@ export function GroupsBody({ memberships }: { memberships: Membership[] }) {
       items={memberships.map((m) => ({
         id: m.id,
         summary: (
-          <span>
-            <strong>{m.display_name || m.name}</strong> — {sourceLabel(m)}
+          <span className="tw:flex tw:flex-wrap tw:items-baseline tw:gap-x-2">
+            <strong>{m.display_name || m.name}</strong>
+            <span className="tw:text-sm tw:text-muted-foreground">{sourceLabel(m)}</span>
           </span>
         ),
         detail: m.description || undefined,
@@ -58,16 +64,81 @@ function viaGroups(item: AccessItem): string[] {
     .filter((name): name is string => !!name)
 }
 
-function itemHref(item: AccessItem): string | null {
-  if (item.unresolved) return null
-  if (item.resource_type === 'agent') return `/agents?open=${encodeURIComponent(item.resource_id)}`
-  return item.href ?? null
+const KIND_PAGE: Record<string, (id: string) => string> = {
+  agent: (id) => `/agents?open=${encodeURIComponent(id)}`,
+  artifact: (id) => `/artifacts/${encodeURIComponent(id)}`,
+  data_app: (id) => `/apps/detail/${encodeURIComponent(id)}`,
+  mcp_source: (id) => `/settings/connections?source=${encodeURIComponent(id)}`,
 }
 
-const kindLabel = (item: AccessItem) => item.resource_type.replace(/_/g, ' ')
+function itemHref(item: AccessItem): string | null {
+  if (item.unresolved) return null
+  return item.href ?? KIND_PAGE[item.resource_type]?.(item.resource_id) ?? null
+}
+
+const KIND_LABEL: Record<string, string> = {
+  agent: 'Agent',
+  artifact: 'Artifact',
+  chat: 'Cloud chat',
+  collection: 'Collection',
+  corpus_file: 'File',
+  data_app: 'App',
+  data_package: 'Data package',
+  marketplace_plugin: 'Plugin',
+  mcp_source: 'Connection',
+  memory_domain: 'Memory domain',
+  recipe: 'Recipe',
+  semantic_model: 'Semantic model',
+  slack_channel: 'Slack channel',
+  store_entity: 'Skill or plugin',
+  table: 'Table',
+}
+
+const kindLabel = (item: AccessItem) => {
+  const known = KIND_LABEL[item.resource_type]
+  if (known) return known
+  const words = item.resource_type.replace(/_/g, ' ')
+  return words.charAt(0).toUpperCase() + words.slice(1)
+}
+
+const KIND_GROUP: Record<string, string> = {
+  agent: 'Agents',
+  artifact: 'Artifacts',
+  chat: 'Cloud chat',
+  collection: 'Collections',
+  corpus_file: 'Files',
+  data_app: 'Apps',
+  data_package: 'Data packages',
+  marketplace_plugin: 'Plugins',
+  mcp_source: 'Connections',
+  memory_domain: 'Memory domains',
+  recipe: 'Recipes',
+  semantic_model: 'Semantic models',
+  slack_channel: 'Slack channels',
+  store_entity: 'Skills and plugins',
+  table: 'Tables',
+}
+
+function kindGroups(rows: AccessItem[]): IndexGroup<AccessItem>[] {
+  const byKind = new Map<string, AccessItem[]>()
+  for (const row of rows) byKind.set(row.resource_type, [...(byKind.get(row.resource_type) ?? []), row])
+  return [...byKind.entries()]
+    .map(([kind, items]) => ({
+      key: kind,
+      label: KIND_GROUP[kind] ?? `${kindLabel(items[0]!)}s`,
+      rows: items,
+    }))
+    .sort((a, b) => String(a.label).localeCompare(String(b.label)))
+}
+
+const groupFacet: Facet<AccessItem> = {
+  key: 'group',
+  label: 'Through group',
+  values: (item) => viaGroups(item),
+  multi: true,
+}
 
 const accessColumns: Column<AccessItem>[] = [
-  { id: 'kind', header: 'Kind', col: { width: '18%' }, cell: kindLabel },
   {
     id: 'name',
     header: 'Resource',
@@ -97,9 +168,6 @@ const accessColumns: Column<AccessItem>[] = [
   },
 ]
 
-export function accessMeta(access: EffectiveAccess | undefined): string | undefined {
-  return access ? plural(access.items.length, 'resource', 'resources') : undefined
-}
 
 export function AccessBody({
   query,
@@ -107,6 +175,7 @@ export function AccessBody({
   query: { data: EffectiveAccess | undefined; isPending: boolean; isError: boolean; error: unknown }
 }) {
   const [term, setTerm] = useState('')
+  const [selection, setSelection] = useState<FacetSelection>({})
   if (query.isError)
     return (
       <StateView
@@ -136,6 +205,12 @@ export function AccessBody({
           ...viaGroups(item),
         ],
       }}
+      facets={{
+        label: 'Filter resources',
+        list: [groupFacet],
+        selection,
+        onChange: setSelection,
+      }}
       count={{ noun: 'resource' }}
       empty={
         <StateView
@@ -146,6 +221,7 @@ export function AccessBody({
       nothingFound="No resources match this search."
       body={{
         columns: accessColumns,
+        groups: kindGroups,
         rowKey: (item) => `${item.resource_type}:${item.resource_id}`,
         messages: { loading: 'Loading your access…', empty: '' },
       }}
@@ -167,8 +243,8 @@ export function PolicyBody({ access }: { access: EffectiveAccess }) {
   })
   if (readout.hiddenText) facts.push({ key: 'more', label: 'More', value: readout.hiddenText })
   return (
-    <div>
-      <p>{readout.summary}</p>
+    <div className="tw:flex tw:flex-col tw:gap-3">
+      <p className="tw:m-0">{readout.summary}</p>
       <FactList facts={facts} layout="rows" />
     </div>
   )

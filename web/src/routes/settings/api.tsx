@@ -36,12 +36,13 @@ function SettingsApiRoute() {
         eyebrow: 'Settings',
         title: 'API & CLI',
         subtitle:
-          'Tokens for the agnes CLI, scripts and editors, and help when signing in goes wrong.',
+          'Tokens for the agnes CLI, scripts and editors.',
       })}
       sections={(profile) =>
         apiSections({
           profile,
           api,
+          brand: bootstrap.instance.brand_short || bootstrap.instance.brand,
           tokens,
           creatingToken,
           onCreateToken: () => setCreatingToken(true),

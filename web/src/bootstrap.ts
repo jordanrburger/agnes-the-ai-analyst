@@ -55,6 +55,7 @@ export const BootstrapSchema = z.object({
       watches: z.boolean(),
       personal_agent: z.boolean(),
       personal_agent_href: z.string(),
+      inbox: z.boolean().optional(),
     })
     .optional(),
   agent_conversations: z.boolean().optional(),

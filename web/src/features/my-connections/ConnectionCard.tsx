@@ -171,6 +171,12 @@ export function ConnectionSignIn({
     })
 
   const canTest = source.has_secret && source.can_act
+  const dates = [
+    oauth && source.expires_at && !source.has_secret
+      ? `Expired ${when(source.expires_at)}`
+      : null,
+    source.updated_at ? `Updated ${when(source.updated_at)}` : null,
+  ].filter((d): d is string => d !== null)
 
   return (
     <>
@@ -247,22 +253,16 @@ export function ConnectionSignIn({
               )}
             </>
           )}
+          <span
+            role="status"
+            className={`tw:text-sm ${status.tone ? STATUS_CLASS[status.tone] : 'tw:text-muted-foreground'}`}
+          >
+            {status.text}
+          </span>
         </div>
-        {oauth && source.expires_at && (
-          <p className="tw:text-xs tw:text-muted-foreground">
-            Token expires {when(source.expires_at)}
-          </p>
+        {dates.length > 0 && (
+          <p className="tw:m-0 tw:text-xs tw:text-muted-foreground">{dates.join(' · ')}</p>
         )}
-        {source.updated_at && (
-          <p className="tw:text-xs tw:text-muted-foreground">Updated {when(source.updated_at)}</p>
-        )}
-        <p
-          role="status"
-          style={{ minHeight: 18 }}
-          className={`tw:text-sm ${status.tone ? STATUS_CLASS[status.tone] : 'tw:text-muted-foreground'}`}
-        >
-          {status.text}
-        </p>
       </div>
       {pending && (
         <ConfirmAction

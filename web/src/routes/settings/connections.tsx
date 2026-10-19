@@ -101,8 +101,8 @@ function MyConnectionsRoute() {
   const note = (
     <Note tone="neutral">
       Your token is encrypted and used only for your own requests. Admins cannot see it, and it
-      never passes through the chat. Remove/Disconnect stops {brand} from using the token — to fully
-      revoke it, revoke it in the upstream system.
+      never passes through the chat. Disconnecting stops {brand} from using the token; to revoke
+      it completely, revoke it in the service itself.
     </Note>
   )
 
@@ -111,7 +111,7 @@ function MyConnectionsRoute() {
   ) : list.isError ? (
     <StateView state="failed" message={'Failed to load: ' + failureText(list.error)} />
   ) : (
-    <>
+    <div className="section-stack">
       {list.data.source_credentials.map((credential) => (
         <SourceCredentialCard
           key={credential.connection}
@@ -136,7 +136,7 @@ function MyConnectionsRoute() {
         ))
       )}
       {note}
-    </>
+    </div>
   )
 
   return (

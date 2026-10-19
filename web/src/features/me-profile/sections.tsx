@@ -6,12 +6,12 @@ import { DialogShell } from '../../patterns/DialogShell'
 import type { FormSections } from '../../patterns/FormPage'
 import { toast } from '../../patterns/toast'
 import { plural } from '../admin-users/format'
-import { AccessBody, accessMeta, GroupsBody, PolicyBody } from './access'
+import { AccessBody, GroupsBody, PolicyBody } from './access'
 import { profileKeys, type EffectiveAccess, type MeProfileApi, type Profile } from './api'
 import { NotificationsBody, notificationsMeta } from './notifications'
 import { PhoneBody, phoneMeta, type PhoneQueries } from './phone'
 import { TokensActions, TokensBody, tokensMeta, type TokensQuery } from './tokens'
-import { TroubleshootingBody } from './troubleshooting'
+import { AccountDetailsBody, TroubleshootingBody } from './troubleshooting'
 import { SETTINGS_HREF } from '../settings/nav'
 
 export type AccessQuery = {
@@ -108,7 +108,7 @@ export function accountSections({
     {
       id: 'account',
       title: 'Account',
-      body: <FactList facts={facts} layout="rows" />,
+      body: <FactList facts={facts} layout="columns" />,
     },
   ]
 }
@@ -147,7 +147,6 @@ export function accessSections({
     {
       id: 'access',
       title: 'Resources',
-      meta: accessMeta(access.data),
       body: (
         <div>
           <p>What those groups give you, and which group brings each one.</p>
@@ -179,7 +178,7 @@ export function notificationSections({
   brand: string
   phone: PhoneQueries
   form: FormSections
-  sources: { watches: boolean; personalAgent: boolean; personalAgentHref: string }
+  sources: { watches: boolean; personalAgent: boolean; personalAgentHref: string; inbox: boolean }
 }): DetailSection[] {
   const sections: DetailSection[] = [
     {
@@ -188,7 +187,15 @@ export function notificationSections({
       meta: notificationsMeta(profile),
       body: (
         <div>
-          <p>Used when a long-running analysis finishes or needs your input.</p>
+          <p>
+            {brand} uses these when a long-running analysis finishes or needs your input.
+            {sources.inbox ? (
+              <>
+                {' '}
+                Everything also arrives in your <AppLink href="/inbox">Inbox</AppLink>.
+              </>
+            ) : null}
+          </p>
           <NotificationsBody profile={profile} api={api} brand={brand} />
         </div>
       ),
@@ -218,7 +225,7 @@ export function notificationSections({
     sections.push({
       id: 'sources',
       title: 'What reaches you',
-      body: <FactList facts={facts} layout="rows" />,
+      body: <FactList facts={facts} layout="columns" />,
     })
   return sections
 }
@@ -226,6 +233,7 @@ export function notificationSections({
 export function apiSections({
   profile,
   api,
+  brand,
   tokens,
   creatingToken,
   onCreateToken,
@@ -233,6 +241,7 @@ export function apiSections({
 }: {
   profile: Profile
   api: MeProfileApi
+  brand: string
   tokens: TokensQuery
   creatingToken: boolean
   onCreateToken: () => void
@@ -248,10 +257,12 @@ export function apiSections({
         <div>
           <p>
             Tokens let the <code>agnes</code> CLI, scripts and editors act as you. Treat each one
-            like a password.
+            like a password. To set up the CLI or an editor, see{' '}
+            <AppLink href="/how-it-works#connect">Take {brand} to your tools</AppLink>.
           </p>
           <TokensBody
             api={api}
+            brand={brand}
             query={tokens}
             creating={creatingToken}
             onCreateClose={onCreateTokenClose}
@@ -259,12 +270,19 @@ export function apiSections({
         </div>
       ),
     },
-    {
-      id: 'troubleshooting',
-      title: 'Troubleshooting',
-      collapsible: 'closed',
-      body: <TroubleshootingBody profile={profile} api={api} />,
-    },
+    profile.is_admin || profile.debug_auth_enabled
+      ? {
+          id: 'troubleshooting',
+          title: 'Troubleshooting',
+          collapsible: 'closed',
+          body: <TroubleshootingBody profile={profile} api={api} />,
+        }
+      : {
+          id: 'troubleshooting',
+          title: 'Account details',
+          collapsible: 'closed',
+          body: <AccountDetailsBody profile={profile} />,
+        },
   ]
 }
 
@@ -314,7 +332,7 @@ export function DisplayNameDialog({
           id="display-name"
           maxLength={120}
           value={name}
-          onChange={(value) => setName(String(value))}
+          onValueChange={(value) => setName(String(value))}
         />
       </FormGroup>
     </DialogShell>

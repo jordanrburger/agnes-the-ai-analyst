@@ -332,7 +332,8 @@ tr.is-checked:hover,
 }
 
 .detail-page__main,
-.detail-page__aside {
+.detail-page__aside,
+.section-stack {
   display: flex;
   flex-direction: column;
   gap: 14px;
@@ -1083,6 +1084,18 @@ tr.is-expired,
   font-weight: 400;
   text-align: left;
   overflow-wrap: break-word;
+}
+
+.pattern-facts[data-layout='columns'] .pattern-facts__label {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 480px) {
+  .pattern-facts[data-layout='columns'] .pattern-facts__row {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 2px;
+  }
 }
 
 .pattern-row-actions {

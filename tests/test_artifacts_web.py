@@ -422,7 +422,7 @@ def test_the_agent_answer_setting_is_explained_and_lists_every_surface(web_clien
     deliver = body.split("data-aw-deliver", 1)[1].split("</fieldset>", 1)[0]
     assert "Where your agent&#39;s answer goes" in deliver or "Where your agent's answer goes" in deliver
     assert "choose where that note arrives" in deliver
-    assert "bell icon (top right)" in deliver and 'href="/chats"' in deliver
+    assert "Your Inbox" in deliver and 'href="/chats"' in deliver
     # Telegram and Slack are always listed; the script disables the unlinked ones.
     for surface in ("agnes", "telegram", "slack"):
         assert f'data-aw-surface="{surface}"' in deliver and f'name="aw-deliver-to" value="{surface}"' in deliver

@@ -792,8 +792,8 @@ def test_build_bootstrap_carries_settings_nav_flags_only_on_settings_pages() -> 
 
     settings_route = dataclasses.replace(ROUTES[2], path="/settings/profile")
     flags = spa.build_bootstrap(PLAIN_USER, "tok", settings_route, list(ROUTES))["settings"]
-    assert set(flags) == {"memory", "watches", "personal_agent", "personal_agent_href"}
-    assert all(isinstance(flags[k], bool) for k in ("memory", "watches", "personal_agent"))
+    assert set(flags) == {"memory", "watches", "personal_agent", "personal_agent_href", "inbox"}
+    assert all(isinstance(flags[k], bool) for k in ("memory", "watches", "personal_agent", "inbox"))
     assert flags["personal_agent_href"] == "/me/personal-agent"
     assert "settings" not in spa.build_bootstrap(PLAIN_USER, "tok", ROUTES[2], list(ROUTES))
 

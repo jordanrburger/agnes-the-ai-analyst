@@ -68,13 +68,13 @@ export function SourceCredentialCard({
     >
       <div className="tw:flex tw:flex-col tw:gap-2">
         {credential.required && !credential.connected && (
-          <p className="tw:text-sm tw:text-muted-foreground">
+          <p className="tw:m-0 tw:text-sm tw:text-muted-foreground">
             BigQuery queries are refused until you connect: each person reads only the data their
             own Google account may see.
           </p>
         )}
         {credential.display_key && (
-          <p className="tw:text-sm tw:text-muted-foreground">Account: {credential.display_key}</p>
+          <p className="tw:m-0 tw:text-sm tw:text-muted-foreground">Account: {credential.display_key}</p>
         )}
         <div className="tw:flex tw:flex-wrap tw:items-center tw:gap-2">
           <Button asChild variant={credential.connected ? 'secondary' : 'primary'}>
@@ -92,19 +92,18 @@ export function SourceCredentialCard({
               Disconnect
             </Button>
           )}
+          <span
+            role="status"
+            className={`tw:text-sm ${status.error ? 'tw:text-destructive' : 'tw:text-muted-foreground'}`}
+          >
+            {status.text}
+          </span>
         </div>
         {credential.updated_at && (
-          <p className="tw:text-xs tw:text-muted-foreground">
+          <p className="tw:m-0 tw:text-xs tw:text-muted-foreground">
             Updated <Timestamp value={credential.updated_at} />
           </p>
         )}
-        <p
-          role="status"
-          style={{ minHeight: 18 }}
-          className={`tw:text-sm ${status.error ? 'tw:text-destructive' : 'tw:text-muted-foreground'}`}
-        >
-          {status.text}
-        </p>
       </div>
       {confirming && (
         <ConfirmAction

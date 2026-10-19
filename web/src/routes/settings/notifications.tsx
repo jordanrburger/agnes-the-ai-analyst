@@ -50,6 +50,7 @@ function SettingsNotificationsRoute() {
             watches: bootstrap.settings?.watches === true,
             personalAgent: bootstrap.settings?.personal_agent === true,
             personalAgentHref: bootstrap.settings?.personal_agent_href ?? '/me/personal-agent',
+            inbox: bootstrap.settings?.inbox === true,
           },
         })
       }
