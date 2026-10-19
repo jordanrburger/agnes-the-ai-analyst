@@ -1,19 +1,22 @@
 {
   "path": "/first-time-setup",
   "status": {
-    "state": "flipped"
+    "state": "staged"
   },
   "route": {
-    "spa": true,
+    "spa": false,
     "title": "First-time setup",
     "chrome": "bare",
     "admin": false,
     "public": true,
     "redirect": "instance_initialized"
   },
-  "mirror": {
-    "legacy_route": "/_legacy/first-time-setup",
-    "flipped": "2026-10-19",
+  "gate": {
+    "maxDiffRatio": 0.001,
+    "masks": [],
+    "skip": "The setup wizard renders only on an instance with zero users; LOCAL_DEV_MODE=1 seeds the dev admin at startup, so it always redirects to /login. Unblocked only by a gate server with no dev user — which is what makes every other page renderable."
+  },
+  "staged": {
     "heads": {
       "jinja": [
         "app/web/templates/setup.html",
@@ -30,10 +33,5 @@
       ]
     },
     "shared": []
-  },
-  "gate": {
-    "maxDiffRatio": 0.001,
-    "masks": [],
-    "skip": "The setup wizard renders only on an instance with zero users; LOCAL_DEV_MODE=1 seeds the dev admin at startup, so it always redirects to /login. Unblocked only by a gate server with no dev user \u2014 which is what makes every other page renderable."
   }
 }
