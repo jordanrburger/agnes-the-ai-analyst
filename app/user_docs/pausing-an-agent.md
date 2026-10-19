@@ -21,7 +21,7 @@ Resuming removes the pause. Runs that the pause stopped stay stopped; they are n
 
 ## Who can pause
 
-The agent's owner and an administrator. Someone the agent is shared with cannot pause it. You pause with your own sign-in or your own personal access token; an agent, and the sandbox an agent runs in, cannot pause or resume anything, including itself.
+The agent's owner. An administrator cannot pause someone else's agent, except the system agents an administrator manages. Someone the agent is shared with cannot pause it. You pause with your own sign-in or your own personal access token; an agent, and the sandbox an agent runs in, cannot pause or resume anything, including itself.
 
 Your default agent cannot be paused.
 

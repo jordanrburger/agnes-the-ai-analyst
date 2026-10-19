@@ -3388,7 +3388,7 @@ FIELDS: dict[str, _Field] = {
         "area": "server",
         "group": "AI",
         "tier": "advanced",
-        "help": "An agent's owner or an admin can pause the agent: it then starts no schedule, run or chat turn. Needs agent conversations, agent topics and durable agent runs. Off by default.",
+        "help": "An agent's owner can pause the agent: it then starts no schedule, run or chat turn. Needs agent conversations, agent topics and durable agent runs. Off by default.",
     },
     "features.agent_topics_enabled": {
         "label": "Let people keep several topics with an agent",

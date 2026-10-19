@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import Any
 
@@ -28,6 +30,17 @@ def agent_is_paused(agent_id: Any) -> bool:
     if not use_pg():
         return False
     return bool(agent_pauses_repo().is_paused(str(agent_id)))
+
+
+@contextmanager
+def dispatch_guard(agent_id: Any) -> Iterator[bool]:
+    from src.repositories import agent_pauses_repo, use_pg
+
+    if not agent_id or not use_pg():
+        yield False
+        return
+    with agent_pauses_repo().dispatch_guard(str(agent_id)) as paused:
+        yield bool(paused)
 
 
 def session_agent_is_paused(session_id: Any) -> bool:

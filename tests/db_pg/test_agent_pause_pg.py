@@ -97,7 +97,8 @@ def test_pause_flags_active_runs_and_nothing_starts_afterwards(env):
     assert _flag(env, queued)[1] == PAUSE_CANCELLER
     assert _flag(env, running)[1] == PAUSE_CANCELLER
     assert env.runs.cancel_requested(running) is True
-    for untouched in (finished, chat, elsewhere):
+    assert _flag(env, chat)[1] == PAUSE_CANCELLER
+    for untouched in (finished, elsewhere):
         assert _flag(env, untouched)[0] is None
 
     assert env.runs.bind_dispatch(queued, "chat_q", "turn_q") == "cancelled"
@@ -154,6 +155,20 @@ def test_the_sweep_finds_the_live_chat_turns_of_a_paused_agent(env):
     env.pauses.pause(AGENT, "u_owner")
 
     assert env.pauses.active_chat_turns_of_paused_agents() == [{"session_id": "chat_c", "turn_id": "turn_c"}]
+
+
+def test_a_run_enqueued_inside_the_dispatch_guard_is_stopped_by_a_concurrent_pause(env):
+    with env.pauses.dispatch_guard(AGENT) as paused:
+        assert paused is False
+        thread, out = _in_thread(lambda: env.pauses.pause(AGENT, "u_owner"))
+        wait_until(lambda: _advisory_waiter(env.engine))
+        run_id = _open(env, "run_enqueued")
+    thread.join(timeout=20)
+    assert "error" not in out
+    assert [r["id"] for r in out["result"]["runs"]] == [run_id]
+    assert env.runs.bind_dispatch(run_id, "chat_g", "turn_g") == "cancelled"
+    with env.pauses.dispatch_guard(AGENT) as paused:
+        assert paused is True
 
 
 def test_a_dispatch_that_commits_before_the_pause_is_stopped_by_it(env):
@@ -250,9 +265,24 @@ def test_owner_pauses_and_an_admin_resumes(world):
     state = world.client.get(f"{url}/pause", headers=world.owner).json()
     assert state["paused"] is True and state["paused_by_user_id"] == "analyst1"
 
-    resumed = world.client.post(f"{url}/resume", headers=world.admin)
+    assert world.client.get(f"{url}/pause", headers=world.admin).json()["paused"] is True
+
+    resumed = world.client.post(f"{url}/resume", headers=world.owner)
     assert resumed.status_code == 200 and resumed.json()["was_paused"] is True
     assert world.client.get(f"{url}/pause", headers=world.owner).json()["paused"] is False
+
+
+def test_an_admin_cannot_pause_or_resume_another_persons_agent(world):
+    from src.repositories import agent_pauses_repo
+
+    url = f"/api/v1/agents/{world.agent_id}"
+
+    assert world.client.post(f"{url}/pause", headers=world.admin).status_code == 403
+    assert agent_pauses_repo().is_paused(world.agent_id) is False
+
+    agent_pauses_repo().pause(world.agent_id, "analyst1")
+    assert world.client.post(f"{url}/resume", headers=world.admin).status_code == 403
+    assert agent_pauses_repo().is_paused(world.agent_id) is True
 
 
 def test_pause_refusals(world):
@@ -343,10 +373,16 @@ def test_a_paused_schedule_does_not_fire_and_fires_once_after_resume(world):
 
 
 def test_cli_pause_and_resume(world, cli_client_both, monkeypatch):
+    from src.repositories import agents_repo
+
     invoke = cli_client_both["invoke"]
+    admin_agent = str(uuid.uuid4())
+    agents_repo().create(id=admin_agent, owner_user_id="admin1", name="Mine", slug="mine", status="ready")
+    world.agent_id = admin_agent
+    world.owner = world.admin
     monkeypatch.setattr(
         "cli.commands.agent._list_accessible_agents",
-        lambda: [{"id": world.agent_id, "slug": "briefing", "mine": True, "name": "Briefing"}],
+        lambda: [{"id": admin_agent, "slug": "briefing", "mine": True, "name": "Briefing"}],
     )
 
     by_slug = invoke(["agent", "pause", "briefing"])

@@ -934,7 +934,7 @@ _AGENT_CONVERSATION_REASON = (
     "request/response tool call an MCP client can await"
 )
 _AGENT_PAUSE_REASON = (
-    "pausing and resuming an agent — an owner or admin control. The CLI reaches it through "
+    "pausing and resuming an agent — an owner control. The CLI reaches it through "
     "`agnes agent pause|resume <agent>`. No MCP analogue by design: a pause is the owner's brake on the agent, "
     "so an agent tool that could set or lift it would defeat it, and the routes refuse every sandbox and agent "
     "credential"

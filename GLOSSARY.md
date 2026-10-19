@@ -956,7 +956,7 @@ A repeating run of one agent: a name, a cadence and a saved prompt. It runs as t
 _Avoid_: Routine, job (a job is one unit of background work), cron (that is one way to write a cadence), automation
 
 **Pause (agent)**:
-The owner's, or an admin's, brake on one agent. While an agent is paused it starts no schedule, run or chat turn, a queued run never starts and a running run is stopped, and its sandboxes can no longer call the model. It is lifted by resuming: a schedule that came due while paused then fires once, and the runs the pause stopped stay stopped. A pause is kept even if the feature is later turned off, and a person's default agent cannot be paused. Exists only where the autonomous agent switch is on; the interface and CLI say "pause" and "resume".
+The owner's brake on one agent (an admin may use it only on the system agents an admin manages). While an agent is paused it starts no schedule, run or chat turn, a queued run never starts and a running run is stopped, and its sandboxes can no longer call the model. It is lifted by resuming: a schedule that came due while paused then fires once, and the runs the pause stopped stay stopped. A pause is kept even if the feature is later turned off, and a person's default agent cannot be paused. Exists only where the autonomous agent switch is on; the interface and CLI say "pause" and "resume".
 _Avoid_: Disable, stop (a run is stopped by a pause), suspend, deactivate (that is a person's account), draft (an agent still being written, which Agnes does not run unattended)
 
 **Chat Channel**:

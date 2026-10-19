@@ -494,7 +494,7 @@ def pause_agent(
     agent: str = typer.Argument(..., help="Agent slug or id"),
     as_json: bool = typer.Option(False, "--json"),
 ):
-    """Pause an agent you own (or any agent, as an admin).
+    """Pause an agent you own.
 
     A paused agent starts no schedule, run or chat turn; its queued runs never start and its
     running runs are stopped. Lift it with `agnes agent resume`. Needs an interactive (web)

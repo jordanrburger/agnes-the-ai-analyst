@@ -44,6 +44,10 @@ class ResumeAgentResponse(AgentPauseState):
 
 
 def _manageable_agent(agent_id: str, user: dict, conn: Any) -> dict:
+    return _load_agent(agent_id, user, conn, require_owner=True, allow_grantee=False)
+
+
+def _readable_agent(agent_id: str, user: dict, conn: Any) -> dict:
     return _load_agent(agent_id, user, conn, require_owner=False, allow_grantee=False)
 
 
@@ -80,8 +84,8 @@ def get_agent_pause(
     user: dict = Depends(require_human_credential),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ) -> dict:
-    """Whether the agent is paused, who paused it and since when. The agent's owner or an admin only; anyone else gets `404 agent_not_found`."""
-    agent = _manageable_agent(agent_id, user, conn)
+    """Whether the agent is paused, who paused it and since when. The agent's owner or an admin; anyone else gets `404 agent_not_found`."""
+    agent = _readable_agent(agent_id, user, conn)
     row = agent_pauses_repo().get(agent["id"]) if use_pg() else None
     return {
         "agent_id": agent["id"],
@@ -97,7 +101,7 @@ def pause_agent(
     user: dict = Depends(require_human_credential),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ) -> dict:
-    """Pause an agent: it then starts no schedule, run, chat turn, delegation or voice call, its queued runs never start and its running runs are stopped. Pausing twice is harmless. The agent's owner or an admin only. `409 autonomous_agent_disabled` while the autonomous agent switch is off, `409 default_agent_not_pausable` for a person's default agent."""
+    """Pause an agent: it then starts no schedule, run, chat turn, delegation or voice call, its queued runs never start and its running runs are stopped. Pausing twice is harmless. The agent's owner only (an admin only for the system agents an admin may manage); anyone else gets `404 agent_not_found` or `403`. `409 autonomous_agent_disabled` while the autonomous agent switch is off, `409 default_agent_not_pausable` for a person's default agent."""
     agent = _manageable_agent(agent_id, user, conn)
     if not autonomous_agent_enabled():
         raise HTTPException(status_code=409, detail={"code": DISABLED_CODE})

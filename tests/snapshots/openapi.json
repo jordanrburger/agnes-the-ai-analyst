@@ -165544,7 +165544,7 @@
     },
     "/api/v1/agents/{agent_id}/pause": {
       "get": {
-        "description": "Whether the agent is paused, who paused it and since when. The agent's owner or an admin only; anyone else gets `404 agent_not_found`.",
+        "description": "Whether the agent is paused, who paused it and since when. The agent's owner or an admin; anyone else gets `404 agent_not_found`.",
         "operationId": "get_agent_pause_api_v1_agents__agent_id__pause_get",
         "parameters": [
           {
@@ -165607,7 +165607,7 @@
         ]
       },
       "post": {
-        "description": "Pause an agent: it then starts no schedule, run, chat turn, delegation or voice call, its queued runs never start and its running runs are stopped. Pausing twice is harmless. The agent's owner or an admin only. `409 autonomous_agent_disabled` while the autonomous agent switch is off, `409 default_agent_not_pausable` for a person's default agent.",
+        "description": "Pause an agent: it then starts no schedule, run, chat turn, delegation or voice call, its queued runs never start and its running runs are stopped. Pausing twice is harmless. The agent's owner only (an admin only for the system agents an admin may manage); anyone else gets `404 agent_not_found` or `403`. `409 autonomous_agent_disabled` while the autonomous agent switch is off, `409 default_agent_not_pausable` for a person's default agent.",
         "operationId": "pause_agent_api_v1_agents__agent_id__pause_post",
         "parameters": [
           {

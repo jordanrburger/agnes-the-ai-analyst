@@ -1594,7 +1594,7 @@ SWITCHES: tuple[Switch, ...] = (
         category="product",
         editable=True,
         description=(
-            "Autonomous agent: an agent's owner or an admin can pause an agent (`POST /api/v1/agents/{agent_id}/pause`, "
+            "Autonomous agent: an agent's owner can pause an agent (`POST /api/v1/agents/{agent_id}/pause`, "
             "`agnes agent pause <agent>`) and resume it. A paused agent starts no schedule, run or chat turn, "
             "its queued runs never start and its running runs are stopped. Needs `agent_conversations`, "
             "`agent_topics` and `agent_job_durable_runs`. Off (the default): pausing answers "
