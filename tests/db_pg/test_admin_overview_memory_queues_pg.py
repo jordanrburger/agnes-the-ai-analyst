@@ -102,9 +102,9 @@ def test_the_tiles_read_the_same_counts_as_the_inbox_items(world):
 
 
 def test_open_questions_tile_counts_what_the_questions_page_counts(world):
-    from src.repositories import memory_open_questions_repo, memory_signals_repo
+    from src.corporate_memory.open_questions import count_open_questions
+    from src.repositories import memory_signals_repo
     from src.repositories.memory_signals_pg import ORIGIN_OPEN_QUESTION
-    from src.session_analysis.record import SIGNALS_PROMPT_VERSION
 
     for i in range(3):
         memory_signals_repo().record_direct(
@@ -120,7 +120,7 @@ def test_open_questions_tile_counts_what_the_questions_page_counts(world):
         )
 
     assert _needs_you()["open_questions"].count == 3
-    assert memory_open_questions_repo().count_open(SIGNALS_PROMPT_VERSION, reader=ORG) == 3
+    assert count_open_questions() == 3
     assert _needs_you()["open_questions"].signal.href == "/admin/improvement/questions"
 
 
