@@ -303,15 +303,16 @@ class TestBuildActivityLeaderboard:
     def test_ranking_ties_share_a_rank_and_the_next_rank_skips(self, conn, monkeypatch):
         monkeypatch.setenv("AGNES_ACTIVITY_LEADERBOARD", "1")
         now = datetime.now(UTC)
-        for uid, days_active in [("u1", 3), ("u2", 3), ("u3", 1)]:
+        for uid, prompts in [("u1", 3), ("u2", 3), ("u3", 1)]:
             _seed_user(conn, uid, f"{uid}@example.com", uid.upper())
-        # u1 and u2 tie at 3 active days (3 distinct session dates each);
-        # u3 has 1.
-        for i in range(3):
-            day = datetime.now(UTC) - timedelta(days=i)
-            _seed_session(conn, session_file=f"u1-{i}.jsonl", username="u1@example.com", user_id="u1", started_at=day)
-            _seed_session(conn, session_file=f"u2-{i}.jsonl", username="u2@example.com", user_id="u2", started_at=day)
-        _seed_session(conn, session_file="u3-0.jsonl", username="u3@example.com", user_id="u3", started_at=now)
+            _seed_session(
+                conn,
+                session_file=f"{uid}.jsonl",
+                username=f"{uid}@example.com",
+                user_id=uid,
+                started_at=now,
+                user_messages=prompts,
+            )
 
         result = act.build_activity_leaderboard("u3", 30)
         assert result["state"] == "ready"
@@ -319,6 +320,8 @@ class TestBuildActivityLeaderboard:
         assert ranks["u1"] == 1
         assert ranks["u2"] == 1
         assert ranks["u3"] == 3  # next distinct value skips to its position
+        assert result["rows"][0]["prompts"] == 3
+        assert "sessions" not in result["rows"][0]
 
     def test_top_count_reports_tied_places_past_ten(self, conn, monkeypatch):
         """Twelve people tied at one active day all hold rank 1 — the board
@@ -335,16 +338,20 @@ class TestBuildActivityLeaderboard:
 
     def test_caller_appears_even_when_outside_the_top_ten(self, conn, monkeypatch):
         monkeypatch.setenv("AGNES_ACTIVITY_LEADERBOARD", "1")
+        now = datetime.now(UTC)
         for i in range(11):
             uid = f"u{i}"
             _seed_user(conn, uid, f"{uid}@example.com", uid.upper())
-            for d in range(10 - i if i < 10 else 1):
-                day = datetime.now(UTC) - timedelta(days=d)
-                _seed_session(
-                    conn, session_file=f"{uid}-{d}.jsonl", username=f"{uid}@example.com", user_id=uid, started_at=day
-                )
+            _seed_session(
+                conn,
+                session_file=f"{uid}.jsonl",
+                username=f"{uid}@example.com",
+                user_id=uid,
+                started_at=now,
+                user_messages=11 - i,
+            )
 
-        caller = "u10"  # the least active — falls outside the top 10
+        caller = "u10"
         result = act.build_activity_leaderboard(caller, 30)
         assert result["state"] == "ready"
         assert len(result["rows"]) == 11  # top 10 + the caller appended

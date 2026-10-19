@@ -47521,12 +47521,14 @@ export interface components {
             display_name: string;
             /** Is Me */
             is_me: boolean;
+            /** Prompts */
+            prompts: number;
             /** Rank */
             rank: number;
-            /** Sessions */
-            sessions: number;
             /** Team Label */
             team_label: string;
+            /** Tokens */
+            tokens: number;
         };
         /** LeaderboardTeam */
         LeaderboardTeam: {

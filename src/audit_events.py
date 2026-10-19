@@ -438,7 +438,9 @@ CATALOG: dict[str, AuditEvent] = {
     "register_table": AuditEvent("register_table", "mutation", "A table was registered."),
     "session.upload": AuditEvent("session.upload", "mutation", "A session file was uploaded."),
     "session.private": AuditEvent(
-        "session.private", "mutation", "An analyst marked one of their Claude Code or Codex sessions private, erasing its content."
+        "session.private",
+        "mutation",
+        "An analyst marked one of their Claude Code or Codex sessions private, erasing its content.",
     ),
     "session.retract": AuditEvent(
         "session.retract", "mutation", "An analyst removed a session transcript they had uploaded."
@@ -3495,6 +3497,11 @@ CATALOG: dict[str, AuditEvent] = {
         "observability.otlp_status.read",
         "read",
         "An admin read the OTLP trace export status (collector host, header presence, content-export policy).",
+    ),
+    "chat.runtime_handoff": AuditEvent(
+        "chat.runtime_handoff",
+        "system",
+        "A conversation last run by the other chat runtime continued on the instance's current one after a provider switch.",
     ),
     "kai.e2b_key.set": AuditEvent(
         "kai.e2b_key.set",

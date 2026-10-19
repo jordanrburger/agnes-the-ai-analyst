@@ -44053,25 +44053,30 @@
             "title": "Is Me",
             "type": "boolean"
           },
-          "rank": {
-            "title": "Rank",
+          "prompts": {
+            "title": "Prompts",
             "type": "integer"
           },
-          "sessions": {
-            "title": "Sessions",
+          "rank": {
+            "title": "Rank",
             "type": "integer"
           },
           "team_label": {
             "title": "Team Label",
             "type": "string"
+          },
+          "tokens": {
+            "title": "Tokens",
+            "type": "integer"
           }
         },
         "required": [
           "rank",
           "display_name",
           "team_label",
+          "prompts",
+          "tokens",
           "active_days",
-          "sessions",
           "is_me"
         ],
         "title": "LeaderboardRow",
@@ -87852,7 +87857,7 @@
   "info": {
     "description": "Self-hosted AI harness: governed data access, skills marketplace, corporate memory, and agent workspaces",
     "title": "AI Harness",
-    "version": "1.6.0"
+    "version": "1.5.0"
   },
   "openapi": "3.1.0",
   "paths": {

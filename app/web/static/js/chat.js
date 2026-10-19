@@ -1204,6 +1204,36 @@ const WS_HEARTBEAT_STALL_MS = 45000;
 const WS_HEARTBEAT_UNCONFIRMED_STALL_MS = 90000;
 const WS_HEARTBEAT_IDLE_PONGS = 2;
 
+const _sessionReadOnlyNotices = new Map();
+
+function _sessionReadOnlyNotice(chatId = currentChatId) {
+  return _sessionReadOnlyNotices.get(chatId) || "";
+}
+
+function _requireResumableSession(chatId = currentChatId) {
+  const notice = _sessionReadOnlyNotice(chatId);
+  if (!notice) return;
+  const error = new Error(notice);
+  throw error;
+}
+
+function _isSessionReadOnlyKind(kind) {
+  return kind === "session_plugins_changed";
+}
+
+function _markSessionReadOnly(chatId, message, kind = "session_plugins_changed") {
+  if (!chatId) return;
+  const notice = chatErrorCopy(message, kind);
+  _sessionReadOnlyNotices.set(chatId, notice);
+  if (chatId !== currentChatId) return;
+  _resetWsReconnect();
+  _stopTurnWatcher();
+  setTurnInFlight(false);
+  _paintPausedComposer(_selectedAgent());
+  setStatus(notice, "warn");
+  if (_serverReadyChatId === chatId && resolveServerReady) resolveServerReady();
+}
+
 function _wsStallDeadline(confirmed, frameSeen) {
   if (confirmed) return WS_HEARTBEAT_STALL_MS;
   return !frameSeen && _turnInFlight ? WS_HEARTBEAT_UNCONFIRMED_STALL_MS : null;
@@ -1261,7 +1291,7 @@ function _resetWsReconnect() {
 /** Re-open ``chatId`` after an unexpected drop — silently — or, with the
  *  budget spent, tell the reader what to do about it. */
 function _scheduleWsReconnect(chatId) {
-  if (_agentAccessRevoked.has(chatId)) return;
+  if (_sessionReadOnlyNotice(chatId) || _agentAccessRevoked.has(chatId)) return;
   if (_wsReconnectAttempts >= WS_RECONNECT_MAX_ATTEMPTS) {
     _stopTurnWatcher();
     setStatus(WS_RECONNECT_FAILED_COPY, "error");
@@ -4029,7 +4059,7 @@ function _holdComposer(ta) {
 function _releaseComposer(ta, sentText) {
   if (!_composerHeld) return;
   _composerHeld = false;
-  ta.readOnly = false;
+  ta.readOnly = !!_sessionReadOnlyNotice();
   ta.removeAttribute("aria-busy");
   if (sentText != null && ta.value.trim() === sentText) {
     ta.value = "";
@@ -7612,13 +7642,15 @@ function _agentPaused(agent) {
 
 function _paintPausedComposer(agent) {
   const paused = _agentPaused(agent);
+  const readOnly = !!_sessionReadOnlyNotice();
   const ta = $("chat-input");
   const send = document.querySelector("#chat-form .cloud-chat-send-btn");
   if (ta) {
-    ta.disabled = paused || _openTopicClosed;
-    if (paused) ta.placeholder = "This agent is paused";
+    ta.disabled = (paused && !readOnly) || _openTopicClosed;
+    ta.readOnly = _composerHeld || readOnly;
+    if (paused && !readOnly) ta.placeholder = "This agent is paused";
   }
-  if (send) send.disabled = paused || _openTopicClosed;
+  if (send) send.disabled = paused || readOnly || _openTopicClosed;
 }
 
 function _summarizeReach(d) {
@@ -10334,6 +10366,10 @@ function _awaitingSubmitAnswer(chatId) {
  * the pre-conversation hero with a dead id in hand.
  */
 async function openSession(chatId, wsUrlOverride, { restoring = false, reconnecting = false, turnInFlight: turnInFlightHint = null, turnStatus: turnStatusHint = null } = {}) {
+  if (currentChatId === chatId && _sessionReadOnlyNotice(chatId)) {
+    _markSessionReadOnly(chatId, _sessionReadOnlyNotice(chatId));
+    return;
+  }
   _stopLines.delete(chatId);
   _threadWiped = false;
   _runCards.historyPending();
@@ -10545,6 +10581,12 @@ async function openSession(chatId, wsUrlOverride, { restoring = false, reconnect
   // any more, so make sure none is left over from before it.
   if (restoring) setStatus("");
 
+  if (_sessionReadOnlyNotice(chatId)) {
+    _markSessionReadOnly(chatId, _sessionReadOnlyNotice(chatId));
+    renderSystemNote(_sessionReadOnlyNotice(chatId), "warn");
+    return;
+  }
+
   // Mint a fresh WS ticket for THIS chat_id (unless caller already has one).
   let wsUrl = wsUrlOverride;
   // A caller that brought its own ws_url skipped the mint, so it has to bring
@@ -10580,6 +10622,11 @@ async function openSession(chatId, wsUrlOverride, { restoring = false, reconnect
       _renderResumeFailure(err.message);
       return;
     }
+  }
+  if (_sessionReadOnlyNotice(chatId)) {
+    _markSessionReadOnly(chatId, _sessionReadOnlyNotice(chatId));
+    renderSystemNote(_sessionReadOnlyNotice(chatId), "warn");
+    return;
   }
   // Set the working state BEFORE the socket: attaching can take seconds (a
   // paused sandbox has to resume), and for that whole window a reload
@@ -10640,6 +10687,7 @@ async function openSession(chatId, wsUrlOverride, { restoring = false, reconnect
   const heartbeat = _armWsHeartbeat(sock, dropSocket);
   let idlePongs = 0;
   sock.onmessage = (ev) => {
+    if (ws !== sock) return;
     const frame = JSON.parse(ev.data);
     heartbeat.heard(frame);
     if (frame && frame.type === "pong") {
@@ -10661,6 +10709,10 @@ async function openSession(chatId, wsUrlOverride, { restoring = false, reconnect
     // submit waits out its 30 s timeout for a `ready` frame that already
     // arrived), and reconnect a conversation nobody is looking at.
     if (ws !== sock) return;
+    if (_sessionReadOnlyNotice(chatId) || _isSessionReadOnlyKind(ev.reason)) {
+      _markSessionReadOnly(chatId, _sessionReadOnlyNotice(chatId), ev.reason);
+      return;
+    }
     // Re-arm so the next openSession starts with an unresolved promise —
     // and, for a reconnect of this same conversation, so that whoever is
     // already awaiting the current one is bridged onto the new attach rather
@@ -10968,6 +11020,7 @@ function handleFrame(frame) {
       _collapseFinishedToolCalls();
       break;
     case "error": {
+      if (_isSessionReadOnlyKind(frame.kind)) _markSessionReadOnly(currentChatId, frame.message, frame.kind);
       _journeyCancel("chat_first_token", ws, { unlessMarked: true });
       _flushStreamingTail();
       if (currentAssistantArticle) currentAssistantArticle.classList.remove("is-streaming", "is-trailing");
@@ -10984,7 +11037,7 @@ function handleFrame(frame) {
       // submit back — text to the composer, chips re-staged — instead of
       // marking it "not sent" with a Resend that would carry the same
       // unreadable reference again.
-      if (answersSubmit && !frame.persisted && /^(artifact|selection_)/.test(String(frame.kind || ""))) {
+      if (answersSubmit && !frame.persisted && (_isSessionReadOnlyKind(frame.kind) || /^(artifact|selection_)/.test(String(frame.kind || "")))) {
         _takeBackRefusedArtifacts(currentChatId, frame.client_msg_id);
       }
       if (answersSubmit) {
@@ -16860,12 +16913,16 @@ export function fillComposer(text, opts) {
 const _PREWARM_MIN_GAP_MS = 20000;
 const _prewarmLastAskedAt = new Map();
 function prewarmSession(chatId) {
-  if (!chatId) return;
+  if (!chatId || _sessionReadOnlyNotice(chatId)) return;
   const now = Date.now();
   const last = _prewarmLastAskedAt.get(chatId);
   if (last !== undefined && now - last < _PREWARM_MIN_GAP_MS) return;
   _prewarmLastAskedAt.set(chatId, now);
-  api(`/api/chat/sessions/${chatId}/prepare`, { method: "POST" }).catch(() => {
+  api(`/api/chat/sessions/${chatId}/prepare`, { method: "POST" }).catch((err) => {
+    if (err && err.detail && _isSessionReadOnlyKind(err.detail.error)) {
+      _markSessionReadOnly(chatId, err.detail.message, err.detail.error);
+      return;
+    }
     // A request lost to a momentary disconnect must not hold the next attempt
     // off for the rest of the gap.
     if (_prewarmLastAskedAt.get(chatId) === now) _prewarmLastAskedAt.delete(chatId);
@@ -16900,6 +16957,7 @@ async function _releaseSwappedEmptySession(confirmedEmpty) {
 }
 
 async function ensureWsReady(swapAgent = false, releaseLeaving = false, attachments = []) {
+  _requireResumableSession();
   // A pick made on the landing beats an EMPTY session sitting under it.
   //
   // `swapAgent` is DECIDED BY THE CALLER, and it has to be. The condition is
@@ -16961,6 +17019,7 @@ async function ensureWsReady(swapAgent = false, releaseLeaving = false, attachme
     else await newChat(_pendingAgentSlug || undefined);
   }
   for (let i = 0; i < 60; i++) {
+    _requireResumableSession();
     if (ws && ws.readyState === 1) return;
     await new Promise(r => setTimeout(r, 100));
   }
@@ -17028,6 +17087,7 @@ function _lastPersistedMessageId() {
  *  whatever the reader has typed into it, left alone. Everything else is a
  *  new message from the composer. */
 async function submitUserMessage(text, { echo = true, submitId: givenId = null, el: givenEl = null, keepComposer = false } = {}) {
+  if (_sessionReadOnlyNotice()) return;
   // One composer send at a time while the composer is held (TEAG-205): Enter,
   // a chip or a starter would otherwise start a second submit beside it.
   if (_composerHeld && !keepComposer) return;
@@ -17166,10 +17226,29 @@ async function submitUserMessage(text, { echo = true, submitId: givenId = null, 
   const draftText = text;
   // The conversation a held composer's text was written for.
   const heldChatId = currentChatId;
+  const _restoreReadOnlyDraft = (chatId, bubble = null) => {
+    if (!_sessionReadOnlyNotice(chatId)) return false;
+    if (!keepComposer) _saveComposerDraft(draftText, draftOwner);
+    if (currentChatId !== chatId) return true;
+    if (holdComposer) _releaseComposer(ta, null);
+    if (ta && !keepComposer && !ta.value) {
+      ta.value = draftText;
+      autosizeComposer();
+    }
+    if (!keepComposer) ChatAttachments.restore(pendingAttachments);
+    _restoreArtifacts();
+    _restoreSelection();
+    if (echo && bubble) bubble.remove();
+    _localSubmitPending = false;
+    _markSessionReadOnly(chatId, _sessionReadOnlyNotice(chatId));
+    _journeyCancel("chat_first_token", ws, { unlessMarked: true });
+    return true;
+  };
   try {
     _resetWsReconnect();
     await ensureWsReady(swapAgent, releaseLeaving, pendingAttachments);
     submitChatId = currentChatId;
+    _requireResumableSession(submitChatId);
     afterMessageId = _lastPersistedMessageId();
     if (holdComposer && submitChatId !== heldChatId) {
       // The reader opened another conversation while this one reconnected:
@@ -17184,6 +17263,7 @@ async function submitUserMessage(text, { echo = true, submitId: givenId = null, 
       return;
     }
     if (pendingAttachments.length) await _carryUploadsToChat(pendingAttachments, submitChatId);
+    _requireResumableSession(submitChatId);
     if (holdComposer) _releaseComposer(ta, text);
     // The socket is up but the message has not left the tab: the runner may
     // still be booting. The draft keeps it until the send, or a not-sent row,
@@ -17197,6 +17277,7 @@ async function submitUserMessage(text, { echo = true, submitId: givenId = null, 
     // mid-send. The session is new; the conversation is not.
     _markConversationStarted();
   } catch (err) {
+    if (_restoreReadOnlyDraft(heldChatId)) return;
     // A held composer still has the text: unlock it and leave it for the retry.
     if (holdComposer) _releaseComposer(ta, null);
     // An expired or refused login is not a broken chat, and it is the one
@@ -17340,6 +17421,7 @@ async function submitUserMessage(text, { echo = true, submitId: givenId = null, 
     // hides it again.
     hideCapabilities();
   }
+  if (_restoreReadOnlyDraft(submitChatId)) return;
   // The awaits above — attachments settling, the history reconciliation —
   // can outlive a chat switch: the transcript on screen would then be
   // another conversation's, and nothing of this submit may be drawn into
@@ -17432,6 +17514,7 @@ async function submitUserMessage(text, { echo = true, submitId: givenId = null, 
     /* onboarding is best-effort — never block the chat on it */
   }
 
+  if (_restoreReadOnlyDraft(submitChatId, echoedBubble)) return;
   _reattachGuessedTurn = false;   // this turn is the submit's, not a reattach's guess
   setTurnInFlight(true, { immediate: true });
   // `_turnInFlight` now stands in for it on the reconciliation guard above.
@@ -17453,6 +17536,7 @@ async function submitUserMessage(text, { echo = true, submitId: givenId = null, 
       new Promise((_, rej) => setTimeout(() => rej(new Error("server-ready timeout 30 s")), 30000)),
     ]);
   } catch (err) {
+    if (_restoreReadOnlyDraft(submitChatId, echoedBubble)) return;
     setStatus(`Runner did not become ready: ${err.message}`, "error");
     // The turn never started, so it must not keep reading as one: before
     // #2156 these two paths cleared the dots and left the Stop button up for
@@ -17466,6 +17550,7 @@ async function submitUserMessage(text, { echo = true, submitId: givenId = null, 
     _neverLeft();
     return;
   }
+  if (_restoreReadOnlyDraft(submitChatId, echoedBubble)) return;
   if (!ws || ws.readyState !== 1) {
     setStatus("WebSocket dropped before runner became ready.", "error");
     setTurnInFlight(false);

@@ -534,7 +534,7 @@ let _composerHeld = false, _sessionEmptyConfirmed = false, _localSubmitPending =
 _sessionHasTurns = false; // the harness's own: an empty existing session, so the composer is cleared, not held
 let _historyRecheckInFlight = null, _historyPos = 0, _historyDraft = '', _historyBrowsing = false, lastUserText = '';
 const _promptHistory = [];
-const serverReadyPromise = Promise.resolve();
+let serverReadyPromise = Promise.resolve();
 let _ids = 0;
 function _newSubmitId() { return 's-' + (++_ids); }
 const _runCards = { currentReply: () => null, clearReply() {}, decorateEcho() {} };
