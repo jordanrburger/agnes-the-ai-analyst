@@ -40,7 +40,6 @@ GET /api/admin/sharepoint/connections/{connection_id}/shard-plan
 GET /api/admin/sharepoint/connections/{connection_id}/split-plan
 GET /api/admin/sharepoint/connections/{connection_id}/tree
 GET /api/admin/sharepoint/connections/{connection_id}/tree/search
-GET /api/admin/source-connections
 GET /api/admin/source-pipelines
 GET /api/admin/sso/identities
 GET /api/admin/store/submissions/{submission_id}/bundle.zip
@@ -105,7 +104,6 @@ GET /api/mcp/oauth-client/callback
 GET /api/mcp/sources/{source_id}/oauth/authorize
 GET /api/me
 GET /api/me/external-identity
-GET /api/me/home-stats
 GET /api/memory-domain-suggestions/mine
 GET /api/memory/admin/detection-runs
 GET /api/memory/bundle
@@ -216,9 +214,7 @@ POST /api/admin/sharepoint/connections/{connection_id}/webhook
 POST /api/admin/sharepoint/extraction/run-due
 POST /api/admin/sharepoint/extraction/runs/{run_id}/cancel
 POST /api/admin/sharepoint/subscriptions/run-due
-POST /api/admin/source-connections
 POST /api/admin/source-connections/{connection_id}/chat-tools
-POST /api/admin/source-connections/{connection_id}/test
 POST /api/admin/telemetry/ask
 POST /api/admin/telemetry/prune
 POST /api/admin/telemetry/reprocess
@@ -268,7 +264,6 @@ POST /api/jobs
 POST /api/kai/mcp
 POST /api/library/{kind}/{item_id}/membership
 POST /api/marketplaces/sync-all
-POST /api/me/onboarded
 POST /api/query/hybrid
 POST /api/scripts/deploy
 POST /api/scripts/run
@@ -315,7 +310,6 @@ PUT /api/admin/mcp-tools/{tool_id}/projection-map
 PUT /api/admin/memory-domains/{domain_id}
 PUT /api/admin/registry/{table_id}
 PUT /api/admin/semantic-models/{model_id}
-PUT /api/admin/source-connections/{connection_id}
 PUT /api/admin/welcome-template
 PUT /api/admin/workspace-prompt-template
 PUT /api/chat/journey

@@ -190,12 +190,17 @@ public struct TranscriptReducer: Equatable, Sendable {
     case .runFinished:
       effects.retiredCardRequestIDs = items.retireOutstandingCards(turnOpID: opID)
     case .runError(let message, let code):
-      if let cardEvent = InteractiveCardDecoder.decode(type: "RUN_ERROR", raw: raw, turnOpID: opID) {
-        Self.applyCardEvent(cardEvent, to: &items, effects: &effects)
+      let activity = TranscriptItem.activity(
+        text: "Run error: \(message)\(code.map { " (\($0))" } ?? "")", raw: raw)
+      if let requestID = (raw["event"] ?? raw)["request_id"]?.stringValue, !requestID.isEmpty {
+        if let cardEvent = InteractiveCardDecoder.decode(type: "RUN_ERROR", raw: raw, turnOpID: opID) {
+          Self.applyCardEvent(cardEvent, to: &items, effects: &effects)
+        }
+        items.append(activity)
+        break
       }
       effects.retiredCardRequestIDs = items.retireOutstandingCards(turnOpID: opID)
-      items.append(
-        .activity(text: "Run error: \(message)\(code.map { " (\($0))" } ?? "")", raw: raw))
+      items.append(activity)
     case .truncated(let type, let bytes):
       items.append(.activity(text: "\(type) payload dropped (\(bytes) bytes)", raw: raw))
     case .other(let type, _):

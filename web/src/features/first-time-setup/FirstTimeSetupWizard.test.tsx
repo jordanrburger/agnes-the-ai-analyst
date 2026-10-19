@@ -4,9 +4,11 @@ import {
   createRouter,
   RouterProvider,
 } from '@tanstack/react-router'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { fireEvent, render, screen } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 import { ConfirmationRequired, SetupSessionExpired, type FirstTimeSetupApi } from './api'
+import type { AdminTablesClient } from '../admin-tables/api'
 import { FirstTimeSetupWizard } from './FirstTimeSetupWizard'
 
 function fakeClient(overrides: Partial<FirstTimeSetupApi> = {}): FirstTimeSetupApi {
@@ -20,13 +22,23 @@ function fakeClient(overrides: Partial<FirstTimeSetupApi> = {}): FirstTimeSetupA
 
 async function renderWizard(client: FirstTimeSetupApi) {
   const rootRoute = createRootRoute({
-    component: () => <FirstTimeSetupWizard brand="Agnes" client={client} />,
+    component: () => (
+      <FirstTimeSetupWizard
+        brand="Agnes"
+        client={client}
+        tablesClient={() => ({}) as AdminTablesClient}
+      />
+    ),
   })
   const router = createRouter({
     routeTree: rootRoute,
     history: createMemoryHistory({ initialEntries: ['/first-time-setup'] }),
   })
-  render(<RouterProvider router={router} />)
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <RouterProvider router={router} />
+    </QueryClientProvider>,
+  )
   await screen.findByRole('heading', { name: 'Setup Agnes' })
 }
 
@@ -72,7 +84,7 @@ describe('FirstTimeSetupWizard', () => {
       [],
     )
 
-    fireEvent.click(screen.getByRole('button', { name: 'Continue' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Skip (register tables later)' }))
     fireEvent.click(screen.getByRole('button', { name: 'Start First Sync' }))
     const signIn = await screen.findByRole('link', { name: 'Sign in to Agnes' })
     expect(client.startSync).toHaveBeenCalledWith('tok-1')

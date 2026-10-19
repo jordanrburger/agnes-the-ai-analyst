@@ -85,7 +85,9 @@ export function WaitingSection({
                     key={`finding-${item.finding.id}`}
                     href={findingPath(item.finding.id)}
                     title={item.finding.title}
-                    sub="Proposed change"
+                    sub={
+                      item.finding.target_kind === 'source_gap' ? 'Fix to make' : 'Proposed change'
+                    }
                     meta={<Timestamp value={item.finding.created_at ?? null} />}
                   />
                 ) : (

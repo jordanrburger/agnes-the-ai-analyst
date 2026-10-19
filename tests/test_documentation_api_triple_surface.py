@@ -2316,6 +2316,12 @@ _EXEMPT: dict[str, str] = {
         "name filled in; the guide is for people reading a page, so it has no "
         "CLI or MCP surface"
     ),
+    "/api/home": (
+        "web-page-only read backing the /home SPA migration (#3132) — the "
+        "caller's setup state, the agent tiles, example prompts and setup "
+        "script the onboarding page shows; CLI and MCP callers are already "
+        "set up, so it has no other surface"
+    ),
     "/api/setup/install": (
         "web-page-only read backing the /setup SPA migration (#3132) — the "
         "server URL, version, CLI profile name and setup script the CLI install "

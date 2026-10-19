@@ -7607,6 +7607,21 @@ paginating a table.
 - /api/health
 - /api/health/detailed
 
+### `/api/home` — Home page data
+
+What the `/home` page shows the caller: whether they finished setup
+(`onboarded`), whether they are an admin, the workspace folder name and
+launcher word, whether the auto-mode launch step and the status frame are on,
+the operator's overview and the latest news intro as sanitized HTML (empty
+when unset), the agent tiles of the setup prompt (`id`, `label`,
+`capability`, `hint`, `icon_url`), up to four example prompts built from the
+data the caller can query, and the Claude Code setup script (the admin
+override from `/admin/initial-workspace` when one is set). Nothing in it is a
+secret: the setup code and the login token have their own endpoints. Any
+authenticated user.
+
+- /api/home
+
 ### `/api/initial-workspace` — Initial workspace (user-facing)
 
 - /api/initial-workspace
@@ -8510,6 +8525,18 @@ from a `source_gap` signal there, never as a memory proposal, so `GET
 and never auto-applied. A PATCH may reject (dismiss) it; an approval answers
 `409 source_gap_needs_promotion`.
 
+Each source gap's summary carries `gap_kind`: `fix` when it describes something
+someone must correct in the data or documents, `knowledge` when it states lasting
+knowledge. The improvement agent sets it from its typed `statement_kind`
+(`finding` is a fix). A fix gap that names exactly one registered metric records
+its `metric_id`, and `routed_to` says where the gap went: `{"to":
+"metric_owner", "metric_id", "owner_user_id", "owner_name"}` while metric
+governance is on and that metric has a live owner, else `{"to": "admins"}`. The
+metric owner sees and dismisses that fix gap like an owned semantic-layer
+finding (the evidence summary, never the excerpts), and `GET
+/api/metric-catalog/{metric_id}/waiting` lists it with `target_kind:
+"source_gap"`.
+
 `POST /api/memory/proposals/{proposal_id}/promotion` promotes an open source gap
 into a proposal reviewers decide, for an admin only (a curator gets
 `403 not_a_curator`). Body: `{"to": "memory" | "semantic_model", "statement"?,
@@ -8519,7 +8546,9 @@ rule statement kept (`statement` and `domain_ids` replace them when given),
 status `drafted` so its memory checks run, and `promoted_from_source_gap: true`
 on the summary. Like a proposal retargeted from the semantic layer, it stays
 admin-only, because its evidence may quote conversations about data a domain's
-curators cannot read; a blank `statement` is `422 empty_statement`. With
+curators cannot read; a blank `statement` is `422 empty_statement`, and a fix
+gap is `422 fix_gap_not_knowledge`, since a fix someone must make is never
+corporate memory. With
 `to: "semantic_model"`, `address` and `op`
 (`append_caveat` or `replace_text`) are required (`422
 address_and_op_required`) and `new_text` is the proposed text: a semantic-layer

@@ -19570,6 +19570,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/home": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Home
+         * @description What the `/home` page shows the caller: whether they finished setup,
+         *     the agents the setup prompt can target, example prompts built from the
+         *     data they can query, the setup script for Claude Code, and the operator's
+         *     overview and news intro as sanitized HTML.
+         */
+        get: operations["get_home_api_home_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/initial-workspace": {
         parameters: {
             query?: never;
@@ -43109,6 +43132,11 @@ export interface components {
          * @description Every source on this instance, connection rows first, derived ones last.
          */
         DataSourcesOverview: {
+            /**
+             * Admin Uploads Shared
+             * @default false
+             */
+            admin_uploads_shared: boolean;
             /** Can Store Secrets */
             can_store_secrets: boolean;
             /** Sources */
@@ -46824,6 +46852,77 @@ export interface components {
             purchases: number;
             /** Settled Usd */
             settled_usd: string;
+        };
+        /** HomeAgent */
+        HomeAgent: {
+            /**
+             * Capability
+             * @enum {string}
+             */
+            capability: "commands" | "connector";
+            /** Hint */
+            hint: string;
+            /** Icon Url */
+            icon_url: string | null;
+            /** Id */
+            id: string;
+            /** Label */
+            label: string;
+        };
+        /** HomePage */
+        HomePage: {
+            /** Agents */
+            agents: components["schemas"]["HomeAgent"][];
+            /** Automode */
+            automode: boolean;
+            /** Example Prompts */
+            example_prompts: string[];
+            /** Is Admin */
+            is_admin: boolean;
+            /** News Intro Html */
+            news_intro_html: string;
+            /** Onboarded */
+            onboarded: boolean;
+            /** Overview Html */
+            overview_html: string;
+            /** Setup Script */
+            setup_script: string;
+            /** Status Frame */
+            status_frame: boolean;
+            /** Workspace Dir */
+            workspace_dir: string;
+            /** Workspace Launcher Word */
+            workspace_launcher_word: string;
+        };
+        /** HomeStatsResponse */
+        HomeStatsResponse: {
+            /** Last Pull At */
+            last_pull_at: string | null;
+            /** Projects */
+            projects: number;
+            /** Prompts */
+            prompts: number;
+            /** Sessions */
+            sessions: number;
+            tokens: components["schemas"]["HomeStatsTokens"];
+            /**
+             * Window
+             * @enum {string}
+             */
+            window: "24h" | "7d";
+        };
+        /** HomeStatsTokens */
+        HomeStatsTokens: {
+            /** Cache Creation */
+            cache_creation: number;
+            /** Cache Read */
+            cache_read: number;
+            /** Input */
+            input: number;
+            /** Output */
+            output: number;
+            /** Total */
+            total: number;
         };
         /** HookEntry */
         HookEntry: {
@@ -50579,6 +50678,11 @@ export interface components {
              * @default false
              */
             evidence_withheld: boolean;
+            /**
+             * Gap Kind
+             * @description For a source gap: fix when it describes something someone must correct in the data or documents, knowledge when it states lasting knowledge that may be promoted to memory.
+             */
+            gap_kind?: ("fix" | "knowledge") | null;
             /** Id */
             id: string;
             /** Policy Decision */
@@ -50590,6 +50694,8 @@ export interface components {
             promoted_from_source_gap: boolean;
             /** Retargeted From */
             retargeted_from?: string | null;
+            /** @description For an open source gap: where it went. Absent once the gap is decided. */
+            routed_to?: components["schemas"]["SourceGapRouteOut"] | null;
             /** Scope */
             scope: string;
             semantic?: components["schemas"]["SemanticEditOut"] | null;
@@ -50649,6 +50755,11 @@ export interface components {
              * @default 0
              */
             evidence_count: number;
+            /**
+             * Gap Kind
+             * @description For a source gap: fix when it describes something someone must correct in the data or documents, knowledge when it states lasting knowledge that may be promoted to memory.
+             */
+            gap_kind?: ("fix" | "knowledge") | null;
             /** Id */
             id: string;
             /** Policy Decision */
@@ -50660,6 +50771,8 @@ export interface components {
             promoted_from_source_gap: boolean;
             /** Retargeted From */
             retargeted_from?: string | null;
+            /** @description For an open source gap: where it went. Absent once the gap is decided. */
+            routed_to?: components["schemas"]["SourceGapRouteOut"] | null;
             /** Scope */
             scope: string;
             semantic?: components["schemas"]["SemanticEditOut"] | null;
@@ -51934,6 +52047,16 @@ export interface components {
              * @enum {string}
              */
             source: "agnes_init" | "self_acknowledged" | "self_unmark";
+        };
+        /** OnboardedResponse */
+        OnboardedResponse: {
+            /** Onboarded */
+            onboarded: boolean;
+            /**
+             * Status
+             * @constant
+             */
+            status: "ok";
         };
         /** OnboardingStatusResponse */
         OnboardingStatusResponse: {
@@ -58281,6 +58404,21 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
+        /** SourceConnectionTestResult */
+        SourceConnectionTestResult: {
+            /** Detail */
+            detail?: string | null;
+            /** Error */
+            error?: string | null;
+            /** Ok */
+            ok: boolean;
+            /** Project Name */
+            project_name?: string | null;
+            /** Status */
+            status?: string | null;
+            /** Wait */
+            wait?: boolean | null;
+        };
         /**
          * SourceCostCell
          * @description BigQuery / Snowflake / Databricks query caps, as the operator wrote them.
@@ -58351,6 +58489,21 @@ export interface components {
             collections_no_group: number;
             /** Crawl Status */
             crawl_status: string | null;
+        };
+        /** SourceGapRouteOut */
+        SourceGapRouteOut: {
+            /** Metric Id */
+            metric_id?: string | null;
+            /** Owner Name */
+            owner_name?: string | null;
+            /** Owner User Id */
+            owner_user_id?: string | null;
+            /**
+             * To
+             * @description metric_owner when a fix the gap describes went to the owner of the metric it names; admins otherwise.
+             * @enum {string}
+             */
+            to: "metric_owner" | "admins";
         };
         /**
          * SourceNextStep
@@ -61967,6 +62120,11 @@ export interface components {
             created_at: string | null;
             /** Id */
             id: string;
+            /**
+             * Target Kind
+             * @description semantic_model for a proposed change to the metric's definition, source_gap for a fix someone must make to the data or documents behind it.
+             */
+            target_kind: string;
             /** Title */
             title: string;
         };
@@ -84265,7 +84423,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["SourceConnection"][];
                 };
             };
             /** @description Not authenticated */
@@ -84314,7 +84472,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["SourceConnection"];
                 };
             };
             /** @description Not authenticated */
@@ -84412,7 +84570,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["SourceConnection"];
                 };
             };
             /** @description Not authenticated */
@@ -84742,7 +84900,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["SourceConnectionTestResult"];
                 };
             };
             /** @description Not authenticated */
@@ -101538,6 +101696,51 @@ export interface operations {
             };
         };
     };
+    get_home_api_home_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HomePage"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     analyst_status_api_initial_workspace_get: {
         parameters: {
             query?: never;
@@ -105580,7 +105783,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["HomeStatsResponse"];
                 };
             };
             /** @description Not authenticated */
@@ -105770,7 +105973,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["OnboardedResponse"];
                 };
             };
             /** @description Not authenticated */

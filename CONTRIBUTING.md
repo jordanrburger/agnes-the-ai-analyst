@@ -271,6 +271,33 @@ the same as "tested". Stack bases are
 also unprotected, so `gh pr merge --auto` on one merges immediately rather
 than waiting for anything.
 
+
+### Flaky-test quarantine
+
+A test that fails without a code change ejects merge-queue entries and hides real
+reds. Quarantine keeps it running and visible without letting it gate.
+
+- **Where:** `tests/quarantine.json`. `default_owner` is the one place that names
+  the CI owner (today `jhvlk-keb`); `.github/CODEOWNERS` lists the same handle for
+  the CI paths and `tests/test_quarantine.py` fails when the two drift. An entry
+  carries `test` (a file or node id), `reason`, `added`, `expires`, `issue` and an
+  optional `owner`.
+- **What it does:** in `pull_request` and `merge_group` runs the root `conftest.py`
+  registers `scripts/ci/quarantine.py`. A quarantined test still runs; a failure
+  is reported as an xfail (`wasxfail` starts with `quarantined`), does not fail the
+  job and does not trigger a rerun, and every quarantined test is listed in the
+  pytest output and the job's step summary. In the nightly, on push to `main` and
+  locally it runs as a normal test; `--quarantine` opts a local run in.
+- **When to quarantine:** only a test shown flaky by evidence (it failed and passed
+  on the same commit, in logs you link in the issue) and whose fix is not in the
+  current PR. A test that is red every time is broken: fix or revert, never quarantine.
+- **Expiry:** at most 30 days; an entry without `expires` gets `added` plus 14 days. An expired entry stops quarantining
+  (the test gates again) and `tests/test_quarantine.py` fails until the test is fixed
+  and the entry removed, or the entry is renewed with a new reason.
+- **Who fixes:** the CI owner triages the linked issue and assigns it; the guard
+  refuses an entry with no linked issue, and closing the issue is the owner's cue to remove the entry.
+- **vitest:** not covered; a flaky vitest test is listed in the linked issue and
+  retried by hand until the owner decides.
 ## Sync-map
 
 Surfaces that must change together — and that CI does **not** fully guard. When
