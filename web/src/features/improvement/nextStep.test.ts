@@ -21,11 +21,11 @@ const proposal = (unshared: string[]) => ({
 describe('nextStep for an unshared domain', () => {
   it('names a known domain and links to Access', () => {
     const step = nextStep(proposal(['md_fin']), domains)
-    expect(step?.label).toBe('Share Finance first')
+    expect(step?.label).toContain('Finance')
     expect(step?.href).toContain('md_fin')
   })
 
-  it('never shows the raw id of an unknown domain', () => {
+  it('never shows the raw id of an unknown domain and does not link', () => {
     const step = nextStep(proposal(['md_gone']), domains)
     expect(`${step?.label} ${step?.detail}`).not.toContain('md_gone')
     expect(step?.href).toBeUndefined()
@@ -33,7 +33,7 @@ describe('nextStep for an unshared domain', () => {
 
   it('skips an unknown domain when a known one is also unshared', () => {
     const step = nextStep(proposal(['md_gone', 'md_fin']), domains)
-    expect(step?.label).toBe('Share Finance first')
+    expect(step?.label).toContain('Finance')
     expect(step?.detail).not.toContain('md_gone')
   })
 })

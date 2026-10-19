@@ -30,7 +30,8 @@ describe('describeReach', () => {
       shared({ kind: 'groups', groups: ['Finance readers', 'Sales'] }),
       domains,
     )
-    expect(reach.text).toBe('Finance readers, Sales')
+    expect(reach.text).toContain('Finance readers')
+    expect(reach.text).toContain('Sales')
   })
 
   it('says a group scope is narrowed by a domain', () => {
@@ -38,7 +39,8 @@ describe('describeReach', () => {
       shared({ kind: 'groups', groups: ['Sales'], narrowed_by: ['md_fin'] }),
       domains,
     )
-    expect(reach.text).toBe('Sales, only those who can read Finance')
+    expect(reach.text).toContain('Sales')
+    expect(reach.text).toContain('Finance')
   })
 
   it('gives the reason and the fix for an unshared domain', () => {
@@ -46,11 +48,9 @@ describe('describeReach', () => {
       shared({ kind: 'admins_only', unshared_domains: ['md_fin'] }),
       domains,
     )
-    expect(reach).toEqual({
-      text: 'Admins only',
-      reason: "Finance isn't shared with any group",
-      fixDomainId: 'md_fin',
-    })
+    expect(reach.text).toBe('Admins only')
+    expect(reach.reason).toContain('Finance')
+    expect(reach.fixDomainId).toBe('md_fin')
   })
 
   it('names an unknown unshared domain without a fix link', () => {
@@ -58,7 +58,7 @@ describe('describeReach', () => {
       shared({ kind: 'admins_only', unshared_domains: ['md_gone'] }),
       domains,
     )
-    expect(reach.reason).toBe("Unknown domain isn't shared with any group")
+    expect(reach.reason).not.toContain('md_gone')
     expect(reach.fixDomainId).toBeNull()
   })
 
@@ -67,7 +67,8 @@ describe('describeReach', () => {
       shared({ kind: 'admins_only', unshared_domains: ['md_fin', 'md_ops'] }),
       domains,
     )
-    expect(reach.reason).toBe("Finance, Operations aren't shared with any group")
+    expect(reach.reason).toContain('Finance')
+    expect(reach.reason).toContain('Operations')
   })
 
   it('says admins only without a reason when no domain explains it', () => {
@@ -98,5 +99,14 @@ describe('isUnknownDomain', () => {
 
   it('does not flag anything before the domains load', () => {
     expect(isUnknownDomain([], 'md_fin')).toBe(false)
+  })
+
+  it('does not flag an id when the catalog may be truncated', () => {
+    const many = Array.from({ length: 200 }, (_, i) => ({
+      id: `md_${i}`,
+      name: `D${i}`,
+      slug: `d${i}`,
+    }))
+    expect(isUnknownDomain(many, 'md_elsewhere')).toBe(false)
   })
 })

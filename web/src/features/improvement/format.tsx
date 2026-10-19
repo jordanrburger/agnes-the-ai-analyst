@@ -122,14 +122,17 @@ export function whyText(
 
 export type SharedWith = ProposalSummary['shared_with']
 
+const DOMAIN_CATALOG_LIMIT = 200
+
 export function isUnknownDomain(domains: readonly Domain[], id: string): boolean {
-  return domains.length > 0 && !domains.some((domain) => domain.id === id)
+  const complete = domains.length > 0 && domains.length < DOMAIN_CATALOG_LIMIT
+  return complete && !domains.some((domain) => domain.id === id)
 }
 
 export function domainLabel(domains: readonly Domain[], id: string): string {
   const known = domains.find((d) => d.id === id)
   if (known) return known.name
-  return domains.length > 0 ? 'Unknown domain' : 'Domain'
+  return isUnknownDomain(domains, id) ? 'Unknown domain' : 'Domain'
 }
 
 export function accessPath(domainId: string): string {
