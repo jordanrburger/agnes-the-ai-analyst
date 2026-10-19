@@ -107605,9 +107605,23 @@
             "description": "BigQuery row registered + materialized synchronously"
           },
           "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RegisteredTable"
+                }
+              }
+            },
             "description": "Non-BigQuery row registered (no post-insert materialize)"
           },
           "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RegisteredTable"
+                }
+              }
+            },
             "description": "BigQuery row registered; materialize continues in background"
           },
           "401": {

@@ -31,6 +31,16 @@ export interface RegisterPanelProps {
 
 const SOURCES_KEY = ['admin-tables', 'register', 'sources'] as const
 
+export function registryName(table: string): string {
+  const name = table
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9_]+/g, '_')
+    .replace(/^_+|_+$/g, '')
+  if (!name) return 'table'
+  return /^[0-9]/.test(name) ? `t_${name}` : name
+}
+
 function rowsText(rows: number | null | undefined): string | undefined {
   return typeof rows === 'number' ? `${rows.toLocaleString('en-US')} rows` : undefined
 }

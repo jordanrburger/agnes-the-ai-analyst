@@ -16,7 +16,11 @@ import { sectionTabsFor } from '../../bootstrap'
 import { toast } from '../../patterns/toast'
 import { adminTablesApi } from '../../features/admin-tables/api'
 import { AssignDialog } from '../../features/admin-tables/AssignDialog'
-import { RegisterPanel, type RegisterForm } from '../../features/admin-tables/RegisterPanel'
+import {
+  RegisterPanel,
+  registryName,
+  type RegisterForm,
+} from '../../features/admin-tables/RegisterPanel'
 import { editHref, TABLE_COLUMNS } from '../../features/admin-tables/columns'
 import {
   DEFAULT_SORT,
@@ -219,7 +223,7 @@ function AdminTablesRoute() {
     const results = await Promise.allSettled(
       tables.map((t) =>
         client.register({
-          name: t.table,
+          name: registryName(t.table),
           source_type: 'keboola',
           bucket: t.bucket,
           source_table: t.table,
@@ -234,6 +238,14 @@ function AdminTablesRoute() {
         }),
       ),
     )
+    const registered = results.flatMap((r) => (r.status === 'fulfilled' ? [r.value.id] : []))
+    const syncError =
+      registered.length > 0
+        ? await client.sync(registered).then(
+            () => null,
+            (error: unknown) => error,
+          )
+        : null
     setRegisterBusy(false)
     void refresh()
     const failed = results.flatMap((r, i) =>
@@ -242,9 +254,12 @@ function AdminTablesRoute() {
     const done = tables.length - failed.length
     if (failed.length === 0) {
       toast(
-        done === 1
-          ? `Registered “${tables[0]?.table ?? ''}”. Its first sync starts now.`
-          : `Registered ${done} tables. Their first sync starts now.`,
+        syncError
+          ? `Registered ${done === 1 ? `“${tables[0]?.table ?? ''}”` : `${done} tables`}, but the first sync could not start: ${errorText(syncError)} Select ${done === 1 ? 'it' : 'them'} and choose Sync now.`
+          : done === 1
+            ? `Registered “${tables[0]?.table ?? ''}”. Its first sync has started.`
+            : `Registered ${done} tables. Their first sync has started.`,
+        syncError ? 'error' : 'success',
       )
       setRegistering(false)
       return

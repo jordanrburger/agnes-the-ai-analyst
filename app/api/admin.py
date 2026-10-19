@@ -11541,8 +11541,14 @@ class RegisteredTable(BaseModel):
     response_model=RegisteredTable,
     responses={
         200: {"description": "BigQuery row registered + materialized synchronously"},
-        201: {"description": "Non-BigQuery row registered (no post-insert materialize)"},
-        202: {"description": "BigQuery row registered; materialize continues in background"},
+        201: {
+            "model": RegisteredTable,
+            "description": "Non-BigQuery row registered (no post-insert materialize)",
+        },
+        202: {
+            "model": RegisteredTable,
+            "description": "BigQuery row registered; materialize continues in background",
+        },
         409: {"description": "Table id or view name already in use"},
         500: {"description": "BigQuery row registered but post-insert rebuild failed"},
     },
