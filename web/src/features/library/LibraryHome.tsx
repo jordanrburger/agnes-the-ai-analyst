@@ -1,5 +1,4 @@
 import {
-  Fragment,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -9,10 +8,11 @@ import {
   type ReactNode,
   type RefObject,
 } from 'react'
-import { Avatar, Button, ButtonInline, HoverCard, Popover } from '@keboola/design'
+import { Avatar, Button, ButtonInline, Card, HoverCard, Popover } from '@keboola/design'
 import {
   AppLink,
   DebouncedSearchInput,
+  IndexCardLink,
   KindTile,
   ListRow,
   relativeAgo,
@@ -29,7 +29,7 @@ import {
   toneOf,
 } from './columns'
 import { displayName, isOrganizationOwner } from './display'
-import { LibraryOrbit, orbitItems, prefersReducedMotion } from './LibraryOrbit'
+import { LibraryOrbit, orbitItems, prefersReducedMotion, type BrandLogo } from './LibraryOrbit'
 import { tabOfSection } from './state'
 import { isChild, isFolder, IN_STACK, type Entry, type ViewId } from './types'
 
@@ -39,6 +39,7 @@ const CARD_NAMES = 5
 export interface LibraryHomeProps {
   entries: readonly Entry[]
   brand: string
+  logo?: BrandLogo
   q: string | undefined
   searchRef: RefObject<HTMLInputElement | null>
   cardActions: QuietRowActions<Entry>
@@ -75,7 +76,6 @@ export interface LedgerColumn {
   count: number
   of?: number
   label: string
-  lead: string
   noun: string
   items: LedgerItem[]
 }
@@ -110,7 +110,6 @@ export function ledger(entries: readonly Entry[]): LedgerColumn[] {
       view: 'data',
       count: data.length,
       label: data.length === 1 ? 'Data source' : 'Data sources',
-      lead: 'answer from',
       noun: data.length === 1 ? 'data source' : 'data sources',
       items: names(data),
     },
@@ -118,7 +117,6 @@ export function ledger(entries: readonly Entry[]): LedgerColumn[] {
       view: 'files',
       count: files.length,
       label: files.length === 1 ? 'Document' : 'Documents',
-      lead: 'read',
       noun: files.length === 1 ? 'document' : 'documents',
       items: names(files),
     },
@@ -126,7 +124,6 @@ export function ledger(entries: readonly Entry[]): LedgerColumn[] {
       view: 'skills',
       count: skills.length,
       label: skills.length === 1 ? 'Skill on' : 'Skills on',
-      lead: 'follow',
       noun: skills.length === 1 ? 'skill' : 'skills',
       items: names(skills),
     },
@@ -135,7 +132,6 @@ export function ledger(entries: readonly Entry[]): LedgerColumn[] {
       count: ready.length,
       of: connections.length,
       label: 'Tools ready',
-      lead: 'work in',
       noun: ready.length === 1 ? 'tool' : 'tools',
       items: [...ready, ...connections.filter((e) => !ready.includes(e))]
         .slice(0, CARD_NAMES)
@@ -145,7 +141,6 @@ export function ledger(entries: readonly Entry[]): LedgerColumn[] {
       view: 'apps',
       count: apps.length,
       label: apps.length === 1 ? 'App' : 'Apps',
-      lead: 'use',
       noun: apps.length === 1 ? 'app' : 'apps',
       items: names(apps),
     },
@@ -272,7 +267,7 @@ function SummaryCard({
       {c.items.length > 0 && (
         <ul className="library-home__names">
           {c.items.map((item) => (
-            <li key={item.name}>
+            <li key={item.entry?.key ?? item.name}>
               <ResourceChip
                 kind={CHIP_KIND[c.view] ?? 'data'}
                 glyph={item.entry ? glyphOf(item.entry) : undefined}
@@ -359,7 +354,7 @@ interface Shown {
 function useLeaving(
   list: readonly Entry[],
   current: readonly Entry[],
-  onGone: () => void,
+  onGone: (keys: readonly string[], remaining: number) => void,
 ): Shown[] {
   const previous = useRef(list)
   const timers = useRef<number[]>([])
@@ -375,7 +370,10 @@ function useLeaving(
       .filter(({ key }) => !now.has(key))
     previous.current = list
     if (left.length === 0) return
-    gone.current()
+    gone.current(
+      left.map((g) => g.key),
+      list.length,
+    )
     if (prefersReducedMotion()) return
     setLeaving((m) => new Map([...m, ...left.map((g) => [g.key, g.index] as const)]))
     timers.current.push(
@@ -470,6 +468,7 @@ const rise = (i: number) => ({ ['--i' as string]: i })
 export function LibraryHome({
   entries,
   brand,
+  logo,
   q,
   searchRef,
   cardActions,
@@ -485,9 +484,14 @@ export function LibraryHome({
   const columns = ledger(entries)
   const said = columns.filter((c) => c.count > 0)
   const toAdd = useMemo(() => skillsToAdd(entries, 4), [entries])
-  const popular = useLeaving(toAdd, entries, () => {
+  const popular = useLeaving(toAdd, entries, (keys, remaining) => {
     const active = document.activeElement
-    if (!active || active === document.body) picksHead.current?.focus()
+    const inLeaving =
+      active instanceof HTMLElement &&
+      keys.some((key) => active.closest(`[data-pick-key="${CSS.escape(key)}"]`))
+    if (active && active !== document.body && !inLeaving) return
+    if (remaining > 0) picksHead.current?.focus()
+    else searchRef.current?.focus()
   })
   const recent = recentFromTeam(entries, Date.now(), 4)
   const orbit = useMemo(() => orbitItems(entries), [entries])
@@ -511,7 +515,11 @@ export function LibraryHome({
     signIn.length > 0 ? `, ${plural(signIn.length, 'tool', 'tools')} waiting for your sign-in` : ''
   }`
   return (
-    <div className={arrive ? 'library-home library-home--arrive' : 'library-home'}>
+    <div
+      className={['library-home', arrive && 'library-home--arrive', logo && 'library-home--brand']
+        .filter(Boolean)
+        .join(' ')}
+    >
       <div className="library-home__search">
         <DebouncedSearchInput
           q={q}
@@ -551,16 +559,16 @@ export function LibraryHome({
       )}
       <section className="library-home__hero" aria-label="Summary">
         <div className="library-home__lead" style={rise(1)}>
-          <p className="library-home__sentence">
-            {said.length === 0 ? (
-              `You and ${brand} have nothing to work with yet. Add data, documents or skills to get started.`
-            ) : (
-              <>
-                You and {brand} can{' '}
-                {said.map((c, i) => (
-                  <Fragment key={c.view}>
-                    {i === 0 ? '' : i === said.length - 1 ? ' and ' : ', '}
-                    {c.lead}{' '}
+          <h2 className="library-home__title">What {brand} can use</h2>
+          {said.length === 0 ? (
+            <p className="library-home__counts">
+              Nothing yet. Add data, documents or skills to get started.
+            </p>
+          ) : (
+            <p className="library-home__counts">
+              <span className="library-home__counts-row">
+                {said.map((c) => (
+                  <span key={c.view} className="library-home__count">
                     <SummaryPhrase
                       column={c}
                       canHover={canHover}
@@ -574,19 +582,24 @@ export function LibraryHome({
                         <SummaryCard column={c} look={lookOf(c.view)} onOpenEntry={open} go={go} />
                       }
                     />
-                  </Fragment>
+                  </span>
                 ))}
-                .
-              </>
-            )}
-          </p>
+              </span>
+            </p>
+          )}
           {said.length > 0 && (
             <p className="library-home__scope">Each agent uses only what you attach to it.</p>
           )}
         </div>
         {orbit.length > 0 && (
           <div className="library-home__visual" style={rise(2)}>
-            <LibraryOrbit items={orbit} label={orbitLabel} highlight={focusView} />
+            <LibraryOrbit
+              items={orbit}
+              label={orbitLabel}
+              highlight={focusView}
+              brand={brand}
+              logo={logo}
+            />
           </div>
         )}
       </section>
@@ -624,6 +637,7 @@ export function LibraryHome({
                   return (
                     <li
                       key={entry.key}
+                      data-pick-key={entry.key}
                       className={
                         leaving
                           ? 'library-home__pick library-home__pick--leaving'
@@ -631,31 +645,30 @@ export function LibraryHome({
                       }
                       inert={leaving || undefined}
                     >
-                      <span className="library-home__pick-top">
-                        <EntryMark entry={entry} size={32} />
-                        <span className="library-home__row-title">
-                          <AppLink
-                            href={`/library?view=skills&sel=${encodeURIComponent(entry.key)}`}
-                            className="library-home__link"
-                            onClick={open(entry)}
-                          >
-                            {displayName(entry)}
-                          </AppLink>
-                          <span className="library-home__kind">{kindName(entry)}</span>
-                        </span>
-                      </span>
-                      <span className="library-home__row-text">{whatItDoes(entry)}</span>
-                      <span className="library-home__pick-foot">
-                        <span className="library-home__row-meta">
-                          {author ? (
-                            <Avatar user={{ name: author, email: undefined }} size={16} />
-                          ) : null}
-                          <span>{by ? `${by} · ${usage}` : usage}</span>
-                        </span>
-                        <span data-row-activate-ignore="true">
-                          {cardActions.quick?.(entry, 'cards')}
-                        </span>
-                      </span>
+                      <Card bordered padding="medium" className="library-home__pick-card">
+                        <IndexCardLink
+                          href={`/library?view=skills&sel=${encodeURIComponent(entry.key)}`}
+                          onActivate={() => onDetails(entry)}
+                          title={
+                            <span className="library-home__pick-top">
+                              <EntryMark entry={entry} size={32} />
+                              <span>{displayName(entry)}</span>
+                            </span>
+                          }
+                          description={whatItDoes(entry)}
+                          detail={
+                            <span className="library-home__row-meta">
+                              {author ? (
+                                <Avatar user={{ name: author, email: undefined }} size={16} />
+                              ) : null}
+                              <span>
+                                {[kindName(entry), by, usage].filter(Boolean).join(' · ')}
+                              </span>
+                            </span>
+                          }
+                          actions={cardActions.quick?.(entry, 'cards')}
+                        />
+                      </Card>
                     </li>
                   )
                 })}

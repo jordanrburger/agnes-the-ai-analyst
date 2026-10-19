@@ -26,6 +26,7 @@ from __future__ import annotations
 
 from src.corporate_memory.scope import MemoryReader
 
+import base64
 import ipaddress
 import json
 import logging
@@ -61,6 +62,8 @@ from app.instance_config import (
     get_contribute_skill_enabled,
     get_instance_brand,
     get_instance_brand_short,
+    get_instance_logo_mark_svg,
+    get_instance_logo_svg,
     get_instance_name,
     get_instance_support,
     get_instance_theme,
@@ -1244,6 +1247,14 @@ def support_parts() -> list[dict[str, str | None]]:
     return [part for part in parts if part["text"]]
 
 
+def _instance_logo() -> dict[str, Any]:
+    if not get_instance_logo_svg():
+        return {}
+    mark = get_instance_logo_mark_svg()
+    src = f"data:image/svg+xml;base64,{base64.b64encode(mark.encode()).decode()}" if mark else None
+    return {"logo": {"mark_src": src}}
+
+
 def build_bootstrap(
     user: dict | None,
     csrf_token: str,
@@ -1269,6 +1280,7 @@ def build_bootstrap(
             "brand": get_instance_brand(),
             "brand_short": get_instance_brand_short(),
             "support": support_parts(),
+            **_instance_logo(),
         },
         "route": route.path,
         "routes": [_route_entry(r, siblings or {}) for r in routes],

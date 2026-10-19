@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { entry, SECTION } from './fixtures'
-import { orbitItems, placeKeys } from './LibraryOrbit'
+import { brandInitial, orbitItems, placeKeys } from './LibraryOrbit'
 
 const file = (id: string) => entry(id)
 
@@ -56,5 +56,10 @@ describe('library orbit', () => {
     expect(out.get('c')).toEqual({ ring: 0, angle: Math.PI / 2 })
     expect(out.get('new')?.ring).toBe(1)
     expect(out.get('new')?.angle).toBeCloseTo(1 + Math.PI)
+  })
+
+  it("shows a branded instance's initial when it has no mark of its own", () => {
+    expect(brandInitial('  acme analyst')).toBe('A')
+    expect(brandInitial('')).toBe('A')
   })
 })

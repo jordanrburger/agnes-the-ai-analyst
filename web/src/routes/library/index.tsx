@@ -18,6 +18,7 @@ function LibraryRoute() {
     search,
     user: { id: bootstrap.user.id ?? '', isAdmin: bootstrap.user.is_admin },
     brand: bootstrap.instance.brand_short ?? bootstrap.instance.brand,
+    logo: bootstrap.instance.logo,
     instanceName: bootstrap.instance.name,
     onSearch: (next) =>
       void navigate({

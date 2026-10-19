@@ -17,6 +17,36 @@ const RINGS = [
 const ASPECT = 1.55
 const ORDER: ViewId[] = ['skills', 'data', 'connections', 'files', 'apps']
 
+export interface BrandLogo {
+  mark_src: string | null
+}
+
+export function brandInitial(brand: string): string {
+  return (brand.trim()[0] ?? 'A').toUpperCase()
+}
+
+function OrbitCenter({ brand, logo }: { brand: string; logo?: BrandLogo }) {
+  if (!logo)
+    return (
+      <img
+        className="library-orbit__orb"
+        src={AGNES_ORB_LARGE}
+        alt=""
+        aria-hidden
+        decoding="async"
+      />
+    )
+  return (
+    <span className="library-orbit__core" aria-hidden>
+      {logo.mark_src ? (
+        <img className="library-orbit__core-mark" src={logo.mark_src} alt="" decoding="async" />
+      ) : (
+        <span className="library-orbit__core-initial">{brandInitial(brand)}</span>
+      )}
+    </span>
+  )
+}
+
 export interface OrbitItem {
   entry: Entry
   waiting: boolean
@@ -125,10 +155,14 @@ export function LibraryOrbit({
   items,
   label,
   highlight = null,
+  brand,
+  logo,
 }: {
   items: readonly OrbitItem[]
   label: string
   highlight?: ViewId | null
+  brand: string
+  logo?: BrandLogo
 }) {
   const root = useRef<HTMLDivElement>(null)
   const placements = useRef(new Map<string, Placement>())
@@ -261,13 +295,7 @@ export function LibraryOrbit({
         ))}
       </svg>
       <span className="library-orbit__halo" aria-hidden />
-      <img
-        className="library-orbit__orb"
-        src={AGNES_ORB_LARGE}
-        alt=""
-        aria-hidden
-        decoding="async"
-      />
+      <OrbitCenter brand={brand} logo={logo} />
       {items.map(({ entry, waiting }) => (
         <span
           key={entry.key}
