@@ -1339,7 +1339,15 @@ def test_an_unknown_proposal_is_not_found(api, requested_checks):
 
 def test_a_spent_check_budget_saves_the_edit_and_leaves_the_run_for_when_it_resets(api, requested_checks, monkeypatch):
     monkeypatch.setattr("src.corporate_memory.review.get_memory_config", lambda: {"check_daily_budget_usd": 5.0})
-    monkeypatch.setattr("src.corporate_memory.review.budget_left", lambda config: 0.0)
+
+    class _Spent:
+        def __init__(self, config):
+            pass
+
+        def has_room(self):
+            return False
+
+    monkeypatch.setattr("src.corporate_memory.review.CheckBudget", _Spent)
     proposal = api["propose"]()
     response = api["client"].put(_edit_url(proposal["id"]), json=_edit_body(), headers=api["admin"])
     assert response.status_code == 200

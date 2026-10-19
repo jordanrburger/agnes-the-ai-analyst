@@ -11,7 +11,7 @@ from sqlalchemy.engine import Connection
 from app.instance_config import get_memory_config
 from src.corporate_memory.check_adoption import adopt_checks
 from src.corporate_memory.check_actor import CHECK_RUNNER_ACTOR
-from src.corporate_memory.check_budget import budget_left
+from src.corporate_memory.check_budget import CheckBudget, budget_usd
 from src.corporate_memory.checks import request_item_rechecks, request_memory_checks
 from src.corporate_memory.payload import edited_fields, merged_payload
 from src.corporate_memory.policy import policy_decision as decide_policy
@@ -264,7 +264,7 @@ def _same_statement(left: Any, right: Any) -> bool:
 
 def _checks_request_outcome(proposal_id: str) -> str:
     config = get_memory_config()
-    if config is not None and float(config.get("check_daily_budget_usd") or 0.0) > 0 and budget_left(config) <= 0:
+    if config is not None and budget_usd(config) > 0 and not CheckBudget(config).has_room():
         return CHECKS_BUDGET_SPENT
     queued = request_memory_checks([proposal_id]).get("status") == "queued"
     return CHECKS_QUEUED if queued else CHECKS_WAITING
