@@ -2873,7 +2873,7 @@
       var fired = scheduleLastHtml(s);
       var cadence = scheduleCadenceText(s);
       var shown = (s.enabled ? '' : 'Paused · ') + (cadence || s.schedule);
-      var tip = s.schedule + (cadence ? ' · times in your time zone' + zoneText() : '');
+      var tip = s.schedule + (cadence ? (s.timezone ? ' · times in ' + s.timezone : ' · times in your time zone' + zoneText()) : '');
       return '<div class="ag-row' + (s.enabled ? '' : ' ag-row--sch-off') + '">' +
         '<div class="ag-row-body">' +
           '<div class="ag-row-name">' + esc(s.name) +
