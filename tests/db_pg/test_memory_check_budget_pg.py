@@ -110,7 +110,6 @@ def test_spend_counts_only_todays_check_purposes(ledger, now):
         ]
     )
     assert check_budget.spent_today(now) == pytest.approx(0.5)
-    assert check_budget.budget_left({"check_daily_budget_usd": 2.0}, now=now) == pytest.approx(1.5)
 
 
 def test_spend_counts_an_unlabelled_completion_of_a_check_session_once(ledger, check_session, now):
@@ -133,28 +132,21 @@ def test_spend_counts_an_unlabelled_completion_of_a_check_session_once(ledger, c
     assert check_budget.spent_today(now) == pytest.approx(0.5)
 
 
-def test_budget_left_is_never_negative(ledger, now):
+def test_no_check_has_room_when_the_budget_is_zero(ledger, now):
     from src.corporate_memory import check_budget
 
-    ledger.insert_batch([_row(workload="corporate_memory", purpose="memory_check_run", created_at=now, cost=3)])
-    assert check_budget.budget_left({"check_daily_budget_usd": 1.0}, now=now) == 0.0
+    assert not check_budget.CheckBudget({"check_daily_budget_usd": 0}).has_room()
+    assert not check_budget.CheckBudget({}).has_room()
 
 
-def test_budget_left_is_zero_when_the_budget_is_zero(ledger, now):
-    from src.corporate_memory import check_budget
-
-    assert check_budget.budget_left({"check_daily_budget_usd": 0}, now=now) == 0.0
-    assert check_budget.budget_left({}, now=now) == 0.0
-
-
-def test_budget_left_is_zero_when_the_ledger_cannot_be_read(monkeypatch, now):
+def test_no_check_has_room_when_the_ledger_cannot_be_read(monkeypatch, now):
     from src.corporate_memory import check_budget
 
     def boom(**_):
         raise RuntimeError("db down")
 
     monkeypatch.setattr(check_budget, "_cost_since", boom)
-    assert check_budget.budget_left({"check_daily_budget_usd": 5.0}, now=now) == 0.0
+    assert not check_budget.CheckBudget({"check_daily_budget_usd": 5.0}).has_room()
 
 
 def test_concurrent_attempts_reserve_atomically_and_hold_until_the_ledger_catches_up(ledger, monkeypatch):

@@ -49,17 +49,6 @@ def budget_usd(config: Mapping) -> float:
     return float(config.get("check_daily_budget_usd") or 0.0)
 
 
-def budget_left(config: Mapping, now: datetime | None = None) -> float:
-    budget = budget_usd(config)
-    if budget <= 0:
-        return 0.0
-    try:
-        return max(0.0, budget - spent_today(now))
-    except Exception:
-        logger.exception("memory checks: ledger unreadable; treating the budget as spent")
-        return 0.0
-
-
 def attempt_estimate(now: datetime) -> float:
     from src.repositories import llm_calls_repo
 

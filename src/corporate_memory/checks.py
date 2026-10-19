@@ -79,8 +79,10 @@ def requeue_budget_waiting(limit: int) -> list[str]:
 
 
 def check_waits(proposal_ids: Sequence[str], config: Mapping, now: datetime) -> dict[str, dict]:
-    from src.corporate_memory.check_budget import CheckBudget, next_reset
+    from src.corporate_memory.check_budget import CheckBudget, budget_usd, next_reset
 
+    if budget_usd(config) <= 0:
+        return {}
     wanted = set(proposal_ids)
     queue = check_queue()
     if not wanted.intersection(row["id"] for row in queue):

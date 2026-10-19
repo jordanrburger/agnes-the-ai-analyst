@@ -689,14 +689,20 @@ def evaluate_proposal(
         return _finish(evaluation, proposal_id, REASON_DIRECTIVE)
     if check_audience(proposal.get("payload") or {}, domain_ids=runner_domain_ids()) is None:
         return _finish(evaluation, proposal_id, "audience_not_checkable")
-    if not budget.has_room():
-        return _exhaust(evaluation, proposal_id)
     if _time_left(deadline) < ATTEMPT_MARGIN_S:
         return PAUSED
     try:
-        checks = _ensure_checks(
-            proposal, evaluation, extractor, catalog, runs_per_check=int(evaluation["runs_per_arm"]), deadline=deadline
-        )
+        with budget.attempt() as granted:
+            if not granted:
+                return _exhaust(evaluation, proposal_id)
+            checks = _ensure_checks(
+                proposal,
+                evaluation,
+                extractor,
+                catalog,
+                runs_per_check=int(evaluation["runs_per_arm"]),
+                deadline=deadline,
+            )
     except (LLMRateLimitError, LLMTimeoutError) as exc:
         logger.info("memory checks: drafting for %s paused by a transient model error: %s", proposal_id, exc)
         return STALLED

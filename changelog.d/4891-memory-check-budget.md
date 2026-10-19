@@ -1,11 +1,13 @@
 ### Fixed
 - **Memory checks no longer spend past the daily check budget.** Every check
-  attempt now reserves its expected cost before it starts, counting attempts
+  attempt and every drafting call now reserves the cost of the dearest recent
+  attempt before it starts, counting attempts
   still running and those whose cost has not reached the ledger yet, so
   parallel attempts can no longer each see room in the budget and overrun it
   together. A check that would cross the budget waits for the next UTC day.
 - **Proposals stopped by the check budget are checked again on their own.**
-  After the budget resets they are re-queued oldest first (up to three times),
+  After the budget resets they are re-queued oldest first (until their checks
+  have started three times),
   instead of waiting until someone re-runs them. A proposal waiting on the
   budget shows its place in the queue and when its checks run.
 
