@@ -498,3 +498,37 @@ def test_the_questions_of_a_task_are_capped(world, monkeypatch):
     with pytest.raises(TaskRefusal) as capped:
         _ask(next_run)
     assert capped.value.code == "question_limit_reached"
+
+
+def _close_with_engine_error(world, run_id):
+    from app.chat.agent_run_close import close_agent_run_for_job
+    from app.worker.kinds import TURN_FAILED_ERROR_PREFIX
+
+    job_id = f"job_{uuid.uuid4().hex[:12]}"
+    _run(world, "UPDATE agent_runs SET job_id = :j, status = 'running' WHERE id = :r", j=job_id, r=run_id)
+    error = TURN_FAILED_ERROR_PREFIX + '{"code": "engine_error", "message": "engine failed", "usage": {}}'
+    close_agent_run_for_job({"id": job_id, "kind": "agent_response", "payload_json": {}}, "failed", error=error)
+    return world.runs.get(run_id)
+
+
+def test_a_run_yielded_on_a_question_is_not_recorded_as_failed(world):
+    run_id, task = _hold(world)
+    assert _add_contact(world).status_code == 200
+    _ask(run_id)
+
+    row = _close_with_engine_error(world, run_id)
+
+    assert row["status"] == "succeeded"
+    assert row["report_kind"] == "question"
+    assert row["error_code"] is None
+    assert _task_state(world, task["task_id"]) == "waiting_for_answer"
+
+
+def test_a_run_that_did_not_yield_still_fails_on_an_engine_error(world):
+    run_id, _task = _hold(world)
+
+    row = _close_with_engine_error(world, run_id)
+
+    assert row["status"] == "failed"
+    assert row["error_code"] == "engine_error"
+    assert row["report_kind"] == "problem"

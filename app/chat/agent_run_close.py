@@ -230,6 +230,23 @@ def notify_after_run_close(job_id: str, run_status: str | None) -> None:
         logger.warning("agent run notify failed for job %s (non-fatal)", job_id, exc_info=True)
 
 
+YIELD_FENCED_ERROR_CODES = frozenset({"engine_error", "turn_failed", "no_answer", "task_yielded"})
+
+
+def _yielded_on_ask(job_id: Any) -> bool:
+    try:
+        from src.repositories import agent_runs_repo, agent_tasks_repo, use_pg
+
+        if not job_id or not use_pg():
+            return False
+        run = agent_runs_repo().get_by_job_id(str(job_id))
+        held = agent_tasks_repo().task_for_run(str(run["id"])) if run else None
+        return held is not None and held["link"]["yielded_at"] is not None and held["link"]["yield_kind"] == "ask"
+    except Exception:
+        logger.warning("could not tell whether the run of job %s yielded (non-fatal)", job_id, exc_info=True)
+        return False
+
+
 def run_close_terms(
     job: dict, status: str, *, result: dict | None = None, error: str | None = None
 ) -> tuple[str, dict[str, Any]] | None:
@@ -288,6 +305,14 @@ def run_close_terms(
         error_code = str(turn_error.get("kind") or "turn_failed")
         error_message = str(turn_error.get("message") or error_code)
 
+    yielded_on_ask = (
+        run_status == "failed" and error_code in YIELD_FENCED_ERROR_CODES and _yielded_on_ask(job.get("id"))
+    )
+    if yielded_on_ask:
+        run_status = "succeeded"
+        error_code = None
+        error_message = None
+
     outcome = result.get("parsed") if run_status == "succeeded" else None
 
     from src.agent_runs import failure_attention_reason, unattended_denial_outcome, unattended_denied_tool
@@ -306,9 +331,10 @@ def run_close_terms(
     answer_text = answer if isinstance(answer, str) else None
     unredacted_summary = summarize_answer(strip_run_report_block(answer_text) if answer_text else answer)
     summary = None if private else unredacted_summary
-    report_kind, headline = report_for(
-        run_status, unredacted_summary, extract_run_report(answer_text) if run_status == "succeeded" else None
-    )
+    reported = extract_run_report(answer_text) if run_status == "succeeded" else None
+    if yielded_on_ask:
+        reported = {**(reported or {}), "kind": "question"}
+    report_kind, headline = report_for(run_status, unredacted_summary, reported)
     return run_status, {
         "summary": summary,
         "report_kind": report_kind,
