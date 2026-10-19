@@ -1980,7 +1980,13 @@ the chat surfaces to gateway-role upstreams:
 The reference `deploy/caddy/Caddyfile.mtier` implements this rule: a
 path-matcher-scoped `reverse_proxy` to the `gateway` upstream placed
 *before* the `api1`/`api2` catch-all (Caddy evaluates same-name directives
-in order of appearance). Slack webhooks that land on an api replica anyway
+in order of appearance). The shipped `Caddyfile` carries the same rule
+behind two environment variables the `caddy` compose service passes through
+from `.env`: `AGNES_GATEWAY_UPSTREAM` for the four gateway surfaces and
+`AGNES_API_UPSTREAM` for everything else, both defaulting to `app:8000`, so a
+single-process deployment is unchanged and a deployment that runs a
+`gateway` and an `api` service sets `AGNES_GATEWAY_UPSTREAM=gateway:8000`
+and `AGNES_API_UPSTREAM=api:8000` without forking the Caddyfile. Slack webhooks that land on an api replica anyway
 do not crash: the handlers detect the missing `ChatManager` and degrade to
 a **thin-producer** path — resolve/create the session row, enforce the
 same sender limits, persist the user message, and publish it to the

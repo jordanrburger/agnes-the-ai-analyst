@@ -42,6 +42,20 @@ def test_handle_errors_serves_static_html_maintenance_page_not_hard_503():
     assert "respond 503 {" in text
 
 
+def test_main_caddyfile_routes_gateway_surfaces_before_the_catch_all():
+    text = (Path(__file__).resolve().parent.parent / "Caddyfile").read_text()
+    gateway = text.index(
+        "@gateway path /api/chat/* /api/notifications/ws /api/slack/* /api/v1/chat-channel-threads/*/messages"
+    )
+    gateway_proxy = text.index("reverse_proxy @gateway {$AGNES_GATEWAY_UPSTREAM:app:8000} {", gateway)
+    catch_all = text.index("reverse_proxy {$AGNES_API_UPSTREAM:app:8000} {", gateway_proxy)
+    assert gateway < gateway_proxy < catch_all
+    assert "reverse_proxy app:8000" not in text
+    compose = (Path(__file__).resolve().parent.parent / "docker-compose.yml").read_text()
+    assert "AGNES_GATEWAY_UPSTREAM=${AGNES_GATEWAY_UPSTREAM:-app:8000}" in compose
+    assert "AGNES_API_UPSTREAM=${AGNES_API_UPSTREAM:-app:8000}" in compose
+
+
 def test_gateway_and_api_reverse_proxy_rules_untouched():
     text = _text()
     assert "reverse_proxy @gateway gateway:8000" in text

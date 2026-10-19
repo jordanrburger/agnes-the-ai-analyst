@@ -1,0 +1,2 @@
+### Added
+- **The shipped Caddyfile can front a split `gateway` / `api` topology without a fork.** `AGNES_GATEWAY_UPSTREAM` routes the chat WebSockets, the notifications WebSocket, the Slack webhooks and Chat Channel thread posts; `AGNES_API_UPSTREAM` takes everything else. Both default to `app:8000`, so a single-process deployment is unchanged. See `docs/DEPLOYMENT.md` → *Load-balancer routing rule*.
