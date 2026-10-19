@@ -24656,6 +24656,13 @@
             "title": "Contacts",
             "type": "array"
           },
+          "earlier_questions": {
+            "items": {
+              "$ref": "#/components/schemas/TaskQuestion"
+            },
+            "title": "Earlier Questions",
+            "type": "array"
+          },
           "failures": {
             "title": "Failures",
             "type": "integer"

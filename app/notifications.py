@@ -89,7 +89,6 @@ NEEDS_YOU_KINDS: frozenset[str] = frozenset(
         "agent_schedule_attention",
         "agent_task_failed",
         "agent_question",
-        "agent_question_expired",
         "agent_share_declined",
         "template_share_declined",
         "artifact_expiry",

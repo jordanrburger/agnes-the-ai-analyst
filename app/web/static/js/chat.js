@@ -5045,10 +5045,14 @@ async function _questionSubmit(el, q) {
       body: JSON.stringify({ text }),
     });
     q.writing = false;
-    if (result.status === "accepted") q.state = "answered";
-    else if (result.status === "late") q.answeredLate = true;
-    else if (result.reason === "question_cancelled") q.state = "cancelled";
-    else q.state = "answered";
+    if (result.status === "late") {
+      q.state = "expired";
+      q.answeredLate = true;
+    } else if (result.reason === "question_cancelled") {
+      q.state = "cancelled";
+    } else {
+      q.state = "answered";
+    }
   } catch (err) {
     q.error = _QUESTION_FAILURES[err && err.code] || "Something went wrong. Try again.";
   }

@@ -49,18 +49,18 @@ def question_for_run_on(conn: Connection, run_id: str) -> dict[str, Any] | None:
     return _row(row)
 
 
-def latest_for_task_on(conn: Connection, task_id: str) -> dict[str, Any] | None:
-    row = (
+def all_for_task_on(conn: Connection, task_id: str, *, limit: int = 20) -> list[dict[str, Any]]:
+    rows = (
         conn.execute(
             sa.text(
-                f"SELECT {_COLUMNS} FROM agent_questions WHERE task_id = :t ORDER BY asked_at DESC, id DESC LIMIT 1"
+                f"SELECT {_COLUMNS} FROM agent_questions WHERE task_id = :t ORDER BY asked_at ASC, id ASC LIMIT :n"
             ),
-            {"t": task_id},
+            {"t": task_id, "n": int(limit)},
         )
         .mappings()
-        .first()
+        .all()
     )
-    return _row(row)
+    return [dict(r) for r in rows]
 
 
 def count_for_task_on(conn: Connection, task_id: str) -> int:
@@ -232,10 +232,6 @@ class AgentQuestionsPgRepository:
     def get(self, question_id: str) -> dict[str, Any] | None:
         with self._engine.connect() as conn:
             return question_on(conn, question_id)
-
-    def latest_for_task(self, task_id: str) -> dict[str, Any] | None:
-        with self._engine.connect() as conn:
-            return latest_for_task_on(conn, task_id)
 
     def list_contacts(self, agent_id: str) -> list[dict[str, Any]]:
         with self._engine.connect() as conn:

@@ -271,14 +271,12 @@ def test_a_late_answer_is_not_lost_when_the_owner_has_closed_the_topic(world):
 
     assert _answer(world, question_id, "Late and the topic is closed").json()["status"] == "late"
     assert _scalar(world, "SELECT late_answer_text FROM agent_questions WHERE id = :i", i=question_id)
-    assert (
-        _scalar(
-            world,
-            "SELECT count(*) FROM notifications WHERE user_id = :u AND kind = 'agent_question_late_answer'",
-            u=OWNER_ID,
-        )
-        == 1
+    notice = _scalar(
+        world,
+        "SELECT body FROM notifications WHERE user_id = :u AND kind = 'agent_question_late_answer'",
+        u=OWNER_ID,
     )
+    assert "Late and the topic is closed" in notice
 
 
 def test_the_reminder_fires_once_and_expiry_escalates_and_lets_the_task_continue(world):
@@ -402,6 +400,24 @@ def test_a_run_that_asked_is_refused_at_the_token_and_cannot_ask_or_deliver_agai
     assert resolve_token_to_user(None, token)[1] != "task_yielded"
 
 
+def test_a_resumed_run_keeps_every_answer_collected_so_far(world):
+    from src.agent_tasks.commands import continue_task
+
+    first_run, task, first_id = _asked(world)
+    assert _answer(world, first_id, "Pro plan").json()["status"] == "accepted"
+    second_run = _open_run(world)
+    resumed = continue_task(run_id=second_run, caller_user_id=OWNER_ID, subject_id="customer:1", label="Acme")
+    assert resumed["bound"] is True and resumed["question"]["answer"] == "Pro plan"
+    second_id = _ask(second_run, question="Who signed?")["question_id"]
+    assert _answer(world, second_id, "The CFO").json()["status"] == "accepted"
+
+    third_run = _open_run(world)
+    view = continue_task(run_id=third_run, caller_user_id=OWNER_ID, subject_id="customer:1", label="Acme")
+    assert view["question"]["answer"] == "The CFO"
+    assert [q["answer"] for q in view["earlier_questions"]] == ["Pro plan"]
+    assert first_run != second_run and task["task_id"] == view["task_id"]
+
+
 def test_cancelling_the_task_withdraws_its_open_question(world):
     from src.agent_tasks.commands import cancel_task
 
@@ -410,6 +426,15 @@ def test_cancelling_the_task_withdraws_its_open_question(world):
 
     assert _question_state(world, question_id) == "cancelled"
     assert _answer(world, question_id).json() == {"status": "ignored", "reason": "question_cancelled"}
+    assert (
+        _scalar(
+            world,
+            "SELECT resolved_at IS NOT NULL FROM notifications WHERE user_id = :u AND event_key = :k",
+            u=CSM_ID,
+            k=f"question:{question_id}",
+        )
+        is True
+    )
 
 
 def test_cli_contacts_and_answering(world, cli_client_both, monkeypatch):

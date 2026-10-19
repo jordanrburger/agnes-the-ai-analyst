@@ -102,6 +102,7 @@ class ContinueTaskOut(BaseModel):
     history: list[TaskHistoryItem]
     contacts: list[TaskContact] = Field(default_factory=list)
     question: TaskQuestion | None = None
+    earlier_questions: list[TaskQuestion] = Field(default_factory=list)
     message: str
 
 

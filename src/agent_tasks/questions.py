@@ -166,12 +166,15 @@ def question_view(question: dict[str, Any], *, asked_of: str | None = None) -> d
     return view
 
 
-def latest_question_view(conn: Any, task_id: str) -> dict[str, Any] | None:
-    question = qstore.latest_for_task_on(conn, task_id)
-    if question is None:
-        return None
-    addressee = store.user_email_on(conn, question["addressee_user_id"])
-    return question_view(question, asked_of=addressee)
+def task_question_views(conn: Any, task_id: str) -> list[dict[str, Any]]:
+    emails: dict[str, str | None] = {}
+    views = []
+    for question in qstore.all_for_task_on(conn, task_id):
+        user_id = str(question["addressee_user_id"])
+        if user_id not in emails:
+            emails[user_id] = store.user_email_on(conn, user_id)
+        views.append(question_view(question, asked_of=emails[user_id]))
+    return views
 
 
 def _card_text(agent_name: str, question: str, tried: str) -> str:
@@ -442,7 +445,7 @@ def answer_question(question_id: str, user_id: str, text: str) -> dict[str, Any]
             )
             outcome = {"status": "late"}
             if not shown:
-                owner_notice = _late_answer_inbox(conn, task, question, label)
+                owner_notice = _late_answer_inbox(conn, task, question, label, answer)
         elif question["state"] == "cancelled":
             outcome = {"status": "ignored", "reason": "question_cancelled"}
     if outcome["status"] == "accepted":
@@ -461,7 +464,9 @@ def answer_question(question_id: str, user_id: str, text: str) -> dict[str, Any]
     return outcome
 
 
-def _late_answer_inbox(conn: Any, task: dict[str, Any], question: dict[str, Any], label: str) -> dict[str, Any]:
+def _late_answer_inbox(
+    conn: Any, task: dict[str, Any], question: dict[str, Any], label: str, answer: str
+) -> dict[str, Any]:
     from app.chat.agent_notify import link_for
     from src.repositories import notifications_inbox_repo
 
@@ -474,7 +479,7 @@ def _late_answer_inbox(conn: Any, task: dict[str, Any], question: dict[str, Any]
         kind=KIND_LATE,
         title=title,
         event_key=event_key,
-        body=str(question["question_text"])[:INBOX_BODY_MAX_CHARS],
+        body=f"Question: {str(question['question_text'])[:INBOX_BODY_MAX_CHARS]}\n\nAnswer: {answer}",
         url=url,
         target_type=TARGET_TYPE,
         target_id=question["id"],

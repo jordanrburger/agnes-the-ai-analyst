@@ -40947,6 +40947,8 @@ export interface components {
             bound: boolean;
             /** Contacts */
             contacts?: components["schemas"]["TaskContact"][];
+            /** Earlier Questions */
+            earlier_questions?: components["schemas"]["TaskQuestion"][];
             /** Failures */
             failures: number;
             /** History */

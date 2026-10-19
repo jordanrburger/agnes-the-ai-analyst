@@ -217,10 +217,21 @@ def finish_on(
     )
     finished = bool(res.rowcount)
     if finished:
-        conn.execute(
-            sa.text("UPDATE agent_questions SET state = 'cancelled' WHERE task_id = :id AND state = 'open'"),
-            {"id": task_id},
-        )
+        withdrawn = [
+            r[0]
+            for r in conn.execute(
+                sa.text(
+                    "UPDATE agent_questions SET state = 'cancelled' WHERE task_id = :id AND state = 'open' RETURNING id"
+                ),
+                {"id": task_id},
+            )
+        ]
+        if withdrawn:
+            from src.repositories import notifications_inbox_repo
+
+            notifications_inbox_repo().resolve_targets_on(
+                conn, "agent_question", "agent_question", withdrawn, resolution="Withdrawn"
+            )
     return finished
 
 
