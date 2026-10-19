@@ -21,11 +21,7 @@ export function DecisionResultDialog({ report, onClose }: DecisionResultDialogPr
     <DialogShell
       open={report !== null}
       title={`${done} of ${report?.outcomes.length ?? 0} proposals ${past.toLowerCase()}`}
-      body={
-        done > 0
-          ? `${past} ${done}. The ones below were not, and stay selected so you can open them.`
-          : 'None of them was changed. They stay selected so you can open them.'
-      }
+      body={done > 0 ? `${past} ${done}. These were not:` : 'None of them was changed:'}
       onDismiss={onClose}
       actions={
         <Button type="button" variant="secondary" onClick={onClose}>

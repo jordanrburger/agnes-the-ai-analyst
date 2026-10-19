@@ -27,10 +27,10 @@ export function BulkApproveDialog({
       open={open}
       title={`Approve ${total} ${total === 1 ? 'proposal' : 'proposals'}?`}
       body={
-        <>
+        <div className="tw:flex tw:flex-col tw:gap-2">
           <p>{changeSummary(proposals)}</p>
           {warnings && <p>{`Check first: ${warnings}`}</p>}
-        </>
+        </div>
       }
       confirmLabel={warnings ? `Approve ${total} anyway` : `Approve ${total}`}
       busyLabel={
