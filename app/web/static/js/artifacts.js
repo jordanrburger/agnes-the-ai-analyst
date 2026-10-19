@@ -1448,6 +1448,11 @@
             + (saved.length ? " Already saved: " + saved.join(", ") + "." : ""));
         }
         setBusy(saveBtn, true, "Saving…");
+        const locked = Array.prototype.filter.call(
+          panel.querySelectorAll("input, select, button"),
+          function (el) { return el !== saveBtn && !el.disabled; }
+        );
+        locked.forEach(function (el) { el.disabled = true; });
         try {
           const rules = {};
           if (commentsOpenBox && commentsOpenBox.checked !== initial.commentsOpen) rules.comments_open = commentsOpenBox.checked;
@@ -1516,6 +1521,7 @@
         } catch (e) {
           fail("access", e && e.message ? e.message : String(e));
         } finally {
+          locked.forEach(function (el) { el.disabled = false; });
           setBusy(saveBtn, false, "Save access");
         }
       });
