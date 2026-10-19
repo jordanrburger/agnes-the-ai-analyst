@@ -34,6 +34,9 @@ import asyncio
 import base64
 import logging
 import os
+import shutil
+import subprocess
+from dataclasses import dataclass
 from pathlib import Path
 from typing import AsyncIterator, Optional
 
@@ -195,67 +198,75 @@ async def _drain_stderr(stderr: asyncio.StreamReader, chunks: list[bytes]) -> No
         chunks.append(chunk)
 
 
+@dataclass
+class _Child:
+    proc: subprocess.Popen[bytes]
+    stdout: asyncio.StreamReader
+    stderr: asyncio.StreamReader
+    transports: tuple[asyncio.BaseTransport, ...]
+
+
+def _command() -> list[str]:
+    executable, *args = _GIT_HTTP_BACKEND
+    return [shutil.which(executable) or executable, *args]
+
+
+def _start(env: dict) -> subprocess.Popen[bytes]:
+    return subprocess.Popen(_command(), env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+
+
+async def _spawn(env: dict) -> _Child:
+    loop = asyncio.get_running_loop()
+    proc = _start(env)
+    assert proc.stdout is not None and proc.stderr is not None
+    stdout, stderr = asyncio.StreamReader(), asyncio.StreamReader()
+    out_transport, _ = await loop.connect_read_pipe(lambda: asyncio.StreamReaderProtocol(stdout), proc.stdout)
+    err_transport, _ = await loop.connect_read_pipe(lambda: asyncio.StreamReaderProtocol(stderr), proc.stderr)
+    return _Child(proc, stdout, stderr, (out_transport, err_transport))
+
+
+def _feed_stdin(proc: subprocess.Popen[bytes], body: bytes) -> None:
+    assert proc.stdin is not None
+    if body:
+        try:
+            proc.stdin.write(body)
+            proc.stdin.flush()
+        except (OSError, ValueError, RuntimeError) as exc:
+            logger.warning(
+                "git http-backend stopped reading stdin before the request body was fully written: %s",
+                exc,
+            )
+    try:
+        proc.stdin.close()
+    except (OSError, ValueError, RuntimeError):
+        pass
+
+
+async def _reap(child: _Child) -> None:
+    if child.proc.poll() is None:
+        child.proc.kill()
+    await asyncio.to_thread(child.proc.wait)
+    for transport in child.transports:
+        transport.close()
+
+
 async def _run_git_http_backend(env: dict, body: bytes) -> tuple[int, list[tuple[str, str]], AsyncIterator[bytes]]:
     """Run `git http-backend` as a subprocess, feed it *body* on stdin, and
-    return (status_code, headers, body_stream). The GIL is not held by the
-    parent process during pack generation — the heavy lifting happens in a
-    real OS child process."""
-    proc = await asyncio.create_subprocess_exec(
-        *_GIT_HTTP_BACKEND,
-        env=env,
-        stdin=asyncio.subprocess.PIPE,
-        stdout=asyncio.subprocess.PIPE,
-        stderr=asyncio.subprocess.PIPE,
-    )
-    assert proc.stdin is not None and proc.stdout is not None and proc.stderr is not None
+    return (status_code, headers, body_stream). The child is started with
+    posix_spawn (or vfork) through `subprocess.Popen`, never with the event
+    loop's own fork, so the parent's page tables are not copied; the GIL is
+    not held during pack generation, which happens in the child."""
+    child = await _spawn(env)
+    proc = child.proc
 
-    # Start draining stderr immediately, concurrently with everything below —
-    # see `_drain_stderr` for why this must not happen sequentially after
-    # stdout EOF / process exit.
     stderr_chunks: list[bytes] = []
-    stderr_task = asyncio.ensure_future(_drain_stderr(proc.stderr, stderr_chunks))
+    stderr_task = asyncio.ensure_future(_drain_stderr(child.stderr, stderr_chunks))
 
     try:
-        # Feed the request body. The child can exit — or close its stdin —
-        # before reading any of it: `git http-backend` never reads stdin for
-        # an `info/refs` GET, and a child that dies on a bad env loses the
-        # race against this write. On uvloop that surfaces as
-        # `RuntimeError: unable to perform operation on <WriteUnixTransport
-        # closed=True ...>; the handler is closed`; on vanilla asyncio as
-        # BrokenPipeError/ConnectionResetError out of `drain()`. None of
-        # those are fatal by themselves — the child may have already written
-        # its full response, and a genuine crash is diagnosed below by the
-        # empty-header-block check (stderr + exit code in the log).
-        if body:
-            try:
-                proc.stdin.write(body)
-                await proc.stdin.drain()
-            except (RuntimeError, BrokenPipeError, ConnectionResetError) as exc:
-                logger.warning(
-                    "git http-backend stopped reading stdin before the request body was fully written: %s",
-                    exc,
-                )
-        try:
-            proc.stdin.close()
-        except (RuntimeError, BrokenPipeError, ConnectionResetError):
-            pass
-
-        header_block = await _read_cgi_headers(proc.stdout)
+        await asyncio.to_thread(_feed_stdin, proc, body)
+        header_block = await _read_cgi_headers(child.stdout)
     except BaseException:
-        # Anything raised while reading headers — a malformed/over-long
-        # header line, or the awaiting task itself being cancelled — means
-        # `body_stream()` never gets created, so its `finally` (the only
-        # other place that kills the child and awaits stderr_task) never
-        # runs either. Without this, an interrupted fetch during this brief
-        # pre-streaming window leaks a hung `git http-backend` process and
-        # an orphaned drain task. Clean up the same way body_stream()'s
-        # finally does, then propagate the original failure.
-        if proc.returncode is None:
-            try:
-                proc.kill()
-            except ProcessLookupError:
-                pass
-        await proc.wait()
+        await _reap(child)
         stderr_task.cancel()
         try:
             await stderr_task
@@ -264,15 +275,7 @@ async def _run_git_http_backend(env: dict, body: bytes) -> tuple[int, list[tuple
         raise
 
     if not header_block:
-        # stdout hit EOF before a single byte was written — a well-behaved
-        # git http-backend always emits at least a Status:/Content-Type
-        # header, so this means the process crashed or was killed before
-        # producing any output. _parse_cgi_status defaults to 200 absent a
-        # Status: header, which would otherwise report this hard failure to
-        # the client as an empty-but-successful response (the prior dulwich
-        # path returned a 500 here). Raise instead — the caller's except
-        # Exception already converts this into a 500 via _server_error().
-        await proc.wait()
+        await _reap(child)
         await stderr_task
         stderr = b"".join(stderr_chunks)
         logger.error(
@@ -284,30 +287,14 @@ async def _run_git_http_backend(env: dict, body: bytes) -> tuple[int, list[tuple
     status_code, headers = _parse_cgi_status(header_block)
 
     async def body_stream() -> AsyncIterator[bytes]:
-        assert proc.stdout is not None
         try:
             while True:
-                chunk = await proc.stdout.read(65536)
+                chunk = await child.stdout.read(65536)
                 if not chunk:
                     break
                 yield chunk
         finally:
-            # A client disconnect mid-stream raises GeneratorExit here via
-            # StreamingResponse's aclose(), *before* the child has finished
-            # writing its pack output. Since nothing is reading proc.stdout
-            # anymore, a child with more than a pipe buffer's worth of pack
-            # data left to write blocks on write() and never exits on its
-            # own — kill it instead of waiting for a natural exit that may
-            # never come. Signalling an already-exited (zombie) process is a
-            # harmless no-op, so no race condition to guard beyond the
-            # ProcessLookupError case (fully reaped between the check and
-            # the call).
-            if proc.returncode is None:
-                try:
-                    proc.kill()
-                except ProcessLookupError:
-                    pass
-            await proc.wait()
+            await _reap(child)
             await stderr_task
             if proc.returncode not in (0, None):
                 stderr = b"".join(stderr_chunks)
