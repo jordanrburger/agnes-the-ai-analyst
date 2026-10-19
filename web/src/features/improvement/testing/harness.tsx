@@ -45,7 +45,7 @@ export async function bodyOf(method: string, path: string) {
 export function renderAt(
   path: string,
   routes: Record<string, Handler>,
-  options: { isAdmin?: boolean } = {},
+  options: { isAdmin?: boolean; memoryReview?: { curator: boolean; metric_owner: boolean } } = {},
 ) {
   handlers.set('GET /api/memory/domains', () =>
     json({ domains: [{ id: 'md_finance', slug: 'finance', name: 'Finance' }] }),
@@ -61,6 +61,7 @@ export function renderAt(
   const bootstrap: Bootstrap = {
     user: { id: '1', email: 'ada@example.com', name: 'Ada', is_admin: options.isAdmin ?? true },
     csrf_token: 'csrf-test',
+    memory_review: options.memoryReview,
     instance: { name: 'Acme Analyst', brand: 'Agnes' },
     route: path,
     routes: [

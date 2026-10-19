@@ -217,10 +217,27 @@ describe('/admin/improvement', () => {
               : { proposals: [], status_counts: {} },
           ),
       },
-      { isAdmin: false },
+      { isAdmin: false, memoryReview: { curator: false, metric_owner: true } },
     )
     expect(
       await screen.findByRole('button', { name: 'Approve m#metric:revenue/description' }),
     ).toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: 'Conflicts' })).not.toBeInTheDocument()
+  })
+
+  it('does not ask a curator who owns no metric for semantic-layer findings', async () => {
+    const asked: string[] = []
+    renderAt(
+      '/admin/improvement',
+      {
+        'GET /api/memory/proposals': (req) => {
+          asked.push(new URL(req.url).searchParams.get('target_kind') ?? '')
+          return json({ proposals: [], status_counts: {} })
+        },
+      },
+      { isAdmin: false, memoryReview: { curator: true, metric_owner: false } },
+    )
+    await screen.findByText('Nothing is waiting for review.')
+    expect(new Set(asked)).toEqual(new Set(['memory']))
   })
 })

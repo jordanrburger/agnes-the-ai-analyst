@@ -12,7 +12,7 @@ import { RejectDialog } from '../../../features/improvement/RejectDialog'
 import { useProposalDecisions } from '../../../features/improvement/useProposalDecisions'
 import {
   fetchProposalsPage,
-  FIRST_OFFSETS,
+  firstOffsets,
   mergePages,
   statusTotal,
 } from '../../../features/improvement/proposalList'
@@ -20,6 +20,7 @@ import { ProposalQuickActions } from '../../../features/improvement/ProposalQuic
 import {
   IMPROVEMENT_PATH,
   improvementTabs,
+  reviewRoles,
   proposalPath,
 } from '../../../features/improvement/paths'
 import {
@@ -88,11 +89,12 @@ function ReviewRoute() {
   )
   const { term, setTerm, selection, setSelection } = useListState(search, update)
   const isAdmin = bootstrap.user.is_admin
+  const roles = reviewRoles(bootstrap)
 
   const proposals = useInfiniteQuery({
-    queryKey: ['improvement', 'proposals', 'review', isAdmin, view],
+    queryKey: ['improvement', 'proposals', 'review', roles, view],
     queryFn: ({ pageParam }) => fetchProposalsPage(client, VIEW_STATUS[view], pageParam),
-    initialPageParam: FIRST_OFFSETS,
+    initialPageParam: firstOffsets(roles),
     getNextPageParam: (last) => last.next ?? undefined,
   })
   const domains = useQuery({ queryKey: ['improvement', 'domains'], queryFn: client.domains })

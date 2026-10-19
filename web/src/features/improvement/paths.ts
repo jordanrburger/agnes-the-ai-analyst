@@ -20,7 +20,28 @@ export function itemPath(id: string): string {
   return `${ITEMS_PATH}/${encodeURIComponent(id)}`
 }
 
+export interface ReviewRoles {
+  isAdmin: boolean
+  curator: boolean
+  metricOwner: boolean
+}
+
+export function reviewRoles(bootstrap: Bootstrap): ReviewRoles {
+  const isAdmin = bootstrap.user.is_admin
+  const roles = bootstrap.memory_review
+  return {
+    isAdmin,
+    curator: roles ? roles.curator : true,
+    metricOwner: roles ? roles.metric_owner : false,
+  }
+}
+
 export function improvementTabs(bootstrap: Bootstrap, path: string): SectionTab[] {
   const tabs = sectionTabsFor(bootstrap, path)
-  return bootstrap.user.is_admin ? tabs : tabs.filter((tab) => !ADMIN_ONLY_TABS.has(tab.href))
+  const roles = reviewRoles(bootstrap)
+  return tabs.filter(
+    (tab) =>
+      tab.href === IMPROVEMENT_PATH ||
+      (roles.curator && (roles.isAdmin || !ADMIN_ONLY_TABS.has(tab.href))),
+  )
 }
