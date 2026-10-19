@@ -1,0 +1,154 @@
+from __future__ import annotations
+
+import logging
+import time
+from datetime import datetime
+from typing import Literal
+
+from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi.responses import JSONResponse, Response
+from pydantic import BaseModel, Field
+
+from app.auth.dependencies import require_person_credential, revocable_credential_id
+from src.audit_helpers import log_safe
+from src.push.config import apns_config, apns_enabled, max_devices_per_user, registrations_per_hour
+
+logger = logging.getLogger(__name__)
+
+router = APIRouter(prefix="/api/v1/me/push-devices", tags=["push-devices"])
+
+DEVICE_TOKEN_PATTERN = r"^[0-9a-fA-F]{32,200}$"
+
+
+def require_user_pat(request: Request, user: dict = Depends(require_person_credential)) -> dict:
+    payload = getattr(request.state, "token_payload", None) or {}
+    if payload.get("typ") != "pat" or not revocable_credential_id(request):
+        raise HTTPException(
+            status_code=403,
+            detail={
+                "error": "user_pat_required",
+                "message": "Registering a push device needs your own personal access token.",
+            },
+        )
+    return user
+
+
+class PushDeviceRegistration(BaseModel):
+    device_token: str = Field(pattern=DEVICE_TOKEN_PATTERN)
+    environment: Literal["sandbox", "production"]
+
+
+class PushDeviceRegistered(BaseModel):
+    """A push device registered to the caller. Registering the same token again returns the same id."""
+
+    id: str
+
+
+class PushDeviceItem(BaseModel):
+    id: str
+    environment: str
+    topic: str
+    created_at: datetime
+    last_seen_at: datetime
+
+
+class PushDeviceList(BaseModel):
+    """The caller's active push devices. Never a device token."""
+
+    devices: list[PushDeviceItem]
+
+
+def _error(status_code: int, code: str, headers: dict[str, str] | None = None) -> JSONResponse:
+    return JSONResponse(status_code=status_code, content={"error": code}, headers=headers)
+
+
+def _registration_allowed(user_id: str) -> bool:
+    from app.coordination.base import CoordinationUnavailable
+    from app.coordination.factory import coordination
+
+    bucket = int(time.time() // 3600)
+    try:
+        count = coordination().incr(f"push:register:{user_id}:{bucket}", ttl_s=3600)
+    except CoordinationUnavailable:
+        logger.warning("push registration rate limit skipped: coordination backend unavailable")
+        return True
+    return count <= registrations_per_hour()
+
+
+@router.put(
+    "",
+    response_model=PushDeviceRegistered,
+    responses={
+        403: {"description": "user_pat_required"},
+        409: {"description": "push_device_limit"},
+        429: {"description": "push_registration_rate_limited"},
+        503: {"description": "push_not_enabled"},
+    },
+)
+def register_push_device(request: Request, body: PushDeviceRegistration, user: dict = Depends(require_user_pat)):
+    """Register the caller's iPhone for push notifications.
+
+    Binds the device token to the caller and to the personal access token that registered it. A token already
+    bound to another account is rebound to the caller, so the earlier account stops receiving its push notifications.
+    """
+    if not apns_enabled():
+        return _error(503, "push_not_enabled")
+    if not _registration_allowed(user["id"]):
+        return _error(429, "push_registration_rate_limited", {"Retry-After": "3600"})
+    from src.repositories import push_devices_repo
+    from src.repositories.push_devices_pg import DeviceCapExceeded
+
+    repo = push_devices_repo()
+    try:
+        registered = repo.register(
+            user_id=user["id"],
+            token_jti=revocable_credential_id(request),
+            topic=apns_config().topic,
+            environment=body.environment,
+            device_token=body.device_token.lower(),
+            max_active=max_devices_per_user(),
+        )
+    except DeviceCapExceeded:
+        return _error(409, "push_device_limit")
+    log_safe(
+        user_id=user["id"],
+        action="push.device.register",
+        resource=f"push_device:{registered['id']}",
+        params={
+            "environment": body.environment,
+            "rebound": registered["rebound"],
+            "generation": registered["binding_generation"],
+        },
+    )
+    return PushDeviceRegistered(id=registered["id"])
+
+
+@router.get("", response_model=PushDeviceList)
+def list_push_devices(user: dict = Depends(require_person_credential)) -> PushDeviceList:
+    """The caller's active push devices."""
+    from src.repositories import push_devices_repo
+
+    rows = push_devices_repo().list_for_user(user["id"])
+    return PushDeviceList(
+        devices=[
+            PushDeviceItem(
+                id=r["id"],
+                environment=r["environment"],
+                topic=r["topic"],
+                created_at=r["created_at"],
+                last_seen_at=r["last_seen_at"],
+            )
+            for r in rows
+        ]
+    )
+
+
+@router.delete("/{device_id}", status_code=204, responses={404: {"description": "push_device_not_found"}})
+def remove_push_device(device_id: str, user: dict = Depends(require_person_credential)):
+    """Remove one of the caller's push devices. Another account's device answers 404."""
+    from src.repositories import push_devices_repo
+
+    if not push_devices_repo().delete_for_user(user["id"], device_id):
+        return _error(404, "push_device_not_found")
+    log_safe(user_id=user["id"], action="push.device.remove", resource=f"push_device:{device_id}")
+    return Response(status_code=204)

@@ -142,6 +142,7 @@ from cli.commands.personal_agent import personal_agent_app
 from cli.commands.profile import profile_app
 from cli.commands.pull import pull_app
 from cli.commands.push import push_app
+from cli.commands.push_devices import push_devices_app
 from cli.commands.query import query_command
 from cli.commands.refresh_marketplace import refresh_marketplace_app
 from cli.commands.sample import sample
@@ -567,6 +568,7 @@ from cli.commands.auth import whoami as _whoami
 app.command("whoami", rich_help_panel=_PANEL_GETTING_STARTED)(_whoami)
 app.add_typer(status_app, name="status", rich_help_panel=_PANEL_GETTING_STARTED)
 app.add_typer(notifications_app, name="notifications", rich_help_panel=_PANEL_GETTING_STARTED)
+app.add_typer(push_devices_app, name="push-devices", rich_help_panel=_PANEL_GETTING_STARTED)
 app.add_typer(update_app, name="update", rich_help_panel=_PANEL_GETTING_STARTED)
 app.add_typer(changelog_app, name="changelog", rich_help_panel=_PANEL_GETTING_STARTED)
 app.add_typer(self_upgrade_app, name="self-upgrade", rich_help_panel=_PANEL_GETTING_STARTED)

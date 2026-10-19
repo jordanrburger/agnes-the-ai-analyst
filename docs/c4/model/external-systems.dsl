@@ -118,6 +118,10 @@ twilio = softwareSystem "Twilio" "Phone calls: signed webhooks and media streams
     tags "Vendor" "Messaging"
 }
 
+apns = softwareSystem "Apple Push Notification service" "Delivers push notifications to the Agnes iPhone app: a fixed line and the agent's name, never message content." {
+    tags "Vendor" "Messaging"
+}
+
 smtpRelay = softwareSystem "SMTP relay" "Magic links, invites and mention, expiry and grant emails." {
     tags "Vendor" "Messaging"
 }

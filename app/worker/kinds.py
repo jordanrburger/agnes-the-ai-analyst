@@ -2378,6 +2378,12 @@ def _run_wallet_reconcile(payload: dict) -> dict:
     return run_wallet_reconcile(payload)
 
 
+def _run_push_deliver(payload: dict):
+    from src.push.delivery import run_push_deliver
+
+    return run_push_deliver(payload)
+
+
 def _run_admin_queue_notifications(payload: dict) -> dict:
     from app.services.admin_queue_notify import run_admin_queue_notifications
 
@@ -2932,6 +2938,15 @@ def register_all_kinds() -> None:
         JobKind(
             name="wallet-reconcile",
             handler=_run_wallet_reconcile,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            retry_in_seconds=None,
+        )
+    )
+    register_kind(
+        JobKind(
+            name="push-deliver",
+            handler=_run_push_deliver,
             lane=LIGHT_LANE,
             lease_seconds=_DEFAULT_LIGHT_LEASE_S,
             retry_in_seconds=None,
