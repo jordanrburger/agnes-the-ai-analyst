@@ -250,7 +250,7 @@ describe('/me/connections', () => {
       ],
     })
     const tab = await screen.findByRole('link', { name: /Needs you/ })
-    expect(within(tab).getByText('1')).toBeTruthy()
+    expect(await within(tab).findByText('1')).toBeTruthy()
     await userEvent.click(tab)
     await waitFor(() => expect(screen.queryByRole('link', { name: 'WIKI' })).toBeNull())
     expect(screen.queryByRole('link', { name: 'GH' })).toBeNull()
