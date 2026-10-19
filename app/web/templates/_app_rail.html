@@ -650,6 +650,15 @@
         </a>
     </div>
     {% endif %}{# /session.user.is_admin #}
+    {% if can_review_memory %}
+    {% set _on_improvement = _path.startswith('/admin/improvement') %}
+    <div class="rail-admin">
+        <a class="rail-i {% if _on_improvement %}on{% endif %}" href="/admin/improvement" id="nav-improvement"{% if _on_improvement %} aria-current="page"{% endif %}>
+            {{ ico.icon('memory', 18) }}
+            <span class="rail-i-label">Improvement</span>
+        </a>
+    </div>
+    {% endif %}
     {% endif %}
 
     {# ── Topbar-only overflow menu ("…") ──────────────────────────────────
@@ -1142,6 +1151,7 @@
 {% else %}
 {{ _sp('Library › Not added yet', '/library?scope=available', 'Page', 'browse install add available marketplace plugins skills') }}
 {% endif %}
+{% if can_review_memory %}{{ _sp('Improvement', '/admin/improvement', 'Page', 'memory proposals review corporate memory curator') }}{% endif %}
 {% if can_wallet %}{{ _sp('Wallet', '/wallet', 'Page', 'balance purchases spending') }}{% endif %}
 {{ _sp('Your activity', '/me/activity', 'Page', 'usage history my activity activity center') }}
 {{ _sp('Settings › Profile', '/settings/profile', 'Settings', 'account profile name display name email password change password') }}

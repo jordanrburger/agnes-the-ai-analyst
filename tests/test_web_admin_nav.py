@@ -917,3 +917,36 @@ class TestImprovementSectionRendering:
         html = _rail_for(seeded_app, monkeypatch, "/admin/marketplaces", True)
         body = html.split('id="admin-nav-body-library"', 1)[1].split("</div>", 1)[0]
         assert "/admin/improvement" not in body
+
+
+class TestCuratorImprovementEntry:
+    def _decide(self, monkeypatch, *, admin, reachable, user=None):
+        from app.web.router import _memory_review_nav_enabled
+
+        monkeypatch.setattr("app.auth.access.is_admin_session", lambda u: admin)
+        monkeypatch.setattr("src.corporate_memory.curation.memory_review_reachable", lambda u: reachable)
+        return _memory_review_nav_enabled({"id": "u1"} if user is None else user)
+
+    def test_a_curator_gets_the_entry(self, monkeypatch) -> None:
+        assert self._decide(monkeypatch, admin=False, reachable=True) is True
+
+    def test_a_plain_user_gets_nothing(self, monkeypatch) -> None:
+        assert self._decide(monkeypatch, admin=False, reachable=False) is False
+
+    def test_an_admin_keeps_the_admin_menu_instead(self, monkeypatch) -> None:
+        assert self._decide(monkeypatch, admin=True, reachable=True) is False
+
+    def test_no_user_gets_nothing(self, monkeypatch) -> None:
+        from app.web.router import _memory_review_nav_enabled
+
+        assert _memory_review_nav_enabled(None) is False
+
+    def test_a_failing_lookup_hides_the_entry(self, monkeypatch) -> None:
+        from app.web.router import _memory_review_nav_enabled
+
+        def boom(user):
+            raise RuntimeError("down")
+
+        monkeypatch.setattr("src.corporate_memory.curation.memory_review_reachable", boom)
+        monkeypatch.setattr("app.auth.access.is_admin_session", lambda u: False)
+        assert _memory_review_nav_enabled({"id": "u1"}) is False
