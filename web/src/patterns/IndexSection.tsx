@@ -23,8 +23,6 @@ export interface IndexSectionProps<T> {
       (e.g. `adp-section`). */
   className?: string
   title: ReactNode
-  /** Leaves the head out, for a list that sits inside a card which already
-      titles it; `title` then names the section for screen readers. */
   headless?: boolean
   /** Trailing head readout, e.g. "3 packages" (`.apg-sechead__count`). */
   meta?: ReactNode

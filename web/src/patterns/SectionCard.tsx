@@ -11,7 +11,6 @@ export interface SectionCardProps {
   tone?: 'danger'
   collapsible?: 'open' | 'closed'
   icon?: ReactNode
-  /** A logo or avatar before the title and meta, e.g. a connected service's logo. */
   leading?: ReactNode
   open?: boolean
   onOpenChange?: (open: boolean) => void

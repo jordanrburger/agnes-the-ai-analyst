@@ -121,7 +121,7 @@
     try {
       var agents = await api("GET", "/api/v1/agents");
       if (agents.ok) ((await agents.json()).data || []).forEach(function (a) { if (a.name) agentNames[a.id] = a.name; });
-    } catch (_) { /* names fall back to the agent's slug */ }
+    } catch (_) { }
     var res = await api("GET", CHANNELS);
     if (!res.ok) throw new Error(await errorOf(res, "Could not load your channels"));
     return res.json();

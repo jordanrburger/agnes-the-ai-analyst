@@ -67,7 +67,6 @@ const KIND_PAGE: Record<string, (id: string) => string> = {
   agent: (id) => `/agents?open=${encodeURIComponent(id)}`,
   artifact: (id) => `/artifacts/${encodeURIComponent(id)}`,
   data_app: (id) => `/apps/detail/${encodeURIComponent(id)}`,
-  mcp_source: (id) => `/settings/connections?source=${encodeURIComponent(id)}`,
 }
 
 function itemHref(item: AccessItem): string | null {

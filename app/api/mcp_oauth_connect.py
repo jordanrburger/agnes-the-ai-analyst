@@ -68,7 +68,7 @@ router = APIRouter(prefix="/api/mcp", tags=["mcp-oauth-connect"])
 #: 302 target is worth throttling anyway.
 _AUTHORIZE_RATE_LIMIT_PM = 6
 
-#: Fixed error-code → user-facing message map for the /settings/connections banner.
+#: Fixed error-code → user-facing message map for the /me/connections banner.
 #: The callback redirect carries ONLY a code from this dict; the web page maps
 #: it back to the fixed message and renders :data:`CONNECT_ERROR_FALLBACK` for
 #: anything else, so no free text — ours or a crafted link's — ever reaches the
@@ -269,7 +269,7 @@ async def oauth_connect_callback(
         # this is a browser landing page, so bounce through login instead of
         # a bare 401 JSON body (Devin Review on #1130). The connect flow
         # itself is lost (the state outlives the round-trip but the flow
-        # nonce may expire) — /settings/connections shows the Connect button again.
+        # nonce may expire) — /me/connections shows the Connect button again.
         return RedirectResponse(url=f"/login?next={quote(_login_return_path(state), safe='/')}", status_code=303)
     deny_principal(user)
 

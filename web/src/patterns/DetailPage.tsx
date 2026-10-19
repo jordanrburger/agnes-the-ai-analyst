@@ -38,8 +38,6 @@ export interface DetailPageProps<T> {
   stickyAside?: boolean
   sectionsBar?: boolean
   variant?: 'default' | 'showcase'
-  /** A secondary sidebar of sibling pages (`SideNav`): the page renders
-      inside `SideNavPage` beside it. */
   nav?: ReactNode
   children?: ReactNode
 }

@@ -43,9 +43,6 @@ export function shellSection(path: string): string {
   return (parts[0] === 'admin' ? parts.slice(0, 2) : parts.slice(0, 1)).join('/')
 }
 
-// Whether a client-side transition to `href` would only end in a full page load (a Jinja page,
-// or another shell section): the browser should then follow the link itself, so no client
-// history entry is pushed in front of the load for Back to land on.
 export function leavesShell(
   routes: ServerRoute[],
   currentRoute: string,

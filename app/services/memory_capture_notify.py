@@ -9,7 +9,7 @@ from src.notification_wording import row_body
 logger = logging.getLogger(__name__)
 
 MEMORY_CAPTURE_KIND = "memory_capture"
-MEMORY_PAGE_URL = "/me/memories"
+MEMORY_PAGE_URL = "/settings/memory"
 REMEMBERED_WINDOW_DAYS = 7
 
 

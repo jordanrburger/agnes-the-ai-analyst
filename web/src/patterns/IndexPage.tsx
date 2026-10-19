@@ -136,8 +136,6 @@ export interface IndexPageBase {
   /** A page-level strip above the list(s) — e.g. a `Note` warning. */
   notice?: ReactNode
   aside?: IndexAside | IndexAsideLegacy
-  /** A secondary sidebar of sibling pages (`SideNav`): the page renders
-      inside `SideNavPage` beside it. */
   nav?: ReactNode
   children?: ReactNode // dialogs (ConfirmAction, the page's edit dialog) and toasts
 }
