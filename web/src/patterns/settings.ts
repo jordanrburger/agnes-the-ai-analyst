@@ -182,7 +182,10 @@ function dataUriBytes(uri: string): number {
   const comma = uri.indexOf(',')
   const header = uri.slice(0, comma).toLowerCase()
   const payload = uri.slice(comma + 1)
-  if (!header.split(';').includes('base64')) return new TextEncoder().encode(payload).length
+  if (!header.split(';').includes('base64')) {
+    const escapes = payload.match(/%[0-9a-f]{2}/gi)?.length ?? 0
+    return new TextEncoder().encode(payload.replace(/%[0-9a-f]{2}/gi, '')).length + escapes
+  }
   const compact = payload.replace(/\s+/g, '')
   const padding = compact.endsWith('==') ? 2 : compact.endsWith('=') ? 1 : 0
   return Math.max(0, Math.floor((compact.length * 3) / 4) - padding)

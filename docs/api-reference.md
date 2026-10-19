@@ -844,7 +844,8 @@ reaches no declaration and is not checked.
 save changes it: it must start with `<` and hold an `<svg` or `<img` tag (an XML
 declaration, a comment or a doctype may come first), so a web address or plain text
 answers 422 before any confirmation is asked for. The Instance settings page stores an
-uploaded SVG file as its code and a PNG file as an `<img>` tag with an embedded image.
+uploaded SVG or PNG file as an `<img>` tag with an embedded image, so scripts in an uploaded
+file never run.
 
 An env-var reference (`${VAR}`) is accepted only in a credential field (a key
 such as `api_key`, `client_secret` or `password`) outside `connectors`, and only

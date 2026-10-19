@@ -315,7 +315,8 @@ def _validate_logo_mark_in_patch(before: dict, sections: dict[str, dict[str, Any
 # Values that reach a page, or a shell command the page tells someone to paste, in a way HTML autoescape
 # cannot make safe: an `href` (autoescape leaves the SCHEME alone), a `<style>` declaration (a `<style>`
 # element does not decode entities, so the `;` of an escaped quote ends the declaration) and a folder
-# name spliced into `mkdir -p ~/<name>` (autoescape is not shell quoting).
+# name spliced into `mkdir -p ~/<name>` (autoescape is not shell quoting). Each is held to the predicate
+# its resolver applies at render time, so what the editor accepts is what the page will actually use.
 #
 # Only a value the patch CHANGES is checked. The editor resends every leaf it holds, and a stored value
 # that predates the check (an old privacy link, a font stack with quotes) must not turn every unrelated

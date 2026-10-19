@@ -15,7 +15,7 @@ import {
   type FileUploadRejection,
 } from '@keboola/design'
 import { useRouter } from '@tanstack/react-router'
-import { useEffect, useId, useState, type KeyboardEvent, type ReactNode } from 'react'
+import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { ConfirmAction } from './ConfirmAction'
 import { DialogShell } from './DialogShell'
 import { formatSize } from './fileSize'
@@ -495,7 +495,6 @@ async function uploadedValue(file: File, rule: UploadRule): Promise<string> {
   if (!type || !(type in rule.accept)) {
     throw new Error(`This file isn't a ${rule.types} image. Choose one of those.`)
   }
-  if (rule.store === 'markup' && type === 'image/svg+xml') return new TextDecoder().decode(bytes)
   const uri = `data:${type};base64,${base64Of(bytes)}`
   return rule.store === 'markup' ? `<img src="${uri}" alt="">` : uri
 }
@@ -515,22 +514,58 @@ function UploadControl({ item, id, value, disabled, onChange }: ControlProps) {
   const preview = imageSource(value)
   const typed =
     typeof value === 'string' && !value.trim().toLowerCase().startsWith('data:') ? value : ''
+  const latest = useRef(value)
+  latest.current = value
+  const pick = useRef<{ generation: number; before: SettingValue; produced?: string }>({
+    generation: 0,
+    before: value,
+  })
+  useEffect(
+    () => () => {
+      pick.current = { generation: pick.current.generation + 1, before: latest.current }
+    },
+    [],
+  )
+  useEffect(() => {
+    const { before, produced } = pick.current
+    if (sameValue(value, produced ?? before)) return
+    pick.current = { generation: pick.current.generation + 1, before: value }
+    setFiles([])
+  }, [value])
+  const restart = (before: SettingValue) => {
+    pick.current = { generation: pick.current.generation + 1, before }
+    return pick.current.generation
+  }
+  const settle = (generation: number, next: string) => {
+    const current = pick.current
+    if (current.generation !== generation || !sameValue(latest.current, current.before)) return
+    current.produced = next
+    onChange({ value: next })
+  }
   const choose = (picked: File[]) => {
     setFiles(picked)
     setError(null)
     const file = picked[0]
     if (!file) return
+    const generation = restart(latest.current)
     if (!rule) {
-      void file.text().then((text) => onChange({ value: text }))
+      void file.text().then((text) => settle(generation, text))
       return
     }
     uploadedValue(file, rule).then(
-      (next) => onChange({ value: next }),
+      (next) => settle(generation, next),
       (failure: Error) => {
+        if (pick.current.generation !== generation) return
         setFiles([])
         setError(failure.message)
       },
     )
+  }
+  const remove = () => {
+    const { before, produced } = pick.current
+    restart(before)
+    setFiles([])
+    if (produced !== undefined && sameValue(latest.current, produced)) onChange({ value: before })
   }
   return (
     <div className="settings__control-stack" id={id}>
@@ -561,7 +596,7 @@ function UploadControl({ item, id, value, disabled, onChange }: ControlProps) {
                 : 'Drop an SVG file, or click to choose one'}
           </span>
         </FileUpload.DropZone>
-        <FileUpload.FileList files={files} onRemove={() => setFiles([])} />
+        <FileUpload.FileList files={files} onRemove={remove} />
       </FileUpload>
       {error && (
         <p className="settings__error" role="alert">
@@ -576,6 +611,8 @@ function UploadControl({ item, id, value, disabled, onChange }: ControlProps) {
           placeholder="Or a web address"
           onValueChange={(next: string) => {
             setError(null)
+            setFiles([])
+            restart(next)
             onChange({ value: next })
           }}
         />
