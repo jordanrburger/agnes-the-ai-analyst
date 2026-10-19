@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from scripts.ci.coverage_select import Repo, Selection, Selector, recall
+from scripts.ci.coverage_select import Repo, Selection, Selector
 
 SOURCE = """LIMIT = 5
 
@@ -68,8 +68,8 @@ def repo(tmp_path: Path) -> tuple[Path, str]:
     return repo_dir, base
 
 
-def _select(repo_dir: Path, base: str, head: str):
-    return Selector(Repo(repo_dir, base, head), MAP).run()
+def _select(repo_dir: Path, base: str, head: str, coverage_map: dict | None = MAP):
+    return Selector(Repo(repo_dir, base, head), coverage_map).run()
 
 
 def test_a_function_change_selects_only_the_tests_covering_that_function(repo):
@@ -100,18 +100,32 @@ def test_a_dependency_manifest_or_an_unknown_file_type_asks_for_the_full_suite(r
     assert any("pyproject.toml" in reason for reason in full)
 
 
-def test_a_failure_outside_the_selection_is_reported_missed(repo, tmp_path, monkeypatch):
-    repo_dir, base = repo
-    head = _commit(repo_dir, {"src/report.py": SOURCE.replace("sum(rows)", "sum(rows) + 1")})
-    selection = _select(repo_dir, base, head)
-    junit = tmp_path / "junit"
-    junit.mkdir()
-    (junit / "junit.xml").write_text(
-        '<testsuites><testsuite><testcase classname="tests.test_page" name="test_page">'
-        '<failure message="boom"/></testcase></testsuite></testsuites>'
+def test_a_path_rule_selects_the_whole_surface_tests_without_a_map(tmp_path):
+    repo_dir = tmp_path / "rules"
+    repo_dir.mkdir()
+    _git(repo_dir, "init", "-q", "-b", "main")
+    _git(repo_dir, "config", "user.email", "ci@example.com")
+    _git(repo_dir, "config", "user.name", "CI Test")
+    base = _commit(
+        repo_dir,
+        {
+            "app/api/widgets.py": "from fastapi import APIRouter\n\nrouter = APIRouter(prefix='/api/widgets')\n",
+            "tests/test_openapi_snapshot.py": "def test_snapshot(): pass\n",
+            "tests/test_widget_calls.py": "def test_call(client):\n    client.get('/api/widgets/42/history')\n",
+            "tests/test_unrelated.py": "def test_other(): pass\n",
+        },
     )
-    monkeypatch.chdir(repo_dir)
-    assert recall(selection, junit)["missed"] == ["tests/test_page.py::test_page"]
+    head = _commit(
+        repo_dir,
+        {
+            "app/api/widgets.py": "from fastapi import APIRouter\n\nrouter = APIRouter(prefix='/api/widgets')\n\n\n"
+            "@router.get('/{widget_id}/history')\ndef history(widget_id):\n    return []\n"
+        },
+    )
+    selection = _select(repo_dir, base, head, None)
+    assert {"tests/test_openapi_snapshot.py", "tests/test_widget_calls.py"} <= selection.files
+    assert "tests/test_unrelated.py" not in selection.files
+    assert not selection.full
 
 
 def test_pytest_args_run_whole_files_only_where_a_rule_selects_the_file():

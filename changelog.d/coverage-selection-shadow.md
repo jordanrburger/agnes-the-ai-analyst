@@ -1,9 +1,2 @@
 ### Internal
-- **Coverage-based test selection runs in shadow on every PR and merge-queue
-  run.** A weekly `coverage-map.yml` job records which tests execute which
-  functions; the new non-blocking `coverage-selection-shadow` job in `ci.yml`
-  reports what that map would have selected for the diff next to the real
-  run's failures. Nothing CI gates on changes.
-  `scripts/ci/coverage_select.py --print-pytest-args` prints what to hand
-  pytest (whole files only where a rule selects the file, test ids
-  otherwise), and `*_test.py` files outside the test tree are never selected.
+- A weekly `coverage-map.yml` job records which tests execute which functions, and `scripts/ci/coverage_select.py` computes what a diff would run from that map: covering tests of the changed functions, the full-suite triggers, path rules to whole-surface tests, always-run guards and the tests that call a changed router's URLs, all read from `scripts/ci/selection_rules.json`. It runs offline and nothing in CI gates on it. `scripts/ci/selection_recall.py` replays a recorded dataset of faulty changes through it and prints change-level recall and selection size, and with no map evaluates the rule layer alone.

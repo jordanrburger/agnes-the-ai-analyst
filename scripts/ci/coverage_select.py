@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Shadow coverage-based test selection: what a diff would run, and whether it covers the tests that failed."""
+"""Offline coverage-based test selection: print what a diff would run. Nothing in CI gates on it."""
 
 from __future__ import annotations
 
@@ -13,9 +13,9 @@ from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
 
 from scripts.ci.coverage_map import MODULE_SCOPE, is_body_scope, load_map, scope_table, test_id
+from scripts.ci.selection_rules import is_full_trigger, load_rules, route_patterns, rule_tests
 from scripts.dev.impacted_tests import (
     MAX_FILES_PER_TOKEN,
-    MERGE_MAGNETS,
     SOURCE_ROOTS,
     convention_siblings,
     grep_tests,
@@ -26,78 +26,8 @@ from scripts.dev.impacted_tests import (
     tree_tests,
 )
 
-FULL_SUITE_PATHS = frozenset({"conftest.py", "tests/conftest.py", "pytest.ini", "pyproject.toml", "uv.lock"})
-PG_TIER_MAGNETS = MERGE_MAGNETS - FULL_SUITE_PATHS
-PG_TIER = "tests/db_pg/"
-TEMPLATES = "app/web/templates/"
-STATIC = "app/web/static/"
-DOC_SUFFIXES = frozenset({".md", ".rst", ".txt"})
-DOC_TREES = ("docs/", "dev_docs/", "changelog.d/", ".claude/")
-KNOWN_SUFFIXES = frozenset(
-    {
-        ".html",
-        ".jinja",
-        ".j2",
-        ".js",
-        ".mjs",
-        ".cjs",
-        ".ts",
-        ".tsx",
-        ".jsx",
-        ".css",
-        ".scss",
-        ".svg",
-        ".png",
-        ".jpg",
-        ".jpeg",
-        ".gif",
-        ".webp",
-        ".ico",
-        ".woff",
-        ".woff2",
-        ".ttf",
-        ".json",
-        ".jsonl",
-        ".yaml",
-        ".yml",
-        ".toml",
-        ".cfg",
-        ".ini",
-        ".lock",
-        ".csv",
-        ".sql",
-        ".sh",
-        ".ps1",
-        ".tla",
-        ".dsl",
-        ".tf",
-        ".hcl",
-        ".xml",
-        ".example",
-        ".tmpl",
-        ".conf",
-        ".pdf",
-    }
-)
-KNOWN_NAMES = frozenset(
-    {
-        "Dockerfile",
-        "Caddyfile",
-        "Makefile",
-        "LICENSE",
-        "HEAD",
-        "CODEOWNERS",
-        ".gitignore",
-        ".dockerignore",
-        ".gitattributes",
-    }
-)
-FRONTEND_TREES = ("web/",)
-INFRA_TREES = ("infra/", "deploy/", "formal/", "config/", "docker-compose", "Dockerfile")
 MAX_REFERENCE_DEPTH = 4
-STALE_MAP_DAYS = 14
 MAX_CHANGED_FILES = 500
-SOURCE_SCAN_PATTERN = r'rglob\(|ast\.parse\(|os\.walk\(|glob\("\*\*'
 _HUNK = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
 
 
@@ -122,15 +52,6 @@ class Selection:
     def add_fixed(self, component: str, files: set[str]) -> None:
         self.fixed.setdefault(component, set()).update(files)
         self.files.update(files)
-
-    def caught_by(self, failed: str) -> list[str]:
-        path = failed.split("::", 1)[0]
-        found = [name for name, files in sorted(self.fixed.items()) if path in files]
-        if test_id(failed) in self.tests:
-            found.append("coverage")
-        if path in self.files and not any(path in files for files in self.fixed.values()):
-            found.append("diff rules")
-        return found
 
     def pytest_args(self) -> list[str]:
         ids = sorted(t for t in self.tests if t.split("::", 1)[0] not in self.files)
@@ -182,19 +103,9 @@ class Repo:
         return {p for p in self.head_files() if p.startswith(prefix) and is_test_path(p) and in_test_tree(p)}
 
     def source_scanners(self) -> set[str]:
+        scanners = load_rules()["source_scanners"]
         result = subprocess.run(
-            [
-                "git",
-                "-C",
-                str(self.root),
-                "grep",
-                "-l",
-                "-E",
-                SOURCE_SCAN_PATTERN,
-                "--",
-                "tests/*.py",
-                "connectors/*.py",
-            ],
+            ["git", "-C", str(self.root), "grep", "-l", "-E", scanners["pattern"], "--", *scanners["globs"]],
             capture_output=True,
             text=True,
             check=False,
@@ -202,6 +113,22 @@ class Repo:
         if result.returncode not in (0, 1):
             raise RuntimeError(f"git grep failed: {result.stderr.strip()}")
         return {path for path in result.stdout.splitlines() if is_test_path(path)}
+
+    def grep_routes(self, patterns: list[str]) -> set[str]:
+        found: set[str] = set()
+        for pattern in patterns:
+            result = subprocess.run(
+                ["git", "-C", str(self.root), "grep", "-l", "-E", "-e", pattern, "--", "tests", "connectors"],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            if result.returncode not in (0, 1):
+                raise RuntimeError(f"git grep failed: {result.stderr.strip()}")
+            hits = {path for path in result.stdout.splitlines() if is_test_path(path)}
+            if len(hits) <= MAX_FILES_PER_TOKEN:
+                found |= hits
+        return found
 
     def grep_tree(self, token: str, pathspecs: list[str]) -> dict[str, list[int]]:
         result = subprocess.run(
@@ -298,17 +225,21 @@ def meaningful(source: str | None, lines: set[int]) -> set[int]:
 
 
 class Selector:
-    def __init__(self, repo: Repo, coverage_map: dict):
+    def __init__(self, repo: Repo, coverage_map: dict | None):
         self.repo = repo
-        self.map_tests: list[str] = coverage_map["tests"]
-        self.map_files: dict[str, dict[str, list[int]]] = coverage_map["files"]
+        self.has_map = coverage_map is not None
+        self.map_tests: list[str] = coverage_map["tests"] if coverage_map else []
+        self.map_files: dict[str, dict[str, list[int]]] = coverage_map["files"] if coverage_map else {}
         self.sel = Selection()
         self._visited: set[str] = set()
 
     def run(self) -> Selection:
+        listing = set(self.repo.head_files())
         self.sel.add_fixed("smoke", set(smoke_tests(self.repo.root)))
-        mapped = {test.split("::", 1)[0] for test in self.map_tests}
-        self.sel.add_fixed("unmapped test files", self.repo.test_files_under("") - mapped)
+        self.sel.add_fixed("always-run guards", {p for p in load_rules()["always_run"] if p in listing})
+        if self.has_map:
+            mapped = {test.split("::", 1)[0] for test in self.map_tests}
+            self.sel.add_fixed("unmapped test files", self.repo.test_files_under("") - mapped)
         changes = self.repo.changes()
         if len(changes) > MAX_CHANGED_FILES:
             self.sel.full.append(f"{len(changes)} changed files, over the {MAX_CHANGED_FILES} the selector maps")
@@ -316,8 +247,20 @@ class Selector:
         if any(is_python_source(c.path) or is_python_source(c.old_path) for c in changes):
             self.sel.add_fixed("source scanners", self.repo.source_scanners())
         for change in changes:
+            self.select_rules(change)
             self.select_change(change)
         return self.sel
+
+    def select_rules(self, change: Change) -> None:
+        paths = [p for p in {change.path, change.old_path} if p]
+        for name, tests in rule_tests(self.repo.head_files(), paths).items():
+            self.sel.files.update(tests)
+            self.sel.note(change.path, f"rule {name}: {len(tests)} test files")
+        if change.path.endswith(".py") and not in_test_tree(change.path):
+            routes = self.repo.grep_routes(route_patterns(change.path, self.repo.show(self.repo.head, change.path)))
+            if routes:
+                self.sel.files.update(routes)
+                self.sel.note(change.path, f"route URLs called by {len(routes)} test files")
 
     def add_scope(self, path: str, scope: str) -> None:
         self.sel.tests.update(self.map_tests[i] for i in self.map_files[path].get(scope, ()))
@@ -340,8 +283,8 @@ class Selector:
 
     def select_change(self, change: Change) -> None:
         path = change.path
-        if path in FULL_SUITE_PATHS or change.old_path in FULL_SUITE_PATHS:
-            self.sel.full.append(f"{path}: test infrastructure or dependency manifest")
+        if is_full_trigger(path) or (change.old_path and is_full_trigger(change.old_path)):
+            self.sel.full.append(f"{path}: a file every test depends on")
             return
         if path.startswith("migrations/"):
             self.add_pg_tier(path, "migration")
@@ -358,13 +301,13 @@ class Selector:
             return
         if path.endswith(".py") or change.old_path.endswith(".py"):
             self.select_python(change)
-            if path in PG_TIER_MAGNETS:
+            if path in load_rules()["pg_tier"]["magnets"]:
                 self.add_pg_tier(path, "merge-magnet")
             return
         self.select_other(change)
 
     def add_pg_tier(self, path: str, rule: str) -> None:
-        self.sel.files.update(self.repo.test_files_under(PG_TIER))
+        self.sel.files.update(self.repo.test_files_under(load_rules()["pg_tier"]["tests"]))
         self.sel.note(path, f"{rule}: full PG tier")
 
     def select_test_support(self, change: Change) -> None:
@@ -435,39 +378,45 @@ class Selector:
             self.sel.note(path, "test data: tests in its directory")
             self.add_named(path)
             return
-        if suffix in DOC_SUFFIXES or path.startswith(DOC_TREES):
+        rules = load_rules()
+        docs = rules["docs"]
+        frontend = tuple(rules["frontend_trees"])
+        if suffix in docs["suffixes"] or path.startswith(tuple(docs["trees"])):
             self.add_named(path)
             self.sel.note(path, "docs")
             return
         if (
-            suffix not in KNOWN_SUFFIXES
-            and name not in KNOWN_NAMES
-            and not path.startswith(INFRA_TREES + FRONTEND_TREES)
+            suffix not in rules["known_files"]["suffixes"]
+            and name not in rules["known_files"]["names"]
+            and not path.startswith(tuple(rules["infra_trees"]) + frontend)
         ):
             self.sel.full.append(f"{path}: unknown file type")
             return
         self.add_named(path)
-        if path.startswith((TEMPLATES, STATIC)):
+        roots = load_rules()["reference_roots"]
+        if path.startswith((roots["templates"], roots["static"])):
             self.follow_references(path, 0)
-        elif not path.startswith(FRONTEND_TREES):
+        elif not path.startswith(frontend):
             self.add_python_references(path, [path, name])
 
     def follow_references(self, path: str, depth: int) -> None:
         if path in self._visited or depth > MAX_REFERENCE_DEPTH:
             return
         self._visited.add(path)
-        root = TEMPLATES if path.startswith(TEMPLATES) else STATIC
+        roots = load_rules()["reference_roots"]
+        templates, static = roots["templates"], roots["static"]
+        root = templates if path.startswith(templates) else static
         relative = path[len(root) :]
         quoted = [f'"{relative}"', f"'{relative}'"]
-        if root == STATIC:
+        if root == static:
             quoted.append(f"/static/{relative}")
         for token in quoted:
-            for referrer in self.repo.grep_tree(token, [TEMPLATES, STATIC]):
+            for referrer in self.repo.grep_tree(token, [templates, static]):
                 if referrer != path:
                     self.sel.note(path, f"referenced by {referrer}")
                     self.follow_references(referrer, depth + 1)
-        if root == STATIC:
-            siblings = self.repo.grep_tree(PurePosixPath(relative).name, [STATIC])
+        if root == static:
+            siblings = self.repo.grep_tree(PurePosixPath(relative).name, [static])
             if len(siblings) <= MAX_FILES_PER_TOKEN:
                 for referrer in siblings:
                     if referrer != path and referrer.endswith((".js", ".mjs", ".css")):
@@ -512,41 +461,25 @@ def estimate_seconds(selection: Selection, durations: dict[str, float]) -> float
     )
 
 
-def recall(selection: Selection, junit_dir: Path | None) -> dict:
-    if junit_dir is None or not junit_dir.is_dir():
-        return {"reports": 0, "failed": [], "missed": []}
-    from scripts.ci.annotate_test_failures import read_failures
-
-    reports = sorted(junit_dir.rglob("*.xml"))
-    failed = sorted({f.test_id for report in reports for f in read_failures(report)})
-    missed = [
-        t
-        for t in failed
-        if not selection.full and t.split("::", 1)[0] not in selection.files and test_id(t) not in selection.tests
-    ]
-    return {"reports": len(reports), "failed": failed, "missed": missed}
-
-
-def report(selection: Selection, coverage_map: dict, durations: dict[str, float], outcome: dict, actual: dict) -> dict:
-    created = datetime.fromisoformat(coverage_map["created"])
+def report(selection: Selection, coverage_map: dict | None, durations: dict[str, float]) -> dict:
     total = sum(durations.values())
     seconds = total if selection.full else estimate_seconds(selection, durations)
     files = selection.files | {t.split("::", 1)[0] for t in selection.tests}
-    return {
-        "map": {
+    map_info = None
+    if coverage_map is not None:
+        created = datetime.fromisoformat(coverage_map["created"])
+        map_info = {
             "commit": coverage_map.get("commit", ""),
             "created": coverage_map["created"],
             "age_days": round((datetime.now(UTC) - created).total_seconds() / 86400, 1),
-        },
+        }
+    return {
+        "map": map_info,
         "full": selection.full,
         "selected_test_ids": len(selection.tests),
         "selected_files": len(files),
         "estimated_seconds": round(seconds, 1),
         "estimated_share": round(seconds / total, 4) if total else None,
-        "actual": actual,
-        "failed": outcome["failed"],
-        "missed": outcome["missed"],
-        "junit_reports": outcome["reports"],
         "fixed_components": {
             name: {
                 "files": len(files),
@@ -556,7 +489,6 @@ def report(selection: Selection, coverage_map: dict, durations: dict[str, float]
             }
             for name, files in sorted(selection.fixed.items())
         },
-        "caught_by": {failed: selection.caught_by(failed) for failed in outcome["failed"]},
         "uncovered_changed_scopes": sorted(selection.uncovered),
         "rules": selection.rules,
         "files": sorted(files),
@@ -564,40 +496,17 @@ def report(selection: Selection, coverage_map: dict, durations: dict[str, float]
     }
 
 
-def summary_markdown(result: dict) -> str:
-    stale = " (stale)" if result["map"]["age_days"] > STALE_MAP_DAYS else ""
-    verdict = (
-        "n/a, no failing test"
-        if not result["failed"]
-        else ("all selected" if not result["missed"] else f"{len(result['missed'])} MISSED")
-    )
-    share = result["estimated_share"]
-    lines = [
-        "## Coverage selection (shadow, does not gate)",
-        "",
-        "| | |",
-        "|---|---|",
-        f"| Map | `{result['map']['commit'][:10]}`, {result['map']['age_days']} days old{stale} |",
-        f"| Would run | {'FULL SUITE: ' + '; '.join(result['full']) if result['full'] else str(result['selected_files']) + ' files, ' + str(result['selected_test_ids']) + ' covering test ids'} |",
-        f"| Estimated share of recorded runtime | {'n/a' if share is None else f'{share:.1%}'} |",
-        f"| Real run | scope `{result['actual'].get('scope', '?')}`, {len(result['failed'])} failing tests in {result['junit_reports']} reports |",
-        f"| Failing tests the shadow selection includes | {verdict} |",
-    ]
-    if result["missed"]:
-        lines += ["", "Missed:", *(f"- `{t}`" for t in result["missed"][:30])]
-    return "\n".join(lines) + "\n"
-
-
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--map", type=Path, required=True, help="Gzipped JSON map from coverage_map.py.")
+    parser.add_argument(
+        "--map",
+        type=Path,
+        help="Gzipped JSON map from coverage_map.py. Without one only the rule layer runs.",
+    )
     parser.add_argument("--base", required=True, help="Base revision; the merge base with --head is diffed.")
     parser.add_argument("--head", required=True, help="Head revision.")
     parser.add_argument("--repo", type=Path, default=Path(), help="Repository root (default: the current directory).")
-    parser.add_argument("--junit-dir", type=Path, help="JUnit reports of the real run, searched recursively.")
-    parser.add_argument("--actual-scope", default="", help="The scope the real run used.")
     parser.add_argument("--out", type=Path, help="Write the full result as JSON here.")
-    parser.add_argument("--summary", type=Path, help="Append a Markdown summary here.")
     parser.add_argument("--print-files", action="store_true", help="Print the selected test files, one per line.")
     parser.add_argument(
         "--print-pytest-args",
@@ -608,28 +517,24 @@ def main(argv: list[str] | None = None) -> int:
 
     root = args.repo.resolve()
     try:
-        coverage_map = load_map(args.map)
+        coverage_map = load_map(args.map) if args.map else None
+        if coverage_map is None:
+            print("coverage_select: no coverage map, selecting with the rule layer only", file=sys.stderr)
         repo = Repo(root, args.base, args.head)
         selection = Selector(repo, coverage_map).run()
     except (OSError, ValueError, RuntimeError) as exc:
         print(f"coverage_select: {exc}", file=sys.stderr)
         return 2
-    result = report(
-        selection, coverage_map, read_durations(root), recall(selection, args.junit_dir), {"scope": args.actual_scope}
-    )
+    result = report(selection, coverage_map, read_durations(root))
     if args.out:
         args.out.write_text(json.dumps(result, indent=1))
-    if args.summary:
-        with args.summary.open("a") as handle:
-            handle.write(summary_markdown(result))
     if args.print_files:
         print("\n".join(result["files"]))
     if args.print_pytest_args:
         print("\n".join(selection.pytest_args()))
     print(
         f"coverage_select: {'FULL' if result['full'] else str(result['selected_files']) + ' files'}, "
-        f"{result['selected_test_ids']} test ids, ~{result['estimated_seconds'] / 60:.0f} min summed, "
-        f"{len(result['failed'])} failed / {len(result['missed'])} missed",
+        f"{result['selected_test_ids']} test ids, ~{result['estimated_seconds'] / 60:.0f} min summed",
         file=sys.stderr,
     )
     return 0
