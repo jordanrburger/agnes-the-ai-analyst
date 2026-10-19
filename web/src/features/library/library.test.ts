@@ -127,12 +127,16 @@ describe('library display names and owners', () => {
       'Build a skill',
       'Upload files',
       'Connect a data source',
+      'New data package',
+      'Add an app from a tool',
       'Connect a tool',
     ])
     const overview = offer('all')
     expect(overview && 'menu' in overview && overview.menu.map((i) => i.group)).toEqual([
       undefined,
       undefined,
+      'Admin',
+      'Admin',
       'Admin',
       'Admin',
     ])

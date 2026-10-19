@@ -19,7 +19,7 @@ export function addMenu(
 ): PrimaryAction | undefined {
   if (!data) return undefined
   const menu = data.add_menu
-  const items: Array<[boolean, PageAction, readonly ViewId[], boolean?]> = [
+  const items: Array<[boolean, PageAction, ViewId, boolean?]> = [
     [
       menu.build,
       {
@@ -27,7 +27,7 @@ export function addMenu(
         hint: 'One skill or a bundle of several',
         href: '/skills?type=skill',
       },
-      ['all', 'skills'],
+      'skills',
     ],
     [
       menu.upload,
@@ -36,7 +36,7 @@ export function addMenu(
         hint: 'Documents your agents can search',
         onClick: () => open({ type: 'upload' }),
       },
-      ['all', 'files'],
+      'files',
     ],
     [
       menu.source,
@@ -45,7 +45,7 @@ export function addMenu(
         hint: 'Keboola, BigQuery, Snowflake, Databricks',
         href: '/admin/data-sources?add=1',
       },
-      ['all', 'data'],
+      'data',
       true,
     ],
     [
@@ -55,7 +55,7 @@ export function addMenu(
         hint: 'Governed tables analysts can query',
         href: '/admin/data-packages/new',
       },
-      ['data'],
+      'data',
       true,
     ],
     [
@@ -65,7 +65,7 @@ export function addMenu(
         hint: 'Apps a connected tool offers',
         href: '/admin/linked-apps',
       },
-      ['apps'],
+      'apps',
       true,
     ],
     [
@@ -75,11 +75,11 @@ export function addMenu(
         hint: 'Notion, Linear, Slack and more',
         href: '/admin/mcp-sources/new',
       },
-      ['all', 'connections'],
+      'connections',
       true,
     ],
   ]
-  const shown = items.filter(([on, , views]) => on && views.includes(view))
+  const shown = items.filter(([on, , tab]) => on && (view === 'all' || tab === view))
   const [first] = shown
   if (!first) return undefined
   if (shown.length === 1) return first[1]
