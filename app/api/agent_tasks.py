@@ -190,6 +190,8 @@ def list_session_agent_tasks(
     run = agent_runs_repo().get(_session_run(session_id))
     if run is None or run.get("trigger_kind") not in TASK_RUN_KINDS or run.get("agent_id") != agent["id"]:
         raise HTTPException(status_code=403, detail={"code": "task_requires_unattended_run"})
+    if str(run.get("owner_user_id")) != str(agent["owner_user_id"]):
+        raise HTTPException(status_code=403, detail={"code": "task_run_owner_mismatch"})
     wanted = [s for s in (state or []) if s in STATES]
     rows = agent_tasks_repo().list_for_agent(agent["id"], states=wanted or None, limit=limit + 1)
     return {"data": [task_view(r) for r in rows[:limit]], "has_more": len(rows) > limit}
