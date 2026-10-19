@@ -2316,6 +2316,12 @@ _EXEMPT: dict[str, str] = {
         "name filled in; the guide is for people reading a page, so it has no "
         "CLI or MCP surface"
     ),
+    "/api/home": (
+        "web-page-only read backing the /home SPA migration (#3132) — the "
+        "caller's setup state, the agent tiles, example prompts and setup "
+        "script the onboarding page shows; CLI and MCP callers are already "
+        "set up, so it has no other surface"
+    ),
     "/api/setup/install": (
         "web-page-only read backing the /setup SPA migration (#3132) — the "
         "server URL, version, CLI profile name and setup script the CLI install "
@@ -3350,8 +3356,12 @@ _EXEMPT: dict[str, str] = {
         "access acl-refresh), not MCP-exposed, same reasoning as the acl-sync trigger"
     ),
     "/api/admin/sharepoint/connections/{connection_id}/access/membership-refresh": (
-        "admin trigger for one sp-membership-refresh run — CLI-reachable (agnes admin sharepoint access "
-        "membership-refresh), not MCP-exposed, same reasoning as the acl-sync trigger"
+        "admin trigger that marks every linked user of the connection's tenant due now — CLI-reachable (agnes "
+        "admin sharepoint access membership-refresh), not MCP-exposed, same reasoning as the acl-sync trigger"
+    ),
+    "/api/admin/sharepoint/users/{user_id}/membership-refresh": (
+        "admin trigger that marks one user's membership snapshot due now — CLI-reachable (agnes admin sharepoint "
+        "access membership-refresh --user), not MCP-exposed, same reasoning as the acl-sync trigger"
     ),
     "/api/admin/sharepoint/connections/{connection_id}/acl-snapshot": (
         "who SharePoint itself says can see each scope, already captured by the "

@@ -168,6 +168,32 @@ class TestAdminConfigure:
         assert "corrupt overlay" in resp.json()["detail"]
         assert overlay_path.read_text().startswith("instance: {name: 'good'")
 
+    def test_configure_keboola_points_the_connection_setup_browses(self, seeded_app, monkeypatch):
+        from src.repositories import source_connections_repo
+
+        monkeypatch.setattr("app.api.admin._validate_url_not_private", lambda *a, **k: None)
+        monkeypatch.setattr("connectors.keboola.client.KeboolaClient.test_connection", lambda self: True)
+        assert source_connections_repo().list(source_type="keboola") == []
+
+        def configure(url):
+            resp = seeded_app["client"].post(
+                "/api/admin/configure",
+                json={"data_source": "keboola", "keboola_token": "tok", "keboola_url": url},
+                headers=_auth(seeded_app["admin_token"]),
+            )
+            assert resp.status_code == 200, resp.text
+            return [c["config"]["stack_url"] for c in source_connections_repo().list(source_type="keboola")]
+
+        with patch.dict("os.environ"):
+            assert configure("https://connection.example.com") == ["https://connection.example.com"]
+            repo = source_connections_repo()
+            row = repo.list(source_type="keboola")[0]
+            repo.update(row["id"], config={**row["config"], "project_id": 7, "workspace_schema": "WS_1"})
+            assert configure("https://connection.eu.example.com") == ["https://connection.eu.example.com"]
+        config = source_connections_repo().list(source_type="keboola")[0]["config"]
+        assert "project_id" not in config
+        assert config.get("workspace_schema") == "WS_1"
+
 
 class TestAdminConfigureSSRF:
     """SSRF protection: keboola_url must not point to private/reserved networks.

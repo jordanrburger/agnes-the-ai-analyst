@@ -1,9 +1,10 @@
-import { useQuery } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { createFileRoute } from '@tanstack/react-router'
 import { useEffect, useMemo } from 'react'
 import { sectionTabsFor } from '../../bootstrap'
 import { IndexPage, LogoOrMonogram, Note, SectionTabs } from '../../patterns'
 import { toast } from '../../patterns/toast'
+import { AddSourcePanel, initialChoice } from '../../features/admin-data-sources/AddSourcePanel'
 import { adminDataSourcesApi } from '../../features/admin-data-sources/api'
 import { DATA_SOURCE_COLUMNS, dataSourceCard } from '../../features/admin-data-sources/columns'
 import { kindLabel, searchText, sourceStatus } from '../../features/admin-data-sources/model'
@@ -12,14 +13,19 @@ import type { DataSource } from '../../features/admin-data-sources/types'
 
 const ADD_HREF = '/admin/data-sources?add=1'
 
-type DataSourcesSearch = { q?: string; source?: string }
+type DataSourcesSearch = { q?: string; source?: string; add?: string | number }
 
 const text = (v: unknown) => (typeof v === 'string' && v !== '' ? v : undefined)
 
 function validateSearch(raw: Record<string, unknown>): DataSourcesSearch {
   const q = text(raw.q)
   const source = text(raw.source)
-  return { ...(q ? { q } : {}), ...(source ? { source } : {}) }
+  const add = typeof raw.add === 'number' ? raw.add : text(raw.add)
+  return {
+    ...(q ? { q } : {}),
+    ...(source ? { source } : {}),
+    ...(add !== undefined ? { add } : {}),
+  }
 }
 
 export const Route = createFileRoute('/admin/data-sources')({
@@ -32,6 +38,7 @@ function AdminDataSourcesRoute() {
   const client = useMemo(() => adminDataSourcesApi(api), [api])
   const search = Route.useSearch()
   const navigate = Route.useNavigate()
+  const queryClient = useQueryClient()
   const overview = useQuery({ queryKey: ['admin-data-sources'], queryFn: client.overview })
 
   useEffect(() => {
@@ -110,6 +117,22 @@ function AdminDataSourcesRoute() {
           <SourceDetail source={selected} loadConnection={client.connection} />
         ) : null,
       }}
-    />
+    >
+      {canAdd && (
+        <AddSourcePanel
+          open={search.add !== undefined}
+          onOpenChange={(open) => {
+            if (open) return
+            setSearch({ add: undefined })
+            void queryClient.invalidateQueries({ queryKey: ['admin-data-sources'] })
+          }}
+          client={client}
+          sources={overview.data?.sources ?? []}
+          initial={initialChoice(search.add === undefined ? undefined : String(search.add))}
+          brand={bootstrap.instance.brand || 'Agnes'}
+          uploadsShared={overview.data?.admin_uploads_shared ?? false}
+        />
+      )}
+    </IndexPage>
   )
 }

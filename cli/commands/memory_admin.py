@@ -407,11 +407,22 @@ def checks_show(check_id: str, as_json: bool = typer.Option(False, "--json")):
         return
     typer.echo(f"{row['id']}  {row['status']}  {_plain_excerpt(row['title'])}")
     typer.echo(f"Question: {_plain_excerpt(row['question'])}")
+    if row.get("expected_answer"):
+        typer.echo(f"A right answer says: {_plain_excerpt(row['expected_answer'])}")
+    if row.get("must_not_say"):
+        typer.echo(f"A wrong answer says: {_plain_excerpt(', '.join(row['must_not_say']))}")
     typer.echo(f"Proposal: {row.get('proposal_id') or '-'}  Item: {row.get('item_id') or '-'}")
+    latest = row.get("latest")
+    if latest:
+        typer.echo(f"Verdict: {_plain_excerpt(latest['verdict'])}")
+        for answer in latest["answers"]:
+            typer.echo(f"{answer['label']}: {_plain_excerpt(answer['outcome'])}")
+            if answer.get("answer"):
+                typer.echo(f"  {_plain_excerpt(answer['answer'])}")
     for run in row["runs"]:
         typer.echo(
-            f"  {run['evaluation_id']}  {run['arm']:<9}  {run['role']:<10}  {run.get('verdict') or 'open':<6}  "
-            f"{run['passes']}/{run['attempts']}  ${run['cost_usd']:.2f}"
+            f"  {run['evaluation_id']}  {run.get('label') or run['arm']}  {_plain_excerpt(run.get('outcome') or '')}  "
+            f"${run['cost_usd']:.2f}"
         )
 
 

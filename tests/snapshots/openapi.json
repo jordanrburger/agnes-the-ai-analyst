@@ -30350,6 +30350,11 @@
       "DataSourcesOverview": {
         "description": "Every source on this instance, connection rows first, derived ones last.",
         "properties": {
+          "admin_uploads_shared": {
+            "default": false,
+            "title": "Admin Uploads Shared",
+            "type": "boolean"
+          },
           "can_store_secrets": {
             "title": "Can Store Secrets",
             "type": "boolean"
@@ -41253,6 +41258,200 @@
         "title": "HistoryTotals",
         "type": "object"
       },
+      "HomeAgent": {
+        "properties": {
+          "capability": {
+            "enum": [
+              "commands",
+              "connector"
+            ],
+            "title": "Capability",
+            "type": "string"
+          },
+          "hint": {
+            "title": "Hint",
+            "type": "string"
+          },
+          "icon_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Icon Url"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "label",
+          "capability",
+          "hint",
+          "icon_url"
+        ],
+        "title": "HomeAgent",
+        "type": "object"
+      },
+      "HomePage": {
+        "properties": {
+          "agents": {
+            "items": {
+              "$ref": "#/components/schemas/HomeAgent"
+            },
+            "title": "Agents",
+            "type": "array"
+          },
+          "automode": {
+            "title": "Automode",
+            "type": "boolean"
+          },
+          "example_prompts": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Example Prompts",
+            "type": "array"
+          },
+          "is_admin": {
+            "title": "Is Admin",
+            "type": "boolean"
+          },
+          "news_intro_html": {
+            "title": "News Intro Html",
+            "type": "string"
+          },
+          "onboarded": {
+            "title": "Onboarded",
+            "type": "boolean"
+          },
+          "overview_html": {
+            "title": "Overview Html",
+            "type": "string"
+          },
+          "setup_script": {
+            "title": "Setup Script",
+            "type": "string"
+          },
+          "status_frame": {
+            "title": "Status Frame",
+            "type": "boolean"
+          },
+          "workspace_dir": {
+            "title": "Workspace Dir",
+            "type": "string"
+          },
+          "workspace_launcher_word": {
+            "title": "Workspace Launcher Word",
+            "type": "string"
+          }
+        },
+        "required": [
+          "onboarded",
+          "is_admin",
+          "workspace_dir",
+          "workspace_launcher_word",
+          "automode",
+          "status_frame",
+          "overview_html",
+          "news_intro_html",
+          "agents",
+          "example_prompts",
+          "setup_script"
+        ],
+        "title": "HomePage",
+        "type": "object"
+      },
+      "HomeStatsResponse": {
+        "properties": {
+          "last_pull_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Pull At"
+          },
+          "projects": {
+            "title": "Projects",
+            "type": "integer"
+          },
+          "prompts": {
+            "title": "Prompts",
+            "type": "integer"
+          },
+          "sessions": {
+            "title": "Sessions",
+            "type": "integer"
+          },
+          "tokens": {
+            "$ref": "#/components/schemas/HomeStatsTokens"
+          },
+          "window": {
+            "enum": [
+              "24h",
+              "7d"
+            ],
+            "title": "Window",
+            "type": "string"
+          }
+        },
+        "required": [
+          "window",
+          "last_pull_at",
+          "sessions",
+          "prompts",
+          "tokens",
+          "projects"
+        ],
+        "title": "HomeStatsResponse",
+        "type": "object"
+      },
+      "HomeStatsTokens": {
+        "properties": {
+          "cache_creation": {
+            "title": "Cache Creation",
+            "type": "integer"
+          },
+          "cache_read": {
+            "title": "Cache Read",
+            "type": "integer"
+          },
+          "input": {
+            "title": "Input",
+            "type": "integer"
+          },
+          "output": {
+            "title": "Output",
+            "type": "integer"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "input",
+          "output",
+          "cache_read",
+          "cache_creation",
+          "total"
+        ],
+        "title": "HomeStatsTokens",
+        "type": "object"
+      },
       "HookEntry": {
         "properties": {
           "description": {
@@ -49649,6 +49848,48 @@
         "title": "MemoryActionRequest",
         "type": "object"
       },
+      "MemoryCheckAnswerOut": {
+        "properties": {
+          "answer": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Answer"
+          },
+          "answer_right": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Whether the answer shown was graded right.",
+            "title": "Answer Right"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "outcome": {
+            "title": "Outcome",
+            "type": "string"
+          }
+        },
+        "required": [
+          "label",
+          "outcome",
+          "answer"
+        ],
+        "title": "MemoryCheckAnswerOut",
+        "type": "object"
+      },
       "MemoryCheckDetailOut": {
         "properties": {
           "created_at": {
@@ -49667,6 +49908,18 @@
             "title": "Expectations",
             "type": "object"
           },
+          "expected_answer": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "What a right answer must say, in plain words.",
+            "title": "Expected Answer"
+          },
           "id": {
             "title": "Id",
             "type": "string"
@@ -49681,6 +49934,24 @@
               }
             ],
             "title": "Item Id"
+          },
+          "latest": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MemoryCheckLatestOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "must_not_say": {
+            "description": "Phrases only a wrong answer would assert.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Must Not Say",
+            "type": "array"
           },
           "origin": {
             "title": "Origin",
@@ -49737,6 +50008,33 @@
         "title": "MemoryCheckDetailOut",
         "type": "object"
       },
+      "MemoryCheckLatestOut": {
+        "properties": {
+          "answers": {
+            "items": {
+              "$ref": "#/components/schemas/MemoryCheckAnswerOut"
+            },
+            "title": "Answers",
+            "type": "array"
+          },
+          "evaluation_id": {
+            "title": "Evaluation Id",
+            "type": "string"
+          },
+          "verdict": {
+            "description": "One sentence on whether the change made the answers right.",
+            "title": "Verdict",
+            "type": "string"
+          }
+        },
+        "required": [
+          "evaluation_id",
+          "verdict",
+          "answers"
+        ],
+        "title": "MemoryCheckLatestOut",
+        "type": "object"
+      },
       "MemoryCheckListResponse": {
         "properties": {
           "checks": {
@@ -49771,6 +50069,18 @@
             "title": "Expectations",
             "type": "object"
           },
+          "expected_answer": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "What a right answer must say, in plain words.",
+            "title": "Expected Answer"
+          },
           "id": {
             "title": "Id",
             "type": "string"
@@ -49785,6 +50095,14 @@
               }
             ],
             "title": "Item Id"
+          },
+          "must_not_say": {
+            "description": "Phrases only a wrong answer would assert.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Must Not Say",
+            "type": "array"
           },
           "origin": {
             "title": "Origin",
@@ -49867,9 +50185,29 @@
             "title": "Evaluation Id",
             "type": "string"
           },
+          "label": {
+            "default": "",
+            "description": "Which side of the comparison this run is, in plain words.",
+            "title": "Label",
+            "type": "string"
+          },
+          "outcome": {
+            "default": "",
+            "description": "How the run's attempts went, or what failed.",
+            "title": "Outcome",
+            "type": "string"
+          },
           "passes": {
             "title": "Passes",
             "type": "integer"
+          },
+          "problems": {
+            "description": "What failed in the run's attempts, in plain words.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Problems",
+            "type": "array"
           },
           "role": {
             "title": "Role",
@@ -55731,6 +56069,25 @@
           }
         },
         "title": "OnboardedRequest",
+        "type": "object"
+      },
+      "OnboardedResponse": {
+        "properties": {
+          "onboarded": {
+            "title": "Onboarded",
+            "type": "boolean"
+          },
+          "status": {
+            "const": "ok",
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status",
+          "onboarded"
+        ],
+        "title": "OnboardedResponse",
         "type": "object"
       },
       "OnboardingStatusResponse": {
@@ -74462,6 +74819,74 @@
         "title": "SourceConnection",
         "type": "object"
       },
+      "SourceConnectionTestResult": {
+        "properties": {
+          "detail": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Detail"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "ok": {
+            "title": "Ok",
+            "type": "boolean"
+          },
+          "project_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Project Name"
+          },
+          "status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status"
+          },
+          "wait": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Wait"
+          }
+        },
+        "required": [
+          "ok"
+        ],
+        "title": "SourceConnectionTestResult",
+        "type": "object"
+      },
       "SourceCostCell": {
         "description": "BigQuery / Snowflake / Databricks query caps, as the operator wrote them.",
         "properties": {
@@ -85033,6 +85458,57 @@
           "action"
         ],
         "title": "UserActivityRow",
+        "type": "object"
+      },
+      "UserMembershipRefreshJob": {
+        "properties": {
+          "connection_id": {
+            "title": "Connection Id",
+            "type": "string"
+          },
+          "deduped": {
+            "title": "Deduped",
+            "type": "boolean"
+          },
+          "job_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Job Id"
+          }
+        },
+        "required": [
+          "connection_id",
+          "job_id",
+          "deduped"
+        ],
+        "title": "UserMembershipRefreshJob",
+        "type": "object"
+      },
+      "UserMembershipRefreshStarted": {
+        "properties": {
+          "jobs": {
+            "items": {
+              "$ref": "#/components/schemas/UserMembershipRefreshJob"
+            },
+            "title": "Jobs",
+            "type": "array"
+          },
+          "user_id": {
+            "title": "User Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "user_id",
+          "jobs"
+        ],
+        "title": "UserMembershipRefreshStarted",
         "type": "object"
       },
       "UserMembershipResponse": {
@@ -116894,7 +117370,7 @@
     },
     "/api/admin/sharepoint/connections/{connection_id}/access/membership-refresh": {
       "post": {
-        "description": "Refresh the connection's site-group snapshots and every due user's membership snapshot now,\nonce, without waiting for the next run of the refresh chain.",
+        "description": "Refresh the connection's site-group snapshots now, and mark the membership snapshot of every linked\nuser of the connection's tenant due now, so each is refreshed at once instead of on its schedule.",
         "operationId": "refresh_memberships_now_api_admin_sharepoint_connections__connection_id__access_membership_refresh_post",
         "parameters": [
           {
@@ -120379,6 +120855,71 @@
         ]
       }
     },
+    "/api/admin/sharepoint/users/{user_id}/membership-refresh": {
+      "post": {
+        "description": "Refresh one user's membership snapshot now: mark it due and start the users refresh of every SharePoint\nconnection in the tenant of the user's linked Entra identity. `409 no_linked_entra_identity` when the user\nhas none, `409 no_sharepoint_connection_for_tenant` when no SharePoint connection reads that tenant.",
+        "operationId": "refresh_user_membership_now_api_admin_sharepoint_users__user_id__membership_refresh_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "user_id",
+            "required": true,
+            "schema": {
+              "title": "User Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UserMembershipRefreshStarted"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Refresh User Membership Now",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
     "/api/admin/slack-secrets": {
       "get": {
         "description": "Presence/source status for the three Slack tokens. Never leaks values.",
@@ -120601,7 +121142,13 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/SourceConnection"
+                  },
+                  "title": "Response List Connections Api Admin Source Connections Get",
+                  "type": "array"
+                }
               }
             },
             "description": "Successful Response"
@@ -120663,7 +121210,9 @@
           "201": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/SourceConnection"
+                }
               }
             },
             "description": "Successful Response"
@@ -120875,7 +121424,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/SourceConnection"
+                }
               }
             },
             "description": "Successful Response"
@@ -121256,7 +121807,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/SourceConnectionTestResult"
+                }
               }
             },
             "description": "Successful Response"
@@ -145986,6 +146539,62 @@
         ]
       }
     },
+    "/api/home": {
+      "get": {
+        "description": "What the `/home` page shows the caller: whether they finished setup,\nthe agents the setup prompt can target, example prompts built from the\ndata they can query, the setup script for Claude Code, and the operator's\noverview and news intro as sanitized HTML.",
+        "operationId": "get_home_api_home_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HomePage"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Home",
+        "tags": [
+          "home"
+        ]
+      }
+    },
     "/api/initial-workspace": {
       "get": {
         "description": "Status probe consumed by ``agnes init``. Always 200.\n\nReturns ``configured: false`` when no template is registered (CLI then\nfalls through to the existing default flow). Returns ``configured:\ntrue, synced: false`` when registered but never synced (or last sync\nfailed); CLI shows a typed error pointing at /admin/server-config.\nReturns full metadata + manifest when configured + synced.",
@@ -152071,7 +152680,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/HomeStatsResponse"
+                }
               }
             },
             "description": "Successful Response"
@@ -152331,7 +152942,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/OnboardedResponse"
+                }
               }
             },
             "description": "Successful Response"

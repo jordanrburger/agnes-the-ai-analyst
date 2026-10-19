@@ -2361,9 +2361,11 @@ def _run_sp_freshness_dispatch(payload: dict):
 
 def _run_sp_membership_part(payload: dict):
     from app.worker.kinds_sharepoint_access import run_sp_membership_part
-    from connectors.sharepoint.access.jobs import run_one_at_a_time
+    from connectors.sharepoint.access.jobs import LONG_WORK_SLOT, membership_users_slot, run_one_at_a_time
 
-    return run_one_at_a_time(run_sp_membership_part, payload)
+    users = (payload.get("part") or {}).get("kind") == "users"
+    slot = membership_users_slot(str(payload["connection_id"])) if users else LONG_WORK_SLOT
+    return run_one_at_a_time(run_sp_membership_part, payload, slot=slot)
 
 
 def _run_certified_queries_check(payload: dict) -> dict:

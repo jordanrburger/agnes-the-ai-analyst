@@ -425,6 +425,13 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "Hours between permission refreshes. With its jitter it must stay shorter than the staleness limit.",
     },
+    "sharepoint.access.membership_refresh_interval_hours": {
+        "label": "How often people's SharePoint group memberships are refreshed",
+        "area": "privacy",
+        "group": "Document permissions",
+        "tier": "advanced",
+        "help": "Hours between scheduled refreshes of each person's group memberships. An admin can refresh them now at any time.",
+    },
     "sharepoint.access.reconcile_interval_hours": {
         "label": "How often SharePoint permissions are fully reconciled",
         "area": "privacy",

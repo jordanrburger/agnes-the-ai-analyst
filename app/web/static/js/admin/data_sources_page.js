@@ -1380,6 +1380,10 @@ function spAclRefresh(connId) {
   return _spSimplePost(connId, "/access/acl-refresh", "Permission refresh queued.");
 }
 
+function spMembershipRefresh(connId) {
+  return _spSimplePost(connId, "/access/membership-refresh", "Membership refresh queued.");
+}
+
 const _num = (v) => _esc(String(v ?? 0));
 
 function _spCountsText(obj) {
@@ -1414,7 +1418,7 @@ function _spDocPermissionsHtml(body) {
     <li><b>Redeemed organization links</b>: ${_num(e.redeemed_link_items)} item(s) in SharePoint, ${_num(e.redeemed_link_files)} document(s) in Agnes, ${_num(e.redeemed_link_redeemers)} redeemer(s) — they grant nothing in Agnes</li>
     <li><b>Site groups</b>: ${_spCountsText(body.site_groups)}</li>
     <li><b>Custom levels without “Open Items”</b>: ${levels.length ? levels.map((s) => `${_esc(s.web_url)}: ${_esc((s.levels_without_open_items || []).join(", "))}`).join("; ") + " — not hidden: SharePoint may report such a level as read, and Agnes may then let its holders read the content. Discuss how the level is used with the tenant's IT before switching to the document read model." : "none"}</li>
-    <li><b>Membership snapshots</b>: ${_spCountsText(body.membership_snapshots)}</li>
+    <li><b>Membership snapshots</b>: ${_spCountsText(body.membership_snapshots)} <button type="button" class="btn btn-secondary" data-connection-id="${_esc(body.connection_id)}" onclick="spMembershipRefresh(this.dataset.connectionId)">Refresh memberships now</button></li>
     <li><b>SharePoint files with no binding</b>: ${_num(files.unbound)} (without a source anchor: ${_num(files.unanchored)})</li>
     <li><b>Ready for the document read model</b>: classification pending ${_num(r.origin_classification_pending)} · every drive walked ${r.drives_walked ? "yes" : "no"} · every drive fresh ${r.drives_fresh ? "yes" : "no"} · files hidden until their drive is ready ${_num(r.files_not_ready)}</li>
   </ul>`;
