@@ -557,7 +557,7 @@ def _resolve_memory_check_budget() -> Optional[Signal]:
     if not waiting:
         return None
     proposals = _plural(waiting, "proposal waits", "proposals wait")
-    if status["state"] == STATE_TOO_SMALL:
+    if status["too_small"]:
         blurb = (
             f"memory {proposals} for checks that cannot run: one check costs about "
             f"${status['check_estimate_usd']:.2f}, more than the ${status['budget_usd']:.2f} daily budget. "

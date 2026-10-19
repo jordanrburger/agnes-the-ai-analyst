@@ -26,12 +26,15 @@ export function CheckBudgetNote({ pipeline }: { pipeline: Pipeline }) {
     return null
   const spend = `${money(pipeline.check_spent_today_usd)} of ${money(pipeline.check_budget_usd)}`
   const resets = dayAndClock(pipeline.check_budget_resets_at)
+  const tooSmall = `One check costs about ${money(pipeline.check_estimate_usd)}, more than the ${money(pipeline.check_budget_usd)} daily budget, so no check can run until it is raised.`
   const body =
     state === 'too_small'
-      ? `One check costs about ${money(pipeline.check_estimate_usd)}, more than the ${money(pipeline.check_budget_usd)} daily budget, so no check can run.${waitingText(pipeline.checks_waiting)}`
+      ? `${tooSmall}${waitingText(pipeline.checks_waiting)}`
       : state === 'near'
         ? `Checks spent ${spend} today. Checks stop when the budget is reached and start again after it resets (${resets}).`
-        : `Checks spent ${spend} today. No check starts until the budget resets (${resets}).${waitingText(pipeline.checks_waiting)}`
+        : pipeline.check_budget_too_small
+          ? `Checks spent ${spend} today. ${tooSmall}${waitingText(pipeline.checks_waiting)}`
+          : `Checks spent ${spend} today. No check starts until the budget resets (${resets}).${waitingText(pipeline.checks_waiting)}`
   return (
     <Note
       tone={state === 'over' || state === 'too_small' ? 'danger' : 'warn'}

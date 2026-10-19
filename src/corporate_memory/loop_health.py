@@ -73,6 +73,7 @@ def pipeline(*, days: int, now: datetime, config: Mapping) -> dict:
         "check_budget_state": budget["state"],
         "check_budget_resets_at": budget["resets_at"],
         "check_estimate_usd": budget["check_estimate_usd"],
+        "check_budget_too_small": budget["too_small"],
         "checks_waiting": len(check_queue()),
         "signals": signals.volume_since(since, reader=MemoryReader.organisation()),
         "judgement": improvement_proposals_repo().judgement_since(since, reader=MemoryReader.organisation()),

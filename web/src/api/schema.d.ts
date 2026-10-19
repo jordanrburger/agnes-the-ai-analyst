@@ -52840,6 +52840,11 @@ export interface components {
              * @enum {string}
              */
             check_budget_state: "off" | "ok" | "near" | "spent" | "over" | "too_small";
+            /**
+             * Check Budget Too Small
+             * @description One check costs more than the whole daily budget, so no reset lets checks run until it is raised.
+             */
+            check_budget_too_small: boolean;
             /** Check Budget Usd */
             check_budget_usd: number;
             /**

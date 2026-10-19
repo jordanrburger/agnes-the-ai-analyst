@@ -117,11 +117,12 @@ def budget_status(config: Mapping, now: datetime) -> dict:
     budget = budget_usd(config)
     spent = spent_today(now)
     resets_at = next_reset(now)
+    too_small = budget > 0 and not fits_a_check(config, now)
     if budget <= 0:
         state = STATE_OFF
     elif spent > budget:
         state = STATE_OVER
-    elif not fits_a_check(config, now):
+    elif too_small:
         state = STATE_TOO_SMALL
     elif not CheckBudget(config, clock=lambda: now).has_room():
         state = STATE_SPENT
@@ -135,4 +136,5 @@ def budget_status(config: Mapping, now: datetime) -> dict:
         "state": state,
         "resets_at": resets_at,
         "check_estimate_usd": attempt_estimate(now),
+        "too_small": too_small,
     }

@@ -8366,7 +8366,8 @@ counters), `cost` (corporate-memory LLM spend per purpose in the window),
 `check_budget_usd` and `check_spent_today_usd`, `check_budget_state`
 (`off` when the budget is 0, `ok`, `near` from 80% spent, `spent` when no
 further check can start today, `over` when today's spend passed the budget, `too_small` when one check costs
-more than the whole budget), `check_estimate_usd` (what one check attempt is
+more than the whole budget), `check_budget_too_small` (one check costs more than the whole budget, also
+while the state is `over`), `check_estimate_usd` (what one check attempt is
 expected to cost),
 `check_budget_resets_at` (the next UTC midnight), `checks_waiting` (memory
 proposals waiting for their checks, including those stopped by a spent

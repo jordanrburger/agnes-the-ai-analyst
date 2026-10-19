@@ -58423,6 +58423,11 @@
             "title": "Check Budget State",
             "type": "string"
           },
+          "check_budget_too_small": {
+            "description": "One check costs more than the whole daily budget, so no reset lets checks run until it is raised.",
+            "title": "Check Budget Too Small",
+            "type": "boolean"
+          },
           "check_budget_usd": {
             "title": "Check Budget Usd",
             "type": "number"
@@ -58486,6 +58491,7 @@
           "check_budget_usd",
           "check_spent_today_usd",
           "check_budget_state",
+          "check_budget_too_small",
           "check_estimate_usd",
           "check_budget_resets_at",
           "checks_waiting",
