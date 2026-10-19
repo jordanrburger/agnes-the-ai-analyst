@@ -653,8 +653,10 @@ it stopped.
 **Membership Snapshot** of every person who has signed in with their
 Microsoft account through the SSO sign-in: their Entra groups, the Microsoft
 365 groups they own and whether their account is enabled. It also keeps the
-members of each SharePoint site group. A new person gets a snapshot within
-about 15 minutes of their first sign-in. Each person's snapshot is renewed
+members of each SharePoint site group. In the `document` read model a new
+person gets a snapshot seconds after their first sign-in, and a sign-in with
+a snapshot older than `sharepoint.access.membership_refresh_interval_hours`
+renews it; otherwise a new person gets one within about 15 minutes. Each person's snapshot is renewed
 once it is older than `sharepoint.access.membership_refresh_interval_hours`,
 and site group members are read again every 15 minutes. A person whose
 Microsoft account was deleted gets an empty snapshot at the next renewal and
@@ -782,6 +784,9 @@ snapshot is only due on schedule, and the refresh does not wait for a running
 permission walk: in the `document` read model a tenth of
 `sharepoint.access.rate_limit_ru_per_minute` is kept for membership refreshes,
 so the person reads by their current groups within seconds.
+People can also refresh their own snapshot, once a minute, with *Refresh my
+access* on their profile page (`/me/profile`) or `agnes auth
+sharepoint-refresh`.
 To also cut sign-in and existing tokens at once, deactivate them in
 {{ brand }} (`agnes admin deactivate <email>`).
 

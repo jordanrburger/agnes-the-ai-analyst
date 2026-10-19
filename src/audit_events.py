@@ -1540,6 +1540,17 @@ CATALOG: dict[str, AuditEvent] = {
         "An admin asked for a refresh of membership snapshots now: every linked user of a SharePoint "
         "connection's tenant (params.scope=connection) or one user (params.scope=user).",
     ),
+    "sharepoint.membership_refresh_self": AuditEvent(
+        "sharepoint.membership_refresh_self",
+        "mutation",
+        "A user asked for a refresh of their own SharePoint membership snapshot now (refresh my access).",
+    ),
+    "sharepoint.membership_refresh_sign_in": AuditEvent(
+        "sharepoint.membership_refresh_sign_in",
+        "mutation",
+        "A user signed in with Microsoft Entra ID while their SharePoint membership snapshot was missing or "
+        "stale, so it was marked due for a refresh now.",
+    ),
     "sharepoint.acl_refresh_requested": AuditEvent(
         "sharepoint.acl_refresh_requested",
         "mutation",

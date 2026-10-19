@@ -142,6 +142,32 @@ class SharePointMembershipsPgRepository:
         with self._engine.begin() as conn:
             return int(conn.execute(stmt).rowcount or 0)
 
+    def mark_due_if_stale(
+        self,
+        user_id: str,
+        tenant_id: str,
+        older_than: datetime,
+        *,
+        provider_type: str,
+        retry_failed_before: datetime,
+    ) -> bool:
+        sql = sa.text(f"SELECT s.user_id AS snapshot_user {_LINKED_IDENTITIES} AND i.user_id = :uid AND {_SCHEDULED}")
+        params = {
+            "pt": provider_type,
+            "tid": tenant_id,
+            "uid": user_id,
+            "older": older_than,
+            "retry": retry_failed_before,
+        }
+        s = self._snapshots
+        with self._engine.begin() as conn:
+            row = conn.execute(sql, params).mappings().one_or_none()
+            if row is None:
+                return False
+            if row["snapshot_user"] is not None:
+                conn.execute(sa.update(s).where(s.c.user_id == user_id).values(refresh_requested_at=_now()))
+        return True
+
     def drop_user_snapshot(self, user_id: str) -> bool:
         s = self._snapshots
         with self._engine.begin() as conn:

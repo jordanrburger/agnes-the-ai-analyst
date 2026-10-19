@@ -54,6 +54,7 @@ export function meProfileApi(api: ApiClient) {
     effectiveAccess: () => unwrap(api.GET('/api/me/effective-access')),
     setDisplayName: (name: string) => unwrap(api.PATCH('/api/me/display-name', { body: { name } })),
     setElevation: (paused: boolean) => unwrap(api.POST('/api/me/elevation', { body: { paused } })),
+    refreshSharePointAccess: () => unwrap(api.POST('/api/me/sharepoint-access/refresh')),
     refetchGroups: async () =>
       (await unwrap(api.POST('/me/profile/refetch-groups'))) as RefetchResult,
     verifyTelegram: async (code: string) => {

@@ -733,6 +733,10 @@ async def sso_callback(request: Request, user: dict | None = Depends(get_optiona
         if _entra_group_sync_on(cfg):
             await run_in_threadpool(_mirror_entra_groups, bound_user["id"], email, str(token.get("access_token") or ""))
 
+        from src.sharepoint_access.sign_in import on_identity_bound
+
+        await run_in_threadpool(on_identity_bound, bound_user["id"], provider_type)
+
         from app.auth.login_audit import audit_login_success
 
         audit_login_success(bound_user["id"], provider="sso", request=request)

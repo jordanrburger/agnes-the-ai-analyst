@@ -7,7 +7,7 @@ import httpx
 import typer
 
 from cli.auth_errors import AuthError, NotSignedIn, emit
-from cli.client import RedirectHardStop, api_patch, api_post, error_detail
+from cli.client import RedirectHardStop, api_patch, api_post, error_detail, error_detail_object
 from cli.config import (
     clear_token,
     get_server_url,
@@ -845,6 +845,36 @@ def set_name(
         typer.echo(_json.dumps({"name": saved}))
     else:
         typer.echo(f"Display name set to: {saved}")
+
+
+@auth_app.command("sharepoint-refresh")
+def sharepoint_refresh(as_json: bool = typer.Option(False, "--json", help="Machine-readable output")):
+    """Refresh which SharePoint documents you can read, now.
+
+    Your access to SharePoint documents follows your groups in Microsoft Entra ID.
+    After you are added to or removed from a group, run this instead of waiting for
+    the next scheduled update. Works once a minute.
+    """
+    resp = api_post("/api/me/sharepoint-access/refresh")
+    if resp.status_code != 202:
+        detail = error_detail_object(resp)
+        code = detail.get("error") if isinstance(detail, dict) else None
+        if resp.status_code == 429 and isinstance(detail, dict):
+            message = f"Refreshed a moment ago. Try again in {detail.get('retry_after_seconds')} s."
+        elif code == "no_linked_entra_identity":
+            message = "Your account has no linked Microsoft Entra ID sign-in, so there is nothing to refresh."
+        elif code == "document_read_model_off":
+            message = "SharePoint documents on this instance are not filtered per person; nothing to refresh."
+        else:
+            message = f"Failed: {error_detail(resp)}"
+        _emit_typed_error(code or "request_failed", message, as_json=as_json)
+        raise typer.Exit(1)
+    if as_json:
+        import json as _json
+
+        typer.echo(_json.dumps(resp.json()))
+    else:
+        typer.echo("Refresh started. Your SharePoint documents follow your groups within a minute.")
 
 
 @auth_app.command("import-token")
