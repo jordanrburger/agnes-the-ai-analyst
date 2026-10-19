@@ -134,13 +134,34 @@ unless `web/ux-exemptions.json` exempts its file
 
 `primary` for the one main action, `secondary` for every other visible action, `invisible` for quiet controls and for Cancel (any button that backs out of a dialog or panel without doing anything), `danger` for a button that deletes or revokes (a row's Delete, a danger zone, the destructive Confirm), `inline` for a text-like action. Never `outline`: it is retired and the `agnes/button-variant` lint rule refuses it, along with a Cancel that is not `invisible`. Classic Jinja pages use the same mapping through `ds.button` (`secondary` is the same tinted fill, `ghost` is invisible and is what Cancel uses). The table is in `web/src/patterns/README.md` → "Which button style"; the reasoning is D23 in `frontend-decisions.md`; the live reference is `Foundations/Buttons` in Storybook.
 
-## A missing element is a pattern change
+## When nothing fits: use, compose, extend, then ask
 
-If a page needs something `web/src/patterns/` does not offer yet — a new
-column type, a new state, a new dialog shape — that element is added to
-`web/src/patterns/` in its own PR, with its own story and a row in the
-catalogue (`web/src/patterns/README.md`), never copied into a local, one-off
-component next to the route. The catalogue row is enforced by
+A page need is met by the first of these that works:
+
+1. **Use** a catalogue pattern as it is.
+2. **Compose** it in the feature: a small part in `web/src/features/<page>/`
+   built only from patterns and `@keboola/design` components, with no native
+   elements, page CSS or restyle. A need only one page has stays here.
+3. **Extend** the pattern that already does the nearest job: a prop, slot or
+   variant, re-checking the pages built on it. It may land in the same PR as
+   the first page that needs it (D27).
+4. **Propose** a new pattern, only when the first three fail and a second page
+   needs the same thing. An agent never creates one on its own: it stops and
+   gives the person a proposal (the need, the catalogue rows it tried and why
+   each falls short, the pages that would use it, a name and props), and the
+   person decides. Creating a component file in `web/src/patterns/`, or
+   changing the shared status words, asks for their explicit approval
+   (`scripts/dev/ui_review_gate.py`).
+5. **Ask** when none of these works and only one page needs it (it cannot be
+   composed and no second page needs it): stop and give the person the same
+   proposal. They choose between a `bespoke.json` entry, a design-system
+   request, or a part in the feature they accept.
+
+A local component that re-implements what a pattern does (its own table,
+dialog, status, filter bar, row or empty state) is none of these and is never
+right. An approved new pattern lands in `web/src/patterns/` in its own PR;
+a new pattern or an extension comes with its own story and a row in the
+catalogue (`web/src/patterns/README.md`). Decision D47 records this ladder. The catalogue row is enforced by
 `web/src/patterns/catalogue-coverage.test.ts`, the story by
 `web/src/patterns/stories-coverage.test.ts` and published at
 <https://agnes-patterns.vercel.app> (`docs/frontend-spa.md` → *Patterns

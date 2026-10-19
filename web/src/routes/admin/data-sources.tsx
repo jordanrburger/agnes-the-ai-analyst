@@ -2,19 +2,24 @@ import { useQuery } from '@tanstack/react-query'
 import { createFileRoute } from '@tanstack/react-router'
 import { useEffect, useMemo } from 'react'
 import { sectionTabsFor } from '../../bootstrap'
-import { IndexPage, Note, SectionTabs } from '../../patterns'
+import { IndexPage, LogoOrMonogram, Note, SectionTabs } from '../../patterns'
 import { toast } from '../../patterns/toast'
 import { adminDataSourcesApi } from '../../features/admin-data-sources/api'
 import { DATA_SOURCE_COLUMNS, dataSourceCard } from '../../features/admin-data-sources/columns'
-import { searchText } from '../../features/admin-data-sources/model'
+import { kindLabel, searchText, sourceStatus } from '../../features/admin-data-sources/model'
+import { SourceDetail } from '../../features/admin-data-sources/SourceDetail'
 import type { DataSource } from '../../features/admin-data-sources/types'
 
 const ADD_HREF = '/admin/data-sources?add=1'
 
-type DataSourcesSearch = { q?: string }
+type DataSourcesSearch = { q?: string; source?: string }
+
+const text = (v: unknown) => (typeof v === 'string' && v !== '' ? v : undefined)
 
 function validateSearch(raw: Record<string, unknown>): DataSourcesSearch {
-  return typeof raw.q === 'string' && raw.q !== '' ? { q: raw.q } : {}
+  const q = text(raw.q)
+  const source = text(raw.source)
+  return { ...(q ? { q } : {}), ...(source ? { source } : {}) }
 }
 
 export const Route = createFileRoute('/admin/data-sources')({
@@ -34,6 +39,16 @@ function AdminDataSourcesRoute() {
   }, [overview.error])
 
   const canAdd = overview.data?.can_store_secrets ?? false
+  const selected = search.source
+    ? overview.data?.sources.find((s) => s.id === search.source && !s.derived)
+    : undefined
+  const status = selected ? sourceStatus(selected) : null
+  const setSearch = (patch: DataSourcesSearch) =>
+    void navigate({
+      search: (prev) => validateSearch({ ...prev, ...patch }),
+      replace: true,
+      resetScroll: false,
+    })
 
   return (
     <IndexPage<DataSource>
@@ -64,13 +79,13 @@ function AdminDataSourcesRoute() {
         label: 'Search sources',
         placeholder: 'Search by name or kind',
         value: search.q ?? '',
-        onChange: (q) =>
-          void navigate({ search: validateSearch({ q }), replace: true, resetScroll: false }),
+        onChange: (q) => setSearch({ q }),
         searchText,
       }}
       body={{
         columns: DATA_SOURCE_COLUMNS,
         rowKey: (s: DataSource) => s.id,
+        selectedKey: selected?.id,
         messages: {
           loading: 'Loading sources…',
           empty: search.q
@@ -78,6 +93,22 @@ function AdminDataSourcesRoute() {
             : 'No sources connected yet — Add source opens the connector picker.',
           failed: overview.error ? 'Failed to load sources: ' + overview.error.message : undefined,
         },
+      }}
+      aside={{
+        open: selected !== undefined,
+        label: 'Source details',
+        onClose: () => setSearch({ source: undefined }),
+        title: selected?.name ?? '',
+        subtitle: selected
+          ? [kindLabel(selected.source_type), status?.reason].filter(Boolean).join(' · ')
+          : undefined,
+        lead: selected ? (
+          <LogoOrMonogram name={selected.name} seed={selected.source_type} size={32} />
+        ) : undefined,
+        focusKey: selected?.id,
+        content: selected ? (
+          <SourceDetail source={selected} loadConnection={client.connection} />
+        ) : null,
       }}
     />
   )
