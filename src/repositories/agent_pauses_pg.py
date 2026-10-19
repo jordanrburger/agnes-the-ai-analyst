@@ -135,7 +135,7 @@ class AgentPausesPgRepository:
             rows = (
                 conn.execute(
                     sa.text(
-                        "SELECT r.session_id, r.turn_id FROM agent_runs r "
+                        "SELECT r.agent_id, r.session_id, r.turn_id FROM agent_runs r "
                         "JOIN agent_pauses p ON p.agent_id = r.agent_id "
                         "LEFT JOIN chat_turns t ON t.chat_id = r.session_id AND t.turn_id = r.turn_id "
                         f"WHERE r.{_ACTIVE_RUNS} AND r.trigger_kind = 'chat' "

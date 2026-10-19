@@ -93,7 +93,12 @@ def test_pause_flags_active_runs_and_nothing_starts_afterwards(env):
 
     assert result["created"] is True
     assert sorted(r["id"] for r in result["runs"]) == [queued, running]
-    assert result["chat_turns"] == [{"session_id": "chat_c", "turn_id": "turn_c"}]
+    assert result["chat_turns"] == [{"agent_id": AGENT, "session_id": "chat_c", "turn_id": "turn_c"}]
+
+    (row,) = env.pauses.active_chat_turns_of_paused_agents()
+    env.pauses.resume(AGENT)
+    with env.pauses.dispatch_guard(row["agent_id"]) as paused:
+        assert paused is False
     assert _flag(env, queued)[1] == PAUSE_CANCELLER
     assert _flag(env, running)[1] == PAUSE_CANCELLER
     assert env.runs.cancel_requested(running) is True

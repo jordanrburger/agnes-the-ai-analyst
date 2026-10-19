@@ -203,8 +203,11 @@ def stop_turns_of_paused_agents(limit: int = SWEEP_BATCH) -> int:
     stopped = 0
     for row in agent_pauses_repo().active_chat_turns_of_paused_agents(limit):
         try:
-            stop_chat_turn(str(row["session_id"]), str(row["turn_id"]), PAUSE_CANCELLER)
-            stopped += 1
+            with agent_pauses_repo().dispatch_guard(str(row["agent_id"])) as paused:
+                if not paused:
+                    continue
+                stop_chat_turn(str(row["session_id"]), str(row["turn_id"]), PAUSE_CANCELLER)
+                stopped += 1
         except Exception:
             logger.warning(
                 "paused agent: stopping the chat turn %s of %s failed",
