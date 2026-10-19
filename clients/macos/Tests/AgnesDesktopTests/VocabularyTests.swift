@@ -187,9 +187,6 @@ final class VocabularyTests: XCTestCase {
       // surfaces, one correct phrase each.
       ["agents.shared_with_you", "library.filter_shared"],
       ["rail.artifacts", "search.group_artifacts"],
-      // The web account menu's "Settings" opens the person's settings; the
-      // desktop menu's "Settings" opens the app's own preferences. Same word,
-      // each the plain name for its own place.
       ["desktop_only:desktop.menu_settings", "menu.profile"],
     ]
 

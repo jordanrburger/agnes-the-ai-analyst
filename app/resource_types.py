@@ -1137,6 +1137,7 @@ def _mcp_source_blocks() -> list[Block]:
                     "description": r.get("connect_hint"),
                     "transport": r.get("transport"),
                     "enabled": bool(r.get("enabled", True)),
+                    "scope": (r.get("scope") or "shared").lower(),
                 }
                 for r in rows
             ],
