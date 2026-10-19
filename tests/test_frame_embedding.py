@@ -109,6 +109,7 @@ def test_embed_requested(query, expected):
         ("/admin/store/submissions?status=blocked_llm", None),
         ("/marketplace/flea/e%201", "/marketplace/flea/e%201?embedded=1"),
         ("/admin/store/submissions/s1", None),
+        ("/chat?agent=a1", None),
         ("/admin/users", None),
         ("/agents/schedules?show=attention", None),
         ("/artifacts/abc/ask", None),
@@ -178,6 +179,7 @@ def _probe_app() -> FastAPI:
 _SAMPLE_PATHS = {
     "/artifacts/{artifact_id}": "/artifacts/Jc_2CO2dlr54UHpWclCvVrLu",
     "/marketplace/flea/{entity_id}": "/marketplace/flea/seed-ent-0",
+    "/chat": "/chat",
 }
 
 

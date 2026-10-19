@@ -1,22 +1,30 @@
 # Agnes for macOS
 
 Agnes for macOS is a native, CLI-backed client that mirrors the web app's
-information architecture. The rail carries four destinations — **Chat**,
-**Chats**, **Library**, and **Agents** — in the web's order and words, plus a
-user card, an onboarding card, and a search field. It uses an already
-configured Agnes CLI on the same Mac; it does not manage accounts, tokens, or
-server configuration itself, though the user menu can drive `agnes auth
-login` / `agnes auth logout` and show who the CLI is currently signed in as.
+end-user surface. The rail follows the web's `_app_rail.html` order and words:
+the brand row (orb, brand name, instance host, search, collapse), **New
+chat**, **Inbox**, **Artifacts**, **Agents**, **Library**, then **Apps** and
+**Wallet** when the account has them, the **Chats** section (pinned, recent
+five, "View all chats"), the Getting started card and the account menu. There
+are no admin surfaces. It uses an already configured Agnes CLI on the same
+Mac; it does not manage accounts, tokens, or server configuration itself,
+though the account menu can drive `agnes auth logout` and Settings can drive
+`agnes auth login`.
 
-Developer surfaces — the one-shot runner, the chat protocol inspector, and
-the raw command-surface list — are **off by default**. They live behind a
-"Show developer tools" switch in Desktop settings (`Cmd+,`) and are meant for
-debugging the CLI protocol, not for everyday use.
+Expert tools — the CLI log, the environment, the chat protocol inspector, the
+one-shot runner and the diagnostics report — are **off by default**. They live
+behind the "Expert mode" switch in Desktop settings (`Cmd+,`) and are meant
+for debugging, not for everyday use.
 
 ## What it demonstrates
 
-- **Chat** — one long-lived `agnes chat --jsonl` process per conversation: an
-  empty state with suggestions, a streamed transcript with tool activity and
+- **Chat** — one long-lived `agnes chat --jsonl` process per conversation: the
+  web's empty state (greeting, orb, lead, composer, suggestion rows with their
+  source), a streamed transcript that shows "Working…" with the seconds
+  since sending right after your message, whose tool calls fold into one
+  "N steps" line per turn (the running step and its seconds while it works),
+  the answer's `sources` block shown as Sources chips and a collapsible Assumptions row
+  with each assumption's origin and why, and
   follow-up chips, a Files drawer, Copy transcript, Copy, Ask again, Stop, file
   upload, and resume of any conversation the CLI reports.
 - **Chats** — every conversation (not just the sidebar's Pinned/Recent slice),
@@ -25,13 +33,60 @@ debugging the CLI protocol, not for everyday use.
   model, replacing the desktop's old Marketplace screen. Search, a filter
   subset, sort, list/grid, and "+ Add" (including file upload) live in one
   toolbar; a row opens a detail sheet fetched from `library show`.
-- **Agents** — the web's bands and cards: opening Chat with an agent, jumping
-  to the web agent builder to manage one, and refreshing the list when the
-  app regains focus.
-- Account controls: the user menu shows who the CLI is signed in as (`agnes
-  whoami`) and offers Sign out / Sign in, both run through the CLI. An
-  expired or missing credential shows one "Sign in to Agnes" state everywhere
-  instead of empty lists on every screen.
+- **Agents** — the web's bands and cards: Chat continues your main
+  conversation with the agent, Details opens a sheet with your standing
+  instructions for it (add, edit, remove, undo the last change) and a link to
+  its schedules and runs on the web, Manage jumps to the web agent builder,
+  and the list refreshes when the app regains focus.
+- **Agents rail section** — above Chats, your main conversation with each
+  agent (`agnes chat conversations`), the personal agent first and marked. An
+  agent with an unread main conversation or topic reads bold with a dot; the
+  disclosure lists its open topics with their own dots, "+" opens a topic,
+  a topic's menu renames or closes it, and All topics lists open and closed
+  topics with Reopen. See [Agent conversations](#agent-conversations).
+- **Inbox** — a native two-pane page (list | detail) with Needs you and
+  Updates tabs and their counts, grouped by kind like the web; see
+  [Inbox](#inbox).
+- **Artifacts** — the web's All I can see / My work / Sent to me / Watching
+  views, search, status filter, sort and text cards, with a detail sheet for
+  versions, comments and replies, Watch, a text view and Open in the browser;
+  see [Artifacts](#artifacts).
+- **Channels** — a rail section below Agents with your team channels, and a
+  native channel view: team topics, the topic's messages, Mark done and
+  Reopen, a message box that asks the channel's agent only when you choose
+  to, and the agent's working state with Stop; see [Channels](#channels).
+- Account controls: the user menu renders from the account state
+  (`AccountModel.State`), never from whether an identity happens to be loaded.
+  `agnes whoami --json` is the one authoritative probe, and its outcome maps
+  to the state as follows:
+
+  | CLI evidence | State | Menu offers |
+  |---|---|---|
+  | typed `not_signed_in` / `credential_expired` | signed out: the full-pane "Sign in to Agnes" | Sign in (runs `agnes auth login`, which opens the browser) |
+  | typed `credential_rejected` | rejected: an "Access rejected" pane with the server's reason | Sign in, Try again, Sign out |
+  | `request_failed` (5xx, non-auth 4xx), `source: cached_token` (timeout, DNS, connection) | unavailable: a "Can't reach <host>" banner above the content already loaded, retried after 5, 15 and 30 s, then with every regular refresh while the window is open | Try again, Sign out |
+  | invalid JSON, crash, untyped nonzero exit (a malformed stored token included) | CLI unavailable: a banner | Sign in, Try again |
+  | missing executable, too-old CLI | CLI unavailable: a banner | Try again |
+  | cancellation | unchanged | — |
+
+  The probe runs on focus, on Try again and on the 60 s cadence in every
+  state, signed out included, so a sign-in done in a terminal heals the app on
+  its own; content refreshes run only when the probe did not end signed out,
+  rejected or unavailable. While unavailable or CLI unavailable, `identity`
+  keeps the last confirmed one (`lastConfirmedIdentity`), so the rail's
+  sections, the Inbox row and capability-gated content do not jump, but only
+  while the CLI's own local output positively confirms the same workspace:
+  `agnes status --json` reporting the same `(account_id, instance_id)`, or,
+  when it cannot reach the server, the same `profile` and `api_url` as the
+  status read at sign-in (and, for whoami's `cached_token` answer, the same
+  email too). When that cannot be confirmed, after sign-out or a rejected
+  credential, the identity is dropped and the workspace's cached data is
+  purged.
+  A typed authentication error from any other command
+  re-runs the probe instead of signing out, so a late error from an earlier
+  login cannot overwrite a newer one. `agnes auth status` is not used for this:
+  it exits 0 when signed out and reports `verified: null` when it could not
+  check.
 - Finds `agnes`, shows its version, and gives a clear executable-path/health
   state when the CLI or a request is unavailable. A CLI too old for a given
   surface shows "Update the Agnes CLI" for that surface only, never a raw CLI
@@ -82,18 +137,149 @@ agnes chat sessions pin|unpin|rename|archive|unarchive|delete <id> --json
 agnes chat sessions files <id> --json
 agnes chat sessions files download <id> <file-id> --to <path>
 agnes chat transcript <id> [--json]
-agnes chat --agent <slug> --jsonl
+agnes chat --help                                   (once per CLI: does it offer --new?)
+agnes chat --agent <slug> --jsonl [--new]           (New chat always passes --new when offered)
 agnes chat --session <session-id> --jsonl
-agnes chat --agent <slug> --once <prompt> --json    (developer mode only)
+agnes chat --agent <slug> --once <prompt> --json    (Expert mode only)
+agnes chat conversations --json
+agnes chat conversation read --seq N --json -- <agent-slug>
+agnes chat topic read --seq N --json -- <topic-id>
+agnes chat topics [--closed] [--cursor C] --json -- <agent-slug>
+agnes chat topic new --json -- <agent-slug> <title>
+agnes chat topic rename --json -- <topic-id> <title>
+agnes chat topic close|reopen --json -- <topic-id>
+agnes notifications list --needs-you|--updates --limit N [--before C] --json
+agnes notifications count --json
+agnes notifications read --json -- <id> | read --all --needs-you|--updates --json
+agnes notifications unread --json -- <id>
+agnes notifications seen --json
+agnes agent instructions list --json -- <agent-slug>
+agnes agent instructions add --json -- <agent-slug> <text>
+agnes agent instructions edit --json -- <agent-slug> <instruction-id> <text>
+agnes agent instructions remove --json -- <agent-slug> <instruction-id>
+agnes agent instructions undo --json -- <agent-slug> <revision-id>
+agnes artifact list --view all|mine|shared [--watching] [--status draft|final] --sort updated|created|title --limit N --offset O --exclude-trashed --envelope --json [-- <search>]
+agnes artifact show --json -- <artifact-id>
+agnes artifact versions --json -- <artifact-id>
+agnes artifact comments --json -- <artifact-id>
+agnes artifact comment --file <private temp file> [--thread <thread-id>] --json -- <artifact-id>
+agnes artifact read --limit 200000 --json -- <artifact-id>
+agnes artifact channel list --json
+agnes artifact watch add --channel <channel-id> --json -- <artifact-id>
+agnes artifact watch list --json -- <artifact-id>
+agnes artifact watch remove -- <artifact-id> <watch-id>
+agnes channel rail --json
+agnes channel show --json -- <channel-id>
+agnes channel thread list [--closed] --json -- <channel-id>
+agnes channel member list --json -- <channel-id>
+agnes channel thread create --json -- <channel-id> <title>
+agnes channel thread close|reopen --json -- <thread-id>
+agnes channel messages <thread-id> --after-seq N --limit N --json
+agnes channel post [--file <0600 temp file>] --json [--ask] -- <thread-id> [<text>]
+agnes channel read <thread-id> --seq N --json
+agnes channel turn [--stop] --json -- <turn-id>
+agnes <command path> --help                          (once per CLI binary, see below)
 ```
+
+Free text (a topic title, an instruction) always follows `--`, so a title
+that starts with `-` is never read as an option. The CLI log redacts those
+positional values by position, whatever their length or shape, and keeps the
+slugs and ids around them.
 
 CLI output is treated as data, never as instructions. The process adapter keeps
 draining both pipes but retains at most 8 MiB stdout and 1 MiB stderr per
 command; an overflow is surfaced as an incomplete/error state instead of
 growing desktop memory without a bound. The app never uses `sh -c`, does not
 interpolate a shell command, and does not log secrets. Raw run JSON (in
-Developer mode) is displayed only for inspection and remains in memory for
+Expert mode) is displayed only for inspection and remains in memory for
 the life of the app process.
+
+### Loading and cancellation
+
+Browse loads are owned by their model, not by the view on screen. A view asks
+`ensureLoaded(executable:)`, keyed by the workspace, the executable and the
+query: an identical request already in flight is joined rather than
+re-spawned, a changed query supersedes the older one (latest wins), and
+navigating away never cancels a load that is already running, so leaving a
+page mid-load no longer surfaces the CLI's `KeyboardInterrupt` exit as an
+error. `refresh(executable:)` is the explicit reload (a button, a filter
+change, a mutation), and `RefreshCoordinator`'s sweeps use
+`refreshSharingInFlight(executable:)`, which joins an identical in-flight load
+instead of racing a second process. Owned loads are cancelled on sign-out, a
+workspace change and quit. `AgnesCLIClient` checks cancellation before it
+spawns and again when the child returns, before it reads the exit status, and
+reports any cancelled call as `CancellationError`; every browse model ignores
+that error without touching its data or its error message. A load cancelled
+or superseded while in flight publishes nothing, even when its CLI call later
+succeeds, and a new Library search term drops the old term's answer at once.
+
+A refresh sweep reads the account first, then runs every other load side by
+side: the chat sessions, the agent list, the agent conversations, the inbox
+counts, the channel rail and the artifacts probe never wait on each other.
+Until the account has answered the rail keeps the slots of Inbox, Artifacts
+and Agents as placeholder rows, and the Agents, Channels and Chats sections
+show two (Chats three) placeholder rows until their own first load lands. A
+section that failed shows its error; Agents and Channels are left out only
+once a successful load returned nothing, the capability is off, or the CLI
+lacks the command, so sections never reorder or jump as data arrives. The composer's agent list is one shared load: until it has arrived, a
+new chat's first message or suggestion waits for it, and "No default agent is
+available yet" appears only once the list has loaded without one.
+
+### Capabilities
+
+The account's `features` object from `agnes whoami --json` is read as one
+tri-state per key (`Capability` / `CapabilityState` in
+`Models/AccountModels.swift`): `on`, `off`, or `unknown` when the key is
+absent because the server predates it. Unknown never means off: a rail entry
+or menu item that opens in the browser stays visible, and a native destination
+whose capability is unknown falls back to its web page (Agents opens `/agents`
+in the browser). The rail's rows and sections are data
+(`Models/RailLayout.swift`), so a later native page replaces a browser row by
+changing its target there.
+
+### Expert mode
+
+With Expert mode on, the rail gets an **Expert** section whose "Expert tools"
+row opens a window with four tabs:
+
+- **CLI log** — the last 200 invocations (and at most 2 MiB): command path,
+  redacted arguments, start time, duration, outcome (running, ok, failed,
+  cancelled, timed out), exit status, the typed error code, stdout byte count
+  and a 2 KiB stderr tail. Prompt text, message bodies, file paths, tokens and
+  any value after a content-carrying flag are replaced with
+  `<redacted:N chars>` before an entry is kept (`Services/CLIRedaction.swift`),
+  including the one-shot runner's prompt. "Capture responses for 5 minutes"
+  keeps the redacted JSON of read commands and turns itself off. Nothing is
+  re-run to show output, and the log is cleared on sign-out and on a
+  workspace change.
+- **Environment** — app version, CLI path and version, server URL and
+  instance id (`agnes status --json`), credential kind, signed-in account,
+  every capability with its tri-state, conversation slots, the last
+  successful load per surface with its staleness, running CLI calls, and a
+  read-only "Check connection" (`agnes status --json` + `agnes whoami
+  --json`, timed).
+- **Chat protocol** — the chat inspector for the open conversation and the
+  one-shot runner, labelled as a real, potentially billable agent run with
+  the user's normal authority.
+- **Diagnostics** — "Copy diagnostics" puts an allowlisted report on the
+  clipboard (`Services/ExpertDiagnostics.swift`): versions, capabilities,
+  outcome counts and recent failures with error codes and durations, ids and
+  email pseudonymized. It never carries prompts, replies, tool data, document
+  bodies, file names, tokens, cookies or signed URL parameters.
+
+Expert tools only read; the one exception is the one-shot runner, which
+starts a real, possibly billable agent run. Expert mode adds no other
+mutation and no arbitrary CLI execution.
+
+### Icon and theme
+
+`scripts/build-app.sh` derives the `.iconset` from `App/AppIcon-1024.png`
+with `sips` and builds `Contents/Resources/AppIcon.icns` with `iconutil`;
+nothing generated is committed. The rail's brand mark is
+`Sources/AgnesDesktop/Resources/AgnesOrb.png`. `Views/AgnesTheme.swift`
+carries the web's paper tokens for light mode and its navy dark palette, each
+colour resolved per appearance; Settings → Appearance picks System (default),
+Light or Dark. Type is the system font at the web's sizes.
 
 ### Minimum CLI version
 
@@ -104,6 +290,262 @@ command in [`CLIRequirements.swift`](Sources/AgnesDesktop/Services/CLIRequiremen
 never shows that surface's data as empty — it shows "Update the Agnes CLI"
 scoped to that one surface, so e.g. an older CLI without `chat sessions
 files` hides only the Files drawer while the rest of Chat still works.
+
+The agent conversation, topic, inbox and standing-instruction commands are
+gated by command availability instead of a version number (`CLIFeature` /
+`CLIFeatureProbe` in the same file): a build of `main` carries a stamped
+local version (`1.6.0+<build>`) that a version comparison cannot tell apart
+from the release before them. Once per CLI binary (keyed by its path and
+modification time), the app runs `agnes chat conversations --help`,
+`agnes notifications count --help` or `agnes agent instructions list --help`
+and accepts the feature only when the help's usage line names that command
+(an older `agnes chat` routes an unknown word to its REPL and prints the REPL's
+usage instead). Only a definite answer is cached: "No such command" or the
+REPL's usage means missing, the command's own usage line means present; any
+other failure is asked again on the next refresh. The app never sends a CLI a
+command it lacks: without
+`chat conversations` the Agents rail section is left out, without
+`notifications count` the Inbox row opens the web Inbox (its tooltip says an
+updated CLI brings it into the app), and without `agent instructions` the
+Details sheet shows a one-line "Update the Agnes CLI" note in place of the
+instructions. Artifacts runs `agnes artifact list --help` and needs it to
+offer `--envelope`; without it the Artifacts row opens the web page. Channels
+runs `agnes channel rail --help`; without the command the Channels section is
+left out, with no error.
+
+### Agent conversations
+
+The Agents rail section shows when `can_agent_conversations` is on or
+unknown; against a server that does not report it, a refusal of `chat
+conversations` hides the section rather than showing an error, and a
+successful listing with no conversations leaves it out too. Topic controls
+follow `can_agent_topics`. The list refreshes with every `RefreshCoordinator`
+sweep (60 s while the app is active, and on focus regain), immediately after
+a topic change, a read acknowledgement and the end of a chat turn; one request
+runs at a time, and after a failure the timer waits 1, 2, 4… minutes (capped
+at 15) before trying again. Nothing refreshes in the background.
+
+An agent row opens its main conversation with `--session <id>` when the rail
+knows it, else `agnes chat --agent <slug> --jsonl` without `--new` (New chat
+alone passes `--new`, when `agnes chat --help` offers it; that check is the
+same once-per-binary `CLIFeatureProbe`). Main conversations and topics are
+not listed by `chat sessions`, so every one the app opens is remembered as an
+agent thread and never reported as deleted on the web.
+
+Read acknowledgements follow the "never more than displayed" rule: the
+conversation's `agent_post_seq` is taken from the same snapshot as the
+messages (`SESSION`, or a `history` result), the app acknowledges at most that
+value, only once the newest message is on screen and the window is key, and
+never when the snapshot carried no counter. When the rail reports a newer
+counter for the open conversation, the app first reloads the transcript with
+the live child's `history` op and acknowledges what that snapshot carries. A
+long conversation shows "Load earlier messages" at the top, paging backward
+with `history`'s `before` cursor.
+
+### Inbox
+
+`can_notifications` on makes Inbox a native page; unknown keeps it a browser
+link; off hides it. The badge is `notifications count`'s `needs_you`, with a
+dot for `updates_unread`. Showing the page sends `notifications seen` (which
+moves only the "new" count). Opening an item marks it read and shows its
+details; Open routes a `/chat?session=` or `/chat?agent=` target (or a
+`chat_session` target) to the native chat, and any other relative instance
+path through the link opener; a URL that is not a relative instance path is
+never opened. Mark all read is per tab and never marks anything handled.
+
+### Artifacts
+
+`can_artifacts` on plus a CLI whose `artifact list --help` offers
+`--envelope` makes Artifacts a native page; on with an older CLI, or unknown,
+keeps it a browser link; off hides it. The page's views are the web's: All I
+can see (`--view all`), My work (`mine`), Sent to me (`shared`) and Watching
+(`--view all --watching`), each with its count once it has loaded unfiltered.
+Search (debounced, server-side), the Draft/Final filter and the sort
+(updated, created, title) are query parameters, so the latest query wins and
+a slower earlier answer is dropped (a new selection that fails to load shows
+its error, never the previous selection's cards, and a failed refresh of an
+empty list shows the error rather than the empty state; Load more is off from
+the first keystroke of a new search until its first page lands); trashed artifacts are left out
+(`--exclude-trashed`). A page holds 24 cards and "Load more" asks for the
+next server offset (advanced by the rows the server returned, so a repeat
+after an insertion is shown once and never stalls paging) until the
+envelope's `total` is reached; a background refresh reloads every page
+already loaded, in chunks of up to 200. A collection with
+nothing in it shows only its empty state and next step (New artifact opens
+the web, Sent to me offers All I can see); a search or filter that finds
+nothing keeps its controls and offers Clear search / Clear all filters.
+
+A card opens a detail sheet: status, owner, sharing, the versions
+(`artifact versions`), the comment threads with their replies (`artifact
+comments`), a new comment or a reply, and Watch. Comment and reply show
+when the comments response's `may_comment` says so (an Editor may comment
+while comments are closed to readers). The text never goes on the command
+line: it is written to a `0600` file in the user's temporary directory,
+passed as `artifact comment --file <path> [--thread T]` and deleted as soon
+as the call returns, failed or cancelled. A posted comment clears its draft
+even when reloading the thread list then fails, which offers "Reload
+comments" instead of a retry that would post it twice. Watch adds a watch
+through the default watch channel (`artifact channel list` →
+`default_channel_id`, then `artifact watch add --events version,comment`, as
+the web does); with no default channel it points to My watches on the web,
+where a channel is set up once. Stop watching removes every watch
+of yours on the artifact, as the web does. Watch reads your current watches
+on the artifact first, so a watch made elsewhere is never added twice, and
+after a failure it reads them again and shows what is really there. The
+sheet's metadata, versions and comments load independently: one that fails
+shows its own error with Retry while the others stay. "Read as text" shows
+`artifact read --json`'s agent text through the native Markdown renderer and
+says it is a text view; the author's HTML is never rendered in the app. The
+text remembers its version. The current head is whichever of the list, `artifact
+show` and the text read was fetched most recently (a pinned head can move
+back), and when it differs from the text the sheet says so and offers Reload.
+Each detail section is shown as soon as its own call returns. Open opens the artifact's reader
+link from `artifact show`. The trusted reader origin (scheme, host and
+effective port) is taken only from server metadata: the first reader URL the
+workspace's `artifact list` or `artifact show` returns, re-derived on every
+full list refresh whose reader URLs all share one origin (mixed origins keep
+the previous one) and cleared when the workspace changes; an artifact whose server-reported reader URL has another
+origin gets no Open and no links. `WebLinkOpener.artifactURL` then accepts
+only an `https` URL without credentials whose origin equals that reader
+origin or the instance's own `https` origin, and every link inside the text
+view and the comments goes through the same check, so author content cannot
+send the browser anywhere else.
+
+### Channels
+
+The Channels section shows when `can_chat_channels` is on or unknown and the
+CLI has `agnes channel rail`; off hides it, and against a server that does
+not report the key a refusal of `channel rail` hides it too. It refreshes
+with every `RefreshCoordinator` sweep (60 s while the app is active, and on
+focus regain), one request at a time, waiting 1, 2, 4… minutes (capped at 15)
+after a failure. A row reads `# name` with "with <agent>", a dot for unread
+messages, an @ when an unread message mentions you, and "paused" / "hidden"
+when the agent is paused or the history is sealed. New channel opens
+`/channels/new`, Settings opens `/channels/<id>/settings`.
+
+A channel view loads `channel show` and the open topics (`channel thread
+list`; Done team topics adds `--closed`) side by side, then the selected
+topic's messages; `channel member list` runs alongside them and again with
+every refresh of the channel's details and topics, never holds up the view,
+and a failed member refresh keeps the list that is shown. A topic loads its last 100 messages
+(`--after-seq` = message count − 100, pages of 200 until `has_more` is
+false); "Load earlier messages" reads the 100 before the first one shown.
+Collapsing Done team topics drops their list, so expanding it again reads
+it fresh. Leaving the channel (navigating to another destination) cancels a
+refresh still in flight, discards its answer and drops the cached topics,
+members and transcript; switching to another app is not leaving: it only
+pauses polling, the transcript stays on screen, and coming back to the app
+polls at once while the foreground sweep re-reads the channel and its topics
+quietly. Coming back after leaving reloads
+the channel (`channel show`, topics, messages) before anything is shown
+again, so an access change in between is honoured, and a refusal (removed,
+sealed, data access lost) purges what was shown. A topic whose first load
+fails shows the error with Try again and keeps polling with backoff, so it
+recovers on its own. After a read acknowledgement the rail drops the
+channel's @ marker and refreshes at once, so the marker follows the server
+rather than the unread total. A failed load of the channel or its topics shows the error with Try again;
+"No team topics yet" appears only after a list that loaded empty. A topic
+that another member marks done while it is open stays selected, read-only
+with Reopen, even with Done team topics collapsed.
+Messages are kept by `seq`, so a page that overlaps what is shown adds
+nothing twice. The agent's answers render through the native Markdown
+renderer; system notes (`turn_failed:<code>` and the like) show as one line.
+Links inside them open only on the instance's own host.
+
+While the view is on screen and the app is active, the topic is re-read with
+`channel messages --after-seq <newest>`: every 5 s while an agent turn runs
+or for 30 s after posting, every 20 s otherwise, doubling (up to 8×) after a
+failure; nothing is polled when the view is hidden or the app is in the
+background. After three failed refreshes the topic says so and stops showing
+another member's turn as running.
+
+Plain text is a message to the team. The post carries `--ask` only when the
+text names the agent as `@<agent-slug>` (the server's own mention rule) or
+"Ask <agent>" is ticked; the choice is disabled, with the reason, while the
+agent is answering, the topic is done or the agent is paused. The turn a
+post returns is followed with `channel turn <id>` on every poll: done clears
+it, failed / cancelled / refused shows that outcome (until the server's own
+note for that turn arrives), and three failed status reads or fifteen
+minutes of "running" show that the status could not be read, so the working
+row never spins forever. Stop (`channel turn --stop`) is offered to the
+person who asked and to owners and managers. A refused post counts as posted
+only when the CLI's error carries the stored message (its `message` object
+with a `seq`): then the message is shown, the draft is cleared and the topic
+says "Your message was posted." with the reason. Any other refusal keeps the
+draft and says the message was not posted. A failure that is not a server
+refusal (a lost answer, a timeout, a crashed process) is uncertain: the app
+re-reads the newest messages at once. The draft is never cleared by itself:
+if a message from you with exactly the submitted text appeared after the
+last one it had, the app says so and offers Discard draft (that message may
+come from another of your devices), which removes only the submitted text and
+keeps anything typed since; once the draft no longer starts with that text,
+the offer disappears. Otherwise it says the message may have been posted and
+to check before sending again. The app never re-sends by itself. A refusal
+the CLI makes before contacting the server (an unreadable `--file`, a usage
+error, a missing command, a temporary file that could not be written) is
+"not sent", never uncertain. When `agnes channel post
+--help` offers `--file`, the text travels in a private (0600) temporary file
+that is deleted after the call, never on the command line; an older CLI
+gets it as an argument. Only the submitted text is
+cleared, so whatever was typed while the post was in flight stays in the box.
+The message box starts at two lines and grows to eight, with the "Ask
+<agent>" choice, the @ hint and the round Send button on one row under it.
+As on the web, Return sends and Shift- or Option-Return starts a new line
+(Cmd+Return sends too); while an input method is composing (marked text),
+Return is left to the input method and never sends. A vertical `TextField`
+on macOS would otherwise submit on Shift-Return as well, so the composer
+intercepts Return and inserts the line break itself. The private chat
+composer follows the same rule. Typing `@` opens a menu above the box with
+the channel's agent and the other members (from `channel member list`). The
+active mention is the `@token` that ends at the caret, its `@` at the start
+of the text or after any character but a letter, digit, `_`, `@` or `.`
+(the server's own rule); a selected range or a caret anywhere else closes
+the menu and the keys behave as usual. An option matches when the token is a
+prefix of its handle or of a word of its name, ignoring case and accents;
+arrow keys move, Return or Tab picks, Esc closes until the text changes.
+Picking replaces only the token, keeps the text after the caret and puts
+the caret after the inserted token and one space. The agent's token is `@<agent-slug>` (shown
+disabled, with the reason, when it cannot be asked); a member's is their
+email's local part, or the full email when two members share it or it
+equals the agent's slug, as the server resolves it. The header shows the
+agent and up to four member avatars with "+N" and the head count; a click
+opens the full list (name, email, role) with a filter past six people and
+Manage members, which opens `/channels/<id>/settings`. Each topic
+keeps its own draft while you switch topics; a send still in flight finishes
+against the topic it was sent from, and its refusal or "may have been
+posted" note is shown when you come back to that topic. A topic's caution
+(the "may have been posted" note, or the possible duplicate with Discard
+draft) travels with its draft. Every channel selection carries a token: a
+reload queued for an earlier channel, and any load whose channel is no
+longer the selected one, stops before it touches the view.
+
+Read acknowledgements follow the same "never more than displayed" rule as
+agent conversations: `channel read <thread> --seq N` with N at most the
+newest message the view has actually shown while the window is key, and
+never across a gap of unread messages that is not loaded. A done topic or an
+archived channel is read-only; a channel you can no longer read (removed,
+sealed, data access lost) shows the reason instead of its topics. Renaming a
+topic is web-only (the CLI has no command for it), as are creating a channel
+and managing its members.
+
+The CLI log redacts the posted text and a new topic's title by position, and
+keeps the thread, channel and turn ids.
+
+### Approval and question cards
+
+With a CLI whose `HELLO` lists `approve` and `answer`, every `send` carries
+`interactive: true` and `APPROVAL_REQUEST` / `QUESTION_REQUEST` render as
+cards in the transcript. A card is answered once (`approve` with allow, allow
+for this session or deny; `answer` with the chosen options or the typed
+"Other" text keyed by question, or `dismissed: true`) and then locks. Its
+outcome comes from the matching `APPROVAL_RESOLVED` / `QUESTION_RESOLVED`
+event, in whichever order it and the op's `OP_RESULT` arrive; a resolution
+made on another device resolves the card too. `outcome: failed`, a deadline or
+transport failure shows "may already have arrived" and never re-sends; `busy`
+(the answer lane's depth limit) re-opens the card for another try; a
+`delivery_failed` run error, `no_destination` or `unknown_request` retires
+it. Any card still open when its turn ends, the connection closes or its
+`timeout_seconds` pass is shown as closed or timed out.
 
 ### Browser and deferred surfaces
 
@@ -121,20 +563,38 @@ test suite).
   `Views/LibraryDetailSheet.swift`).
 - Semantic-layer browser (`/semantic-layer`) — reached the same way, when a
   row's `detail_path` points there.
-- Build a skill / plugin / agent template (`/skills?type=…`) — Library's
-  "+ Add" menu (`Views/LibraryView.swift`'s `buildSkill` / `buildPlugin` /
-  `buildAgentTemplate` paths).
+- Build a skill / plugin (`/skills?type=…`) — Library's "+ Add" menu
+  (`Views/LibraryView.swift`'s `buildSkill` / `buildPlugin` paths).
 - Agent builder, New agent, Delete, schedules, webhooks, memory (the server
   refuses PATs for these) — an Agents card's Manage / New agent / Delete
   actions (`Views/AgentsView.swift`).
 - Onboarding card: native as a card, but its individual steps open the
-  browser (5.5 `journey`) — the rail's onboarding card and Chat's empty-state
-  doors (`Views/RailView.swift`, `Views/ChatEmptyStateView.swift`,
-  `Vocabulary.Path.howItWorks` / `.howItWorksConnect`).
-- Profile, My connections, My activity, News, How Agnes works (plain web
-  routes) — the user menu (`Views/UserMenuView.swift`).
-- Change password, only when password auth is enabled (5.5) — also the user
-  menu.
+  browser (5.5 `journey`) — the rail's Getting started card
+  (`Views/RailView.swift`, `Vocabulary.Path.howItWorks`).
+- Creating a channel and a channel's settings (members, scope, rename,
+  archive) — the Channels section's New channel and the channel view's
+  Settings (`/channels/new`, `/channels/<id>/settings`); renaming a team
+  topic, which the CLI cannot do.
+- Apps and Wallet — rail rows marked with an "opens in browser" glyph until
+  their native pages land (`Models/RailLayout.swift`); Inbox too when the
+  server does not report `can_notifications`, and Artifacts when the server
+  does not report `can_artifacts` or the CLI predates `artifact list
+  --envelope`.
+- Creating, editing, publishing and sharing an artifact, and reading it as
+  its author laid it out — the Artifacts page's New artifact and the detail
+  sheet's Open (the artifact's own reader link, see [Artifacts](#artifacts)).
+- Setting up where watched changes go — the detail sheet's My watches link
+  (`/me/artifact-watches`), when Watch finds no default channel.
+- An agent's schedules, webhooks and runs — the Agents Details sheet's
+  "Open schedules and runs" (`/agents?open=<id>`).
+- An Inbox item whose target is not a chat conversation — its relative `url`.
+- Agents, when the server does not report `can_agent_profiles` (an older
+  server) — the same rail row, pointed at `/agents`.
+- Profile, Change password (only with password auth), My connections, What
+  Agnes remembers, My watches, Your artifact agent, My reports, Activity
+  center, Documentation, What's new, News and Take {brand} to your tools
+  (`Vocabulary.Path.howItWorksConnect`) — the account menu
+  (`Views/UserMenuView.swift`, items from `RailLayout.accountMenu`).
 
 **Deferred** (present on the web, absent here):
 
@@ -160,7 +620,7 @@ What the app guarantees, per `docs/cli-chat-jsonl.md`'s client obligations:
 - an unterminated final line is discarded, never parsed — an in-flight turn is
   then resolved locally as `cancelled_locally / unknown`;
 - stderr is drained continuously into a bounded 64 KiB tail, shown in the
-  Developer-mode inspector;
+  Expert-mode inspector;
 - closing the window or quitting cancels an in-flight turn, waits for its
   `TURN_END`, sends `exit`, and waits for the process to exit, escalating to
   SIGTERM and SIGKILL only on a bounded timer. One gate run's real worst case
@@ -174,7 +634,7 @@ What the app guarantees, per `docs/cli-chat-jsonl.md`'s client obligations:
   coordinator's deadline is therefore `2 * worstCase + startupTimeout` plus a
   2s scheduling margin — **~41s** (`TerminationCoordinator.defaultDeadline`,
   every term a named constant, no separately-chosen literal on either side).
-  One-shot runs (Developer mode's One-shot window) get their own, much
+  One-shot runs (Expert mode's One-shot window) get their own, much
   smaller escalation — SIGINT, then bounded SIGTERM/SIGKILL, ~6s worst case
   (`AgentRunShutdownEnvelope.worstCase`) — folded into the same coordinator
   deadline rather than awaited separately and unboundedly. Whichever finishes
@@ -254,6 +714,46 @@ holds the small set of desktop-specific aliases (e.g. `desktopUpdateCLI` for
 the generator's `desktopUpdateCli`) that keep call sites readable without
 changing the JSON key.
 
+## Keeping the app at parity
+
+The web gains features every day; the desktop follows on purpose, not
+automatically. [`parity.json`](parity.json) is the ledger: one entry per
+user-facing feature (finer than a page: `agents.topics`,
+`artifacts.comments`, `library.facets`, …) with what the desktop has now
+(`current`: `native`, `browser`, `missing`), where it should end up
+(`intent`: `native`, `browser`, `out_of_scope`), the web sources it follows
+(route records, rail anchors, CLI commands, switches, user-guide pages,
+OpenAPI operations, vocabulary keys, implementation paths) and the evidence.
+Every difference between `current` and `intent` is an entry in `gaps`, with
+the change it came from and whether it is open, deferred or blocked.
+`reviewed_through_sha` is the `main` commit up to which every web change was
+reviewed.
+
+```bash
+python3 scripts/dev/desktop_parity.py check            # what landed on main since the checkpoint, plus every open gap
+python3 scripts/dev/desktop_parity.py check --json     # the same, machine-readable
+python3 scripts/dev/desktop_parity.py validate         # schema, ids and references of the ledger
+```
+
+`check` walks `main`'s first-parent history from the checkpoint and sorts
+each landed change into *needs review* (a feature the desktop has, or a gap
+whose CLI or API changed), *unmapped* (a new end-user surface no feature
+names) and *ignored* (admin, internal, out of scope). It exits non-zero only
+when it could not finish: an invalid ledger, missing history (a shallow
+clone, or a checkpoint that is not an ancestor) or a failed collector. The
+same report runs on demand in the **macOS desktop parity** workflow
+(`.github/workflows/macos-desktop-parity.yml`, run it from the Actions tab)
+and lands in the job summary. `scripts/verify_syncmap.py` validates the
+ledger on every change, so a reference the web removes shows up as a warning
+before the next review.
+
+The review itself is the explicit-only
+[`macos-desktop-parity`](../../.claude/skills/macos-desktop-parity/SKILL.md)
+skill: pin a target commit, run the check, triage each candidate read-only,
+ship the desktop changes with live evidence from the native app, then move
+`reviewed_through_sha` to the pinned target in the last PR. A review that
+finds nothing still lands a small PR that moves the checkpoint.
+
 ## Run locally
 
 From this directory:
@@ -297,7 +797,8 @@ release gate.
    scope, and that every screen then shows "Sign in to Agnes" rather than an
    empty list.
 2. Rail order, labels and the collapsed strip match the web for the same
-   account; Agents is absent for an account without `can_agent_profiles`.
+   account; Agents is absent for an account with `can_agent_profiles` off, and
+   opens in the browser against a server that does not report it.
 3. Library tabs, sections, columns, sort and the Access cell match the web
    row for row for the same account, including a locked row's reason label.
 4. Add and remove a Library row; the web shows the same membership after a
@@ -324,9 +825,37 @@ release gate.
     elsewhere; wait for it to finish."
 13. Copy transcript copies the whole thread, not the capped in-memory
     history.
-14. Turn Developer mode on: the Developer menu, the One-shot run window and
-    the chat inspector appear. Start a run, turn the switch off: the window
-    and its Stop survive until the run ends, the menu does not.
+14. Turn Expert mode on: the Expert menu, the rail's Expert section, the
+    Expert tools window, the One-shot run window and the chat inspector
+    appear. Start a run, turn the switch off: the one-shot window and its
+    Stop survive until the run ends, the menu does not.
+15. Open Library and switch to Chat before it finishes loading: no "exited
+    with status 2" error appears, and Library shows its rows when reopened.
+16. Switch Settings → Appearance between Light and Dark: every window follows,
+    and the rail, chat and composer keep their contrast.
+17. The Agents rail section matches the web's agent conversations: the
+    personal agent first, unread dots on agents and topics; open a topic,
+    create, rename, close and reopen one, and see the web follow.
+18. An agent posts into a conversation while the desktop shows it: the
+    transcript reloads and the unread dot clears only once the newest post is
+    on screen with the window in front; with the window in the background it
+    stays unread.
+19. Inbox counts and tabs match the web; opening an item marks it read on the
+    web too, Mark all read on Needs you leaves the items there, and an item
+    pointing at a chat opens it in the desktop.
+20. An approval card is allowed and a question card answered (and another
+    dismissed) from the desktop; answering one on the web while the desktop
+    shows it resolves the desktop card.
+21. With a CLI that predates `agnes chat conversations`, the Agents section
+    is absent and the Inbox row opens the web Inbox.
+22. Artifacts views, counts, search, Draft/Final filter and sort match the
+    web for the same account; Load more reaches the last card; an empty view
+    shows only its empty state.
+23. Open an artifact: versions and comments match the web, a comment and a
+    reply posted from the desktop appear on the web, Watch adds it to the
+    web's Watching, Read as text shows its text, and Open lands on the same
+    reader page the web opens. With a CLI that predates `artifact list
+    --envelope`, the Artifacts row opens the web instead.
 
 ## Build a local app bundle
 
@@ -334,6 +863,48 @@ release gate.
 scripts/build-app.sh
 ```
 
-The script writes an unsigned local `.app` bundle under `clients/macos/dist/`.
-It is intended for development and manual evaluation only; signing,
-notarization, installer packaging, and distribution remain out of scope.
+The script writes `Agnes.app` under `clients/macos/dist/` for the host
+architecture and ad-hoc signs the finished bundle. `--universal` builds arm64
+and x86_64 into one binary; `--version X.Y.Z` and `--bundle-version N[.N[.N]]`
+set `CFBundleShortVersionString` and `CFBundleVersion`.
+
+## Distribution
+
+Every official server image (a push to `main`, a version tag, a manual run of
+`release.yml`, and every `image-rich.yml` build) carries the app. The
+reusable workflow `.github/workflows/macos-app.yml` runs
+`scripts/package-app.sh` on `macos-15`, which builds the universal bundle,
+checks both architectures with `lipo`, zips it with
+`ditto -c -k --keepParent` into `Agnes-macOS.zip` and writes
+`Agnes-macOS.json`:
+
+```json
+{"version": "1.6.0", "build_id": "2026.10.18765432109", "bundle_version": "18765.432109",
+ "source_sha": "<commit>", "sha256": "<zip digest>", "size": 6015082,
+ "architectures": ["arm64", "x86_64"], "min_macos": "14.0"}
+```
+
+`version` is the release version from `pyproject.toml`. `CFBundleVersion` is
+the Actions run id split into two integers (run id div 1,000,000 and mod
+1,000,000), so it grows with every build of every publishing workflow and
+each component stays small. The image build downloads both files into
+`desktop-dist/` at the repository root, the image's `COPY . .` places them at
+`/app/desktop-dist/`. A failed, cancelled or timed-out macOS build (the job
+stops after 30 minutes) never blocks the image: it is published without the
+app, the metadata endpoint reports `available: false`, and the run carries a
+`::warning::` plus the job-summary line "Official image published WITHOUT the
+macOS app (macos-app: <result>)". `scripts/ci/check_desktop_dist.sh` makes that
+call, also dropping a zip that does not match its metadata. A feature-branch image, a local `docker build` and an `image-rich.yml` build of a ref older than `scripts/package-app.sh` carry no app.
+
+Downloading is off until an admin turns on the `desktop_app_download` switch
+in `/admin/server-config`. Then a signed-in person gets it from the
+**macOS app** block on `/how-it-works#cli` or with `agnes desktop download`,
+which checks the SHA-256 and size before saving. `GET
+/api/desktop/macos/latest` describes the build and `GET
+/desktop/macos/{sha256}/Agnes-<version>-macOS.zip` serves only that digest.
+An image without the app reports `available: false`.
+
+The app is ad-hoc signed only: it is not Developer ID signed or notarized, so
+macOS asks the person to allow it once in System Settings → Privacy &
+Security. Any CLI that satisfies [Minimum CLI version](#minimum-cli-version)
+works with it; the CLI from the same instance always does.

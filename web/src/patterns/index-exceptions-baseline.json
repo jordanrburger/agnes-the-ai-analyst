@@ -9,6 +9,7 @@
     "login/email.tsx",
     "login/password.tsx",
     "auth/logout.tsx",
+    "agents/index.tsx",
     "features/index.tsx",
     "features/$slug.tsx"
   ]

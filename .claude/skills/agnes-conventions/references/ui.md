@@ -53,7 +53,7 @@ for Codex, `.codex/hooks.json`) make this the default rather than a choice:
    only this page needs it and it cannot be composed, stop and ask the same
    way. An approved new pattern is its own PR; a new pattern or an extension
    comes with a story, a catalogue row, a line in the rules where a rule
-   applies, and a guard where the rule can be checked (D38).
+   applies, and a guard where the rule can be checked (D47).
 5. **Status.** Show a state the vocabulary names (runs, agents, schedules)
    only with `StatusMark` and the words in `web/src/patterns/statusWords.ts`
    (D32); map a run with `runStatus`, pass

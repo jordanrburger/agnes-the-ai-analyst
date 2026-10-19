@@ -258,10 +258,25 @@
 }
 
 .cc-msg.is-new {
-  background: var(--ds-state-selected-bg);
   border-radius: var(--ds-radius-btn);
-  box-shadow: -3px 0 0 var(--ds-primary);
-  transition: background 600ms ease, box-shadow 600ms ease;
+  animation: cc-new-fade 3s ease-out forwards;
+}
+
+@keyframes cc-new-fade {
+  from {
+    background: color-mix(in srgb, var(--ds-primary) 7%, transparent);
+  }
+
+  to {
+    background: transparent;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cc-msg.is-new {
+    animation: none;
+    background: color-mix(in srgb, var(--ds-primary) 7%, transparent);
+  }
 }
 
 .cc-new-divider {
@@ -402,34 +417,45 @@
   border-top: 1px solid var(--ds-border-light);
 }
 
-.cc-composer textarea {
-  display: block;
-  width: 100%;
-  box-sizing: border-box;
-  padding: 8px 10px;
-  font: inherit;
-  font-size: 14px;
-  color: var(--ds-text-primary);
+.cc-box {
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+  padding: 6px 6px 6px 16px;
   background: var(--ds-surface);
-  border: 1px solid var(--ds-border);
-  border-radius: var(--ds-radius-md);
-  resize: vertical;
+  border: 1.5px solid var(--ds-assistant-line, var(--ds-border));
+  border-radius: 24px;
 }
 
-.cc-composer textarea:focus-visible,
-.cc-new-thread input:focus-visible,
-.cc-rename input:focus-visible {
+.cc-box:focus-within {
+  border-color: var(--ds-assistant);
   outline: var(--ds-focus-outline);
   outline-offset: var(--ds-focus-outline-offset);
 }
 
-.cc-composer-row {
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 12px;
-  margin-top: 8px;
-  padding-right: 112px;
+.cc-composer textarea {
+  display: block;
+  flex: 1 1 auto;
+  min-width: 0;
+  box-sizing: border-box;
+  padding: 8px 0;
+  font: inherit;
+  font-size: 14px;
+  line-height: 20px;
+  color: var(--ds-text-primary);
+  background: transparent;
+  border: 0;
+  outline: 0;
+  resize: none;
+  field-sizing: content;
+  min-height: 20px;
+  max-height: 160px;
+}
+
+.cc-new-thread input:focus-visible,
+.cc-rename input:focus-visible {
+  outline: var(--ds-focus-outline);
+  outline-offset: var(--ds-focus-outline-offset);
 }
 
 #cc-menu-results li[aria-disabled="true"] {
@@ -438,9 +464,10 @@
 }
 
 .cc-help {
-  margin: 6px 0 0;
+  margin: 6px 0 0 16px;
   font-size: 12px;
   color: var(--ds-text-muted);
+  opacity: 0.8;
 }
 
 @media (max-width: 1024px) {
@@ -602,34 +629,42 @@
   color: var(--ds-primary);
 }
 
-.cloud-chat-slash-menu-results .cc-menu-heading {
-  padding: 4px var(--space-3) 2px;
-  font-size: 10px;
-  font-weight: 600;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-  color: var(--ds-text-muted);
-  cursor: default;
-  display: block;
+#cc-menu.cloud-chat-slash-menu {
+  border-radius: 12px;
 }
 
-.cloud-chat-slash-menu-results .cc-menu-heading:hover {
-  background: transparent;
-}
-
-.cloud-chat-slash-menu-results .cc-menu-row {
+#cc-menu-results .cc-menu-row {
+  display: flex;
   align-items: center;
+  gap: 10px;
+  padding: 6px 10px;
 }
 
-.cc-kind-badge {
+.cc-menu-name {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 14px;
+  color: var(--ds-text-primary);
+}
+
+.cc-menu-handle {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13px;
+  color: var(--ds-text-muted);
+}
+
+.cc-menu-type {
   flex: 0 0 auto;
-  padding: 0 6px;
-  border-radius: var(--ds-radius-pill);
-  background: var(--ds-assistant);
-  color: var(--ds-surface);
-  font-size: 10px;
-  font-weight: 600;
-  line-height: 16px;
+  margin-left: auto;
+  font-size: 12px;
+  color: var(--ds-text-muted);
 }
 
 .cc-mention {

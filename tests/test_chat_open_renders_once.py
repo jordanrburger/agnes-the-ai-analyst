@@ -267,7 +267,7 @@ def test_a_superseded_recheck_touches_nothing():
 def test_chat_sidebar_draws_only_conversations_with_messages():
     js = _chat()
     assert "function _showsInRail(s) {" in js
-    assert "return s.message_count !== 0;" in js
+    assert "return s.message_count !== 0 && s.agent_is_default !== false;" in js
     body = _slice(js, "async function loadSidebar() {", "\n}\n")
     assert "const shown = list.filter(_showsInRail);" in body
     # Every rendered path reads the filtered list: pins, the capped rail feed,
@@ -284,7 +284,7 @@ def test_chat_sidebar_draws_only_conversations_with_messages():
 def test_rail_history_applies_the_same_rule():
     js = _rail()
     body = _slice(js, "function render(sessions) {", "\n  }\n")
-    assert "const shown = sessions.filter((s) => s.message_count !== 0);" in body
+    assert "const shown = sessions.filter((s) => s.message_count !== 0 && s.agent_is_default !== false);" in body
     assert "shown.filter((s) => s.pinned)" in body
     assert "shown.filter((s) => !s.pinned)" in body
     assert "emptyEl.hidden = shown.length > 0;" in body

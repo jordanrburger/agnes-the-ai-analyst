@@ -161,7 +161,7 @@ A local component that re-implements what a pattern does (its own table,
 dialog, status, filter bar, row or empty state) is none of these and is never
 right. An approved new pattern lands in `web/src/patterns/` in its own PR;
 a new pattern or an extension comes with its own story and a row in the
-catalogue (`web/src/patterns/README.md`). Decision D38 records this ladder. The catalogue row is enforced by
+catalogue (`web/src/patterns/README.md`). Decision D47 records this ladder. The catalogue row is enforced by
 `web/src/patterns/catalogue-coverage.test.ts`, the story by
 `web/src/patterns/stories-coverage.test.ts` and published at
 <https://agnes-patterns.vercel.app> (`docs/frontend-spa.md` → *Patterns

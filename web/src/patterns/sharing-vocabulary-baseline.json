@@ -1,6 +1,5 @@
 {
   "files": [
-    "features/admin-agents/columns.tsx",
     "features/data-app-detail/present.tsx",
     "features/data-app-detail/sections.tsx",
     "features/data-apps-index/AppDetailsPanel.tsx",

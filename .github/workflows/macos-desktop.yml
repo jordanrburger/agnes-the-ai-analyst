@@ -5,28 +5,60 @@ on:
     branches: [main, "feature/**"]
     paths:
       - "clients/macos/**"
-      - "clients/shared/vocabulary.json"
+      - "clients/shared/**"
       - ".github/workflows/macos-desktop.yml"
       - "cli/commands/chat.py"
+      - "cli/commands/chat_jsonl.py"
       - "cli/client.py"
+      - "cli/commands/auth.py"
+      - "cli/commands/status.py"
+      - "cli/commands/agent.py"
+      - "cli/commands/artifact.py"
+      - "cli/commands/channel.py"
+      - "cli/commands/library.py"
+      - "cli/commands/notifications.py"
+      - "cli/commands/search.py"
       - "cli/commands/marketplace.py"
       - "cli/commands/my_stack.py"
+      - "app/api/me.py"
+      - "app/auth_context.py"
       - "app/api/agent_sessions.py"
       - "app/api/agent_sse.py"
+      - "app/api/agent_conversations.py"
+      - "app/api/agent_topics.py"
+      - "app/api/notifications_inbox.py"
+      - "app/api/chat_channels.py"
+      - "app/api/artifacts*.py"
       - "app/api/marketplace.py"
       - "app/api/my_stack.py"
   pull_request:
     branches: [main]
     paths:
       - "clients/macos/**"
-      - "clients/shared/vocabulary.json"
+      - "clients/shared/**"
       - ".github/workflows/macos-desktop.yml"
       - "cli/commands/chat.py"
+      - "cli/commands/chat_jsonl.py"
       - "cli/client.py"
+      - "cli/commands/auth.py"
+      - "cli/commands/status.py"
+      - "cli/commands/agent.py"
+      - "cli/commands/artifact.py"
+      - "cli/commands/channel.py"
+      - "cli/commands/library.py"
+      - "cli/commands/notifications.py"
+      - "cli/commands/search.py"
       - "cli/commands/marketplace.py"
       - "cli/commands/my_stack.py"
+      - "app/api/me.py"
+      - "app/auth_context.py"
       - "app/api/agent_sessions.py"
       - "app/api/agent_sse.py"
+      - "app/api/agent_conversations.py"
+      - "app/api/agent_topics.py"
+      - "app/api/notifications_inbox.py"
+      - "app/api/chat_channels.py"
+      - "app/api/artifacts*.py"
       - "app/api/marketplace.py"
       - "app/api/my_stack.py"
   workflow_dispatch:
@@ -47,5 +79,7 @@ jobs:
       - name: Run Swift tests
         run: swift test
 
-      - name: Build local app bundle
-        run: scripts/build-app.sh
+      - name: Build the universal app bundle the release ships
+        run: |
+          scripts/build-app.sh --universal
+          lipo -info dist/Agnes.app/Contents/MacOS/AgnesDesktop | grep -Eq "x86_64 arm64|arm64 x86_64"

@@ -7,8 +7,8 @@ import io
 import pytest
 
 # Glyph path fragments (mirror macros/_catalog_card.html kind_glyph).
-_DOC_GLYPH = "M7.5 3.5h5.8L18 8.2v10.3"  # single document — a one-file artifact
-_LIB_GLYPH = "M10 7h5.3l3.7 3.7V19"  # two overlapping sheets — a collection (detail hero)
+_DOC_GLYPH = "M7.5 3.5h5.8L18 8.2v10.3"
+_LIB_GLYPH = "M10 7h5.3l3.7 3.7V19"
 # In the Library's Files TABLE a collection wears a folder glyph instead: there
 # it sits beside loose files and takes drops, so it reads as the container it is.
 _FOLDER_GLYPH = "M4 7.5A2.5 2.5 0 0 1 6.5 5h2.6"
@@ -55,16 +55,13 @@ def test_library_has_no_agent_affordance(seeded_app):
     """Agents are NOT a Library kind — they have their own home at /agents, so
     the Library lists no agent rows. The create menu DOES deep-link there
     (TCRD-281: the audit found the builder unreachable from the product), via
-    a "Build an agent" entry distinct from the "Build an agent template"
-    Library kind (store ``type='agent'``, renamed in AGT-4) — the two labels
-    share a prefix, so the row match is on the closing tag rather than the
-    prefix.
+    a "Build an agent" entry.
     """
     c = seeded_app["client"]
     r = c.get("/library", headers=_auth(seeded_app["admin_token"]))
     assert r.status_code == 200
     assert ">Build an agent<" in r.text
-    assert ">Build an agent template<" in r.text
+    assert 'href="/agents?from_template=1"' in r.text
     assert 'href="/agents?new=1"' in r.text
     assert 'data-kind="agent"' not in r.text
 
@@ -298,7 +295,7 @@ def test_library_admin_sees_every_collection_labeling_the_ungranted_ones(seeded_
         assert col["name"] in analyst_body
     for col in private_cols:
         assert col["name"] not in analyst_body
-    assert "Not shared with you" not in analyst_body
+    assert "Visible to you as admin" not in analyst_body
 
     # An admin sees all 5 — the 2 reached through the shared group like any
     # other grant (unlabeled), and the 3 reached only via admin authority
@@ -309,7 +306,7 @@ def test_library_admin_sees_every_collection_labeling_the_ungranted_ones(seeded_
     # Twice per row (the `data-meta` attribute and the visible name-desc
     # line share the same meta text) — 3 admin-only rows, never on the 2
     # shared ones.
-    assert admin_body.count("Not shared with you") == 6
+    assert admin_body.count("Visible to you as admin") == 6
     assert admin_body.count('data-ownership="admin_visible"') == 3
 
 
@@ -748,7 +745,7 @@ def test_library_own_artefact_keeps_a_real_stack_toggle(seeded_app):
 # topnav template only, so the feature ran, served, and had nothing anywhere
 # in the UI pointing at it.
 
-_APP_GLYPH = "M4 9h16M8 14h5"  # browser window with a title bar — a thing you open
+_APP_GLYPH = "M4 9h16M8 14h5"
 
 
 def _seed_app(seeded_app, slug: str, name: str, monkeypatch):
@@ -1038,35 +1035,13 @@ def test_the_definitions_glyph_is_in_both_sources():
     assert path in macro and path in js, "the same drawing, not two drawings of the same idea"
 
 
-def test_the_agent_template_band_link_survives_the_definitions_move(seeded_app):
-    from pathlib import Path
-
-    from src.repositories import store_entities_repo
-
-    store_entities_repo().create(
-        id="agent-template-band-link",
-        owner_user_id="admin1",
-        owner_username="admin",
-        type="agent",
-        name="band-link-template",
-        description="probe",
-        category=None,
-        version="v1",
-        visibility_status="approved",
-    )
-    r = seeded_app["client"].get("/library", headers=_auth(seeded_app["admin_token"]))
+def test_definitions_link_avoids_a_tab_with_nothing_in_it(seeded_app):
+    _seed_definitions(metrics=0, terms=3)
+    c = seeded_app["client"]
+    r = c.get("/library", headers=_auth(seeded_app["admin_token"]))
     assert r.status_code == 200
-    assert 'data-lib-sec="agent"' in r.text
-    agent_section = r.text.split('data-lib-sec="agent"', 1)[1].split("<section ", 1)[0]
-    assert '<a class="lib-band__link" href="/agents?from_template=1">Start from a template &rarr;</a>' in agent_section
-    src = Path("app/web/templates/library.html").read_text(encoding="utf-8")
-
-    # 4. …and is styled. Its own class names now: on main the macro borrowed
-    #    `.lib-defs__link(s)` from the Definitions band, which this branch turns
-    #    into a page-level row, so those names would describe a block nowhere
-    #    near a section band.
-    assert ".lib-band__link {" in src
-    assert "lib-defs__link" not in src, "the retired Definitions-band classes are gone"
+    assert 'href="/semantic-layer?tab=all_glossary"' in r.text
+    assert 'href="/semantic-layer?tab=all_metrics"' not in r.text
 
 
 def test_one_unreadable_count_does_not_erase_the_definitions_row(seeded_app, monkeypatch):
@@ -1101,3 +1076,27 @@ def test_a_saturated_glossary_count_is_not_stated_as_an_exact_total():
     assert _glossary_count_label(0) == "0"
     assert _glossary_count_label(_GLOSSARY_COUNT_LIMIT - 1) == str(_GLOSSARY_COUNT_LIMIT - 1)
     assert _glossary_count_label(_GLOSSARY_COUNT_LIMIT) == f"{_GLOSSARY_COUNT_LIMIT}+"
+
+
+def test_old_agent_template_library_links_open_agents_templates(seeded_app):
+    from src.repositories import store_entities_repo
+
+    store_entities_repo().create(
+        id="tpl-redirect-probe",
+        owner_user_id="admin1",
+        owner_username="admin",
+        type="agent",
+        name="tpl-redirect-probe",
+        description="probe",
+        category=None,
+        version="v1",
+        visibility_status="approved",
+    )
+    c = seeded_app["client"]
+    h = _auth(seeded_app["admin_token"])
+    section = c.get("/library?section=agent", headers=h, follow_redirects=False)
+    assert section.status_code == 302
+    assert section.headers["location"] == "/agents?view=templates"
+    new = c.get("/library?new=tpl-redirect-probe", headers=h, follow_redirects=False)
+    assert new.status_code == 302
+    assert new.headers["location"] == "/agents?view=templates&tpl=tpl-redirect-probe"

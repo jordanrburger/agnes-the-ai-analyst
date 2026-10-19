@@ -172,6 +172,12 @@ def _gate_agnes_features() -> bool:
     return get_agnes_features_enabled()
 
 
+def _gate_desktop_app_download() -> bool:
+    from app.api.desktop_artifacts import download_enabled
+
+    return download_enabled()
+
+
 def _gate_metric_governance() -> bool:
     from app.instance_config import get_metric_governance_enabled
 
@@ -207,6 +213,7 @@ FEATURE_GATES: dict[str, Callable[[], bool]] = {
     "mcp_connector_ui": _gate_mcp_connector_ui,
     "news": _gate_news,
     "agnes_features": _gate_agnes_features,
+    "desktop_app_download": _gate_desktop_app_download,
     "metric_governance": _gate_metric_governance,
     "bigquery_passthrough": _gate_bigquery_passthrough,
     "notifications": _gate_notifications,

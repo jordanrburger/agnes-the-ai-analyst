@@ -7,6 +7,7 @@ import { routeTree } from './routeTree.gen'
 export interface RouterContext {
   bootstrap: Bootstrap
   api: ApiClient
+  embedded?: boolean
 }
 
 // `history` is for tests: the browser supplies its own, but jsdom has one URL

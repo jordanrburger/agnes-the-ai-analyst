@@ -18,7 +18,7 @@ import asyncio
 import logging
 
 from app.chat import session_file_delivery
-from app.chat.sources import strip_block, strip_next_actions_block
+from app.chat.sources import strip_block, strip_next_actions_block, strip_run_report_block
 from services.slack_bot.blocks import (
     _slack_text,
     continue_on_web_block,
@@ -120,7 +120,7 @@ class SlackSinkBridge:
             # to the follow-up trailer, so both machine-readable fences would
             # just be code blocks of machinery under every answer. See
             # `app.chat.sources.strip_block` / `strip_next_actions_block`.
-            content = strip_next_actions_block(strip_block(data.get("content", "")))
+            content = strip_run_report_block(strip_next_actions_block(strip_block(data.get("content", ""))))
             if not content:
                 return
             # With a chat_id we emit the interactive buttons on the streaming
@@ -467,7 +467,7 @@ class EphemeralCommandSink:
             return
         t = data.get("type")
         if t == "assistant_message":
-            content = strip_next_actions_block(strip_block(data.get("content", "")))
+            content = strip_run_report_block(strip_next_actions_block(strip_block(data.get("content", ""))))
             if content:
                 self._delivered = True
                 await send_ephemeral(self._response_url, content)

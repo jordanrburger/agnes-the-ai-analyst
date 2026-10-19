@@ -423,8 +423,10 @@ def agent_scope_filter(
 
     if not agent_id:
         return frozenset()
+    from src.request_memo import memoized
+
     repo = agents_repo()
-    agent = repo.get_by_id(agent_id)
+    agent = memoized(("agent_row", agent_id), lambda: repo.get_by_id(agent_id))
     if not agent or agent.get("deleted_at") is not None:
         return frozenset()
     mode = agent.get(mode_field)
@@ -466,6 +468,7 @@ def resolve_agent_authority(
     agent_row: Optional[dict] = None,
     scope_by_agent: Optional[dict[str, list[dict]]] = None,
     reach: Optional[Callable[[str, str], frozenset[str]]] = None,
+    only: Optional[frozenset[str]] = None,
 ) -> AgentAuthority:
     """An agent's own resolved authority, per ``ResourceType`` — C2.2's
     replacement for ``compute_agent_intersection``. See the module docstring
@@ -535,6 +538,8 @@ def resolve_agent_authority(
 
     result: dict[str, frozenset[str]] = {}
     for rt in ResourceType:
+        if only is not None and rt.value not in only:
+            continue
         axis = _RT_TO_AXIS.get(rt.value)
         if axis is None:
             # Resource type the agent does not model at all -> pass through

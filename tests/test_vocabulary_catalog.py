@@ -407,6 +407,18 @@ def rendered(tmp_path, monkeypatch, seeded_app):
     import app.web.router as web_router
 
     monkeypatch.setattr(web_router, "get_news_enabled", lambda: True)
+    for gate in (
+        "_notifications_nav_enabled",
+        "_personal_agent_nav_enabled",
+        "_chat_user_memory_nav_enabled",
+        "_wallet_nav_enabled",
+        "_agent_conversations_nav_enabled",
+        "_chat_channels_nav_enabled",
+    ):
+        monkeypatch.setattr(web_router, gate, lambda *a, **k: True)
+    monkeypatch.setattr(web_router, "_artifacts_nav_enabled", lambda: True)
+    monkeypatch.setattr(web_router, "_issue_reporting_available", lambda: True)
+    monkeypatch.setitem(web_router.templates.env.globals, "data_apps_enabled", lambda: True)
 
     # /chat itself is rendered as an ORDINARY member, not the admin: chat.html
     # shows an admin-only "Set up {brand}" door in place of the "See what
@@ -471,7 +483,7 @@ def rendered(tmp_path, monkeypatch, seeded_app):
         assert r.status_code == 200, r.text
         _add("app/web/templates/library.html", r.text)
 
-    r = client.get("/agents", headers=admin)
+    r = client.get("/_legacy/agents", headers=admin)
     assert r.status_code == 200, r.text
     _add("app/web/templates/agents.html", r.text)
 
