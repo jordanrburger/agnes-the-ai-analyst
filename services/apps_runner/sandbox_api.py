@@ -281,6 +281,15 @@ def sandbox_up(name: str, payload: dict = Body(...), x_runner_token: str | None 
     volumes = _validate_mounts(spec.get("mounts") or [])
 
     network = str(spec.get("network") or "")
+    owner_network = str(spec.get("owner_network") or network)
+    owned_networks = {owner_network, f"{owner_network}-internal"} if owner_network else set()
+    if network and network not in owned_networks:
+        raise HTTPException(status_code=400, detail="sandbox_network_conflict")
+    old = _api()._container(name)
+    if old is not None:
+        old_networks = ((old.attrs or {}).get("NetworkSettings") or {}).get("Networks") or {}
+        if not owned_networks.intersection(old_networks):
+            raise HTTPException(status_code=409, detail="sandbox_network_conflict")
     if network:
         # Docker's `name` network filter is a SUBSTRING match, so a request
         # for `agnes-apps` also matches `agnes-apps-internal` — left as-is
@@ -306,7 +315,6 @@ def sandbox_up(name: str, payload: dict = Body(...), x_runner_token: str | None 
             if not attrs.get("Internal"):
                 raise HTTPException(status_code=400, detail="network_not_internal")
 
-    old = _api()._container(name)
     if old is not None:
         old.remove(force=True)
 
@@ -421,6 +429,7 @@ def list_sandboxes(x_runner_token: str | None = Header(default=None)):
                 "status": _state(c),
                 "chat_id": labels.get(SESSION_LABEL, ""),
                 "age_seconds": _age_seconds(c),
+                "networks": sorted(((c.attrs or {}).get("NetworkSettings") or {}).get("Networks") or {}),
             }
         )
     return {"sandboxes": rows}

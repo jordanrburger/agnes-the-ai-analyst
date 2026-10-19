@@ -539,8 +539,8 @@ archive and the prompt are byte-for-byte what they were.
 Off by default (`features.chat_user_memory`, `/admin/server-config`);
 `kai-agent` only; needs a Postgres-backed instance and agent profiles.
 
-The note store is the notebook of the user's default agent
-(`agent_memories`). With the feature available, a plain solo session of that
+The note store is the user's own Memory Notes: memory items in the
+`user:<id>` scope, served as the notebook of the user's default agent. With the feature available, a plain solo session of that
 agent gets `.claude/rules/agnes_memory.md` in its archive: the user's active
 notes, one per line with its id and with `&`, `<` and `>` written as entities,
 inside a fence the header names as saved data, and the recipe for
@@ -1284,9 +1284,9 @@ Requirements and semantics:
 - **Session ids are UUIDs.** The engine stores the chat id in a uuid column,
   so engine-backed sessions are created with uuid ids (both the web path and
   the Slack producer path). A conversation created under the docker provider
-  (`chat_<hex>` id) cannot be resumed after switching the provider —
-  reopening it answers every message with a clear error card; users start a
-  new conversation.
+  (`chat_<hex>` id) reaches the engine through a generation-specific UUID
+  alias while Agnes retains its original ID. See the provider-switching
+  section for workspace preparation and compatibility limits.
 - **Tool approvals round-trip.** The engine raises approval-requiring tool
   calls as events; they render as the normal web approval card, and the
   decision is delivered to the engine's approval endpoint. Which calls ask is
@@ -1915,6 +1915,37 @@ co-drive with host data access, agent memory writes, Agnes-side token
 metering, operator-controlled egress — and are prepared to operate the
 daemon, sidecar and sandbox image yourself.
 
+## Switching the provider: prepare existing workspaces first
+
+`chat.provider` is a restart-effect switch. Handoff retains the Agnes chat ID,
+messages, uploads and artifact objects. Durable per-chat state tracks runtime
+generations even after a sandbox reference is cleared.
+
+- **kai-agent → docker.** Before cutover, stop source writers and import a complete
+  workspace archive using the [workspace-transfer runbook](native-runtime-workspace-transfer.md).
+  Native mode performs no Kai recovery requests. A missing, stale or invalid
+  snapshot blocks the chat. Restoration verifies checksums, replaces user files
+  and keeps previous host files for recovery. The runner receives a bounded prompt
+  excerpt plus the full persisted transcript at `/tmp/agnes-history.md`, including
+  message parts and tool-call records.
+- **docker → kai-agent.** Handoff first stops the old native writer through
+  apps-runner; failure blocks the transition. The engine uses a generation-specific
+  UUID in routes, request bodies and token scope while Agnes retains its chat ID.
+  The first engine turn receives a history excerpt, the full transcript at
+  `.agnes/history.md` and supported user workspace files, including `outputs/`,
+  empty directories and Git metadata. The history seed remains pending until an
+  engine answer arrives. Shared and channel workspaces use the same preservation
+  rules. Unsupported user links, missing source directories or archive limits
+  block transfer instead of producing a partial workspace.
+
+Every subsequent Kai-to-native switch requires a fresh complete export. Kai's
+file-browser API omits hidden/internal files and refuses some downloads, so it
+cannot prove a complete export. An operator must obtain the archive through the
+sandbox provider's administrative export facility. Managed roots are preserved
+in the private source archive but regenerated in the active workspace; custom
+skills or changes to managed scripts require explicit migration. Fully automatic
+switching with complete functional parity is not supported by this release.
+
 ## LLM provider: Google Vertex AI
 
 Independent of the sandbox provider above, `chat.llm.provider` selects which
@@ -1996,7 +2027,7 @@ The engine is not part of this repository or its release train, so a feature
 that spans both sides (the session-files download route is the canonical
 example) is **two independent rollouts**:
 
-- **Agnes half** rides the normal release process — daily cut → tag →
+- **Agnes half** rides the normal release process — release cut → tag →
   instance auto-upgrade. Nothing manual.
 - **Engine half, per deployment.** The canonical image is built by the
   engine repository's own CI into its own registry, which Agnes VMs cannot
@@ -2047,10 +2078,12 @@ only had the Impress component installed for `.pptx`. Since contract `8` the
 image installs `mcp` 2.x (and `claude-agent-sdk` 0.2.140 or newer, the first
 release that accepts it): the `agnes mcp` stdio server is written against the
 2.x SDK, so on an older image it fails to import and the agent again runs
-without any Agnes tool. After upgrading Agnes,
+without any Agnes tool. Contract `9` requires `claude-agent-sdk` 0.2.163 or
+newer (the runner relies on its hooks and task-stop API) and a Node.js release
+the pinned Claude CLI accepts. After upgrading Agnes,
 rebuild the image —
 `docker build -t agnes-chat-sandbox:latest app/initial_workspace_default/docker-sandbox`
-— and confirm the contract label reads `8`:
+— and confirm the contract label reads `9`:
 `docker inspect -f '{{ index .Config.Labels "agnes.chat-sandbox.contract" }}'`.
 
 ### Per-user workspace size

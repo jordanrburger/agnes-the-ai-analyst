@@ -13,7 +13,9 @@ import hashlib
 import json
 
 import pytest
+from cachetools import LRUCache
 
+import src.artifacts.queries as queries_module
 from src.artifacts.queries import (
     HARD_MAX_ROWS,
     InvalidQueries,
@@ -26,6 +28,12 @@ CATALOG = [
     {"id": "orders", "query_mode": "local"},
     {"id": "web_sessions", "query_mode": "remote"},
 ]
+
+
+@pytest.fixture(autouse=True)
+def _fresh_verdict_caches(monkeypatch):
+    for name in ("_SQL_ERROR_CACHE", "_REMOTE_REFERENCE_CACHE"):
+        monkeypatch.setattr(queries_module, name, LRUCache(maxsize=queries_module._VERDICT_CACHE_SIZE))
 
 
 def _q(**over) -> dict:

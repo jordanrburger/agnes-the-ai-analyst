@@ -71,6 +71,14 @@ ALLOWED_EXTRA_PATHS: dict[str, str] = {
         "(app/auth/providers/password.py), outside app/web/router.py's "
         "sweep; linked from the rail's user menu as 'Change password'"
     ),
+    "/agents": (
+        "live SPA page (web/pages/agents.json) listing the user's agents beside the one that is open; "
+        "the Jinja builder it replaced lives at /agents/build"
+    ),
+    "/apps": (
+        "live SPA page with a Jinja twin registered on apps_web_router in "
+        "app/web/router.py, outside the @router sweep; linked from the rail's Apps entry"
+    ),
     "/artifacts": (
         "live SPA page (web/pages route record, legacy: false) that replaced the Jinja list in "
         "app/web/router.py; linked from the rail's Artifacts entry"

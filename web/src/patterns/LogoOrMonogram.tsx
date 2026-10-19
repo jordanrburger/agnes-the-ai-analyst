@@ -15,6 +15,9 @@ export function hueFor(seed: string): (typeof HUES)[number] {
   return HUES[hash % HUES.length] ?? 'data'
 }
 
+export const monogramInk = (hue: string): string =>
+  `color-mix(in srgb, var(--ds-kind-${hue}) 85%, var(--ds-text-primary))`
+
 export function monogram(name: string): string {
   const [first, second] = name.trim().split(/\s+/).filter(Boolean)
   if (!first) return '?'
@@ -64,7 +67,7 @@ export function LogoOrMonogram({ name, src, seed, size = 28 }: LogoOrMonogramPro
         fontWeight: 700,
         letterSpacing: '0.02em',
         background: `var(--ds-kind-${hue}-soft)`,
-        color: `var(--ds-kind-${hue})`,
+        color: monogramInk(hue),
       }}
     >
       {monogram(name)}

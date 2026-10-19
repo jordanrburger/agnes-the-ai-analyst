@@ -277,6 +277,24 @@ describe('IndexPage — the page header carries the primary action', () => {
     expect(button.closest('.index-toolbar')).toBeNull()
   })
 
+  it('repeats it in the empty state unless the body sets emptyAction to null', () => {
+    const query = { isPending: false, isError: false, data: [] }
+    const { unmount } = render(
+      <IndexPage {...baseProps(query)} primaryAction={{ label: 'New row', onClick: () => {} }} />,
+    )
+    expect(screen.getAllByRole('button', { name: 'New row' })).toHaveLength(2)
+    unmount()
+    const props = baseProps(query)
+    render(
+      <IndexPage
+        {...props}
+        body={{ ...props.body, emptyAction: null }}
+        primaryAction={{ label: 'New row', onClick: () => {} }}
+      />,
+    )
+    expect(screen.getAllByRole('button', { name: 'New row' })).toHaveLength(1)
+  })
+
   it('draws no toolbar when the page has only a primary action', () => {
     const { container } = render(
       <IndexPage

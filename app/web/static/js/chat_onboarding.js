@@ -1451,7 +1451,7 @@ export async function mountJourneyPanel() {
 // must not re-consume the composer's (already-taken) attachments.
 export async function onUserMessage(text, { synced, composedText, bubble, artifacts, selection } = {}) {
   if (!ready) return false;
-  greetOnce(synced);
+  if (!window.__agnesAgentConversation) greetOnce(synced);
   if (!journey.first_asked) await patchJourney({ first_asked: true });
 
   // Parity command takes precedence — "add X" is an action, not a question.

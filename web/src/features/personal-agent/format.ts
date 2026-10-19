@@ -30,12 +30,14 @@ export function failureText(error: unknown): string {
   return error instanceof Error && error.message ? error.message : 'Something went wrong.'
 }
 
+export const DEFAULT_ZONE = '__instance_default__'
+
 export function settingsValues(settings: AgentSettings): FormValues {
   return {
     auto_follow: settings.auto_follow,
     digest_local_time:
       settings.digest_local_time_source === 'personal' ? settings.digest_local_time : '',
-    timezone: settings.timezone_source === 'personal' ? settings.timezone : '',
+    timezone: settings.timezone_source === 'personal' ? settings.timezone : DEFAULT_ZONE,
   }
 }
 
@@ -44,8 +46,10 @@ export function settingsChanges(settings: AgentSettings, values: FormValues): Ag
   const changes: AgentSettingsUpdate = {}
   if (values.auto_follow !== before.auto_follow) changes.auto_follow = values.auto_follow === true
   for (const name of ['digest_local_time', 'timezone'] as const) {
-    const value = String(values[name] ?? '').trim()
-    if (value !== before[name]) changes[name] = value || null
+    const raw = String(values[name] ?? '').trim()
+    const value = raw === DEFAULT_ZONE ? '' : raw
+    const baseline = String(before[name] ?? '')
+    if (raw !== baseline) changes[name] = value || null
   }
   return changes
 }

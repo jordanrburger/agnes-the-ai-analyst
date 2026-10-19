@@ -19,6 +19,15 @@ but has no scheduler row of its own — it is enqueued from the Jira webhook
 path (`connectors/jira/service.py::trigger_incremental_transform`), not on a
 cadence, so it doesn't appear in `build_jobs()`.
 
+`session-taxonomy-name` (taxonomy design 2026-10-14, slice SA2-3) is a
+`queued` kind with no scheduler row either: `run_fit` enqueues it once per
+completed run, keyed `session-taxonomy-name:<run id>`. It names new and drifted
+Conversation Topics and places them under Conversation Categories and Themes,
+waits while the embedding backfill is draining, and skips a run that is no
+longer active. LIGHT lane, heartbeat-protected lease, `retry_in_seconds=None`
+(the next fit enqueues naming again). Logic in
+`app/worker/kinds_session_taxonomy.py`.
+
 `session-topics-fit` (design 2026-09-16) is likewise a `queued` kind with no
 scheduler row of its own — it is job-chained off the `session-topics-assign`
 row below (`app/worker/kinds_session_topics.py::run_assign` enqueues it under

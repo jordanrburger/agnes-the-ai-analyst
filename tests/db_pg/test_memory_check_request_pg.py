@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from src.corporate_memory.scope import MemoryReader
+
 import pytest
 import yaml
 
@@ -25,7 +27,7 @@ class World:
             repo.create(
                 action="create",
                 subject="bench",
-                payload={"statement": f"Bench statement {i}.", "domain_ids": ["d1"], "audience": "all"},
+                payload={"statement": f"Bench statement {i}.", "domain_ids": ["d1"], "scope": "all"},
             )
             for i in range(n)
         ]
@@ -50,7 +52,7 @@ class World:
             margin=0.5,
             leased_by="done",
             lease_seconds=420,
-            attempt_count=evaluations.evaluation_count(proposal_id) + 1,
+            attempt_count=evaluations.evaluation_count(proposal_id, reader=MemoryReader.organisation()) + 1,
         )
         evaluations.close_evaluation(
             evaluation["id"], status="unverified", reason=reason, baseline_rate=None, candidate_rate=None, cost_usd=0.0

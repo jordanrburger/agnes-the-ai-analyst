@@ -96,6 +96,7 @@ public struct TranscriptItem: Identifiable, Equatable, Sendable {
     /// A history message with a role this client does not render as a bubble,
     /// kept as an inspectable entry rather than dropped.
     case note
+    case card
   }
 
   public let id: String
@@ -125,6 +126,7 @@ public struct TranscriptItem: Identifiable, Equatable, Sendable {
   /// per-message actions row); `nil` for a live-appended item the protocol
   /// carries no timestamp for.
   public var createdAt: String? = nil
+  public var card: InteractiveCard? = nil
 }
 
 public enum TurnState: Equatable, Sendable {
@@ -153,6 +155,9 @@ public struct PendingCommands: Equatable, Sendable {
   public var cancel: PendingCancel?
   public var upload: String?
   public var history: String?
+  public var earlier: String?
+  public var watermark: String?
+  public var cardOps: [String: String] = [:]
 
   public var isIdle: Bool { cancel == nil && upload == nil && history == nil }
 }
@@ -174,6 +179,9 @@ public struct ConversationState: Equatable {
   /// The conversation-level cap marker (`SESSION.history_truncated`).
   public var historyTruncated = false
   public var isReadOnly = false
+  public var agentPostSeq: Int?
+  public var earlierCursor: String?
+  public var hasLoadedEarlier = false
 
   public init() {}
 }

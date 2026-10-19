@@ -1,7 +1,7 @@
 (function () {
   "use strict";
 
-  const KNOWLEDGE_LABELS = { table: "Table", metric: "Metric", glossary: "Term", knowledge: "Knowledge", chunk: "Document" };
+  const KNOWLEDGE_LABELS = { table: "Table", metric: "Metric", glossary: "Term", knowledge: "Knowledge", chunk: "Document", decision: "Decision" };
 
   function fold(text) {
     return String(text || "").toLowerCase().replace(/[‘’'`]/g, "");
@@ -69,6 +69,7 @@
     if (hit.type === "glossary") return hit.term || "Term";
     if (hit.type === "knowledge") return hit.title || "Untitled";
     if (hit.type === "chunk") return hit.filename || "Document";
+    if (hit.type === "decision") return hit.title || "Decision";
     return "";
   }
 
@@ -211,7 +212,7 @@
     if (chatHits.length) groups.push({ label: "Chats", rows: chatHits, tagless: true });
     const agentHits = titleFirst(
       (st.agents || [])
-        .filter((a) => matches((a.name || "") + " " + (a.description || ""), terms))
+        .filter((a) => !a.is_default && matches((a.name || "") + " " + (a.description || ""), terms))
         .map((a) => ({
           key: "agent:" + a.id,
           icon: "agent",

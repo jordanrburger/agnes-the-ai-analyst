@@ -392,6 +392,41 @@ def test_callback_admin_origin_error_redirects_to_the_source_detail_page(seeded_
     assert r.headers["location"] == f"/admin/mcp-sources/{source_id}?connect_error=as_denied"
 
 
+def test_callback_library_origin_returns_to_the_library_panel(seeded_app, monkeypatch):
+    source_id = _seed_oauth_source(source_id="src_oauth_cb_library_ok")
+    hdr = _analyst_hdr(seeded_app)
+    state = _authorize_and_extract_state(seeded_app, source_id, hdr, origin="library")
+    _patch_exchange(monkeypatch)
+
+    r = seeded_app["client"].get(
+        "/api/mcp/oauth-client/callback",
+        params={"code": "auth-code-123", "state": state},
+        headers=hdr,
+        follow_redirects=False,
+    )
+    assert r.status_code == 303, r.text
+    assert r.headers["location"] == (
+        f"/library?view=connections&sel=mcp_source%3A{source_id}&connected={source_id}"
+    )
+
+
+def test_callback_library_origin_error_returns_to_the_library_panel(seeded_app):
+    source_id = _seed_oauth_source(source_id="src_oauth_cb_library_err")
+    hdr = _analyst_hdr(seeded_app)
+    state = _authorize_and_extract_state(seeded_app, source_id, hdr, origin="library")
+
+    r = seeded_app["client"].get(
+        "/api/mcp/oauth-client/callback",
+        params={"error": "access_denied", "state": state},
+        headers=hdr,
+        follow_redirects=False,
+    )
+    assert r.status_code == 303, r.text
+    assert r.headers["location"] == (
+        f"/library?view=connections&sel=mcp_source%3A{source_id}&connect_error=as_denied&retry={source_id}"
+    )
+
+
 def test_callback_default_origin_still_redirects_to_my_connections(seeded_app):
     source_id = _seed_oauth_source(source_id="src_oauth_cb_default_err")
     hdr = _analyst_hdr(seeded_app)
@@ -805,6 +840,21 @@ def test_callback_expired_session_returns_an_admin_to_the_source_page(seeded_app
     )
     assert r.status_code == 303
     assert r.headers["location"] == "/login?next=/admin/mcp-sources/src_admin_ret"
+
+
+def test_callback_expired_session_returns_a_library_user_to_the_panel(seeded_app):
+    from app.auth.oauth_connect_state import sign_connect_state
+
+    state = sign_connect_state("src_lib_ret", "user_1", "nonce_1", origin="library")
+    r = seeded_app["client"].get(
+        "/api/mcp/oauth-client/callback",
+        params={"code": "c", "state": state},
+        follow_redirects=False,
+    )
+    assert r.status_code == 303
+    assert r.headers["location"] == (
+        "/login?next=/library%3Fview%3Dconnections%26sel%3Dmcp_source%253Asrc_lib_ret"
+    )
 
 
 def test_callback_expired_session_with_a_bad_state_returns_to_connections(seeded_app):

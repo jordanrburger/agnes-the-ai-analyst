@@ -49,6 +49,7 @@ function SettingsNotificationsRoute() {
           sources: {
             watches: bootstrap.settings?.watches === true,
             personalAgent: bootstrap.settings?.personal_agent === true,
+            personalAgentHref: bootstrap.settings?.personal_agent_href ?? '/me/personal-agent',
           },
         })
       }

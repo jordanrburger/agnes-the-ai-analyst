@@ -1,8 +1,9 @@
 import { Badge, Button, Markdown, PasswordInput } from '@keboola/design'
 import { useState } from 'react'
-import { ConfirmAction, Timestamp } from '../../patterns'
+import { ConfirmAction } from '../../patterns'
 import { SectionCard } from '../../patterns/SectionCard'
 import type { ConnectionSource, MyConnectionsApi } from './api'
+import { formatAbsolute } from '../../patterns/timeFormat'
 
 type Status = { text: string; tone?: 'ok' | 'error' }
 type Pending = 'remove' | 'disconnect' | null
@@ -27,8 +28,13 @@ const CONFIRM = {
   },
 } as const
 
-export function authorizeHref(id: string): string {
-  return `/api/mcp/sources/${encodeURIComponent(id)}/oauth/authorize`
+const when = (iso: string) => formatAbsolute(iso) || iso
+
+export type ConnectOrigin = 'connections' | 'library'
+
+export function authorizeHref(id: string, origin: ConnectOrigin = 'connections'): string {
+  const href = `/api/mcp/sources/${encodeURIComponent(id)}/oauth/authorize`
+  return origin === 'connections' ? href : `${href}?origin=${origin}`
 }
 
 function Pill({ source }: { source: ConnectionSource }) {
@@ -40,7 +46,7 @@ function Pill({ source }: { source: ConnectionSource }) {
     )
   return (
     <Badge variant="pill" color="amber-inverse">
-      {source.stored ? 'Expired' : 'Not connected'}
+      {source.stored ? 'Sign-in expired' : 'Sign in needed'}
     </Badge>
   )
 }
@@ -72,19 +78,41 @@ function ToolsHint({ source, isAdmin }: { source: ConnectionSource; isAdmin: boo
   return null
 }
 
-export function ConnectionCard({
-  source,
-  brand,
-  isAdmin,
-  client,
-  onChanged,
-}: {
+export interface ConnectionSignInProps {
   source: ConnectionSource
   brand: string
   isAdmin: boolean
   client: MyConnectionsApi
   onChanged: () => Promise<unknown>
-}) {
+  origin?: ConnectOrigin
+}
+
+export function ConnectionCard(props: ConnectionSignInProps) {
+  const { source, brand } = props
+  return (
+    <SectionCard
+      id={`source-${source.id}`}
+      title={source.name}
+      badges={<Pill source={source} />}
+      meta={
+        source.auth_kind === 'oauth'
+          ? `Sign in with your own account — ${brand} calls this source as you`
+          : `Uses your personal token — ${brand} calls this source as you`
+      }
+    >
+      <ConnectionSignIn {...props} />
+    </SectionCard>
+  )
+}
+
+export function ConnectionSignIn({
+  source,
+  brand,
+  isAdmin,
+  client,
+  onChanged,
+  origin = 'connections',
+}: ConnectionSignInProps) {
   const [token, setToken] = useState('')
   const [status, setStatus] = useState<Status>({ text: '' })
   const [pending, setPending] = useState<Pending>(null)
@@ -115,7 +143,7 @@ export function ConnectionCard({
         return
       }
       setToken('')
-      setStatus({ text: '' })
+      setStatus({ text: 'Token saved.', tone: 'ok' })
       await onChanged()
     })
 
@@ -145,16 +173,7 @@ export function ConnectionCard({
   const canTest = source.has_secret && source.can_act
 
   return (
-    <SectionCard
-      id={`source-${source.id}`}
-      title={source.name}
-      badges={<Pill source={source} />}
-      meta={
-        oauth
-          ? `Sign in with your own account — ${brand} calls this source as you`
-          : `Uses your personal token — ${brand} calls this source as you`
-      }
-    >
+    <>
       <div className="tw:flex tw:flex-col tw:gap-2">
         {source.connect_hint && (
           <div className="tw:text-sm tw:text-muted-foreground">
@@ -166,8 +185,8 @@ export function ConnectionCard({
           {oauth ? (
             <>
               {source.can_act && (
-                <Button asChild variant="primary">
-                  <a href={authorizeHref(source.id)}>
+                <Button asChild variant={source.has_secret ? 'secondary' : 'primary'}>
+                  <a href={authorizeHref(source.id, origin)}>
                     {source.stored ? 'Reconnect' : `Connect with ${source.name}`}
                   </a>
                 </Button>
@@ -180,7 +199,7 @@ export function ConnectionCard({
               {source.stored && (
                 <Button
                   type="button"
-                  variant="danger"
+                  variant="invisible"
                   disabled={busy}
                   onClick={() => setPending('disconnect')}
                 >
@@ -201,7 +220,12 @@ export function ConnectionCard({
                       aria-label={`Your token for ${source.name}`}
                     />
                   </div>
-                  <Button type="button" variant="primary" disabled={busy} onClick={save}>
+                  <Button
+                    type="button"
+                    variant={source.has_secret ? 'secondary' : 'primary'}
+                    disabled={busy}
+                    onClick={save}
+                  >
                     {source.has_secret ? 'Replace token' : 'Connect'}
                   </Button>
                 </>
@@ -214,7 +238,7 @@ export function ConnectionCard({
               {source.has_secret && (
                 <Button
                   type="button"
-                  variant="danger"
+                  variant="invisible"
                   disabled={busy}
                   onClick={() => setPending('remove')}
                 >
@@ -225,12 +249,12 @@ export function ConnectionCard({
           )}
         </div>
         {oauth && source.expires_at && (
-          <p className="tw:text-xs tw:text-muted-foreground">Token expires {source.expires_at}</p>
+          <p className="tw:text-xs tw:text-muted-foreground">
+            Token expires {when(source.expires_at)}
+          </p>
         )}
         {source.updated_at && (
-          <p className="tw:text-xs tw:text-muted-foreground">
-            Updated <Timestamp value={source.updated_at} />
-          </p>
+          <p className="tw:text-xs tw:text-muted-foreground">Updated {when(source.updated_at)}</p>
         )}
         <p
           role="status"
@@ -253,6 +277,6 @@ export function ConnectionCard({
           onConfirm={() => void confirm(pending)}
         />
       )}
-    </SectionCard>
+    </>
   )
 }

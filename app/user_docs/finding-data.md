@@ -9,12 +9,15 @@ The [Library](/library) is where you see everything your agents can draw on: dat
 
 ## The Library in one minute
 
-Open [Library](/library). It has two tabs:
+Open [Library](/library). It opens on **Overview**: one search across everything, a note when a connection needs you to sign in, a short list of skills your team uses that your agents don't have yet, and one card per kind summarising what you can use. The other tabs list one kind each:
 
-- **Knowledge**: what {{ brand }} *knows*. That means data packages, recipes, your files and artifacts, memory domains and, if your instance has them turned on, hosted apps.
-- **Capabilities**: what your agents can *do*. That means skills, plugins, agent templates and connections to other systems (see [Skills and plugins](/documentation/skills-and-plugins)).
+- **Skills**: skills and plugins (see [Skills and plugins](/documentation/skills-and-plugins)).
+- **Data**: data packages, recipes and, if your instance has them turned on, the tables hosted apps collect.
+- **Files**: your files and folders, and artifacts shared with you.
+- **Apps**: hosted apps, if your instance has them turned on.
+- **Connections**: connections to other systems.
 
-Use the search box to find something by name or description. Open the **Filter** menu to narrow the list by type or source. Every row opens a detail page.
+Tabs you have nothing in are hidden. **Definitions**, beside the tabs, opens the organization's metrics and glossary. Use the search box to find something by name or description, and the **Filter** menu to narrow the list. Click a row to open its details beside the list: what it is, who owns it, who it is shared with, which of your agents use it, and its actions.
 
 Search queries for document content and unified knowledge search can contain up to 2,000 characters. If a query is longer, shorten it before retrying; the API rejects it with a validation error.
 
@@ -22,15 +25,18 @@ Some instances give data packages and memory their own pages. [Data packages](/d
 
 ### What the Library rows mean
 
-Each row says whether your agents can use it:
+Each row says whether your agents use it:
 
 | The row shows | What it means |
 |---|---|
-| **Agents can query this** | Governed data your agents can already query. |
-| **Agents can use this** | Something already in use by your agents. Hover it to get a **Remove** option. |
-| **Add to my agents** | You can reach this, but your agents won't use it until you click the button. |
+| **Always on** | Your agents use it and you can't turn it off, for example a data package your admin requires. |
+| **Added** | You added it, so your agents can use it. Click it to remove it again. |
+| **Add** | You can reach this, but your agents won't use it until you add it. |
+| **Sign in needed** | A connection that acts as you. Sign in from its details before your agents can use it. |
 
-The set of things your agents can use is sometimes called your **stack**, and the CLI's `agnes stack` commands use that word. To see only what's in it, turn on the **Agents use it** toggle. To see only what you could still add, open **Filter** and choose **Not added yet**.
+Each agent uses only what you attach to it in the agent's settings; the details of an item list the agents that use it under **Used by**.
+
+The set of things your agents can use is sometimes called your **stack**, and the CLI's `agnes stack` commands use that word. To see only what's in it, open **Filter** and choose **Agents use it**.
 
 Your admin decides which data you can reach. You decide what your agents do with it.
 
@@ -38,7 +44,7 @@ Your admin decides which data you can reach. You decide what your agents do with
 
 Admins don't hand out tables one by one. They group tables into **data packages**, such as "Sales", "Finance" or "Web analytics", and grant each package to one or more groups. If a package is granted to one of your groups, you can use it.
 
-On most instances, a granted package is ready to use straight away. Its row says **Agents can query this** and there is nothing to click. Some instances are set up so that you add a granted package yourself. In that case the row shows **Add to my agents**. Click it, and your next session picks the package up.
+On most instances, a granted package is ready to use straight away. Its row says **Always on** and there is nothing to click. Some instances are set up so that you add a granted package yourself. In that case the row shows **Add**. Click it, and your next session picks the package up.
 
 Open a package to see:
 
@@ -56,6 +62,12 @@ Admins grant each package at one of two levels:
 A package marked **Coming soon** is not published yet, so it cannot be copied to your computer until an admin publishes it.
 
 This choice only matters if you work with {{ brand }} from the command line or Claude Code, and it only affects speed, not access. In the web chat, your data is queried on the server either way.
+
+## Tables your apps collect
+
+If your instance runs hosted apps and an app saves what people submit into its own tables, those tables are listed in the [Library](/library) as **App table** rows, next to the data packages. A row shows the table's name, the app it belongs to (select the app to open its page), its description, how many columns and rows it has and who owns it. Search matches the table name, the app name and the column names. `agnes library show data_app_table <table>` prints the columns and their types and an example `agnes query` for the table.
+
+Only the app's owner, its collaborators and admins can see these rows and query these tables. Sharing the app itself does not share its tables, and a person without access sees nothing about them. To give more people the data, ask a package manager to add the table to a data package. You cannot add or remove an App table from your agents' stack, so the row has no **Add to my agents** button.
 
 ## Table detail pages
 
@@ -116,7 +128,7 @@ From a terminal, `agnes collections reindex-folder <collection> <folder or link>
 
 ## Files and the knowledge graph
 
-Files in a collection each have their own page: open the collection in the [Library](/library) and click the file. To get the original file back, exactly as it was uploaded, use the download icon beside it in the collection or the **Download** button on its page; from a terminal, `agnes collections download <collection> <file>` saves it to disk. On instances where documents are read into a knowledge graph, which is usually the case for files that come from a connected source such as SharePoint, the file page has a **Knowledge graph** section showing what the graph learned from that file:
+Files in a collection each have their own page: open the collection in the [Library](/library) and click the file. To get the original file back, exactly as it was uploaded, use the download icon beside it in the collection or the **Download** button on its page; from a terminal, `agnes collections download <collection> <file>` saves it to disk. A file that came in from a connected source such as SharePoint is stored as the Markdown copy Agnes works with, so its button reads **Download Markdown copy**, and next to it **Open in source** opens the original where it lives, in a new tab. The same link sits at the bottom of a file's citation panel in the chat, and the agent gives it when you ask for the file. A file synced before this link was kept gets it the next time the connection lists every folder again (a resync, which an admin starts from [Data sources](/admin/data-sources)) or when its content changes. On instances where documents are read into a knowledge graph, which is usually the case for files that come from a connected source such as SharePoint, the file page has a **Knowledge graph** section showing what the graph learned from that file:
 
 - the things the file mentions (clients, engagements, people and so on, depending on your instance), grouped by type, each with the values this file states
 - the relationships the file states, such as which client an engagement is for
@@ -126,7 +138,7 @@ Everything in this section comes from this file alone. When another document you
 
 If there is nothing to show, the section says so, and why when it can: the file has not been read yet, extraction will be retried, the file had no readable text, or extraction failed. A file that is an exact copy of another document says so, and its facts appear on that document instead. Files you upload yourself into an ordinary collection are usually not read into the graph; their page then has no such section.
 
-The file list of a collection also says, under a file, when processing did not cover all of it. A spreadsheet or CSV is loaded as a table rather than read as text, so collection search finds it by its name only and its contents are queried as a table; a workbook with several sheets becomes one table per sheet, and a sheet that could not be loaded is named. An e-mail lists the attachments it skipped. An image that is still waiting says whether image transcription is disabled, no vision model is configured, or its last call failed. A scanned PDF with no text layer says so, because reading it needs OCR.
+The file list of a collection also says, under a file, when processing did not cover all of it. A spreadsheet or CSV is loaded as a table rather than read as text, so collection search finds it by its name only and its contents are queried as a table; a workbook with several sheets becomes one table per sheet, and a sheet that could not be loaded is named. An e-mail lists the attachments it skipped. An image that is still waiting says whether image transcription is disabled, no vision model is configured, or its last call failed. A scanned PDF with no text layer says so, because reading it needs OCR. A table that was saved but cannot be queried says so too, and when a re-ingest failed the same way, it says that re-ingesting will not help and the operator of your instance has to look at it.
 
 The section shows only what you are allowed to see. If a file was shared with you on its own, you see what that file says, but nothing from the other files in its collection. Some rows may then read **Unnamed**, when the graph cannot tell which name this particular file used.
 
@@ -134,7 +146,7 @@ Some collections from a connected source keep their facts at several access leve
 
 ### Spreadsheets and CSV files as tables
 
-A spreadsheet or CSV file uploaded to a collection becomes a table you can query. Anyone the table is granted to, and the person who uploaded the file, can query it under the name the catalog shows for it, in the chat or with `agnes query`. Access policies apply to it like to any other table.
+A spreadsheet or CSV file uploaded to a collection becomes a table you can query. Anyone the table is granted to, and the person who uploaded the file, can query it under the name the catalog shows for it, in the chat or with `agnes query`. Access policies apply to it like to any other table. Upload it from **+ Add**, **Upload a file** in the [Library](/library). It starts private to you: share the collection, or ask an admin to add the table to a data package. On an instance that shares admin uploads automatically, an admin's upload starts shared with Everyone.
 
 ## When a table is missing
 
@@ -142,8 +154,9 @@ If you can't find the data you expected, work through these steps:
 
 1. **Search by what the data is about, not the table name.** Search the [Library](/library), or ask in [chat](/chat): *"Which tables do we have about customer churn?"*
 2. **Check the packages you have.** Open [Data packages](/data-packages) and look inside each package. The table may sit in a package with a different name.
-3. **Check your groups.** Your [settings](/settings/access) lists the groups you belong to. Access comes through groups, so a colleague in another team may see packages you don't.
-4. **Ask your admin.** If the data isn't listed anywhere, either nobody has granted it to your group or it hasn't been connected to {{ brand }} yet. Tell your admin which data you need and why. They can grant an existing package to your group, or connect and register a new source.
+3. **Check what you haven't added yet.** On instances where you add granted packages yourself, the table may be in a package you can already reach but haven't added. Open [Data packages](/data-packages) and click **Add to my agents** on the package that carries it. When you ask the agent about such a table, it names the package and can add it for you, so there is nothing to request.
+4. **Check your groups.** Your [settings](/settings/access) lists the groups you belong to. Access comes through groups, so a colleague in another team may see packages you don't.
+5. **Ask your admin.** If the data isn't listed anywhere, either nobody has granted it to your group or it hasn't been connected to {{ brand }} yet. Tell your admin which data you need and why. They can grant an existing package to your group, or connect and register a new source.
 
 Every list in {{ brand }} shows only what you have access to. "I can't see it" usually means "not granted to me", not "doesn't exist". The agent follows the same rules and can't query data you haven't been granted.
 

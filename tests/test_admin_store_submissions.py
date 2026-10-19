@@ -1171,7 +1171,7 @@ class TestSubmitterNotifications:
         assert payload["submission_id"] == sid
         assert payload["name"] == "notify-me"
         assert payload["note"] == "false positive — internal-only constants"
-        assert payload["title"] == "notify-me"
+        assert payload["title"] == "Notify Me"
         assert payload["body"] == "Approved by admin"
         assert payload["event_key"] == f"store_submission:{sid}:overridden"
         assert payload["target_type"] == "store_submission" and payload["target_id"] == sid
@@ -1229,7 +1229,7 @@ class TestSubmitterNotifications:
         assert user == user_id
         assert payload["decision"] == "deleted"
         assert payload["name"] == "deleted-thing"
-        assert payload["title"] == "deleted-thing"
+        assert payload["title"] == "Deleted thing"
         assert payload["body"] == "Removed by admin"
         assert payload["url"] is None
         assert payload["event_key"] == f"store_submission:{sid}:deleted"

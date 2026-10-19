@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from src.corporate_memory.scope import MemoryReader
+
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -47,7 +49,7 @@ def _make_item(items, item_id):
         title="bench",
         statement="Bench means the is_bench flag.",
         entities=[],
-        audience="all",
+        scope="all",
         domain_ids=["md_finance"],
         provenance="proposal",
         proposal_id=None,
@@ -116,18 +118,18 @@ def test_create_and_list_checks_for_a_proposal(checks, proposal_id):
     assert first["status"] == "active"
     assert first["origin"] == "from_proposal"
     assert first["runs_per_check"] == 3
-    assert checks.get_check(first["id"])["expectations"] == _expectations()
-    assert [c["id"] for c in checks.list_checks(proposal_id=proposal_id)] == [first["id"]]
-    assert checks.get_check("mchk_missing") is None
+    assert checks.get_check(first["id"], reader=MemoryReader.organisation())["expectations"] == _expectations()
+    assert [c["id"] for c in checks.list_checks(proposal_id=proposal_id, reader=MemoryReader.organisation())] == [first["id"]]
+    assert checks.get_check("mchk_missing", reader=MemoryReader.organisation()) is None
 
 
 def test_list_checks_filters_by_status_and_item(checks, proposal_id, item_id):
     kept = _check(checks, item_id=item_id, origin="authored")
     gone = _check(checks, item_id=item_id, question="Another?", origin="authored")
     checks.retire_checks(item_id=item_id)
-    assert checks.list_checks(item_id=item_id) == []
-    assert {c["id"] for c in checks.list_checks(item_id=item_id, status=None)} == {kept["id"], gone["id"]}
-    assert {c["id"] for c in checks.list_checks(item_id=item_id, status="retired")} == {kept["id"], gone["id"]}
+    assert checks.list_checks(item_id=item_id, reader=MemoryReader.organisation()) == []
+    assert {c["id"] for c in checks.list_checks(item_id=item_id, status=None, reader=MemoryReader.organisation())} == {kept["id"], gone["id"]}
+    assert {c["id"] for c in checks.list_checks(item_id=item_id, status="retired", reader=MemoryReader.organisation())} == {kept["id"], gone["id"]}
 
 
 def test_active_checks_for_items_caps_each_item(stores, checks):
@@ -139,14 +141,14 @@ def test_active_checks_for_items_caps_each_item(stores, checks):
     _check(checks, item_id="mem_b", question="B?", origin="authored")
     retired = _check(checks, item_id="mem_b", question="B retired?", origin="authored")
     checks.retire_checks(item_id="mem_b")
-    rows = checks.active_checks_for_items(["mem_a", "mem_b"], limit=2)
+    rows = checks.active_checks_for_items(["mem_a", "mem_b"], limit=2, reader=MemoryReader.organisation())
     by_item = {}
     for row in rows:
         by_item.setdefault(row["item_id"], []).append(row["id"])
     assert len(by_item["mem_a"]) == 2
     assert by_item.get("mem_b", []) == []
     assert retired["id"] not in {r["id"] for r in rows}
-    assert checks.active_checks_for_items([], limit=5) == []
+    assert checks.active_checks_for_items([], limit=5, reader=MemoryReader.organisation()) == []
 
 
 def test_adopting_moves_checks_to_the_item_and_supersedes_the_old_ones(stores, checks, proposal_id, item_id):
@@ -155,11 +157,11 @@ def test_adopting_moves_checks_to_the_item_and_supersedes_the_old_ones(stores, c
     fresh = _check(checks, proposal_id=proposal_id)
     with items.transaction() as conn:
         assert checks.adopt_for_item(proposal_id=proposal_id, item_id=item_id, supersede_existing=True, conn=conn) == 1
-    assert checks.get_check(old["id"])["status"] == "superseded"
-    adopted = checks.get_check(fresh["id"])
+    assert checks.get_check(old["id"], reader=MemoryReader.organisation())["status"] == "superseded"
+    adopted = checks.get_check(fresh["id"], reader=MemoryReader.organisation())
     assert adopted["item_id"] == item_id
     assert adopted["status"] == "active"
-    assert [c["id"] for c in checks.list_checks(item_id=item_id)] == [fresh["id"]]
+    assert [c["id"] for c in checks.list_checks(item_id=item_id, reader=MemoryReader.organisation())] == [fresh["id"]]
 
 
 def test_adopting_without_superseding_keeps_the_existing_checks_active(stores, checks, proposal_id, item_id):
@@ -168,8 +170,8 @@ def test_adopting_without_superseding_keeps_the_existing_checks_active(stores, c
     _check(checks, proposal_id=proposal_id)
     with items.transaction() as conn:
         checks.adopt_for_item(proposal_id=proposal_id, item_id=item_id, supersede_existing=False, conn=conn)
-    assert checks.get_check(old["id"])["status"] == "active"
-    assert len(checks.list_checks(item_id=item_id)) == 2
+    assert checks.get_check(old["id"], reader=MemoryReader.organisation())["status"] == "active"
+    assert len(checks.list_checks(item_id=item_id, reader=MemoryReader.organisation())) == 2
 
 
 def test_adopting_rewrites_the_candidate_placeholder_to_the_item_id(checks, proposal_id, item_id):
@@ -191,7 +193,7 @@ def test_adopting_rewrites_the_candidate_placeholder_to_the_item_id(checks, prop
     )
     with memory_items_repo().transaction() as conn:
         assert checks.adopt_for_item(proposal_id=proposal_id, item_id=item_id, supersede_existing=False, conn=conn) == 1
-    adopted = checks.get_check(check["id"])
+    adopted = checks.get_check(check["id"], reader=MemoryReader.organisation())
     assert adopted["item_id"] == item_id
     assert adopted["expectations"]["expected_source"] == {"memory_item": item_id}
 
@@ -203,7 +205,7 @@ def test_adopting_leaves_a_foreign_expected_source_alone(stores, checks, proposa
     )
     with items.transaction() as conn:
         checks.adopt_for_item(proposal_id=proposal_id, item_id=item_id, supersede_existing=False, conn=conn)
-    assert checks.get_check(check["id"])["expectations"]["expected_source"] == {"memory_item": "mem_other"}
+    assert checks.get_check(check["id"], reader=MemoryReader.organisation())["expectations"]["expected_source"] == {"memory_item": "mem_other"}
 
 
 def test_retire_checks_needs_a_scope_and_retires_only_active_ones(checks, proposal_id):
@@ -220,15 +222,15 @@ def test_open_evaluation_is_leased_and_refuses_a_second_running_one(checks, prop
     assert first["leased_by"] == "worker-a"
     assert first["lease_expires_at"] > datetime.now(UTC)
     assert first["attempt_count"] == 1
-    assert checks.running_evaluation(proposal_id)["id"] == first["id"]
+    assert checks.running_evaluation(proposal_id, reader=MemoryReader.organisation())["id"] == first["id"]
     with pytest.raises(sa.exc.IntegrityError):
         _open(checks, proposal_id, leased_by="worker-b")
 
 
 def test_get_evaluation_round_trips_and_misses_cleanly(checks, proposal_id):
     evaluation = _open(checks, proposal_id)
-    assert checks.get_evaluation(evaluation["id"]) == evaluation
-    assert checks.get_evaluation("meval_missing") is None
+    assert checks.get_evaluation(evaluation["id"], reader=MemoryReader.organisation()) == evaluation
+    assert checks.get_evaluation("meval_missing", reader=MemoryReader.organisation()) is None
 
 
 def test_close_evaluation_only_closes_a_running_one(checks, proposal_id):
@@ -245,12 +247,12 @@ def test_close_evaluation_only_closes_a_running_one(checks, proposal_id):
         )
         is False
     )
-    closed = checks.latest_evaluation(proposal_id)
+    closed = checks.latest_evaluation(proposal_id, reader=MemoryReader.organisation())
     assert (closed["status"], closed["reason"], closed["cost_usd"]) == ("verified", "ok", 0.3)
     assert (closed["baseline_rate"], closed["candidate_rate"]) == (0.2, 0.9)
     assert closed["leased_by"] is None and closed["lease_expires_at"] is None
     assert closed["finished_at"] is not None
-    assert checks.running_evaluation(proposal_id) is None
+    assert checks.running_evaluation(proposal_id, reader=MemoryReader.organisation()) is None
 
 
 def test_close_evaluation_refuses_a_status_that_is_not_a_closing_one(checks, proposal_id):
@@ -267,16 +269,16 @@ def test_a_closed_evaluation_lets_the_next_one_open_and_counts_them(checks, prop
         first["id"], status="abandoned", reason="stuck", baseline_rate=None, candidate_rate=None, cost_usd=0
     )
     second = _open(checks, proposal_id, attempt_count=2)
-    assert checks.evaluation_count(proposal_id) == 2
-    assert checks.latest_evaluation(proposal_id)["id"] == second["id"]
-    assert checks.latest_evaluation("prop_missing") is None
-    assert checks.evaluation_count("prop_missing") == 0
+    assert checks.evaluation_count(proposal_id, reader=MemoryReader.organisation()) == 2
+    assert checks.latest_evaluation(proposal_id, reader=MemoryReader.organisation())["id"] == second["id"]
+    assert checks.latest_evaluation("prop_missing", reader=MemoryReader.organisation()) is None
+    assert checks.evaluation_count("prop_missing", reader=MemoryReader.organisation()) == 0
 
 
 def test_set_regression_checks_is_stored(checks, proposal_id):
     evaluation = _open(checks, proposal_id)
     checks.set_regression_checks(evaluation["id"], ["mchk_1", "mchk_2"])
-    assert checks.running_evaluation(proposal_id)["regression_check_ids"] == ["mchk_1", "mchk_2"]
+    assert checks.running_evaluation(proposal_id, reader=MemoryReader.organisation())["regression_check_ids"] == ["mchk_1", "mchk_2"]
 
 
 def test_runs_are_ensured_once_per_check_and_arm_and_closed_with_their_result(checks, proposal_id):
@@ -306,7 +308,7 @@ def test_runs_are_ensured_once_per_check_and_arm_and_closed_with_their_result(ch
         knowledge_fingerprint="fp",
         cost_usd=0.12,
     )
-    closed = {r["id"]: r for r in checks.runs_for_evaluation(evaluation["id"])}
+    closed = {r["id"]: r for r in checks.runs_for_evaluation(evaluation["id"], reader=MemoryReader.organisation())}
     assert len(closed) == 2
     assert closed[first["id"]]["verdict"] == "pass"
     assert closed[first["id"]]["retrieval_set"] == [{"id": "mem_1"}]
@@ -331,46 +333,46 @@ def test_attempts_round_trip_and_mark_materialised(checks, run):
     attempt = _add(checks, run, "sess_1")
     assert attempt["status"] == "running"
     assert attempt["proposal_ids"] == ["prop_x"]
-    assert checks.attempt_for_session("sess_1")["run_id"] == run["id"]
-    assert checks.attempt_for_session("sess_missing") is None
+    assert checks.attempt_for_session("sess_1", reader=MemoryReader.organisation())["run_id"] == run["id"]
+    assert checks.attempt_for_session("sess_missing", reader=MemoryReader.organisation()) is None
     checks.mark_materialised("sess_1", rules_fingerprint="rf", overlay_fingerprint="of", delivered_ids=["mem_1"])
     checks.mark_materialised("sess_1", rules_fingerprint="rf", overlay_fingerprint="of", delivered_ids=["mem_1"])
-    materialised = checks.attempt_for_session("sess_1")
+    materialised = checks.attempt_for_session("sess_1", reader=MemoryReader.organisation())
     assert (materialised["rules_fingerprint"], materialised["overlay_fingerprint"]) == ("rf", "of")
     assert materialised["detail"]["delivered_ids"] == ["mem_1"]
     checks.finish_attempt("sess_1", status="passed", detail={"verdict": "pass"}, cost_usd=0.05)
-    finished = checks.attempt_for_session("sess_1")
+    finished = checks.attempt_for_session("sess_1", reader=MemoryReader.organisation())
     assert finished["status"] == "passed"
     assert finished["cost_usd"] == pytest.approx(0.05)
     assert finished["finished_at"] is not None
-    assert [a["session_id"] for a in checks.attempts_for_run(run["id"])] == ["sess_1"]
+    assert [a["session_id"] for a in checks.attempts_for_run(run["id"], reader=MemoryReader.organisation())] == ["sess_1"]
 
 
 def test_the_first_materialisation_is_kept_and_a_differing_one_is_flagged(checks, run):
     _add(checks, run, "sess_m")
     checks.mark_materialised("sess_m", rules_fingerprint="rf1", overlay_fingerprint="of1", delivered_ids=["mem_1"])
-    first = checks.attempt_for_session("sess_m")
+    first = checks.attempt_for_session("sess_m", reader=MemoryReader.organisation())
     assert (first["rules_fingerprint"], first["overlay_fingerprint"]) == ("rf1", "of1")
     assert first["detail"] == {"delivered_ids": ["mem_1"]}
 
     checks.mark_materialised("sess_m", rules_fingerprint="rf1", overlay_fingerprint="of1", delivered_ids=["mem_1"])
-    assert checks.attempt_for_session("sess_m") == first
+    assert checks.attempt_for_session("sess_m", reader=MemoryReader.organisation()) == first
 
     checks.mark_materialised("sess_m", rules_fingerprint="rf2", overlay_fingerprint=None, delivered_ids=["mem_2"])
-    changed = checks.attempt_for_session("sess_m")
+    changed = checks.attempt_for_session("sess_m", reader=MemoryReader.organisation())
     assert (changed["rules_fingerprint"], changed["overlay_fingerprint"]) == ("rf1", "of1")
     assert changed["detail"] == {"delivered_ids": ["mem_1"], "rematerialised_mismatch": True}
 
 
 def test_materialising_an_unknown_session_does_nothing(checks):
     checks.mark_materialised("sess_none", rules_fingerprint="rf", overlay_fingerprint=None, delivered_ids=[])
-    assert checks.attempt_for_session("sess_none") is None
+    assert checks.attempt_for_session("sess_none", reader=MemoryReader.organisation()) is None
 
 
 def test_attempts_for_a_run_come_back_in_ordinal_order(checks, run):
     _add(checks, run, "sess_b", ordinal=2)
     _add(checks, run, "sess_a", ordinal=1)
-    assert [a["session_id"] for a in checks.attempts_for_run(run["id"])] == ["sess_a", "sess_b"]
+    assert [a["session_id"] for a in checks.attempts_for_run(run["id"], reader=MemoryReader.organisation())] == ["sess_a", "sess_b"]
 
 
 def test_finish_attempt_refuses_a_status_that_is_not_a_result(checks, run):
@@ -384,7 +386,7 @@ def test_finish_attempt_keeps_what_materialisation_recorded(checks, run):
     checks.mark_materialised("sess_keep", rules_fingerprint="rf1", overlay_fingerprint="of1", delivered_ids=["mem_1"])
     checks.mark_materialised("sess_keep", rules_fingerprint="rf2", overlay_fingerprint=None, delivered_ids=["mem_2"])
     checks.finish_attempt("sess_keep", status="failed", detail={"missed": {"must_contain": ["x"]}}, cost_usd=0.02)
-    assert checks.attempt_for_session("sess_keep")["detail"] == {
+    assert checks.attempt_for_session("sess_keep", reader=MemoryReader.organisation())["detail"] == {
         "delivered_ids": ["mem_1"],
         "rematerialised_mismatch": True,
         "missed": {"must_contain": ["x"]},
@@ -396,7 +398,7 @@ def test_finish_attempt_never_overwrites_a_takeovers_lease_lost_row(checks, run)
     checks.mark_materialised("sess_late", rules_fingerprint="rf1", overlay_fingerprint="of1", delivered_ids=["mem_1"])
     checks.abandon_running_attempts(run["evaluation_id"])
     checks.finish_attempt("sess_late", status="passed", detail={"matched": {}}, cost_usd=0.5)
-    late = checks.attempt_for_session("sess_late")
+    late = checks.attempt_for_session("sess_late", reader=MemoryReader.organisation())
     assert late["status"] == "error"
     assert late["detail"] == {"delivered_ids": ["mem_1"], "reason": "lease_lost"}
     assert late["cost_usd"] == 0
@@ -428,7 +430,7 @@ def test_requeue_orphaned_evaluations_takes_only_old_evaluating_proposals_withou
     _backdate_proposal(pg_engine_with_schema, running, hours=3)
     cutoff = datetime.now(UTC) - timedelta(hours=2)
     assert proposals.requeue_orphaned_evaluations(updated_before=cutoff) == [orphan]
-    assert [proposals.get(p)["status"] for p in (orphan, fresh, running)] == ["drafted", "evaluating", "evaluating"]
+    assert [proposals.get(p, reader=MemoryReader.organisation())["status"] for p in (orphan, fresh, running)] == ["drafted", "evaluating", "evaluating"]
     assert proposals.requeue_orphaned_evaluations(updated_before=cutoff) == []
 
 
@@ -444,26 +446,26 @@ def test_stale_evaluations_lists_only_running_ones_idle_since_the_cutoff(
     _set_lease(pg_engine_with_schema, idle["id"], owner="worker-a", expires_in_seconds=-2 * 3600)
     _set_lease(pg_engine_with_schema, progressing["id"], owner="worker-a", expires_in_seconds=-300)
     cutoff = datetime.now(UTC) - timedelta(hours=1)
-    assert [e["id"] for e in checks.stale_evaluations(idle_before=cutoff)] == [idle["id"]]
+    assert [e["id"] for e in checks.stale_evaluations(idle_before=cutoff, reader=MemoryReader.organisation())] == [idle["id"]]
     checks.close_evaluation(
         idle["id"], status="abandoned", reason="x", baseline_rate=None, candidate_rate=None, cost_usd=0
     )
-    assert checks.stale_evaluations(idle_before=cutoff) == []
+    assert checks.stale_evaluations(idle_before=cutoff, reader=MemoryReader.organisation()) == []
 
 
 def test_a_released_evaluation_records_when_it_last_progressed(checks, proposal_id, pg_engine_with_schema):
     evaluation = _open(checks, proposal_id)
     _backdate(pg_engine_with_schema, evaluation["id"], hours=5)
     checks.release_evaluation(evaluation["id"], owner="worker-a")
-    released = checks.get_evaluation(evaluation["id"])
+    released = checks.get_evaluation(evaluation["id"], reader=MemoryReader.organisation())
     assert released["leased_by"] is None
     assert released["lease_expires_at"] > datetime.now(UTC) - timedelta(minutes=1)
-    assert checks.stale_evaluations(idle_before=datetime.now(UTC) - timedelta(hours=1)) == []
-    assert [e["id"] for e in checks.leasable_evaluations(limit=5)] == [evaluation["id"]]
+    assert checks.stale_evaluations(idle_before=datetime.now(UTC) - timedelta(hours=1), reader=MemoryReader.organisation()) == []
+    assert [e["id"] for e in checks.leasable_evaluations(limit=5, reader=MemoryReader.organisation())] == [evaluation["id"]]
     assert checks.lease_evaluation(evaluation["id"], owner="worker-b", seconds=60) is True
     checks.release_evaluation(evaluation["id"], owner="worker-b", progressed=False)
-    assert checks.get_evaluation(evaluation["id"])["lease_expires_at"] is None
-    assert [e["id"] for e in checks.stale_evaluations(idle_before=datetime.now(UTC) - timedelta(hours=1))] == [
+    assert checks.get_evaluation(evaluation["id"], reader=MemoryReader.organisation())["lease_expires_at"] is None
+    assert [e["id"] for e in checks.stale_evaluations(idle_before=datetime.now(UTC) - timedelta(hours=1), reader=MemoryReader.organisation())] == [
         evaluation["id"]
     ]
 
@@ -483,9 +485,9 @@ def test_a_running_but_leased_evaluation_is_never_stale(checks, proposal_id, pg_
     _backdate(pg_engine_with_schema, evaluation["id"], hours=5)
     cutoff = datetime.now(UTC) - timedelta(hours=1)
     _set_lease(pg_engine_with_schema, evaluation["id"], owner="worker-a", expires_in_seconds=600)
-    assert checks.stale_evaluations(idle_before=cutoff) == []
+    assert checks.stale_evaluations(idle_before=cutoff, reader=MemoryReader.organisation()) == []
     _set_lease(pg_engine_with_schema, evaluation["id"], owner="worker-a", expires_in_seconds=-2 * 3600)
-    assert [e["id"] for e in checks.stale_evaluations(idle_before=cutoff)] == [evaluation["id"]]
+    assert [e["id"] for e in checks.stale_evaluations(idle_before=cutoff, reader=MemoryReader.organisation())] == [evaluation["id"]]
 
 
 def test_a_held_lease_cannot_be_taken_and_an_expired_one_can(checks, proposal_id, pg_engine_with_schema):
@@ -494,7 +496,7 @@ def test_a_held_lease_cannot_be_taken_and_an_expired_one_can(checks, proposal_id
     assert checks.lease_evaluation(evaluation["id"], owner="worker-a", seconds=60) is True
     _set_lease(pg_engine_with_schema, evaluation["id"], owner="worker-a", expires_in_seconds=-5)
     assert checks.lease_evaluation(evaluation["id"], owner="worker-b", seconds=60) is True
-    held = checks.running_evaluation(proposal_id)
+    held = checks.running_evaluation(proposal_id, reader=MemoryReader.organisation())
     assert held["leased_by"] == "worker-b"
     assert held["lease_expires_at"] > datetime.now(UTC)
     assert checks.lease_evaluation(evaluation["id"], owner="worker-a", seconds=60) is False
@@ -511,9 +513,9 @@ def test_a_lease_can_not_be_taken_on_a_closed_evaluation(checks, proposal_id):
 def test_release_clears_the_lease_only_for_its_owner(checks, proposal_id):
     evaluation = _open(checks, proposal_id)
     checks.release_evaluation(evaluation["id"], owner="worker-b")
-    assert checks.running_evaluation(proposal_id)["leased_by"] == "worker-a"
+    assert checks.running_evaluation(proposal_id, reader=MemoryReader.organisation())["leased_by"] == "worker-a"
     checks.release_evaluation(evaluation["id"], owner="worker-a")
-    released = checks.running_evaluation(proposal_id)
+    released = checks.running_evaluation(proposal_id, reader=MemoryReader.organisation())
     assert released["leased_by"] is None and released["lease_expires_at"] <= datetime.now(UTC)
     assert checks.lease_evaluation(evaluation["id"], owner="worker-b", seconds=60) is True
 
@@ -531,10 +533,10 @@ def test_leasable_evaluations_are_the_running_ones_with_a_free_lease_oldest_firs
     checks.release_evaluation(free["id"], owner="worker-a")
     _backdate(pg_engine_with_schema, expired["id"], hours=3)
     _backdate(pg_engine_with_schema, free["id"], hours=2)
-    got = [e["id"] for e in checks.leasable_evaluations(limit=10)]
+    got = [e["id"] for e in checks.leasable_evaluations(limit=10, reader=MemoryReader.organisation())]
     assert got == [expired["id"], free["id"]]
     assert held["id"] not in got
-    assert [e["id"] for e in checks.leasable_evaluations(limit=1)] == [expired["id"]]
+    assert [e["id"] for e in checks.leasable_evaluations(limit=1, reader=MemoryReader.organisation())] == [expired["id"]]
 
 
 def test_abandoning_marks_only_the_running_attempts_as_lease_lost(checks, run):
@@ -542,10 +544,10 @@ def test_abandoning_marks_only_the_running_attempts_as_lease_lost(checks, run):
     _add(checks, run, "sess_done", ordinal=2)
     checks.finish_attempt("sess_done", status="passed", detail={"verdict": "pass"}, cost_usd=0.1)
     assert checks.abandon_running_attempts(run["evaluation_id"]) == 1
-    running = checks.attempt_for_session("sess_running")
+    running = checks.attempt_for_session("sess_running", reader=MemoryReader.organisation())
     assert running["status"] == "error"
     assert running["detail"] == {"reason": "lease_lost"}
-    assert checks.attempt_for_session("sess_done")["status"] == "passed"
+    assert checks.attempt_for_session("sess_done", reader=MemoryReader.organisation())["status"] == "passed"
     assert checks.abandon_running_attempts(run["evaluation_id"]) == 0
 
 
@@ -572,8 +574,8 @@ def test_closing_on_a_shared_connection_rolls_back_with_it(stores, checks, propo
         )
         assert proposals.finish_evaluation(proposal_id, status="verified", conn=conn) is True
         raise Abort()
-    assert checks.running_evaluation(proposal_id)["id"] == evaluation["id"]
-    assert proposals.get(proposal_id)["status"] == "evaluating"
+    assert checks.running_evaluation(proposal_id, reader=MemoryReader.organisation())["id"] == evaluation["id"]
+    assert proposals.get(proposal_id, reader=MemoryReader.organisation())["status"] == "evaluating"
 
     with items.transaction() as conn:
         checks.close_evaluation(
@@ -586,8 +588,8 @@ def test_closing_on_a_shared_connection_rolls_back_with_it(stores, checks, propo
             conn=conn,
         )
         proposals.finish_evaluation(proposal_id, status="verified", conn=conn)
-    assert checks.running_evaluation(proposal_id) is None
-    assert proposals.get(proposal_id)["status"] == "verified"
+    assert checks.running_evaluation(proposal_id, reader=MemoryReader.organisation()) is None
+    assert proposals.get(proposal_id, reader=MemoryReader.organisation())["status"] == "verified"
 
 
 def _backdate_run(engine, run_id, *, hours):
@@ -616,9 +618,9 @@ def test_runs_for_check_lists_one_checks_runs_newest_first_across_evaluations(
     new = checks.ensure_run(
         evaluation_id=second["id"], check_id=check["id"], arm="candidate", role="proposal", overlay=None
     )
-    assert [r["id"] for r in checks.runs_for_check(check["id"])] == [new["id"], old["id"]]
-    assert [r["id"] for r in checks.runs_for_check(check["id"], limit=1)] == [new["id"]]
-    assert checks.runs_for_check("mchk_missing") == []
+    assert [r["id"] for r in checks.runs_for_check(check["id"], reader=MemoryReader.organisation())] == [new["id"], old["id"]]
+    assert [r["id"] for r in checks.runs_for_check(check["id"], limit=1, reader=MemoryReader.organisation())] == [new["id"]]
+    assert checks.runs_for_check("mchk_missing", reader=MemoryReader.organisation()) == []
 
 
 def test_list_checks_in_domains_keeps_checks_whose_every_source_is_in_one(stores, checks):
@@ -639,7 +641,7 @@ def test_list_checks_in_domains_keeps_checks_whose_every_source_is_in_one(stores
         title="data",
         statement="Data.",
         entities=[],
-        audience="all",
+        scope="all",
         domain_ids=["md_data"],
         provenance="proposal",
         proposal_id=None,
@@ -651,10 +653,11 @@ def test_list_checks_in_domains_keeps_checks_whose_every_source_is_in_one(stores
     _check(checks, proposal_id=data_proposal)
     _check(checks, item_id=data_item, origin="authored")
     _check(checks, proposal_id=unassigned_proposal)
-    _check(checks, question="Orphan?")
-    visible = {c["id"] for c in checks.list_checks(domain_ids=["md_finance"])}
+    orphan = _check(checks, question="Orphan?")
+    visible = {c["id"] for c in checks.list_checks(domain_ids=["md_finance"], reader=MemoryReader.organisation())}
     assert visible == {on_finance_proposal["id"], on_finance_item["id"]}
-    both = {c["id"] for c in checks.list_checks(domain_ids=["md_finance", "md_data"])}
+    both = {c["id"] for c in checks.list_checks(domain_ids=["md_finance", "md_data"], reader=MemoryReader.organisation())}
     assert on_data_proposal_and_finance_item["id"] in both
-    assert checks.list_checks(domain_ids=[]) == []
-    assert len(checks.list_checks(domain_ids=None)) == 7
+    assert checks.list_checks(domain_ids=[], reader=MemoryReader.organisation()) == []
+    everything = {c["id"] for c in checks.list_checks(domain_ids=None, reader=MemoryReader.organisation())}
+    assert len(everything) == 6 and orphan["id"] not in everything

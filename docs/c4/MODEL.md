@@ -217,10 +217,10 @@ The /admin/improvement route family where admins and memory curators work the Im
 
 *Component · React*
 
-The caller's agent memories, issue reports (reused by /admin/issues), the notification inbox, agent schedules and runs, and the personal artifact agent page with its digests.
+The caller's agent memories, issue reports (reused by /admin/issues), the notification inbox, agent schedules and runs, the personal artifact agent page with its digests, and the agent-panel island the Jinja chat and agents pages mount, whose tabs the server decides per viewer.
 
 - Uses:
-  - → `apiAgentsApi` Agent profiles API — Agent memories and schedules [HTTPS]
+  - → `apiAgentsApi` Agent profiles API — Agent memories, schedules and the agent panel read model [HTTPS]
   - → `apiIssues` Issue reports and support mirror — Issue reports [HTTPS]
   - → `apiArtifacts` Artifacts API — Personal artifact agent status, settings, digests and missed-change reports [HTTPS]
   - → `apiOnboarding` Onboarding and self-service API — Notification inbox [HTTPS]
@@ -456,6 +456,7 @@ require_admin, require_resource_access and can_access over user_groups and resou
   - ← `apiContentSystems` Content systems — Checks a Store content system is visible to the viewer [in-process]
   - ← `apiLibraryModels` Library read models — Classifies the caller and checks grants [in-process]
   - ← `apiWeb` Web pages — Page gating [in-process]
+  - ← `gwChatChannels` Chat Channels — Chat access and the package-aware reach of every member [in-process]
   - ← `gwGrounding` Answer grounding and suggestions — Checks RBAC before linking a document [in-process]
 
 ##### Grant resolution — `apiGrants`
@@ -526,7 +527,7 @@ Every app-state repository, one module per table family: identity and grants, th
   - ← `apiAudit` Audit log — audit_log rows [in-process]
   - ← `apiGrants` Grant resolution — resource_grants, groups and memberships [in-process]
   - ← `apiRepoFactory` Repositories factory — Constructs the class registered for the active backend [in-process]
-  - ← `apiDecisions` Company decisions API — company_decisions, resource_grants, memory_domains, users [in-process]
+  - ← `apiDecisions` Company decisions API — company_decisions, company_decision_usage, decision_requests, decision_request_votes, memory_open_questions, improvement_proposals, resource_grants, memory_domains, users [in-process]
   - ← `apiKnowledgeSearch` Knowledge search — Candidate chunks, memory items, metrics and glossary [in-process]
 
 ##### App-state schema models — `apiAppStateSchema`
@@ -832,13 +833,16 @@ Corporate memory: memory domains, memory signals, the proposal review queue and 
 
 *Component · FastAPI*
 
-/api/decisions: the decision log of binding company decisions. Recording, confirming, superseding and retiring need a person credential and decision rights (a decision_domain grant); a decision recorded for someone else stays pending until they confirm it. Reads follow corporate memory's domain audience.
+/api/decisions: the decision log of binding company decisions. Recording, confirming, superseding and retiring need a person credential and decision rights (a decision_domain grant); a decision recorded for someone else stays pending until they confirm it. Reads follow corporate memory's domain audience. GET /api/decisions/bundle serves the active decisions within a token budget (full entries, then an index) for agent rules files, and the delivery and retrieval of each decision is counted in company_decision_usage. /api/decision-requests asks for a decision: a person's request is routed to the decision owners of its domain (admins when it has none), an agent's is a draft only its person sees until they confirm it, a repeat of an open question adds a vote, and deciding records or links a decision and marks the matching open knowledge question decided. A decision can propose retiring the memory items it contradicts, which memory review approves.
 
 - Uses:
-  - → `apiRepositories` App-state repositories — company_decisions, resource_grants, memory_domains, users [in-process]
-  - → `apiNotify` Notifications and operator mirrors — Confirmation requests, rejections and retirements [in-process]
+  - → `apiRepositories` App-state repositories — company_decisions, company_decision_usage, decision_requests, decision_request_votes, memory_open_questions, improvement_proposals, resource_grants, memory_domains, users [in-process]
+  - → `apiNotify` Notifications and operator mirrors — Confirmation requests, rejections, retirements, routed and drafted decision requests and their outcomes [in-process]
 - Used by:
-  - ← `cliKnowledge` Knowledge, semantics and sources commands — /api/decisions [HTTPS]
+  - ← `apiKnowledgeSearch` Knowledge search — Active decisions in the caller's audience as binding results [in-process]
+  - ← `gwWorkspace` Workspace and profile staging — Active company decisions as .claude/rules/km_decisions.md [in-process]
+  - ← `cliPull` Pull and distribution sync — Decisions bundle, written to .claude/rules/km_decisions.md [HTTPS]
+  - ← `cliKnowledge` Knowledge, semantics and sources commands — /api/decisions, /api/decision-requests [HTTPS]
 
 ##### Collections and fact graph API — `apiCollectionsApi`
 
@@ -898,6 +902,7 @@ Hybrid retrieval over the caller's granted Collection chunks (lexical overlap pl
 
 - Uses:
   - → `apiRepositories` App-state repositories — Candidate chunks, memory items, metrics and glossary [in-process]
+  - → `apiDecisions` Company decisions API — Active decisions in the caller's audience as binding results [in-process]
   - → `appState` App state — BM25 indexes on the DuckDB backend [DuckDB]
   - → `apiSharepointAccess` SharePoint read scope — Scopes chunk search and digest reads [in-process]
 - Used by:
@@ -934,7 +939,7 @@ The one place that decides which corpus files, chunks, claims and aliases a call
 
 *Component · FastAPI*
 
-/api/v1/agents CRUD, scope grants and agent-PAT issuance, admin actions on others' agents, instructions, per-agent credentials, execution profile, unattended tool approvals, outbound webhooks, schedules, signed inbound triggers, voice settings and the remember tool, which with the owner's suggest action on a pending note stores explicit-capture memory signals and queues a direct improvement run. Management is owner-scoped and never accepts an agent PAT or a sandbox principal: creating, deleting and rescoping an agent and minting its PAT need an interactive session, while reads and some edits also accept the owner's user PAT. A memory write binds to the calling session, never the path id.
+/api/v1/agents CRUD, scope grants and agent-PAT issuance, admin actions on others' agents, instructions, per-agent credentials, execution profile, unattended tool approvals, outbound webhooks, schedules, signed inbound triggers, voice settings, pausing and resuming an agent (owner; a stored pause stops its schedules, runs, chat turns and brokered model calls), the agent tasks an unattended run keeps per subject (the task_continue and agent_task_list tools, the final delivery of post_to_conversation, and the owner's list, cancel and retry), the agent's contact list (owner consent that the agent may share what it worked on with a person who can run it) and the ask_contact tool, which asks one contact a question, puts the task to wait and yields the run, with the addressee's answer route (human credential only, the question's stored state decides between answer, late answer and ignored), the agent panel's read model (what an owner, a recipient or an admin may see of an agent) and the remember tool, which with the owner's suggest action on a pending note stores explicit-capture memory signals and queues a direct improvement run. Management is owner-scoped and never accepts an agent PAT or a sandbox principal: creating, deleting and rescoping an agent and minting its PAT need an interactive session, while reads and some edits also accept the owner's user PAT. A memory write binds to the calling session, never the path id.
 
 - Uses:
   - → `apiAgentAuthority` Agent authority and runs — Owner grants intersected with the declared scope; trigger verification [in-process]
@@ -949,7 +954,22 @@ The one place that decides which corpus files, chunks, claims and aliases a call
   - ← `apiChatClient` Chat browser client — Runnable agents and agent memories [HTTPS]
   - ← `cliAgents` Agents, chat and wallet commands — Agent profiles, triggers, memories and schedules [HTTPS]
   - ← `spaAdminData` Admin pages for data, sources, agents and tokens — Agent inventory, token revocation and deletion [HTTPS]
-  - ← `spaPersonal` Personal pages — Agent memories and schedules [HTTPS]
+  - ← `spaPersonal` Personal pages — Agent memories, schedules and the agent panel read model [HTTPS]
+
+##### Standing instructions — `apiStandingInstructions`
+
+*Component · Python*
+
+A person's lasting preferences for one agent, behind the standing_instructions switch: the per-person store with revisions, limits and Undo, the REST routes under /api/v1/agents/{agent_id}/standing-instructions, the owner's pinned shares, and the one server-controlled capture path. A turn the person types themselves gets a capture context minted at admission (session, turn, agent, person, source message, ending with the turn); the agent's remember_standing_instruction tool only triggers a capture, and the server reads the person's own message with a small model that sees nothing else and stores the exact words of that message. One resolver produces the snapshot every reader uses, private instructions only for a run whose audience is that person: the gateway writes it into the sandbox rules at spawn and prefixes a change to the next turn, the kai workspace tarball carries it, and a personal agent wake puts it in its system prompt. Personal artifact agent rules are copied in by legacy id and the rule routes refuse while it is on. Postgres-only.
+
+- Uses:
+  - → `wkLlmClient` LLM extraction client — Reads the person's own message with a small model to find the instruction [in-process]
+  - → `appState` App state — standing_instructions and their revisions [SQL]
+  - → `coordination` Coordination backend — Capture context of the executing turn [Redis]
+  - → `apiLlmObservability` LLM observability and cost — One record per extraction call [in-process]
+- Used by:
+  - ← `gwChatManager` ChatManager — Mints the capture context at turn admission, writes the instructions into the sandbox rules at spawn, prefixes a change to the next turn and records /remember and /forget [in-process]
+  - ← `wkPersonalAgent` Personal artifact agent — Reads the person's standing instructions for the wake's system prompt, copying the old rules in first [in-process]
 
 ##### Builder assistants — `apiBuilders`
 
@@ -972,6 +992,7 @@ Ticket-gated /api/broker/\*: the model proxy with per-agent model pin, monthly a
 - Uses:
   - → `apiAgentAuthority` Agent authority and runs — Binds the restricted principal to every brokered request [in-process]
   - → `gwTurnHandoff` Turn handoff and model credentials — Reads the turn record; keyless upstream credentials [in-process]
+  - → `gwChatChannels` Chat Channels — Refuses a channel seat's ticket unless its turn still qualifies; mints the seat credential [in-process]
   - → `apiAppFactory` App factory and process roles — Replays agnes API and MCP calls in-process under a minted session token [ASGI]
   - → `apiDataApps` Hosted data apps — Data-app control-plane replay [in-process]
   - → `apiMcp` MCP server — Relays the kai engine's MCP requests [HTTP]
@@ -1006,6 +1027,7 @@ An agent's effective authority per resource type from its agent_scope rows, each
   - ← `apiAgentsApi` Agent profiles API — Owner grants intersected with the declared scope; trigger verification [in-process]
   - ← `apiBroker` Secret broker — Binds the restricted principal to every brokered request [in-process]
   - ← `apiMarketplaceServer` Aggregated marketplace server — Narrows an agent caller to its scope [in-process]
+  - ← `gwChatChannels` Chat Channels — The channel agent's own resolved authority [in-process]
 
 ##### MCP server — `apiMcp`
 
@@ -1425,7 +1447,7 @@ Write-only PUT and DELETE plus presence-only GET for datasource credentials, the
 
 *Component · FastAPI*
 
-/api/me\* (onboarding and its milestones, stats, phone enrolment), the notification inbox, the Telegram link, browser loopback CLI login, the CLI wheel and install script, the Cowork bundle and setup tokens, headless MCP connect, /llms.txt, the workspace CLAUDE.md, welcome and managed prompts, the initial workspace template, the connector manifest, news (sanitized admin HTML), documentation, what's new and the bundled Agnes features pages. A template clone URL is SSRF-validated before git runs.
+/api/me\* (onboarding and its milestones, stats, phone enrolment), the notification inbox, the Telegram link, browser loopback CLI login, the CLI wheel and install script, the macOS app download (switch-gated, digest-qualified, baked into the image), the Cowork bundle and setup tokens, headless MCP connect, /llms.txt, the workspace CLAUDE.md, welcome and managed prompts, the initial workspace template, the connector manifest, news (sanitized admin HTML), documentation, what's new and the bundled Agnes features pages. A template clone URL is SSRF-validated before git runs.
 
 - Uses:
   - → `apiWorkspaceTemplates` Workspace templates and prompts — Initial workspace template and CLAUDE.md rendering [in-process]
@@ -1438,7 +1460,7 @@ Write-only PUT and DELETE plus presence-only GET for datasource credentials, the
   - ← `apiChatClient` Chat browser client — Telegram link during onboarding [HTTPS]
   - ← `cliAuth` Sign-in and tokens — Loopback login: /cli/auth/start and /cli/auth/exchange; /api/me [HTTPS]
   - ← `cliKnowledge` Knowledge, semantics and sources commands — Documentation and the connector manifest [HTTPS]
-  - ← `cliConverge` Init, update and hooks — Server-rendered CLAUDE.md, the initial workspace template, connector params, the CLI wheel [HTTPS]
+  - ← `cliConverge` Init, update and hooks — Server-rendered CLAUDE.md, the initial workspace template, connector params, the CLI wheel, the macOS app [HTTPS]
   - ← `cliAdminContent` Admin commands for content and observability — News and UI preview feedback [HTTPS]
   - ← `cliSupport` Status, diagnostics and issues — Notifications and what's new [HTTPS]
   - ← `spaCatalog` Catalog, connections and docs pages — MCP connect, personal connections and documentation [HTTPS]
@@ -1517,6 +1539,7 @@ One record per model call fanned out to a structured log line, the Postgres llm_
 - Used by:
   - ← `apiAppFactory` App factory and process roles — Configures OTLP trace export [in-process]
   - ← `apiTelemetry` Metrics, logging and debug panels — OTLP export setup per entry point [in-process]
+  - ← `apiStandingInstructions` Standing instructions — One record per extraction call [in-process]
   - ← `apiBroker` Secret broker — One record per model call; scrubs relayed sandbox OTLP [in-process]
   - ← `apiInstanceAdmin` Instance admin and operations — Prices token usage [in-process]
   - ← `apiUsage` Usage and sessions admin API — Chat cost, OTLP export settings and test span, content-export policy [in-process]
@@ -1556,7 +1579,7 @@ publish_notification stores an inbox row and publishes on notify:{user}, which t
   - → `stateDisk` Instance data disk — Reads report files to send; stores attachments fetched from the tracker [File]
   - → `apiConfig` Runtime configuration, switches and secrets — Support intake URL, secret and cutover settings [in-process]
 - Used by:
-  - ← `apiDecisions` Company decisions API — Confirmation requests, rejections and retirements [in-process]
+  - ← `apiDecisions` Company decisions API — Confirmation requests, rejections, retirements, routed and drafted decision requests and their outcomes [in-process]
   - ← `apiArtifactsService` Artifacts service — Mention and decision notifications [in-process]
   - ← `apiArtifactsSharing` Artifacts sharing — Grantee, access-request and mention notifications [in-process]
   - ← `apiMarketplaceApi` Marketplace and Store API — Review verdict and verification notices to submitters and authors [in-process]
@@ -1748,12 +1771,12 @@ The /api/chat REST and WebSocket routes (sessions, streaming and join, uploads, 
 
 *Component · FastAPI, SSE*
 
-The agent API: POST /api/v1/agents/{slug}/responses (with the durable-runs switch on every call becomes an agent_run job through the agent_job_protocol outbox and a synchronous call waits for it; otherwise it runs on the local ChatManager or is queued as an agent_response job), multi-turn sessions streamed as AG-UI SSE, run reads and attention, and depth-1 delegation that spawns the delegate under the original caller's identity. A coordination lease serializes turns per session.
+The agent API: POST /api/v1/agents/{slug}/responses (with the durable-runs switch on every call becomes an agent_run job through the agent_job_protocol outbox and a synchronous call waits for it; otherwise it runs on the local ChatManager or is queued as an agent_response job), multi-turn sessions streamed as AG-UI SSE, each person's private main conversation with an agent (opened, read and marked read through /api/v1/agents/{agent_id}/conversation, paged newest first, never archived or deleted), the person's topics with an agent (created, renamed, closed and reopened through /api/v1/agents/{agent_id}/topics and /api/v1/agent-threads/{session_id}) and the running agent's own post into a conversation or topic (POST /api/v1/agent-posts, idempotent through a receipt), run reads and attention, and depth-1 delegation that spawns the delegate under the original caller's identity. A coordination lease serializes turns per session.
 
 - Uses:
   - → `gwChatManager` ChatManager — create_session, turns, cancel and handle_delegation [in-process]
   - → `coordination` Coordination backend — Per-session turn lease [Redis]
-  - → `appState` App state — agent_runs, jobs and session artifacts [SQL]
+  - → `appState` App state — agent_runs, jobs, session artifacts, main conversations, topics and post receipts [SQL]
   - → `apiBroker` Secret broker — Flushes the broker usage ledger before reporting an agent's monthly usage [in-process]
   - → `wkRuntime` Job runtime — Queues an asynchronous response as an agent_response job [job queue]
   - → `gwAgentRuns` Agent runs — Opens and closes agent runs, dispatches durable agent jobs, runs one-shot turns through the headless and SSE sinks, validates structured output [in-process]
@@ -1768,10 +1791,11 @@ The agent API: POST /api/v1/agents/{slug}/responses (with the durable-runs switc
 
 *Component · Python*
 
-Owns every live chat and agent session on its replica: create, spawn through a sandbox provider, turn pump, seq-stamped broadcast, idle reap, takeover of a foreign session, delegation and auto-title. Built only in a gateway-role process; a session's live state exists only on the replica holding its chat:{id} lease.
+Owns every live chat and agent session on its replica: create, spawn through a sandbox provider, turn pump, seq-stamped broadcast, idle reap, takeover of a foreign session, delegation, auto-title and the renewal of an agent conversation's or topic's sandbox between turns when its time or token limit is reached. Built only in a gateway-role process; a session's live state exists only on the replica holding its chat:{id} lease.
 
 - Uses:
   - → `apiSharepointAccess` SharePoint read scope — Scopes chat document links and agent ingredients to the user [in-process]
+  - → `apiStandingInstructions` Standing instructions — Mints the capture context at turn admission, writes the instructions into the sandbox rules at spawn, prefixes a change to the next turn and records /remember and /forget [in-process]
   - → `gwRouting` Routing lease — Claims, renews and releases chat:{id} [in-process]
   - → `gwReplay` Replay and inbound streams — Stamps a seq on every outbound frame [in-process]
   - → `gwProvider` Sandbox providers — Spawns, pauses, resumes and kills the session's sandbox [in-process]
@@ -1788,6 +1812,7 @@ Owns every live chat and agent session on its replica: create, spawn through a s
   - → `anthropic` Anthropic API — Auto-title, called directly and not through the broker [HTTPS]
   - → `vertex` Google Vertex AI — Auto-title when the chat provider is Vertex [HTTPS]
   - → `gwArtifactChat` Ask Agnes in artifacts — Enforces artifact bindings and attaches approval previews to artifact writes [in-process]
+  - → `stateDisk` Instance data disk — Per-chat runtime generations and workspace snapshots (chat_runtime/) and native marketplace launch snapshots (native_runtime/) [File]
 - Used by:
   - ← `apiAppFactory` App factory and process roles — Constructs ChatManager when the gateway role is enabled [in-process]
   - ← `apiSemanticApi` Semantic layer API — Auto-draft sweep runs headless sessions [in-process]
@@ -1795,11 +1820,26 @@ Owns every live chat and agent session on its replica: create, spawn through a s
   - ← `apiSessionPipeline` Session pipeline — Exports stale web-chat sessions to JSONL transcripts [in-process]
   - ← `gwChatApi` Chat API — Starts sessions, sends turns, streams frames [in-process]
   - ← `gwAgentSessions` Agent sessions API — create_session, turns, cancel and handle_delegation [in-process]
+  - ← `gwChatChannels` Chat Channels — Spawns a thread's seat and runs one turn through a buffering sink [in-process]
   - ← `gwAgentRuns` Agent runs — Attaches headless and streaming sinks for one turn [in-process]
   - ← `gwSlackBot` Slack bot — Runs a direct message or mention as a chat turn [in-process]
   - ← `wkRuntime` Job runtime — agent_response runs a turn on the live ChatManager [in-process]
   - ← `wkProductJobs` Agent, support, voice and wallet jobs — Runs the agent turn on the live ChatManager [in-process]
   - ← `wkMemoryChecks` Corporate memory checks — Runs each check attempt as a headless one-shot turn on the live ChatManager [in-process]
+
+##### Chat Channels — `gwChatChannels`
+
+*Component · FastAPI, Python*
+
+Team conversations with one shared agent, behind the chat_channels switch: channels, members, a fixed Channel Scope expanded once into concrete tables and collections, lasting threads and messages under /api/v1/chat-channels, and one buffered agent turn per thread. A turn runs the channel's agent in a per-thread seat, a chat session no person owns, through ChatManager under a ChannelPrincipal: the agent's own authority narrowed to the scope items every current member reaches, rebuilt from the database on every request and allowed only the read-only query, catalog and documentation routes. The answer is published once, in one transaction, after membership, reach, policy state and the turn's fence are checked again; a turn that stops qualifying is cancelled, its sandbox killed and its credential stops resolving. On the kai-agent engine a seat gets a narrow tool surface instead of the full MCP app: the host answers its tool calls itself with the read-only query, catalog, schema, sample, metrics, documentation and collection tools, each replayed through the same allowlisted routes, and a workspace of one CLAUDE.md. Seats are left out of exports, session analysis, run history and every per-person list. Each member has a read position per thread, set to every thread's last message when they join and moved by posting or by marking a thread read; unread counts follow the same visibility rule as reading, so nothing counts for a member who cannot open the thread. The same routes feed the web: the navigation rail groups a member's channels by agent, the chat page's channel view polls the thread's new messages together with the content-free state of the running turn, and the manage pages pick agents and scope from what the caller and the agent both reach.
+
+- Uses:
+  - → `gwChatManager` ChatManager — Spawns a thread's seat and runs one turn through a buffering sink [in-process]
+  - → `appState` App state — chat_channels, members, scope items, threads, messages, turns and the seat session rows [SQL]
+  - → `apiAccess` Access gates — Chat access and the package-aware reach of every member [in-process]
+  - → `apiAgentAuthority` Agent authority and runs — The channel agent's own resolved authority [in-process]
+- Used by:
+  - ← `apiBroker` Secret broker — Refuses a channel seat's ticket unless its turn still qualifies; mints the seat credential [in-process]
 
 ##### Routing lease — `gwRouting`
 
@@ -1863,6 +1903,7 @@ Seeds each user's workspace from the initial workspace template and builds per-s
   - → `apiWorkspaceTemplates` Workspace templates and prompts — Renders the workspace CLAUDE.md; reads the initial workspace template [in-process]
   - → `apiMarketplaceServer` Aggregated marketplace server — Packages the caller's filtered marketplace for the sandbox [in-process]
   - → `apiKnowledgeApi` Corporate memory and knowledge API — Corporate memory as .claude/rules/km\_\*.md [in-process]
+  - → `apiDecisions` Company decisions API — Active company decisions as .claude/rules/km_decisions.md [in-process]
   - → `appState` App state — Agent rows for the spawn-time profile and scope [SQL]
 - Used by:
   - ← `gwChatManager` ChatManager — Prepares the session workdir before spawn [in-process]
@@ -2046,7 +2087,7 @@ Durable jobs: lane slots claim with claim_next (FOR UPDATE SKIP LOCKED, a fresh 
   - → `wkProductJobs` Agent, support, voice and wallet jobs — agent_run, agent-job-sweep, support-sync, voice and wallet jobs [in-process]
   - → `wkDeliveries` Outbound deliveries — Webhook, artifact watch, mention, expiry and agent-job-deliveries jobs [in-process]
   - → `wkPersonalAgent` Personal artifact agent — personal-agent-provision, -sweep, -wake, -digest and -deliver jobs [in-process]
-  - → `wkSessionAnalysis` Session facet analysis — session-facets, session-topics, session-failure-issues, conversation-export and client-session projection [in-process]
+  - → `wkSessionAnalysis` Session facet analysis — session-facets, session-topics, session-taxonomy-name, session-failure-issues, conversation-export and client-session projection [in-process]
   - → `apiInstanceAdmin` Instance admin and operations — analytics-rebuild materializes the BigQuery extract [in-process]
   - → `apiCollectionsApi` Collections and fact graph API — collections-purge runs the derived-table purge [in-process]
   - → `apiCollectionsIngest` Collections ingestion — collections-purge re-ingests the file [in-process]
@@ -2068,19 +2109,20 @@ Durable jobs: lane slots claim with claim_next (FOR UPDATE SKIP LOCKED, a fresh 
 
 *Component · Python*
 
-Handlers for agent_run (a durable agent run on the agent lane, registered only on a process with a live ChatManager) and agent-job-sweep (registered on every worker); support-sync retries of the support mirror; voice-call-post and voice-call-sweep summaries; wallet-reconcile and wallet-catalog-sync.
+Handlers for agent_run (a durable agent run on the agent lane, registered only on a process with a live ChatManager) and agent-job-sweep (registered on every worker); agent-notify-sweep, which sends the Slack direct message with a conversation title and link that an unattended agent post queued in the same transaction, from a claim-fenced outbox, retrying once and leaving a note in the conversation when the send fails or Slack is not set up; agent-task-sweep, which settles the agent tasks whose run ended (a confirmed failure is retried a bounded number of times, an unknown outcome never, a run stopped by a pause goes back to the queue without a failure), starts the next queued task of each agent in a new durable run created with its claim in one transaction, and reminds and then expires an unanswered agent question after working days in the addressee's time zone (the owner is told and the task continues without the answer); support-sync retries of the support mirror; voice-call-post and voice-call-sweep summaries; wallet-reconcile and wallet-catalog-sync.
 
 - Uses:
   - → `gwChatManager` ChatManager — Runs the agent turn on the live ChatManager [in-process]
   - → `apiNotify` Notifications and operator mirrors — Retries undelivered support reports and comments [in-process]
   - → `wkLlmClient` LLM extraction client — Voice-call summary [in-process]
   - → `apiWalletAccess` Paid access adapters — Reconciles purchased access [in-process]
-  - → `appState` App state — agent_job_protocol, agent_runs, wallet and voice call rows [SQL]
+  - → `appState` App state — agent_job_protocol, agent_runs, the agent notify outbox, agent tasks and questions, wallet and voice call rows [SQL]
   - → `evmChain` EVM chain (Base) — Reconciles purchases against the chain [JSON-RPC over HTTPS]
   - → `x402Network` x402 merchants and discovery — Refreshes the x402 discovery catalog [HTTPS]
   - → `apiWalletPayments` Agent wallet payments — Wallet reconcile, purchased-access notices and the x402 catalog sync [in-process]
   - → `apiVoice` Voice calls — Voice-call lifecycle, transcript and sweep [in-process]
   - → `gwAgentRuns` Agent runs — Agent job turns and the agent-job sweep [in-process]
+  - → `slack` Slack — Direct message with a conversation title and link for an unattended agent post [HTTPS]
 - Used by:
   - ← `apiWalletApi` Agent wallet API — Queues wallet-catalog-sync on demand [job queue]
   - ← `apiVoice` Voice calls — Queues the post-call summary and the sweep [job queue]
@@ -2091,7 +2133,7 @@ Handlers for agent_run (a durable agent run on the agent lane, registered only o
 
 *Component · Python*
 
-Autonomous wakes of each person's personal agent behind the personal_artifact_agent switch: personal-agent-provision creates the agent and its binding, personal-agent-sweep claims one durable batch of feed events per person (positions fixed at claim, one open batch each, wake and concurrency limits), personal-agent-wake runs a bounded Messages tool loop with server-side read tools evaluated as the owner without admin rights, a durable spend reservation before every model call and no write path to artifacts or rules, and finalizes dispositions, outbox, digest, notes, the agent run and the checkpoint in one transaction, personal-agent-digest composes the once-a-day digest per local date without a model call, personal-agent-deliver rechecks access and pause before an inbox, Slack or Telegram send and writes the inbox entry together with its claim on the mention or share notice in one transaction, and the sweep, whatever the switch, sends the standard notice for a mention or share no agent message covered within five minutes. Rules are written only by the interactive MCP tools in the API.
+Autonomous wakes of each person's personal agent behind the personal_artifact_agent switch: personal-agent-provision creates the agent and its binding, personal-agent-sweep claims one durable batch of feed events per person (positions fixed at claim, one open batch each, wake and concurrency limits), personal-agent-wake runs a bounded Messages tool loop with server-side read tools evaluated as the owner without admin rights, a durable spend reservation before every model call and no write path to artifacts or rules, and finalizes dispositions, outbox, digest, notes, the agent run and the checkpoint in one transaction, personal-agent-digest composes the once-a-day digest per local date without a model call, personal-agent-deliver rechecks access and pause before an inbox, Slack or Telegram send and writes the inbox entry, or with agent conversations on a post into the person's main conversation with the personal agent, together with its claim on the mention or share notice in one transaction, and the sweep, whatever the switch, sends the standard notice for a mention or share no agent message covered within five minutes. Rules are written only by the interactive MCP tools in the API.
 
 - Uses:
   - → `anthropic` Anthropic API — Wake tool loop on Claude with SDK retries off [HTTPS]
@@ -2101,6 +2143,7 @@ Autonomous wakes of each person's personal agent behind the personal_artifact_ag
   - → `apiNotify` Notifications and operator mirrors — In-app notification of a message the agent decided to send, or the standard mention or share notice when no agent message covered it [in-process]
   - → `wkDeliveries` Outbound deliveries — Slack and Telegram sends of high-importance messages [in-process]
   - → `gwAgentRuns` Agent runs — Opens and closes the agent run of a wake [in-process]
+  - → `apiStandingInstructions` Standing instructions — Reads the person's standing instructions for the wake's system prompt, copying the old rules in first [in-process]
   - → `appState` App state — personal_agents, batches, intents, outbox, digest items, digests, the disposition log, missed reports, notes, rules, the spend ledger and mention and share notices [SQL]
 - Used by:
   - ← `wkRuntime` Job runtime — personal-agent-provision, -sweep, -wake, -digest and -deliver jobs [in-process]
@@ -2424,6 +2467,7 @@ A provider-agnostic structured-extraction client built from the instance ai bloc
 - Used by:
   - ← `apiCollectionsApi` Collections and fact graph API — Ontology drafting [in-process]
   - ← `apiBuilders` Builder assistants — Builder turn on the configured provider [in-process]
+  - ← `apiStandingInstructions` Standing instructions — Reads the person's own message with a small model to find the instruction [in-process]
   - ← `apiArtifactsService` Artifacts service — Drafts decision suggestions [in-process]
   - ← `apiStore` Store guardrails — LLM security review and craft review [in-process]
   - ← `apiUsage` Usage and sessions admin API — Telemetry ask and facet-model resolution [in-process]
@@ -2433,7 +2477,7 @@ A provider-agnostic structured-extraction client built from the instance ai bloc
   - ← `wkConvert` Document conversion — Model tier and Vertex settings for scan OCR and vision [in-process]
   - ← `wkFacts` Fact extraction — Model tier and Vertex settings [in-process]
   - ← `wkMemoryCapture` Corporate memory capture — Signal extraction and improvement proposals [in-process]
-  - ← `wkSessionAnalysis` Session facet analysis — Facet extraction [in-process]
+  - ← `wkSessionAnalysis` Session facet analysis — Facet extraction and Conversation Topic naming [in-process]
   - ← `wkKnowledgePackaging` Knowledge packaging and digests — Digest regeneration [in-process]
   - ← `wkArtifactsJobs` Artifacts maintenance jobs — Summary and code-review prompts [in-process]
   - ← `cliAdminData` Admin commands for data, access and the instance — agnes admin autodoc generates table descriptions [in-process]
@@ -2479,10 +2523,10 @@ The corporate-memory-check job: drafts one or two questions, each with the claim
 
 *Component · Python, LLM*
 
-Conversation facet extraction (deterministic facets, one structured LLM call with the transcript fenced as untrusted, reconciliation where recorded fact overrides the model) and the Postgres-only jobs around it: session-facets, session-topics fit and assign, session-failure-issues, conversation-export and client-session projection. The export advances its watermark only after a 2xx. session-failure-issues files recurring tool failures and capability gaps as issue reports, one open report per tool or gap with later failing conversations added as comments, and never as memory or skill proposals.
+Conversation facet extraction (deterministic facets, one structured LLM call with the transcript fenced as untrusted, reconciliation where recorded fact overrides the model) and the Postgres-only jobs around it: session-facets, session-topics fit and assign, session-taxonomy-name (one structured LLM call per new or drifted Conversation Topic, with the sampled labels fenced as untrusted, plus one grouping call that induces Conversation Categories and Themes on a first fit), session-failure-issues, conversation-export and client-session projection. The export advances its watermark only after a 2xx. session-failure-issues files recurring tool failures and capability gaps as issue reports, one open report per tool or gap with later failing conversations added as comments, and never as memory or skill proposals.
 
 - Uses:
-  - → `wkLlmClient` LLM extraction client — Facet extraction [in-process]
+  - → `wkLlmClient` LLM extraction client — Facet extraction and Conversation Topic naming [in-process]
   - → `webhookReceivers` Webhook receivers — Conversation export as NDJSON batches to an allowlisted endpoint [HTTPS]
   - → `appState` App state — Chat sessions and messages, facets, topics and export watermarks [SQL]
   - → `apiSessionTelemetry` Session telemetry and search — Conversation export records, client-session projection and usage events [in-process]
@@ -2492,7 +2536,7 @@ Conversation facet extraction (deterministic facets, one structured LLM call wit
   - ← `apiUsage` Usage and sessions admin API — Queues session-facets and session-topics-fit [job queue]
   - ← `apiSessionTelemetry` Session telemetry and search — Queues client-session-projection [job queue]
   - ← `apiSessionPipeline` Session pipeline — Facet decisions shared with the chat driver [in-process]
-  - ← `wkRuntime` Job runtime — session-facets, session-topics, session-failure-issues, conversation-export and client-session projection [in-process]
+  - ← `wkRuntime` Job runtime — session-facets, session-topics, session-taxonomy-name, session-failure-issues, conversation-export and client-session projection [in-process]
   - ← `wkMemoryCapture` Corporate memory capture — Conversation records and knowledge-signal references [in-process]
 
 ##### Session collector — `wkSessionCollector`
@@ -2737,6 +2781,7 @@ Leases, pub/sub, streams, TTL keys and counters behind one contract with Redis a
   - ← `apiSourceAccess` BigQuery enforcement modes — Single-flight token-refresh lease [Redis]
   - ← `apiCatalog` Catalog and table metadata API — Catalog cache invalidation [Redis]
   - ← `apiCollectionsIngest` Collections ingestion — Per-collection ingest lease [Redis]
+  - ← `apiStandingInstructions` Standing instructions — Capture context of the executing turn [Redis]
   - ← `apiBroker` Secret broker — Per-turn usage counters and the monthly budget cache [Redis]
   - ← `apiArtifacts` Artifacts API — One-time reader embed codes and per-user rate windows [Redis]
   - ← `apiArtifactsReader` Artifacts reader host — Reader-session end markers and view-as epochs [Redis]
@@ -2812,6 +2857,7 @@ Users, groups, grants, table_registry, jobs, chat, knowledge, semantic models, a
   - ← `apiCollectionsIngest` Collections ingestion — corpus_files, corpus_chunks and the derived table's registry row [SQL]
   - ← `apiKnowledgeSearch` Knowledge search — BM25 indexes on the DuckDB backend [DuckDB]
   - ← `apiAgentsApi` Agent profiles API — Agents, scope, agent PATs, schedules, triggers, webhooks and memories [SQL]
+  - ← `apiStandingInstructions` Standing instructions — standing_instructions and their revisions [SQL]
   - ← `apiBroker` Secret broker — Broker tickets, llm_calls, the model pin and the token budget [SQL]
   - ← `apiAgentAuthority` Agent authority and runs — agent_scope, data packages, collections, grants, agent_runs and credentials [SQL]
   - ← `apiMcpSources` MCP sources — mcp_sources, tool_registry, tool grants and source status [SQL]
@@ -2846,7 +2892,8 @@ Users, groups, grants, table_registry, jobs, chat, knowledge, semantic models, a
   - ← `apiWeb` Web pages — Page data [SQL]
   - ← `apiSharepointAccess` SharePoint read scope — corpus_files origin, content dependencies and the read model's inputs [SQL]
   - ← `gwChatApi` Chat API — chat_sessions and chat_messages [SQL]
-  - ← `gwAgentSessions` Agent sessions API — agent_runs, jobs and session artifacts [SQL]
+  - ← `gwAgentSessions` Agent sessions API — agent_runs, jobs, session artifacts, main conversations, topics and post receipts [SQL]
+  - ← `gwChatChannels` Chat Channels — chat_channels, members, scope items, threads, messages, turns and the seat session rows [SQL]
   - ← `gwChatManager` ChatManager — chat_sessions, chat_messages, participants and user_workdirs [SQL]
   - ← `gwWorkspace` Workspace and profile staging — Agent rows for the spawn-time profile and scope [SQL]
   - ← `gwAgentRuns` Agent runs — agent_runs, the agent_job_protocol outbox and execution profiles [SQL]
@@ -2855,7 +2902,7 @@ Users, groups, grants, table_registry, jobs, chat, knowledge, semantic models, a
   - ← `gwSlackBot` Slack bot — Slack binding codes and audit rows [SQL]
   - ← `gwVoice` Voice call endpoints — voice_calls rows [SQL]
   - ← `wkRuntime` Job runtime — claim_next, heartbeat, complete and fail on jobs; LISTEN agnes_jobs wakeup [SQL]
-  - ← `wkProductJobs` Agent, support, voice and wallet jobs — agent_job_protocol, agent_runs, wallet and voice call rows [SQL]
+  - ← `wkProductJobs` Agent, support, voice and wallet jobs — agent_job_protocol, agent_runs, the agent notify outbox, agent tasks and questions, wallet and voice call rows [SQL]
   - ← `wkPersonalAgent` Personal artifact agent — personal_agents, batches, intents, outbox, digest items, digests, the disposition log, missed reports, notes, rules, the spend ledger and mention and share notices [SQL]
   - ← `wkDeliveries` Outbound deliveries — Delivery outbox, watch channels and agent webhooks [SQL]
   - ← `wkKeboola` Keboola connector — table_registry, source_connections and connection secrets; sync_state [SQL]
@@ -2964,6 +3011,7 @@ DATA_DIR outside the extracts tree: the instance.yaml overlay and .env overlay, 
   - ← `gwChatApi` Chat API — Stores chat uploads; serves session files from the user's workspace [File]
   - ← `gwProvider` Sandbox providers — Bind-mounts the user's workspace into the docker sandbox [File]
   - ← `gwWorkspace` Workspace and profile staging — Per-user workspace and session directories [File]
+  - ← `gwChatManager` ChatManager — Per-chat runtime generations and workspace snapshots (chat_runtime/) and native marketplace launch snapshots (native_runtime/) [File]
   - ← `gwFileIntake` File intake and previews — Caches rendered deck slides [File]
   - ← `gwArtifactChat` Ask Agnes in artifacts — Writes selection images into the user's uploads directory [File]
   - ← `wkCrawler` SharePoint crawler — Per-connection state files on the frozen DuckDB backend [File]
@@ -3051,6 +3099,7 @@ agnes pull: reads the RBAC-filtered manifest, downloads only parquet whose md5 c
 - Uses:
   - → `apiManifest` Distribution and sync API — GET /api/sync/manifest and /api/data/{table}; pull confirmation [HTTPS]
   - → `apiKnowledgeApi` Corporate memory and knowledge API — Memory bundle, knowledge digests and knowledge packages [HTTPS]
+  - → `apiDecisions` Company decisions API — Decisions bundle, written to .claude/rules/km_decisions.md [HTTPS]
   - → `apiSemanticApi` Semantic layer API — Semantic-model bundle [HTTPS]
   - → `objectStore` Object store — Downloads a table from its signed URL, md5-verified [HTTPS]
   - → `localAnalytics` Local analytics — Stores parquet and rebuilds local views [DuckDB]
@@ -3086,7 +3135,7 @@ Commands over semantic models, the glossary, collections, the fact graph, in-app
   - → `apiSemanticApi` Semantic layer API — Semantic models, their annotations and feedback [HTTPS]
   - → `apiCatalog` Catalog and table metadata API — Glossary [HTTPS]
   - → `apiCollectionsApi` Collections and fact graph API — Collections and the fact graph [HTTPS]
-  - → `apiDecisions` Company decisions API — /api/decisions [HTTPS]
+  - → `apiDecisions` Company decisions API — /api/decisions, /api/decision-requests [HTTPS]
   - → `apiOnboarding` Onboarding and self-service API — Documentation and the connector manifest [HTTPS]
   - → `apiManifest` Distribution and sync API — Connector attachments [HTTPS]
   - → `apiSourceConnections` Source connections — Per-user data-source credentials [HTTPS]
@@ -3097,10 +3146,10 @@ Commands over semantic models, the glossary, collections, the fact graph, in-app
 
 *Component · Python*
 
-agnes init, onboard, update, update-workspace and self-upgrade plus the client hook entry points: bootstrap an analyst workspace and re-converge it on every SessionStart (CLI upgrade, workspace template, hooks, status line, slash commands, marketplace, pull) under a single-instance lock. Every step is best-effort and every hook ends with '; true'; the update and push hooks run detached, the SessionStart status-line hook runs synchronously to report the previous run's problems, and third-party hooks are left untouched.
+agnes init, onboard, update, update-workspace, self-upgrade and desktop download (the macOS app, checksum-verified before it is saved) plus the client hook entry points: bootstrap an analyst workspace and re-converge it on every SessionStart (CLI upgrade, workspace template, hooks, status line, slash commands, marketplace, pull) under a single-instance lock. Every step is best-effort and every hook ends with '; true'; the update and push hooks run detached, the SessionStart status-line hook runs synchronously to report the previous run's problems, and third-party hooks are left untouched.
 
 - Uses:
-  - → `apiOnboarding` Onboarding and self-service API — Server-rendered CLAUDE.md, the initial workspace template, connector params, the CLI wheel [HTTPS]
+  - → `apiOnboarding` Onboarding and self-service API — Server-rendered CLAUDE.md, the initial workspace template, connector params, the CLI wheel, the macOS app [HTTPS]
   - → `claudeCode` Claude Code workspace — Workspace hooks, status line, slash commands and the CLAUDE.md profile block [File]
   - → `codex` Codex workspace — Re-converges the Codex workspace configuration [File]
   - → `cliPull` Pull and distribution sync — Runs the data pull step [in-process]
@@ -3333,7 +3382,7 @@ The second agent client the CLI converges: config.toml with Agnes's MCP entry an
 - **Hugging Face Hub** — `huggingFaceHub`: Model weights for the self-hosted embedder when the configured model is not baked into the image, and Docling's layout models on the -rich image. Linked to: `agnes`.
 - **Python package index** — `packageIndex`: PyPI or an internal mirror: uv resolves the agnes CLI's dependencies on install and self-upgrade, and the server fetches the pinned keboola-mcp-server for Keboola MCP tools. Linked to: `agnes`, `apiMcpConnector`, `cli`, `cliConverge`, `workstation`.
 - **Upstream MCP servers** — `externalMcpServers`: Admin-registered remote or stdio MCP servers whose tools Agnes materializes or passes through, and paid MCP endpoints. Linked to: `agnes`, `apiMcpConnector`, `apiWalletAccess`.
-- **Slack** — `slack`: Events over HTTP or Socket Mode, threaded replies and artifact watch digests. Linked to: `agnes`, `gwSlackBot`, `wkDeliveries`.
+- **Slack** — `slack`: Events over HTTP or Socket Mode, threaded replies and artifact watch digests. Linked to: `agnes`, `gwSlackBot`, `wkDeliveries`, `wkProductJobs`.
 - **Telegram** — `telegram`: Bot API: verification codes, notifications and watch digests. Linked to: `agnes`, `telegramBot`, `wkDeliveries`.
 - **Twilio** — `twilio`: Phone calls: signed webhooks and media streams in, enrolment calls out. Linked to: `agnes`, `apiVoice`, `gwVoice`.
 - **SMTP relay** — `smtpRelay`: Magic links, invites and mention, expiry and grant emails. Linked to: `agnes`, `apiArtifactsSharing`, `apiAuthProviders`, `apiWalletPayments`, `wkDeliveries`.

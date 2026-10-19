@@ -151,14 +151,14 @@ describe('/settings/connections', () => {
     expect(jira.getByRole('button', { name: 'Remove' })).toBeTruthy()
 
     const gh = await card('gh')
-    expect(gh.getByText('Expired')).toBeTruthy()
+    expect(gh.getByText('Sign-in expired')).toBeTruthy()
     expect(gh.getByRole('link', { name: 'Reconnect' }).getAttribute('href')).toBe(
       '/api/mcp/sources/gh/oauth/authorize',
     )
     expect(gh.getByRole('button', { name: 'Disconnect' })).toBeTruthy()
 
     const wiki = await card('wiki')
-    expect(wiki.getByText('Not connected')).toBeTruthy()
+    expect(wiki.getByText('Sign in needed')).toBeTruthy()
     expect(wiki.getByRole('link', { name: 'Connect with WIKI' })).toBeTruthy()
     expect(wiki.queryByRole('button', { name: 'Disconnect' })).toBeNull()
   })
@@ -239,7 +239,7 @@ describe('/settings/connections', () => {
     expect(within(dialog).getByText('Remove your token for this source?')).toBeTruthy()
     expect(calls.some((c) => c.method === 'DELETE')).toBe(false)
     await userEvent.click(within(dialog).getByRole('button', { name: 'Remove' }))
-    await waitFor(() => expect(jira.getByText('Not connected')).toBeTruthy())
+    await waitFor(() => expect(jira.getByText('Sign in needed')).toBeTruthy())
   })
 
   it('disconnects an OAuth connection after confirmation', async () => {
@@ -314,7 +314,7 @@ describe('/settings/connections', () => {
     mount({ credentials: [credential({ required: true })] })
     const bq = await card('cred-bigquery')
     expect(bq.getByText('Google (BigQuery)')).toBeTruthy()
-    expect(bq.getByText('Not connected')).toBeTruthy()
+    expect(bq.getByText('Sign in needed')).toBeTruthy()
     expect(bq.getByText(/BigQuery queries are refused until you connect/)).toBeTruthy()
     expect(bq.getByRole('link', { name: 'Connect Google account' }).getAttribute('href')).toBe(
       '/api/source-credentials/bigquery/connect',
@@ -352,7 +352,7 @@ describe('/settings/connections', () => {
     expect(within(dialog).getByText('Disconnect your account?')).toBeTruthy()
     expect(calls.some((c) => c.method === 'DELETE')).toBe(false)
     await userEvent.click(within(dialog).getByRole('button', { name: 'Disconnect' }))
-    await waitFor(() => expect(bq.getByText('Not connected')).toBeTruthy())
+    await waitFor(() => expect(bq.getByText('Sign in needed')).toBeTruthy())
     const del = calls.find((c) => c.method === 'DELETE')
     expect(del?.path).toBe('/api/source-credentials/bigquery')
   })
@@ -365,7 +365,7 @@ describe('/settings/connections', () => {
       },
     })
     const bq = await card('cred-bigquery')
-    expect(bq.getByText('Expired')).toBeTruthy()
+    expect(bq.getByText('Sign-in expired')).toBeTruthy()
     expect(bq.getByText(/BigQuery queries are refused until you connect/)).toBeTruthy()
     expect(bq.getByRole('link', { name: 'Reconnect' })).toBeTruthy()
     await userEvent.click(bq.getByRole('button', { name: 'Disconnect' }))

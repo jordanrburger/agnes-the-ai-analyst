@@ -210,7 +210,7 @@ class TestALapsedConnectionIsSaidBeforeTheRun:
         assert [(c["name"], c["kind"]) for c in issues] == [("Jira", "expired")], (
             "a working connection and a never-connected one are not warnings for an agent on 'all'"
         )
-        assert issues[0]["href"] == "/settings/connections?source=src_jira"
+        assert issues[0]["href"] == "/library?view=connections&sel=mcp_source%3Asrc_jira"
 
     def test_an_agent_on_selected_connections_reports_only_its_own(self, web_client, admin_cookie):
         from app.services.agent_activity import owner_schedules
@@ -376,6 +376,9 @@ class TestTheRailBadge:
     def _rail(self, web_client, admin_cookie) -> str:
         return web_client.get("/agents", cookies=admin_cookie).text
 
+    def _legacy_page(self, web_client, admin_cookie) -> str:
+        return web_client.get("/_legacy/agents", cookies=admin_cookie).text
+
     def test_no_badge_when_nothing_needs_you(self, web_client, admin_cookie):
         assert "rail-i-attn" not in self._rail(web_client, admin_cookie)
 
@@ -388,6 +391,7 @@ class TestTheRailBadge:
 
         html = self._rail(web_client, admin_cookie)
 
+        assert 'id="agnes-spa"' in html
         assert "rail-i-attn" in html
         assert ">3<" in html
 
@@ -408,7 +412,7 @@ class TestTheRailBadge:
         import app.web.router as wr
 
         def rail_href(html: str) -> str:
-            m = re.search(r'<a class="rail-i[^"]*" href="([^"]+)"[^>]*>\s*<svg[^>]*><rect x="4" y="8"', html)
+            m = re.search(r'<a class="rail-i[^"]*" href="([^"]+)" id="nav-agents"', html)
             assert m, "could not find the Agents rail row"
             return m.group(1)
 
@@ -432,14 +436,14 @@ class TestTheRailBadge:
 
         monkeypatch.setattr(wr, "_agent_attention_count", lambda user: 2)
 
-        html = self._rail(web_client, admin_cookie)
+        html = self._legacy_page(web_client, admin_cookie)
 
         assert "tab-strip__count" in html
         assert "2 schedules need you" in html, "the bare digit has no accessible name"
         assert 'href="/agents/schedules"' in html
 
     def test_no_count_on_the_tab_when_nothing_is_waiting(self, web_client, admin_cookie):
-        assert "tab-strip__count" not in self._rail(web_client, admin_cookie)
+        assert "tab-strip__count" not in self._legacy_page(web_client, admin_cookie)
 
     def test_the_page_the_badge_lands_on_says_what_it_counts(self, web_client, admin_cookie, monkeypatch):
         """Decision D2 (scheduled-agents UX plan): the badge keeps landing on
@@ -453,7 +457,7 @@ class TestTheRailBadge:
 
         monkeypatch.setattr(wr, "_agent_attention_count", lambda user: 2)
 
-        html = self._rail(web_client, admin_cookie)
+        html = self._legacy_page(web_client, admin_cookie)
 
         assert 'id="ag-attention-notice"' in html
         assert "2 schedules need you" in html
@@ -885,7 +889,10 @@ class TestEditScheduleLandsOnSchedules:
         page = self._page()
         assert "params.get('section')" in page
         assert "params.delete('section')" in page, "the param survives into the address bar"
-        assert "var openOpts = wantSection ? { section: wantSection, tool: wantTool } : undefined;" in page
+        assert (
+            "var openOpts = wantSection || wantFocus ? { section: wantSection, tool: wantTool, focus: wantFocus } : undefined;"
+            in page
+        )
         assert "openBuilder(openId, openOpts)" in page
 
 
@@ -901,6 +908,9 @@ class TestTheCardCountsAddUpToTheBadge:
                 if raise_:
                     raise raise_
                 return counts
+
+            def stuck_by_schedule(self, owner):
+                return {}
 
         class Schedules:
             def list_for_owner(self, owner):

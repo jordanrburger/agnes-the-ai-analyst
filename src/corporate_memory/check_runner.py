@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from src.corporate_memory.scope import MemoryReader
+
 import contextvars
 import hashlib
 import logging
@@ -96,7 +98,7 @@ def _room_for_an_attempt(deadline: float) -> bool:
 
 
 def _drafting_cost(evaluation: Mapping) -> float:
-    started_at = evaluation.get("started_at") or (memory_checks_repo().get_evaluation(evaluation["id"]) or {}).get(
+    started_at = evaluation.get("started_at") or (memory_checks_repo().get_evaluation(evaluation["id"], reader=MemoryReader.organisation()) or {}).get(
         "started_at"
     )
     if started_at is None:
@@ -117,8 +119,8 @@ def _evaluation_cost(evaluation: Mapping) -> float:
     repo = memory_checks_repo()
     attempts = sum(
         float(a.get("cost_usd") or 0.0)
-        for run in repo.runs_for_evaluation(evaluation["id"])
-        for a in repo.attempts_for_run(run["id"])
+        for run in repo.runs_for_evaluation(evaluation["id"], reader=MemoryReader.organisation())
+        for a in repo.attempts_for_run(run["id"], reader=MemoryReader.organisation())
     )
     return attempts + _drafting_cost(evaluation)
 
@@ -191,7 +193,7 @@ def _abandon(evaluation: Mapping) -> str:
 def _sweep_stale(now: datetime, owner: str) -> int:
     checks = memory_checks_repo()
     swept = 0
-    for evaluation in checks.stale_evaluations(idle_before=now - STALE_AFTER):
+    for evaluation in checks.stale_evaluations(idle_before=now - STALE_AFTER, reader=MemoryReader.organisation()):
         if not checks.lease_evaluation(evaluation["id"], owner=owner, seconds=LEASE_SECONDS):
             continue
         checks.abandon_running_attempts(evaluation["id"])
@@ -199,7 +201,7 @@ def _sweep_stale(now: datetime, owner: str) -> int:
         settled = _settle(
             evaluation, proposal_id, STATUS_UNVERIFIED, "stale", (None, None), _evaluation_cost(evaluation)
         )
-        if settled and checks.evaluation_count(proposal_id) < MAX_EVALUATIONS_PER_PROPOSAL:
+        if settled and checks.evaluation_count(proposal_id, reader=MemoryReader.organisation()) < MAX_EVALUATIONS_PER_PROPOSAL:
             improvement_proposals_repo().requeue_for_evaluation(proposal_id)
         swept += 1
     return swept
@@ -215,8 +217,8 @@ def _requeue_orphans(now: datetime) -> int:
 def _leasable_for(proposal_ids: Sequence[str] | None) -> list[dict]:
     checks = memory_checks_repo()
     if proposal_ids is None:
-        return checks.leasable_evaluations(limit=MAX_PROPOSALS_PER_TICK)
-    return checks.leasable_evaluations(limit=len(proposal_ids), proposal_ids=proposal_ids)
+        return checks.leasable_evaluations(limit=MAX_PROPOSALS_PER_TICK, reader=MemoryReader.organisation())
+    return checks.leasable_evaluations(limit=len(proposal_ids), proposal_ids=proposal_ids, reader=MemoryReader.organisation())
 
 
 def _chat_cap_reached(executor) -> bool:
@@ -232,11 +234,11 @@ def _open_or_resume(
         if not checks.lease_evaluation(evaluation["id"], owner=owner, seconds=LEASE_SECONDS):
             continue
         checks.abandon_running_attempts(evaluation["id"])
-        proposal = proposals.get(evaluation["proposal_id"])
+        proposal = proposals.get(evaluation["proposal_id"], reader=MemoryReader.organisation())
         if proposal is None:
             _abandon(evaluation)
             continue
-        work.append((proposal, checks.get_evaluation(evaluation["id"]) or evaluation))
+        work.append((proposal, checks.get_evaluation(evaluation["id"], reader=MemoryReader.organisation()) or evaluation))
         stats["resumed"] += 1
     if work:
         return work
@@ -252,7 +254,7 @@ def _open_or_resume(
                 margin=float(config["check_margin"]),
                 leased_by=owner,
                 lease_seconds=LEASE_SECONDS,
-                attempt_count=checks.evaluation_count(proposal["id"]) + 1,
+                attempt_count=checks.evaluation_count(proposal["id"], reader=MemoryReader.organisation()) + 1,
             )
         except IntegrityError:
             logger.info("memory checks: %s already has a running evaluation; it resumes when free", proposal["id"])
@@ -277,8 +279,8 @@ def _ensure_checks(
     proposal: Mapping, evaluation: Mapping, extractor, catalog: Catalog, *, runs_per_check: int, deadline: float
 ) -> list[dict] | None:
     repo = memory_checks_repo()
-    existing = repo.list_checks(proposal_id=proposal["id"])
-    redraft = bool(existing) and _drafted_without_a_claim(existing) and not repo.runs_for_evaluation(evaluation["id"])
+    existing = repo.list_checks(proposal_id=proposal["id"], reader=MemoryReader.organisation())
+    redraft = bool(existing) and _drafted_without_a_claim(existing) and not repo.runs_for_evaluation(evaluation["id"], reader=MemoryReader.organisation())
     if existing and not redraft:
         return existing
     payload = proposal.get("payload") or {}
@@ -330,13 +332,13 @@ def _regression_checks(proposal: Mapping) -> list[dict]:
     removed = {target, *(payload.get("conflict_item_ids") or [])}
     chosen: list[dict] = []
     if action in ("update", "resolve_conflict") and target:
-        chosen.extend(repo.active_checks_for_items([target], limit=MAX_REGRESSION_CHECKS))
+        chosen.extend(repo.active_checks_for_items([target], limit=MAX_REGRESSION_CHECKS, reader=MemoryReader.organisation()))
     audience = check_audience(payload, domain_ids=runner_domain_ids())
     query = f"{proposal.get('subject') or ''} {payload.get('statement') or ''}"
     hits = rank_items(select_items(audience), query, k=NEAREST_ITEMS) if audience is not None else []
     nearest = [hit["id"] for hit in hits if hit["id"] not in removed]
     by_item: dict[str, dict] = {}
-    for check in repo.active_checks_for_items(nearest, limit=1):
+    for check in repo.active_checks_for_items(nearest, limit=1, reader=MemoryReader.organisation()):
         by_item.setdefault(check["item_id"], check)
     chosen.extend(by_item[item_id] for item_id in nearest if item_id in by_item)
     return _unique(chosen)[:MAX_REGRESSION_CHECKS]
@@ -344,9 +346,9 @@ def _regression_checks(proposal: Mapping) -> list[dict]:
 
 def _regression_for(proposal: Mapping, evaluation: Mapping) -> list[dict]:
     repo = memory_checks_repo()
-    if repo.runs_for_evaluation(evaluation["id"]):
-        current = repo.get_evaluation(evaluation["id"]) or evaluation
-        stored = [repo.get_check(check_id) for check_id in current.get("regression_check_ids") or []]
+    if repo.runs_for_evaluation(evaluation["id"], reader=MemoryReader.organisation()):
+        current = repo.get_evaluation(evaluation["id"], reader=MemoryReader.organisation()) or evaluation
+        stored = [repo.get_check(check_id, reader=MemoryReader.organisation()) for check_id in current.get("regression_check_ids") or []]
         return [check for check in stored if check is not None]
     chosen = _regression_checks(proposal)
     repo.set_regression_checks(evaluation["id"], [check["id"] for check in chosen])
@@ -392,7 +394,7 @@ def _gate(evaluation: Mapping, proposal_id: str, config: Mapping, deadline: floa
         return _DEADLINE
     if budget_left(config) <= 0:
         return _BUDGET
-    proposal = improvement_proposals_repo().get(proposal_id)
+    proposal = improvement_proposals_repo().get(proposal_id, reader=MemoryReader.organisation())
     if proposal is None or proposal["status"] != STATUS_EVALUATING:
         return _DECIDED
     return None
@@ -439,7 +441,7 @@ def _run_attempt(
         raise
     if lost:
         return _LOST
-    attempt = repo.attempt_for_session(outcome.session_id) if outcome.session_id else None
+    attempt = repo.attempt_for_session(outcome.session_id, reader=MemoryReader.organisation()) if outcome.session_id else None
     if attempt is None:
         return _BUDGET if outcome.error == _BUDGET else _UNRECORDED
     problem = _attempt_problem(outcome, attempt)
@@ -487,7 +489,7 @@ def _close(evaluation: Mapping, proposal_id: str, plan: Sequence[Step], runs: Ma
     results: list[ArmResult] = []
     total = 0.0
     for (check_id, arm), run in runs.items():
-        attempts = repo.attempts_for_run(run["id"])
+        attempts = repo.attempts_for_run(run["id"], reader=MemoryReader.organisation())
         counted = sorted((a for a in attempts if a["status"] in RESULT_STATUSES), key=lambda a: a["ordinal"])
         passes = sum(1 for a in counted if a["status"] == "passed")
         cost = sum(float(a.get("cost_usd") or 0.0) for a in attempts)
@@ -541,7 +543,7 @@ def _run_position(
     repo = memory_checks_repo()
     unrecorded = 0
     while not stop.is_set():
-        here = [a for a in repo.attempts_for_run(run["id"]) if a["ordinal"] == ordinal]
+        here = [a for a in repo.attempts_for_run(run["id"], reader=MemoryReader.organisation()) if a["ordinal"] == ordinal]
         if any(a["status"] in RESULT_STATUSES for a in here):
             return None
         if sum(1 for a in here if _counts_as_error(a)) + unrecorded >= MAX_ERRORS_PER_POSITION:
@@ -637,7 +639,7 @@ def evaluate_proposal(
     proposal_id = proposal["id"]
     if not _hold_lease(evaluation, owner):
         return PAUSED
-    current = improvement_proposals_repo().get(proposal_id)
+    current = improvement_proposals_repo().get(proposal_id, reader=MemoryReader.organisation())
     if current is None or current["status"] != STATUS_EVALUATING:
         return _abandon(evaluation)
     if current.get("directive_findings"):

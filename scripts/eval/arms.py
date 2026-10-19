@@ -3,13 +3,6 @@
 
   A0  Claude, no connectors, no tools -- the frozen prompt string verbatim
       through the Anthropic Messages API. The hallucination floor.
-  A3  Claude + seed/context pack, no connector, no tools -- the SAME
-      `AnthropicArm` as A0 with the pack as a prompt-cached `system` turn
-      (`system` / `system_file` in the run-config), so A0 and A3 differ in
-      exactly one request field and A3's token counts come from
-      `response.usage` like A0's (token_methods.md: "Run via API where
-      possible"). The hand-run `import-transcript` path stays valid as a
-      fallback.
   A4  Agnes -- run as a given persona (a bearer token per persona, read from
       an env var named in the run-config) through a PLUGGABLE surface. Two
       surfaces are named in the design: `chat` (implemented here, against
@@ -18,15 +11,6 @@
       on a 202 -- see cli/commands/agent.py) and `slack` (the interface is
       defined below; not implemented yet -- needed later for the "Slack
       must answer identically" parity run, design spec Sec 13.2/15.5).
-  A1/A2  Claude+M365/SharePoint and ChatGPT+SharePoint. These run in
-      external product UIs (Claude.ai / ChatGPT connectors, or a
-      browser-driven M365 connector session) this harness cannot drive
-      headlessly -- there is no executor class for them. An operator runs
-      the prompt there by hand and pastes the transcript back in via
-      `run_eval.py import-transcript` (see `manual_transcript_record`
-      below), which normalizes it into the exact same `RunRecord` shape an
-      API-driven arm produces, so grading and token counting stay uniform
-      across all five arms (workbook-compatible method).
 
 Every executor runs SEQUENTIALLY, one call at a time -- three runs per
 prompt per arm, never deduped or cached (Framework!B30: "variance is a
@@ -446,7 +430,10 @@ class ChatSurface(AgentSurface):
                 break
             time.sleep(self._POLL_INTERVAL_S)
         if job.get("status") != "completed":
-            raise ArmExecutionError(f"job {job_id} did not complete in {timeout_s:.0f}s (status={job.get('status')})")
+            raise ArmExecutionError(
+                f"job {job_id} did not complete in {timeout_s:.0f}s "
+                f"(status={job.get('status')}, error={str(job.get('error') or '')[:500]})"
+            )
         result = job.get("result") or {}
         return {"answer": result.get("answer"), "raw": job}
 
@@ -560,45 +547,3 @@ class AgnesArm(ArmExecutor):
             tool_calls=tool_calls,
             errors=capture_errors,
         )
-
-
-# ---------------------------------------------------------------------------
-# A1/A2/A3 -- manual-transcript import
-# ---------------------------------------------------------------------------
-
-
-def manual_transcript_record(
-    *,
-    round_id: str,
-    arm: str,
-    prompt: Prompt,
-    run_index: int,
-    persona: str | None,
-    transcript: list[Turn],
-    tokens: TokenCounts,
-    started_at: str,
-    completed_at: str | None = None,
-    notes: str | None = None,
-) -> RunRecord:
-    """Build a `RunRecord` for an operator-pasted transcript (A1/A2/A3).
-    `source="manual"` so grading/reporting can distinguish an
-    API-automated run from a human-supplied one without inspecting the
-    transcript. Token counts are supplied by the operator, following the
-    per-arm method in `tests/fixtures/eval/workbook_v0_2/token_methods.md`
-    -- this function does not (and cannot) count them itself."""
-    answer = next((t.content for t in reversed(transcript) if t.role == "assistant"), None)
-    return RunRecord(
-        round=round_id,
-        arm=arm,
-        prompt_id=prompt.id,
-        run_index=run_index,
-        persona=persona,
-        source="manual",
-        transcript=transcript,
-        started_at=started_at,
-        completed_at=completed_at or _now_iso(),
-        tokens=tokens,
-        turns=len(transcript),
-        answer=answer,
-        notes=notes,
-    )

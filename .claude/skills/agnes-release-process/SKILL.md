@@ -1,6 +1,6 @@
 ---
 name: agnes-release-process
-description: Rules for opening a PR, the CHANGELOG fragment, the daily release-cut PR, and the post-merge tag + GitHub Release. Use before opening a PR, before merge, when handling a release-cut, and when picking a version bump.
+description: Rules for opening a PR, the CHANGELOG fragment, the release-cut PR, and the post-merge tag + GitHub Release. Use before opening a PR, before merge, when handling a release-cut, and when picking the calendar version of a cut.
 ---
 
 # Agnes release process
@@ -47,11 +47,13 @@ the same version number and produced a duplicated `## [X.Y.Z]` CHANGELOG
 heading on merge — see `docs/RELEASING.md` § CHANGELOG merge hazards for the
 failure signature.
 
-The cut is centralized: `.github/workflows/daily-cut.yml` runs once a day
-(and on manual dispatch), computes the next version from `pyproject.toml`,
+The cut is centralized: `.github/workflows/daily-cut.yml` runs only when
+dispatched with the exact calendar version (`-f version=YYYY.W.P`, see below),
 folds `changelog.d/` into `CHANGELOG.md`, rewrites it + `pyproject.toml` +
-`server.json`, deletes the shipped fragments, and opens a PR
-labeled `release-cut`. It does not arm auto-merge — `release-cut-approve.yml`
+`server.json` to that version, deletes the shipped fragments, and opens a PR
+labeled `release-cut`. Starting a release and taking it to every instance is
+the `agnes-release` skill in keboola/agnes-fleet; it is what dispatches the
+cut. It does not arm auto-merge — `release-cut-approve.yml`
 approves the PR once its content verifies and starts its parked CI run; a
 human then queues it (`gh pr merge <N> --merge`), which pins the queue entry
 to that commit. Without `RELEASE_CUT_APPROVE_TOKEN` the human also approves
@@ -81,13 +83,12 @@ The cut arithmetic is pure functions in
 of hand-editing:
 
 ```bash
-python3 scripts/release_cut.py --dry-run --json   # inspect the plan first
-python3 scripts/release_cut.py --bump patch       # write the cut, e.g. for a hotfix
+python3 scripts/release_cut.py --version 2026.42.0 --dry-run --json   # inspect the plan first
+python3 scripts/release_cut.py --version 2026.42.0                    # write the cut
 ```
 
-Nothing pending (no fragment, empty `[Unreleased]`) is a no-op (nothing
-written, exit 0) — safe to run
-speculatively.
+With a version that passes the checks, nothing pending (no fragment, empty
+`[Unreleased]`) is a no-op (nothing written, exit 0).
 
 ### Reviewing a PR for this rule
 
@@ -97,16 +98,17 @@ the PR is not itself labeled `release-cut`, that is Missing (a feature PR
 must not carry a cut) — ask the author to drop those hunks; the bullet alone
 is enough.
 
-## Version bump decision (for the cut PR only)
+## The version (for the cut PR only)
 
-- **Minor** (`X.Y+1.0`): the daily-batch default. `daily-cut.yml`'s scheduled
-  run always uses this.
-- **Patch** (`X.Y.Z+1`): emergency hotfix only, dispatched by hand
-  (`gh workflow run daily-cut.yml -f bump=patch`, or
-  `scripts/release_cut.py --bump patch` directly). Still ships the entire
-  current `[Unreleased]` content.
-- **Major** (`X+1.0.0`): milestone, human decision only — dispatch with
-  `bump=major`, never automatic.
+Agnes is versioned `YYYY.W.P`: the ISO year and week of the cut's date in
+Europe/Prague without a leading zero, then the number of the cut in that week
+from 0. The first cut of week 42 of 2026 is `2026.42.0`, a second one that week
+`2026.42.1`. There is no minor, patch or major bump; a fix is the next cut.
+Dispatch `gh workflow run daily-cut.yml -f version=2026.42.0` (or run
+`scripts/release_cut.py --version 2026.42.0` directly). The script refuses a
+version that is not `YYYY.W.P`, whose year and week are not today's in
+Europe/Prague, or that is not above the current `pyproject.toml` version. The
+cut ships the entire current `[Unreleased]` content and every fragment.
 
 ## Landing PRs: the merge queue
 
@@ -148,9 +150,11 @@ After the cut PR is merged to `main`, two things happen on their own and
 neither needs a step from you. `release.yml`'s ordinary push-to-main build
 publishes `:stable` / `:stable-YYYY.MM.N`. And `tag-release.yml` triggers on
 the same push: its `detect` job finds the commit in that push whose
-`pyproject.toml` version changed, so it creates the `vX.Y.Z` tag, publishes the
-GitHub Release with the CHANGELOG section as its body, and pushes `server.json`
-to the MCP registry. It tags that commit, not main's HEAD, so a PR merged in
+`pyproject.toml` version changed, so it creates the `vX.Y.Z` tag, dispatches
+`release.yml` on it (which builds and smoke-tests `:vX.Y.Z` from the tagged
+commit, the image the fleet cuts its release from, and moves no `:stable`,
+`:rapid` or `:daily` tag), publishes the GitHub Release with the CHANGELOG
+section as its body, and pushes `server.json` to the MCP registry. It tags that commit, not main's HEAD, so a PR merged in
 the same merge-queue push or right after the cut cannot divert it.
 
 Dispatch by hand ONLY to repair a run that failed:
@@ -162,7 +166,10 @@ gh workflow run tag-release.yml -f tag=vX.Y.Z -f target=<cut merge commit>
 Check before you do — `gh run list --workflow=tag-release.yml --limit 3`.
 Re-dispatching is idempotent and repairing: an already-tagged-and-released
 version is a no-op, a tag without its Release gets the Release, and a tag
-pointing at a different commit refuses.
+pointing at a different commit refuses. The no-op includes the image: when
+only `:vX.Y.Z` is missing, dispatch `gh workflow run release.yml --ref vX.Y.Z`
+(only for a tag whose own `release.yml` has the version tag build) and check
+its `smoke-test`.
 
 Never tag or release before merge.
 

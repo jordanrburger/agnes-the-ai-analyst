@@ -1153,7 +1153,6 @@ def main() -> None:
         print(f"{'':3} {'':44} {'':18} reader: {r['reader']}")
     print(
         f"\nTest 04 password: {PASSWORD}"
-        "\nReader links use https://hub.localhost (Caddy, self-signed: accept the certificate once)."
         "\nView as another person: Admin -> Access -> By person -> View a page as them."
     )
 

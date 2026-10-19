@@ -68,7 +68,7 @@ router = APIRouter(prefix="/api/mcp", tags=["mcp-oauth-connect"])
 #: 302 target is worth throttling anyway.
 _AUTHORIZE_RATE_LIMIT_PM = 6
 
-#: Fixed error-code → user-facing message map for the /me/connections banner.
+#: Fixed error-code → user-facing message map for the /settings/connections banner.
 #: The callback redirect carries ONLY a code from this dict; the web page maps
 #: it back to the fixed message and renders :data:`CONNECT_ERROR_FALLBACK` for
 #: anything else, so no free text — ours or a crafted link's — ever reaches the
@@ -139,6 +139,11 @@ def _err_redirect(
     if origin == "admin" and source_id:
         return RedirectResponse(
             url=f"/admin/mcp-sources/{quote(source_id)}?connect_error={quote(code)}", status_code=303
+        )
+    if origin == "library" and source_id:
+        return RedirectResponse(
+            url=f"{_library_panel_path(source_id)}&connect_error={quote(code)}&retry={quote(source_id, safe='')}",
+            status_code=303,
         )
     url = f"/settings/connections?connect_error={quote(code)}"
     if retry_source_id:
@@ -264,7 +269,7 @@ async def oauth_connect_callback(
         # this is a browser landing page, so bounce through login instead of
         # a bare 401 JSON body (Devin Review on #1130). The connect flow
         # itself is lost (the state outlives the round-trip but the flow
-        # nonce may expire) — /me/connections shows the Connect button again.
+        # nonce may expire) — /settings/connections shows the Connect button again.
         return RedirectResponse(url=f"/login?next={quote(_login_return_path(state), safe='/')}", status_code=303)
     deny_principal(user)
 
@@ -406,6 +411,8 @@ async def oauth_connect_callback(
     await discover_after_connect(source_id, user["id"])
     if origin == "admin":
         return RedirectResponse(url=f"/admin/mcp-sources/{quote(source_id)}?connected=1", status_code=303)
+    if origin == "library":
+        return RedirectResponse(url=f"{_library_panel_path(source_id)}&connected={quote(source_id)}", status_code=303)
     return RedirectResponse(url=f"/settings/connections?connected={quote(source_id)}", status_code=303)
 
 
@@ -417,7 +424,15 @@ def _login_return_path(state: str | None) -> str:
             return "/settings/connections"
         if peek["origin"] == "admin" and peek["source_id"]:
             return f"/admin/mcp-sources/{quote(peek['source_id'], safe='')}"
+        if peek["origin"] == "library" and peek["source_id"]:
+            return _library_panel_path(peek["source_id"])
     return "/settings/connections"
+
+
+def _library_panel_path(source_id: str) -> str:
+    from app.services.per_user_connections import library_connection_href
+
+    return library_connection_href(source_id)
 
 
 def _return_origin(origin: str, user: dict) -> str:

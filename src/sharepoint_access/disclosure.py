@@ -31,9 +31,13 @@ def agent_sharepoint_collections_for(
         return {}
     reach = reach_resolver()
     ids_by_agent = {
-        r["id"]: resolve_agent_authority(r["id"], agent_row=r, scope_by_agent=scope_by_agent, reach=reach).get(
-            ResourceType.COLLECTION.value, frozenset()
-        )
+        r["id"]: resolve_agent_authority(
+            r["id"],
+            agent_row=r,
+            scope_by_agent=scope_by_agent,
+            reach=reach,
+            only=frozenset({ResourceType.COLLECTION.value}),
+        ).get(ResourceType.COLLECTION.value, frozenset())
         for r in rows
     }
     wanted = set().union(*ids_by_agent.values())

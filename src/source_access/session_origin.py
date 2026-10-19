@@ -22,6 +22,7 @@ ORIGINS: frozenset[str] = frozenset(
         "webhook",
         "artifact_watch",
         "shared",
+        "channel",
         UNKNOWN_AGENT_API,
         UNKNOWN_SLACK_THREAD,
         UNKNOWN_ORIGIN,
@@ -34,6 +35,7 @@ LEGACY_SURFACE_ORIGINS: dict[str, str] = {
     "slack_thread": UNKNOWN_SLACK_THREAD,
     "teams_dm": UNKNOWN_ORIGIN,
     "api": UNKNOWN_ORIGIN,
+    "channel": "channel",
 }
 _LEGACY_SLACK = "slack"
 
@@ -64,7 +66,12 @@ _TRIGGER_HINT = (
     "Reads under a person's own source identity are not available to it; ask the question "
     "yourself in a new conversation."
 )
+_CHANNEL_HINT = (
+    "Everyone in this channel reads this conversation. Reads under a person's own source identity "
+    "are not available in it; ask the agent in a conversation of your own instead."
+)
 _HINTS = {
+    "channel": _CHANNEL_HINT,
     "webhook": _TRIGGER_HINT,
     "artifact_watch": _TRIGGER_HINT,
     "slack_routed": _SLACK_ROUTED_HINT,

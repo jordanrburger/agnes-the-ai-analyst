@@ -1,5 +1,9 @@
 {
   "list-quick-filter": {
+    "features/library/DraftsGroup.tsx": {
+      "kind": "bounded",
+      "reason": "At most one unsaved draft per draft kind in this browser (skill and plugin), so the group never holds more than two rows."
+    },
     "features/wallet/access/AccessPanel.tsx": {
       "kind": "debt",
       "reason": "Offset paginated by the server; needs a server-side search (server: true)."
@@ -47,10 +51,6 @@
     "routes/admin/studio/suggestions.tsx": {
       "kind": "debt",
       "reason": "Suggestions queue grows without bound; only a status filter exists."
-    },
-    "routes/apps/index.tsx": {
-      "kind": "debt",
-      "reason": "Data apps a person can see are not capped at 6."
     },
     "routes/documentation/index.tsx": {
       "kind": "debt",

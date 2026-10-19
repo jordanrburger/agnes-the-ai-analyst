@@ -24,15 +24,15 @@ decided by your groups, so a colleague may see a different list.
 ## Finding and adding them
 
 Open [Library](/library). It lists everything you can have — data, knowledge
-and files as well as skills, plugins and agent templates. (Some instances
-keep skills, plugins and agent templates on a separate Marketplace page
-instead, reached from the navigation.)
+and files as well as skills and plugins. (Some instances keep skills and
+plugins on a separate Marketplace page instead, reached from the navigation.)
+Agent templates now live on the [Agents](/agents?from_template=1) page, in the New agent window.
 
 - Search by name or topic, or filter by kind.
-- Open **Filter** and choose **Not added yet** to see what you could add;
-  the **Agents use it** toggle shows only what you already use.
+- Open **Filter** and choose **Agents use it**: **Not added** shows what you
+  could add, **Added** and **Always on** what you already use.
 - Open a row to read what it does, its use cases and what it contains.
-- Use the row's **Add to my agents** button to put it in your stack. Removing
+- Use the row's **Add** button to put it in your stack. Removing
   it works the same way.
 
 Some plugins are marked required by your admins. Those are always in your
@@ -170,6 +170,11 @@ agnes store mine                         # download a copy of what you have publ
   load a skill by reading its description. "Use when preparing the monthly
   board pack from finance data" works; "Finance helpers" does not. Aim for
   one or two sentences.
+- **Say what it does for people.** A skill has two optional fields beside
+  its description: **What it does**, one sentence about the outcome (up to
+  120 characters), and **Try asking**, one example question someone could ask
+  an agent. They are written for the people choosing a skill, not for the
+  agent.
 - **Keep the body lean.** Give the steps, the rules and one good example.
   Very long skills are flagged by the review; move background material into
   reference files beside `SKILL.md` and upload the folder as a `.zip` (see

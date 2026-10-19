@@ -25,9 +25,13 @@ export const STATUS_WORDS: Record<StatusTone, string> = {
   scheduled: "Hasn't run yet",
   stopped: 'Stopped',
   paused: 'Paused',
-  draft: 'Not published yet',
+  draft: 'Draft',
   unavailable: 'Unavailable',
 }
+
+export const NEEDS_OWNER_WORD = 'Needs owner'
+
+export const FINISHED_WORD = 'Finished'
 
 export function needsYouWords(count: number): string {
   return count > 1 ? `${count} need you` : STATUS_WORDS['needs-you']
@@ -59,33 +63,27 @@ export const RUN_FILTER_WORDS = [
   STATUS_WORDS['nothing-new'],
 ] as const
 
-const RUN: Record<string, { tone: StatusTone; label: string }> = {
-  running: { tone: 'running', label: STATUS_WORDS.running },
-  queued: { tone: 'running', label: 'Queued' },
-  failed: { tone: 'failed', label: STATUS_WORDS.failed },
-  error: { tone: 'failed', label: STATUS_WORDS.failed },
-  needs_input: { tone: 'needs-you', label: STATUS_WORDS['needs-you'] },
-  needs_attention: { tone: 'needs-you', label: STATUS_WORDS['needs-you'] },
-  cancelled: { tone: 'stopped', label: STATUS_WORDS.stopped },
-}
-
+const FAILED = new Set(['failed', 'error'])
+const ASKING = new Set(['needs_input', 'needs_attention', 'expired'])
 const FINISHED = new Set(['succeeded', 'completed'])
 
-function outcome(tone: StatusTone): { tone: StatusTone; label: string } {
-  return { tone, label: STATUS_WORDS[tone] }
+function outcome(tone: StatusTone, label: string = STATUS_WORDS[tone]) {
+  return { tone, label }
 }
 
 export function runStatus(
   status: string,
   reportKind?: ReportKind | null,
 ): { tone: StatusTone; label: string } {
-  const live = RUN[status]
-  if (live) return live
-  if (!FINISHED.has(status)) return { tone: 'stopped', label: status.replace(/_/g, ' ') }
-  if (reportKind === 'problem') return outcome('failed')
-  if (reportKind === 'question') return outcome('needs-you')
+  if (status === 'running') return outcome('running')
+  if (status === 'queued') return outcome('running', 'Queued')
+  if (status === 'cancelled') return outcome('stopped')
+  if (FAILED.has(status) || reportKind === 'problem') return outcome('failed')
+  if (ASKING.has(status) || reportKind === 'question') return outcome('needs-you')
   if (reportKind === 'none') return outcome('nothing-new')
-  return outcome('found')
+  if (FINISHED.has(status) && reportKind === null) return outcome('found', FINISHED_WORD)
+  if (FINISHED.has(status) || reportKind === 'findings') return outcome('found')
+  return outcome('stopped', status.replace(/_/g, ' '))
 }
 
 export const isMutedTone = (tone: StatusTone): boolean => tone === 'nothing-new'

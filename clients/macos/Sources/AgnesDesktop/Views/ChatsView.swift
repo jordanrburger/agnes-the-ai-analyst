@@ -35,7 +35,7 @@ struct ChatsView: View {
       // screen may be the first one opened this session, so it cannot
       // assume `ChatView` has already populated it.
       await chat.refreshAgents()
-      await model.refresh(executable: executable)
+      await model.ensureLoaded(executable: executable)
     }
     .confirmationDialog(
       Vocabulary.chatsDeletePermanently,
@@ -57,7 +57,7 @@ struct ChatsView: View {
   private var header: some View {
     HStack {
       Text(Vocabulary.railChats)
-        .font(AgnesTheme.font(size: 27, weight: .bold, relativeTo: .largeTitle))
+        .font(AgnesTheme.pageTitleFont)
         .foregroundStyle(AgnesTheme.text)
       Spacer(minLength: 0)
       Toggle(
@@ -127,7 +127,7 @@ struct ChatsView: View {
   private var updateCLINotice: some View {
     VStack(alignment: .leading, spacing: 8) {
       Text(Vocabulary.desktopUpdateCLI)
-        .font(AgnesTheme.font(size: 14, weight: .semibold, relativeTo: .body))
+        .font(AgnesTheme.font(size: 14, weight: .semibold))
         .foregroundStyle(AgnesTheme.text)
     }
     .agnesCard(padding: 20)
@@ -136,7 +136,7 @@ struct ChatsView: View {
   private func errorState(_ message: String) -> some View {
     VStack(spacing: 12) {
       Text(Vocabulary.railConversationsError)
-        .font(AgnesTheme.font(size: 14, weight: .semibold, relativeTo: .body))
+        .font(AgnesTheme.font(size: 14, weight: .semibold))
         .foregroundStyle(AgnesTheme.text)
       Text(message)
         .font(.caption)
@@ -156,7 +156,7 @@ struct ChatsView: View {
   /// full-pane `errorState` above — mirrors `AgentsView.staleDataBanner`.
   private func staleDataBanner(_ message: String) -> some View {
     HStack(alignment: .top, spacing: 10) {
-      Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+      Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(AgnesTheme.warnInk)
       VStack(alignment: .leading, spacing: 2) {
         Text(Vocabulary.railConversationsError)
           .font(.caption.weight(.semibold))
@@ -199,11 +199,11 @@ struct ChatsView: View {
         Text(ChatsBrowseModel.agentLabel(
           for: row, agents: chat.agents,
           brand: account.identity?.brand.short ?? Vocabulary.brandDefaultName))
-          .font(AgnesTheme.font(size: 13, weight: .regular, relativeTo: .body))
+          .font(AgnesTheme.font(size: 13, weight: .regular))
           .foregroundStyle(AgnesTheme.textSecondary)
         lastMessageCell(row)
         Text(row.messageCount.map(String.init) ?? "—")
-          .font(AgnesTheme.font(size: 13, weight: .regular, relativeTo: .body))
+          .font(AgnesTheme.font(size: 13, weight: .regular))
           .foregroundStyle(AgnesTheme.textSecondary)
         rowMenu(row)
       }
@@ -220,7 +220,7 @@ struct ChatsView: View {
     let relative = iso.flatMap { ConversationTimeFormatting.relative(from: $0) } ?? iso ?? "—"
     let absolute = iso.flatMap { ConversationTimeFormatting.absolute(from: $0) }
     return Text(relative)
-      .font(AgnesTheme.font(size: 13, weight: .regular, relativeTo: .body))
+      .font(AgnesTheme.font(size: 13, weight: .regular))
       .foregroundStyle(AgnesTheme.textSecondary)
       .help(absolute ?? relative)
   }
@@ -243,7 +243,7 @@ struct ChatsView: View {
             Image(systemName: "pin.fill").foregroundStyle(AgnesTheme.textMuted)
           }
           Text(row.displayTitle)
-            .font(AgnesTheme.font(size: 13, weight: .medium, relativeTo: .body))
+            .font(AgnesTheme.font(size: 13, weight: .medium))
             .foregroundStyle(AgnesTheme.text)
             .lineLimit(1)
         }

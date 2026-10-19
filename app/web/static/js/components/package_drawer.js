@@ -1340,7 +1340,7 @@
       st.connections = connList.filter(function (c) { return c && c.id; });
       st.registry = (Array.isArray(reg) ? reg : (reg.tables || [])).map(function (t) {
         return {
-          id: t.id, name: t.name || t.id, bucket: t.bucket || '',
+          id: t.id, name: t.display_name || t.name || t.id, bucket: t.bucket || '',
           source_type: t.source_type || '', query_mode: t.query_mode || '',
           server_only: !!t.server_only,
           // What the picker's filter strip slices by. `packaged` spans every

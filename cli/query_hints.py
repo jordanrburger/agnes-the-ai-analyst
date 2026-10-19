@@ -25,6 +25,9 @@ __all__ = [
     "collection_file_not_found_hint",
     "collection_name_conflict_hint",
     "column_not_found_hint",
+    "data_app_error_hint",
+    "data_app_not_found_hint",
+    "data_app_parent_hint",
     "decision_not_found_hint",
     "graph_not_found_hint",
     "library_not_found_hint",
@@ -32,6 +35,7 @@ __all__ = [
     "memory_item_not_received_hint",
     "memory_proposal_not_found_hint",
     "missing_table",
+    "open_question_not_found_hint",
     "passthrough_copies_removed_notice",
     "artifact_not_found_hint",
     "policied_auto_snapshot_skip_hint",
@@ -142,6 +146,10 @@ def memory_proposal_not_found_hint() -> str:
     return "No such memory proposal. List them: agnes admin memory proposals list"
 
 
+def open_question_not_found_hint() -> str:
+    return "No such open knowledge question. List them: agnes admin memory questions list --all"
+
+
 def memory_item_not_received_hint() -> str:
     return "Not an item you receive. List them: agnes memory items list --include-dismissed"
 
@@ -168,6 +176,25 @@ def library_not_found_hint() -> str:
     something this caller cannot reach — so the hint can never be used to
     probe for an id's existence."""
     return "Not found. List what you can reach: agnes library list"
+
+
+_DATA_APP_NEXT_STEPS = {
+    "invalid_sha": "Find a commit with: agnes app deployments ls <slug>",
+    "invalid_data_package_ids": "Browse the packages you can reach: agnes stack browse",
+    "nothing_to_update": "Pass --description, an identity, a data package, or a setting.",
+}
+
+
+def data_app_not_found_hint() -> str:
+    return "List the apps you can reach: agnes app list"
+
+
+def data_app_parent_hint(parent: str) -> str:
+    return f"See the drafts of {parent}: agnes app show {parent}. List the apps you can reach: agnes app list"
+
+
+def data_app_error_hint(code: str) -> str | None:
+    return _DATA_APP_NEXT_STEPS.get(code)
 
 
 def collection_file_not_found_hint(collection_id: str) -> str:
@@ -213,6 +240,10 @@ def sharepoint_connection_not_found_hint(connection_id: str) -> str:
 
 def decision_not_found_hint() -> str:
     return "No such decision, or you cannot see it. List the decisions you can see: agnes decision list"
+
+
+def decision_request_not_found_hint() -> str:
+    return "No such decision request, or you cannot see it. List yours: agnes decision-request list"
 
 
 def graph_not_found_hint(subject_id: str, *, surface: str = "cli") -> str:

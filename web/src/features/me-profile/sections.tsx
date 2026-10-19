@@ -178,7 +178,7 @@ export function notificationSections({
   brand: string
   phone: PhoneQueries
   form: FormSections
-  sources: { watches: boolean; personalAgent: boolean }
+  sources: { watches: boolean; personalAgent: boolean; personalAgentHref: string }
 }): DetailSection[] {
   const sections: DetailSection[] = [
     {
@@ -211,7 +211,7 @@ export function notificationSections({
     facts.push({
       key: 'agent',
       label: 'Your artifact agent',
-      value: <AppLink href="/me/personal-agent">Open artifact agent</AppLink>,
+      value: <AppLink href={sources.personalAgentHref}>Open artifact agent</AppLink>,
     })
   if (facts.length > 0)
     sections.push({
