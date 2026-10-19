@@ -41253,6 +41253,200 @@
         "title": "HistoryTotals",
         "type": "object"
       },
+      "HomeAgent": {
+        "properties": {
+          "capability": {
+            "enum": [
+              "commands",
+              "connector"
+            ],
+            "title": "Capability",
+            "type": "string"
+          },
+          "hint": {
+            "title": "Hint",
+            "type": "string"
+          },
+          "icon_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Icon Url"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "label",
+          "capability",
+          "hint",
+          "icon_url"
+        ],
+        "title": "HomeAgent",
+        "type": "object"
+      },
+      "HomePage": {
+        "properties": {
+          "agents": {
+            "items": {
+              "$ref": "#/components/schemas/HomeAgent"
+            },
+            "title": "Agents",
+            "type": "array"
+          },
+          "automode": {
+            "title": "Automode",
+            "type": "boolean"
+          },
+          "example_prompts": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Example Prompts",
+            "type": "array"
+          },
+          "is_admin": {
+            "title": "Is Admin",
+            "type": "boolean"
+          },
+          "news_intro_html": {
+            "title": "News Intro Html",
+            "type": "string"
+          },
+          "onboarded": {
+            "title": "Onboarded",
+            "type": "boolean"
+          },
+          "overview_html": {
+            "title": "Overview Html",
+            "type": "string"
+          },
+          "setup_script": {
+            "title": "Setup Script",
+            "type": "string"
+          },
+          "status_frame": {
+            "title": "Status Frame",
+            "type": "boolean"
+          },
+          "workspace_dir": {
+            "title": "Workspace Dir",
+            "type": "string"
+          },
+          "workspace_launcher_word": {
+            "title": "Workspace Launcher Word",
+            "type": "string"
+          }
+        },
+        "required": [
+          "onboarded",
+          "is_admin",
+          "workspace_dir",
+          "workspace_launcher_word",
+          "automode",
+          "status_frame",
+          "overview_html",
+          "news_intro_html",
+          "agents",
+          "example_prompts",
+          "setup_script"
+        ],
+        "title": "HomePage",
+        "type": "object"
+      },
+      "HomeStatsResponse": {
+        "properties": {
+          "last_pull_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Pull At"
+          },
+          "projects": {
+            "title": "Projects",
+            "type": "integer"
+          },
+          "prompts": {
+            "title": "Prompts",
+            "type": "integer"
+          },
+          "sessions": {
+            "title": "Sessions",
+            "type": "integer"
+          },
+          "tokens": {
+            "$ref": "#/components/schemas/HomeStatsTokens"
+          },
+          "window": {
+            "enum": [
+              "24h",
+              "7d"
+            ],
+            "title": "Window",
+            "type": "string"
+          }
+        },
+        "required": [
+          "window",
+          "last_pull_at",
+          "sessions",
+          "prompts",
+          "tokens",
+          "projects"
+        ],
+        "title": "HomeStatsResponse",
+        "type": "object"
+      },
+      "HomeStatsTokens": {
+        "properties": {
+          "cache_creation": {
+            "title": "Cache Creation",
+            "type": "integer"
+          },
+          "cache_read": {
+            "title": "Cache Read",
+            "type": "integer"
+          },
+          "input": {
+            "title": "Input",
+            "type": "integer"
+          },
+          "output": {
+            "title": "Output",
+            "type": "integer"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "input",
+          "output",
+          "cache_read",
+          "cache_creation",
+          "total"
+        ],
+        "title": "HomeStatsTokens",
+        "type": "object"
+      },
       "HookEntry": {
         "properties": {
           "description": {
@@ -55672,6 +55866,25 @@
           }
         },
         "title": "OnboardedRequest",
+        "type": "object"
+      },
+      "OnboardedResponse": {
+        "properties": {
+          "onboarded": {
+            "title": "Onboarded",
+            "type": "boolean"
+          },
+          "status": {
+            "const": "ok",
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status",
+          "onboarded"
+        ],
+        "title": "OnboardedResponse",
         "type": "object"
       },
       "OnboardingStatusResponse": {
@@ -89038,7 +89251,7 @@
   "info": {
     "description": "Self-hosted AI harness: governed data access, skills marketplace, corporate memory, and agent workspaces",
     "title": "AI Harness",
-    "version": "1.5.1"
+    "version": "1.6.0"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -145888,6 +146101,62 @@
         ]
       }
     },
+    "/api/home": {
+      "get": {
+        "description": "What the `/home` page shows the caller: whether they finished setup,\nthe agents the setup prompt can target, example prompts built from the\ndata they can query, the setup script for Claude Code, and the operator's\noverview and news intro as sanitized HTML.",
+        "operationId": "get_home_api_home_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HomePage"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Home",
+        "tags": [
+          "home"
+        ]
+      }
+    },
     "/api/initial-workspace": {
       "get": {
         "description": "Status probe consumed by ``agnes init``. Always 200.\n\nReturns ``configured: false`` when no template is registered (CLI then\nfalls through to the existing default flow). Returns ``configured:\ntrue, synced: false`` when registered but never synced (or last sync\nfailed); CLI shows a typed error pointing at /admin/server-config.\nReturns full metadata + manifest when configured + synced.",
@@ -151973,7 +152242,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/HomeStatsResponse"
+                }
               }
             },
             "description": "Successful Response"
@@ -152233,7 +152504,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/OnboardedResponse"
+                }
               }
             },
             "description": "Successful Response"
