@@ -5,6 +5,7 @@ import { myConnectionsApi, type ConnectBanner } from '../../features/my-connecti
 import { authorizeHref, ConnectionCard } from '../../features/my-connections/ConnectionCard'
 import { SourceCredentialCard } from '../../features/my-connections/SourceCredentialCard'
 import { failureText } from '../../features/user-memory/format'
+import { settingsNav, SettingsPending } from '../../features/settings/nav'
 import { IndexPage, Note, StateView } from '../../patterns'
 
 type ConnectionsSearch = {
@@ -32,8 +33,9 @@ function validateSearch(raw: Record<string, unknown>): ConnectionsSearch {
   }
 }
 
-export const Route = createFileRoute('/me/connections')({
+export const Route = createFileRoute('/settings/connections')({
   validateSearch,
+  pendingComponent: SettingsPending,
   component: MyConnectionsRoute,
 })
 
@@ -139,9 +141,10 @@ function MyConnectionsRoute() {
 
   return (
     <IndexPage
+      nav={settingsNav(bootstrap, 'connections')}
       header={{
-        eyebrow: 'Your account',
-        title: 'My connections',
+        eyebrow: 'Settings',
+        title: 'Connections',
         subtitle: `Connect your own accounts so ${brand} queries data as you. You see only what you are allowed to see.`,
       }}
       notice={list.data ? <Banner banner={list.data.banner} brand={brand} /> : undefined}

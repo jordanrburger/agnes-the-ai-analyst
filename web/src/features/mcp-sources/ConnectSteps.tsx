@@ -332,7 +332,7 @@ export function OAuthDone({ entry, signInRedirectUri }: OAuthDoneProps) {
       <p style={NOTE}>
         An OAuth token belongs to a person, and a server's tools can only be read with one. Connect
         your own account now to pick which tools are on and who can use them right away, or leave it
-        for later: anyone can connect from <a href="/me/connections">My Connections</a>, and you
+        for later: anyone can connect from <a href="/settings/connections">Settings › Connections</a>, and you
         finish tool selection and access from this source's page once someone has.
       </p>
     </div>

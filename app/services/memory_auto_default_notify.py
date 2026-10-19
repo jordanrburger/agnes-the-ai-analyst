@@ -9,7 +9,7 @@ logger = logging.getLogger(__name__)
 
 MEMORY_AUTO_DEFAULT_KIND = "memory_auto_default"
 MEMORY_PAGE_TITLE = "What Agnes remembers about you"
-MEMORY_PAGE_URL = "/me/memories"
+MEMORY_PAGE_URL = "/settings/memory"
 
 
 def memory_auto_default_event_key(agent_id: str) -> str:

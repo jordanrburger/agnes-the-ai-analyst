@@ -12,7 +12,7 @@ import type {
 } from '../../features/my-connections/api'
 import { createAppRouter } from '../../router'
 
-const PAGE = '/me/connections'
+const PAGE = '/settings/connections'
 const LIST = '/api/me/connections'
 
 type Handler = (req: Request) => Response | Promise<Response>
@@ -129,11 +129,11 @@ async function card(id: string) {
   return within(document.getElementById(`source-${id}`) as HTMLElement)
 }
 
-describe('/me/connections', () => {
+describe('/settings/connections', () => {
   it('shows the empty state when no per-user source is granted', async () => {
     mount()
     expect(await screen.findByText(/You have no per-user MCP sources to connect/)).toBeTruthy()
-    expect(screen.getByRole('heading', { name: 'My connections' })).toBeTruthy()
+    expect(screen.getByRole('heading', { name: 'Connections' })).toBeTruthy()
   })
 
   it('labels each card by connection state and auth kind', async () => {

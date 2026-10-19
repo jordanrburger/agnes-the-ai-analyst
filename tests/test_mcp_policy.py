@@ -160,7 +160,7 @@ def test_remedy_is_web_first_with_deep_link(monkeypatch):
     monkeypatch.setattr(p, "get_public_url", lambda: "https://agnes.example", raising=False)
     exc = p.PerUserCredentialMissing(source_label="CRM", source_id="abc123")
     msg = str(exc)
-    assert "https://agnes.example/me/connections?source=abc123" in msg
+    assert "https://agnes.example/settings/connections?source=abc123" in msg
     assert "CRM" in msg
 
 

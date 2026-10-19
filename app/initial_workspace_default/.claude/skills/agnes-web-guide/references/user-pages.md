@@ -170,14 +170,17 @@ user sees there, and when to send them.
 
 ## Account & help (user menu)
 
-- `/me/profile` — profile (including the editable display name), API tokens,
-  group memberships, and (for admins) the admin-mode toggle. When voice
-  calls are on, *Phone numbers* registers a number by a verification call
-  (a phone call to an agent is accepted only from one of them) and lists
-  *Recent phone calls* with *I did not make this call*.
+- `/settings` — Settings, one place for personal things, with a side nav:
+  `/settings/profile` (name, email, password, member since, role, linked
+  identity), `/settings/notifications` (notification channels and, when voice
+  calls are on, *Phone numbers* — a phone call to an agent is accepted only
+  from a registered one — plus *Recent phone calls* with *I did not make this
+  call*), `/settings/connections`, `/settings/memory`, `/settings/access`
+  (group memberships, effective access, table rules and, for admins, the
+  admin-mode switch) and `/settings/api` (personal access tokens and
+  session troubleshooting).
 - `/auth/password/change` — self-serve password change (user menu →
   *Change password*); only present when password sign-in is enabled.
-- `/me/connections` — the user's own data-source and MCP connections.
 - `/me/activity` — the Activity center (a rail row when
   `named_browse_destinations` is on): a "Your activity" strip — active days,
   sessions, tools per session, data read, 5/10/20-day milestones, their own
@@ -186,7 +189,6 @@ user sees there, and when to send them.
   `activity_leaderboard`, a "friendly competition" section ranks people by
   active days with per-team participation; it never shows anyone's prompt
   text.
-- `/me/memories` — see, add, edit, remove and restore the notes Agnes remembers about them, and turn memory on or off.
 - `/me/personal-agent` — Your artifact agent (account menu, when the personal artifact agent is on): whether the agent is waking or paused, this month's spend against its allowance, the standing rules it follows, its latest wakes, and the daily digests of what it parked and what it left alone, each with Report a missed change. Also the digest time, time zone, automatic following and pause or resume. `?digest=<id>` opens one digest.
 - `/inbox` — their Inbox: access requests on their artifacts, mentions, shares, watch answers, schedules that need them and similar, each with why they got it; selecting one opens the page where they act beside the list (newer pages render right there, others show a summary with Open page); filter by type; mark updates as read. Only on instances whose app state runs on Postgres.
 - `/me/issues` — the reports they've filed with "Report a problem" (rail foot

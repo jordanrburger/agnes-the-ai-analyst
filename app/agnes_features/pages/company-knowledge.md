@@ -59,7 +59,7 @@ caption: In the Library, shared memory domains sit next to files and apps, and e
 ```
 
 ```screenshot
-path: /me/memories
+path: /settings/memory
 state: one note in "Waiting for you", three "Active", one "Removed"; the "Remember things about me" setting visible
 crop: full content area
 caption: Everything the chat remembers about you, in one place.
@@ -114,7 +114,7 @@ caption: On the way out, knowledge is filtered per caller.
 
 ### Complete example: search one collection
 
-**Prerequisites:** a personal access token created at `/me/profile` (**Personal Authentication Tokens**) and exported as `AGNES_TOKEN`, and the id of a collection you can read (`agnes collections list`).
+**Prerequisites:** a personal access token created at `/settings/api` (**Personal Authentication Tokens**) and exported as `AGNES_TOKEN`, and the id of a collection you can read (`agnes collections list`).
 
 ```bash
 curl -H "Authorization: Bearer $AGNES_TOKEN" \

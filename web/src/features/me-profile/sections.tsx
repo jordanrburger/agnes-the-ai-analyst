@@ -1,14 +1,7 @@
 import { Button, FormGroup, Label, TextInput } from '@keboola/design'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { useState } from 'react'
-import {
-  AppLink,
-  FactList,
-  Timestamp,
-  type DetailHeader,
-  type DetailSection,
-  type Fact,
-} from '../../patterns'
+import { useState, type ReactNode } from 'react'
+import { AppLink, FactList, Timestamp, type DetailSection, type Fact } from '../../patterns'
 import { DialogShell } from '../../patterns/DialogShell'
 import type { FormSections } from '../../patterns/FormPage'
 import { toast } from '../../patterns/toast'
@@ -19,25 +12,13 @@ import { NotificationsBody, notificationsMeta } from './notifications'
 import { PhoneBody, phoneMeta, type PhoneQueries } from './phone'
 import { TokensActions, TokensBody, tokensMeta, type TokensQuery } from './tokens'
 import { TroubleshootingBody } from './troubleshooting'
+import { SETTINGS_HREF } from '../settings/nav'
 
 export type AccessQuery = {
   data: EffectiveAccess | undefined
   isPending: boolean
   isError: boolean
   error: unknown
-}
-
-export function profileHeader(profile: Profile, onEditName: () => void): DetailHeader {
-  return {
-    eyebrow: 'Your account',
-    title: profile.account.name || profile.account.email,
-    subtitle: profile.account.name ? profile.account.email : undefined,
-    secondaryAction: (
-      <Button variant="secondary" onClick={onEditName}>
-        Edit display name
-      </Button>
-    ),
-  }
 }
 
 function ElevationBody({ profile, api }: { profile: Profile; api: MeProfileApi }) {
@@ -53,45 +34,101 @@ function ElevationBody({ profile, api }: { profile: Profile; api: MeProfileApi }
     <div>
       <p>
         {paused
-          ? 'Paused for this browser — running on your explicit grants.'
-          : 'Active — every access check short-circuits to allow.'}
+          ? 'Paused in this browser. You see only what your groups give you.'
+          : 'On. You can see and change everything in this instance.'}
       </p>
       <Button variant="secondary" disabled={toggle.isPending} onClick={() => toggle.mutate()}>
-        {paused ? 'Re-enable admin mode' : 'Pause admin mode for this browser'}
+        {paused ? 'Resume admin mode' : 'Pause admin mode in this browser'}
       </Button>
     </div>
   )
 }
 
-export function profileSections({
+function withAction(value: ReactNode, action: ReactNode) {
+  return (
+    <span className="tw:flex tw:items-center tw:gap-3">
+      <span>{value}</span>
+      {action}
+    </span>
+  )
+}
+
+export function accountSections({
+  profile,
+  onEditName,
+}: {
+  profile: Profile
+  onEditName: () => void
+}): DetailSection[] {
+  const { account, external_identity: identity } = profile
+  const facts: Fact[] = [
+    {
+      key: 'name',
+      label: 'Display name',
+      value: withAction(
+        account.name || '—',
+        <Button variant="secondary" size="small" onClick={onEditName}>
+          Edit
+        </Button>,
+      ),
+    },
+    { key: 'email', label: 'Email', value: account.email },
+  ]
+  if (account.can_change_password)
+    facts.push({
+      key: 'password',
+      label: 'Password',
+      value: withAction(
+        '••••••••',
+        <AppLink href="/auth/password/change">Change password</AppLink>,
+      ),
+    })
+  facts.push({
+    key: 'since',
+    label: 'Member since',
+    value: <Timestamp value={account.created_at} dateOnly />,
+  })
+  if (profile.is_admin) facts.push({ key: 'role', label: 'Role', value: 'Administrator' })
+  facts.push({
+    key: 'groups',
+    label: 'Groups',
+    value: (
+      <AppLink href={SETTINGS_HREF.access}>
+        {plural(profile.memberships.length, 'group', 'groups')}
+      </AppLink>
+    ),
+  })
+  if (identity)
+    facts.push({
+      key: 'identity',
+      label: 'Linked identity',
+      value: `${identity.provider_type} · ${identity.subject}`,
+    })
+  return [
+    {
+      id: 'account',
+      title: 'Account',
+      body: <FactList facts={facts} layout="rows" />,
+    },
+  ]
+}
+
+export function accessSections({
   profile,
   api,
   brand,
   access,
-  tokens,
-  phone,
-  form,
-  creatingToken,
-  onCreateToken,
-  onCreateTokenClose,
 }: {
   profile: Profile
   api: MeProfileApi
   brand: string
   access: AccessQuery
-  tokens: TokensQuery
-  phone: PhoneQueries
-  form: FormSections
-  creatingToken: boolean
-  onCreateToken: () => void
-  onCreateTokenClose: () => void
 }): DetailSection[] {
   const sections: DetailSection[] = []
   if (profile.is_admin)
     sections.push({
       id: 'admin-mode',
       title: 'Admin mode',
-      meta: profile.elevation_paused ? 'Paused' : 'Active',
       body: <ElevationBody profile={profile} api={api} />,
     })
   sections.push(
@@ -108,11 +145,11 @@ export function profileSections({
     },
     {
       id: 'access',
-      title: 'Access',
+      title: 'Resources',
       meta: accessMeta(access.data),
       body: (
         <div>
-          <p>The resources those groups actually carry, and which group brings each one.</p>
+          <p>What those groups give you, and which group brings each one.</p>
           <AccessBody query={access} />
         </div>
       ),
@@ -121,30 +158,96 @@ export function profileSections({
   if (access.data && access.data.tables.length > 0)
     sections.push({
       id: 'policy',
-      title: 'What Agnes shows in each table',
+      title: 'Rows you see in each table',
+      collapsible: 'closed',
       body: <PolicyBody access={access.data} />,
     })
-  sections.push(
+  return sections
+}
+
+export function notificationSections({
+  profile,
+  api,
+  brand,
+  phone,
+  form,
+  sources,
+}: {
+  profile: Profile
+  api: MeProfileApi
+  brand: string
+  phone: PhoneQueries
+  form: FormSections
+  sources: { watches: boolean; personalAgent: boolean }
+}): DetailSection[] {
+  const sections: DetailSection[] = [
     {
       id: 'notifications',
-      title: 'Notifications',
+      title: 'Channels',
       meta: notificationsMeta(profile),
       body: (
         <div>
-          <p>Where {brand} reaches you when a long-running analysis finishes or needs input.</p>
+          <p>Used when a long-running analysis finishes or needs your input.</p>
           <NotificationsBody profile={profile} api={api} brand={brand} />
         </div>
       ),
     },
+  ]
+  if (profile.voice_enabled)
+    sections.push({
+      id: 'phone',
+      title: 'Phone',
+      meta: phoneMeta(phone),
+      body: <PhoneBody api={api} brand={brand} profile={profile} queries={phone} form={form} />,
+    })
+  const facts: Fact[] = []
+  if (sources.watches)
+    facts.push({
+      key: 'watches',
+      label: 'Artifacts you watch',
+      value: <AppLink href="/me/artifact-watches">Manage watches</AppLink>,
+    })
+  if (sources.personalAgent)
+    facts.push({
+      key: 'agent',
+      label: 'Your artifact agent',
+      value: <AppLink href="/me/personal-agent">Open artifact agent</AppLink>,
+    })
+  if (facts.length > 0)
+    sections.push({
+      id: 'sources',
+      title: 'What reaches you',
+      body: <FactList facts={facts} layout="rows" />,
+    })
+  return sections
+}
+
+export function apiSections({
+  profile,
+  api,
+  tokens,
+  creatingToken,
+  onCreateToken,
+  onCreateTokenClose,
+}: {
+  profile: Profile
+  api: MeProfileApi
+  tokens: TokensQuery
+  creatingToken: boolean
+  onCreateToken: () => void
+  onCreateTokenClose: () => void
+}): DetailSection[] {
+  return [
     {
       id: 'tokens',
-      title: 'Personal Authentication Tokens',
+      title: 'Personal access tokens',
       meta: tokensMeta(tokens.data),
       actions: <TokensActions onCreate={onCreateToken} />,
       body: (
         <div>
           <p>
-            Bearer tokens for the API and CLI (the <code>agnes</code> commands) — not LLM tokens.
+            Tokens let the <code>agnes</code> CLI, scripts and editors act as you. Treat each one
+            like a password.
           </p>
           <TokensBody
             api={api}
@@ -155,68 +258,11 @@ export function profileSections({
         </div>
       ),
     },
-  )
-  if (profile.voice_enabled)
-    sections.push({
-      id: 'phone',
-      title: 'Phone',
-      meta: phoneMeta(phone),
-      body: <PhoneBody api={api} brand={brand} profile={profile} queries={phone} form={form} />,
-    })
-  sections.push({
-    id: 'troubleshooting',
-    title: 'Troubleshooting',
-    collapsible: 'closed',
-    body: <TroubleshootingBody profile={profile} api={api} />,
-  })
-  return sections
-}
-
-export function profileAside(profile: Profile, access: AccessQuery): DetailSection[] {
-  const { account, external_identity: identity } = profile
-  const facts: Fact[] = [
-    { key: 'email', label: 'Email', value: account.email },
-    { key: 'name', label: 'Display name', value: account.name || '—' },
     {
-      key: 'since',
-      label: 'Member since',
-      value: <Timestamp value={account.created_at} dateOnly />,
-    },
-    { key: 'groups', label: 'Groups', value: String(profile.memberships.length) },
-  ]
-  if (access.data)
-    facts.push({ key: 'resources', label: 'Resources', value: String(access.data.items.length) })
-  if (profile.is_admin) facts.push({ key: 'admin', label: 'Administrator', value: 'Yes' })
-  if (identity)
-    facts.push({
-      key: 'identity',
-      label: 'Linked identity',
-      value: `${identity.provider_type} · ${identity.subject}`,
-    })
-  return [
-    {
-      id: 'glance',
-      title: 'At a glance',
-      frame: true,
-      body: <FactList facts={facts} layout="rows" />,
-    },
-    {
-      id: 'elsewhere',
-      title: 'Elsewhere',
-      frame: true,
-      body: (
-        <ul>
-          <li>
-            <AppLink href="/me/activity">Your activity</AppLink>
-          </li>
-          <li>
-            <AppLink href="/library?stack=in_stack">Your stack</AppLink>
-          </li>
-          <li>
-            <AppLink href="/library">Library</AppLink>
-          </li>
-        </ul>
-      ),
+      id: 'troubleshooting',
+      title: 'Troubleshooting',
+      collapsible: 'closed',
+      body: <TroubleshootingBody profile={profile} api={api} />,
     },
   ]
 }

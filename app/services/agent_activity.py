@@ -314,7 +314,7 @@ def _issue(connection: dict[str, Any], kind: str) -> dict[str, Any]:
         "auth_kind": connection.get("auth_kind"),
         "kind": kind,
         # The fix, one click away: /me/connections opens on this source's card.
-        "href": f"/me/connections?source={connection['id']}",
+        "href": f"/settings/connections?source={connection['id']}",
     }
 
 

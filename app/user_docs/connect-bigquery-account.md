@@ -18,7 +18,7 @@ tables read as you; other tables keep using the shared account.
 If you sign in to {{ brand }} with Google, you are connected automatically:
 the Google sign-in screen also asks for access to BigQuery. Leave that box
 ticked. If you untick it, you are still signed in, and you can connect later
-from [My connections](/me/connections).
+from [My connections](/settings/connections).
 
 If you sign in another way, such as your company's single sign-on,
 {{ brand }} takes you to Google's consent screen right after you sign in.
@@ -29,7 +29,7 @@ going and can connect later.
 
 If you skipped that step, or need to reconnect:
 
-1. Open [My connections](/me/connections).
+1. Open [My connections](/settings/connections).
 2. On the **Google (BigQuery)** card, click **Connect Google account**.
 3. Sign in with the Google account that matches your {{ brand }} sign-in, and
    allow access. Keep the BigQuery box ticked: if Google does not grant
@@ -114,5 +114,5 @@ Disconnecting deletes the stored connection and withdraws it at Google.
 - For access to a BigQuery table, ask whoever manages BigQuery permissions in
   your organization: on this instance BigQuery decides what you can read.
 - If a question about a table you can read in BigQuery is refused, check
-  [My connections](/me/connections) first. An expired connection is the most
+  [My connections](/settings/connections) first. An expired connection is the most
   common cause.

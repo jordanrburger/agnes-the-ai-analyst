@@ -433,7 +433,7 @@ def test_watch_script_disables_unlinked_surfaces_with_a_way_to_connect():
 
     js = Path("app/web/static/js/artifact_watch.js").read_text(encoding="utf-8")
     assert "surface_status" in js and 'input.disabled = state !== "ready"' in js
-    assert "Connect Telegram in your profile" in js and "/me/profile#notifications" in js
+    assert "Connect Telegram in Settings" in js and "/settings/notifications" in js
     assert "Connect Slack" in js and "/agnes link" in js
     assert ".innerHTML" not in js
 

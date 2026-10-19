@@ -852,18 +852,6 @@ class TestRailChatHistory:
         assert '"Continue setup"' not in code
         assert "`Set up ${brandShort()}`" not in code
 
-    def test_new_token_button_sits_outside_the_summary(self, web_client, admin_cookie, monkeypatch):
-        resp = web_client.get("/_legacy/me/profile", cookies=admin_cookie)
-        assert resp.status_code == 200
-        marker = 'id="new-token-btn"'
-        assert marker in resp.text
-        tokens = resp.text.split('<details id="tokens"', 1)[1]
-        summary = tokens.split("<summary>", 1)[1].split("</summary>", 1)[0]
-        assert marker not in summary
-        assert "<a " not in summary and "<button" not in summary
-        tag = resp.text[resp.text.index(marker) - 200 : resp.text.index(marker) + 200]
-        assert "stopPropagation" not in tag
-
     def test_help_menu_can_restart_onboarding(self, web_client, admin_cookie, monkeypatch):
         """The way back once the Finish setup row has retired itself at 5/5: the
         row's own "Start over" goes with it, so a menu pinned to the rail in
@@ -1501,17 +1489,16 @@ class TestRailHelpMenuAndAccountMenu:
         assert 'href="/how-it-works"' in panel
 
     def test_the_account_menu_is_account_and_identity_only(self, web_client, admin_cookie, monkeypatch):
-        """Profile, Change password, My connections, My activity, Logout, Theme.
-        Everything about the PRODUCT rather than about the caller moved to the
-        `?` — which is the only reason this menu has a predictable shape."""
         self._enable_chat(web_client, monkeypatch)
         monkeypatch.setattr("app.web.router._issue_reporting_available", lambda: True)
         rail = self._rail(web_client, admin_cookie)
         panel = self._account_panel(rail)
-        for kept in ("/me/profile", "/auth/password/change", "/me/connections", "/me/activity", "/me/issues"):
+        for kept in ("/settings/profile", "/me/activity"):
             assert f'href="{kept}"' in panel, kept
-        assert 'href="/me/issues"' in self._help_panel(rail), "My reports is in both menus"
-        assert "Logout" in panel
+        for moved_to_settings in ("/auth/password/change", "/settings/connections", "/me/issues"):
+            assert f'href="{moved_to_settings}"' not in panel, moved_to_settings
+        assert 'href="/me/issues"' in self._help_panel(rail), "My reports lives in the help menu"
+        assert "Sign out" in panel
         assert 'id="themeToggle"' in panel, "the theme switcher stays in the account menu"
         for moved in (
             "Report a problem",
@@ -2394,7 +2381,7 @@ class TestRailAdminIsOnePlainLink:
         panel = rail.split('id="userMenuPanel"', 1)[1].split('id="railHelpMenu"', 1)[0]
         item = panel.split('id="rail-admin-link"', 1)[0].rsplit("<a ", 1)[1]
         assert 'href="/admin"' in item and "is-active" not in item
-        assert panel.index('id="rail-admin-link"') < panel.index('href="/me/profile"'), "Admin leads the account menu"
+        assert panel.index('id="rail-admin-link"') < panel.index('href="/settings/profile"'), "Admin leads the account menu"
         for path in ("/admin", "/admin/users"):
             resp = web_client.get(path, cookies=admin_cookie)
             assert resp.status_code == 200, path
@@ -2792,19 +2779,6 @@ class TestRailDashboard:
         assert resp.status_code == 200
         assert 'id="new-chat"' not in resp.text
         assert resp.text.count('href="/dashboard"') == 1
-
-
-class TestProfileNotifications:
-    """The Notifications channels moved off the retired /dashboard onto the
-    account page (/me/profile), where they belong. Rendered on both layouts."""
-
-    def test_profile_renders_notifications_section(self, web_client, admin_cookie, monkeypatch):
-        resp = web_client.get("/_legacy/me/profile", cookies=admin_cookie)
-        assert resp.status_code == 200
-        assert "Notifications" in resp.text
-        assert 'class="pf-notif-list"' in resp.text
-        # Telegram link affordance is present (unlinked state → Link button).
-        assert "showTelegramVerify()" in resp.text
 
 
 class TestStackWorkspace:
@@ -3270,11 +3244,6 @@ class TestRedesignedPageContracts:
 
     # ── Wave 2 (spec 2026-08-07-default-chrome-ux-parity): the page rewrites. ──
 
-    def test_profile_is_the_redesigned_page(self, web_client, admin_cookie, monkeypatch):
-        resp = web_client.get("/_legacy/me/profile", cookies=admin_cookie)
-        assert resp.status_code == 200
-        assert 'id="pf-name-edit"' in resp.text
-
     def test_activity_is_the_redesigned_page(self, web_client, admin_cookie, monkeypatch):
         resp = web_client.get("/me/activity", cookies=admin_cookie)
         assert resp.status_code == 200
@@ -3284,11 +3253,6 @@ class TestRedesignedPageContracts:
         resp = web_client.get("/me/ai-connector", cookies=admin_cookie, follow_redirects=False)
         assert resp.status_code == 302
         assert resp.headers["location"] == "/how-it-works#connect"
-
-    def test_does_not_ship_the_legacy_tour(self, web_client, admin_cookie, monkeypatch):
-        resp = web_client.get("/_legacy/me/profile", cookies=admin_cookie)
-        assert 'id="agnesTour"' not in resp.text
-        assert "tour_legacy.js" not in resp.text
 
 
 class TestDetailPageParity:
@@ -3429,8 +3393,8 @@ class TestSidebarShortcutsMenusAndCounts:
     def test_logout_is_the_last_account_item(self, web_client, admin_cookie, monkeypatch):
         self._enable_chat(web_client, monkeypatch)
         panel = self._rail(self._page(web_client, admin_cookie)).split('id="userMenuPanel"', 1)[1]
-        assert panel.index('id="themeToggle"') < panel.index(">Logout<")
-        assert "app-user-menu-item" not in panel.split(">Logout<", 1)[1]
+        assert panel.index('id="themeToggle"') < panel.index(">Sign out<")
+        assert "app-user-menu-item" not in panel.split(">Sign out<", 1)[1]
 
     def test_the_overview_does_not_repeat_its_own_checklist(self, web_client, admin_cookie, monkeypatch):
         import app.web.router as _router

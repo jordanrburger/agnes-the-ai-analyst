@@ -51517,6 +51517,11 @@
             ],
             "title": "Active"
           },
+          "can_change_password": {
+            "default": false,
+            "title": "Can Change Password",
+            "type": "boolean"
+          },
           "created_at": {
             "anyOf": [
               {
@@ -51535,6 +51540,11 @@
           "email": {
             "title": "Email",
             "type": "string"
+          },
+          "has_password": {
+            "default": false,
+            "title": "Has Password",
+            "type": "boolean"
           },
           "id": {
             "title": "Id",
@@ -136808,7 +136818,7 @@
     },
     "/api/me/effective-access": {
       "get": {
-        "description": "Same payload as /api/admin/users/{id}/effective-access but scoped to\nthe calling user. Drives the /me/profile page's read-only access summary \u2014\nso non-admin callers can self-audit without elevation. Admins get the\nsame explicit grant breakdown as everyone else (no short-circuit) so\nthe profile page audits the actual grant graph; runtime authorization\nstill gives Admin god-mode regardless of this list.\n\n``tables`` (\u00a710.2) resolves the policy diagnosis against the FULL\n``user`` principal from ``get_current_user`` \u2014 including\n``credential_surface`` when the caller authenticated with a PAT \u2014 so a\n``surface='stack'`` admin token (the ``agnes init`` default) audits\nitself as filtered, exactly like a live ``agnes query`` call with that\nsame token would be (\u00a712: \"policies follow the credential surface\").",
+        "description": "Same payload as /api/admin/users/{id}/effective-access but scoped to\nthe calling user. Drives the /settings/profile page's read-only access summary \u2014\nso non-admin callers can self-audit without elevation. Admins get the\nsame explicit grant breakdown as everyone else (no short-circuit) so\nthe profile page audits the actual grant graph; runtime authorization\nstill gives Admin god-mode regardless of this list.\n\n``tables`` (\u00a710.2) resolves the policy diagnosis against the FULL\n``user`` principal from ``get_current_user`` \u2014 including\n``credential_surface`` when the caller authenticated with a PAT \u2014 so a\n``surface='stack'`` admin token (the ``agnes init`` default) audits\nitself as filtered, exactly like a live ``agnes query`` call with that\nsame token would be (\u00a712: \"policies follow the credential surface\").",
         "operationId": "my_effective_access_api_me_effective_access_get",
         "parameters": [
           {
@@ -138732,7 +138742,7 @@
     },
     "/api/me/profile": {
       "get": {
-        "description": "The calling user's own profile: account, group memberships, admin mode,\nnotification links, voice language and session diagnostics.\n\nSelf-scoped read backing the `/me/profile` page. The session diagnostics\n(decoded claims, token fingerprint) describe the browser session cookie,\nso a PAT caller gets `null` for both.",
+        "description": "The calling user's own profile: account, group memberships, admin mode,\nnotification links, voice language and session diagnostics.\n\nSelf-scoped read backing the `/settings/profile` page. The session diagnostics\n(decoded claims, token fingerprint) describe the browser session cookie,\nso a PAT caller gets `null` for both.",
         "operationId": "get_profile_api_me_profile_get",
         "parameters": [
           {
@@ -145458,7 +145468,7 @@
     },
     "/api/source-credentials/callback": {
       "get": {
-        "description": "Google redirects the browser here after consent (or refusal).\n\nA landing page, not a JSON API: every outcome is a 303 to\n``/me/connections`` \u2014 ``?connected=<connection>`` on success, else\n``?connect_error=<code>``. ``error_description`` is accepted and ignored:\nit is attacker-controllable text on a URL anyone can craft.",
+        "description": "Google redirects the browser here after consent (or refusal).\n\nA landing page, not a JSON API: every outcome is a 303 to\n``/settings/connections`` \u2014 ``?connected=<connection>`` on success, else\n``?connect_error=<code>``. ``error_description`` is accepted and ignored:\nit is attacker-controllable text on a URL anyone can craft.",
         "operationId": "source_credential_callback_api_source_credentials_callback_get",
         "parameters": [
           {
@@ -145629,7 +145639,7 @@
     },
     "/api/source-credentials/{connection}/connect": {
       "get": {
-        "description": "Start connecting your own account for ``connection``: 302 to Google's consent screen.\n\nA browser navigation (the Connect button on ``/me/connections``, the link\nin a ``credential_missing`` refusal, or the URL ``agnes sources connect``\nprints). Without a session it bounces through login and returns here.\nFailures land back on ``/me/connections`` with a fixed banner code.",
+        "description": "Start connecting your own account for ``connection``: 302 to Google's consent screen.\n\nA browser navigation (the Connect button on ``/settings/connections``, the link\nin a ``credential_missing`` refusal, or the URL ``agnes sources connect``\nprints). Without a session it bounces through login and returns here.\nFailures land back on ``/settings/connections`` with a fixed banner code.",
         "operationId": "connect_source_credential_api_source_credentials__connection__connect_get",
         "parameters": [
           {
@@ -166418,56 +166428,6 @@
           }
         },
         "summary": "Me Mcp Redirect",
-        "tags": [
-          "web"
-        ]
-      }
-    },
-    "/me/profile": {
-      "get": {
-        "description": "User profile \u2014 self-service view of identity and group memberships.\n\nRenders the user's account info plus a list of group memberships joined\nagainst ``user_groups`` (with the source label so users can tell which\nwere added by an admin, by Google sync, or seeded at deploy).",
-        "operationId": "profile_page_me_profile_get",
-        "parameters": [
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "text/html": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Profile Page",
         "tags": [
           "web"
         ]

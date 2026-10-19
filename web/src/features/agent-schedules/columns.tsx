@@ -42,7 +42,7 @@ function ConnectionNote({ issues }: { issues: ScheduleRow['connection_issues'] }
       {allExpired ? null : (
         <>
           {' · '}
-          <a className="tw:text-primary" href="/me/connections">
+          <a className="tw:text-primary" href="/settings/connections">
             Connect
           </a>
         </>

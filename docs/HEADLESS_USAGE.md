@@ -6,7 +6,7 @@ For unattended clients (CI, cron, Claude Code), authenticate with a Personal Acc
 
 ## Create a PAT
 
-**Via UI:** sign in, open `/me/profile`, create a token. Copy the raw value — it is shown exactly once.
+**Via UI:** sign in, open `/settings/api`, create a token. Copy the raw value — it is shown exactly once.
 
 **Via CLI (requires an interactive session):**
 
@@ -65,7 +65,7 @@ agnes auth token list
 agnes auth token revoke <id|prefix|name>
 ```
 
-Or from `/me/profile` → Revoke.
+Or from `/settings/api` → Revoke.
 
 ## Renewal (interactive analysts)
 

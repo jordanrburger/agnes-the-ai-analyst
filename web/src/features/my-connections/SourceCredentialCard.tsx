@@ -1,6 +1,6 @@
 import { Badge, Button } from '@keboola/design'
 import { useState } from 'react'
-import { ConfirmAction } from '../../patterns'
+import { ConfirmAction, Timestamp } from '../../patterns'
 import { SectionCard } from '../../patterns/SectionCard'
 import type { MyConnectionsApi, SourceCredential } from './api'
 
@@ -94,7 +94,9 @@ export function SourceCredentialCard({
           )}
         </div>
         {credential.updated_at && (
-          <p className="tw:text-xs tw:text-muted-foreground">Updated {credential.updated_at}</p>
+          <p className="tw:text-xs tw:text-muted-foreground">
+            Updated <Timestamp value={credential.updated_at} />
+          </p>
         )}
         <p
           role="status"

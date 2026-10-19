@@ -429,7 +429,7 @@ carrying it into every future run.
 
 Your default agent is the exception: its notebook holds what the chat
 remembers about you, and it saves automatically unless you choose otherwise
-on [What Agnes remembers about you](/me/memories). See
+on [What Agnes remembers about you](/settings/memory). See
 [What the chat remembers about you](/documentation/chat-memory).
 
 **Who a note reaches.** Every note records whose run wrote it.

@@ -288,7 +288,7 @@ fi
 
 echo "Installed."
 echo "Next steps:"
-echo "  1. Sign in to $SERVER and create a personal access token at $SERVER/me/profile"
+echo "  1. Sign in to $SERVER and create a personal access token at $SERVER/settings/api"
 echo "  2. Export it:   export AGNES_TOKEN=<your-token>"
 echo "  3. Verify:      agnes ${{PROFILE_FLAG}}auth whoami"
 """

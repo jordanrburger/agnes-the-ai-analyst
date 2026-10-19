@@ -36,7 +36,7 @@
   // for this user. Telegram links on the profile page; Slack is bound from
   // Slack itself (`/agnes link`), so the note says so rather than linking.
   var SURFACE_NOT_LINKED = {
-    telegram: { text: "Connect Telegram in your profile", href: "/me/profile#notifications" },
+    telegram: { text: "Connect Telegram in Settings", href: "/settings/notifications" },
     slack: { text: "Connect Slack: run /agnes link in Slack", href: null },
   };
   var SURFACE_NOT_CONFIGURED = {

@@ -194,7 +194,7 @@ account.
 
 ### Example: ask a live table one bounded question
 
-**Requires:** a personal access token (`$PAT`, created on `/me/profile`) and a granted
+**Requires:** a personal access token (`$PAT`, created on `/settings/api`) and a granted
 `query_mode='remote'` BigQuery table, here `web_sessions`.
 
 ```bash

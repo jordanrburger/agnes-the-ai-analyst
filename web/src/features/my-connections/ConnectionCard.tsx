@@ -1,6 +1,6 @@
 import { Badge, Button, Markdown, PasswordInput } from '@keboola/design'
 import { useState } from 'react'
-import { ConfirmAction } from '../../patterns'
+import { ConfirmAction, Timestamp } from '../../patterns'
 import { SectionCard } from '../../patterns/SectionCard'
 import type { ConnectionSource, MyConnectionsApi } from './api'
 
@@ -228,7 +228,9 @@ export function ConnectionCard({
           <p className="tw:text-xs tw:text-muted-foreground">Token expires {source.expires_at}</p>
         )}
         {source.updated_at && (
-          <p className="tw:text-xs tw:text-muted-foreground">Updated {source.updated_at}</p>
+          <p className="tw:text-xs tw:text-muted-foreground">
+            Updated <Timestamp value={source.updated_at} />
+          </p>
         )}
         <p
           role="status"

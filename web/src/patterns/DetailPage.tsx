@@ -4,6 +4,7 @@ import type { QueryLike } from './IndexPage'
 import { PageHeader, type PageHeaderProps } from './PageHeader'
 import { PageSkeleton } from './PageSkeleton'
 import { SectionCard } from './SectionCard'
+import { withSideNav } from './SideNavPage'
 import { useScrollToHash } from './scrollToHash'
 
 export interface DetailSection {
@@ -32,6 +33,9 @@ export interface DetailPageProps<T> {
   notFound: ReactNode // shown when query.error is ApiError with status 404
   wide?: boolean
   variant?: 'default' | 'showcase'
+  /** A secondary sidebar of sibling pages (`SideNav`): the page renders
+      inside `SideNavPage` beside it. */
+  nav?: ReactNode
   children?: ReactNode
 }
 
@@ -94,19 +98,21 @@ export function DetailPage<T>({
   notFound,
   wide = false,
   variant = 'default',
+  nav,
   children,
 }: DetailPageProps<T>) {
   useScrollToHash(query.data !== undefined)
-  if (query.isPending) return <PageSkeleton kind="detail" label={loading} />
+  if (query.isPending) return withSideNav(nav, <PageSkeleton kind="detail" label={loading} />)
   if (query.isError) {
-    if (isNotFound(query.error)) return <>{notFound}</>
-    return failed !== undefined ? <>{failed}</> : null
+    if (isNotFound(query.error)) return withSideNav(nav, <>{notFound}</>)
+    return failed !== undefined ? withSideNav(nav, <>{failed}</>) : null
   }
   const entity = query.data as T
   const mainSections = sections(entity)
   const asideSections = aside?.(entity) ?? []
   const single = mainSections.length === 0
-  return (
+  return withSideNav(
+    nav,
     <>
       <div className="detail-page" data-variant={variant}>
         <PageHeader {...header(entity)} />
@@ -130,6 +136,6 @@ export function DetailPage<T>({
         </div>
       </div>
       {children}
-    </>
+    </>,
   )
 }

@@ -187,7 +187,6 @@ export function NotificationsBody({
     })
   if (hasNotificationApi())
     facts.push({ key: 'browser', label: 'Browser', value: <BrowserControl /> })
-  facts.push({ key: 'macos', label: 'macOS app (private beta)', value: 'Not linked' })
   return (
     <div>
       {profile.telegram.bot_username || profile.telegram.linked ? null : (

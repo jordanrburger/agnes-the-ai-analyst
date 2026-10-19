@@ -156,7 +156,7 @@ def test_a_personal_source_without_a_credential_asks_for_sign_in(seeded_app):
     _seed()
     row = _connection_rows(_listing(seeded_app))[PERSONAL]
     assert row["description"] == "1 tool · You sign in yourself"
-    assert row["connection"] == {"scope": "per_user", "state": "sign_in_needed", "connect_path": "/me/connections"}
+    assert row["connection"] == {"scope": "per_user", "state": "sign_in_needed", "connect_path": "/settings/connections"}
 
 
 def test_connections_count_as_used_by_agents(seeded_app):

@@ -142,7 +142,7 @@ If you can't find the data you expected, work through these steps:
 
 1. **Search by what the data is about, not the table name.** Search the [Library](/library), or ask in [chat](/chat): *"Which tables do we have about customer churn?"*
 2. **Check the packages you have.** Open [Data packages](/data-packages) and look inside each package. The table may sit in a package with a different name.
-3. **Check your groups.** Your [profile](/me/profile) lists the groups you belong to. Access comes through groups, so a colleague in another team may see packages you don't.
+3. **Check your groups.** Your [settings](/settings/access) lists the groups you belong to. Access comes through groups, so a colleague in another team may see packages you don't.
 4. **Ask your admin.** If the data isn't listed anywhere, either nobody has granted it to your group or it hasn't been connected to {{ brand }} yet. Tell your admin which data you need and why. They can grant an existing package to your group, or connect and register a new source.
 
 Every list in {{ brand }} shows only what you have access to. "I can't see it" usually means "not granted to me", not "doesn't exist". The agent follows the same rules and can't query data you haven't been granted.

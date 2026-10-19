@@ -1072,7 +1072,7 @@ a.cowork-plugin-row:hover { border-color: var(--ds-primary); background: var(--d
 
           <details class="aic-preview" aria-label="What this command does">
             <summary><span class="aic-chev">{{ ico.icon('chevron', 16) }}</span> See the command, and what it does</summary>
-            <p class="aic-preview-sub">It saves a login token to a file on this machine (<span class="aic-code">~/.agnes/token</span>){% if home_automode.show %}, then starts Claude{% endif %}. Keep it out of the Claude chat: in your terminal the token goes straight to that file, in a conversation it would stay in the transcript. Step&nbsp;2's script reads the file and stops without it. Tokens are listed and revocable on <a href="/me/profile#tokens">your profile</a>.</p>
+            <p class="aic-preview-sub">It saves a login token to a file on this machine (<span class="aic-code">~/.agnes/token</span>){% if home_automode.show %}, then starts Claude{% endif %}. Keep it out of the Claude chat: in your terminal the token goes straight to that file, in a conversation it would stay in the transcript. Step&nbsp;2's script reads the file and stops without it. Tokens are listed and revocable in <a href="/settings/api">Settings › API &amp; CLI</a>.</p>
 {% if home_automode.show %}
             {# Launch-and-login, mirroring /home's automode branch: the
                pasted script expects an auto-mode session with the `agnes`

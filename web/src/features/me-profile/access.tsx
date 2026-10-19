@@ -117,6 +117,7 @@ export function AccessBody({
   return (
     <IndexSection
       title="Resources"
+      headless
       query={{
         data: query.data?.items,
         isPending: query.isPending,

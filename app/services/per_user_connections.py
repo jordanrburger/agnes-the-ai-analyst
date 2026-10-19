@@ -1,6 +1,6 @@
 """Which per-user MCP connections a person has, and whether each still works.
 
-ONE assembly for two readers. ``/me/connections`` renders it as the cards a
+ONE assembly for two readers. ``/settings/connections`` renders it as the cards a
 person connects, tests and removes their credentials on. ``/agents/schedules``
 reads it to say, BEFORE a run, that a schedule is going to hit a source the
 owner's sign-in to has lapsed — a scheduled run runs as its owner, and an

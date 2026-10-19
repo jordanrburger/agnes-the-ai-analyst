@@ -17,7 +17,7 @@ something is missing, it's usually for one of these reasons:
    [Library](/library) and search for it. Open **Filter** and choose **Not added
    yet** to see things you could add, and use the row's **Add to my agents**
    button to add it to your stack.
-2. **You don't have access yet.** Open your [Profile](/me/profile) (also in
+2. **You don't have access yet.** Open your [Settings](/settings/access) (also in
    the account menu). **Groups** lists the groups you belong to, and
    **Effective access** shows what those groups give you and which group gives
    each item. If the thing you need isn't there, ask an admin to grant it to a
@@ -83,7 +83,7 @@ Claude Code workspace, {{ brand }} warns you at the start of a session when
 your token is about to expire.
 
 Your tokens are listed under **Personal Authentication Tokens** on your
-[Profile](/me/profile#tokens), where you can create new ones and revoke old
+[Settings](/settings/api), where you can create new ones and revoke old
 ones.
 
 ## The CLI is broken or out of date
@@ -261,7 +261,7 @@ connectors and group membership. To get a quick answer:
 - For CLI problems, run `agnes doctor`. It writes a support file
   (`agnes-doctor-<timestamp>.md`) with passwords and tokens removed, which
   you can attach.
-- The **Session & troubleshooting** section of your [Profile](/me/profile)
+- The **Session & troubleshooting** section of your [Settings](/settings/api)
   shows account details an admin may ask for.
 
 ## Tips

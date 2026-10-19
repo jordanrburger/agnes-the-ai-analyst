@@ -49,7 +49,7 @@ the user's scripts with their run buttons.
 
 ## Linking channels
 - **Telegram**: send `/start` to the bot to get a one-time code, then enter it on
-  your profile page (`/me/profile`), which calls `POST /api/telegram/verify`.
+  your profile page (`/settings/notifications`), which calls `POST /api/telegram/verify`.
   `POST /api/telegram/unlink` removes the link; `GET /api/telegram/status` shows it.
 - **Browser / desktop**: automatic while a web session or the desktop app holds
   the `/api/notifications/ws` connection (gateway role; see `docs/architecture.md`).

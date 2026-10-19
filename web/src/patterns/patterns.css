@@ -269,6 +269,7 @@ tr.is-checked:hover,
 }
 
 .detail-page .page-header__title,
+.sidenav-page__main > .index-page .page-header__title,
 .page-header--entity .page-header__title {
   font-size: 28px;
   line-height: 36px;
@@ -279,6 +280,7 @@ tr.is-checked:hover,
 
 @media (max-width: 767px) {
   .detail-page .page-header__title,
+  .sidenav-page__main > .index-page .page-header__title,
   .page-header--entity .page-header__title {
     font-size: 22px;
     line-height: 28px;
@@ -2444,7 +2446,7 @@ tr.is-expired,
   align-items: start;
 }
 .container .sidenav-page {
-  margin-top: calc(-2 * var(--space-4));
+  margin-top: calc(-1 * var(--space-4));
   margin-bottom: calc(-1 * var(--space-4));
 }
 html[data-ui-layout='rail'] .container .sidenav-page {
@@ -2464,6 +2466,11 @@ html[data-ui-layout='rail'] .container .sidenav-page {
   min-width: 0;
   min-height: calc(100vh - var(--app-header-height, 0px));
   padding: calc(2 * var(--space-4)) 0 0 32px;
+}
+.sidenav-page__main > .detail-page,
+.sidenav-page__main > .index-page {
+  width: 100%;
+  max-width: 960px;
 }
 .sidenav-page__footer {
   margin-top: auto;

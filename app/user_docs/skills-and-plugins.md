@@ -74,7 +74,7 @@ your groups get, so if one you expected is missing, ask your admin.
 
 Some connections run on a sign-in shared by your whole workspace. Others run
 on your own: the row says **Sign in needed** until you sign in at
-[My connections](/me/connections), and your agents cannot use that
+[My connections](/settings/connections), and your agents cannot use that
 connection before you do.
 
 ## Building your own

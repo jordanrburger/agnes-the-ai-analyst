@@ -186,7 +186,7 @@ def test_the_first_memory_delivery_after_the_switch_posts_one_inbox_notice(memor
             ]
 
     memory_world.kai._user_memory_members(memory_world.conversation(), agents_repo().get_by_id(agent_id))
-    assert notices() == [("u1", "/me/memories")]
+    assert notices() == [("u1", "/settings/memory")]
     assert agents_repo().get_by_id(agent_id)["memory_auto_notice_at"] is None
 
     memory_world.kai._user_memory_members(memory_world.conversation(), agents_repo().get_by_id(agent_id))

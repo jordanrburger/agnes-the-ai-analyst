@@ -7542,7 +7542,7 @@ Outbound MCP OAuth connect flow (2026-07-30 spec §3, PR 2): `GET
 .../oauth/authorize` (human-only, grant-gated) 302s the caller's browser to
 the upstream authorization server; `GET /api/mcp/oauth-client/callback`
 (deliberately outside the `/api/mcp/sources/*` prefix — see the spec's
-routing note) redeems the code and redirects to `/me/connections`; `DELETE
+routing note) redeems the code and redirects to `/settings/connections`; `DELETE
 .../oauth/connection` drops the caller's stored token. `agnes mcp connect` /
 `agnes mcp disconnect` are the CLI equivalents.
 
@@ -7723,7 +7723,7 @@ Both are session-only (`403` for a personal access token).
 
 Audit actions `phone.enrolment.*`, `phone.number.*`, `phone.pin.*` and
 `phone.call.report` carry the number, never the code or the PIN. No CLI or MCP
-surface in this release; the page is `/me/profile`.
+surface in this release; the page is `/settings/profile`.
 
 - /api/me/phone-numbers
 - /api/me/phone-numbers/{challenge_id}/verify
@@ -7746,7 +7746,7 @@ agent, of voice calls with agents (ahead of the browser language and the
 `PUT /api/me/preferences/language` with `{"language": "cs" | "en" | null}` →
 `200 {"language": ...}`; `null` clears it. Any other value → `422`. Audit
 action `user.language.update` carries the new value. No CLI or MCP surface;
-the page is `/me/profile`.
+the page is `/settings/profile`.
 
 - /api/me/preferences/language
 
@@ -8455,13 +8455,13 @@ reason (`credential_missing`, `protected_in_source`, `session_not_private`,
   302 to Google's consent screen (offline access, PKCE, `login_hint` = your
   email). Without a session it bounces through `/login`. This is the
   `connect_url` a `credential_missing` / `credential_expired` refusal carries.
-  Only `bigquery` in Phase 1 (else 404). Lands on `/me/connections` with
+  Only `bigquery` in Phase 1 (else 404). Lands on `/settings/connections` with
   `connect_error=passthrough_not_enabled` (or `enforcement_unresolvable`) and
   parks nothing when no BigQuery table reads as passthrough; six starts a
   minute per person, counted through the coordination backend
   (`rate_limited`). Optional `next` (a same-origin path, signed into `state`):
   the callback returns there on success and on every failure instead of
-  `/me/connections`; sign-in through a provider other than Google redirects
+  `/settings/connections`; sign-in through a provider other than Google redirects
   here with it.
 - `GET /api/source-credentials/callback` — Google's redirect target
   (`<public URL>/api/source-credentials/callback` must be an authorized
@@ -8471,7 +8471,7 @@ reason (`credential_missing`, `protected_in_source`, `session_not_private`,
   equal your Agnes email (`email_verified` true; domain exact, non-ASCII in
   IDNA form, the part before `@` case-insensitive only when ASCII) and the
   granted scopes to include the BigQuery scope. 303 to
-  `/me/connections?connected=bigquery`, or `?connect_error=<code>` with a fixed
+  `/settings/connections?connected=bigquery`, or `?connect_error=<code>` with a fixed
   code (`state_invalid`, `flow_consumed`, `session_mismatch`,
   `identity_mismatch`, `scope_not_granted`, `public_url_unset`, …); nothing is
   stored on failure.
@@ -9383,7 +9383,7 @@ Each row is the stored schedule (`id`, `name`, `schedule`, `prompt`, `enabled`, 
 
 `attention_total` is the rail badge's number: how many SCHEDULES here have a run still asking (`count_attention_for_owner`, distinct causes — the same predicate `/agent-runs/attention` lists, counted per schedule rather than per run, because one schedule failing nightly against one expired token is one problem). It equals the number of rows with a non-zero `attention_count`, so the number never points at nothing.
 
-Each row also carries `connection_issues`: the caller's per-user MCP connections this schedule's agent reaches that would not pass `enforce_per_user_credential` right now, each `{id, name, auth_kind, kind: expired|not_connected, href}` with `href` the `/me/connections?source=` card that fixes it. An agent on `connections_mode='all'` reports every LAPSED connection (stored, no longer usable); one on `'selected'` reports its declared `connection` scope rows that are unusable, never-connected included. `lapsed_connections` on the envelope is the owner-wide list the rows draw from. Said before the run rather than diagnosed after it: a scheduled run runs as its owner, an expired sign-in is the one unattended failure nobody is present for, and a tool call refused for it need not even fail the run — the agent may answer without that data.
+Each row also carries `connection_issues`: the caller's per-user MCP connections this schedule's agent reaches that would not pass `enforce_per_user_credential` right now, each `{id, name, auth_kind, kind: expired|not_connected, href}` with `href` the `/settings/connections?source=` card that fixes it. An agent on `connections_mode='all'` reports every LAPSED connection (stored, no longer usable); one on `'selected'` reports its declared `connection` scope rows that are unusable, never-connected included. `lapsed_connections` on the envelope is the owner-wide list the rows draw from. Said before the run rather than diagnosed after it: a scheduled run runs as its owner, an expired sign-in is the one unattended failure nobody is present for, and a tool call refused for it need not even fail the run — the agent may answer without that data.
 
 `runs_available` is `false` on an instance whose app-state backend is the frozen DuckDB one: `agent_runs` is Postgres-only (A3), so outcomes cannot be read there. The listing is still served — the schedules are real and still firing, and only their outcomes need Postgres — with every `last_run` `null`. A client uses the flag to tell "nothing has run" from "we cannot see what ran"; without it those two render identically and the honest one is the alarming one.
 

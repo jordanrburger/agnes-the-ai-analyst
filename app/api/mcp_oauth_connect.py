@@ -140,7 +140,7 @@ def _err_redirect(
         return RedirectResponse(
             url=f"/admin/mcp-sources/{quote(source_id)}?connect_error={quote(code)}", status_code=303
         )
-    url = f"/me/connections?connect_error={quote(code)}"
+    url = f"/settings/connections?connect_error={quote(code)}"
     if retry_source_id:
         url += f"&retry={quote(retry_source_id)}"
     return RedirectResponse(url=url, status_code=303)
@@ -406,7 +406,7 @@ async def oauth_connect_callback(
     await discover_after_connect(source_id, user["id"])
     if origin == "admin":
         return RedirectResponse(url=f"/admin/mcp-sources/{quote(source_id)}?connected=1", status_code=303)
-    return RedirectResponse(url=f"/me/connections?connected={quote(source_id)}", status_code=303)
+    return RedirectResponse(url=f"/settings/connections?connected={quote(source_id)}", status_code=303)
 
 
 def _login_return_path(state: str | None) -> str:
@@ -414,10 +414,10 @@ def _login_return_path(state: str | None) -> str:
         try:
             peek = verify_connect_state(state)
         except ConnectStateInvalid:
-            return "/me/connections"
+            return "/settings/connections"
         if peek["origin"] == "admin" and peek["source_id"]:
             return f"/admin/mcp-sources/{quote(peek['source_id'], safe='')}"
-    return "/me/connections"
+    return "/settings/connections"
 
 
 def _return_origin(origin: str, user: dict) -> str:

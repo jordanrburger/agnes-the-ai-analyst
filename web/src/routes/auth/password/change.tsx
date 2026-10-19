@@ -10,7 +10,7 @@ export const Route = createFileRoute('/auth/password/change')({
   component: PasswordChangeRoute,
 })
 
-const PROFILE = { href: '/me/profile', label: 'Back to Profile' }
+const PROFILE = { href: '/settings/profile', label: 'Back to Settings' }
 
 function PasswordChangeRoute() {
   const { api, bootstrap } = Route.useRouteContext()

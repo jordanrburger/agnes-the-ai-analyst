@@ -86,7 +86,7 @@ class SourceCredentialStatus(BaseModel):
 def _err_redirect(code: str) -> RedirectResponse:
     if code not in SOURCE_CONNECT_ERROR_MESSAGES:
         code = "connect_failed"
-    return RedirectResponse(url=f"/me/connections?connect_error={quote(code)}", status_code=303)
+    return RedirectResponse(url=f"/settings/connections?connect_error={quote(code)}", status_code=303)
 
 
 def _audit_refusal(user_id: str, connection: str, reason: str) -> None:
@@ -397,10 +397,10 @@ def _failure(next_path: str, code: str) -> RedirectResponse:
 def connect_source_credential(connection: str, next: str | None = None, user: dict | None = Depends(get_optional_user)):
     """Start connecting your own account for ``connection``: 302 to Google's consent screen.
 
-    A browser navigation (the Connect button on ``/me/connections``, the link
+    A browser navigation (the Connect button on ``/settings/connections``, the link
     in a ``credential_missing`` refusal, or the URL ``agnes sources connect``
     prints). Without a session it bounces through login and returns here.
-    Failures land back on ``/me/connections`` with a fixed banner code.
+    Failures land back on ``/settings/connections`` with a fixed banner code.
     """
     next_path = _safe_next(next)
     if user is None:
@@ -456,13 +456,13 @@ def source_credential_callback(
     """Google redirects the browser here after consent (or refusal).
 
     A landing page, not a JSON API: every outcome is a 303 to
-    ``/me/connections`` — ``?connected=<connection>`` on success, else
+    ``/settings/connections`` — ``?connected=<connection>`` on success, else
     ``?connect_error=<code>``. ``error_description`` is accepted and ignored:
     it is attacker-controllable text on a URL anyone can craft.
     """
     del error_description
     if user is None:
-        return RedirectResponse(url="/login?next=/me/connections", status_code=303)
+        return RedirectResponse(url="/login?next=/settings/connections", status_code=303)
     flows = source_oauth_flows_repo()
     try:
         human = _human(user)
@@ -543,7 +543,7 @@ def source_credential_callback(
 
     if next_path:
         return RedirectResponse(url=next_path, status_code=303)
-    return RedirectResponse(url=f"/me/connections?connected={quote(connection)}", status_code=303)
+    return RedirectResponse(url=f"/settings/connections?connected={quote(connection)}", status_code=303)
 
 
 @router.get("", response_model=list[SourceCredentialStatus])

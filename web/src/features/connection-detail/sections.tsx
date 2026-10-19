@@ -82,7 +82,7 @@ const TOOL_COLUMNS: Column<SourceTool>[] = [
   },
 ]
 
-const SIGN_IN_HREF = '/me/connections'
+const SIGN_IN_HREF = '/settings/connections'
 
 export function headerSignIn(
   source: SourceDetail,

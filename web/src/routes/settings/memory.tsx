@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { createFileRoute } from '@tanstack/react-router'
 import { useMemo, useState } from 'react'
 import { toast } from '../../patterns/toast'
+import { settingsNav, SettingsPending } from '../../features/settings/nav'
 import {
   userMemoryApi,
   type AgentRow,
@@ -31,7 +32,8 @@ const NO_AGENT_TEXT =
 const EMPTY_TEXT =
   'Nothing remembered yet. Notes Agnes suggests in your conversations, and notes you add, appear here.'
 
-export const Route = createFileRoute('/me/memories')({
+export const Route = createFileRoute('/settings/memory')({
+  pendingComponent: SettingsPending,
   component: UserMemoriesRoute,
 })
 
@@ -165,10 +167,12 @@ function UserMemoriesRoute() {
 
   return (
     <IndexPage
+      nav={settingsNav(bootstrap, 'memory')}
       header={{
-        eyebrow: 'Account',
-        title: 'What Agnes remembers about you',
-        subtitle: 'Notes are used at the start of every conversation. Only you can see them.',
+        eyebrow: 'Settings',
+        title: 'Memory',
+        subtitle:
+          'What Agnes remembers about you. Notes are used at the start of every conversation, and only you can see them.',
       }}
       intro={
         agent.data ? (

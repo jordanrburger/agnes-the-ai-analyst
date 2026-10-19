@@ -22,13 +22,7 @@ from fastapi.templating import Jinja2Templates
 from markupsafe import Markup
 from starlette.concurrency import run_in_threadpool
 
-from app.api.me_debug import (
-    _decoded_claims,
-    _last_sync_summary,
-    _read_session_token,
-    _token_fingerprint,
-    require_debug_auth_enabled,
-)
+from app.api.me_debug import require_debug_auth_enabled
 from app.api.semantic_models import readable_semantic_model_rows
 from app.auth.access import is_user_admin, require_admin
 from app.auth.dependencies import _get_db, get_current_user, get_optional_user
@@ -109,7 +103,6 @@ from src.repositories import (
     memory_domains_repo,
     metric_repo,
     news_template_repo,
-    notifications_telegram_repo,
     resource_grants_repo,
     semantic_model_repo,
     store_entities_repo,
@@ -9449,111 +9442,29 @@ async def admin_workspace_prompt_page(request: Request):
     return RedirectResponse(url="/admin/prompts", status_code=308)
 
 
-@router.get(f"{LEGACY_MIRROR_PREFIX}/me/profile", response_class=HTMLResponse, include_in_schema=False)
-@router.get("/me/profile", response_class=HTMLResponse)
-def profile_page(
-    request: Request,
-    user: dict = Depends(get_current_user),
-    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
-):
-    """User profile — self-service view of identity and group memberships.
+def _redirect_keeping_query(request: Request, target: str) -> RedirectResponse:
+    query = request.url.query
+    return RedirectResponse(url=f"{target}?{query}" if query else target, status_code=302)
 
-    Renders the user's account info plus a list of group memberships joined
-    against ``user_groups`` (with the source label so users can tell which
-    were added by an admin, by Google sync, or seeded at deploy).
-    """
-    memberships = user_group_members_repo().list_groups_with_meta_for_user(user["id"])
-    # Project the same chip metadata the /admin/users/{id} page derives:
-    # origin (single source of truth via app.api.access._derive_origin),
-    # plus a display_name that shortens raw Workspace emails for
-    # google_sync rows (`grp_acme_legal@workspace.example.com` → `Legal`). The
-    # Jinja template just renders these without env lookups.
-    from app.api.access import _derive_origin, google_group_display_name
 
-    for m in memberships:
-        m["origin"] = _derive_origin(m)
-        m["display_name"] = google_group_display_name(m["name"], m["origin"])
+@router.get("/settings", response_class=HTMLResponse, include_in_schema=False)
+async def settings_root_redirect(request: Request):
+    return _redirect_keeping_query(request, "/settings/profile")
 
-    # Session-diagnostics context (formerly the /me/debug page). The
-    # troubleshooting section renders the caller's OWN decoded JWT +
-    # Google-sync snapshot — their own data, no debug gate on the read.
-    _SENSITIVE_USER_COLUMNS = ("password_hash", "setup_token", "reset_token")
-    user_record_safe = {k: v for k, v in user.items() if k not in _SENSITIVE_USER_COLUMNS}
-    raw_token = _read_session_token(request)
-    # Double-submit CSRF token for the refetch-groups POST below (F2); the
-    # troubleshooting partial sends it back as the X-CSRF-Token header.
-    csrf_token = _get_or_mint_web_csrf(request)
 
-    from app.auth.elevation import elevation_paused
+@router.get("/me/profile", response_class=HTMLResponse, include_in_schema=False)
+async def me_profile_redirect(request: Request):
+    return _redirect_keeping_query(request, "/settings/profile")
 
-    # Notification channels (moved off the retired /dashboard landing, #896).
-    # Telegram link state is read for real via the backend-aware repo factory
-    # (the dashboard rendered a hardcoded not-linked stub); desktop stays a
-    # static private-beta row until it grows a self-serve link flow.
-    try:
-        _tg_link = notifications_telegram_repo().get_link(user["id"])
-    except Exception:
-        _tg_link = None
-    telegram_status = {"linked": bool(_tg_link)}
-    desktop_status = {"linked": False}
 
-    # Linked external identity (design 2026-08-28) — PG-only feature; on a
-    # DuckDB-backed instance (or any read failure) the row simply reads as
-    # not-linked so the profile never 501s over one aside line.
-    external_identity = None
-    try:
-        from src.repositories import user_external_identities_repo
+@router.get("/me/connections", response_class=HTMLResponse, include_in_schema=False)
+async def me_connections_redirect(request: Request):
+    return _redirect_keeping_query(request, "/settings/connections")
 
-        external_identity = user_external_identities_repo().get_by_user_id(user["id"])
-    except Exception:
-        external_identity = None
 
-    try:
-        from src.voice.config import voice_config
-
-        voice_enabled = voice_config().enabled
-    except Exception:
-        voice_enabled = False
-    preferred_language = None
-    if voice_enabled:
-        try:
-            from src.repositories import user_preferences_repo
-
-            preferred_language = user_preferences_repo().get_language(str(user["id"]))
-        except Exception:
-            preferred_language = None
-
-    ctx = _build_context(
-        request,
-        user=user,
-        memberships=memberships,
-        voice_enabled=voice_enabled,
-        preferred_language=preferred_language,
-        is_admin=is_user_admin(user["id"], conn),
-        # Subject-scoped, not the bare no-argument form (task-13 brief parked
-        # item, aligning with `app.auth_context.build_auth_context`'s own
-        # `elevation_paused(uid)` call): this page always renders the
-        # request's OWN caller (`user` here, never another admin being
-        # viewed), so the subject-scoped and request-scoped answers coincide
-        # today — but naming the subject explicitly is what keeps this
-        # correct if that ever stops being true, per `elevation_paused`'s own
-        # docstring ("the pause is a person pausing THEIR OWN god-mode").
-        elevation_paused=elevation_paused(user["id"]),
-        user_record=user_record_safe,
-        claims=_decoded_claims(raw_token),
-        token_fingerprint=_token_fingerprint(raw_token),
-        sync_summary=_last_sync_summary(user["id"]),
-        telegram_status=telegram_status,
-        desktop_status=desktop_status,
-        external_identity=external_identity,
-        # Display-only — keep original case (no .lower()), unlike the
-        # refetch-groups handler below which lowercases for set comparison.
-        google_group_prefix=os.environ.get("AGNES_GOOGLE_GROUP_PREFIX", "").strip(),
-        csrf_token=csrf_token,
-    )
-    response = templates.TemplateResponse(request, "profile.html", ctx)
-    _set_web_csrf_cookie(response, request, csrf_token)
-    return response
+@router.get("/me/memories", response_class=HTMLResponse, include_in_schema=False)
+async def me_memories_redirect(request: Request):
+    return _redirect_keeping_query(request, "/settings/memory")
 
 
 @router.post("/me/profile/refetch-groups", name="me_profile_refetch_groups")

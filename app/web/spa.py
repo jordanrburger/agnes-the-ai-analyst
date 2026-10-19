@@ -50,6 +50,7 @@ from app.auth.dependencies import (
     is_local_dev_mode,
     require_session_token,
 )
+from app.auth.password_state import has_password
 from app.auth.provider_registry import provider_allowed
 from app.branding import brand_spa_tokens_css, bundled_spa_theme, get_brand, is_operator_brand, spa_theme_tokens_css
 from app.instance_config import (
@@ -1158,6 +1159,7 @@ def build_bootstrap(
     siblings: Mapping[str, list[str]] | None = None,
     can_chat: bool = False,
     chat_return: Mapping[str, str] | None = None,
+    request: Request | None = None,
 ) -> dict[str, Any]:
     user = user or {}
     uid = user.get("id")
@@ -1181,18 +1183,27 @@ def build_bootstrap(
     }
     if chat_return:
         bootstrap["chat_return"] = {"href": chat_return["href"], "label": chat_return["label"]}
+    if uid is not None and route.path.startswith("/settings/"):
+        bootstrap["settings"] = _settings_flags(request, user)
     if route.guard == "artifacts":
         bootstrap["artifacts"] = _artifact_settings()
     if route.guard == "password_change" and uid is not None:
-        bootstrap["password"] = {"has_password": _has_password(str(uid))}
+        bootstrap["password"] = {"has_password": has_password(str(uid))}
     return bootstrap
 
 
-def _has_password(user_id: str) -> bool:
-    from src.repositories import users_repo
+def _settings_flags(request: Request | None, user: dict[str, Any]) -> dict[str, bool]:
+    def safe(check: Callable[[], bool]) -> bool:
+        try:
+            return bool(check())
+        except Exception:
+            return False
 
-    row = users_repo().get_by_id(user_id) or {}
-    return bool(row.get("password_hash")) and not _sso_forced(str(row.get("email") or ""))
+    return {
+        "memory": safe(lambda: _chat_user_memory_available() and _user_memory_page_visible(user)),
+        "watches": safe(_artifacts_available),
+        "personal_agent": safe(lambda: request is not None and _personal_agent_available(request, user)),
+    }
 
 
 def _artifact_settings() -> dict[str, Any]:
@@ -1268,6 +1279,7 @@ def render_shell(request: Request, user: dict | None, route: SpaRoute, routes: l
                 siblings,
                 can_chat=bool(ctx.get("can_chat")),
                 chat_return=ctx.get("chat_return"),
+                request=request,
             )
         ),
         spa_asset_tags=asset_tags(None if serving_from_dev else read_manifest(), dev_server),

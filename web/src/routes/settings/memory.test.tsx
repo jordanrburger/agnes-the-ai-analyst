@@ -7,7 +7,7 @@ import { createApiClient } from '../../api/client'
 import type { Bootstrap } from '../../bootstrap'
 import { createAppRouter } from '../../router'
 
-const PAGE = '/me/memories'
+const PAGE = '/settings/memory'
 const AGENTS = '/api/v1/agents'
 const AGENT = '/api/v1/agents/a1'
 const MEMORIES = '/api/v1/agents/a1/memories'
@@ -142,12 +142,7 @@ const THREE = [
 describe('UserMemoriesPage', () => {
   it('renders the three groups from one list with their actions', async () => {
     mount({ rows: THREE })
-    expect(
-      await screen.findByRole('heading', { name: 'What Agnes remembers about you' }),
-    ).toBeInTheDocument()
-    expect(
-      screen.getByText('Notes are used at the start of every conversation. Only you can see them.'),
-    ).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { name: 'Memory' })).toBeInTheDocument()
 
     const waiting = await group('Waiting for you')
     expect(await waiting.findByText('Prefers weekly summaries')).toBeInTheDocument()

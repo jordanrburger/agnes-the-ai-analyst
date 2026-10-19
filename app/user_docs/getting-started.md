@@ -175,13 +175,15 @@ are typing):
 
 Your account menu (your name or picture) holds your personal pages:
 
-- [Profile](/me/profile) — your details, the groups you belong to, and your
-  access tokens for connecting other tools. Your display name — the name
-  other people see next to your work — is edited there, or from the
-  terminal with `agnes auth set-name "Your Name"`. Your email address stays
-  the same, and signing in again does not undo the change.
-- [My connections](/me/connections) — your own connections to data sources
-  and tools.
+- [Settings](/settings/profile) — one place for everything personal: your
+  profile (details and your display name, the name other people see next to
+  your work, also editable from the terminal with `agnes auth set-name "Your
+  Name"`; your email address stays the same, and signing in again does not
+  undo the change), notifications, connections, what {{ brand }} remembers,
+  the groups you belong to and your effective access, and the access tokens
+  for connecting other tools.
+- [My connections](/settings/connections) — your own connections to data sources
+  and tools, also under Settings.
 - [Activity center](/me/activity) — your recent sessions, usage and data
   access. A model {{ brand }} has no price for (for example a Codex model) shows
   its cost as "unknown (no price table)", and a total that includes one reads

@@ -47,6 +47,13 @@ export const BootstrapSchema = z.object({
     })
     .optional(),
   password: z.object({ has_password: z.boolean() }).optional(),
+  settings: z
+    .object({
+      memory: z.boolean(),
+      watches: z.boolean(),
+      personal_agent: z.boolean(),
+    })
+    .optional(),
 })
 
 export type Bootstrap = z.infer<typeof BootstrapSchema>

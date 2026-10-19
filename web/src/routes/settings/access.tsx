@@ -1,0 +1,42 @@
+import { useQuery } from '@tanstack/react-query'
+import { createFileRoute } from '@tanstack/react-router'
+import { useEffect } from 'react'
+import { ApiError } from '../../api/errors'
+import { meProfileApi, profileKeys } from '../../features/me-profile/api'
+import { accessSections } from '../../features/me-profile/sections'
+import { settingsNav, SettingsPending } from '../../features/settings/nav'
+import { DetailPage } from '../../patterns'
+
+export const Route = createFileRoute('/settings/access')({
+  pendingComponent: SettingsPending,
+  component: SettingsAccessRoute,
+})
+
+function SettingsAccessRoute() {
+  const { api: client, bootstrap } = Route.useRouteContext()
+  const api = meProfileApi(client)
+  const brand = bootstrap.instance.brand_short || bootstrap.instance.brand
+  const query = useQuery({ queryKey: profileKeys.profile, queryFn: api.profile })
+  const access = useQuery({ queryKey: profileKeys.access, queryFn: api.effectiveAccess })
+
+  useEffect(() => {
+    document.title = `Access — ${bootstrap.instance.name}`
+  }, [bootstrap.instance.name])
+
+  return (
+    <DetailPage
+      wide
+      nav={settingsNav(bootstrap, 'access')}
+      query={query}
+      loading="Loading your access…"
+      failed="Your access could not be loaded. Reload to try again."
+      notFound={query.error instanceof ApiError && query.error.status === 404}
+      header={() => ({
+        eyebrow: 'Settings',
+        title: 'Access',
+        subtitle: `What you can reach in ${brand}, and why.`,
+      })}
+      sections={(profile) => accessSections({ profile, api, brand, access })}
+    />
+  )
+}

@@ -19,6 +19,7 @@ import {
 } from './IndexBody'
 import { usePaneHost } from './PaneHost'
 import { PageHeader, type PageHeaderProps } from './PageHeader'
+import { withSideNav } from './SideNavPage'
 import { matchesAllTerms } from './quickFilter'
 import type { ViewState } from './StateView'
 import { FlatBody, FlatDisplay, isKindGrouping, orderingCompare, type FlatList } from './sharedFlat'
@@ -83,6 +84,9 @@ interface IndexPageBase {
   intro?: ReactNode
   /** A page-level strip above the list(s) — e.g. a `Note` warning. */
   notice?: ReactNode
+  /** A secondary sidebar of sibling pages (`SideNav`): the page renders
+      inside `SideNavPage` beside it. */
+  nav?: ReactNode
   children?: ReactNode // dialogs (ConfirmAction, the page's edit dialog) and toasts
 }
 
@@ -248,12 +252,14 @@ function SharedToolbarRow({ toolbar }: { toolbar: SharedToolbar }) {
     or the ready rows. Sections mode stacks titled `IndexSection`s under one
     header, for pages that inventory more than one kind of thing. */
 export function IndexPage<T>(props: IndexPageProps<T>) {
-  const { header, tabs, views, primaryAction, secondaryAction, intro, notice, children } = props
+  const { header, tabs, views, primaryAction, secondaryAction, intro, notice, nav, children } =
+    props
   const host = usePaneHost()
   const primary =
     header.primaryAction ??
     (primaryAction ? <PrimaryActionButton action={primaryAction} /> : undefined)
-  return (
+  return withSideNav(
+    nav,
     <>
       <div className="index-page" data-in-pane={host ? '' : undefined}>
         <PageHeader
@@ -280,7 +286,7 @@ export function IndexPage<T>(props: IndexPageProps<T>) {
         )}
       </div>
       {children}
-    </>
+    </>,
   )
 }
 

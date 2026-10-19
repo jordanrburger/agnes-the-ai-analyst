@@ -287,6 +287,7 @@ export function TokensBody({
       {revealed ? <RevealPanel token={revealed} onHide={() => setRevealed(null)} /> : null}
       <IndexSection
         title="Tokens"
+        headless
         query={{
           data: sorted,
           isPending: query.isPending,
