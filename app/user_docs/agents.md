@@ -199,6 +199,16 @@ can also call an agent. See [Calling an agent](/documentation/voice-calls).
   cadence counts from the edit, so it never fires a catch-up run), and
   **Run now** tests it once without moving its next run.
 
+- **Ask your agent for one:** in a web chat with your own agent, say what
+  you want and when, for example "warn me every working day at 9:00". The
+  agent writes a proposal in your time zone and gives you a link. Open it to
+  see the exact cadence, the next run times and the full prompt, then press
+  **Create schedule**, or **Decline**. Nothing is scheduled until you press
+  Create, only you can do it, and a proposal expires after a day. The agent
+  must be ready (not a draft or paused), and proposals work in a web chat
+  only, not in Slack or Teams. Your time zone is the one in your personal
+  agent settings, else the instance default.
+
 **When a schedule needs you.** A scheduled run that failed, asked a question
 or had a tool call refused while nobody was watching adds to the count beside
 [Agents](/agents). On [Agents](/agents), **Needs you** lists the agents with

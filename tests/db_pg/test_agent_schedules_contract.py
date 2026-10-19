@@ -97,6 +97,15 @@ def test_count_for_agent(repo):
     assert repo.count_for_agent("a2") == 1
 
 
+def test_create_within_cap_stops_at_the_cap_and_at_a_taken_name(repo):
+    fields = {"agent_id": "a1", "schedule": "daily 07:00", "prompt": "p"}
+    assert repo.create_within_cap(2, id="s1", name="one", **fields) == "created"
+    assert repo.create_within_cap(2, id="s2", name="one", **fields) == "name_taken"
+    assert repo.create_within_cap(2, id="s3", name="two", **fields) == "created"
+    assert repo.create_within_cap(2, id="s4", name="three", **fields) == "limit"
+    assert repo.count_for_agent("a1") == 2
+
+
 def test_list_enabled_spans_agents_and_excludes_disabled(repo):
     repo.create(id="s1", agent_id="a1", name="morning", schedule="daily 07:00", prompt="p", enabled=True)
     repo.create(id="s2", agent_id="a1", name="evening", schedule="daily 18:00", prompt="p", enabled=False)

@@ -10,7 +10,9 @@ Two surfaces, one router (``prefix="/api/v1/agents"``):
   ``app/api/agent_webhooks.py``): ``require_session_token`` rejects every
   PAT flavor (plain and agent PATs alike) — a schedule is a standing config
   an owner sets up once, not something an agent tool call should be able to
-  grant itself unattended runs through.
+  grant itself unattended runs through. An agent may only PROPOSE one
+  (``app/api/agent_schedule_proposals.py``); the schedule exists once its
+  owner confirms the proposal in a browser.
 - ``POST /run-due`` — the admin/scheduler-driven sweep. Modeled on
   ``POST /api/scripts/run-due`` (``app/api/scripts.py``): walk every
   enabled row (any owner), evaluate due-ness with
@@ -199,6 +201,15 @@ def _validate_response_format(response_format: dict[str, Any] | None) -> dict[st
     return response_format
 
 
+def validate_schedule_terms(name: str, schedule: str, prompt: str, timezone: str | None) -> dict[str, Any]:
+    return {
+        "name": _validate_name(name),
+        "schedule": _validate_schedule(schedule),
+        "prompt": _validate_prompt(prompt),
+        "timezone": _validate_timezone(timezone),
+    }
+
+
 class CreateScheduleRequest(BaseModel):
     name: str
     schedule: str
@@ -300,34 +311,31 @@ async def create_schedule(
     agent = _load_agent_by_slug(slug, user)
     repo = agent_schedules_repo()
 
-    if repo.count_for_agent(agent["id"]) >= MAX_SCHEDULES_PER_AGENT:
-        raise _err(
-            400,
-            "schedule_limit",
-            f"agent already has the maximum of {MAX_SCHEDULES_PER_AGENT} schedules",
-        )
-
-    name = _validate_name(payload.name)
-    schedule = _validate_schedule(payload.schedule)
-    prompt = _validate_prompt(payload.prompt)
+    terms = validate_schedule_terms(payload.name, payload.schedule, payload.prompt, payload.timezone)
+    name, timezone = terms["name"], terms["timezone"]
     response_format = _validate_response_format(payload.response_format)
-    timezone = _validate_timezone(payload.timezone)
-
-    if repo.get_by_name(agent["id"], name) is not None:
-        raise _err(409, "schedule_name_taken", f"schedule name '{name}' is already in use for this agent")
 
     schedule_id = str(uuid.uuid4())
     try:
-        repo.create(
+        outcome = repo.create_within_cap(
+            MAX_SCHEDULES_PER_AGENT,
             id=schedule_id,
             agent_id=agent["id"],
             name=name,
-            schedule=schedule,
-            prompt=prompt,
+            schedule=terms["schedule"],
+            prompt=terms["prompt"],
             enabled=payload.enabled,
             response_format=response_format,
             timezone=timezone,
         )
+        if outcome == "limit":
+            raise _err(
+                400,
+                "schedule_limit",
+                f"agent already has the maximum of {MAX_SCHEDULES_PER_AGENT} schedules",
+            )
+        if outcome == "name_taken":
+            raise _err(409, "schedule_name_taken", f"schedule name '{name}' is already in use for this agent")
     except (duckdb.ConstraintException, sa_exc.IntegrityError):
         # Race backstop — see `tests/db_pg/test_agent_schedules_contract.py
         # ::test_unique_name_per_agent_enforced_at_the_db_layer`.

@@ -26,6 +26,62 @@ from sqlalchemy.engine import Engine
 _UPDATABLE = frozenset({"name", "schedule", "prompt", "enabled", "response_format", "timezone"})
 
 
+def schedules_lock_key(agent_id: str) -> str:
+    return f"agent-schedules:{agent_id}"
+
+
+def insert_within_cap_on(
+    conn: Any,
+    cap: int,
+    *,
+    id: str,
+    agent_id: str,
+    name: str,
+    schedule: str,
+    prompt: str,
+    enabled: bool = True,
+    response_format: Optional[Dict[str, Any]] = None,
+    timezone: Optional[str] = None,
+) -> str:
+    conn.execute(sa.text("SELECT pg_advisory_xact_lock(hashtext(:k))"), {"k": schedules_lock_key(agent_id)})
+    count = conn.execute(
+        sa.text("SELECT COUNT(*) FROM agent_schedules WHERE agent_id = :agent_id"), {"agent_id": agent_id}
+    ).scalar_one()
+    if int(count) >= cap:
+        return "limit"
+    taken = conn.execute(
+        sa.text("SELECT 1 FROM agent_schedules WHERE agent_id = :agent_id AND name = :name"),
+        {"agent_id": agent_id, "name": name},
+    ).first()
+    if taken is not None:
+        return "name_taken"
+    now = datetime.now(UTC)
+    conn.execute(
+        sa.text(
+            """
+            INSERT INTO agent_schedules
+              (id, agent_id, name, schedule, prompt, enabled, response_format, timezone,
+               last_run_at, created_at, updated_at)
+            VALUES
+              (:id, :agent_id, :name, :schedule, :prompt, :enabled,
+               CAST(:response_format AS JSON), :timezone, :now, :now, :now)
+            """
+        ),
+        {
+            "id": id,
+            "agent_id": agent_id,
+            "name": name,
+            "schedule": schedule,
+            "prompt": prompt,
+            "enabled": enabled,
+            "response_format": json.dumps(response_format) if response_format is not None else None,
+            "timezone": timezone,
+            "now": now,
+        },
+    )
+    return "created"
+
+
 def _decode(row: Any) -> Optional[Dict[str, Any]]:
     if row is None:
         return None
@@ -89,6 +145,10 @@ class AgentSchedulesPgRepository:
                     "updated_at": now,
                 },
             )
+
+    def create_within_cap(self, cap: int, **fields: Any) -> str:
+        with self._engine.begin() as conn:
+            return insert_within_cap_on(conn, cap, **fields)
 
     def get(self, id: str) -> Optional[Dict[str, Any]]:
         with self._engine.connect() as conn:

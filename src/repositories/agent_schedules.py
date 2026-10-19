@@ -95,6 +95,14 @@ class AgentSchedulesRepository:
             [id, agent_id, name, schedule, prompt, enabled, now, now, now],
         )
 
+    def create_within_cap(self, cap: int, **fields: Any) -> str:
+        if self.count_for_agent(fields["agent_id"]) >= cap:
+            return "limit"
+        if self.get_by_name(fields["agent_id"], fields["name"]) is not None:
+            return "name_taken"
+        self.create(**fields)
+        return "created"
+
     def get(self, id: str) -> Optional[Dict[str, Any]]:
         row = self.conn.execute("SELECT * FROM agent_schedules WHERE id = ?", [id]).fetchone()
         return self._row_to_dict(row)

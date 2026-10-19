@@ -302,6 +302,40 @@ class AgentSchedule(Base):
     __table_args__ = (UniqueConstraint("agent_id", "name", name="uq_agent_schedules_agent_name"),)
 
 
+class AgentScheduleProposal(Base):
+    """A recurring run an agent proposed in a live owner chat (``agent_schedule_proposals``).
+
+    Inert until the owner presses Create on the confirmation page: the row
+    records the exact terms (cadence, frozen time zone, prompt) and nothing
+    else. PG-only under the A3 ratchet
+    (``migrations/versions/0366_agent_schedule_proposals.py``)."""
+
+    __tablename__ = "agent_schedule_proposals"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    agent_id: Mapped[str] = mapped_column(String, nullable=False)
+    owner_user_id: Mapped[str] = mapped_column(String, nullable=False)
+    session_id: Mapped[str] = mapped_column(String, nullable=False)
+    name: Mapped[str] = mapped_column(String, nullable=False)
+    schedule: Mapped[str] = mapped_column(String, nullable=False)
+    timezone: Mapped[str] = mapped_column(String, nullable=False)
+    prompt: Mapped[str] = mapped_column(Text, nullable=False)
+    status: Mapped[str] = mapped_column(String, server_default=text("'pending'"), nullable=False)
+    schedule_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=text("CURRENT_TIMESTAMP"), nullable=False
+    )
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+    __table_args__ = (
+        CheckConstraint(
+            "status IN ('pending', 'created', 'declined', 'expired')", name="ck_agent_schedule_proposals_status"
+        ),
+        Index("ix_agent_schedule_proposals_agent_owner", "agent_id", "owner_user_id", "status"),
+    )
+
+
 class AgentRun(Base):
     """One agent execution, whatever triggered it (``agent_runs``).
 

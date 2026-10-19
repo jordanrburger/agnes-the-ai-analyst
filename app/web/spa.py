@@ -686,6 +686,16 @@ def _decision_request_readable(request_id: str, user: dict[str, Any]) -> bool:
     return True
 
 
+def _schedule_proposal_owned(proposal_id: str, user: dict[str, Any]) -> bool:
+    from src.repositories import RequiresPostgresBackend, agent_schedule_proposals_repo
+
+    try:
+        row = agent_schedule_proposals_repo().get(proposal_id)
+    except RequiresPostgresBackend:
+        return False
+    return row is not None and str(row["owner_user_id"]) == str(user["id"])
+
+
 def _semantic_object_exists(slug: str, object_id: str, user: dict[str, Any], query: Mapping[str, str]) -> bool:
     from contextlib import contextmanager
 
@@ -765,6 +775,7 @@ ENTITIES: dict[str, EntityLookup] = {
         splat_exists=_company_decision_readable,
     ),
     "decision_request": EntityLookup(exists=_decision_request_readable, not_found="request_not_found"),
+    "schedule_proposal": EntityLookup(exists=_schedule_proposal_owned, not_found="proposal_not_found"),
     "data_app": EntityLookup(exists=_data_app_exists, not_found="data_app_not_found", denied=_data_app_denied),
     "chat_channel": EntityLookup(exists=_chat_channel_member, not_found="channel_not_found"),
     "doc_page": EntityLookup(exists=_doc_page_exists, not_found="Documentation page not found"),

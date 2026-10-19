@@ -1630,6 +1630,16 @@ CATALOG: dict[str, AuditEvent] = {
     "agent_schedules.create": AuditEvent(
         "agent_schedules.create", "mutation", "A scheduled agent invocation was created."
     ),
+    "agent_schedule_proposals.create": AuditEvent(
+        "agent_schedule_proposals.create",
+        "mutation",
+        "An agent proposed a recurring run in its owner's live chat; nothing is scheduled until the owner confirms it.",
+    ),
+    "agent_schedule_proposals.decline": AuditEvent(
+        "agent_schedule_proposals.decline",
+        "mutation",
+        "An owner declined a recurring run their agent had proposed.",
+    ),
     # Inbound agent triggers (autonomous-coding-agents design §C). Params
     # carry ids, verifier kind, event type and delivery id — never the
     # payload, the rendered prompt, or the secret.

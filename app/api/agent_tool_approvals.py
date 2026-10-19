@@ -125,7 +125,11 @@ def _approvable_foundation_names(engine: bool) -> list[str]:
     from app.api.mcp.foundation_tools import ADMIN_TOOL_NAMES, feature_hidden_tool_names
 
     hidden = feature_hidden_tool_names()
-    return sorted(n for n in ta.approvable_agnes_tool_names(engine) if n not in ADMIN_TOOL_NAMES and n not in hidden)
+    return sorted(
+        n
+        for n in ta.approvable_agnes_tool_names(engine)
+        if n not in ADMIN_TOOL_NAMES and n not in hidden and n not in ta.AUTO_ALLOWED_TOOL_NAMES
+    )
 
 
 def _available(agent: dict[str, Any], engine: bool) -> list[dict[str, Any]]:
