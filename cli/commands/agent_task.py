@@ -1,14 +1,3 @@
-"""`agnes agent task` — the tasks an agent keeps for its owner.
-
-Thin wrapper over ``app/api/agent_tasks.py``:
-
-  - ``list <agent>``    -> ``GET  /api/v1/agents/{agent}/tasks``
-  - ``cancel <task>``   -> ``POST /api/v1/agent-tasks/{task}/cancel``
-  - ``retry <task>``    -> ``POST /api/v1/agent-tasks/{task}/retry``
-
-Needs the owner's own sign-in or personal access token; an agent's own token is refused.
-"""
-
 from __future__ import annotations
 
 import json

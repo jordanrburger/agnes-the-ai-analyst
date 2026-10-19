@@ -413,12 +413,17 @@ class AgentTasksPgRepository:
             rows = (
                 conn.execute(
                     sa.text(
-                        f"SELECT {_COLUMNS} FROM agent_tasks t WHERE t.state = 'queued' AND t.next_attempt_at <= :now "
+                        "SELECT * FROM (SELECT DISTINCT ON (t.agent_id) "
+                        f"{_COLUMNS} FROM agent_tasks t WHERE t.state = 'queued' AND t.next_attempt_at <= :now "
                         "AND NOT EXISTS (SELECT 1 FROM agent_tasks x WHERE x.agent_id = t.agent_id AND x.state = 'running') "
                         "AND NOT EXISTS (SELECT 1 FROM agent_pauses p WHERE p.agent_id = t.agent_id) "
                         "AND NOT EXISTS (SELECT 1 FROM agent_task_runs tr JOIN agent_runs ar ON ar.id = tr.run_id "
                         f"WHERE ar.agent_id = t.agent_id AND ar.status IN {_ACTIVE_RUN_STATUSES}) "
-                        "ORDER BY t.next_attempt_at, t.created_at, t.id LIMIT :n"
+                        "AND EXISTS (SELECT 1 FROM agents a WHERE a.id = t.agent_id AND a.deleted_at IS NULL "
+                        "AND COALESCE(a.status, '') <> 'draft') "
+                        "AND EXISTS (SELECT 1 FROM users u WHERE u.id = t.owner_user_id AND u.active) "
+                        "ORDER BY t.agent_id, t.next_attempt_at, t.created_at, t.id) due "
+                        "ORDER BY due.next_attempt_at, due.created_at, due.id LIMIT :n"
                     ),
                     {"now": now, "n": int(limit)},
                 )

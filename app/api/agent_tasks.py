@@ -60,7 +60,7 @@ class TaskListOut(BaseModel):
 
 
 class ContinueTaskBody(BaseModel):
-    subject_id: str = Field(min_length=1, max_length=400)
+    subject_id: str = Field(min_length=1, max_length=200)
     label: str = Field(default="", max_length=400)
 
 

@@ -253,7 +253,7 @@ def card_item(
         "report_kind": report_kind,
         "headline": headline,
         "summary": row.get("summary"),
-        "body": None if task is not None else body,
+        "body": body,
         "task": task_link(task),
         "started_at": row["started_at"].isoformat() if row.get("started_at") else None,
         "finished_at": row["finished_at"].isoformat() if row.get("finished_at") else None,

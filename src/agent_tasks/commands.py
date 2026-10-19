@@ -168,9 +168,11 @@ def continue_task(*, run_id: str, caller_user_id: str, subject_id: str, label: s
     from app.chat.agent_conversations import max_open_topics, new_thread_session_id, normalize_topic_title
     from src.repositories.agent_conversations_pg import TopicLimitReached
 
-    subject = _clean(subject_id, SUBJECT_MAX_CHARS)
+    subject = str(subject_id or "").strip()
     if not subject:
         raise TaskRefusal(422, "task_subject_required")
+    if len(subject) > SUBJECT_MAX_CHARS or not subject.isprintable():
+        raise TaskRefusal(422, "task_subject_invalid")
     title = _clean(label, LABEL_MAX_CHARS) or subject
     run = _run_for_tool(run_id, caller_user_id)
     agent_id = str(run["agent_id"])

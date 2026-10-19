@@ -387,3 +387,38 @@ def test_the_switch_off_refuses_new_tasks_but_the_owner_can_still_cancel(world):
         _continue(_open_run(world), subject="customer:3")
     assert refused.value.code == "autonomous_agent_disabled"
     assert world.client.post(f"/api/v1/agent-tasks/{task_id}/cancel", headers=world.owner).status_code == 200
+
+
+def test_an_oversized_subject_is_refused_and_never_truncated_into_another_subject(world):
+    from src.agent_tasks.commands import TaskRefusal
+
+    run_id = _open_run(world)
+    for subject in ("a" * 201, "bad\u0007id"):
+        with pytest.raises(TaskRefusal) as refused:
+            _continue(run_id, subject=subject)
+        assert refused.value.code == "task_subject_invalid"
+
+    longest = _continue(run_id, subject="s" * 200)
+    assert longest["subject_id"] == "s" * 200
+
+
+def test_undispatchable_agents_and_a_crowd_of_tasks_do_not_starve_the_others(world):
+    from src.repositories import agent_tasks_repo, agents_repo
+
+    draft_id = str(uuid.uuid4())
+    agents_repo().create(id=draft_id, owner_user_id=OWNER_ID, name="Draft", slug="draft", status="draft")
+    for index in range(3):
+        with world.engine.begin() as conn:
+            for agent_id, subject in ((draft_id, f"d{index}"), (world.agent_id, f"c{index}")):
+                conn.execute(
+                    sa.text(
+                        "INSERT INTO agent_tasks (id, agent_id, owner_user_id, subject_id, subject_label, "
+                        "topic_session_id, state, origin_prompt, next_attempt_at) "
+                        "VALUES (:id, :a, :o, :s, :s, 'topic', 'queued', 'p', now() - interval '1 hour')"
+                    ),
+                    {"id": f"task_{uuid.uuid4().hex[:12]}", "a": agent_id, "o": OWNER_ID, "s": subject},
+                )
+
+    due = agent_tasks_repo().dispatch_candidates(50, now=datetime.now(UTC))
+
+    assert [t["agent_id"] for t in due if t["agent_id"] in (draft_id, world.agent_id)] == [world.agent_id]
