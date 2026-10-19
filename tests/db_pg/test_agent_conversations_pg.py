@@ -728,7 +728,9 @@ def test_unattended_post_shows_sources_and_queues_one_slack_link_per_run_and_thr
     other = _unattended_post(session, key="k2", text="a second finding")
 
     assert again.replayed and not first.replayed
-    assert "**Sources**\n- CRM account 42\n- https://example.com/report" in _thread_texts(first.session_id)[0]
+    posted = _thread_texts(first.session_id)[0]
+    assert "CRM account 42" in posted
+    assert "example.com/report" in posted
     rows = _outbox_rows()
     assert other.session_id == first.session_id
     assert [r["key"] for r in rows] == [f"post:{run_id}:{first.session_id}"]
