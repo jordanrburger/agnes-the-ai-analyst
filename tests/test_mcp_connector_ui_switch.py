@@ -119,11 +119,11 @@ class TestNavEntriesHiddenOnBothContextBuilders:
         c = seeded_app["client"]
         token = seeded_app["analyst_token"]
 
-        body = c.get("/me/connections", headers=_auth(token)).text
+        body = c.get("/settings/connections", headers=_auth(token)).text
         assert '"href": "/mcp-connect"' in body
 
         monkeypatch.setattr("app.web.router.get_mcp_connector_ui_enabled", lambda: False)
-        body = c.get("/me/connections", headers=_auth(token)).text
+        body = c.get("/settings/connections", headers=_auth(token)).text
         assert '"href": "/mcp-connect"' not in body
 
 

@@ -443,7 +443,7 @@ offers **Save for me** and **Suggest for everyone**. Suggest for everyone calls
 transaction writes the signal with `confirmed_by_user = true`, `capture_id` =
 the note id and the note's own session and turn, and moves the note to the
 status `suggested` (`archived_at` set). `suggested` is a code-only value:
-`status` has no CHECK constraint, `/me/memories` shows only `pending`,
+`status` has no CHECK constraint, `/settings/memory` shows only `pending`,
 `active` and `archived`, and materialisation reads only `active`, so a
 suggested note leaves the person's own notebook and is used nowhere until a
 reviewer approves the proposal. A second suggest for the same note answers

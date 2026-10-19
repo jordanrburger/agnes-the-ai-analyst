@@ -98,8 +98,8 @@ keeps trying.
 Open the account menu on the agents list and choose **Sign out**. The app
 asks the server to revoke its token and removes it from the iPhone either way.
 If the server could not confirm the revocation, the app tells you; revoke the
-token yourself on [your profile](/me/profile#tokens), under **Personal
-Authentication Tokens**.
+token yourself on [Settings › API & CLI](/settings/api), under **Personal
+access tokens**.
 
 ## If something does not work
 

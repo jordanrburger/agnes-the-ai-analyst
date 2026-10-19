@@ -1535,7 +1535,7 @@ function _toolsNoteLines(snapshot) {
 
 const _TOOLS_NOTE_DISMISSED_KEY = "agnes-chat-tools-note-dismissed";
 const _TOOLS_NOTE_DISMISSED_MAX = 200;
-const _CONNECTIONS_HREF = "/me/connections";
+const _CONNECTIONS_HREF = "/settings/connections";
 
 function _toolsNoteDismissedIds() {
   try {
@@ -4618,7 +4618,7 @@ function _renderUserNote(el, note) {
       _appendUserNoteFlags(main, note, "");
       const all = document.createElement("a");
       all.className = "cloud-chat-note-link";
-      all.setAttribute("href", "/me/memories");
+      all.setAttribute("href", "/settings/memory");
       all.textContent = "See all notes";
       main.appendChild(all);
     }
@@ -15272,7 +15272,7 @@ function _buildToolCard({ tool, args, status, state, result, isError, approval }
   return wrap;
 }
 
-const _NOT_CONNECTED_RE = /You are not connected to '([^']+)'\..*?\/me\/connections\?source=([A-Za-z0-9_.:-]+)/;
+const _NOT_CONNECTED_RE = /You are not connected to '([^']+)'\..*?\/(?:settings|me)\/connections\?source=([A-Za-z0-9_.:-]+)/;
 
 function _notConnectedTarget(result) {
   const text = _unwrapMcpEnvelope(result);

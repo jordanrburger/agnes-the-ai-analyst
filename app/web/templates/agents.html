@@ -1967,7 +1967,7 @@
       return attachedRow({ id: id, attr: 'data-ag-conn', name: 'A connection you can’t see', state: 'Not available',
         desc: 'It was removed, or it’s no longer shared with you, so the agent can’t use it. Remove it, or ask an admin to share it again.' });
     }
-    var href = src.auth_kind === 'oauth' ? '/api/mcp/sources/' + encodeURIComponent(src.id) + '/oauth/authorize' : '/me/connections';
+    var href = src.auth_kind === 'oauth' ? '/api/mcp/sources/' + encodeURIComponent(src.id) + '/oauth/authorize' : '/settings/connections';
     if (!src.has_secret) {
       var expired = !!src.stored;
       return attachedRow({ id: id, attr: 'data-ag-conn', name: src.name || id,

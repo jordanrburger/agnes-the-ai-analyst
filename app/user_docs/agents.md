@@ -537,7 +537,7 @@ carrying it into every future run.
 
 Your default agent is the exception: its notebook holds what the chat
 remembers about you, and it saves automatically unless you choose otherwise
-on [What Agnes remembers about you](/me/memories). See
+on [Settings › Memory](/settings/memory). See
 [What the chat remembers about you](/documentation/chat-memory).
 
 **Who a note reaches.** Every note records whose run wrote it.
@@ -590,7 +590,7 @@ goes with it, including one saved automatically. Conversations
 with your own default chat are not affected, a Slack channel thread teaches the
 agent nothing, and an agent whose mode is `off` keeps nothing.
 
-Other agents have no memory page yet (your default agent's notes are on What Agnes remembers about you): you review them, and see the current mode
+Other agents have no memory page yet (your default agent's notes are on Settings › Memory): you review them, and see the current mode
 (`agnes agent show <slug>`), with the CLI commands below. The listing shows who
 wrote each note and whether it is shared. The mode itself is changed through
 the agent API (`memory_write_mode`).
@@ -867,7 +867,7 @@ Numbers and `true`/`false` keep their type; anything else is text. Argument
 names must be ones the tool publishes. A tool or argument value outside the
 policy is not offered and is refused when the agent tries it. An action runs
 with the account of the person who started it, so that person has to have
-connected the service under My connections first; you are asked to connect or
+connected the service under Settings › Connections first; you are asked to connect or
 reconnect it if not. This needs the Postgres backend.
 
 ## Handing a request to another agent

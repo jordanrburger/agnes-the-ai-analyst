@@ -67,7 +67,7 @@ def test_get_logout_page_does_not_clear_the_session_cookie(seeded_app):
     )
 
     # The session is still live afterwards.
-    r2 = c.get("/me/profile", cookies=_cookies(seeded_app), follow_redirects=False)
+    r2 = c.get("/settings/profile", cookies=_cookies(seeded_app), follow_redirects=False)
     assert r2.status_code == 200
 
 
@@ -101,7 +101,7 @@ def test_post_logout_csrf_failure_does_not_clear_the_cookie(seeded_app):
     assert "access_token" not in r.headers.get("set-cookie", "")
 
     # The session is still live: the same cookie still authenticates.
-    r2 = c.get("/me/profile", cookies=_cookies(seeded_app), follow_redirects=False)
+    r2 = c.get("/settings/profile", cookies=_cookies(seeded_app), follow_redirects=False)
     assert r2.status_code == 200
 
 

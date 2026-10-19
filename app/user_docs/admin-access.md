@@ -204,7 +204,7 @@ only through the grants of your other groups.
   on their own.
 - **Keep Admin small.** Admins bypass every grant and see every table.
   An admin can pause their own admin mode from their
-  [Profile](/me/profile) to avoid using admin powers by accident.
+  [Access settings](/settings/access#admin-mode) to avoid using admin powers by accident.
 - **Simulate before you promise.** Run [Simulate a
   person](/admin/access?lens=simulate) before you tell anyone they have
   access, and again when they report that something is missing.

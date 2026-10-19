@@ -234,12 +234,14 @@ def test_page_renders_as_the_target(va):
     client = va["client"]
     assert _enter(client).status_code == 303
 
-    r = client.get("/_legacy/me/profile")
+    r = client.get("/api/me/profile")
 
     assert r.status_code == 200
-    assert ANALYST_EMAIL in r.text
-    assert "Analysts" in r.text
-    assert ">Admin<" not in r.text
+    body = r.json()
+    assert body["account"]["email"] == ANALYST_EMAIL
+    names = [m["name"] for m in body["memberships"]]
+    assert "Analysts" in names
+    assert "Admin" not in names
 
 
 def test_effective_access_is_the_targets_not_the_admins(va):
@@ -858,7 +860,7 @@ class TestARefusalDuringViewAsSaysWhy:
         assert ANALYST_EMAIL in body
         # The wrong explanation and its dead-end action are both gone.
         assert "You paused admin mode" not in body
-        assert "/me/profile#admin-mode" not in body
+        assert "/settings/access#admin-mode" not in body
         # The way out is the banner's own control, which this page carries.
         assert 'action="/admin/view-as/exit"' in body
 
@@ -869,7 +871,7 @@ class TestARefusalDuringViewAsSaysWhy:
 
         src = Path("app/web/templates/error.html").read_text(encoding="utf-8")
         assert "You paused admin mode for this browser" in src
-        assert "/me/profile#admin-mode" in src
+        assert "/settings/access#admin-mode" in src
 
 
 def test_a_hostile_origin_at_entry_is_refused_not_signed(va):

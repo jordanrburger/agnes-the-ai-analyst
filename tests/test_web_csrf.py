@@ -48,9 +48,9 @@ def test_logout_page_reuses_existing_cookie_token(seeded_app):
 
 def test_profile_page_issues_cookie(seeded_app):
     c = seeded_app["client"]
-    r = c.get("/me/profile", cookies=_admin_cookies(seeded_app))
+    r = c.get("/settings/profile", cookies=_admin_cookies(seeded_app))
     assert r.status_code == 200
-    assert r.cookies.get("web_csrf"), "GET /me/profile must set the web_csrf cookie"
+    assert r.cookies.get("web_csrf"), "GET /settings/profile must set the web_csrf cookie"
 
 
 def test_non_ascii_form_token_is_rejected_cleanly(seeded_app):

@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { createFileRoute } from '@tanstack/react-router'
 import { useMemo, useState } from 'react'
 import { toast } from '../../patterns/toast'
+import { settingsNav, SettingsPending } from '../../features/settings/nav'
 import {
   userMemoryApi,
   type AgentRow,
@@ -12,7 +13,11 @@ import {
 import { BudgetLine, noteColumns } from '../../features/user-memory/columns'
 import { EditNoteDialog } from '../../features/user-memory/EditNoteDialog'
 import { budgetLine, failureText, writeMode } from '../../features/user-memory/format'
-import { MemoryControls, StartConversationLink } from '../../features/user-memory/MemoryControls'
+import {
+  AddNoteForm,
+  MemoryModeChoice,
+  StartConversationLink,
+} from '../../features/user-memory/MemoryControls'
 import {
   ConfirmAction,
   IndexPage,
@@ -22,16 +27,19 @@ import {
   StateView,
   type RowAction,
 } from '../../patterns'
+import { SectionCard } from '../../patterns/SectionCard'
+import { plural } from '../../features/admin-users/format'
 
 const KEY = ['user-memory'] as const
 
 const NO_AGENT_TEXT =
-  'Agnes starts remembering after your first conversation. Come back here afterwards to add notes or turn this off.'
+  'Agnes starts remembering from your next conversation. Come back here afterwards to add notes or turn this off.'
 
 const EMPTY_TEXT =
   'Nothing remembered yet. Notes Agnes suggests in your conversations, and notes you add, appear here.'
 
-export const Route = createFileRoute('/me/memories')({
+export const Route = createFileRoute('/settings/memory')({
+  pendingComponent: SettingsPending,
   component: UserMemoriesRoute,
 })
 
@@ -63,6 +71,10 @@ function UserMemoriesRoute() {
     mutationFn: ({ id, action, content }: Act) => client.act(agentId ?? '', id, action, content),
     onSuccess: (_row, vars) => {
       if (vars.action === 'edit') setEditing(null)
+      if (vars.action === 'archive')
+        toast.success('Note removed', {
+          action: { label: 'Undo', onClick: () => act.mutate({ id: vars.id, action: 'restore' }) },
+        })
       return refresh()
     },
     onError: fail,
@@ -138,49 +150,76 @@ function UserMemoriesRoute() {
   ) : !agent.data ? (
     <StateView state="empty" message={NO_AGENT_TEXT} action={<StartConversationLink />} />
   ) : (
-    <>
-      {pending.length > 0 && (
-        <IndexSection
-          title="Waiting for you"
-          meta={String(pending.length)}
-          query={slice(pending)}
-          body={body('Nothing is waiting for you.')}
+    <div className="section-stack">
+      <SectionCard id="remember" title="Remember things about me">
+        <MemoryModeChoice
+          mode={writeMode(agent.data.memory_write_mode)}
+          saving={setMode.isPending}
+          onModeChange={(mode) => setMode.mutate(mode)}
         />
+      </SectionCard>
+      {pending.length > 0 && (
+        <SectionCard id="waiting" title="Waiting for you" meta={String(pending.length)}>
+          <IndexSection
+            title="Waiting for you"
+            headless
+            query={slice(pending)}
+            body={body('Nothing is waiting for you.')}
+          />
+        </SectionCard>
       )}
-      <IndexSection
-        title="Active"
-        query={slice(active)}
-        body={{
-          ...body(all.length === 0 ? EMPTY_TEXT : 'No active notes.'),
-          footer: active.length > 0 ? <BudgetLine text={budgetLine(active)} /> : undefined,
-        }}
-      />
+      <SectionCard
+        id="notes"
+        title="Notes"
+        meta={active.length > 0 ? plural(active.length, 'note', 'notes') : undefined}
+      >
+        <div className="tw:flex tw:flex-col tw:gap-6">
+          <AddNoteForm adding={add.isPending} onAdd={(content) => add.mutateAsync(content)} />
+          <IndexSection
+            title="Active"
+            headless
+            query={slice(active)}
+            empty={
+              <StateView
+                state="empty"
+                message={all.length === 0 ? EMPTY_TEXT : 'No active notes.'}
+              />
+            }
+            body={{
+              ...body(all.length === 0 ? EMPTY_TEXT : 'No active notes.'),
+              footer: active.length > 0 ? <BudgetLine text={budgetLine(active)} /> : undefined,
+            }}
+          />
+        </div>
+      </SectionCard>
       {archived.length > 0 && (
-        <IndexSection title="Removed" query={slice(archived)} body={body('Nothing removed.')} />
+        <SectionCard
+          id="removed"
+          title="Removed"
+          meta={plural(archived.length, 'note', 'notes')}
+          collapsible="closed"
+        >
+          <IndexSection
+            title="Removed"
+            headless
+            query={slice(archived)}
+            body={body('Nothing removed.')}
+          />
+        </SectionCard>
       )}
-    </>
+    </div>
   )
 
   const overBudget = active.some((r) => r.in_budget === false)
 
   return (
     <IndexPage
+      nav={settingsNav(bootstrap, 'memory')}
       header={{
-        eyebrow: 'Account',
-        title: 'What Agnes remembers about you',
-        subtitle: 'Notes are used at the start of every conversation. Only you can see them.',
+        eyebrow: 'Settings',
+        title: 'Memory',
+        subtitle: `Notes ${bootstrap.instance.brand_short || bootstrap.instance.brand} uses at the start of every conversation. Only you can see them.`,
       }}
-      intro={
-        agent.data ? (
-          <MemoryControls
-            mode={writeMode(agent.data.memory_write_mode)}
-            savingSetting={setMode.isPending}
-            onModeChange={(mode) => setMode.mutate(mode)}
-            adding={add.isPending}
-            onAdd={(content) => add.mutateAsync(content)}
-          />
-        ) : undefined
-      }
       notice={
         overBudget ? (
           <Note tone="warn">Some notes are over the limit and are not loaded.</Note>

@@ -13,7 +13,7 @@ import type {
 import { SIGN_IN_WORDS } from '../../patterns'
 import { createAppRouter } from '../../router'
 
-const PAGE = '/me/connections'
+const PAGE = '/settings/connections'
 const LIST = '/api/me/connections'
 
 type Handler = (req: Request) => Response | Promise<Response>
@@ -163,7 +163,7 @@ const hrefs = (scope: ReturnType<typeof within>) =>
 const popularityBars = (scope: ReturnType<typeof within>) =>
   scope.queryAllByRole('progressbar', { hidden: true })
 
-describe('/me/connections', () => {
+describe('/settings/connections', () => {
   it('shows the empty state when no connection is offered', async () => {
     mount()
     const all = await screen.findByRole('link', { name: /^All/ })
