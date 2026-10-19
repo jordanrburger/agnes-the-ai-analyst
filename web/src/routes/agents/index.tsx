@@ -34,6 +34,7 @@ import { AgentDetail } from '../../features/agents-list/AgentDetail'
 import { ConversationPane } from '../../features/agents-list/ConversationPane'
 import { UnavailableAgentPane } from '../../features/agents-list/UnavailableAgentPane'
 import { useRailHold } from '../../features/agents-list/useRailHold'
+import { useRailOpensHere } from '../../features/agents-list/useRailOpensHere'
 import { useRailAgentCount } from '../../features/agents-list/useRailAgentCount'
 import { AgentPanel } from '../../features/agent-conversation/AgentPanel'
 import { useAgentPanel } from '../../features/agent-conversation/useAgentPanel'
@@ -728,6 +729,33 @@ function AgentsRoute() {
         'The topic could not be reopened. Try again.',
       ),
   }
+  useRailOpensHere((agentId, topic) => {
+    if (topic && topicsOn)
+      queryClient.setQueryData<TopicItem[]>(['agent-topics-list', agentId], (old) =>
+        old?.some((t) => t.session_id === topic.session_id)
+          ? old
+          : [
+              {
+                kind: 'topic',
+                unread: false,
+                closed_at: null,
+                message_count: 0,
+                title: null,
+                ...topic,
+              },
+              ...(old ?? []),
+            ],
+      )
+    void navigate({
+      search: (s) => ({
+        ...s,
+        open: agentId,
+        session: topic?.session_id,
+        run: undefined,
+        schedule: undefined,
+      }),
+    })
+  })
   const openTopicInList = (sessionId: string) => {
     if (!openAgent) return
     void navigate({
@@ -996,8 +1024,12 @@ function AgentsRoute() {
             actions={topicActions}
             onNew={() =>
               void startTopic(agent.id, (created) => {
-                void listTopics.refetch()
+                queryClient.setQueryData<TopicItem[]>(['agent-topics-list', agent.id], (old) => [
+                  created,
+                  ...(old ?? []),
+                ])
                 openTopicInList(created.session_id)
+                void listTopics.refetch()
               })
             }
           />
@@ -1093,7 +1125,7 @@ function AgentsRoute() {
         onSession={(sessionId, pinned) => {
           setReported({ agentId: openAgent.id, sessionId })
           const inUrl = pinned ? (sessionId ?? undefined) : undefined
-          if (inUrl !== search.session) setSearch({ session: inUrl })
+          if (inUrl !== search.session) void navigate({ search: (s) => ({ ...s, session: inUrl }) })
         }}
         onSaveTemplate={
           openAgent.mine && openAgent.ownership.kind === 'mine'

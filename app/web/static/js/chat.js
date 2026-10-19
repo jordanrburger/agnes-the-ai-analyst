@@ -1398,7 +1398,7 @@ function _hideCapabilitiesUnderTranscript() {
   if (panel && !panel.hidden && first && !first.classList.contains("cloud-chat-history-loading")) panel.hidden = true;
 }
 function showCapabilities() {
-  if (_openTopicClosed) return;
+  if (_openTopicClosed && document.documentElement.dataset.embedded !== "pane") return;
   if (_agentLoading) {
     _heroOwed = true;
     return;
@@ -7088,7 +7088,9 @@ function _paintTopicDescription(desc, agent) {
   }
   const who = agent ? _agentLabel(agent) : "this agent";
   desc.dataset.topic = "1";
-  desc.textContent = `A topic with ${who}. It keeps its own history; your main conversation stays as it is.`;
+  desc.textContent = topic.closed
+    ? `This topic with ${who} is done. Reopen it to write here again.`
+    : `A topic with ${who}. It keeps its own history; your main conversation stays as it is.`;
 }
 
 function _syncAgentSelect() {
@@ -9260,7 +9262,7 @@ function _paintTopicBanner(closed) {
   const ta = $("chat-input");
   const send = document.querySelector("#chat-form .cloud-chat-send-btn");
   if (closed) {
-    hideCapabilities();
+    if (document.documentElement.dataset.embedded !== "pane") hideCapabilities();
     if (ta) {
       if (!("topicPlaceholderSaved" in ta.dataset)) ta.dataset.topicPlaceholderSaved = ta.placeholder;
       ta.disabled = true;
@@ -10152,7 +10154,8 @@ async function loadAndRenderHistory(chatId, { prefetched = null, switching = fal
     // rename does not need a turn.
     _syncArtifactStarterChips(_sessionsCache.find(s => s.id === chatId) || null);
     const agent = _agentById(_currentAgentId);
-    if (agent && agent.greeting) {
+    const topic = _isTopicMeta(_sessionsCache.find(s => s.id === chatId));
+    if (agent && agent.greeting && !topic) {
       hideCapabilities();
       renderMessage({ role: "assistant", content: agent.greeting });
     } else {
@@ -10326,8 +10329,23 @@ function _renderAccessDeniedRestore() {
   showToast("You do not have access to that conversation.", "error", { durationMs: 6000 });
 }
 
+const _EMBEDDED_AGENT_AT_LOAD = document.documentElement.dataset.embedded === "pane"
+  ? new URLSearchParams(window.location.search).get("agent")
+  : null;
+
+function _embeddedAgentRef() {
+  if (document.documentElement.dataset.embedded !== "pane") return null;
+  return (_agentConvDetail && _agentConvDetail.agentId) || _EMBEDDED_AGENT_AT_LOAD;
+}
+
 function _renderRestoreFailure(detail) {
+  const agentRef = _embeddedAgentRef();
   _clearInaccessibleRestore();
+  if (agentRef) {
+    showToast("That conversation isn't available to you, so this is your conversation with the agent instead.", "error", { durationMs: 6000 });
+    _openAgentConversationOrFail(agentRef);
+    return;
+  }
   renderSystemNote(
     "That conversation could not be opened — it may have been deleted, or it " +
       "belongs to someone else. Nothing was lost from it; this is a new chat." +

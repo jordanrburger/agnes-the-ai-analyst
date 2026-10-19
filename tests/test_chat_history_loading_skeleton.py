@@ -95,6 +95,7 @@ def _node(script: str) -> dict:
         # (issue #2983) from the sidebar row; no row here, and the chips are
         # tests/test_suggested_questions_chips.py's concern.
         "let _sessionsCache = [];\n"
+        "function _isTopicMeta(meta) { return !!meta && meta.agent_thread === 'topic'; }\n"
         "const _syncArtifactStarterChips = () => 0;\n"
         "let lastAssistantArticle = null;\n"
         "let lastUserText = '';\n"

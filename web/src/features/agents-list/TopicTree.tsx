@@ -1,7 +1,7 @@
 import { Button, ButtonInline } from '@keboola/design'
 import { PlusIcon } from '@keboola/design/icons'
 import { useQuery } from '@tanstack/react-query'
-import { useState, type MouseEvent } from 'react'
+import { useEffect, useState, type MouseEvent } from 'react'
 import { ListRow, OverflowMenu, StatusMark } from '../../patterns'
 import { conversationApi } from '../agent-conversation/api'
 import type { TopicItem } from '../agent-conversation/model'
@@ -92,6 +92,10 @@ export function TopicTree({
   })
   const open = topics.filter((t) => !t.closed_at)
   const doneTopics = done.data ?? []
+  const viewingDone = !!sessionId && doneTopics.some((t) => t.session_id === sessionId)
+  useEffect(() => {
+    if (viewingDone) setShowDone(true)
+  }, [viewingDone])
   return (
     <div className="agents-topics" role="group" aria-label={`Topics with ${agentName}`}>
       {open.map((t) => (

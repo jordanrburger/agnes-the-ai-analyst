@@ -56,8 +56,12 @@ export async function startTopic(agentId: string, onCreated: (topic: TopicItem) 
     placeholder: 'Topic title',
     confirmText: 'Start topic',
   })
-  const title = raw?.trim()
-  if (!title) return
+  if (raw === null || raw === undefined) return
+  const title = raw.trim()
+  if (!title) {
+    toast('Give the topic a title to start it.', 'info')
+    return
+  }
   try {
     onCreated(await conversationApi.newTopic(agentId, title))
   } catch (err) {
@@ -68,11 +72,13 @@ export async function startTopic(agentId: string, onCreated: (topic: TopicItem) 
 function Switcher({
   detail,
   topics,
+  done,
   history,
   onTopicsChanged,
 }: {
   detail: ConversationDetail
   topics: TopicItem[] | null | undefined
+  done: TopicItem[]
   history: ConversationListItem[]
   onTopicsChanged: () => void
 }) {
@@ -111,14 +117,6 @@ function Switcher({
             </span>
           </DropdownMenu.Item>
         ))}
-        {topic?.closed ? (
-          <DropdownMenu.Item onSelect={() => undefined}>
-            <span className="agent-conv-menu__row">
-              {`${topic.title} · Done`}
-              <CheckIcon aria-hidden size={14} />
-            </span>
-          </DropdownMenu.Item>
-        ) : null}
         {topics ? (
           <DropdownMenu.Item
             onSelect={() =>
@@ -140,6 +138,19 @@ function Switcher({
             <DropdownMenu.Item onSelect={() => topicAction(topic.closed ? 'reopen' : 'close')}>
               {topic.closed ? 'Reopen topic' : 'Mark topic done'}
             </DropdownMenu.Item>
+          </>
+        ) : null}
+        {done.length > 0 ? (
+          <>
+            <DropdownMenu.Separator />
+            {done.map((t) => (
+              <DropdownMenu.Item key={t.session_id} onSelect={() => openTopic(detail.agentId, t)}>
+                <span className="agent-conv-menu__row agent-conv-menu__done">
+                  {`${t.title || 'Untitled topic'} · Done`}
+                  {t.session_id === detail.sessionId ? <CheckIcon aria-hidden size={14} /> : null}
+                </span>
+              </DropdownMenu.Item>
+            ))}
           </>
         ) : null}
         {earlier.length > 0 ? (
@@ -235,6 +246,17 @@ export function ConversationHeader({
     enabled: withTopics,
     retry: false,
   })
+  const doneQuery = useQuery({
+    queryKey: [
+      'agent-topics-done-menu',
+      detail.agentId,
+      detail.sessionId,
+      detail.topic?.closed ?? null,
+    ],
+    queryFn: () => conversationApi.doneTopics(detail.agentId),
+    enabled: withTopics,
+    retry: false,
+  })
   const topics = !withTopics
     ? null
     : topicsQuery.isSuccess
@@ -284,6 +306,7 @@ export function ConversationHeader({
             <Switcher
               detail={detail}
               topics={topics}
+              done={doneQuery.data ?? []}
               history={conversations}
               onTopicsChanged={() =>
                 void queryClient.invalidateQueries({ queryKey: [TOPICS_KEY, detail.agentId] })

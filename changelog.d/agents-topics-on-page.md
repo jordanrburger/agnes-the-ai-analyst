@@ -24,3 +24,9 @@
   sight until the row is hovered or focused (always shown on touch screens),
   and link rows take an `onClick`. Topic rows on the Agents page are built on
   it.
+- **Back and Forward follow topic switches made from the conversation
+  header**, a link to a topic you can't open lands in your own conversation
+  with that agent with one message, done topics can be found and reopened from
+  the header menu (also on phones), an empty topic always shows its own empty
+  state, and clicking an agent or topic in the sidebar while on the Agents
+  page switches in place instead of reloading the page.
