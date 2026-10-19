@@ -187,7 +187,8 @@ extract route:
 - **The chat sandbox build context** ([Phase 9](#chat)). Do not expect
   `app/initial_workspace_default/docker-sandbox` on a source-less host; use
   `scripts/ops/agnes-chat-sandbox-image.sh`, which extracts the context from the
-  image and builds it.
+  image and builds it for ordinary releases, or verifies and loads the archived
+  sandbox for an opt-in [bundled release](cloud-chat.md#bundled-native-runtime-releases).
 
 ---
 
@@ -1354,7 +1355,9 @@ Chat is off by default. Turning it on has one trap that costs an afternoon:
 > `/admin/server-config`, which writes that overlay, or pin it from the
 > environment (`AGNES_CHAT_PROVIDER` and friends, which outrank the file).
 
-The settings you want, whichever route you use:
+For an ordinary application image, use these settings. For an opt-in bundled
+release, replace `chat.docker_image` with its manifest’s `sandbox_tag` as described
+below:
 
 ```yaml
 chat:
@@ -1376,11 +1379,10 @@ Prerequisites, all yours to provide:
 2. The `apps-runner` sidecar (compose profile `apps`) — the only process that
    touches `/var/run/docker.sock`; the gateway reaches it over a token-gated
    HTTP API. Needs `APPS_RUNNER_TOKEN` and `DOCKER_GID`.
-3. The sandbox image, which **the release pipeline does not publish**:
+3. The sandbox image matching the chosen application release:
 
-   On a source-less host there is no `app/` tree to build from, so use the
-   bundled helper, which extracts the build context out of the app image you are
-   already running and then builds it:
+   **Ordinary image:** on a source-less host, the host helper extracts the build
+   context from the application image and builds the sandbox:
 
    ```bash
    /opt/agnes/scripts/ops/agnes-chat-sandbox-image.sh \
@@ -1390,8 +1392,26 @@ Prerequisites, all yours to provide:
    It takes any app-image reference — upstream, a mirror, a tag, or a
    digest-pinned one. From a source checkout,
    `docker build -t agnes-chat-sandbox:latest app/initial_workspace_default/docker-sandbox`
-   is equivalent. Either way the build pulls from npm and a Python index, so run
-   it where that works and move the image if your runtime host has no egress.
+   is equivalent. This build pulls from npm and a Python index, so run it where
+   that works and move the image if your runtime host has no egress.
+
+   **Opt-in bundled release:** retain `deployment-release.json` from the
+   [variant build](cloud-chat.md#bundled-native-runtime-releases), install both
+   adjacent host helpers from that same application image, and load its verified
+   archive using the exact manifest values:
+
+   ```bash
+   native_app_image=$(jq -er '.application_image' /secure/deployment-release.json)
+   native_sandbox_tag=$(jq -er '.sandbox_tag' /secure/deployment-release.json)
+   /opt/agnes/scripts/ops/agnes-chat-sandbox-image.sh \
+       "$native_app_image" "$native_sandbox_tag"
+   ```
+
+   Run the application at that same immutable `application_image`, set
+   `chat.docker_image` in `/admin/server-config` to that same `sandbox_tag`, and
+   keep upgrades manual. The archive loader needs no npm or Python index access.
+   Do not pass `agnes-chat-sandbox:latest` for a bundled release: a mismatched tag
+   is refused. Keep enough disk space for both the application and sandbox images.
 4. **A model credential on the Agnes server** — `ANTHROPIC_API_KEY`, or Vertex
    credentials if you set `chat.llm.provider: vertex`. Chat refuses to spawn
    without one. This is server-side, not in the sandbox: the sandbox's only
