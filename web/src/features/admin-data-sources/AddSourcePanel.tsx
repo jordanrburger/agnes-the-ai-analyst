@@ -26,7 +26,8 @@ import {
   QUERY_MODES,
   bucketNodes,
   isBucketKey,
-  newPick,
+  pickFor,
+  registryId,
   passesRegisterCheck,
   registerBody,
   searchTables,
@@ -36,7 +37,7 @@ import {
   type QueryMode,
   type TablePick,
 } from './tablePicks'
-import type { DataSource } from './types'
+import type { DataSource, RegistryRow } from './types'
 
 type Family = 'keboola' | 'csv' | 'jira'
 type Choice = Family | `project:${string}`
@@ -53,6 +54,8 @@ interface Registered {
   failed: { name: string; error: string }[]
   syncError: string | null
 }
+
+const NOTHING_REGISTERED: Registered = { ok: [], already: [], failed: [], syncError: null }
 
 export interface AddSourcePanelProps {
   open: boolean
@@ -220,6 +223,7 @@ export function AddSourcePanel({
   const [discardError, setDiscardError] = useState<string | null>(null)
   const [picks, setPicks] = useState<Map<string, TablePick>>(new Map())
   const [registered, setRegistered] = useState<Registered | null>(null)
+  const [earlier, setEarlier] = useState<Registered>(NOTHING_REGISTERED)
 
   const [wasOpen, setWasOpen] = useState(open)
   if (open !== wasOpen) {
@@ -234,6 +238,7 @@ export function AddSourcePanel({
       setDiscardError(null)
       setPicks(new Map())
       setRegistered(null)
+      setEarlier(NOTHING_REGISTERED)
     }
   }
 
@@ -249,15 +254,13 @@ export function AddSourcePanel({
   const connectionId = chosenProject ?? connected?.id ?? null
 
   const listingKey = ['admin-data-sources', 'tables', connectionId] as const
-  const listing = () =>
-    queryClient.fetchQuery({
-      queryKey: listingKey,
-      queryFn: () => client.tables(connectionId ?? ''),
-      staleTime: 60_000,
-    })
-  const cachedListing = connectionId
-    ? queryClient.getQueryData<Awaited<ReturnType<typeof client.tables>>>(listingKey)
-    : undefined
+  const listingOptions = {
+    queryKey: listingKey,
+    queryFn: () => client.tables(connectionId ?? ''),
+    staleTime: 60_000,
+  }
+  const listing = () => queryClient.fetchQuery(listingOptions)
+  const cachedListing = useQuery({ ...listingOptions, enabled: open && connectionId !== null }).data
 
   const load = async (trail: readonly TreeNode[]): Promise<TreeNode[]> => {
     const data = await listing()
@@ -271,10 +274,10 @@ export function AddSourcePanel({
       setPicks((current) => toggleBucket(data, pick.node.id, current, on))
       return
     }
-    const [bucket, ...rest] = pick.node.id.split('/')
+    const chosen = on ? pickFor(data, pick.node.id) : undefined
     setPicks((current) => {
       const next = new Map(current)
-      if (on) next.set(pick.node.id, newPick(bucket ?? '', rest.join('/')))
+      if (chosen) next.set(chosen.key, chosen)
       else next.delete(pick.node.id)
       return next
     })
@@ -292,9 +295,9 @@ export function AddSourcePanel({
     if (!entry) return null
     return (
       <>
-        {!passesRegisterCheck(entry.table) && (
+        {(entry.taken || !passesRegisterCheck(entry.label)) && (
           <TextInput
-            aria-label={`Table name for ${entry.table}`}
+            aria-label={`Table name for ${entry.label}`}
             value={entry.name}
             onValueChange={(name) => updatePick(entry.key, { name })}
             autoComplete="off"
@@ -302,7 +305,7 @@ export function AddSourcePanel({
           />
         )}
         <Select
-          aria-label={`How ${entry.table} is queried`}
+          aria-label={`How ${entry.label} is queried`}
           items={QUERY_MODES.map((m) => ({ value: m.value, label: m.label }))}
           value={entry.mode}
           onValueChange={(mode: string) => updatePick(entry.key, { mode: mode as QueryMode })}
@@ -317,6 +320,7 @@ export function AddSourcePanel({
     setFailure(null)
     try {
       const result = await connectKeboola(client, form, savedId)
+      queryClient.removeQueries({ queryKey: ['admin-data-sources', 'tables', result.id] })
       setSavedId(result.id)
       setConnected(result)
       setPicks(new Map())
@@ -363,17 +367,49 @@ export function AddSourcePanel({
     const unnamed = ready.find((p) => !passesRegisterCheck(p.name))
     if (unnamed)
       return `“${unnamed.name || unnamed.table}” is not a valid table name — use lowercase letters, digits and underscores, starting with a letter.`
-    const outcome: Registered = { ok: [], already: [], failed: [], syncError: null }
+    const outcome: Registered = {
+      ok: [...earlier.ok],
+      already: [...earlier.already],
+      failed: [],
+      syncError: null,
+    }
+    const settled = new Set<string>()
+    const taken: TablePick[] = []
+    let registry: RegistryRow[] | null = null
     for (const pick of ready) {
       try {
         const row = await client.register(registerBody(pick, connectionId))
         outcome.ok.push(row.id)
+        settled.add(pick.key)
       } catch (error) {
-        if (error instanceof ApiError && error.status === 409) outcome.already.push(pick.name)
-        else outcome.failed.push({ name: pick.name, error: detailOf(error) })
+        if (!(error instanceof ApiError && error.status === 409)) {
+          outcome.failed.push({ name: pick.name, error: detailOf(error) })
+          continue
+        }
+        registry ??= await client.registry().catch(() => [])
+        const existing = registry.find((r) => r.id === registryId(pick.name))
+        const same =
+          existing?.connection_id === connectionId &&
+          existing.bucket === pick.bucket &&
+          existing.source_table === pick.table
+        if (same) {
+          outcome.already.push(pick.name)
+          settled.add(pick.key)
+        } else taken.push(pick)
       }
     }
     void queryClient.invalidateQueries({ queryKey: ['admin-data-sources'] })
+    if (taken.length > 0) {
+      setEarlier(outcome)
+      setPicks((current) => {
+        const next = new Map<string, TablePick>()
+        for (const [key, pick] of current)
+          if (!settled.has(key)) next.set(key, { ...pick, taken: taken.some((t) => t.key === key) })
+        return next
+      })
+      const names = taken.map((t) => `“${t.name}”`).join(', ')
+      return `${names} ${taken.length === 1 ? 'is' : 'are'} already used by another table. Give ${taken.length === 1 ? 'it' : 'them'} a different name in the list, then register again.`
+    }
     if (outcome.ok.length === 0 && outcome.already.length === 0)
       return `No table was registered. ${outcome.failed.map((f) => `${f.name}: ${f.error}`).join(' · ')}`
     if (outcome.ok.length > 0)
@@ -458,7 +494,7 @@ export function AddSourcePanel({
         {failure?.connectionId && (
           <Note tone="neutral" action={{ label: 'Discard it', onClick: () => void discard() }}>
             The connection was saved — fix the URL or token above and retry; it is reused, not
-            duplicated.
+            duplicated. Cancel keeps it on the Sources page.
             {failure.raw ? ` Technical details: ${failure.raw}` : ''}
           </Note>
         )}

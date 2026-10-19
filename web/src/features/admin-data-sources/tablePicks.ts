@@ -13,20 +13,46 @@ export interface TablePick {
   key: string
   bucket: string
   table: string
+  label: string
   name: string
   mode: QueryMode
+  taken?: boolean
 }
 
 type Bucket = ConnectionTables['buckets'][number]
 
+interface TableEntry {
+  key: string
+  sourceTable: string
+  label: string
+  rows?: number | null
+}
+
 const BUCKET_PREFIX = 'bucket:'
 
 export const bucketKey = (bucket: Bucket) => `${BUCKET_PREFIX}${bucket.id}`
-export const tableKey = (bucket: Bucket, table: string) => `${bucket.id}/${table}`
 export const isBucketKey = (key: string) => key.startsWith(BUCKET_PREFIX)
 
+function entries(bucket: Bucket): TableEntry[] {
+  const prefix = `${bucket.id}.`
+  return bucket.tables.flatMap((t) => {
+    const sourceTable = t.id?.startsWith(prefix) ? t.id.slice(prefix.length) : (t.name ?? '')
+    if (!sourceTable) return []
+    return [
+      {
+        key: t.id || `${prefix}${sourceTable}`,
+        sourceTable,
+        label: t.name || sourceTable,
+        rows: t.rows,
+      },
+    ]
+  })
+}
+
+export const registryId = (name: string) => name.trim().toLowerCase().replace(/ /g, '_')
+
 export function passesRegisterCheck(name: string): boolean {
-  return /^[a-z_][a-z0-9_]*$/.test(name.trim().toLowerCase().replace(/ /g, '_'))
+  return /^[a-z_][a-z0-9_]*$/.test(registryId(name))
 }
 
 export function suggestName(raw: string): string {
@@ -41,11 +67,9 @@ function rowsText(rows: number | null | undefined): string | undefined {
   return typeof rows === 'number' ? `${rows.toLocaleString('en-US')} rows` : undefined
 }
 
-const tableNames = (bucket: Bucket) => bucket.tables.flatMap((t) => (t.name ? [t.name] : []))
-
 export function bucketNodes(listing: ConnectionTables): TreeNode[] {
   return listing.buckets.map((b) => {
-    const count = tableNames(b).length
+    const count = entries(b).length
     return {
       id: bucketKey(b),
       name: b.name || b.id,
@@ -59,9 +83,7 @@ export function bucketNodes(listing: ConnectionTables): TreeNode[] {
 export function tableNodes(listing: ConnectionTables, bucketNodeId: string): TreeNode[] {
   const bucket = listing.buckets.find((b) => bucketKey(b) === bucketNodeId)
   if (!bucket) return []
-  return bucket.tables.flatMap((t) =>
-    t.name ? [{ id: tableKey(bucket, t.name), name: t.name, meta: rowsText(t.rows) }] : [],
-  )
+  return entries(bucket).map((e) => ({ id: e.key, name: e.label, meta: rowsText(e.rows) }))
 }
 
 export function searchTables(listing: ConnectionTables, term: string, within?: string) {
@@ -75,14 +97,23 @@ export function searchTables(listing: ConnectionTables, term: string, within?: s
   })
 }
 
-export function newPick(bucket: string, table: string): TablePick {
+function pickOf(bucket: Bucket, entry: TableEntry): TablePick {
   return {
-    key: `${bucket}/${table}`,
-    bucket,
-    table,
-    name: passesRegisterCheck(table) ? table : suggestName(table),
+    key: entry.key,
+    bucket: bucket.id,
+    table: entry.sourceTable,
+    label: entry.label,
+    name: passesRegisterCheck(entry.label) ? entry.label : suggestName(entry.label),
     mode: 'materialized',
   }
+}
+
+export function pickFor(listing: ConnectionTables, key: string): TablePick | undefined {
+  for (const bucket of listing.buckets) {
+    const entry = entries(bucket).find((e) => e.key === key)
+    if (entry) return pickOf(bucket, entry)
+  }
+  return undefined
 }
 
 export function toggleBucket(
@@ -94,10 +125,9 @@ export function toggleBucket(
   const next = new Map(picks)
   const bucket = listing.buckets.find((b) => bucketKey(b) === bucketNodeId)
   if (!bucket) return next
-  for (const table of tableNames(bucket)) {
-    const key = tableKey(bucket, table)
-    if (!on) next.delete(key)
-    else if (!next.has(key)) next.set(key, newPick(bucket.id, table))
+  for (const entry of entries(bucket)) {
+    if (!on) next.delete(entry.key)
+    else if (!next.has(entry.key)) next.set(entry.key, pickOf(bucket, entry))
   }
   return next
 }
@@ -108,9 +138,8 @@ export function selectedKeys(
 ): Set<string> {
   const keys = new Set(picks.keys())
   for (const bucket of listing?.buckets ?? []) {
-    const names = tableNames(bucket)
-    if (names.length > 0 && names.every((t) => picks.has(tableKey(bucket, t))))
-      keys.add(bucketKey(bucket))
+    const tableKeys = entries(bucket).map((e) => e.key)
+    if (tableKeys.length > 0 && tableKeys.every((k) => picks.has(k))) keys.add(bucketKey(bucket))
   }
   return keys
 }

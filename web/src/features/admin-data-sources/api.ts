@@ -6,6 +6,7 @@ import type {
   DataSourcesOverview,
   RegisterTableBody,
   RegisteredTable,
+  RegistryRow,
   SourceConnection,
 } from './types'
 
@@ -74,6 +75,8 @@ export function adminDataSourcesApi(api: ApiClient) {
       ),
     register: (body: RegisterTableBody): Promise<RegisteredTable> =>
       unwrap(api.POST('/api/admin/register-table', { body })),
+    registry: async (): Promise<RegistryRow[]> =>
+      (await unwrap(api.GET('/api/admin/registry'))).tables,
     sync: (tables: string[]) => unwrap(api.POST('/api/sync/trigger', { body: { tables } })),
   }
 }

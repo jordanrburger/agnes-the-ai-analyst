@@ -21,7 +21,11 @@ function validateSearch(raw: Record<string, unknown>): DataSourcesSearch {
   const q = text(raw.q)
   const source = text(raw.source)
   const add = typeof raw.add === 'number' ? raw.add : text(raw.add)
-  return { ...(q ? { q } : {}), ...(source ? { source } : {}), ...(add !== undefined ? { add } : {}) }
+  return {
+    ...(q ? { q } : {}),
+    ...(source ? { source } : {}),
+    ...(add !== undefined ? { add } : {}),
+  }
 }
 
 export const Route = createFileRoute('/admin/data-sources')({
