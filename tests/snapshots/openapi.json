@@ -30350,6 +30350,11 @@
       "DataSourcesOverview": {
         "description": "Every source on this instance, connection rows first, derived ones last.",
         "properties": {
+          "admin_uploads_shared": {
+            "default": false,
+            "title": "Admin Uploads Shared",
+            "type": "boolean"
+          },
           "can_store_secrets": {
             "title": "Can Store Secrets",
             "type": "boolean"
@@ -74598,6 +74603,74 @@
         "title": "SourceConnection",
         "type": "object"
       },
+      "SourceConnectionTestResult": {
+        "properties": {
+          "detail": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Detail"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "ok": {
+            "title": "Ok",
+            "type": "boolean"
+          },
+          "project_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Project Name"
+          },
+          "status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status"
+          },
+          "wait": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Wait"
+          }
+        },
+        "required": [
+          "ok"
+        ],
+        "title": "SourceConnectionTestResult",
+        "type": "object"
+      },
       "SourceCostCell": {
         "description": "BigQuery / Snowflake / Databricks query caps, as the operator wrote them.",
         "properties": {
@@ -85169,6 +85242,57 @@
           "action"
         ],
         "title": "UserActivityRow",
+        "type": "object"
+      },
+      "UserMembershipRefreshJob": {
+        "properties": {
+          "connection_id": {
+            "title": "Connection Id",
+            "type": "string"
+          },
+          "deduped": {
+            "title": "Deduped",
+            "type": "boolean"
+          },
+          "job_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Job Id"
+          }
+        },
+        "required": [
+          "connection_id",
+          "job_id",
+          "deduped"
+        ],
+        "title": "UserMembershipRefreshJob",
+        "type": "object"
+      },
+      "UserMembershipRefreshStarted": {
+        "properties": {
+          "jobs": {
+            "items": {
+              "$ref": "#/components/schemas/UserMembershipRefreshJob"
+            },
+            "title": "Jobs",
+            "type": "array"
+          },
+          "user_id": {
+            "title": "User Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "user_id",
+          "jobs"
+        ],
+        "title": "UserMembershipRefreshStarted",
         "type": "object"
       },
       "UserMembershipResponse": {
@@ -117030,7 +117154,7 @@
     },
     "/api/admin/sharepoint/connections/{connection_id}/access/membership-refresh": {
       "post": {
-        "description": "Refresh the connection's site-group snapshots and every due user's membership snapshot now,\nonce, without waiting for the next run of the refresh chain.",
+        "description": "Refresh the connection's site-group snapshots now, and mark the membership snapshot of every linked\nuser of the connection's tenant due now, so each is refreshed at once instead of on its schedule.",
         "operationId": "refresh_memberships_now_api_admin_sharepoint_connections__connection_id__access_membership_refresh_post",
         "parameters": [
           {
@@ -120515,6 +120639,71 @@
         ]
       }
     },
+    "/api/admin/sharepoint/users/{user_id}/membership-refresh": {
+      "post": {
+        "description": "Refresh one user's membership snapshot now: mark it due and start the users refresh of every SharePoint\nconnection in the tenant of the user's linked Entra identity. `409 no_linked_entra_identity` when the user\nhas none, `409 no_sharepoint_connection_for_tenant` when no SharePoint connection reads that tenant.",
+        "operationId": "refresh_user_membership_now_api_admin_sharepoint_users__user_id__membership_refresh_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "user_id",
+            "required": true,
+            "schema": {
+              "title": "User Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UserMembershipRefreshStarted"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Refresh User Membership Now",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
     "/api/admin/slack-secrets": {
       "get": {
         "description": "Presence/source status for the three Slack tokens. Never leaks values.",
@@ -120737,7 +120926,13 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/SourceConnection"
+                  },
+                  "title": "Response List Connections Api Admin Source Connections Get",
+                  "type": "array"
+                }
               }
             },
             "description": "Successful Response"
@@ -120799,7 +120994,9 @@
           "201": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/SourceConnection"
+                }
               }
             },
             "description": "Successful Response"
@@ -121011,7 +121208,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/SourceConnection"
+                }
               }
             },
             "description": "Successful Response"
@@ -121392,7 +121591,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/SourceConnectionTestResult"
+                }
               }
             },
             "description": "Successful Response"
