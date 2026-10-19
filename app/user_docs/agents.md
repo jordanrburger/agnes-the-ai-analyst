@@ -82,7 +82,10 @@ it.
 The builder pairs a conversation with the configuration. Describe what you
 need ("an agent that answers revenue questions from our sales data") and it
 fills in the configuration for you, grounded in things you can actually
-access. The configuration panel is always editable by hand.
+access. The configuration panel is always editable by hand. The builder also
+sees the **Tools for you** check shown in the panel, so you can ask it why a
+tool is marked *Not available* and what to do about it; the reason comes from
+grants and connection settings, which the builder cannot change for you.
 
 Already written it down? Attach your notes instead of retyping them: use the
 paperclip in the conversation, drop the file on it, or paste it in. The builder

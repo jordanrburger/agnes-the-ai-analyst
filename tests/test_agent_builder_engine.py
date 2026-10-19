@@ -83,9 +83,62 @@ class TestEngineContext:
         )
         assert '"status"' not in text
 
+    def test_the_owners_tool_check_reaches_the_context_with_its_remedies(self, builder, monkeypatch):
+        from app.api.agent_builder import TOOLSET_RULE, engine_context
+        from src.agent_tool_preflight import ToolRowOut, ToolsetOut, toolset_text
+
+        message, remedy = toolset_text("mutating_not_allowed", "google_gmail")
+        seen = {}
+
+        def fake(agent, *, evaluated_user_id, surface, viewer, **kw):
+            seen.update(agent_id=agent["id"], user=evaluated_user_id, viewer=viewer)
+            return ToolsetOut(
+                engine="docker",
+                surface=surface,
+                checked_at="now",
+                check="ok",
+                tools=[
+                    ToolRowOut(
+                        tool_id="t1",
+                        name="get_message",
+                        source_id="s1",
+                        source_name="google_gmail",
+                        mutating=False,
+                        status="available",
+                    ),
+                    ToolRowOut(
+                        tool_id="t2",
+                        name="create_draft",
+                        source_id="s1",
+                        source_name="google_gmail",
+                        mutating=True,
+                        status="unavailable",
+                        code="mutating_not_allowed",
+                        message=message,
+                        remedy=remedy,
+                    ),
+                ],
+            )
+
+        monkeypatch.setattr("app.api.agent_builder.resolve_agent_toolset", fake)
+        text = engine_context({"agent_id": builder["agent_id"]}, builder["owner_user"])
+        assert seen == {"agent_id": builder["agent_id"], "user": "owner1", "viewer": "owner"}
+        assert "Works (google_gmail): `get_message`" in text
+        assert f"- `create_draft` (google_gmail), not available: {message} {remedy}" in text
+        assert TOOLSET_RULE in text
+
+    def test_a_failed_tool_check_is_named_rather_than_dropped(self, builder, monkeypatch):
+        from app.api.agent_builder import engine_context
+
+        def boom(*a, **kw):
+            raise RuntimeError("catalog down")
+
+        monkeypatch.setattr("app.api.agent_builder.resolve_agent_toolset", boom)
+        text = engine_context({"agent_id": builder["agent_id"]}, builder["owner_user"])
+        assert "The check failed, so which tools work is unknown" in text
+
 
 class TestProfileContextRegistry:
-
     def test_render_delegates_to_the_agent_builder(self, builder):
         from app.chat.profile_context import render_profile_context
 
@@ -173,9 +226,7 @@ class TestRestrictedPrincipals:
         principal = self._principal(builder["agent_id"])
         shared_app.dependency_overrides[get_current_user] = lambda: principal
         try:
-            r = builder["client"].post(
-                f"/api/agents/{builder['agent_id']}/builder/engine-reply", json={"text": "x"}
-            )
+            r = builder["client"].post(f"/api/agents/{builder['agent_id']}/builder/engine-reply", json={"text": "x"})
             assert r.status_code == 403, r.text
             r2 = builder["client"].post(f"/api/agents/{builder['agent_id']}/builder/turn", json={"message": "x"})
             assert r2.status_code == 403, r2.text
