@@ -3943,6 +3943,14 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                     "default": 2,
                     "hint": "Hours between permission refreshes (1 to 24). With 20% jitter it must stay below max_age_hours.",
                 },
+                "membership_refresh_interval_hours": {
+                    "kind": "int",
+                    "default": 2,
+                    "hint": (
+                        "Hours between scheduled refreshes of each person's group memberships (1 to 24). "
+                        "With 20% jitter it must stay below max_age_hours."
+                    ),
+                },
                 "reconcile_interval_hours": {
                     "kind": "int",
                     "default": 3,

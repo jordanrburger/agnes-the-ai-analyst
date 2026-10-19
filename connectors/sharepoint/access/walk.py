@@ -24,6 +24,7 @@ from connectors.sharepoint.drive_paths import connection_collection_ids, scope_d
 from connectors.sharepoint.graph_batch import BatchStats, batch_get
 from connectors.sharepoint.graph_client import GRAPH_BASE, SharePointGraphError
 from connectors.sharepoint.settings import SharePointSettings, resolve_sharepoint_settings
+from src.sharepoint_access import read_model
 from src.sharepoint_access.settings import access_settings
 from src.sharepoint_access.store_types import (
     AclSetRead,
@@ -56,8 +57,15 @@ def load_connection(connection_id: str) -> dict[str, Any]:
     return dict(row)
 
 
-def access_http(settings: SharePointSettings) -> AccessHttp:
-    return AccessHttp(settings, limiter=ResourceUnitLimiter(settings.tenant_id, settings.client_id), cost=ru_cost)
+ACCESS_SHARE = 0.9
+FULL_SHARE = 1.0
+
+
+def access_http(settings: SharePointSettings, *, share: float = ACCESS_SHARE) -> AccessHttp:
+    effective = share if read_model.current() == "document" else FULL_SHARE
+    return AccessHttp(
+        settings, limiter=ResourceUnitLimiter(settings.tenant_id, settings.client_id, share=effective), cost=ru_cost
+    )
 
 
 async def drive_site(http: AccessHttp, drive_id: str) -> DriveSite:

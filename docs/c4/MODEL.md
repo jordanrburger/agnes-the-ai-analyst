@@ -862,7 +862,7 @@ Collections (upload, ingest, folder reindex), the SharePoint connect wizard and 
 - Uses:
   - → `apiCollectionsIngest` Collections ingestion — Ingests uploads when the process holds the worker role [in-process]
   - → `gwFileIntake` File intake and previews — Upload type allowlists [in-process]
-  - → `wkRuntime` Job runtime — Queues collections-purge, corpus-extraction, facts and, for a walked drive, sp-delta and sp-content-delta jobs [job queue]
+  - → `wkRuntime` Job runtime — Queues collections-purge, corpus-extraction, facts and, for a walked drive, sp-delta and sp-content-delta jobs; an admin membership refresh marks Membership Snapshots due now and queues the users part [job queue]
   - → `wkLlmClient` LLM extraction client — Ontology drafting [in-process]
   - → `sharepoint` Microsoft SharePoint — Site and drive listing; change subscriptions [Microsoft Graph]
   - → `analytics` Analytics plane — Purges and rebuilds derived tables when the process holds the worker role [DuckDB]
@@ -2164,7 +2164,7 @@ Durable jobs: lane slots claim with claim_next (FOR UPDATE SKIP LOCKED, a fresh 
   - ← `apiAppFactory` App factory and process roles — Starts the worker loop when the worker role is enabled [in-process]
   - ← `apiManifest` Distribution and sync API — Queues data-refresh [job queue]
   - ← `apiJiraConnector` Jira connector — Queues a deduplicated jira-refresh [job queue]
-  - ← `apiCollectionsApi` Collections and fact graph API — Queues collections-purge, corpus-extraction, facts and, for a walked drive, sp-delta and sp-content-delta jobs [job queue]
+  - ← `apiCollectionsApi` Collections and fact graph API — Queues collections-purge, corpus-extraction, facts and, for a walked drive, sp-delta and sp-content-delta jobs; an admin membership refresh marks Membership Snapshots due now and queues the users part [job queue]
   - ← `apiArtifactsLiveData` Artifacts live data — Queues artifacts-refresh [job queue]
   - ← `apiInstanceAdmin` Instance admin and operations — Queues analytics-rebuild, knowledge-packaging and other registered kinds [job queue]
   - ← `gwAgentSessions` Agent sessions API — Queues an asynchronous response as an agent_response job [job queue]
@@ -2461,13 +2461,13 @@ The SharePoint document pipeline: per-drive Graph delta crawl with persisted del
 
 *Component · Python, Microsoft Graph, SharePoint REST*
 
-Admin-started permission walk per drive: one Graph delta listing with the sharing Prefer values, /permissions of every item with its own permissions through $batch with per-sub-request retry, a mapper from permission entries to principals, and one commit of ACL Sets and ACL Bindings fenced on the drive lease. A self-chaining job keeps Membership Snapshots of signed-in Entra users and SharePoint site groups. Every Graph and SharePoint REST call goes through one transport and a per-tenant resource-unit limiter. In the document read model the SharePoint read scope reads the store; a committed walk or membership refresh publishes an invalidation of its cache.
+Admin-started permission walk per drive: one Graph delta listing with the sharing Prefer values, /permissions of every item with its own permissions through $batch with per-sub-request retry, a mapper from permission entries to principals, and one commit of ACL Sets and ACL Bindings fenced on the drive lease. A self-chaining job keeps Membership Snapshots of signed-in Entra users and SharePoint site groups; a person an admin marks due now goes before everyone due on schedule, the users part asks for the next due person before each one and records the start of each attempt before its Graph calls, and it runs one at a time per connection under its own lease, not the slot shared with walks; in the document read model walks and other access reads use 90 % of the resource-unit budget so a tenth stays free for it. Every Graph and SharePoint REST call goes through one transport and a per-tenant resource-unit limiter. In the document read model the SharePoint read scope reads the store; a committed walk or membership refresh publishes an invalidation of its cache.
 
 - Uses:
   - → `sharepoint` Microsoft SharePoint — Drive listing, item permissions, site groups and role definitions [Microsoft Graph, SharePoint REST]
   - → `entra` Microsoft Entra ID — App-only tokens; users' transitive groups, owned groups and account state [Microsoft Graph]
-  - → `appState` App state — ACL Sets, ACL Bindings, drive leases and Membership Snapshots [SQL]
-  - → `coordination` Coordination backend — Publishes sp-readability-invalidate after a walk or membership refresh [Redis]
+  - → `appState` App state — ACL Sets, ACL Bindings, drive leases, Membership Snapshots and their due-now marks [SQL]
+  - → `coordination` Coordination backend — Publishes sp-readability-invalidate after a walk or membership refresh; holds the per-connection users-refresh lease [Redis]
 - Used by:
   - ← `wkRuntime` Job runtime — sp-acl-walk, sp-membership-refresh [in-process]
   - ← `wkSpFreshness` SharePoint freshness — Permission reads, mapper and the fenced commit of ACL Sets and ACL Bindings [in-process]
@@ -2900,7 +2900,7 @@ Leases, pub/sub, streams, TTL keys and counters behind one contract with Redis a
   - ← `gwVoice` Voice call endpoints — Voice tickets and call leases [Redis]
   - ← `wkRuntime` Job runtime — Per-job leases such as artifacts-refresh [Redis]
   - ← `wkPush` Push delivery — Reads presence and pending-card markers [Redis]
-  - ← `wkSpPermissions` SharePoint permission store — Publishes sp-readability-invalidate after a walk or membership refresh [Redis]
+  - ← `wkSpPermissions` SharePoint permission store — Publishes sp-readability-invalidate after a walk or membership refresh; holds the per-connection users-refresh lease [Redis]
   - ← `wkSpFreshness` SharePoint freshness — Publishes sp-readability-invalidate after a permission delta, refresh or reconcile [Redis]
   - ← `wkArtifactsJobs` Artifacts maintenance jobs — artifacts-reconcile lease [Redis]
   - ← `wkCrawler` SharePoint crawler — Folder reindex Graph calls share the resource-unit budget once a permission walk has started [Redis]
@@ -3010,7 +3010,7 @@ Users, groups, grants, table_registry, jobs, chat, knowledge, semantic models, a
   - ← `wkOrchestrator` SyncOrchestrator — sync_state, view ownership and the rebuild advisory lease [SQL]
   - ← `wkExtractContract` Extract contract and remote-attach gate — source_connections, connection secrets and remote table_registry rows [SQL]
   - ← `wkProfiler` Data profiler — Reads the metric-to-table map [SQL]
-  - ← `wkSpPermissions` SharePoint permission store — ACL Sets, ACL Bindings, drive leases and Membership Snapshots [SQL]
+  - ← `wkSpPermissions` SharePoint permission store — ACL Sets, ACL Bindings, drive leases, Membership Snapshots and their due-now marks [SQL]
   - ← `wkSpFreshness` SharePoint freshness — Drive generations, delta cursors, folder tree, ACL Sets, ACL Bindings and corpus_files; the webhook secret in the vault [SQL]
   - ← `wkCrawler` SharePoint crawler — corpus_files, extraction_runs, connection state, mirrored groups and grants [SQL]
   - ← `wkAnonymize` Anonymization — Reads or provisions the anonymization/hmac_key vault row [SQL]

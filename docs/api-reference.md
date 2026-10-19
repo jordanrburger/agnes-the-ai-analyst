@@ -2081,6 +2081,7 @@ whole map, so mapping a second site group never clobbers the first).
 - /api/admin/sharepoint/connections/{connection_id}/access
 - /api/admin/sharepoint/connections/{connection_id}/access/walk
 - /api/admin/sharepoint/connections/{connection_id}/access/membership-refresh
+- /api/admin/sharepoint/users/{user_id}/membership-refresh
 - /api/admin/sharepoint/connections/{connection_id}/access/acl-refresh
 - /api/admin/sharepoint/connections/{connection_id}/access/consent-check
 - /api/admin/sharepoint/connections/{connection_id}/subtree-sweep
@@ -2491,13 +2492,22 @@ binding, and `files_not_ready`: SharePoint files hidden in the `document` read
 model because no fresh, verified binding covers them, which includes the files of a
 site library that has no drive row yet because it was never walked). `POST …/access/walk` enqueues one `sp-acl-walk` job per drive
 the scopes cover (walks run one at a time) and names sites whose drives the app
-cannot see. `POST …/access/membership-refresh` runs one refresh of the site-group
-and user membership snapshots now. `POST …/access/acl-refresh` re-reads the
+cannot see. `POST …/access/membership-refresh` refreshes the site-group snapshots now and
+marks the membership snapshot of every linked user of the connection's tenant
+due now (`params.scope=connection` in the audit record). `POST
+/api/admin/sharepoint/users/{user_id}/membership-refresh` marks one user's
+snapshot due now and starts the users refresh of every SharePoint connection in
+the tenant of the user's linked Entra identity (`202` with one job per
+connection; `404 user_not_found`, `409 no_linked_entra_identity`, `409
+no_sharepoint_connection_for_tenant`; `params.scope=user`). A user marked due is
+refreshed before every user who is only due on schedule, newest mark first; the
+users refresh of a connection runs one at a time under its own lease, so it does
+not wait for a permission walk. `POST …/access/acl-refresh` re-reads the
 permissions of every ACL Set of every managed drive now (one `sp-acl-refresh`
 job per drive). `POST …/access/consent-check` runs live,
 read-only probes (Graph content read, Graph `/permissions`, Graph directory read
 of one linked user, SharePoint REST site groups) and stores nothing. CLI: `agnes
-admin sharepoint access status|walk|membership-refresh|acl-refresh|consent-check`. PG-only —
+admin sharepoint access status|walk|membership-refresh [--user <id>]|acl-refresh|consent-check`. PG-only —
 `501 requires_postgres_backend` on a DuckDB-backed instance. In the `document`
 read model, search and collection reads use this data; `collection` mode does
 not.
