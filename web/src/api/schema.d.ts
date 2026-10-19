@@ -52726,12 +52726,17 @@ export interface components {
             check_budget_resets_at: string;
             /**
              * Check Budget State
-             * @description off: the budget is 0; near: 80% of it is spent; spent: no further memory check can start today; over: today's spend passed the budget.
+             * @description off: the budget is 0; near: 80% of it is spent; spent: no further memory check can start today; over: today's spend passed the budget; too_small: one check costs more than the whole budget.
              * @enum {string}
              */
-            check_budget_state: "off" | "ok" | "near" | "spent" | "over";
+            check_budget_state: "off" | "ok" | "near" | "spent" | "over" | "too_small";
             /** Check Budget Usd */
             check_budget_usd: number;
+            /**
+             * Check Estimate Usd
+             * @description What one memory check attempt is expected to cost: the dearest recent attempt with its grading.
+             */
+            check_estimate_usd: number;
             /** Check Spent Today Usd */
             check_spent_today_usd: number;
             /**

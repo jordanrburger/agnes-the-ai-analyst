@@ -11,6 +11,7 @@ const HEADINGS = {
   near: "Today's memory check budget is nearly spent",
   spent: "Today's memory check budget is spent",
   over: 'Memory checks went over the daily budget',
+  too_small: 'The memory check budget is smaller than one check',
 } as const
 
 function waitingText(waiting: number): string {
@@ -21,16 +22,19 @@ function waitingText(waiting: number): string {
 
 export function CheckBudgetNote({ pipeline }: { pipeline: Pipeline }) {
   const state = pipeline.check_budget_state
-  if (state !== 'near' && state !== 'spent' && state !== 'over') return null
+  if (state !== 'near' && state !== 'spent' && state !== 'over' && state !== 'too_small')
+    return null
   const spend = `${money(pipeline.check_spent_today_usd)} of ${money(pipeline.check_budget_usd)}`
   const resets = dayAndClock(pipeline.check_budget_resets_at)
   const body =
-    state === 'near'
-      ? `Checks spent ${spend} today. Checks stop when the budget is reached and start again after it resets (${resets}).`
-      : `Checks spent ${spend} today. No check starts until the budget resets (${resets}).${waitingText(pipeline.checks_waiting)}`
+    state === 'too_small'
+      ? `One check costs about ${money(pipeline.check_estimate_usd)}, more than the ${money(pipeline.check_budget_usd)} daily budget, so no check can run.${waitingText(pipeline.checks_waiting)}`
+      : state === 'near'
+        ? `Checks spent ${spend} today. Checks stop when the budget is reached and start again after it resets (${resets}).`
+        : `Checks spent ${spend} today. No check starts until the budget resets (${resets}).${waitingText(pipeline.checks_waiting)}`
   return (
     <Note
-      tone={state === 'over' ? 'danger' : 'warn'}
+      tone={state === 'over' || state === 'too_small' ? 'danger' : 'warn'}
       heading={HEADINGS[state]}
       actions={[{ label: 'Change the budget', href: CHECK_BUDGET_SETTING }]}
     >

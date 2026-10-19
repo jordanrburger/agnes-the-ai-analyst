@@ -65,7 +65,9 @@ def check_queue() -> list[dict]:
     from src.repositories import improvement_proposals_repo
 
     return improvement_proposals_repo().check_queue(
-        waiting_reason=BUDGET_REASON, max_evaluations=MAX_EVALUATIONS_WAITING_ON_BUDGET
+        waiting_reason=BUDGET_REASON,
+        max_evaluations=MAX_EVALUATIONS_WAITING_ON_BUDGET,
+        reader=MemoryReader.organisation(),
     )
 
 
@@ -74,14 +76,14 @@ def requeue_budget_waiting(limit: int) -> list[str]:
     from src.repositories.improvement_proposals_pg import STATUS_UNVERIFIED
 
     proposals = improvement_proposals_repo()
-    head = [row["id"] for row in check_queue()[:limit] if row["status"] == STATUS_UNVERIFIED]
+    head = [row["id"] for row in check_queue() if row["status"] == STATUS_UNVERIFIED][:limit]
     return [pid for pid in head if proposals.requeue_for_evaluation(pid, statuses=(STATUS_UNVERIFIED,))]
 
 
 def check_waits(proposal_ids: Sequence[str], config: Mapping, now: datetime) -> dict[str, dict]:
-    from src.corporate_memory.check_budget import CheckBudget, budget_usd, next_reset
+    from src.corporate_memory.check_budget import CheckBudget, budget_usd, fits_a_check, next_reset
 
-    if budget_usd(config) <= 0:
+    if budget_usd(config) <= 0 or not fits_a_check(config, now):
         return {}
     wanted = set(proposal_ids)
     queue = check_queue()

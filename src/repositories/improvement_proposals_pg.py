@@ -795,7 +795,8 @@ class ImprovementProposalsPgRepository:
             )
             return [row[0] for row in rows]
 
-    def check_queue(self, *, waiting_reason: str, max_evaluations: int) -> list[dict]:
+    def check_queue(self, *, waiting_reason: str, max_evaluations: int, reader: MemoryReader) -> list[dict]:
+        reader.require_organisation()
         proposals = self._proposals
         evaluations = MemoryCheckEvaluation.__table__
         own = sa.and_(evaluations.c.proposal_id == proposals.c.id, evaluations.c.trigger != "recheck")
@@ -819,6 +820,7 @@ class ImprovementProposalsPgRepository:
                         evaluated < max_evaluations,
                     ),
                 ),
+                reader.proposal_clause(proposals),
             )
             .order_by(proposals.c.created_at, proposals.c.id)
         )

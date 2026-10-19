@@ -8310,7 +8310,9 @@ runs' `status`, `created_at`, `finished_at`, `error` and a `summary` of their
 counters), `cost` (corporate-memory LLM spend per purpose in the window),
 `check_budget_usd` and `check_spent_today_usd`, `check_budget_state`
 (`off` when the budget is 0, `ok`, `near` from 80% spent, `spent` when no
-further check can start today, `over` when today's spend passed the budget),
+further check can start today, `over` when today's spend passed the budget, `too_small` when one check costs
+more than the whole budget), `check_estimate_usd` (what one check attempt is
+expected to cost),
 `check_budget_resets_at` (the next UTC midnight), `checks_waiting` (memory
 proposals waiting for their checks, including those stopped by a spent
 budget), `signals` (`by_kind`,
@@ -8350,7 +8352,8 @@ signal suggested (`org-wide`, `team` or `engagement`; `null` when the proposal
 did not come from the agent): a `team` or `engagement` proposal arrives with
 scope `all` and is never auto-applied, so the reviewer sets the
 `group:<id>` scope when approving it. A memory proposal waiting for its checks
-carries `check_wait` (`null` otherwise, and always while the check budget is 0):
+carries `check_wait` (`null` otherwise, and always while the check budget is 0
+or smaller than one check):
 `position` (its place in the instance's check queue, oldest first, from 1),
 `budget_spent` (today's check budget has no room for another check) and
 `runs_at` (the UTC midnight its checks resume when the budget is spent, `null`

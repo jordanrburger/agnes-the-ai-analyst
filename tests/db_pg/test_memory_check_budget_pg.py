@@ -149,12 +149,11 @@ def test_no_check_has_room_when_the_ledger_cannot_be_read(monkeypatch, now):
     assert not check_budget.CheckBudget({"check_daily_budget_usd": 5.0}).has_room()
 
 
-def test_concurrent_attempts_reserve_atomically_and_hold_until_the_ledger_catches_up(ledger, monkeypatch):
+def test_concurrent_attempts_reserve_atomically(ledger, monkeypatch):
     from src.corporate_memory import check_budget
 
     monkeypatch.setattr(check_budget, "DEFAULT_ATTEMPT_ESTIMATE_USD", 0.25)
-    clock = {"now": datetime.now(UTC)}
-    budget = check_budget.CheckBudget({"check_daily_budget_usd": 1.0}, clock=lambda: clock["now"])
+    budget = check_budget.CheckBudget({"check_daily_budget_usd": 1.0})
     tried = threading.Barrier(9, timeout=30)
     release = threading.Event()
     granted: list[bool] = []
@@ -176,9 +175,19 @@ def test_concurrent_attempts_reserve_atomically_and_hold_until_the_ledger_catche
     for thread in threads:
         thread.join(30)
     assert sorted(granted) == [False] * 4 + [True] * 4
-    assert not budget.has_room()
-    clock["now"] = clock["now"] + check_budget.LEDGER_LAG
     assert budget.has_room()
+
+
+def test_a_finished_attempt_holds_its_estimate_until_its_cost_reaches_the_ledger(stores, check_session, now, monkeypatch):
+    from src.corporate_memory import check_budget
+
+    _, checks, ledger = stores
+    monkeypatch.setattr(check_budget, "DEFAULT_ATTEMPT_ESTIMATE_USD", 0.25)
+    config = {"check_daily_budget_usd": 0.45}
+    checks.finish_attempt(check_session, status="passed", detail={}, cost_usd=0.0)
+    assert not check_budget.CheckBudget(config).has_room()
+    ledger.insert_batch([_row(workload="chat", purpose="chat_turn", created_at=now, cost=0.2, session_id=check_session)])
+    assert check_budget.CheckBudget(config).has_room()
 
 
 def test_an_attempt_is_estimated_at_the_dearest_finished_session_plus_the_dearest_grade(stores, check_session, now):

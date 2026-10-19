@@ -58351,19 +58351,25 @@
             "type": "string"
           },
           "check_budget_state": {
-            "description": "off: the budget is 0; near: 80% of it is spent; spent: no further memory check can start today; over: today's spend passed the budget.",
+            "description": "off: the budget is 0; near: 80% of it is spent; spent: no further memory check can start today; over: today's spend passed the budget; too_small: one check costs more than the whole budget.",
             "enum": [
               "off",
               "ok",
               "near",
               "spent",
-              "over"
+              "over",
+              "too_small"
             ],
             "title": "Check Budget State",
             "type": "string"
           },
           "check_budget_usd": {
             "title": "Check Budget Usd",
+            "type": "number"
+          },
+          "check_estimate_usd": {
+            "description": "What one memory check attempt is expected to cost: the dearest recent attempt with its grading.",
+            "title": "Check Estimate Usd",
             "type": "number"
           },
           "check_spent_today_usd": {
@@ -58420,6 +58426,7 @@
           "check_budget_usd",
           "check_spent_today_usd",
           "check_budget_state",
+          "check_estimate_usd",
           "check_budget_resets_at",
           "checks_waiting",
           "signals",

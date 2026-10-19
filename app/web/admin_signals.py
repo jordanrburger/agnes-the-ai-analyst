@@ -547,22 +547,29 @@ def _resolve_memory_check_budget() -> Optional[Signal]:
     config = get_memory_config()
     if config is None or not use_pg():
         return None
-    from src.corporate_memory.check_budget import STATE_OVER, STATE_SPENT, budget_status
+    from src.corporate_memory.check_budget import STATE_OVER, STATE_SPENT, STATE_TOO_SMALL, budget_status
     from src.corporate_memory.checks import check_queue
 
     status = budget_status(config, _now())
-    if status["state"] not in (STATE_OVER, STATE_SPENT):
+    if status["state"] not in (STATE_OVER, STATE_SPENT, STATE_TOO_SMALL):
         return None
     waiting = len(check_queue())
     if not waiting:
         return None
-    return Signal(
-        count=waiting,
-        href="/admin/improvement/health",
-        blurb=f"memory {_plural(waiting, 'proposal waits', 'proposals wait')} for checks: today's check budget "
-        f"is spent (${status['spent_usd']:.2f} of ${status['budget_usd']:.2f}). Checks resume at "
-        f"{status['resets_at']:%H:%M} UTC, or raise the budget.",
-    )
+    proposals = _plural(waiting, "proposal waits", "proposals wait")
+    if status["state"] == STATE_TOO_SMALL:
+        blurb = (
+            f"memory {proposals} for checks that cannot run: one check costs about "
+            f"${status['check_estimate_usd']:.2f}, more than the ${status['budget_usd']:.2f} daily budget. "
+            "Raise the budget."
+        )
+    else:
+        blurb = (
+            f"memory {proposals} for checks: today's check budget is spent "
+            f"(${status['spent_usd']:.2f} of ${status['budget_usd']:.2f}). Checks resume at "
+            f"{status['resets_at']:%H:%M} UTC, or raise the budget."
+        )
+    return Signal(count=waiting, href="/admin/improvement/health", blurb=blurb)
 
 
 ADMIN_SIGNALS: list[SignalSpec] = [

@@ -24,6 +24,7 @@ STATE_OK = "ok"
 STATE_NEAR = "near"
 STATE_SPENT = "spent"
 STATE_OVER = "over"
+STATE_TOO_SMALL = "too_small"
 
 
 def day_start(now: datetime) -> datetime:
@@ -60,10 +61,11 @@ def attempt_estimate(now: datetime) -> float:
     return ceilings["attempt"] + ceilings["grade"]
 
 
-def _recently_finished(now: datetime) -> list[datetime]:
-    from src.repositories import memory_checks_repo
+def _unsettled(now: datetime, estimate: float) -> float:
+    from src.repositories import llm_calls_repo
 
-    return memory_checks_repo().attempts_finished_since(now - LEDGER_LAG)
+    costs = llm_calls_repo().memory_check_costs_finished_since(since=now - LEDGER_LAG)
+    return sum(max(0.0, estimate - cost) for cost in costs)
 
 
 class CheckBudget:
@@ -72,14 +74,7 @@ class CheckBudget:
         self._clock = clock or (lambda: datetime.now(UTC))
         self._lock = threading.Lock()
         self._running = 0
-        self._settling: list[datetime] | None = None
         self._estimate: float | None = None
-
-    def _pending(self, now: datetime) -> int:
-        if self._settling is None:
-            self._settling = list(_recently_finished(now))
-        self._settling = [moment for moment in self._settling if now - moment < LEDGER_LAG]
-        return self._running + len(self._settling)
 
     def _room(self, now: datetime) -> bool:
         if self._budget <= 0:
@@ -87,7 +82,7 @@ class CheckBudget:
         try:
             if self._estimate is None:
                 self._estimate = attempt_estimate(now)
-            committed = spent_today(now) + self._pending(now) * self._estimate
+            committed = spent_today(now) + self._running * self._estimate + _unsettled(now, self._estimate)
         except Exception:
             logger.exception("memory checks: ledger unreadable; treating the budget as spent")
             return False
@@ -109,8 +104,10 @@ class CheckBudget:
             if granted:
                 with self._lock:
                     self._running -= 1
-                    if self._settling is not None:
-                        self._settling.append(self._clock())
+
+
+def fits_a_check(config: Mapping, now: datetime) -> bool:
+    return attempt_estimate(now) <= budget_usd(config)
 
 
 def budget_status(config: Mapping, now: datetime) -> dict:
@@ -119,6 +116,8 @@ def budget_status(config: Mapping, now: datetime) -> dict:
     resets_at = next_reset(now)
     if budget <= 0:
         state = STATE_OFF
+    elif not fits_a_check(config, now):
+        state = STATE_TOO_SMALL
     elif spent > budget:
         state = STATE_OVER
     elif not CheckBudget(config, clock=lambda: now).has_room():
@@ -127,4 +126,10 @@ def budget_status(config: Mapping, now: datetime) -> dict:
         state = STATE_NEAR
     else:
         state = STATE_OK
-    return {"budget_usd": budget, "spent_usd": spent, "state": state, "resets_at": resets_at}
+    return {
+        "budget_usd": budget,
+        "spent_usd": spent,
+        "state": state,
+        "resets_at": resets_at,
+        "check_estimate_usd": attempt_estimate(now),
+    }

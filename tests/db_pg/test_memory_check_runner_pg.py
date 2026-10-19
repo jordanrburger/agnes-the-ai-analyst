@@ -330,7 +330,7 @@ def test_parallel_attempts_stop_where_the_budget_would_be_crossed(world, monkeyp
     from src.corporate_memory import check_budget
 
     monkeypatch.setattr(check_budget, "DEFAULT_ATTEMPT_ESTIMATE_USD", 0.5)
-    use_check_config(world, monkeypatch, check_runs_per_arm=3, check_parallel_attempts=4, check_daily_budget_usd=2.5)
+    use_check_config(world, monkeypatch, check_runs_per_arm=3, check_parallel_attempts=4, check_daily_budget_usd=2.0)
     proposal = _create_proposal()
     flight, meet = _in_flight_counter(4)
     executor = _executor(on_call=meet)
