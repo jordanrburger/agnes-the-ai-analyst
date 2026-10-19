@@ -12,8 +12,7 @@ public struct RGBColor: Equatable, Sendable {
   }
 
   public init?(hex: String) {
-    var value: UInt64 = 0
-    guard hex.count == 6, Scanner(string: hex).scanHexInt64(&value) else { return nil }
+    guard hex.count == 6, hex.allSatisfy(\.isHexDigit), let value = UInt64(hex, radix: 16) else { return nil }
     self.init(
       red: Double((value & 0xFF0000) >> 16) / 255,
       green: Double((value & 0x00FF00) >> 8) / 255,

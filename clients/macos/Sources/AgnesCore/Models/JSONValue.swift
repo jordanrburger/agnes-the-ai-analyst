@@ -1,11 +1,5 @@
 import Foundation
 
-/// An arbitrary JSON payload the client must carry without understanding it.
-///
-/// The protocol is additive by contract: unknown fields on a known record and
-/// whole unknown record types must survive round-tripping into the inspector.
-/// `[String: Any]` cannot — it is neither `Equatable` nor `Sendable`, which is
-/// exactly what a record enum crossing an actor boundary needs.
 public enum JSONValue: Equatable, Sendable, Codable {
   case null
   case bool(Bool)
@@ -57,7 +51,6 @@ public enum JSONValue: Equatable, Sendable, Codable {
     return value
   }
 
-  /// A whole number only. `1.5` is not an `Int` and must not silently become one.
   public var intValue: Int? {
     guard case .number(let value) = self,
       value.rounded() == value,
@@ -83,8 +76,6 @@ public enum JSONValue: Equatable, Sendable, Codable {
 
   public subscript(key: String) -> JSONValue? { objectValue?[key] }
 
-  /// Stable, human-readable JSON for the inspector. Computed lazily by the
-  /// caller — a record's raw payload is never pretty-printed on arrival.
   public var prettyPrinted: String {
     let encoder = JSONEncoder()
     encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
@@ -92,7 +83,6 @@ public enum JSONValue: Equatable, Sendable, Codable {
     return String(decoding: data, as: UTF8.self)
   }
 
-  /// UTF-8 byte size of the compact encoding, for the retained-bytes counter.
   public var encodedByteCount: Int {
     (try? JSONEncoder().encode(self).count) ?? 0
   }

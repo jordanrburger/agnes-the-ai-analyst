@@ -8,7 +8,6 @@ public enum AGUIEvent: Equatable, Sendable {
   case toolCallEnd(result: JSONValue?)
   case runFinished
   case runError(message: String, code: String?)
-  /// The CLI's oversized-payload placeholder (`event_payload_bytes` exceeded).
   case truncated(type: String, bytes: Int)
   case other(type: String, raw: JSONValue)
 
