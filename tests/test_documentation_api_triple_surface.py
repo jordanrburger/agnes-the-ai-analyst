@@ -2255,6 +2255,29 @@ _EXEMPT: dict[str, str] = {
         "reporting a phone call the caller did not make - profile page only, "
         "a person's own judgement and never an agent's (spec 4.6)"
     ),
+    "/api/v1/me/push-devices": (
+        "the caller's own iPhone push registrations - registered by the iPhone app with the "
+        "signed-in person's own personal access token and listed with `agnes push-devices list`; "
+        "deliberately never MCP-exposed: a device token binds an alert channel to a person and is "
+        "never an agent's action"
+    ),
+    "/api/v1/me/push-devices/{device_id}": (
+        "removing one of the caller's iPhone push registrations - `agnes push-devices remove`; "
+        "deliberately never MCP-exposed: it is a person's own device binding, not an agent's action"
+    ),
+    "/api/admin/push-secrets": (
+        "APNs signing key presence (never a value) - CLI-reachable via `agnes admin "
+        "push-secret status`, deliberately never MCP-exposed per the 'operator security-posture "
+        "diagnostics' standing exemption in CONTRIBUTING.md: it reports which credentials this "
+        "instance signs Apple push requests with"
+    ),
+    "/api/admin/push-secrets/{environment}": (
+        "APNs signing key set/rotate/clear (write-only vault write) - CLI-reachable via `agnes "
+        "admin push-secret set|clear`, deliberately never MCP-exposed per the 'admin "
+        "credential-provisioning writes' standing exemption in CONTRIBUTING.md: an agent-invokable "
+        "tool that stores the key an external provider authenticates this instance with is a "
+        "privilege-escalation seam, not a convenience"
+    ),
     "/api/admin/sso/test-config": (
         "external SSO discovery probe — CLI-reachable via `agnes admin sso "
         "test`, deliberately never MCP-exposed per the 'admin "
