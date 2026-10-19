@@ -44,6 +44,7 @@ CHANGED_FILE_COLUMNS = [
     "file_path",
     "recorded_at",
 ]
+STACK_SUFFIXES = (".keboola.com", ".keboola.cloud")
 RUN_COLUMNS = [
     "run_id",
     "run_attempt",
@@ -168,8 +169,12 @@ def to_csv_gz(columns: list[str], rows: list[dict[str, str]]) -> bytes:
 
 class Storage:
     def __init__(self, api_url: str, token: str, timeout_s: int, retries: int = 3) -> None:
-        if not api_url.startswith("https://"):
-            raise UploadError("the Keboola API URL must be https://")
+        parsed = urllib.parse.urlparse(api_url)
+        host = parsed.hostname or ""
+        if parsed.scheme != "https" or not host.startswith("connection.") or not host.endswith(STACK_SUFFIXES):
+            raise UploadError(
+                "the Keboola API URL must be https://connection.<stack> on a keboola.com or keboola.cloud host"
+            )
         self.base = f"{api_url.rstrip('/')}/v2/storage"
         self.token = token
         self.deadline = time.monotonic() + timeout_s
