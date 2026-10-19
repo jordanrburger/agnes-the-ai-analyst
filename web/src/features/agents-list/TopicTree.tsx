@@ -2,7 +2,14 @@ import { Button, ButtonInline } from '@keboola/design'
 import { PlusIcon } from '@keboola/design/icons'
 import { useQuery } from '@tanstack/react-query'
 import { useEffect, useState, type MouseEvent } from 'react'
-import { ListRow, ListSearch, OverflowMenu, StatusMark } from '../../patterns'
+import {
+  ListRow,
+  ListSearch,
+  matchesAllTerms,
+  OverflowMenu,
+  QUICK_FILTER_THRESHOLD,
+  StatusMark,
+} from '../../patterns'
 import { conversationApi, DONE_TOPICS_KEY } from '../agent-conversation/api'
 import type { TopicItem } from '../agent-conversation/model'
 
@@ -14,8 +21,6 @@ export interface TopicActions {
   onDone: (topic: TopicItem) => void
   onReopen: (topic: TopicItem) => void
 }
-
-const SEARCH_FROM = 6
 
 const plainClick = (e: MouseEvent) =>
   !(e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0)
@@ -95,14 +100,15 @@ export function TopicTree({
   const [term, setTerm] = useState('')
   const allOpen = topics.filter((t) => !t.closed_at)
   const allDone = done.data ?? []
-  const needle = term.trim().toLowerCase()
-  const hit = (t: TopicItem) =>
-    !needle || (t.title || 'Untitled topic').toLowerCase().includes(needle)
+  const [hiddenFor, setHiddenFor] = useState<string | null>(null)
+  const needle = term.trim()
+  const hit = (t: TopicItem) => matchesAllTerms(t.title || 'Untitled topic', needle)
   const open = allOpen.filter(hit)
   const doneTopics = allDone.filter(hit)
   const viewingDone = !!sessionId && allDone.some((t) => t.session_id === sessionId)
-  const searchable = !!needle || allOpen.length + (showDone ? allDone.length : 0) > SEARCH_FROM
-  const expanded = showDone || (!!needle && doneTopics.length > 0)
+  const searchable =
+    !!needle || allOpen.length + (showDone ? allDone.length : 0) > QUICK_FILTER_THRESHOLD
+  const expanded = showDone || (!!needle && doneTopics.length > 0 && hiddenFor !== needle)
   useEffect(() => {
     if (viewingDone) setShowDone(true)
   }, [viewingDone])
@@ -141,7 +147,10 @@ export function TopicTree({
             color="muted"
             aria-expanded={expanded}
             aria-label={expanded ? 'Hide done topics' : `Show ${doneTopics.length} done topics`}
-            onClick={() => setShowDone(!expanded)}
+            onClick={() => {
+              setShowDone(!expanded)
+              setHiddenFor(expanded && needle ? needle : null)
+            }}
           >
             {expanded ? 'Hide done' : `${doneTopics.length} done`}
           </ButtonInline>

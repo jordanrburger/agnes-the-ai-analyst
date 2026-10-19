@@ -79,8 +79,8 @@ describe('TopicTree', () => {
         <TopicTree
           agentId="a1"
           agentName="Cost watch"
-          topics={['Q3', 'Q4', 'Payroll', 'Travel', 'Cloud', 'Vendor invoices'].map((t, i) =>
-            topic(`t${i}`, t),
+          topics={['Q3', 'Q4', 'Payroll', 'Travel', 'Cloud', 'Legal', 'Vendor invoices'].map(
+            (t, i) => topic(`t${i}`, t),
           )}
           sessionId={null}
           onOpen={vi.fn()}
@@ -89,13 +89,14 @@ describe('TopicTree', () => {
         />
       </QueryClientProvider>,
     )
-    expect(screen.queryByRole('searchbox')).not.toBeInTheDocument()
-    await userEvent.click(await screen.findByRole('button', { name: 'Show 1 done topics' }))
-    const search = screen.getByRole('searchbox', { name: 'Search topics' })
-    await userEvent.type(search, 'invoice')
-    expect(screen.getByRole('link', { name: 'Vendor invoices' })).toBeInTheDocument()
+    const doneToggle = await screen.findByRole('button', { expanded: false, name: /done/i })
+    await userEvent.type(screen.getByRole('searchbox'), 'AUDIT invoice')
     expect(screen.getByRole('link', { name: 'Old invoice audit' })).toBeInTheDocument()
-    expect(screen.queryByRole('link', { name: 'Payroll' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: 'Vendor invoices' })).not.toBeInTheDocument()
+    expect(doneToggle).toHaveAttribute('aria-expanded', 'true')
+    await userEvent.click(doneToggle)
+    expect(screen.queryByRole('link', { name: 'Old invoice audit' })).not.toBeInTheDocument()
+    expect(doneToggle).toHaveAttribute('aria-expanded', 'false')
   })
 
   it('reads every page of done topics', async () => {
