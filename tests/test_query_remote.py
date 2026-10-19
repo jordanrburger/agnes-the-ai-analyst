@@ -1,9 +1,3 @@
-"""Unit tests for per-session BQ scan budget (Task 12.3).
-
-These tests exercise the ``accumulate_session_bq_bytes`` helper
-directly — no HTTP layer needed. The integration with the JWT / request.state
-path is deferred to Task 13.1.
-"""
 from __future__ import annotations
 
 import pytest

@@ -103,7 +103,7 @@ _INTERNAL_EXTRACT_TABLES = INTERNAL_EXTRACT_TABLES
 # ---------------------------------------------------------------------------
 
 _DEFAULT_PER_SESSION_BQ_BYTES = 20 * 1024**3  # 20 GiB
-_SESSION_BQ_BYTES_TTL_S = 9 * 24 * 3600
+_SESSION_BQ_BYTES_TTL_S = 365 * 24 * 3600
 
 
 def _session_bq_bytes_key(session_id: str) -> str:
@@ -159,9 +159,11 @@ def accumulate_session_bq_bytes(
         new_total = coordination().incr(
             _session_bq_bytes_key(session_id), amount=scan_bytes, ttl_s=_SESSION_BQ_BYTES_TTL_S
         )
-    except CoordinationUnavailable:
-        logger.warning("chat BQ budget not charged for %s: coordination backend unavailable", session_id)
-        return
+    except CoordinationUnavailable as exc:
+        raise HTTPException(
+            status_code=503,
+            detail={"reason": "bq_budget_unavailable", "session_id": session_id},
+        ) from exc
     if limit_bytes > 0 and new_total > limit_bytes:
         raise HTTPException(
             status_code=400,
