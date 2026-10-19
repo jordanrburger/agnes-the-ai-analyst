@@ -26,7 +26,11 @@ def tracking_state(row: dict[str, Any], now: datetime) -> TrackingState:
 def _request_overdue(row: dict[str, Any], now: datetime) -> bool:
     oldest = row.get("oldest_unprocessed_at")
     behind = int(row.get("requested_gen") or 0) > int(row.get("completed_gen") or 0)
-    return behind and oldest is not None and oldest < now - UNPROCESSED_LIMIT
+    if not behind or oldest is None:
+        return False
+    denied_until = row.get("consent_denied_until")
+    waiting_since = max(oldest, denied_until) if denied_until is not None else oldest
+    return bool(waiting_since < now - UNPROCESSED_LIMIT)
 
 
 def _read_stale(row: dict[str, Any], now: datetime) -> bool:

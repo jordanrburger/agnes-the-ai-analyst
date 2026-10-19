@@ -275,7 +275,9 @@ connections share a tenant. The state is per connection and feed in
 read). A feed is **delayed** when a read it was asked for (by a notification or
 the 5-minute dispatcher) has not finished within 5 minutes, also the first
 read of a new connection, or when its last successful read is older than 15
-minutes; a feed coming back from `off` is not delayed for its old last read.
+minutes; a feed coming back from `off` is not delayed for its old last read,
+and the 5 minutes of a request that waited out a backoff count from the end of
+the backoff.
 The next 5-minute dispatch after a feed turns delayed marks every linked
 person of the tenant due once, since the changes it missed are unknown, and
 queues the read and the users part again; it does not mark everyone again for
@@ -355,11 +357,6 @@ connection reads), `agnes auth sharepoint-refresh`, or `POST
 `429` with `retry_after_seconds`. The limit is a coordination lease per person,
 so it holds across replicas; without a coordination backend it falls back to a
 per-process limit. The audit record is `sharepoint.membership_refresh_self`.
-
-Planned improvements:
-
-- #4639 ("pick up Entra group membership changes within minutes"), next
-  slice: a `delayed` state with a catch-up when a read does not finish.
 
 Background research on push and delta for group membership is in issue #4639.
 

@@ -64,6 +64,9 @@ def test_tracking_is_delayed_when_a_requested_read_is_overdue_or_the_last_read_i
     first_read = {"requested_gen": 1, "completed_gen": 0, "last_ok_at": None}
     assert tracking_state({**first_read, "oldest_unprocessed_at": now - timedelta(minutes=1)}, now) == "live"
     assert tracking_state({**first_read, "oldest_unprocessed_at": now - timedelta(minutes=6)}, now) == "delayed"
+    after_backoff = {**first_read, "oldest_unprocessed_at": now - timedelta(hours=1)}
+    assert tracking_state({**after_backoff, "consent_denied_until": now - timedelta(minutes=1)}, now) == "live"
+    assert tracking_state({**after_backoff, "consent_denied_until": now - timedelta(minutes=6)}, now) == "delayed"
     stale = {"requested_gen": 3, "completed_gen": 3, "last_ok_at": now - timedelta(minutes=16)}
     assert tracking_state(stale, now) == "delayed"
     assert tracking_state({**stale, "consent_denied_until": now - timedelta(minutes=1)}, now) == "live"
