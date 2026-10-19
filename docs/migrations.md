@@ -670,7 +670,8 @@ Postgres default of 100. At 32 workers the default 100 produced about 2,300
 loses durability: a server from `_start_dedicated_pgserver` keeps the Postgres
 defaults, so a test that needs crash-safe writes starts one of those.
 
-`AGNES_TEST_PGDATA_ROOT=/dev/shm` puts only the Postgres data directory on a
+`AGNES_TEST_PGDATA_ROOT=/dev/shm` is a test-harness setting, read by the pytest
+fixtures like `AGNES_TEST_PG_BACKEND` and never by the application. It puts only the Postgres data directory on a
 RAM disk (Linux). Pytest's own temp directory stays on disk because some tests
 refuse `/dev/shm` paths. The session-start reaper sweeps orphaned data dirs
 from this root as well as from the temp dir. On macOS leave it unset or point
