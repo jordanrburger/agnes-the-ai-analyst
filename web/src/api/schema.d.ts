@@ -26178,7 +26178,7 @@ export interface paths {
         };
         /**
          * List Session Agent Tasks
-         * @description The tasks of the agent the calling session belongs to, newest first, for the agent itself to see what is open. Only the agent's own owner's runs may read them (`403 task_run_owner_mismatch`).
+         * @description The tasks of the agent the calling session belongs to, newest first, for the agent itself to see what is open. Only a live unattended run of the agent's owner may read them (`403 task_run_owner_mismatch`, `403 task_requires_unattended_run`, `409 task_requires_run`).
          */
         get: operations["list_session_agent_tasks_api_v1_agent_tasks_get"];
         put?: never;

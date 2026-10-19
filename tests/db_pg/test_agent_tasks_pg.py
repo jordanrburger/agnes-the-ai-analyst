@@ -445,3 +445,31 @@ def test_undispatchable_agents_and_a_crowd_of_tasks_do_not_starve_the_others(wor
     due = agent_tasks_repo().dispatch_candidates(50, now=datetime.now(UTC))
 
     assert [t["agent_id"] for t in due if t["agent_id"] in (draft_id, world.agent_id)] == [world.agent_id]
+
+
+def test_only_a_live_unattended_run_of_the_owner_lists_tasks_from_a_session(world):
+    from fastapi import HTTPException
+
+    from app.api.agent_tasks import list_session_agent_tasks
+    from src.repositories import agent_conversation_repo
+
+    session, _ = agent_conversation_repo().ensure_main(user_email=OWNER, agent_id=world.agent_id)
+    run_id = _open_run(world)
+    _continue(run_id)
+
+    def call(user_id):
+        return list_session_agent_tasks(state=None, limit=50, principal=(session.id, user_id, OWNER))
+
+    with pytest.raises(HTTPException) as interactive:
+        call(OWNER_ID)
+    assert interactive.value.status_code == 409
+
+    with world.engine.begin() as conn:
+        conn.execute(
+            sa.text("UPDATE agent_runs SET status = 'running', session_id = :s WHERE id = :i"),
+            {"s": session.id, "i": run_id},
+        )
+    assert len(call(OWNER_ID)["data"]) == 1
+    with pytest.raises(HTTPException) as other:
+        call("other1")
+    assert other.value.status_code == 403
