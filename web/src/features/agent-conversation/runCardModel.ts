@@ -48,6 +48,7 @@ export interface RunCardItem {
   started_at?: string | null
   run_now?: boolean
   can_cancel?: boolean
+  cancel_requested?: boolean
   files?: RunCardFile[]
   error?: { code?: string | null; text?: string | null; fix?: RunCardFix | null } | null
 }

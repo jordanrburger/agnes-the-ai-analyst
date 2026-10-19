@@ -251,7 +251,7 @@ function Live({ card, on }: { card: RunCardData; on: RunCardHandlers }) {
         <Meta word={STATUS_WORDS.stuck} rest={ran} />
         <h3 className="run-card__title">{`${name} has not finished`}</h3>
         <p className="run-card__text">
-          {card.stopping
+          {card.stopping || item.cancel_requested
             ? 'Stopping it. It ends at its next safe point.'
             : stopOff
               ? `It started ${startedPhrase(item, card.now)}. ${stopOffText(card.admin === true)}`

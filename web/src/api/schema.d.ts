@@ -54361,6 +54361,11 @@ export interface components {
              * @default false
              */
             can_cancel: boolean;
+            /**
+             * Cancel Requested
+             * @default false
+             */
+            cancel_requested: boolean;
             error?: components["schemas"]["RunCardError"] | null;
             /** Files */
             files: components["schemas"]["RunCardFile"][];

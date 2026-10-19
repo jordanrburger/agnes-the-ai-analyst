@@ -31,7 +31,6 @@ export const STATUS_WORDS: Record<StatusTone, string> = {
 
 export const NEEDS_OWNER_WORD = 'Needs owner'
 
-/** A run that ended well before runs recorded whether they found anything. */
 export const FINISHED_WORD = 'Finished'
 
 export function needsYouWords(count: number): string {

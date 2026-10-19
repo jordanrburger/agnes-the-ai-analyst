@@ -53,7 +53,8 @@ leaving before then keeps nothing and asks nothing unless you typed something.
 
 You have one ongoing conversation with each agent, the same one every time you
 open it. Opening an agent you have not talked to yet shows its greeting and an
-empty message box; the conversation starts with your first message. It is never
+empty message box; if it is yours and runs on a schedule, its recent results
+show there too. The conversation starts with your first message. It is never
 replaced or archived. For a clean slate, start a plain chat with {{ brand }}.
 
 An open agent keeps its actions in its header. If it is yours, **Share…** sits next

@@ -984,7 +984,9 @@ export function AgentDetail({
           filter={{ mine: true }}
           mineOnly
           titleOf={(r) =>
-            r.status === 'needs_input' ? `Asked ${ownerFirst} something` : runLabel(r.status)
+            r.status === 'needs_input'
+              ? `Asked ${ownerFirst} something`
+              : runLabel(r.status, r.report_kind)
           }
           onOpen={openRunIn}
           onAll={() => setDrawer({ mode: 'history', filter: {} })}

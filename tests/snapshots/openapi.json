@@ -63423,6 +63423,11 @@
             "title": "Can Cancel",
             "type": "boolean"
           },
+          "cancel_requested": {
+            "default": false,
+            "title": "Cancel Requested",
+            "type": "boolean"
+          },
           "error": {
             "anyOf": [
               {

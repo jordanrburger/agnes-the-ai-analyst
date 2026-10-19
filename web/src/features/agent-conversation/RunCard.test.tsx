@@ -1,6 +1,8 @@
 import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
+import { FINISHED_WORD, STATUS_WORDS } from '../../patterns/statusWords'
+import { stopOffText } from '../agents-list/runStop'
 import { RunCard } from './RunCard'
 import type { RunCardData, RunCardHandlers, RunCardItem } from './runCardModel'
 
@@ -54,8 +56,8 @@ describe('RunCard', () => {
 
   it('calls a run from before reports were recorded Finished, not a finding', () => {
     render(<RunCard card={card({ type: 'finished' })} on={handlers()} />)
-    expect(screen.getByText('Finished')).toBeInTheDocument()
-    expect(screen.queryByText('Found something')).toBeNull()
+    expect(screen.getByText(FINISHED_WORD)).toBeInTheDocument()
+    expect(screen.queryByText(STATUS_WORDS.found)).toBeNull()
     expect(screen.getByText('Two accounts moved')).toBeInTheDocument()
   })
 
@@ -209,10 +211,17 @@ describe('RunCard', () => {
     const { rerender } = render(
       <RunCard card={card({ type: 'live', items: [hung], admin: true })} on={handlers()} />,
     )
-    expect(screen.getByText(/Stopping runs is turned off in Server config\.$/)).toBeInTheDocument()
+    expect(screen.getByText((text) => text.endsWith(stopOffText(true)))).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Stop' })).toBeNull()
     rerender(<RunCard card={card({ type: 'live', items: [hung] })} on={handlers()} />)
-    expect(screen.getByText(/Ask an admin to stop it\.$/)).toBeInTheDocument()
+    expect(screen.getByText((text) => text.endsWith(stopOffText(false)))).toBeInTheDocument()
+    rerender(
+      <RunCard
+        card={card({ type: 'live', items: [{ ...hung, cancel_requested: true }], admin: true })}
+        on={handlers()}
+      />,
+    )
+    expect(screen.queryByText((text) => text.endsWith(stopOffText(true)))).toBeNull()
   })
 
   it('shows a run still within its time as a quiet running line', () => {

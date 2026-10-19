@@ -753,6 +753,7 @@ class RunCard(BaseModel):
     files: list[RunCardFile]
     session_id: str | None = None
     can_cancel: bool = False
+    cancel_requested: bool = False
     task: RunCardTask | None = None
 
 
@@ -895,6 +896,7 @@ def _agent_run_cards(
             )
         )
         items[-1]["can_cancel"] = cancel_enabled and items[-1]["live"] and row.get("cancel_requested_at") is None
+        items[-1]["cancel_requested"] = items[-1]["live"] and row.get("cancel_requested_at") is not None
     return items
 
 
