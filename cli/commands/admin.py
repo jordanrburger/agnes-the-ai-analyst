@@ -48,12 +48,31 @@ from cli.commands.admin_voice import admin_voice_secret_app
 from cli.commands.admin_wallet import admin_wallet_app
 from cli.commands.db import db_app as admin_db_app
 from cli.commands.memory_admin import memory_admin_app
-from src.repositories import (
-    column_metadata_repo,
-    user_group_members_repo,
-    user_groups_repo,
-    users_repo,
-)
+
+
+def column_metadata_repo():
+    from src.repositories import column_metadata_repo as _factory
+
+    return _factory()
+
+
+def user_group_members_repo():
+    from src.repositories import user_group_members_repo as _factory
+
+    return _factory()
+
+
+def user_groups_repo():
+    from src.repositories import user_groups_repo as _factory
+
+    return _factory()
+
+
+def users_repo():
+    from src.repositories import users_repo as _factory
+
+    return _factory()
+
 
 admin_app = typer.Typer(help="Admin operations (requires admin role)")
 admin_app.add_typer(

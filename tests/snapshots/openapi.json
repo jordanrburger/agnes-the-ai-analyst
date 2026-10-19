@@ -5104,6 +5104,47 @@
         "title": "AgentPanelOut",
         "type": "object"
       },
+      "AgentPauseState": {
+        "properties": {
+          "agent_id": {
+            "title": "Agent Id",
+            "type": "string"
+          },
+          "paused": {
+            "title": "Paused",
+            "type": "boolean"
+          },
+          "paused_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Paused At"
+          },
+          "paused_by_user_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Paused By User Id"
+          }
+        },
+        "required": [
+          "agent_id",
+          "paused"
+        ],
+        "title": "AgentPauseState",
+        "type": "object"
+      },
       "AgentPostBody": {
         "properties": {
           "key": {
@@ -5127,6 +5168,13 @@
               }
             ],
             "title": "New Topic Title"
+          },
+          "sources": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Sources",
+            "type": "array"
           },
           "text": {
             "minLength": 1,
@@ -15803,6 +15851,28 @@
       },
       "AuthorizeLoopbackRequest": {
         "properties": {
+          "code_challenge": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Code Challenge"
+          },
+          "code_challenge_method": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Code Challenge Method"
+          },
           "port": {
             "title": "Port",
             "type": "integer"
@@ -46992,7 +47062,7 @@
         "type": "object"
       },
       "MacosAppRelease": {
-        "description": "The macOS app this server can hand out, or why it cannot.",
+        "description": "The macOS app this server can hand out, or why it cannot.\n\nThe top-level `sha256`, `size`, `architectures`, `filename` and\n`download_path` describe the light package, which is what a CLI that\npredates `variants` downloads.",
         "properties": {
           "architectures": {
             "items": {
@@ -47025,7 +47095,7 @@
                 "type": "null"
               }
             ],
-            "description": "Same-origin path of this exact build; it answers 404 once the server runs another.",
+            "description": "Same-origin path of the light package; it answers 404 once the server runs another build.",
             "title": "Download Path"
           },
           "filename": {
@@ -47086,7 +47156,7 @@
                 "type": "null"
               }
             ],
-            "description": "Size of the zip in bytes.",
+            "description": "Size of the light zip in bytes.",
             "title": "Size"
           },
           "source_sha": {
@@ -47099,6 +47169,14 @@
               }
             ],
             "title": "Source Sha"
+          },
+          "variants": {
+            "description": "Every package of this build: Apple Silicon, Intel and light.",
+            "items": {
+              "$ref": "#/components/schemas/MacosAppVariant"
+            },
+            "title": "Variants",
+            "type": "array"
           },
           "version": {
             "anyOf": [
@@ -47116,6 +47194,62 @@
           "available"
         ],
         "title": "MacosAppRelease",
+        "type": "object"
+      },
+      "MacosAppVariant": {
+        "description": "One downloadable package of the macOS app.",
+        "properties": {
+          "architectures": {
+            "description": "The Macs this package is meant to run on.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Architectures",
+            "type": "array"
+          },
+          "bundled_cli": {
+            "title": "Bundled Cli",
+            "type": "boolean"
+          },
+          "download_path": {
+            "description": "Same-origin path of this exact package.",
+            "title": "Download Path",
+            "type": "string"
+          },
+          "filename": {
+            "title": "Filename",
+            "type": "string"
+          },
+          "id": {
+            "description": "`arm64` and `x86_64` carry the CLI for that Mac; `lite` carries none and uses the CLI the person installed.",
+            "enum": [
+              "arm64",
+              "x86_64",
+              "lite"
+            ],
+            "title": "Id",
+            "type": "string"
+          },
+          "sha256": {
+            "title": "Sha256",
+            "type": "string"
+          },
+          "size": {
+            "description": "Size of the zip in bytes.",
+            "title": "Size",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "architectures",
+          "bundled_cli",
+          "size",
+          "sha256",
+          "filename",
+          "download_path"
+        ],
+        "title": "MacosAppVariant",
         "type": "object"
       },
       "MagicLinkRequest": {
@@ -56638,6 +56772,57 @@
         "title": "PatchDataAppRequest",
         "type": "object"
       },
+      "PauseAgentResponse": {
+        "properties": {
+          "agent_id": {
+            "title": "Agent Id",
+            "type": "string"
+          },
+          "paused": {
+            "title": "Paused",
+            "type": "boolean"
+          },
+          "paused_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Paused At"
+          },
+          "paused_by_user_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Paused By User Id"
+          },
+          "stopped_runs": {
+            "title": "Stopped Runs",
+            "type": "integer"
+          },
+          "stopped_turns": {
+            "title": "Stopped Turns",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "agent_id",
+          "paused",
+          "stopped_runs",
+          "stopped_turns"
+        ],
+        "title": "PauseAgentResponse",
+        "type": "object"
+      },
       "PendingRestart": {
         "properties": {
           "area": {
@@ -62667,6 +62852,52 @@
           "pending"
         ],
         "title": "RestartState",
+        "type": "object"
+      },
+      "ResumeAgentResponse": {
+        "properties": {
+          "agent_id": {
+            "title": "Agent Id",
+            "type": "string"
+          },
+          "paused": {
+            "title": "Paused",
+            "type": "boolean"
+          },
+          "paused_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Paused At"
+          },
+          "paused_by_user_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Paused By User Id"
+          },
+          "was_paused": {
+            "title": "Was Paused",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "agent_id",
+          "paused",
+          "was_paused"
+        ],
+        "title": "ResumeAgentResponse",
         "type": "object"
       },
       "ResumeScanBody": {
@@ -86482,6 +86713,17 @@
             "title": "Code",
             "type": "string"
           },
+          "code_verifier": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Code Verifier"
+          },
           "name": {
             "anyOf": [
               {
@@ -86806,7 +87048,7 @@
   "info": {
     "description": "Self-hosted AI harness: governed data access, skills marketplace, corporate memory, and agent workspaces",
     "title": "AI Harness",
-    "version": "1.6.0"
+    "version": "1.3.0"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -141503,7 +141745,7 @@
     },
     "/api/desktop/macos/latest": {
       "get": {
-        "description": "Describe the macOS app this server ships: version, size, architectures,\nminimum macOS, SHA-256 and the digest-qualified download path.\n\n404 `desktop_app_download_disabled` while the `desktop_app_download` switch\nis off; `available: false` with a reason when this image carries no app.",
+        "description": "Describe the macOS app this server ships: version, minimum macOS and\nits packages (`variants`: Apple Silicon, Intel and light, each with size,\nSHA-256 and digest-qualified download path). The top-level size, SHA-256\nand path are the light package's, for CLIs that predate `variants`.\n\n404 `desktop_app_download_disabled` while the `desktop_app_download` switch\nis off; `available: false` with a reason when this image carries no app.",
         "operationId": "macos_latest_api_desktop_macos_latest_get",
         "parameters": [
           {
@@ -162836,7 +163078,7 @@
     },
     "/api/v1/agent-posts": {
       "post": {
-        "description": "Post a message from the running agent into the conversation of the person it runs for: their main conversation, a topic by id or a new topic. The person and agent come from the session, never from the body. `key` makes a retry safe; `409 topic_closed` for a closed topic and `409 post_own_thread` for the thread the turn is answering.",
+        "description": "Post a message from the running agent into the conversation of the person it runs for: their main conversation, a topic by id or a new topic. The person and agent come from the session, never from the body. `sources` are rendered as a Sources list under the text. `key` makes a retry safe; `409 topic_closed` for a closed topic and `409 post_own_thread` for the thread the turn is answering.",
         "operationId": "create_agent_post_api_v1_agent_posts_post",
         "parameters": [
           {
@@ -163732,6 +163974,22 @@
               "description": "When true, the response is scoped to exactly the agents the caller may start a session against (owned, or shared via a ResourceType.AGENT grant) \u2014 the data source for a runtime agent picker (e.g. `agnes chat`).",
               "title": "Runnable",
               "type": "boolean"
+            }
+          },
+          {
+            "description": "`picker` returns only what an agent picker shows (id, slug, name, role, greeting, status, monogram, ownership) for the same owned-or-granted agents, without the card, counts, toolset or sharing detail. It always lists runnable agents.",
+            "in": "query",
+            "name": "view",
+            "required": false,
+            "schema": {
+              "default": "full",
+              "description": "`picker` returns only what an agent picker shows (id, slug, name, role, greeting, status, monogram, ownership) for the same owned-or-granted agents, without the card, counts, toolset or sharing detail. It always lists runnable agents.",
+              "enum": [
+                "full",
+                "picker"
+              ],
+              "title": "View",
+              "type": "string"
             }
           },
           {
@@ -165404,6 +165662,134 @@
         ]
       }
     },
+    "/api/v1/agents/{agent_id}/pause": {
+      "get": {
+        "description": "Whether the agent is paused, who paused it and since when. The agent's owner or an admin; anyone else gets `404 agent_not_found`.",
+        "operationId": "get_agent_pause_api_v1_agents__agent_id__pause_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "agent_id",
+            "required": true,
+            "schema": {
+              "title": "Agent Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentPauseState"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Agent Pause",
+        "tags": [
+          "agents"
+        ]
+      },
+      "post": {
+        "description": "Pause an agent: it then starts no schedule, run, chat turn, delegation or voice call, its queued runs never start and its running runs are stopped. Pausing twice is harmless. The agent's owner only (an admin only for the system agents an admin may manage); anyone else gets `404 agent_not_found` or `403`. `409 autonomous_agent_disabled` while the autonomous agent switch is off, `409 default_agent_not_pausable` for a person's default agent.",
+        "operationId": "pause_agent_api_v1_agents__agent_id__pause_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "agent_id",
+            "required": true,
+            "schema": {
+              "title": "Agent Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PauseAgentResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Pause Agent",
+        "tags": [
+          "agents"
+        ]
+      }
+    },
     "/api/v1/agents/{agent_id}/reach": {
       "get": {
         "description": "What this agent can reach, as the caller sees it: named items the caller\ncould see themselves, a count (never names) for the rest, and the\nconnections that run with the owner's login. Owner, grantee or admin;\nanyone else gets the same 404 as every other agent read.",
@@ -165464,6 +165850,71 @@
           }
         },
         "summary": "Get Agent Reach",
+        "tags": [
+          "agents"
+        ]
+      }
+    },
+    "/api/v1/agents/{agent_id}/resume": {
+      "post": {
+        "description": "Resume a paused agent. Schedules that came due while it was paused fire once, runs stopped by the pause stay stopped. Resuming an agent that is not paused is harmless. Works while the autonomous agent switch is off. The agent's owner or an admin only.",
+        "operationId": "resume_agent_api_v1_agents__agent_id__resume_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "agent_id",
+            "required": true,
+            "schema": {
+              "title": "Agent Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResumeAgentResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Resume Agent",
         "tags": [
           "agents"
         ]
@@ -179748,7 +180199,7 @@
     },
     "/cli/auth/exchange": {
       "post": {
-        "description": "Trade a single-use code for a real Personal Access Token.\n\nNo session required \u2014 the code itself is the bearer of authority, and it\nwas minted only after an authenticated browser confirmation.",
+        "description": "Trade a single-use code for a real Personal Access Token.\n\nNo session required \u2014 the code itself is the bearer of authority, and it\nwas minted only after an authenticated browser confirmation. A browser\nlogin code is redeemable only together with the PKCE ``code_verifier``\nwhose S256 challenge it was minted for; a setup code is redeemable only\nwithout one.",
         "operationId": "exchange_cli_auth_exchange_post",
         "requestBody": {
           "content": {
@@ -179840,7 +180291,7 @@
     },
     "/cli/auth/start": {
       "post": {
-        "description": "Mint a single-use code and return the CLI loopback URL that carries it.",
+        "description": "Mint a single-use code bound to a PKCE challenge and return the CLI loopback URL that carries it.",
         "operationId": "confirm_cli_auth_start_post",
         "parameters": [
           {
@@ -180241,7 +180692,7 @@
     },
     "/desktop/macos/{sha256}/{filename}": {
       "get": {
-        "description": "Download the macOS app zip named by `/api/desktop/macos/latest`.\n\nOnly the digest and file name of the build this server carries are served;\nany other digest answers 404 `desktop_app_build_not_found`, never a\ndifferent build.",
+        "description": "Download one macOS app zip named by `/api/desktop/macos/latest`.\n\nOnly a digest and file name pair of the build this server carries is\nserved (the legacy `Agnes-<version>-macOS.zip` name serves the light\npackage); any other pair answers 404 `desktop_app_build_not_found`, never\na different build.",
         "operationId": "macos_download_desktop_macos__sha256___filename__get",
         "parameters": [
           {

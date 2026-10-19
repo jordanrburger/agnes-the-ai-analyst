@@ -217,12 +217,20 @@ public struct ConversationSlots: Decodable, Equatable, Sendable {
 }
 
 public struct AuthStatus: Decodable, Equatable, Sendable {
+  public enum Server: Equatable, Sendable {
+    case unreported
+    case notConfigured
+    case configured(String)
+  }
+
   public let signedIn: Bool
   public let verified: Bool?
   public let credential: String?
   public let accountId: String?
   public let instanceId: String?
   public let expiresAt: String?
+  public let profile: String?
+  public let server: Server
 
   public init(from decoder: Decoder) throws {
     let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -232,10 +240,20 @@ public struct AuthStatus: Decodable, Equatable, Sendable {
     accountId = try? c.decodeIfPresent(String.self, forKey: .accountId)
     instanceId = try? c.decodeIfPresent(String.self, forKey: .instanceId)
     expiresAt = try? c.decodeIfPresent(String.self, forKey: .expiresAt)
+    profile = (try? c.decodeIfPresent(String.self, forKey: .profile)).flatMap { $0.isEmpty ? nil : $0 }
+    if !c.contains(.server) {
+      server = .unreported
+    } else if let configured = try? c.decode(String.self, forKey: .server), !configured.isEmpty {
+      server = .configured(configured)
+    } else if (try? c.decodeNil(forKey: .server)) == true {
+      server = .notConfigured
+    } else {
+      server = .unreported
+    }
   }
 
   enum CodingKeys: String, CodingKey {
-    case signedIn, verified, credential, accountId, instanceId, expiresAt
+    case signedIn, verified, credential, accountId, instanceId, expiresAt, profile, server
   }
 }
 

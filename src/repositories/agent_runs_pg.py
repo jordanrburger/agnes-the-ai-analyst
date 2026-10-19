@@ -689,6 +689,11 @@ class CancelClaim:
 
 
 def bind_dispatch_on(conn: Any, run_id: str, session_id: str, turn_id: str, *, job_id: str | None = None) -> str:
+    from src.repositories.agent_pauses_pg import PAUSE_CANCELLER, is_paused_on, lock_agent_shared_on
+
+    agent_id = conn.execute(sa.text("SELECT agent_id FROM agent_runs WHERE id = :id"), {"id": run_id}).scalar()
+    if agent_id is not None:
+        lock_agent_shared_on(conn, agent_id)
     row = conn.execute(
         sa.text("SELECT status, session_id, turn_id, cancel_requested_at FROM agent_runs WHERE id = :id FOR UPDATE"),
         {"id": run_id},
@@ -696,6 +701,9 @@ def bind_dispatch_on(conn: Any, run_id: str, session_id: str, turn_id: str, *, j
     if row is None:
         return BIND_MISSING
     if row.cancel_requested_at is not None:
+        return BIND_CANCELLED
+    if row.status not in TERMINAL_STATUSES and agent_id is not None and is_paused_on(conn, agent_id):
+        set_cancel_flag_on(conn, run_id, PAUSE_CANCELLER, datetime.now(UTC))
         return BIND_CANCELLED
     if row.status in TERMINAL_STATUSES:
         return BIND_FINISHED

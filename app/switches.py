@@ -1585,6 +1585,29 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="autonomous_agent",
+        config_keys=("features", "autonomous_agent_enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Autonomous agent: an agent that works without anyone typing to it. An agent's owner can pause an "
+            "agent (`POST /api/v1/agents/{agent_id}/pause`, `agnes agent pause <agent>`) and resume it: a "
+            "paused agent starts no schedule, run or chat turn, its queued runs never start and its running "
+            "runs are stopped. A message an unattended run (schedule or trigger) posts with "
+            "`post_to_conversation` also sends its owner one Slack direct message per run and conversation "
+            "that carries only the conversation title and a link, when Slack is set up and the person linked "
+            "it; the message is kept in Agnes either way, a failed or impossible send leaves a note in the "
+            "conversation. Needs `agent_conversations`, `agent_topics` and `agent_job_durable_runs`. Off (the "
+            "default): pausing answers `409 autonomous_agent_disabled` and no Slack message is sent; a pause "
+            "that already exists stays in force and can be resumed. Postgres only. Turn on only once every "
+            "gateway, API process and worker runs a release that carries it."
+        ),
+    ),
+    Switch(
         name="standing_instructions",
         config_keys=("features", "standing_instructions_enabled"),
         env_var="",

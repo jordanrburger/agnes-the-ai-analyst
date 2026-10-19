@@ -513,6 +513,27 @@ class ChatChannelsPgRepository:
             )
         return [dict(r) for r in rows]
 
+    def list_scope_items_for_channels(self, channel_ids: Iterable[str]) -> dict[str, list[dict]]:
+        ids = list(dict.fromkeys(channel_ids))
+        out: dict[str, list[dict]] = {cid: [] for cid in ids}
+        if not ids:
+            return out
+        with self._engine.connect() as conn:
+            rows = (
+                conn.execute(
+                    sa.text(
+                        "SELECT * FROM chat_channel_scope_items WHERE channel_id = ANY(:ids) "
+                        "ORDER BY channel_id, resource_type, resource_id"
+                    ),
+                    {"ids": ids},
+                )
+                .mappings()
+                .all()
+            )
+        for row in rows:
+            out[row["channel_id"]].append(dict(row))
+        return out
+
     def item_policy_states(self, items: Iterable[tuple[str, str]]) -> dict[tuple[str, str], str]:
         wanted = list(dict.fromkeys(items))
         tables = [rid for rt, rid in wanted if rt == "table"]
@@ -969,6 +990,21 @@ class ChatChannelsPgRepository:
                 .first()
             )
         return dict(row) if row else None
+
+    def running_turns_for_threads(self, thread_ids: Iterable[str]) -> dict[str, dict]:
+        ids = list(dict.fromkeys(thread_ids))
+        if not ids:
+            return {}
+        with self._engine.connect() as conn:
+            rows = (
+                conn.execute(
+                    sa.text("SELECT * FROM chat_channel_turns WHERE thread_id = ANY(:ids) AND status = 'running'"),
+                    {"ids": ids},
+                )
+                .mappings()
+                .all()
+            )
+        return {row["thread_id"]: dict(row) for row in rows}
 
     def running_turn_for_session(self, session_id: str) -> dict | None:
         with self._engine.connect() as conn:

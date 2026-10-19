@@ -8,23 +8,34 @@ requires: desktop_app_download
 
 The {{ brand }} app for macOS is a native window for your Mac: chat with your
 agents, browse your Library and your agents, and open the rest of {{ brand }}
-in your browser. It does not sign in on its own. It works through the `agnes` command-line tool (the CLI), so it sees
-exactly what your CLI login can see.
+in your browser. It carries its own copy of the `agnes` command-line tool (the
+CLI) and works through it, so it sees exactly what that CLI's login can see.
+There is nothing else to install.
 
 The app comes from this instance, built from the same release the server runs.
-It runs on Apple Silicon and Intel Macs with macOS 14 or later.
+It runs on Apple Silicon and Intel Macs with macOS 14 or later. There is one
+download for each kind of Mac, plus a light version for people who already have
+the CLI.
 
-## Before you start: the CLI
+## The CLI inside the app
 
-Install the CLI and sign in first, as described in
-[The {{ brand }} CLI and Claude Code](/documentation/cli-and-claude-code). Then
-check that it works:
+The Apple Silicon and Intel downloads each bundle the CLI for that kind of Mac
+and use that copy unless you point the app at another one in its Settings. The
+light version bundles no CLI: it uses the one you chose in Settings or, failing
+that, one it finds on your computer. The bundled CLI is not added to your terminal's search path: to use `agnes` in a terminal,
+install the CLI as described in
+[The {{ brand }} CLI and Claude Code](/documentation/cli-and-claude-code).
 
-```bash
-agnes whoami --json
-```
+## First sign-in
 
-If that prints your account, the app will find it.
+1. Open the app.
+2. Choose **Sign in…**. If the CLI does not know your instance yet, the app
+   first asks for its address, such as `agnes.example.com`.
+3. Finish signing in in your browser. The app is ready as soon as you do.
+
+The sign-in is the CLI's: the app never sees your password or your token, and
+the CLI keeps its sign-in in its own configuration folder, the same one a CLI
+installed in your terminal uses, so signing in on one side signs in the other.
 
 ## Your sign-in in the app
 
@@ -43,15 +54,30 @@ The app uses the CLI's sign-in, and its account menu says which state it is in:
   its reason. **Sign in…** can fix a wrong or outdated credential, but not a
   deactivated account: ask your administrator.
 - **Agnes CLI unavailable.** The app could not run the CLI or understand its
-  answer. Run `agnes whoami --json` in a terminal, and check the CLI path in
-  the app's Settings. When the CLI runs but its stored sign-in is damaged,
-  **Sign in…** replaces it.
+  answer. If it says the CLI inside the app is missing or damaged, download
+  the app again. If you chose your own CLI in the app's Settings, check that
+  path, or clear it to use the bundled CLI. When the CLI runs but its stored
+  sign-in is damaged, **Sign in…** replaces it.
 
 ## Downloading the app
 
 Open [How it works](/how-it-works#cli), choose the **Terminal & data agent**
-tab, and use **Download the macOS app** in the **macOS app** block. The block
-also shows the version, the size and the file's SHA-256 checksum.
+tab, and use the download buttons in the **macOS app** block. The block also
+shows the file sizes and each file's SHA-256 checksum.
+
+Choose the download for your Mac:
+
+- **Apple Silicon (M1 and later)** for a Mac whose **About This Mac** (Apple
+  menu) lists a **Chip** such as Apple M2.
+- **Intel** for a Mac whose **About This Mac** lists a **Processor** such as
+  Intel Core.
+
+In Chrome, Edge and other browsers that can tell, the block puts the right
+button first and keeps the other one beside it. Safari and Firefox cannot tell,
+so both buttons stay equal; use the list above.
+
+If you already have the CLI installed, the **light version** link below the
+buttons is much smaller. It contains no CLI and uses yours.
 
 From a terminal you can download it instead:
 
@@ -59,10 +85,13 @@ From a terminal you can download it instead:
 agnes desktop download
 ```
 
-The CLI checks the file against the checksum the instance published before it
-saves it, and a failed download leaves any earlier copy untouched. Use
-`--to <folder>` to save it somewhere else, and `--json` for a machine-readable
-report.
+The CLI picks the download for your Mac, checks the file against the checksum
+the instance published before it saves it, and a failed download leaves any
+earlier copy untouched. Use `--lite` for the light version, `--to <folder>` to
+save it somewhere else, `--arch arm64` or `--arch x86_64` to download for
+another Mac, and `--json` for a machine-readable report. Against an instance
+older than the light version, `--lite` says it cannot be honored and downloads
+the app that instance publishes.
 
 If the block is missing from How it works, or the command says this instance
 has no app to download, your administrator has not turned the download on, or
@@ -86,7 +115,25 @@ all; if no approval is available to you, contact your IT team. If macOS says
 the app is damaged, delete it and download it again rather than trying to
 work around the warning.
 
+If the app says it is for the other kind of Mac, you downloaded the wrong
+version: download the other one. If it says to open the app without Rosetta,
+you have the Apple Silicon version on an Apple Silicon Mac that started it
+under Rosetta: in Finder select the app, choose **File → Get Info** and clear
+**Open using Rosetta**.
+
+## Open in the Agnes app
+
+If the app is already installed, the **macOS app** block on How it works has an
+**Open in the Agnes app** link. It opens the app and proposes signing in to
+that instance. The app always asks you to confirm first, and it names what
+would change: when the CLI is already signed in to a different instance, the
+confirmation shows the CLI profile, the current account and both instances,
+and warns that terminal commands using that profile switch too. If you cancel
+or the sign-in fails, your earlier sign-in stays as it was. The link carries no
+password, code or token.
+
 ## Updating
 
 Download the app again after your instance is upgraded. The version on
-How it works is always the one this server ships.
+How it works is always the one this server ships. The CLI inside the app
+updates only this way, so the app never changes its own CLI.

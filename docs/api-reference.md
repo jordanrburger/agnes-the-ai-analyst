@@ -7463,8 +7463,8 @@ declaration whose app row is gone. Caps (`tables_max_tables_per_app`,
 ### `/api/desktop/macos/latest` — The macOS app download (user-facing)
 
 The prebuilt Agnes app for macOS that ships inside this server's image (a
-universal Apple Silicon + Intel build, macOS 14 or later, not Developer ID
-signed or notarized). Off until the `desktop_app_download` switch is on
+Apple Silicon, Intel and light packages around one universal app, macOS 14 or
+later, not Developer ID signed or notarized). Off until the `desktop_app_download` switch is on
 (`features.desktop_app_download`). A signed-in person's browser session or
 their own personal access token; every response, refusals included, carries
 `Cache-Control: private, no-store`.
@@ -7474,18 +7474,22 @@ their own personal access token; every response, refusals included, carries
 | no credential | 401 | 401 |
 | switch off | 404 `desktop_app_download_disabled` | 404 `desktop_app_download_disabled` |
 | switch on, the image carries no app (a local or source build, or a release whose macOS build failed) | 200 `available: false`, `reason: "not_bundled"` (`"invalid_metadata"` when the bundled metadata is unusable) | 404 `desktop_app_unavailable` |
-| switch on, app present | 200 `available: true` with `version`, `build_id`, `source_sha`, `sha256`, `size`, `architectures`, `min_macos`, `filename`, `download_path` | 200 `application/zip` attachment `Agnes-<version>-macOS.zip`; byte ranges supported |
-| a digest or file name of another build | — | 404 `desktop_app_build_not_found` |
+| switch on, app present | 200 `available: true` with `version`, `build_id`, `source_sha`, `min_macos`, `variants` (`id` `arm64` / `x86_64` / `lite`, `architectures`, `bundled_cli`, `size`, `sha256`, `filename`, `download_path`) and, for CLIs that predate `variants`, the light package's `sha256`, `size`, `architectures`, `filename`, `download_path` | 200 `application/zip` attachment named by the request; byte ranges supported |
+| a digest and file name that are not a pair of this build | — | 404 `desktop_app_build_not_found` |
 
 - /api/desktop/macos/latest
-- /desktop/macos/{sha256}/{filename} — the `download_path` from the metadata;
-  only the digest this image carries is served, so a download started before
-  an upgrade can never receive a different build.
+- /desktop/macos/{sha256}/{filename} — a `download_path` from the metadata;
+  only a digest and file name pair of the build this image carries is served
+  (`Agnes-<version>-macOS-arm64.zip`, `-x86_64.zip`, `-lite.zip`, and the legacy
+  `Agnes-<version>-macOS.zip`, which serves the light package), so a download
+  started before an upgrade can never receive a different build.
 
-CLI: `agnes desktop download [--to PATH] [--json]` downloads it, checks the
-SHA-256 and size, and only then moves it into place (an existing file is kept
-on failure); `--json` reports `instance`, `version`, `sha256`, `size` and
-`destination`. No MCP tool: installing an app on a person's own computer is
+CLI: `agnes desktop download [--to PATH] [--lite] [--arch arm64|x86_64] [--json]`
+downloads the package for this computer (an Intel CLI translated by Rosetta on
+Apple Silicon counts as Apple Silicon), or the light one with `--lite`, checks
+the SHA-256 and size, and only then moves it into place (an existing file is
+kept on failure); `--json` reports `instance`, `version`, `variant`, `sha256`,
+`size` and `destination`. No MCP tool: installing an app on a person's own computer is
 not something an agent can do for them.
 
 ### `/api/documentation` — The user guide shipped with the instance (user-facing)
@@ -9711,7 +9715,7 @@ Besides the main conversation a person can keep several topics with an agent, ea
 
 `POST /api/v1/agent-threads/{session_id}/read` — `{seq}` → the thread body. Session-addressed twin of the conversation read route: moves `read_seq` forward to `seq`, never backward and never past `agent_post_seq`. Works for the main conversation and topics. CLI: `agnes chat topic read <topic-id> --seq N [--json]`.
 
-`POST /api/v1/agent-posts` — `{text, topic_id?, new_topic_title?, key?}` → `200 {session_id, message_id, seq, replayed, topic_created, title}`. The running agent's own posting tool (`post_to_conversation`), not a durable user credential: it is authenticated by the identity credential of a live agent session (an interactive turn, a schedule, Run now, an inbound trigger or a delegated child), and the person and agent come from that session, never from the body. A delegated agent posts into the original caller's conversation with itself. With no target the message goes to the person's main conversation; `topic_id` names one of their topics; `new_topic_title` opens a new topic and posts its first message. Giving both is `422 post_one_target_only`. Refusals: `409 topic_closed`, `404 topic_not_found` (also for another person's topic), `409 topic_limit_reached`, `409 post_own_thread` (the thread the turn is answering), `409 post_requires_active_turn` (no turn of the session is executing: a finished or only queued turn cannot post), `429 post_rate_limited` (more than `agent_conversations.max_posts_per_run`, default 20, posts by one run or turn), `403 agent_access_revoked` / `chat_access_denied` when the person can no longer run the agent. `key` makes a retry safe: the same run and `key` with the same text and target returns the stored result (`replayed: true`) even if the topic was since renamed or closed, and the same `key` with different text or target is `409 operation_key_conflict`; a replay returns the stored response exactly as the first call answered it. Without `key` every call is a new post: nothing is deduplicated, so a retry that must be safe has to carry a `key`; the per-run post limit still bounds it. The message is stored as an agent post and shown to the agent at its next turn in that thread (at most 10 posts of 2000 characters each; delivery is at least once, not exactly once), and the person is told live through the notification socket.
+`POST /api/v1/agent-posts` — `{text, topic_id?, new_topic_title?, key?, sources?}` → `200 {session_id, message_id, seq, replayed, topic_created, title}`. The running agent's own posting tool (`post_to_conversation`), not a durable user credential: it is authenticated by the identity credential of a live agent session (an interactive turn, a schedule, Run now, an inbound trigger or a delegated child), and the person and agent come from that session, never from the body. A delegated agent posts into the original caller's conversation with itself. With no target the message goes to the person's main conversation; `topic_id` names one of their topics; `new_topic_title` opens a new topic and posts its first message. Giving both is `422 post_one_target_only`. `sources` (at most 20 entries of at most 200 characters each, shown as plain text with Markdown and HTML markup escaped, else `422 post_sources_invalid`) are the references behind the message and are stored under the text as a **Sources** list; they count as part of the text for `key` replays. With the `autonomous_agent` switch on, a post made by an unattended run (schedule or trigger) also queues one Slack direct message per run and conversation, carrying only the conversation title and a link; a failed send is retried once, then a note is added to the conversation, and a person without Slack set up or linked gets a note saying they were notified in Agnes only. In the worst case, a crash or an ambiguous Slack answer at the wrong moment delivers two direct messages for one post, never zero without a note. Refusals: `409 topic_closed`, `404 topic_not_found` (also for another person's topic), `409 topic_limit_reached`, `409 post_own_thread` (the thread the turn is answering), `409 post_requires_active_turn` (no turn of the session is executing: a finished or only queued turn cannot post), `429 post_rate_limited` (more than `agent_conversations.max_posts_per_run`, default 20, posts by one run or turn), `403 agent_access_revoked` / `chat_access_denied` when the person can no longer run the agent. `key` makes a retry safe: the same run and `key` with the same text and target returns the stored result (`replayed: true`) even if the topic was since renamed or closed, and the same `key` with different text or target is `409 operation_key_conflict`; a replay returns the stored response exactly as the first call answered it. Without `key` every call is a new post: nothing is deduplicated, so a retry that must be safe has to carry a `key`; the per-run post limit still bounds it. The message is stored as an agent post and shown to the agent at its next turn in that thread (at most 10 posts of 2000 characters each; delivery is at least once, not exactly once), and the person is told live through the notification socket.
 
 Covered by the path list:
 
@@ -9947,6 +9951,17 @@ Sharing a template goes through `PUT /api/sharing/store_entity/{id}` and follows
 - /api/v1/agents/{agent_id}/duplicate
 - /api/v1/agent-templates/{template_id}
 - /api/v1/agent-templates/{template_id}/update-from-agent
+
+### `/api/v1/agents/{agent_id}/pause` — pause and resume an agent
+
+`GET /api/v1/agents/{agent_id}/pause` — `200 {agent_id, paused, paused_at, paused_by_user_id}`. The agent's owner or an admin (read only); `404 agent_not_found` for anyone else. `paused` is always `false` on an instance running the DuckDB app-state backend.
+
+`POST /api/v1/agents/{agent_id}/pause` — no body; the owner (an admin only for the system agents an admin may manage; any other admin gets `403`), a person's own session or personal access token only (a sandbox, session-bound or agent credential gets `403`); `404 agent_not_found` for anyone else. `200 {agent_id, paused, paused_at, paused_by_user_id, stopped_runs, stopped_turns}`. In one transaction under the agent's lock it records the pause and flags every queued or running run of the agent for cancellation; after it commits the running runs are signalled and live chat turns of the agent are stopped. From then on the agent starts no schedule (the due schedule is not claimed, so it fires once on resume), no run or chat turn (`403 agent_paused` on the chat, agent-runtime, conversation, topic, delegation and voice surfaces), a queued run is cancelled when it would start, and the LLM, repository and agent-token calls of its sandboxes are refused (`403 agent_paused` on a broker ticket, `401 Agent paused` on a session or agent token). Pausing twice is harmless. `409 autonomous_agent_disabled` while the `autonomous_agent` switch (or one it needs) is off or on a DuckDB app-state instance; `409 default_agent_not_pausable` for a person's default agent. Audited as `agent.paused`. CLI `agnes agent pause`; no MCP tool by design.
+
+`POST /api/v1/agents/{agent_id}/resume` — no body; same callers. `200 {agent_id, paused: false, paused_at: null, paused_by_user_id: null, was_paused}`. Removes the pause; runs that the pause stopped stay stopped. Works while the `autonomous_agent` switch is off, so a pause set earlier can always be lifted. Audited as `agent.resumed`. CLI `agnes agent resume`; no MCP tool by design.
+
+- /api/v1/agents/{agent_id}/pause
+- /api/v1/agents/{agent_id}/resume
 
 ### `/api/v1/agent-schedules` — every schedule one owner has
 

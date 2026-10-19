@@ -675,6 +675,7 @@ from app.api.agent_execution_profile import router as agent_execution_profile_ro
 from app.api.agent_instructions import router as agent_instructions_router
 from app.api.agent_memory import router as agent_memory_router
 from app.api.agent_panel import router as agent_panel_router
+from app.api.agent_pause import router as agent_pause_router
 from app.api.agent_runtime import router as agent_runtime_router
 from app.api.agent_schedules import router as agent_schedules_router
 from app.api.agent_sessions import router as agent_sessions_router
@@ -726,8 +727,6 @@ from app.api.cli_auth import router as cli_auth_router
 from app.api.collection_folder_reindex import router as collection_folder_reindex_router
 from app.api.collections import router as collections_router
 from app.api.company_decisions import router as company_decisions_router
-from app.api.decision_requests import router as decision_requests_router
-from app.api.desktop_artifacts import router as desktop_artifacts_router
 from app.api.config_surface import router as config_surface_router
 from app.api.connectors import router as connectors_router
 from app.api.content_system_examples import router as content_system_examples_router
@@ -751,8 +750,10 @@ from app.api.data_apps_tables import router as data_apps_tables_router
 from app.api.data_apps_usage import router as data_apps_usage_router
 from app.api.data_packages import router as data_packages_router
 from app.api.db_state import router as db_state_router
+from app.api.decision_requests import router as decision_requests_router
 from app.api.design_systems import admin_router as design_systems_admin_router
 from app.api.design_systems import router as design_systems_router
+from app.api.desktop_artifacts import router as desktop_artifacts_router
 from app.api.documentation import router as documentation_router
 from app.api.entity_builder import router as entity_builder_router
 from app.api.glossary import router as glossary_router
@@ -3758,6 +3759,7 @@ def create_app() -> FastAPI:
     app.include_router(agent_sessions_router)
     app.include_router(agent_conversations_router)
     app.include_router(agent_panel_router)
+    app.include_router(agent_pause_router)
     app.include_router(agent_topics_router)
     app.include_router(chat_channels_router)
     app.include_router(chat_channels_agent_router)

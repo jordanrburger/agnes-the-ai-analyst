@@ -49,3 +49,13 @@ one list.
 An agent can post a message to you without you typing to it: when a schedule it runs finishes, when a trigger fires, or when you ask it in a chat to put something into another topic. The message goes to your main conversation or to the topic it names, and a new matter can get a new topic of its own. It never goes into a done topic, and never into the conversation the agent is answering, where its reply already is. Posting is limited per run, so one run cannot flood you.
 
 The next time you write in that conversation or topic, the agent is shown what it posted since your last message, up to the ten most recent and with long posts shortened, so you can answer a post without repeating it. Say again anything that matters if you suspect it was cut.
+
+### Sources
+
+When an agent reports something it found in your data, it can list where the facts came from. The message then ends with a **Sources** list, one reference or link per line, so you can check the result without asking the agent how it got there.
+
+### A Slack message when the agent writes on its own
+
+If your administrator has turned on autonomous agents, a message that an agent posts without you typing to it also reaches you in Slack, as a direct message from the Agnes bot. It shows only the title of the conversation and a link to open it; the message itself is never copied into Slack. You get one such message per run and conversation, however many posts the run makes there.
+
+This needs Slack to be set up on your instance and your Slack account linked to Agnes (send `/agnes link` in Slack). If it is not, or Slack refuses the message, the conversation gets a short note from Agnes saying so, and the message stays here in Agnes either way. Agnes tries a failed send once more before it adds the note. In the rare case that Slack's answer is lost on the way, you may get the direct message twice, or a note that it may not have arrived.

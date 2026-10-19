@@ -236,7 +236,9 @@ def stream_start_refusal(call: dict) -> str | None:
         assert_caller_may_use(user, agent)
     except InstructionAccessDenied:
         return "instructions_not_accessible"
-    return None
+    from app.auth.run_identity import agent_run_block
+
+    return agent_run_block(agent, user.get("id"))
 
 
 def admit_call(
@@ -258,10 +260,11 @@ def admit_call(
         raise _refuse(user, agent, channel, "voice_not_configured", str(exc)) from exc
     if not caller_may_run_agent(user, agent):
         raise _refuse(user, agent, channel, "agent_not_accessible")
-    from app.auth.run_identity import agent_owner_paused
+    from app.auth.run_identity import agent_run_block
 
-    if agent_owner_paused(agent, user.get("id")):
-        raise _refuse(user, agent, channel, "agent_owner_deactivated")
+    block = agent_run_block(agent, user.get("id"))
+    if block:
+        raise _refuse(user, agent, channel, block)
     settings = agent_voice_settings_repo().get(str(agent["id"]))
     if not settings.get("enabled"):
         raise _refuse(user, agent, channel, "agent_voice_disabled")

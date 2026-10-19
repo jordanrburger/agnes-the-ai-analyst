@@ -34,8 +34,6 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 
-import duckdb
-
 from app.utils import get_initial_workspace_dir
 from src.marketplace import _credential_args, _git_env, _redact, _scrub_credentialed_remote, _strip_userinfo
 
@@ -716,6 +714,12 @@ PROMPT_SEED_PATHS = {
 }
 
 
+def _is_duckdb_connection(conn) -> bool:
+    import duckdb
+
+    return isinstance(conn, duckdb.DuckDBPyConnection)
+
+
 def _prompt_repo(kind: str, conn=None):
     """Return the repo for a managed prompt ``kind``.
 
@@ -735,7 +739,7 @@ def _prompt_repo(kind: str, conn=None):
         welcome_template_repo,
     )
 
-    if not use_pg() and conn is not None and isinstance(conn, duckdb.DuckDBPyConnection):
+    if not use_pg() and conn is not None and _is_duckdb_connection(conn):
         if kind == "workspace":
             from src.repositories.claude_md_template import ClaudeMdTemplateRepository
 
