@@ -104,7 +104,6 @@ summary-internal agnes admin wallet resume-scan
 summary-internal agnes admin wallet top
 summary-internal agnes admin wallet trend
 summary-internal agnes app deploy
-summary-internal agnes app fetch
 summary-internal agnes app link
 summary-internal agnes auth whoami
 summary-internal agnes catalog
@@ -125,7 +124,6 @@ summary-internal agnes chat topic new
 summary-internal agnes chat topic read
 summary-internal agnes chat topics
 summary-internal agnes chat upload
-summary-internal agnes collections upload
 summary-internal agnes config set-server
 summary-internal agnes design-system register
 summary-internal agnes diagnose system

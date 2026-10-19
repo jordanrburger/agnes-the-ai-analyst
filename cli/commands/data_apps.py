@@ -885,7 +885,7 @@ def fetch_app(
     output: str | None = typer.Option(None, "--output", "-o", help="Write the body to a file instead of stdout"),
     timeout: float = typer.Option(30.0, "--timeout", help="Seconds to wait for the app"),
 ):
-    """GET a path from a hosted data app, authenticated as you.
+    """Fetch a page from a hosted data app, signed in as you.
 
     Reaches exactly what a browser reaches: the same ingress proxy, the same
     authentication, the same RBAC. It opens no door a grant-holder did not
