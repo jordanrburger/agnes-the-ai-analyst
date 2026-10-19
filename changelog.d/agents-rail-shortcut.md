@@ -11,6 +11,7 @@
   of the browser's default blue.
 
 ### Changed
-- **"View all" in the sidebar's Agents section says how many agents you have**
-  ("View all 6"), so the shorter sidebar list reads as a shortcut to the
-  agents you talk to.
+- **On the Agents page, "View all" in the sidebar's Agents section says how
+  many agents the page lists** ("View all 6"), so the shorter sidebar list
+  reads as a shortcut to the agents you talk to. The number follows the list
+  as agents are created or deleted.
