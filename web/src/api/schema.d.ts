@@ -51119,6 +51119,10 @@ export interface components {
         };
         /** MyConnectionSource */
         MyConnectionSource: {
+            /** Access Level */
+            access_level?: ("view" | "change") | null;
+            /** Attention */
+            attention?: ("sign_in_again" | "setup_incomplete" | "no_longer_available") | null;
             /**
              * Auth Kind
              * @enum {string}
@@ -51126,13 +51130,46 @@ export interface components {
             auth_kind: "oauth" | "secret";
             /** Can Act */
             can_act: boolean;
+            /** Can Do */
+            can_do?: string[];
+            /**
+             * Cannot Do
+             * @default
+             */
+            cannot_do: string;
+            /** Catalog Slug */
+            catalog_slug?: string | null;
+            /**
+             * Category
+             * @default Other
+             */
+            category: string;
             /**
              * Connect Hint
              * @default
              */
             connect_hint: string;
+            /**
+             * Display Name
+             * @default
+             */
+            display_name: string;
+            /**
+             * Example Question
+             * @default
+             */
+            example_question: string;
             /** Expires At */
             expires_at?: string | null;
+            /** Family */
+            family?: string | null;
+            /** Family Label */
+            family_label?: string | null;
+            /**
+             * Has Icon
+             * @default false
+             */
+            has_icon: boolean;
             /** Has Secret */
             has_secret: boolean;
             /** Has Tools */
@@ -51141,14 +51178,31 @@ export interface components {
             id: string;
             /** Name */
             name: string;
+            /**
+             * Offered
+             * @default true
+             */
+            offered: boolean;
+            /**
+             * Popular
+             * @default false
+             */
+            popular: boolean;
             /** Source Has Tools */
             source_has_tools: boolean;
             /** Stored */
             stored: boolean;
+            /**
+             * Summary
+             * @default
+             */
+            summary: string;
             /** Transport */
             transport?: string | null;
             /** Updated At */
             updated_at?: string | null;
+            /** User Count */
+            user_count?: number | null;
         };
         /** MyConnectionsResponse */
         MyConnectionsResponse: {
@@ -51193,22 +51247,44 @@ export interface components {
         };
         /** MySourceCredential */
         MySourceCredential: {
+            /**
+             * Category
+             * @default Data
+             */
+            category: string;
             /** Connected */
             connected: boolean;
             /** Connection */
             connection: string;
             /** Display Key */
             display_key?: string | null;
+            /**
+             * Display Name
+             * @default
+             */
+            display_name: string;
             /** Label */
             label: string;
+            /**
+             * Popular
+             * @default false
+             */
+            popular: boolean;
             /** Required */
             required: boolean;
             /** Status */
             status: string;
             /** Stored */
             stored: boolean;
+            /**
+             * Summary
+             * @default
+             */
+            summary: string;
             /** Updated At */
             updated_at?: string | null;
+            /** User Count */
+            user_count?: number | null;
         };
         /** MyStackResponse */
         MyStackResponse: {

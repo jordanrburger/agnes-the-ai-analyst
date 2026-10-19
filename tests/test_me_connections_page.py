@@ -65,6 +65,25 @@ def _seed(analyst_id: str = "analyst1") -> None:
         mode=PASSTHROUGH,
     )
     tools.add_grant("src_conn_shared.lookup", grp["id"])
+
+    for source_id, name, url, tool_names in (
+        ("src_conn_gmail", "google_gmail", "https://gmailmcp.googleapis.com/mcp/v1", ("search",)),
+        ("src_conn_wiki", "team_wiki", "https://example.com/mcp", ("lookup",)),
+        ("src_conn_pop_a", "pop_a", "https://a.example/mcp", ("lookup",)),
+        ("src_conn_pop_b", "pop_b", "https://b.example/mcp", ("lookup",)),
+        ("src_conn_writes", "writes", "https://writes.example/mcp", ("lookup", "update")),
+    ):
+        sources.upsert(id=source_id, name=name, transport="http", url=url, scope="per_user")
+        for tool_name in tool_names:
+            tools.upsert(
+                tool_id=f"{source_id}.{tool_name}",
+                source_id=source_id,
+                original_name=tool_name,
+                exposed_name=f"{name}_{tool_name}",
+                mode=PASSTHROUGH,
+                mutating=tool_name == "update",
+            )
+            tools.add_grant(f"{source_id}.{tool_name}", grp["id"])
     conn.close()
 
 
@@ -91,3 +110,40 @@ def test_connect_hint_is_returned_raw_for_the_page_to_sanitize(seeded_app):
     card = next(s for s in r.json()["sources"] if s["id"] == "src_conn_pu")
     assert card["connect_hint"] == "Generate a token in Settings."
     assert "hint_html" not in card
+
+
+def test_connections_carry_catalog_copy_and_access_level(seeded_app):
+    from src.mcp_catalog import catalog_entry_by_slug
+
+    _seed()
+    cards = {s["id"]: s for s in _get(seeded_app).json()["sources"]}
+    gmail = cards["src_conn_gmail"]
+    assert (gmail["display_name"], gmail["category"], gmail["access_level"]) == ("Gmail", "Productivity", "view")
+    assert gmail["can_do"] == catalog_entry_by_slug("gmail")["can_do_read"]
+    wiki = cards["src_conn_wiki"]
+    assert (wiki["display_name"], wiki["category"], wiki["catalog_slug"]) == ("Team wiki", "Other", None)
+
+
+def test_popularity_hidden_below_three_users(seeded_app, monkeypatch):
+    from cryptography.fernet import Fernet
+
+    from src.repositories import per_user_secrets_repo
+
+    monkeypatch.setenv("AGNES_VAULT_KEY", Fernet.generate_key().decode())
+    _seed()
+    for user_id in ("pop-u1", "pop-u2", "pop-u3"):
+        per_user_secrets_repo().upsert("src_conn_pop_a", user_id, "tok")
+    for user_id in ("pop-u1", "pop-u2"):
+        per_user_secrets_repo().upsert("src_conn_pop_b", user_id, "tok")
+    r = _get(seeded_app)
+    cards = {s["id"]: s for s in r.json()["sources"]}
+    assert cards["src_conn_pop_a"]["user_count"] == 3
+    assert cards["src_conn_pop_b"]["user_count"] is None
+    assert '"user_count":2' not in r.text
+
+
+def test_write_tools_withheld_reads_as_view_only(seeded_app):
+    _seed()
+    card = next(s for s in _get(seeded_app).json()["sources"] if s["id"] == "src_conn_writes")
+    assert card["has_tools"] is True
+    assert card["access_level"] == "view"
