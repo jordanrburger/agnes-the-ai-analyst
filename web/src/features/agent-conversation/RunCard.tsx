@@ -2,7 +2,8 @@ import { Button } from '@keboola/design'
 import { useState, type ReactNode } from 'react'
 import { ConfirmAction, Note, ResourceChip, StatusMark, type NoteAction } from '../../patterns'
 import { ProseBlock } from '../../patterns/ProseView'
-import { STATUS_WORDS, type StatusTone } from '../../patterns/statusWords'
+import { FINISHED_WORD, STATUS_WORDS, type StatusTone } from '../../patterns/statusWords'
+import { stopOffText } from '../agents-list/runStop'
 import { elapsed } from '../agents-list/when'
 import {
   asksApproval,
@@ -75,13 +76,13 @@ function Runs({
   )
 }
 
-function Findings({ card, on }: { card: RunCardData; on: RunCardHandlers }) {
+function Findings({ card, on, word }: { card: RunCardData; on: RunCardHandlers; word?: string }) {
   const item = card.items[0]!
   const text = (item.body || item.summary || '').trim()
   const headline = item.headline || item.schedule_name || 'Run finished'
   return (
     <section className="run-card" data-kind="findings">
-      <Label tone="found" rest={sourceText(item, card.now)} />
+      <Label tone="found" word={word} rest={sourceText(item, card.now)} />
       <h3 className="run-card__title">{headline}</h3>
       {text && text !== (item.headline || '').trim() ? (
         <div className="run-card__body">
@@ -253,7 +254,7 @@ function Live({ card, on }: { card: RunCardData; on: RunCardHandlers }) {
           {card.stopping
             ? 'Stopping it. It ends at its next safe point.'
             : stopOff
-              ? `It started ${startedPhrase(item, card.now)}. Ask an admin to stop it.`
+              ? `It started ${startedPhrase(item, card.now)}. ${stopOffText(card.admin === true)}`
               : `It started ${startedPhrase(item, card.now)}. Stop it, then run it again if you still need it.`}
         </p>
       </div>
@@ -286,6 +287,8 @@ export function RunCard({ card, on }: { card: RunCardData; on: RunCardHandlers }
   switch (card.type) {
     case 'findings':
       return <Findings card={card} on={on} />
+    case 'finished':
+      return <Findings card={card} on={on} word={FINISHED_WORD} />
     case 'question':
       return <Question card={card} on={on} />
     case 'failed':

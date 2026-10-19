@@ -8144,6 +8144,7 @@ function _rcEntryKind(item) {
   if (item.live) return "live";
   if (item.status === "cancelled") return "stopped";
   if (item.status === "failed" && item.superseded_by_run_id) return "fixed";
+  if (!item.report_kind && item.status === "succeeded") return "finished";
   if (item.report_kind === "none" || !item.report_kind) return item.status === "failed" ? "failed" : "quiet";
   if (item.status === "failed" || (item.report_kind === "problem" && item.status !== "succeeded")) return "failed";
   return item.report_kind;
@@ -8303,6 +8304,7 @@ function _createRunCards({ api: runApi, getHost, getSlot, getComposer, giveUpScr
       busy: scheduleBusy(last.schedule_id),
       stopping: state.stopping.has(last.run_id),
       live: isLive(),
+      admin: !!(_capabilitySnapshot() || {}).is_admin,
       now: nowMs,
     };
   }
@@ -8443,7 +8445,8 @@ function _createRunCards({ api: runApi, getHost, getSlot, getComposer, giveUpScr
     const seq = ++state.seq;
     let data;
     try {
-      data = await runApi(`/api/chat/agents/${encodeURIComponent(detail.agentSlug)}/runs?session_id=${encodeURIComponent(detail.sessionId)}`);
+      const scope = detail.sessionId ? `?session_id=${encodeURIComponent(detail.sessionId)}` : "";
+      data = await runApi(`/api/chat/agents/${encodeURIComponent(detail.agentSlug)}/runs${scope}`);
     } catch (err) {
       if (err && err.status === 501) state.unavailable = true;
       return;
@@ -8451,7 +8454,7 @@ function _createRunCards({ api: runApi, getHost, getSlot, getComposer, giveUpScr
     const now = state.detail;
     if (seq !== state.seq || !now || now.sessionId !== detail.sessionId || now.agentId !== detail.agentId) return;
     state.items = (data && data.items) || [];
-    state.loadedFor = detail.sessionId;
+    state.loadedFor = keyOf(detail);
     render();
     processPending();
     land();
@@ -8459,14 +8462,22 @@ function _createRunCards({ api: runApi, getHost, getSlot, getComposer, giveUpScr
 
   function land() {
     const detail = state.detail;
-    if (!detail || !landOn || state.pending || state.landedFor === detail.sessionId) return;
-    if (state.renderedChat !== detail.sessionId || state.loadedFor !== detail.sessionId) return;
-    state.landedFor = detail.sessionId;
+    if (!detail || !landOn || state.pending || state.landedFor === keyOf(detail)) return;
+    if (!historyReady(detail) || state.loadedFor !== keyOf(detail)) return;
+    state.landedFor = keyOf(detail);
     const host = getHost();
     const asks = host
       ? [...host.children].filter((n) => n.dataset && (n.dataset.runCard === "failed" || n.dataset.runCard === "question" || n.dataset.runStuck === "1"))
       : [];
     landOn(asks.length ? asks[asks.length - 1] : null);
+  }
+
+  function keyOf(detail) {
+    return detail.sessionId || `landing:${detail.agentId}`;
+  }
+
+  function historyReady(detail) {
+    return !detail.sessionId || state.renderedChat === detail.sessionId;
   }
 
   function poll() {
@@ -8568,14 +8579,14 @@ function _createRunCards({ api: runApi, getHost, getSlot, getComposer, giveUpScr
     const pending = state.pending;
     const detail = state.detail;
     if (!pending || pending.busy || !detail) return;
-    if (state.renderedChat !== detail.sessionId || state.loadedFor !== detail.sessionId) return;
+    if (!historyReady(detail) || state.loadedFor !== keyOf(detail)) return;
     const node = findCard(pending.runId);
     if (node) {
       endPending();
       reveal(node, pending.runId);
       return;
     }
-    if (pending.looked === detail.sessionId) {
+    if (pending.looked === keyOf(detail)) {
       givePending();
       return;
     }
@@ -8592,7 +8603,7 @@ function _createRunCards({ api: runApi, getHost, getSlot, getComposer, giveUpScr
       givePending();
       return;
     }
-    pending.looked = detail.sessionId;
+    pending.looked = keyOf(detail);
     if (found.session_id !== detail.sessionId) {
       await pending.openConversation(found.session_id, found.live);
       return;

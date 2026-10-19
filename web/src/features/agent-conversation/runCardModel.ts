@@ -53,7 +53,7 @@ export interface RunCardItem {
 }
 
 export type RunCardType =
-  'findings' | 'question' | 'failed' | 'fixed' | 'stopped' | 'quiet' | 'live'
+  'findings' | 'finished' | 'question' | 'failed' | 'fixed' | 'stopped' | 'quiet' | 'live'
 
 export interface RunCardData {
   type: RunCardType
@@ -63,6 +63,7 @@ export interface RunCardData {
   busy?: boolean
   stopping?: boolean
   live: boolean
+  admin?: boolean
   now: number
 }
 

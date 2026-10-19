@@ -31,6 +31,11 @@ describe('run index', () => {
       runTone(run('a', { status: 'running', started_at: new Date().toISOString() })).label,
     ).toBe('Running')
     expect(runTone(run('a')).label).toBe('Found something')
+    expect(runTone(run('a', { report_kind: null })).label).toBe('Finished')
+    const finished = applyFacets([run('old', { report_kind: null }), run('new')], RUN_FACETS, {
+      result: ['Finished'],
+    })
+    expect(finished.map((r) => r.id)).toEqual(['old'])
     const runs = [run('a'), run('b', { report_kind: 'none' })]
     expect(applyFacets(runs, RUN_FACETS, { result: ['Nothing new'] }).map((r) => r.id)).toEqual([
       'b',

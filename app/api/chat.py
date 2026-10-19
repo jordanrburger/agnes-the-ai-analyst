@@ -910,12 +910,16 @@ def _conversation_windows(rows: list[Any]) -> dict[str, tuple[Any, Any]]:
 async def list_agent_conversation_runs(
     agent_ref: str,
     request: Request,
-    session_id: str = Query(..., min_length=1, max_length=128),
+    session_id: str | None = Query(None, min_length=1, max_length=128),
     user: dict = Depends(require_chat_access),
 ):
     """The owner's scheduled and Run now runs of an agent that belong to one of their
     conversations with it: those that finished (or started, while live) inside the
-    conversation's window. Anyone else the agent is shared with gets an empty list."""
+    conversation's window. Without ``session_id``: the runs the first conversation will
+    hold once it starts, while the caller has no conversation with the agent yet (an
+    empty list once they have one). Anyone else the agent is shared with gets an
+    empty list."""
+    from app.chat import agent_run_cards
     from src.repositories import agent_runs_repo
 
     _reject_restricted_principal(user, "list agent runs")
@@ -923,16 +927,20 @@ async def list_agent_conversation_runs(
     live = _live_conversation(rows)
     live_id = live.id if live is not None else None
     windows = _conversation_windows(rows)
-    if session_id not in windows:
+    if session_id is not None and session_id not in windows:
         raise HTTPException(status_code=404, detail={"code": "session_not_found"})
-    if not _owned_agent_runs(agent, user):
-        return {"items": [], "live": session_id == live_id}
-    start, end = windows[session_id]
+    is_live = session_id is not None and session_id == live_id
+    if not _owned_agent_runs(agent, user) or (session_id is None and windows):
+        return {"items": [], "live": is_live}
+    if session_id is None:
+        start, end = datetime.now(UTC) - agent_run_cards.FIRST_WINDOW_LOOKBACK, None
+    else:
+        start, end = windows[session_id]
     run_rows = await asyncio.to_thread(
         lambda: agent_runs_repo().list_schedule_runs_in_window(str(agent["id"]), str(user["id"]), start=start, end=end)
     )
     items = await asyncio.to_thread(_agent_run_cards, agent, run_rows, user)
-    return {"items": items, "live": session_id == live_id}
+    return {"items": items, "live": is_live}
 
 
 @router.get("/agents/{agent_ref}/runs/{run_id}", response_model=RunCard)

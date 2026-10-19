@@ -52,6 +52,13 @@ describe('RunCard', () => {
     expect(on.onDetails).toHaveBeenCalledWith('r1')
   })
 
+  it('calls a run from before reports were recorded Finished, not a finding', () => {
+    render(<RunCard card={card({ type: 'finished' })} on={handlers()} />)
+    expect(screen.getByText('Finished')).toBeInTheDocument()
+    expect(screen.queryByText('Found something')).toBeNull()
+    expect(screen.getByText('Two accounts moved')).toBeInTheDocument()
+  })
+
   it('hides Ask about this in a read-only conversation', () => {
     render(<RunCard card={card({ live: false })} on={handlers()} />)
     expect(screen.queryByRole('button', { name: 'Ask about this' })).toBeNull()
@@ -189,6 +196,23 @@ describe('RunCard', () => {
     const dialog = await screen.findByRole('dialog')
     await userEvent.click(within(dialog).getByRole('button', { name: 'Stop run' }))
     expect(on.onStop).toHaveBeenCalledWith(expect.objectContaining({ run_id: 'r1' }))
+  })
+
+  it('tells an admin where stopping is turned off instead of asking an admin', () => {
+    const hung = item({
+      live: true,
+      status: 'running',
+      can_cancel: false,
+      started_at: '2026-10-14T11:00:00Z',
+      moment: '2026-10-14T11:00:00Z',
+    })
+    const { rerender } = render(
+      <RunCard card={card({ type: 'live', items: [hung], admin: true })} on={handlers()} />,
+    )
+    expect(screen.getByText(/Stopping runs is turned off in Server config\.$/)).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Stop' })).toBeNull()
+    rerender(<RunCard card={card({ type: 'live', items: [hung] })} on={handlers()} />)
+    expect(screen.getByText(/Ask an admin to stop it\.$/)).toBeInTheDocument()
   })
 
   it('shows a run still within its time as a quiet running line', () => {

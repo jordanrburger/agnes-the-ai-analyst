@@ -90,6 +90,22 @@ def test_runs_land_in_the_conversation_whose_window_holds_them(env):
     assert item["run_now"] is False
 
 
+def test_before_any_conversation_the_runs_the_first_one_will_hold_come_back(env):
+    now = datetime.now(UTC)
+    _run(env, "r_ancient", now - timedelta(days=90), summary="Too old.")
+    _run(env, "r_recent", now - timedelta(hours=2), summary="Recent news.")
+    client = env["client"]
+    landing = client.get("/api/chat/agents/helper/runs").json()
+    assert [i["run_id"] for i in landing["items"]] == ["r_recent"]
+    assert landing["live"] is False
+    first = _conversation(env, _naive(now))
+    assert (
+        client.get("/api/chat/agents/helper/runs", params={"session_id": first}).json()["items"][0]["run_id"]
+        == "r_recent"
+    )
+    assert client.get("/api/chat/agents/helper/runs").json()["items"] == []
+
+
 def test_the_run_to_conversation_lookup_says_which_window_and_whether_live(env):
     now = datetime.now(UTC)
     older = _conversation(env, _naive(now - timedelta(days=3)))
