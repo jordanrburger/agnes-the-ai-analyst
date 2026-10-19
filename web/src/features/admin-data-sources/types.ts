@@ -3,3 +3,7 @@ import type { components } from '../../api/schema'
 export type DataSourcesOverview = components['schemas']['DataSourcesOverview']
 export type DataSource = components['schemas']['DataSourceCard']
 export type SourceConnection = components['schemas']['SourceConnection']
+export type ConnectionTest = components['schemas']['SourceConnectionTestResult']
+export type ConnectionTables = components['schemas']['ConnectionTablesListing']
+export type RegisterTableBody = components['schemas']['RegisterTableRequest']
+export type RegisteredTable = components['schemas']['RegisteredTable']

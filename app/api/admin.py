@@ -18852,6 +18852,7 @@ class DataSourcesOverview(BaseModel):
     """Every source on this instance, connection rows first, derived ones last."""
 
     can_store_secrets: bool
+    admin_uploads_shared: bool = False
     sources: list[DataSourceCard]
 
 
@@ -18894,6 +18895,7 @@ def get_data_sources_overview(
     - Plain ``def``: every call below is blocking I/O, so it runs in the thread pool.
     """
     from app.secrets_vault import can_store_secrets
+    from app.switches import switch_value
     from app.web.router import _source_inventory
 
     inventory = _source_inventory(user=user)
@@ -18901,6 +18903,7 @@ def get_data_sources_overview(
     rows = [*inventory["connections"], *inventory["derived"]]
     return DataSourcesOverview(
         can_store_secrets=can_store_secrets(),
+        admin_uploads_shared=bool(switch_value("library_auto_share_admin_uploads")),
         sources=[_data_source_card(row, pipelines.get(str(row["id"]), {})) for row in rows],
     )
 
