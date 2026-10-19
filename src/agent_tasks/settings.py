@@ -30,3 +30,34 @@ def retry_after() -> timedelta:
         get_value("autonomous_agent", "task_retry_after_minutes", default=None), DEFAULT_RETRY_AFTER_MINUTES
     )
     return timedelta(minutes=minutes)
+
+
+DEFAULT_REMINDER_WORKING_DAYS = 1
+DEFAULT_EXPIRY_WORKING_DAYS = 3
+DEFAULT_MAX_QUESTIONS_PER_TASK = 3
+
+
+def reminder_after() -> timedelta:
+    from app.instance_config import get_value
+
+    days = _positive_int(
+        get_value("autonomous_agent", "question_reminder_working_days", default=None), DEFAULT_REMINDER_WORKING_DAYS
+    )
+    return timedelta(days=days)
+
+
+def expiry_after() -> timedelta:
+    from app.instance_config import get_value
+
+    days = _positive_int(
+        get_value("autonomous_agent", "question_expiry_working_days", default=None), DEFAULT_EXPIRY_WORKING_DAYS
+    )
+    return timedelta(days=days)
+
+
+def max_questions_per_task() -> int:
+    from app.instance_config import get_value
+
+    return _positive_int(
+        get_value("autonomous_agent", "max_questions_per_task", default=None), DEFAULT_MAX_QUESTIONS_PER_TASK
+    )

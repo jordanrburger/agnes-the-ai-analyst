@@ -160,9 +160,14 @@ class AgentPausesPgRepository:
             )
 
     def resume(self, agent_id: str) -> bool:
+        from src.repositories.agent_questions_pg import shift_deadlines_on
+
         with self._engine.begin() as conn:
             lock_agent_exclusive_on(conn, agent_id)
+            paused_at = self._paused_at(conn, agent_id)
             res = conn.execute(sa.text("DELETE FROM agent_pauses WHERE agent_id = :a"), {"a": agent_id})
+            if paused_at is not None:
+                shift_deadlines_on(conn, agent_id, paused_at=paused_at, now=datetime.now(UTC))
         return bool(res.rowcount)
 
     def delete_for_agent(self, agent_id: str) -> None:

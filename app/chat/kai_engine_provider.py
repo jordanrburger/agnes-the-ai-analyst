@@ -246,7 +246,13 @@ _QUESTION_TOOL = "AskUserQuestion"
 _REMEMBER_TOOL = "mcp__host__remember"
 _POSTING_TOOLS = frozenset(
     f"mcp__{KAI_HOST_MCP_SERVER}__{tool}"
-    for tool in ("post_to_conversation", "task_continue", "agent_task_list", "remember_standing_instruction")
+    for tool in (
+        "post_to_conversation",
+        "task_continue",
+        "agent_task_list",
+        "ask_contact",
+        "remember_standing_instruction",
+    )
 )
 
 #: Reason line of an engine approval card. The engine's sandbox auto-approves

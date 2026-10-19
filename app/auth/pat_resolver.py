@@ -45,6 +45,7 @@ ResolutionReason = Literal[
     "agent_pat_agent_deleted",
     "agent_owner_deactivated",
     "agent_paused",
+    "task_yielded",
     "pat_scope_forbidden",
     "pat_parent_revoked",
     "session_revoked",
@@ -565,6 +566,10 @@ def resolve_token_to_user(
 
             if agent_is_paused(agent_id):
                 return None, "agent_paused"
+            from app.auth.run_identity import session_run_is_yielded
+
+            if session_run_is_yielded(co_session_id):
+                return None, "task_yielded"
             # C2.3 caller binding: WHO is actually driving this turn — the
             # owner when they run their own agent, a different user when the
             # agent was shared to them. The JWT itself carries no identity
@@ -609,6 +614,10 @@ def resolve_token_to_user(
 
             if agent_is_paused(session.agent_id):
                 return None, "agent_paused"
+            from app.auth.run_identity import session_run_is_yielded
+
+            if session_run_is_yielded(co_session_id):
+                return None, "task_yielded"
 
     from src.repositories import access_token_repo, users_repo
 

@@ -216,6 +216,9 @@ class AgentConversationPgRepository:
             raise LookupError(f"not an agent thread: {session_id}")
         return int(row[0])
 
+    def ensure_main_on(self, conn: Connection, *, session_id: str, user_email: str, agent_id: str) -> ChatSession:
+        return self._ensure_main_on(conn, session_id, user_email, agent_id)
+
     def lock_thread_on(self, conn: Connection, session_id: str) -> bool:
         return self._fetch_session(conn, session_id, lock=True) is not None
 

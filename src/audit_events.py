@@ -982,6 +982,22 @@ CATALOG: dict[str, AuditEvent] = {
     "agent.task.retry": AuditEvent(
         "agent.task.retry", "mutation", "An agent's owner queued a failed agent task again with its failures reset."
     ),
+    "agent.question.ask": AuditEvent(
+        "agent.question.ask",
+        "mutation",
+        "A running unattended agent asked one of its contacts a question about a task and went to wait for the answer.",
+    ),
+    "agent.question.answer": AuditEvent(
+        "agent.question.answer", "mutation", "A person answered a question an agent asked them."
+    ),
+    "agent.contact.add": AuditEvent(
+        "agent.contact.add",
+        "mutation",
+        "An agent's owner let the agent ask a person questions and agreed it may share what it worked on with them.",
+    ),
+    "agent.contact.remove": AuditEvent(
+        "agent.contact.remove", "mutation", "An agent's owner stopped letting the agent ask a person questions."
+    ),
     "agent.invoke": AuditEvent(
         "agent.invoke", "mutation", "An agent was invoked via POST /api/v1/agents/{slug}/responses."
     ),

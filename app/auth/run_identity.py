@@ -20,6 +20,7 @@ _GATE_CLOSED_BY_TRANSPORT = {
 
 OWNER_DEACTIVATED = "agent_owner_deactivated"
 AGENT_PAUSED = "agent_paused"
+TASK_YIELDED = "task_yielded"
 
 
 def agent_is_paused(agent_id: Any) -> bool:
@@ -30,6 +31,16 @@ def agent_is_paused(agent_id: Any) -> bool:
     if not use_pg():
         return False
     return bool(agent_pauses_repo().is_paused(str(agent_id)))
+
+
+def session_run_is_yielded(session_id: Any) -> bool:
+    if not session_id:
+        return False
+    from src.repositories import agent_tasks_repo, use_pg
+
+    if not use_pg():
+        return False
+    return bool(agent_tasks_repo().session_run_yielded(str(session_id)))
 
 
 @contextmanager

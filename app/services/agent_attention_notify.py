@@ -72,13 +72,25 @@ def resolve_schedule_attention(
     )
 
 
+def _yielded_task_run(run_id: str) -> bool:
+    from src.repositories import agent_tasks_repo, use_pg
+
+    if not use_pg():
+        return False
+    held = agent_tasks_repo().task_for_run(run_id)
+    return held is not None and held["link"]["yielded_at"] is not None
+
+
 def notify_for_job(job_id: str) -> bool:
     """`notify_if_new_problem` for the run a job just closed — the lookup is
     inside the same best-effort guard, so it can never fail the close."""
     try:
         from src.repositories import agent_runs_repo
 
-        return notify_if_new_problem(agent_runs_repo().get_by_job_id(job_id))
+        run = agent_runs_repo().get_by_job_id(job_id)
+        if run and _yielded_task_run(str(run["id"])):
+            return False
+        return notify_if_new_problem(run)
     except Exception:
         logger.warning("could not notify about the run of job %s (non-fatal)", job_id, exc_info=True)
         return False
