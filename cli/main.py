@@ -160,6 +160,14 @@ from cli.commands.update_workspace import update_workspace_app
 from cli.commands.notifications import notifications_app
 from cli.commands.wallet import wallet_app
 from cli.commands.watch import watch_command
+from cli.edition import (
+    HELP_NOTICE,
+    invoked_command_path,
+    is_app_edition,
+    is_supported_in_app,
+    refuse_in_app,
+    render_missing_module,
+)
 
 
 def _cli_version() -> str:
@@ -234,9 +242,20 @@ def _version_callback(value: bool) -> None:
 
 app = typer.Typer(
     name="agnes",
-    help="Agnes — AI Harness CLI",
+    help="Agnes — AI Harness CLI" + (f"\n\n{HELP_NOTICE}" if is_app_edition() else ""),
     no_args_is_help=True,
 )
+
+
+def _enforce_app_edition(ctx: typer.Context) -> None:
+    if not is_app_edition():
+        return
+    argv = _argv_without_profile()
+    if "--help" in argv:
+        return
+    path = invoked_command_path(ctx.command, argv)
+    if not is_supported_in_app(path):
+        refuse_in_app(path, as_json="--json" in argv)
 
 
 @app.callback()
@@ -268,6 +287,7 @@ def _root(
     network never blocks a working `agnes` command. Disable with
     `AGNES_NO_UPDATE_CHECK=1`.
     """
+    _enforce_app_edition(ctx)
     _require_profile_exists()
     ctx.call_on_close(_root_pins_profile())
     _maybe_warn_outdated()
@@ -750,6 +770,13 @@ def main() -> None:
     except (KeyboardInterrupt, SystemExit):
         raise
     except Exception as exc:  # last-resort net — escaped exceptions are bugs
+        if isinstance(exc, ModuleNotFoundError):
+            from typer.main import get_command
+
+            argv = _argv_without_profile()
+            if render_missing_module(exc, invoked_command_path(get_command(app), argv), as_json="--json" in argv):
+                _log_traceback(exc, context="omitted module needed in the app edition")
+                sys.exit(1)
         log = _log_traceback(exc, context="unhandled at CLI top-level")
         typer.echo(
             f"Error: internal CLI error ({type(exc).__name__}). Full traceback logged to {log}.",
