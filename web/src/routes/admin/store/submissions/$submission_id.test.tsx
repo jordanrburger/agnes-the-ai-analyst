@@ -237,7 +237,8 @@ describe('StoreSubmissionDetailPage', () => {
   it('explains why an oversized override reason cannot be approved', async () => {
     mount()
     await screen.findByText('weekly-report v3')
-    const box = screen.getByPlaceholderText(/Reason for overriding/)
+    await userEvent.click(screen.getByRole('button', { name: 'Override & approve' }))
+    const box = await screen.findByPlaceholderText(/Reason for overriding/)
     await userEvent.click(box)
     await userEvent.paste('x'.repeat(2001))
     expect(await screen.findByRole('alert')).toHaveTextContent('the limit is 2000')

@@ -40,6 +40,7 @@ Your admin decides who gets access to what. To ask for more data, see
 | Usage: sessions, tokens, cost, tools used | Your chats and uploaded sessions | [Activity center](/me/activity) |
 | The data you read and your workspace syncs | Queries and `agnes pull` | [Activity center](/me/activity) |
 | Actions that change things (grants, uploads, settings) | The audit log | Admins only |
+| What you did, as metadata only (a chat answered, an artifact published, a tool called), never the content | Only when your operator turns usage reporting on; see [Usage reporting](/documentation/usage-reporting) | Admins, in the server settings |
 
 ### Claude Code sessions and `agnes push`
 
@@ -166,8 +167,9 @@ Otherwise, other people can't open your conversations.
 ### Usage rankings
 
 If your admin has turned on the friendly-competition section of the
-[Activity center](/me/activity), people there are ranked by how many days
-they were active. It never shows anyone's prompts.
+[Activity center](/me/activity), people there are ranked by how many prompts
+they typed, with the tokens those prompts used and their active days beside
+it. It never shows what anyone typed.
 
 ## Your conversations and shared knowledge
 

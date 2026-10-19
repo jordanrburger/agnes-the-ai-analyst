@@ -38,7 +38,7 @@ Data tells you what happened; knowledge tells you how to read it: "partner reven
 
 ### Remember my preferences
 
-**The chat remembers what you approve** · Admin turns on [chat_user_memory] — The chat can remember a standing preference ("answer in Czech", "amounts in thousands") or what you work on. Nothing is kept until you press **Save**. All your notes are on **What Agnes remembers** in your account menu, where you edit, remove or restore them. You can switch memory off for yourself, or start one conversation with **Chat without memory**.
+**The chat remembers what you approve** · Admin turns on [chat_user_memory] — The chat can remember a standing preference ("answer in Czech", "amounts in thousands") or what you work on. Nothing is kept until you press **Save**. All your notes are on **Settings › Memory**, where you edit, remove or restore them. You can switch memory off for yourself, or start one conversation with **Chat without memory**.
 
 **Each agent keeps its own notebook** · Available — An agent you build can keep notes between runs. You decide whether it may write them at all, only propose them, or write directly. See [Agents that work for you](/features/agents).
 
@@ -59,13 +59,13 @@ caption: In the Library, shared memory domains sit next to files and apps, and e
 ```
 
 ```screenshot
-path: /me/memories
+path: /settings/memory
 state: one note in "Waiting for you", three "Active", one "Removed"; the "Remember things about me" setting visible
 crop: full content area
 caption: Everything the chat remembers about you, in one place.
 ```
 
-**Walkthrough.** You write "show amounts in thousands from now on". Under the answer a line offers **Remember for next time**; you press **Save**. From your next conversation answers use thousands, and the note sits under **Active** on **What Agnes remembers**.
+**Walkthrough.** You write "show amounts in thousands from now on". Under the answer a line offers **Remember for next time**; you press **Save**. From your next conversation answers use thousands, and the note sits under **Active** on **Settings › Memory**.
 
 ## Who controls it {#controls}
 
@@ -114,7 +114,7 @@ caption: On the way out, knowledge is filtered per caller.
 
 ### Complete example: search one collection
 
-**Prerequisites:** a personal access token created at `/me/profile` (**Personal Authentication Tokens**) and exported as `AGNES_TOKEN`, and the id of a collection you can read (`agnes collections list`).
+**Prerequisites:** a personal access token created at `/settings/api` (**Personal access tokens**) and exported as `AGNES_TOKEN`, and the id of a collection you can read (`agnes collections list`).
 
 ```bash
 curl -H "Authorization: Bearer $AGNES_TOKEN" \

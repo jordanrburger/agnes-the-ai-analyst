@@ -7,7 +7,9 @@ host to supply exactly three things; this module is all three:
 
 - **A session token.** ``POST /api/kai/sessions`` mints the short-lived HS256
   JWT the engine verifies on every call. Its claims *are* the principal the
-  engine runs under (``sub`` → user, ``tenant`` → deployment, ``scope_id`` →
+  engine runs under (``sub`` → user, ``tenant`` → deployment, ``scope_id`` → the
+  engine's key for the chat (``runtime_handoff.engine_chat_key``: the session id, or
+  its uuid alias for a docker-born ``chat_<hex>`` one) →
   this chat session), plus a ``downstream_credential`` the engine hands back
   to us when it needs per-turn tickets. Agnes owns the chat-session id, so the
   same call creates the ``chat_sessions`` row and returns its id — the caller
@@ -84,11 +86,12 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 
 from app.api.broker import _require_scope, require_broker_ticket
+from app.api.kai_channel import build_channel_workspace_archive, handle_channel_mcp, is_channel_seat
 from app.auth.access import can_access, require_chat_access
 from app.auth.dependencies import _get_db, reject_keboola_header_credential
 from app.auth.mcp_oauth import KAI_BROKER_CLIENT_ID, NATIVE_SANDBOX_BROKER_CLIENT_ID
 from app.auth.pat_resolver import ADMIN_GATE_CLOSED_CLAIM
-from app.chat import sandbox_uploads
+from app.chat import channel_turns, sandbox_uploads
 from app.chat.artifact_chat import is_artifact_bound
 from app.chat.artifact_chat import validate_bound_session as validate_companion_session
 from app.chat.artifact_companion import CompanionRefused
@@ -370,10 +373,12 @@ def mint_engine_session_token(user_email: str, session_id: str) -> tuple[str, in
     credential = ticket_repo().mint(session_id, _CREDENTIAL_SCOPE, ttl_seconds=_SESSION_TTL_SECONDS)
     now = int(time.time())
     expires_at = now + _SESSION_TTL_SECONDS
+    from app.chat.runtime_handoff import engine_chat_key
+
     claims: dict[str, Any] = {
         "sub": user_email,
         "tenant": _tenant_id(),
-        "scope_id": session_id,
+        "scope_id": engine_chat_key(session_id),
         "downstream_credential": credential,
         # The engine reads this as its `isReadOnly` turn gate; Agnes has
         # no read-only chat mode, so every session is read-write.
@@ -413,6 +418,8 @@ def _sandbox_profile_claim(session_id: str) -> dict[str, Any] | None:
     if not agent_id:
         return None
     claim = exec_policy.engine_claim(exec_policy.load_effective_profile(agent_id))
+    if is_channel_seat(session):
+        return {**(claim or {}), "allow_out": []}
     # Git broker (§D/§F): the engine enables its `insteadOf` rewrite only on
     # `sandbox_profile.git is true`, so the flag rides here under the same
     # condition `/api/kai/tickets` mints the `git` ticket on — and is emitted
@@ -529,6 +536,16 @@ def _require_session_credential(request: Request) -> dict[str, Any]:
     session = chat_session_repo().get_session(row["session_id"])
     if session is None:
         raise HTTPException(status_code=401, detail="kai_session_gone")
+    if is_channel_seat(session):
+        if row.get("scope") != _CREDENTIAL_SCOPE:
+            raise HTTPException(status_code=401, detail="kai_credential_scope_mismatch")
+        actor, refusal = channel_turns.seat_credential_actor(session.id)
+        if actor is None:
+            raise HTTPException(status_code=403, detail=refusal or "channel_turn_not_running")
+        row["session"] = session
+        row["owner"] = None
+        row["channel_actor"] = actor
+        return row
     # The chat grant is standing authority, not a one-time admission ticket.
     # Gating session creation alone only bounds who may *start*: an admin who
     # then revokes a user's chat access stops native chat at once (the 13 gated
@@ -640,7 +657,7 @@ async def issue_kai_tickets(
     # engine's `sandbox_profile` claim, so the engine never enables its
     # `insteadOf` rewrite without a ticket to carry it, or the reverse.
     agent_id = getattr(row.get("session"), "agent_id", None)
-    if await asyncio.to_thread(agent_has_git_credential, agent_id):
+    if not is_channel_seat(row.get("session")) and await asyncio.to_thread(agent_has_git_credential, agent_id):
         scopes["git"] = _GIT_BROKER_SCOPE
     response.headers.update(_NO_STORE)
     return await asyncio.to_thread(_rotate_egress_tickets, row["session_id"], scopes)
@@ -998,6 +1015,9 @@ async def kai_mcp(
     # Availability (kill switch + tool switch) is decided by
     # `_require_mcp_surface`, declared ahead of the ticket dependency.
     _require_scope(row, "kai_mcp")
+    seat_session = await asyncio.to_thread(chat_session_repo().get_session, row["session_id"])
+    if is_channel_seat(seat_session):
+        return await handle_channel_mcp(request, row)
     token = await asyncio.to_thread(_mint_mcp_access_token, row["session_id"])
     return await _forward_mcp_request(request, token)
 
@@ -1174,6 +1194,7 @@ def _workspace_source() -> tuple[Path, bool]:
 _WORKSPACE_PROMPT_ARCNAME = "CLAUDE.md"
 #: Where an agent's active memories land — kept for a profiled session too.
 _AGENT_MEMORY_ARCNAME = f"{RULES_SUBDIR}/agent_memory.md"
+_STANDING_INSTRUCTIONS_ARCNAME = f"{RULES_SUBDIR}/standing_instructions.md"
 
 
 def _editor_prompt_overrides_a_git_template() -> bool:
@@ -1362,6 +1383,15 @@ def _agent_workspace_members(session: Any) -> dict[str, bytes]:
         return {}
 
 
+def _standing_instruction_members(session: Any) -> dict[str, bytes]:
+    from src.standing_instructions import resolver
+
+    snapshot = resolver.for_session(session)
+    if snapshot is None or snapshot.text is None:
+        return {}
+    return {_STANDING_INSTRUCTIONS_ARCNAME: snapshot.text.encode("utf-8")}
+
+
 def _profile_workspace_members(session: Any, owner: dict[str, Any] | None = None) -> dict[str, bytes]:
     """The static chat profile's overlay for this session's tarball — its
     persona (plus the session's own context) as ``CLAUDE.md`` and its skill at
@@ -1485,9 +1515,11 @@ def _memory_rule_members(
         now=getattr(session, "started_at", None),
     )
     if files:
-        from app.chat.memory_rules import record_session_memory_delivery
+        from app.chat.memory_rules import record_session_decision_delivery, record_session_memory_delivery
+        from src.memory_rules import DECISIONS_FILENAME
 
         record_session_memory_delivery(session, owner=owner)
+        record_session_decision_delivery(session, principal or owner, owner, rendered=files.get(DECISIONS_FILENAME))
     return {f"{RULES_SUBDIR}/{name}": text.encode("utf-8") for name, text in (files or {}).items()}
 
 
@@ -1626,16 +1658,16 @@ def _as_utc(moment: datetime) -> datetime:
 
 
 def _active_notes_in_budget(agent: dict[str, Any], session: Any) -> list[dict[str, Any]]:
-    from app.chat.agent_profile import _MEMORY_BUDGET_CHARS, memory_reader_ids, memory_visible_to, select_in_budget
-    from src.repositories import agent_memories_repo
+    from app.chat.agent_profile import _MEMORY_BUDGET_CHARS, memory_reader_ids, select_in_budget
+    from src.corporate_memory.scope import MemoryReader
+    from src.repositories import memory_notes_repo
     from src.sharepoint_access.manifest import readable_agent_memories, reader_scopes
 
+    owner = str(agent.get("owner_user_id") or "")
     readers = memory_reader_ids(session)
-    notes = [
-        note
-        for note in agent_memories_repo().list_active(agent["id"])
-        if memory_visible_to(note, agent.get("owner_user_id"), readers)
-    ]
+    if not agent.get("is_default") or readers != [owner]:
+        return []
+    notes = memory_notes_repo().list_active(reader=MemoryReader.notebook_of_user(owner))
     notes = readable_agent_memories(reader_scopes(readers), notes)
     as_of = getattr(session, "started_at", None)
     if as_of is not None:
@@ -1668,6 +1700,7 @@ def _user_memory_members(session: Any, agent: dict[str, Any]) -> dict[str, bytes
 
     if not memory_on_for(session, agent):
         return {}
+    from app.chat.user_memory import write_mode_of
     from app.services.memory_auto_default_notify import notify_memory_auto_default
 
     notify_memory_auto_default(agent)
@@ -1676,7 +1709,7 @@ def _user_memory_members(session: Any, agent: dict[str, Any]) -> dict[str, bytes
 
         text = render_user_memory_rules(
             _active_notes_in_budget(agent, session),
-            write_mode=agent.get("memory_write_mode") or "propose",
+            write_mode=write_mode_of(agent),
         )
     except Exception:
         logger.exception("kai workspace: user memory rule file failed")
@@ -1728,6 +1761,92 @@ def _uploads_dir_for(session: Any) -> Path | None:
     from app.chat.workdir import user_uploads_dir
 
     return user_uploads_dir(user_email)
+
+
+_SESSION_OUTPUTS_MAX_FILES = 2000
+
+
+def _session_outputs_members(session: Any, *, budget_bytes: int) -> dict[str, Path]:
+    if session is None:
+        return {}
+    from app.chat import runtime_handoff
+    from app.chat.runtime_workspace import workspace_dir
+    from app.chat.workdir import WORKSPACE_LINK_ENTRIES
+
+    if not runtime_handoff.runtime_state(session.id) or not runtime_handoff.engine_seed_pending(session.id):
+        return {}
+    root = workspace_dir(session)
+    if root.is_symlink() or not root.is_dir():
+        raise HTTPException(status_code=409, detail="runtime_workspace_missing")
+    excluded = set(WORKSPACE_LINK_ENTRIES) | {".claude", ".agnes", "CLAUDE.md", "CLAUDE.local.md"}
+    excluded.discard("outputs")
+    members = {}
+    remaining = budget_bytes
+    for directory, dirs, names in os.walk(root, followlinks=False):
+        parent = Path(directory)
+        dirs[:] = [name for name in dirs if not (parent == root and name in excluded)]
+        if any((parent / name).is_symlink() for name in dirs):
+            raise HTTPException(status_code=409, detail="runtime_workspace_unsupported_link")
+        for name in sorted(dirs):
+            if len(members) >= _SESSION_OUTPUTS_MAX_FILES:
+                raise HTTPException(status_code=409, detail="runtime_workspace_too_large")
+            path = parent / name
+            members[path.relative_to(root).as_posix()] = path
+        for name in sorted(names):
+            path = parent / name
+            if parent == root and name in excluded:
+                continue
+            if path.is_symlink() or not path.is_file():
+                raise HTTPException(status_code=409, detail="runtime_workspace_unsupported_entry")
+            relative = path.relative_to(root).as_posix()
+            size = path.stat().st_size
+            if len(members) >= _SESSION_OUTPUTS_MAX_FILES or size > remaining:
+                raise HTTPException(status_code=409, detail="runtime_workspace_too_large")
+            remaining -= size
+            members[relative] = path
+    return members
+
+
+def _build_channel_handoff_archive(session: Any, conn: Any = None) -> bytes:
+    members = _runtime_history_member(session, conn)
+    if not members:
+        return build_channel_workspace_archive(session)
+    from app.chat.channel_turns import channel_claude_md
+
+    members["CLAUDE.md"] = channel_claude_md(session).encode("utf-8")
+    budget = _MAX_WORKSPACE_ARCHIVE_BYTES - _WORKSPACE_ARCHIVE_HEADROOM_BYTES - sum(map(len, members.values()))
+    if budget < 0:
+        raise HTTPException(status_code=409, detail="runtime_workspace_too_large")
+    files = _session_outputs_members(session, budget_bytes=budget)
+    members.update({name: b"" if path.is_dir() else path.read_bytes() for name, path in files.items()})
+    buffer = io.BytesIO()
+    with gzip.GzipFile(fileobj=buffer, mode="wb", mtime=0) as gz, tarfile.open(fileobj=gz, mode="w|") as tar:
+        for name, data in sorted(members.items()):
+            info = tarfile.TarInfo(name=name)
+            info.size = len(data)
+            info.mode = files[name].stat().st_mode & 0o777 if name in files else 0o644
+            if name in files and files[name].is_dir():
+                info.type = tarfile.DIRTYPE
+            tar.addfile(info, io.BytesIO(data))
+    archive = buffer.getvalue()
+    if len(archive) > _MAX_WORKSPACE_ARCHIVE_BYTES:
+        raise HTTPException(status_code=409, detail="runtime_workspace_too_large")
+    return archive
+
+
+def _runtime_history_member(session: Any, conn: Any = None) -> dict[str, bytes]:
+    from types import SimpleNamespace
+
+    from app.chat import runtime_handoff
+    from src.repositories import chat_message_repo, chat_session_participants_repo
+
+    if session is None or not runtime_handoff.engine_seed_pending(session.id):
+        return {}
+    repo = SimpleNamespace(
+        list_messages=chat_message_repo().list_messages,
+        get_session_participants=chat_session_participants_repo().get_session_participants,
+    )
+    return {".agnes/history.md": runtime_handoff.history_archive(repo, session).encode("utf-8")}
 
 
 def _visible_upload_names_for(session: Any) -> dict[str, Path]:
@@ -2163,7 +2282,10 @@ def _build_workspace_archive_once(
     # convergence, and "server-managed" has to mean the same thing here.
     paths = {k: v for k, v in paths.items() if not k.startswith(f"{RULES_SUBDIR}/km_")}
     paths.pop(_AGENT_MEMORY_ARCNAME, None)
+    paths.pop(_STANDING_INSTRUCTIONS_ARCNAME, None)
     synthesized.update(_memory_rule_members(session, conn, owner))
+    if not companion and not profile_members:
+        synthesized.update(_standing_instruction_members(session))
     paths.pop(_data_overview_arcname(), None)
     paths = _paths_without_replaced_semantic(paths, overview_members)
     synthesized.update(overview_members)
@@ -2263,8 +2385,16 @@ def _build_workspace_archive_once(
     # they win any collision with a template or marketplace member spelled
     # `uploads/...`.
     paths.update({sandbox_uploads.archive_arcname(e): e.path for e in upload_entries})
+    synthesized.update(_runtime_history_member(session, conn))
+    used = _workspace_member_bytes(paths, synthesized)
+    if used > _MAX_WORKSPACE_ARCHIVE_BYTES - _WORKSPACE_ARCHIVE_HEADROOM_BYTES:
+        raise HTTPException(status_code=409, detail="runtime_workspace_too_large")
+    runtime_files = _session_outputs_members(
+        session, budget_bytes=_MAX_WORKSPACE_ARCHIVE_BYTES - _WORKSPACE_ARCHIVE_HEADROOM_BYTES - used
+    )
+    paths.update(runtime_files)
 
-    names = sorted(n for n in {*paths, *synthesized} if not _is_workspace_junk(n))
+    names = sorted(n for n in {*paths, *synthesized} if n in runtime_files or not _is_workspace_junk(n))
 
     buffer = io.BytesIO()
     members = 0
@@ -2292,7 +2422,7 @@ def _build_workspace_archive_once(
             else:
                 path = paths[arcname]
                 info = tar.gettarinfo(str(path), arcname=arcname)
-                body = path.open("rb")
+                body = io.BytesIO() if info.isdir() else path.open("rb")
             info.mtime = 0
             info.uid = info.gid = 0
             info.uname = info.gname = ""
@@ -2429,6 +2559,9 @@ async def kai_workspace(
 
     # One hop off the event loop for the whole payload: rendering the prompt is
     # a synchronous DB read and packing is filesystem work.
+    if is_channel_seat(row["session"]):
+        seat_archive = await asyncio.to_thread(_build_channel_handoff_archive, row["session"], conn)
+        return Response(content=seat_archive, media_type="application/gzip")
     try:
         archive = await asyncio.to_thread(_build_workspace_archive, row["session"], conn=conn, owner=row.get("owner"))
     except CompanionRefused as refused:

@@ -498,7 +498,7 @@ out.calls = calls;
     assert out["saved"]["collapsed"] is True
     assert out["saved"]["outcome"] == "Saved. Applies from your next conversation."
     assert out["saved"]["buttons"] == ["Undo"]
-    assert out["saved"]["links"] == [["See all notes", "/me/memories"]]
+    assert out["saved"]["links"] == [["See all notes", "/settings/memory"]]
     assert out["undone"]["state"] == "proposal"
     assert [(c["method"], c["body"]) for c in out["calls"]] == [
         ("PATCH", {"action": "approve"}),

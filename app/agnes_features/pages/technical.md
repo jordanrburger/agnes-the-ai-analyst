@@ -66,7 +66,7 @@ All paths exist at commit `9010741966`:
 | Cloud chat (`chat.enabled`) | Admin turns on | admin, `/admin/server-config`; takes effect after a restart. The chat provider (`kai-agent` by default, or `docker`) and an AI provider key are set up by your operator | `503 chat_disabled` |
 | A Cloud chat grant | none by default (admins pass) | admin grants resource `chat` / `chat` to one of your groups at `/admin/access` | `403 chat_access_denied` |
 | Postgres app state | default for new Docker installs | operator | the answer still comes back, but no run is recorded (`run_id` absent, `/runs` unavailable) |
-| A full-surface personal access token | — | `/me/profile` → **Personal Authentication Tokens**; the token is shown once | `401` |
+| A full-surface personal access token | — | `/settings/api` → **Personal access tokens**; the token is shown once | `401` |
 
 Token notes: `POST /auth/tokens` (and therefore `agnes auth token create`) needs an interactive sign-in, so a CLI that is itself signed in with a PAT gets `403 interactive_session_required`; create the token in the browser. `agnes auth login` stores a stack-surface token, which is enough for reading agents and asking them but not for changing an agent's settings.
 
@@ -116,7 +116,7 @@ Also possible: `404 agent_not_found` (wrong slug, or an agent that is neither yo
 
 **Verify.** The run appears in `/agents` under the agent's **Runs**, and the call is in the audit log as `agent.invoke`.
 
-**Clean up.** Delete the agent at `/agents` (deleting needs an interactive sign-in; it also revokes the agent's tokens). Revoke the token at `/me/profile` or with `agnes auth token revoke <name>`.
+**Clean up.** Delete the agent at `/agents` (deleting needs an interactive sign-in; it also revokes the agent's tokens). Revoke the token at `/settings/api` or with `agnes auth token revoke <name>`.
 
 **Variation: an agent token.** To give a client only this agent's authority, set all four of the agent's scope modes (plugins, connections, tables, memory) to `selected`, then issue an agent PAT from a signed-in browser session: `POST /api/v1/agents/{agent_id}/tokens` with `{"name": "…", "expires_in_days": 30}` returns the token once. An agent PAT reaches only `/api/v1/agents/`, `/api/v1/sessions/`, `/api/v1/jobs/` and a few wallet routes, and only its own agent (`403 agent_pat_wrong_agent` otherwise). Issuance for an `all`-mode agent answers `403 agent_not_selected_mode`.
 
@@ -380,7 +380,7 @@ A run started by the agent API (one-shot or AG-UI session), a schedule, a trigge
 - **Question (`question_request`).** Answered `unattended` at once, with no answer; the agent continues without one. No run parks waiting for a reply today (`needs_input` is not written).
 - **Outcome.** A run that would close `succeeded` after one or more auto-denials closes `needs_attention` instead, with `attention_reason` naming the count and the first denied tool. A run that already failed keeps `failed`.
 
-**Where it surfaces.** On the run record for every trigger kind. Only for **schedule** runs that nobody started by hand (not Run now) and whose schedule still exists, a `failed` or `needs_attention` run also reaches the owner: the rail attention badge, the **Needs you** filter and panel on `/agents/schedules`, `GET /api/v1/agent-runs/attention` (`agnes agent runs --attention`), and one notification of kind `agent_schedule_attention` for the first asking run of that schedule (`app/services/agent_attention_notify.py`). Dismiss (`POST /api/v1/agent-runs/attention/acknowledge` or `…/runs/{run_id}/acknowledge`) or a later successful run of the schedule clears it. Trigger, watch and API runs are not in the badge and send no notification: read their run history, or subscribe an outbound webhook to `job.completed` / `job.failed`.
+**Where it surfaces.** On the run record for every trigger kind. Only for **schedule** runs that nobody started by hand (not Run now) and whose schedule still exists, a `failed` or `needs_attention` run also reaches the owner: the rail attention badge, the **Needs you** filter and panel on `/agents/schedules`, `GET /api/v1/agent-runs/attention` (`agnes agent runs --attention`), and one desktop notification for the first asking run of that schedule (`app/services/agent_attention_notify.py`). Dismiss (`POST /api/v1/agent-runs/attention/acknowledge` or `…/runs/{run_id}/acknowledge`) or a later successful run of the schedule clears it. Trigger, watch and API runs are not in the badge and send no notification: read their run history, or subscribe an outbound webhook to `job.completed` / `job.failed`.
 
 **Attended surfaces are different.** In web chat or Slack the request stays pending for up to `chat.approval_timeout_seconds` (default 300 s), so a browser that attaches in time (for example through Slack's "Continue on web") can answer it. On timeout the agent is told the person stepped away and ends its turn.
 
@@ -402,7 +402,7 @@ A run started by the agent API (one-shot or AG-UI session), a schedule, a trigge
 | Artifacts | `app/api/artifacts.py`, `app/api/artifacts_reader.py`, `app/web/static/artifacts/agnes-artifact.js` | PAT / reader link | `agnes artifact create --html page.html --title "…"` |
 | Data apps | `app/api/data_apps*.py`, `services/apps_runner/` | PAT; viewer identity headers | `agnes app create`, `PUT /api/data-apps/{slug}/tables/{table}` |
 
-**Tokens.** Create a PAT at `/me/profile` → **Personal Authentication Tokens**, or with `POST /auth/tokens` (`app/api/tokens.py`; interactive session only; the token is returned once). `agnes auth token create --name ci --ttl 90d --raw` (max 365 days) calls the same route, so it works only where the CLI holds an interactive session; a PAT gets `403 interactive_session_required`. A PAT has a surface: `all` (the default for tokens you create) or `stack` (what `agnes auth login` stores). Session-only routes include token creation and the agent operations marked so in section 6; check the route's dependency before assuming a PAT works.
+**Tokens.** Create a PAT at `/settings/api` → **Personal access tokens**, or with `POST /auth/tokens` (`app/api/tokens.py`; interactive session only; the token is returned once). `agnes auth token create --name ci --ttl 90d --raw` (max 365 days) calls the same route, so it works only where the CLI holds an interactive session; a PAT gets `403 interactive_session_required`. A PAT has a surface: `all` (the default for tokens you create) or `stack` (what `agnes auth login` stores). Session-only routes include token creation and the agent operations marked so in section 6; check the route's dependency before assuming a PAT works.
 
 **REST.** Swagger at `/docs`, ReDoc at `/redoc`; the OpenAPI snapshot is CI-enforced. Add an endpoint as a new `APIRouter` in `app/api/<name>.py`, register it in `app/main.py`, gate it with `Depends(require_admin)` or `Depends(require_resource_access(ResourceType.X, "{path}"))`, and declare its audit posture.
 

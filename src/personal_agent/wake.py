@@ -228,6 +228,14 @@ def _prompt_rules(user_id: str) -> list[str]:
     return [str(rule["text"]) for rule in personal_agent_rules_repo().live(user_id)]
 
 
+def _standing_prompt(user_id: str, agent_id: str) -> str | None:
+    from src.standing_instructions import resolver, settings
+
+    if not settings.enabled():
+        return None
+    return resolver.resolve(agent_id, user_id, private_audience=True).text or ""
+
+
 def _fit(events: list[dict[str, Any]], budget_chars: int) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     fitted: list[dict[str, Any]] = []
     used = 0
@@ -409,7 +417,8 @@ def run_wake(payload: dict, claim: Any) -> dict:
             uncovered[position] = "inaccessible"
     todo = [event for event in feed_events if prior.get(int(event["position"]), "unfinished") == "unfinished"]
 
-    system = wake_prompt.system_prompt(_prompt_rules(user_id))
+    standing = _standing_prompt(user_id, str(binding["agent_id"]))
+    system = wake_prompt.system_prompt([] if standing is not None else _prompt_rules(user_id), standing)
     notes, note_deps = _prompt_notes(user_id)
     overhead = len(system) + len(json.dumps(wake_prompt.TOOLS)) + sum(len(note) + 4 for note in notes) + 500
     sent, sent_deps = _prompt_sent(user_id, (int(setting("max_input_tokens")) - overhead) // 2)

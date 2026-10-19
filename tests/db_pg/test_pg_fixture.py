@@ -106,14 +106,55 @@ def test_start_pgserver_stops_postmaster_on_cleanup(monkeypatch):
     assert not Path(captured["dir"]).exists()
 
 
+_DURABILITY = ("fsync", "synchronous_commit", "full_page_writes")
+
+
+def _settings(engine, names) -> dict[str, str]:
+    with engine.connect() as conn:
+        return {name: conn.execute(sa.text(f"SHOW {name}")).scalar() for name in names}
+
+
+def test_the_shared_pgserver_runs_without_durability(pg_engine):
+    from tests.db_pg.conftest import _resolve_backend
+
+    if _resolve_backend() != "pgserver":
+        pytest.skip("only meaningful on the pgserver backend")
+
+    assert _settings(pg_engine, _DURABILITY) == dict.fromkeys(_DURABILITY, "off")
+
+
+@pytest.mark.slow
+def test_a_dedicated_pgserver_keeps_the_postgres_durability_defaults():
+    from tests.db_pg.conftest import _TEST_MAX_LOCKS_PER_TRANSACTION, _resolve_backend, _start_dedicated_pgserver
+
+    if _resolve_backend() != "pgserver":
+        pytest.skip("only meaningful on the pgserver backend")
+
+    gen = _start_dedicated_pgserver()
+    try:
+        engine = sa.create_engine(next(gen), poolclass=sa.pool.NullPool)
+        try:
+            settings = _settings(engine, (*_DURABILITY, "max_locks_per_transaction"))
+        finally:
+            engine.dispose()
+    finally:
+        gen.close()
+
+    assert settings == {
+        **dict.fromkeys(_DURABILITY, "on"),
+        "max_locks_per_transaction": str(_TEST_MAX_LOCKS_PER_TRANSACTION),
+    }
+
+
 def _shared_pgdata_for(testrun_uid: str):
     """Mirror of the data-dir path ``_start_pgserver`` derives, for assertions."""
     import hashlib
-    import tempfile
     from pathlib import Path
 
+    from tests.db_pg.pgserver_reaper import pgdata_root
+
     checkout_token = hashlib.sha256(str(Path(__file__).resolve().parents[2]).encode()).hexdigest()[:8]
-    return Path(tempfile.gettempdir()) / f"agnes-pgserver-{checkout_token}-{testrun_uid}"
+    return pgdata_root() / f"agnes-pgserver-{checkout_token}-{testrun_uid}"
 
 
 # Stands in for a second xdist worker; see the test below for why it cannot

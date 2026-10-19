@@ -82,6 +82,7 @@ function ProposalRoute() {
         'success',
       )
       void refresh()
+      void queryClient.invalidateQueries({ queryKey: ['metrics', 'waiting'] })
       if (result.item) void navigate({ to: itemPath(result.item.id) })
     },
     onError: failed('Could not save the decision'),
@@ -119,18 +120,14 @@ function ProposalRoute() {
     <DetailPage
       query={proposal}
       header={(p) =>
-        proposalHeader(
-          p,
-          {
-            isAdmin: bootstrap.user.is_admin,
-            approve: () => setDialog('approve'),
-            reject: () => setDialog('reject'),
-            requeue: () => requeue.mutate(),
-            retarget: () => setDialog('retarget'),
-            promote: () => setDialog('promote'),
-          },
-          domains.data ?? [],
-        )
+        proposalHeader(p, {
+          isAdmin: bootstrap.user.is_admin,
+          approve: () => setDialog('approve'),
+          reject: () => setDialog('reject'),
+          requeue: () => requeue.mutate(),
+          retarget: () => setDialog('retarget'),
+          promote: () => setDialog('promote'),
+        })
       }
       notes={(p) => proposalNotes(p, domains.data ?? [])}
       sections={(p) => proposalSections(p, { client, current: current.data ?? null })}

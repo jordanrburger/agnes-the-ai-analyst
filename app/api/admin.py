@@ -22,7 +22,7 @@ from typing import Any, Literal, NamedTuple, Self
 import duckdb
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request
 from fastapi.concurrency import run_in_threadpool
-from pydantic import BaseModel, Field, ValidationError, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 
 from app import support_config
 from app.api.admin_registry_models import RegistryListResponse
@@ -66,7 +66,7 @@ from src.orchestrator_security import (
     is_config_secret_env_allowed,
     is_producer_key_env_allowed,
 )
-from src.registry_view_name import view_name_for_registry_row
+from src.registry_view_name import display_name_for_registry_row, view_name_for_registry_row
 from src.repositories import (
     RequiresPostgresBackend,
     access_policy_revisions_repo,
@@ -288,6 +288,30 @@ def _normalize_primary_key(v):
     return v
 
 
+def _changed_patch_value(before: dict, sections: dict[str, dict[str, Any]], section: str, key: str) -> Any:
+    patch = sections.get(section)
+    if not isinstance(patch, dict) or key not in patch:
+        return None
+    value = patch[key]
+    stored_section = before.get(section)
+    stored = stored_section.get(key) if isinstance(stored_section, dict) else None
+    if value is None or value == "" or value == stored:
+        return None
+    return value
+
+
+def _validate_logo_mark_in_patch(before: dict, sections: dict[str, dict[str, Any]]) -> None:
+    from app.instance_config import is_logo_mark_markup
+
+    value = _changed_patch_value(before, sections, "instance", "logo_mark_svg")
+    if value is not None and (not isinstance(value, str) or (value.strip() and not is_logo_mark_markup(value))):
+        raise HTTPException(
+            status_code=422,
+            detail="Square logo mark (SVG) needs the SVG code itself, not a web address. "
+            "Open the SVG file in a text editor and paste everything in it.",
+        )
+
+
 # Values that reach a page, or a shell command the page tells someone to paste, in a way HTML autoescape
 # cannot make safe: an `href` (autoescape leaves the SCHEME alone), a `<style>` declaration (a `<style>`
 # element does not decode entities, so the `;` of an escaped quote ends the declaration) and a folder
@@ -310,19 +334,7 @@ def _validate_sink_values_in_patch(before: dict, sections: dict[str, dict[str, A
         is_safe_workspace_dir_name,
     )
 
-    def changed_value(section: str, key: str) -> Any:
-        """The patched value of ``section.key``, or ``None`` when absent, blank or the stored one."""
-        patch = sections.get(section)
-        if not isinstance(patch, dict) or key not in patch:
-            return None
-        value = patch[key]
-        stored_section = before.get(section)
-        stored = stored_section.get(key) if isinstance(stored_section, dict) else None
-        if value is None or value == "" or value == stored:
-            return None
-        return value
-
-    value = changed_value("instance", "privacy_policy_url")
+    value = _changed_patch_value(before, sections, "instance", "privacy_policy_url")
     if value is not None:
         if not isinstance(value, str):
             raise HTTPException(status_code=422, detail="instance.privacy_policy_url must be a string")
@@ -332,7 +344,7 @@ def _validate_sink_values_in_patch(before: dict, sections: dict[str, dict[str, A
                 detail="instance.privacy_policy_url must be an http(s) URL or a relative path",
             )
 
-    value = changed_value("instance", "workspace_dir")
+    value = _changed_patch_value(before, sections, "instance", "workspace_dir")
     folder = value.strip() if isinstance(value, str) else value
     if value is not None and (not isinstance(folder, str) or (folder and not is_safe_workspace_dir_name(folder))):
         raise HTTPException(
@@ -341,7 +353,7 @@ def _validate_sink_values_in_patch(before: dict, sections: dict[str, dict[str, A
         )
 
     for key in THEME_CSS_VAR_MAP:
-        value = changed_value("theme", key)
+        value = _changed_patch_value(before, sections, "theme", key)
         if value is not None and clean_css_value(value) is None:
             raise HTTPException(
                 status_code=422,
@@ -1174,8 +1186,15 @@ _ARTIFACTS_EDITABLE_LIMITS_KEYS: frozenset[str] = frozenset(
         "viewer_results_per_query",
         "max_rows_per_query",
         "max_result_bytes",
+        "action_approval_ttl_seconds",
+        "action_call_max_bytes",
     }
 )
+
+_ARTIFACTS_ACTION_LIMIT_RANGES: dict[str, tuple[int, int]] = {
+    "action_approval_ttl_seconds": (30, 3600),
+    "action_call_max_bytes": (1024, 262144),
+}
 
 _ARTIFACTS_VIEWER_QUERY_CONCURRENCY_RANGES: dict[str, tuple[int, int]] = {
     "viewer_query_concurrency_per_reader": (1, 16),
@@ -1444,7 +1463,10 @@ def _validate_artifacts_section(sections: dict[str, dict[str, Any]]) -> None:
                 raise HTTPException(
                     status_code=422, detail=f"artifacts.limits.{field} must be a non-negative integer (0 disables)"
                 )
-        for field, (low, high) in _ARTIFACTS_VIEWER_QUERY_CONCURRENCY_RANGES.items():
+        for field, (low, high) in {
+            **_ARTIFACTS_VIEWER_QUERY_CONCURRENCY_RANGES,
+            **_ARTIFACTS_ACTION_LIMIT_RANGES,
+        }.items():
             value = limits.get(field)
             if value is not None and (
                 isinstance(value, bool) or not isinstance(value, int) or not low <= value <= high
@@ -1571,7 +1593,7 @@ def _validate_artifacts_object_store(object_store: Any) -> None:
             detail="artifacts.object_store.endpoint_url must be an http(s):// URL (or empty for the S3 default)",
         )
     if endpoint_url:
-        reason = _artifacts_endpoint_refusal(endpoint_url)
+        reason = _object_store_endpoint_refusal(endpoint_url)
         if reason:
             raise HTTPException(status_code=422, detail=f"artifacts.object_store.endpoint_url {reason}")
 
@@ -1597,7 +1619,7 @@ def _literal_ip(host: str) -> _ipaddress.IPv4Address | _ipaddress.IPv6Address | 
     return address
 
 
-def _artifacts_endpoint_refusal(endpoint_url: str) -> str | None:
+def _object_store_endpoint_refusal(endpoint_url: str) -> str | None:
     try:
         parts = _urlsplit(endpoint_url)
         host = (parts.hostname or "").rstrip(".")
@@ -1717,6 +1739,15 @@ def _validate_observability_section(sections: dict[str, dict[str, Any]]) -> None
         )
 
 
+_DATA_APPS_OBJECT_STORE_KEYS: tuple[str, ...] = ("backend", "bucket", "prefix", "endpoint_url", "region", "root")
+_DATA_APPS_FILE_LIMIT_KEYS: tuple[str, ...] = (
+    "files_max_file_bytes",
+    "files_max_files_per_app",
+    "files_max_total_bytes_per_app",
+    "deployments_keep",
+)
+
+
 def _inherit_default_mcp_redirect_allowlist(sections: dict[str, dict[str, Any]]) -> None:
     from app.instance_config import MCP_OAUTH_REDIRECT_URI_DEFAULTS
 
@@ -1749,6 +1780,100 @@ def _static_mcp_redirect_allowlist_is_set() -> bool:
     return isinstance(static_mcp, dict) and static_mcp.get("oauth_redirect_uri_allowlist") is not None
 
 
+def _normalized_data_apps_store_value(key: str, value: Any, default_root: str) -> str:
+    text = value.strip() if isinstance(value, str) else ""
+    if key == "backend":
+        return text.lower() or "s3"
+    if key == "root":
+        return text or default_root
+    return text
+
+
+def _reject_data_apps_object_store_relocation(store: dict[str, Any]) -> None:
+    relevant = [k for k in _DATA_APPS_OBJECT_STORE_KEYS if k in store]
+    if not relevant:
+        return
+    from app.instance_config import data_apps_files_object_store_settings
+    from src.repositories import RequiresPostgresBackend, data_app_files_repo, use_pg
+
+    current = data_apps_files_object_store_settings()
+    relocates = any(
+        _normalized_data_apps_store_value(key, store.get(key), current["root"]) != current[key] for key in relevant
+    )
+    if not relocates or not use_pg():
+        return
+    try:
+        has_files = bool(data_app_files_repo().list_app_ids())
+    except RequiresPostgresBackend:
+        has_files = False
+    if has_files:
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                "data_apps.object_store.* cannot be changed while any data app has files stored: the files "
+                "would be stranded in the old backend, bucket, prefix, endpoint or folder. "
+                "Delete or export those files first."
+            ),
+        )
+
+
+def _validate_data_apps_object_store(store: dict[str, Any]) -> None:
+    from app.instance_config import DATA_APPS_FILES_BACKENDS, data_apps_files_object_store_settings
+    from src.data_apps.files_store import LocalRootInvalid, resolve_local_root
+
+    extra = sorted(k for k in store if k not in _DATA_APPS_OBJECT_STORE_KEYS)
+    if extra:
+        raise HTTPException(
+            status_code=422,
+            detail=(
+                f"data_apps.object_store.{extra[0]} cannot be changed here; only "
+                f"{', '.join(_DATA_APPS_OBJECT_STORE_KEYS)} are. The access and secret keys are a vault "
+                "secret: PUT /api/admin/data-app-files-secrets/{name} (`agnes admin data-app-files-secret set`)."
+            ),
+        )
+    for key in _DATA_APPS_OBJECT_STORE_KEYS:
+        if key in store and store[key] is not None and not isinstance(store[key], str):
+            raise HTTPException(status_code=422, detail=f"data_apps.object_store.{key} must be a string")
+    current = data_apps_files_object_store_settings()
+    effective = {
+        key: _normalized_data_apps_store_value(key, store[key], current["root"]) if key in store else current[key]
+        for key in _DATA_APPS_OBJECT_STORE_KEYS
+    }
+    backend = effective["backend"]
+    if backend not in DATA_APPS_FILES_BACKENDS:
+        raise HTTPException(
+            status_code=422,
+            detail=f"data_apps.object_store.backend must be one of {', '.join(DATA_APPS_FILES_BACKENDS)}",
+        )
+    if backend != "s3":
+        supplied = [name for name in ("endpoint_url", "region") if (store.get(name) or "").strip()]
+        if supplied:
+            raise HTTPException(
+                status_code=422,
+                detail=(
+                    f"data_apps.object_store.{supplied[0]} only applies to backend 's3'; "
+                    f"clear it for backend '{backend}'"
+                ),
+            )
+    if backend == "s3":
+        endpoint = effective["endpoint_url"]
+        if endpoint and not endpoint.lower().startswith(("http://", "https://")):
+            raise HTTPException(status_code=422, detail="data_apps.object_store.endpoint_url must be an http(s) URL")
+        if endpoint:
+            reason = _object_store_endpoint_refusal(endpoint)
+            if reason:
+                raise HTTPException(status_code=422, detail=f"data_apps.object_store.endpoint_url {reason}")
+    if backend in ("s3", "gcs") and not effective["bucket"] and backend != current["backend"]:
+        raise HTTPException(
+            status_code=422, detail=f"data_apps.object_store.bucket is required for backend '{backend}'"
+        )
+    if backend == "local" or (store.get("root") or "").strip():
+        try:
+            resolve_local_root(effective["root"])
+        except LocalRootInvalid as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
 def _validate_data_apps_section(sections: dict[str, dict[str, Any]]) -> None:
     patch = sections.get("data_apps")
     if patch is None:
@@ -1760,15 +1885,37 @@ def _validate_data_apps_section(sections: dict[str, dict[str, Any]]) -> None:
         "credential_refresh_days": (1, MAX_PAT_TTL_DAYS - 1),
         "credential_expiry_warning_days": (1, MAX_PAT_TTL_DAYS - 1),
     }
-    for key, value in patch.items():
-        if key not in bounds:
-            raise HTTPException(status_code=422, detail=f"data_apps.{key} cannot be changed here")
+    allowed_top = {"object_store", *bounds, *_DATA_APPS_FILE_LIMIT_KEYS}
+    unknown = sorted(k for k in patch if k not in allowed_top)
+    if unknown:
+        raise HTTPException(
+            status_code=422,
+            detail=(
+                f"data_apps.{unknown[0]} cannot be changed here; only data_apps.object_store.*, "
+                "data_apps.deploy_wait_seconds, data_apps.credential_refresh_days, "
+                "data_apps.credential_expiry_warning_days, data_apps.files_max_* and data_apps.deployments_keep are. "
+                "The rest of data_apps is set in instance.yaml or by the deployment."
+            ),
+        )
+    for key, (lower, upper) in bounds.items():
+        value = patch.get(key)
         if value is None:
             continue
-        lower, upper = bounds[key]
         numeric = isinstance(value, (int, float)) if key == "deploy_wait_seconds" else isinstance(value, int)
         if isinstance(value, bool) or not numeric or not lower <= value <= upper:
             raise HTTPException(status_code=422, detail=f"data_apps.{key} must be a number from {lower} to {upper}")
+    for key in _DATA_APPS_FILE_LIMIT_KEYS:
+        if key in patch:
+            value = patch[key]
+            if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
+                raise HTTPException(status_code=422, detail=f"data_apps.{key} must be a positive integer")
+    if "object_store" not in patch:
+        return
+    store = patch["object_store"]
+    if not isinstance(store, dict):
+        raise HTTPException(status_code=422, detail="data_apps.object_store must be an object")
+    _validate_data_apps_object_store(store)
+    _reject_data_apps_object_store_relocation(store)
 
 
 def _validate_voice_switchboard_number(sections: dict[str, dict[str, Any]]) -> None:
@@ -1995,6 +2142,88 @@ def _validate_sharepoint_section(sections: dict[str, dict[str, Any]]) -> None:
                 "message": ("Classifying SharePoint documents by origin has started. Retry the save in a few minutes."),
             },
         )
+
+
+_PRODUCT_EVENTS_KEYS = (
+    "enabled",
+    "endpoint",
+    "instance_slug",
+    "crm_account_id",
+    "domain_accounts",
+    "include_person",
+    "batch_size",
+    "flush_interval_s",
+    "retention_days",
+)
+
+
+def _validate_product_events_section(sections: dict[str, dict[str, Any]]) -> None:
+    if "product_events" not in sections:
+        return
+    from app.chat.webhook_delivery import validate_and_resolve
+    from src.product_events import sink
+
+    patch = sections["product_events"]
+    if not isinstance(patch, dict):
+        raise HTTPException(status_code=422, detail="product_events must be an object")
+    unknown = sorted(key for key in patch if key not in _PRODUCT_EVENTS_KEYS)
+    if unknown:
+        raise HTTPException(
+            status_code=422,
+            detail=f"unknown product_events key(s): {', '.join(unknown)}. Editable: {', '.join(_PRODUCT_EVENTS_KEYS)}",
+        )
+    for key in ("enabled", "include_person"):
+        if patch.get(key) is not None and not isinstance(patch[key], bool):
+            raise HTTPException(status_code=422, detail=f"product_events.{key} must be a boolean")
+    for key in ("endpoint", "instance_slug", "crm_account_id"):
+        if patch.get(key) is not None and not isinstance(patch[key], str):
+            raise HTTPException(status_code=422, detail=f"product_events.{key} must be a string")
+    endpoint = (patch.get("endpoint") or "").strip()
+    if endpoint:
+        try:
+            validate_and_resolve(endpoint)
+            parts = _urlsplit(endpoint)
+            if parts.username or parts.password or parts.query or parts.fragment:
+                raise ValueError(
+                    "no credentials, query or fragment in the URL; a receiver secret goes to the vault "
+                    "(PUT /api/admin/product-events/endpoint-secret)"
+                )
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=f"product_events.endpoint is not acceptable: {exc}") from exc
+    slug = (patch.get("instance_slug") or "").strip()
+    if slug and not sink.INSTANCE_SLUG_RE.fullmatch(slug):
+        raise HTTPException(
+            status_code=422,
+            detail=(
+                "product_events.instance_slug must be lower-case letters, digits and hyphens, starting with a "
+                f"letter or digit, at most 63 characters, got {slug!r}"
+            ),
+        )
+    accounts = patch.get("domain_accounts")
+    if accounts is not None:
+        if not isinstance(accounts, dict):
+            raise HTTPException(
+                status_code=422,
+                detail="product_events.domain_accounts must be a mapping of an e-mail domain to a CRM account id",
+            )
+        normalised: dict[str, str] = {}
+        for domain, account in accounts.items():
+            key = domain.strip().lower() if isinstance(domain, str) else ""
+            if not key or "@" in key or any(ch.isspace() for ch in key) or not isinstance(account, str):
+                raise HTTPException(
+                    status_code=422,
+                    detail=f"product_events.domain_accounts entry {domain!r} must map a bare e-mail domain to a string",
+                )
+            normalised[key] = account
+        patch["domain_accounts"] = normalised
+    for key, (_default, low, high) in sink.INT_SETTINGS.items():
+        value = patch.get(key)
+        if value is None:
+            continue
+        if isinstance(value, bool) or not isinstance(value, int) or not low <= value <= high:
+            raise HTTPException(
+                status_code=422, detail=f"product_events.{key} must be an integer between {low} and {high}"
+            )
 
 
 def _validate_jira_section(sections: dict[str, dict[str, Any]]) -> None:
@@ -2791,6 +3020,7 @@ _STATIC_EDITABLE_SECTIONS: tuple[str, ...] = (
     "artifacts",
     "wallet",
     "voice",
+    "push",
     # Only `otlp.endpoint` (`_PARTIAL_SECTION_LEAVES`); `_validate_observability_section`
     # refuses the rest, `content_export` included.
     "observability",
@@ -2801,6 +3031,10 @@ _STATIC_EDITABLE_SECTIONS: tuple[str, ...] = (
     "knowledge",
     "agents",
     "personal_agent",
+    "agent_conversations",
+    "autonomous_agent",
+    "chat_channels",
+    "standing_instructions",
 )
 
 #: Sections that are editable here although their registry switch is locked
@@ -2811,6 +3045,12 @@ _STATIC_EDITABLE_SECTIONS: tuple[str, ...] = (
 #: validator refuses it on save. `tests/test_admin_configure_api.py` holds
 #: every entry to both conditions.
 _PARTIALLY_EDITABLE_LOCKED_SECTIONS: dict[str, str] = {
+    "data_apps": (
+        "only data_apps.object_store.* (where hosted apps store their files), "
+        "data_apps.files_max_* (per-app file caps), data_apps.deployments_keep (deployment history length) "
+        "and data_apps.deploy_wait_seconds; the data_apps and data_apps.allow_same_origin "
+        "switches stay locked and _validate_data_apps_section refuses everything else"
+    ),
     "artifacts": (
         "only artifacts.code_review.model (the security check's model), "
         "artifacts.status_bars.* (the reader-host status bars), "
@@ -2829,11 +3069,6 @@ _PARTIALLY_EDITABLE_LOCKED_SECTIONS: dict[str, str] = {
         "stays locked, artifacts.limits.viewer_query_concurrency_* (parallel reader-refresh queries) are "
         "editable too, and _validate_artifacts_section refuses everything else"
     ),
-    "data_apps": (
-        "only data_apps.deploy_wait_seconds, data_apps.credential_refresh_days and "
-        "data_apps.credential_expiry_warning_days; the data_apps and data_apps.allow_same_origin "
-        "switches stay locked and _validate_data_apps_section refuses everything else"
-    ),
     "agents": (
         "only agents.run_start_deadline_seconds, agents.agent_run_cancel_lock_timeout_ms and "
         "agents.agent_run_cancel_teardown_deadline_seconds; the agents.inbound_triggers switch stays locked "
@@ -2849,6 +3084,19 @@ _SECTIONS_REFUSING_LOCKED_SWITCHES: tuple[str, ...] = ("agents",)
 #: key it renders, and an export must be valid `apply` input, so either would
 #: otherwise carry a key the section's validator refuses.
 _PARTIAL_SECTION_LEAVES: dict[str, tuple[tuple[str, ...], ...]] = {
+    "data_apps": (
+        ("object_store", "backend"),
+        ("object_store", "bucket"),
+        ("object_store", "prefix"),
+        ("object_store", "endpoint_url"),
+        ("object_store", "region"),
+        ("object_store", "root"),
+        ("files_max_file_bytes",),
+        ("files_max_files_per_app",),
+        ("files_max_total_bytes_per_app",),
+        ("deployments_keep",),
+        ("deploy_wait_seconds",),
+    ),
     "artifacts": (
         ("code_review", "model"),
         ("status_bars", "expiry_warning_days"),
@@ -2884,7 +3132,6 @@ _PARTIAL_SECTION_LEAVES: dict[str, tuple[tuple[str, ...], ...]] = {
         ("follows", "feed_scan_limit"),
     ),
     "observability": (("otlp", "endpoint"),),
-    "data_apps": (("deploy_wait_seconds",), ("credential_refresh_days",), ("credential_expiry_warning_days",)),
     "agents": (
         ("run_start_deadline_seconds",),
         ("agent_run_cancel_lock_timeout_ms",),
@@ -3041,14 +3288,19 @@ _SECTION_BASELINE_EFFECT: dict[str, str] = {
     "access_policies": "live",  # matches its switch
     "wallet": "live",
     "voice": "live",
+    "push": "live",
     "data_apps": "live",
     "agents": "live",
     "personal_agent": "live",
+    "agent_conversations": "live",
+    "autonomous_agent": "live",
+    "chat_channels": "live",
+    "standing_instructions": "live",
     "graph": "live",  # both switches (enabled/visibility_mode) are read per-call — feature_enabled()/switch_value(), no cached object
     "sharepoint": "live",
     "acl_sync": "live",  # matches both switches under it (guarantee_mode/max_stale_hours)
     "extraction": "live",  # schedule/timeout_s (and the crawler/anonymization keys) are read per call; the on/off state lives on the `sharepoint` switch
-    "artifacts": "live",
+    "artifacts": "live",  # its editable leaves, code_review.model (read per review job via review_config() -> artifacts_config() -> get_value()), status_bars.* (read per reader-host request in _status_tail), expiry_reminders.* (read per call via artifacts_config() in ArtifactsService.effective_reminder_days) and usage_telemetry.* (read per send in src/artifacts/usage_telemetry.py's _resolve_send_target()) and chat.enabled (read per call via app/instance_config.py's artifact_chat_enabled()), apply without a restart; _validate_artifacts_section refuses every restart-bound key (enabled/host/object_store)
     "observability": "live",  # its one editable leaf, otlp.endpoint, is read per span and per export batch (src/observability/otel.py::configured_endpoint -> get_value), and the exporter rebuilds itself when it changed
     "jira": "live",
     "group_sources": "live",
@@ -3071,6 +3323,7 @@ _SECTION_BASELINE_EFFECT: dict[str, str] = {
     "telegram": "restart",  # services/telegram_bot/bot.py reads instance.yaml ONCE at module import, in a separate process — restarting the API alone does not refresh it
     "data_source": "restart",  # cross-process: THIS process reads it live (resolved per call; reset_cache() explicitly clears connectors.bigquery.access.get_bq_access's cache), but reset_cache() drops only the in-process overlay — under a role-split deployment (api/gateway/worker as separate processes, a documented mode) the scheduler and workers keep extracting against the pre-save coordinates until they are bounced, so a connection-settings save must not be reported as fully live; same reasoning as telegram above. NARROWED scope since D2.2/D2.3: this classification covers writes to THIS yaml overlay only — the Add-data wizard's Snowflake/Databricks panes (and every Keboola/BigQuery connection edit) now write the `source_connections` ROW instead (PUT/POST /api/admin/source-connections*), which every process reads live straight off the DB with no cache to bounce, so those saves carry no restart notice at all. A hand-edited `data_source.snowflake.*`/`data_source.databricks.*` yaml block is IGNORED (not merely stale) once a row of that type exists — connections_seed.py's own deprecation-warning pattern, not this restart flag — but still reachable (and still genuinely restart-classified) on an un-migrated instance with no row yet, or for a source this section still owns end-to-end (keboola's stack_url predates the registry too, though its own CRUD long since moved to source_connections as well).
     "support": "live",  # `intake_url` and `cutover_at` are read per send by the API and the worker (app/support_config.py::_setting -> get_value, no cache), and the scheduler re-derives its `support-sync` retry row and cadence (`support.retry_interval`) every minute (services/scheduler/__main__.py::reconcile_tick, #2855), so a save applies within a minute with no restart. An AGNES_SUPPORT_* environment override still needs a restart, but it locks the field read-only in the editor.
+    "product_events": "live",
 }
 
 _KEY_EFFECT: dict[tuple[str, ...], str] = {
@@ -3690,6 +3943,14 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                     "default": 2,
                     "hint": "Hours between permission refreshes (1 to 24). With 20% jitter it must stay below max_age_hours.",
                 },
+                "membership_refresh_interval_hours": {
+                    "kind": "int",
+                    "default": 2,
+                    "hint": (
+                        "Hours between scheduled refreshes of each person's group memberships (1 to 24). "
+                        "With 20% jitter it must stay below max_age_hours."
+                    ),
+                },
                 "reconcile_interval_hours": {
                     "kind": "int",
                     "default": 3,
@@ -3751,6 +4012,76 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "mirror on for the first time, is retried on the new footing within about a "
                 "minute, without a restart. Overridden by AGNES_SUPPORT_RETRY_INTERVAL."
             ),
+        },
+    },
+    "product_events": {
+        "enabled": {
+            "kind": "bool",
+            "default": _flag_default("product_events", "enabled", False),
+            "hint": (
+                "Off by default. Turning this on starts recording product events and sending them to "
+                "`endpoint`. Off: nothing is recorded and nothing leaves the instance. Needs the Postgres "
+                "app-state backend."
+            ),
+        },
+        "endpoint": {
+            "kind": "string",
+            "default": "",
+            "hint": (
+                "The https address that receives product events as JSON batches. Empty = nothing is sent. "
+                "https only, SSRF-guarded like webhooks, re-validated on every send. A secret path segment "
+                "and an auth header go in the vault (`agnes admin product-events endpoint-secret` and "
+                "`auth-header`), never in a field here."
+            ),
+        },
+        "instance_slug": {
+            "kind": "string",
+            "default": "",
+            "hint": (
+                "Short name this instance reports under: lower-case letters, digits and hyphens. Empty = "
+                "the host of the instance's public URL; with neither, nothing is sent."
+            ),
+        },
+        "crm_account_id": {
+            "kind": "string",
+            "default": "",
+            "hint": "The CRM account every event of this instance is attributed to. Empty = none.",
+        },
+        "domain_accounts": {
+            "kind": "map",
+            "key_kind": "string",
+            "value_kind": "string",
+            "default": {},
+            "hint": (
+                "CRM account per e-mail domain, for an instance shared by several accounts. A person whose "
+                "domain is listed is attributed to that account instead of the one above."
+            ),
+        },
+        "include_person": {
+            "kind": "bool",
+            "default": True,
+            "hint": (
+                "On by default. When off, hashed person ids, e-mail domains and who a user event is about are "
+                "left out of what is sent and exported. Read right before each send."
+            ),
+        },
+        "batch_size": {
+            "kind": "int",
+            "default": 200,
+            "hint": "Events per request, 1 to 1000. A request is also split before it passes 1 MiB.",
+        },
+        "flush_interval_s": {
+            "kind": "int",
+            "default": 300,
+            "hint": (
+                "Seconds between sends, 60 to 3600. The scheduler re-reads this every minute, so a change "
+                "applies without a restart."
+            ),
+        },
+        "retention_days": {
+            "kind": "int",
+            "default": 90,
+            "hint": "Days events are kept before the daily prune deletes them, sent or not. 7 to 365.",
         },
     },
     "group_sources": {
@@ -3847,6 +4178,101 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             ),
         },
     },
+    "data_apps": {
+        "object_store": {
+            "kind": "object",
+            "hint": (
+                "Where hosted data apps store their uploaded files (images, PDFs, text). Separate from "
+                "the artifacts and distribution stores - nothing falls back to them. backend s3 is any "
+                "S3-compatible bucket whose access and secret keys are a vault secret "
+                "(PUT /api/admin/data-app-files-secrets/{name}, `agnes admin data-app-files-secret set`), "
+                "never a field here; gcs is a Google Cloud Storage bucket reached with the instance's "
+                "service account, no key; local keeps the files on the instance's data disk. Read on "
+                "every request, so a save applies without a restart; s3 or gcs with no bucket turns app "
+                "files off."
+            ),
+            "fields": {
+                "backend": {
+                    "kind": "select",
+                    "default": "s3",
+                    "options": ["s3", "gcs", "local"],
+                    "hint": (
+                        "s3 (default): any S3-compatible bucket, keys in the vault. gcs: a Google Cloud "
+                        "Storage bucket through the instance's service account, no key. local: a folder "
+                        "on the data disk."
+                    ),
+                },
+                "bucket": {
+                    "kind": "string",
+                    "default": "",
+                    "hint": "Bucket name (s3 and gcs). Empty turns app files off.",
+                },
+                "prefix": {
+                    "kind": "string",
+                    "default": "",
+                    "hint": "Optional key prefix inside the bucket or folder; objects land under <prefix>/data-apps/<app id>/files/.",
+                },
+                "endpoint_url": {
+                    "kind": "string",
+                    "default": "",
+                    "hint": "s3 only: S3-compatible endpoint (MinIO, SeaweedFS). Empty = AWS S3.",
+                },
+                "region": {
+                    "kind": "string",
+                    "default": "",
+                    "hint": "s3 only: bucket region, if the endpoint needs one.",
+                },
+                "root": {
+                    "kind": "string",
+                    "default": "",
+                    "hint": (
+                        "local only: folder for the files, inside the instance's data directory. "
+                        "Empty = data-apps-files under it."
+                    ),
+                },
+            },
+        },
+        "files_max_file_bytes": {
+            "kind": "int",
+            "default": 10485760,
+            "hint": "Largest single file an app may upload, in bytes.",
+        },
+        "files_max_files_per_app": {
+            "kind": "int",
+            "default": 1000,
+            "hint": "Most files one app may hold.",
+        },
+        "files_max_total_bytes_per_app": {
+            "kind": "int",
+            "default": 1073741824,
+            "hint": "Total bytes one app may hold across all its files.",
+        },
+        "credential_refresh_days": {
+            "kind": "int",
+            "default": 30,
+            "hint": "Days before expiry to renew internal non-draft app credentials by redeploy (1-364). Read on every call.",
+        },
+        "credential_expiry_warning_days": {
+            "kind": "int",
+            "default": 14,
+            "hint": "Days before expiry to audit credentials that were not rotated (1-364). Read on every call.",
+        },
+        "deploy_wait_seconds": {
+            "kind": "int",
+            "default": 30,
+            "hint": (
+                "Seconds a hosted-app deploy waits for the new container's health check before "
+                "answering (0-120; 0 = do not wait). Serving in time answers running; still "
+                "starting answers 202 deploying; a container that exits answers 502. Read fresh "
+                "on every deploy, so a save applies without a restart."
+            ),
+        },
+        "deployments_keep": {
+            "kind": "int",
+            "default": 50,
+            "hint": "Deployments kept per app in its history (newest first); older ones are pruned on each new deploy.",
+        },
+    },
     "observability": {
         "otlp": {
             "kind": "object",
@@ -3871,25 +4297,114 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             },
         },
     },
-    "data_apps": {
-        "credential_refresh_days": {
+    "agent_conversations": {
+        "max_open_topics_per_agent": {
+            "kind": "int",
+            "default": 20,
+            "hint": (
+                "Most open topics one person can have with one agent, counting topics the person and the agent "
+                "opened; closing a topic frees a place and reopening one needs a free place. Read on every call."
+            ),
+        },
+        "max_posts_per_run": {
+            "kind": "int",
+            "default": 20,
+            "hint": (
+                "Most messages one agent run, or one interactive turn, may post into a person's conversations "
+                "with its post_to_conversation tool. Read on every call."
+            ),
+        },
+    },
+    "autonomous_agent": {
+        "task_max_attempts": {
+            "kind": "int",
+            "default": 3,
+            "hint": (
+                "How many times an agent task may fail with a confirmed outcome before it is marked failed and "
+                "its owner is told. A run whose outcome is unknown is never retried. Read on every call."
+            ),
+        },
+        "task_retry_after_minutes": {
             "kind": "int",
             "default": 30,
-            "hint": "Days before expiry to renew internal non-draft app credentials by redeploy (1-364). Read on every call.",
+            "hint": "Minutes to wait before a task whose run failed with a confirmed outcome starts again. Read on every call.",
         },
-        "credential_expiry_warning_days": {
+        "question_reminder_working_days": {
             "kind": "int",
-            "default": 14,
-            "hint": "Days before expiry to audit credentials that were not rotated (1-364). Read on every call.",
+            "default": 1,
+            "hint": (
+                "Working days (Monday to Friday in the addressee's time zone, no holidays) after which a person "
+                "who has not answered an agent's question gets one reminder. Read on every call."
+            ),
         },
-        "deploy_wait_seconds": {
+        "question_expiry_working_days": {
+            "kind": "int",
+            "default": 3,
+            "hint": (
+                "Working days after which an unanswered agent question expires: the agent's owner is told and the "
+                "task continues without the answer. Read on every call."
+            ),
+        },
+        "max_questions_per_task": {
+            "kind": "int",
+            "default": 3,
+            "hint": "Most questions an agent may ask about one task. Read on every call.",
+        },
+    },
+    "chat_channels": {
+        "max_members": {
+            "kind": "int",
+            "default": 50,
+            "hint": "Most people one channel can have at once. Read on every call.",
+        },
+        "max_open_threads": {
+            "kind": "int",
+            "default": 30,
+            "hint": "Most open threads one channel can hold; closing a thread frees a place. Read on every call.",
+        },
+        "turn_lease_seconds": {
+            "kind": "int",
+            "default": 900,
+            "hint": (
+                "How long one agent answer in a channel may take. A turn that runs past it is marked failed, "
+                "its answer is never published and the thread is free again. Read on every call."
+            ),
+        },
+        "message_max_chars": {
+            "kind": "int",
+            "default": 8000,
+            "hint": "Longest message a person can post into a channel thread. Read on every call.",
+        },
+        "max_scope_items": {
+            "kind": "int",
+            "default": 500,
+            "hint": "Most concrete data items (tables and collections) one channel scope may hold. Read on every call.",
+        },
+    },
+    "standing_instructions": {
+        "max_count": {
             "kind": "int",
             "default": 30,
             "hint": (
-                "Seconds a hosted-app deploy waits for the new container's health check before "
-                "answering (0-120; 0 = do not wait). Serving in time answers running; still "
-                "starting answers 202 deploying; a container that exits answers 502. Read fresh "
-                "on every deploy, so a save applies without a restart."
+                "Most active standing instructions one person can keep for one agent. A person above the limit "
+                "can still edit and remove, not add. Read on every call."
+            ),
+        },
+        "max_chars": {
+            "kind": "int",
+            "default": 4000,
+            "hint": (
+                "Most characters all active standing instructions of one person for one agent may hold. Empty "
+                "means the personal agent rules limit (personal_agent.rules_max_chars). A person above the "
+                "limit can still shorten and remove, not add. Read on every call."
+            ),
+        },
+        "model": {
+            "kind": "string",
+            "default": "claude-haiku-5-5",
+            "hint": (
+                "The model that reads a person's own message and picks out the standing instruction in it. It "
+                "sees that message and the person's current instructions only, with no tools. Read on every call."
             ),
         },
     },
@@ -4477,6 +4992,23 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                         "filtered runs wait. 0 disables the cap. Read per call."
                     ),
                 },
+                "action_approval_ttl_seconds": {
+                    "kind": "int",
+                    "default": 300,
+                    "hint": (
+                        "How long the reader has to allow the one external change a report action asks to make "
+                        "(30 to 3600 seconds). After that the approval is void and the change is not made. "
+                        "Read per call."
+                    ),
+                },
+                "action_call_max_bytes": {
+                    "kind": "int",
+                    "default": 16384,
+                    "hint": (
+                        "Largest external change, in bytes of arguments, a report action may ask the reader to "
+                        "approve (1024 to 262144). A larger call is refused, never shortened. Read per call."
+                    ),
+                },
             },
         },
     },
@@ -4600,6 +5132,90 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 },
             },
         },
+        "taxonomy": {
+            "kind": "object",
+            "hint": (
+                "Conversation taxonomy: how each fit's clusters are matched to the durable "
+                "Conversation Topics, so Topics keep their identity across refits. "
+                "Runs whenever clustering runs; no LLM calls."
+            ),
+            "fields": {
+                "match_threshold": {
+                    "kind": "float",
+                    "default": 0.95,
+                    "hint": (
+                        "Lowest centroid cosine at which a new cluster keeps an existing "
+                        "Conversation Topic. Neighbouring Topics sit at 0.88-0.91, so lowering "
+                        "this merges different work. Clamped 0.5-1.0. Read on every fit."
+                    ),
+                },
+                "retire_after_cold_refits": {
+                    "kind": "int",
+                    "default": 2,
+                    "hint": (
+                        "Consecutive cold refits a Conversation Topic may go unmatched before it "
+                        "is retired. Until then it is dormant and can come back. Clamped 1-100."
+                    ),
+                },
+                "model": {
+                    "kind": "string",
+                    "default": "",
+                    "hint": (
+                        "Model that names Conversation Topics and groups them into Conversation Categories "
+                        "and Themes. Blank uses session_analysis.model, then the ai: block's model. "
+                        "Read on every naming run."
+                    ),
+                },
+                "rename_check_below": {
+                    "kind": "float",
+                    "default": 0.92,
+                    "hint": (
+                        "When a named Conversation Topic's centroid has moved below this cosine from where it "
+                        "was named, the next naming run asks whether the name still fits. Clamped 0.5-1.0."
+                    ),
+                },
+                "max_naming_calls_per_run": {
+                    "kind": "int",
+                    "default": 200,
+                    "hint": (
+                        "Most LLM calls one naming run makes. Conversation Topics over the cap wait for the "
+                        "next run. 0 names nothing. Clamped 0-10000."
+                    ),
+                },
+                "max_new_categories_per_run": {
+                    "kind": "int",
+                    "default": 3,
+                    "hint": (
+                        "Most new Conversation Categories one naming run may add. A proposal over the cap goes "
+                        "to the closest existing Category. Clamped 0-100. Does not limit the first grouping."
+                    ),
+                },
+                "max_new_themes_per_run": {
+                    "kind": "int",
+                    "default": 1,
+                    "hint": (
+                        "Most new Conversation Themes one naming run may add. A proposal over the cap goes to "
+                        "the closest existing Theme. Clamped 0-50. Does not limit the first grouping."
+                    ),
+                },
+                "induction_max_topics": {
+                    "kind": "int",
+                    "default": 400,
+                    "hint": (
+                        "Most Conversation Topics sent in one grouping call. Above it, Topics are grouped in "
+                        "batches of similar Topics, then the batches' Categories are reconciled. Clamped 20-5000."
+                    ),
+                },
+                "naming_backfill_threshold": {
+                    "kind": "float",
+                    "default": 0.10,
+                    "hint": (
+                        "While more than this share of analysed conversations still lack a current embedding, "
+                        "naming waits and the previous names stay. Clamped 0.0-1.0."
+                    ),
+                },
+            },
+        },
         "failure_issues": {
             "kind": "object",
             "hint": (
@@ -4648,6 +5264,23 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "kind": "bool",
             "default": _flag_default("company_decisions", "enabled", False),
             "hint": "Turn on the company decision log. Postgres-only.",
+        },
+        "bundle_token_budget": {
+            "kind": "int",
+            "default": 4000,
+            "hint": (
+                "Largest size, in tokens (about four characters each), of the decisions file delivered "
+                "to an agent. Between 500 and 50000. Decisions that do not fit are listed by title, then "
+                "counted. Applies to the next sync or chat session, no restart."
+            ),
+        },
+        "request_file_per_minute": {
+            "kind": "int",
+            "default": 6,
+            "hint": (
+                "How many decision requests one person (or their agents) may file a minute. "
+                "Between 1 and 120. Applies at once, no restart."
+            ),
         },
     },
     "corporate_memory_v2": {
@@ -4880,6 +5513,52 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "kind": "int",
             "default": 120,
             "hint": "Longest a wallet CSV export may wait on one database read or on a stalled download before it is cut off.",
+        },
+    },
+    "push": {
+        "apns": {
+            "kind": "object",
+            "hint": "Push notifications to the Agnes iPhone app through Apple's push service.",
+            "fields": {
+                "enabled": {
+                    "kind": "bool",
+                    "default": False,
+                    "hint": (
+                        "Send a push notification to a person's registered iPhone when an answer is ready or an approval or question is "
+                        "waiting for them. Needs the team ID, the key IDs and the signing keys below. Off by default."
+                    ),
+                },
+                "team_id": {
+                    "kind": "string",
+                    "hint": "Apple Developer team ID that owns the signing keys. Read on every send.",
+                },
+                "topic": {
+                    "kind": "string",
+                    "default": "com.keboola.agnes.ios",
+                    "hint": (
+                        "Bundle ID of the iPhone app build your devices run. A push is delivered only to a build "
+                        "signed with this bundle ID."
+                    ),
+                },
+                "sandbox_key_id": {
+                    "kind": "string",
+                    "hint": "Key ID of the APNs signing key used for development builds. Its .p8 key goes in the vault.",
+                },
+                "production_key_id": {
+                    "kind": "string",
+                    "hint": "Key ID of the APNs signing key used for App Store and TestFlight builds. Its .p8 key goes in the vault.",
+                },
+            },
+        },
+        "max_devices_per_user": {
+            "kind": "int",
+            "default": 10,
+            "hint": "Most iPhones one person can have registered for push notifications at once.",
+        },
+        "registrations_per_hour": {
+            "kind": "int",
+            "default": 30,
+            "hint": "Most device registrations one person can make per hour.",
         },
     },
     "voice": {
@@ -5421,6 +6100,69 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "once every API process and worker runs a release that carries it."
             ),
         },
+        "agent_conversations_enabled": {
+            "kind": "bool",
+            "default": _flag_default("features", "agent_conversations_enabled", False),
+            "hint": (
+                "Agent conversations: one main conversation per person and agent that keeps its full history "
+                "and renews its sandbox between turns. OFF keeps every agent chat a separate session and the "
+                "conversation routes answer 409 agent_conversations_disabled. Turn on only once every gateway, "
+                "API process and worker runs a release that carries it."
+            ),
+        },
+        "agent_panel_enabled": {
+            "kind": "bool",
+            "default": _flag_default("features", "agent_panel_enabled", False),
+            "hint": (
+                "Agent panel: the side panel that shows one agent, opened from the agent's name in a "
+                "conversation and from an agent's card on the agents page. Needs agent profiles. OFF by "
+                "default. OFF: no opener is shown, the panel is not loaded and "
+                "GET /api/v1/agents/{id}/panel answers 404 agent_panel_disabled. Read on every request."
+            ),
+        },
+        "chat_channels_enabled": {
+            "kind": "bool",
+            "default": _flag_default("features", "chat_channels_enabled", False),
+            "hint": (
+                "Chat Channels: a team keeps one conversation with one shared agent that uses only data every "
+                "member may read. Needs agent conversations. OFF answers 404 chat_channels_disabled on every "
+                "channel route and cancels running channel turns; nothing is deleted. Turn on only once every "
+                "gateway, API process and worker runs a release that carries it."
+            ),
+        },
+        "agent_topics_enabled": {
+            "kind": "bool",
+            "default": _flag_default("features", "agent_topics_enabled", False),
+            "hint": (
+                "Agent topics: several topics per person and agent next to the main conversation, and the "
+                "agent's post_to_conversation tool. Needs agent conversations. OFF hides existing topics, "
+                "refuses writes to them and the topic routes answer 409 agent_topics_disabled. Turn on only "
+                "once every gateway, API process and worker runs a release that carries it."
+            ),
+        },
+        "autonomous_agent_enabled": {
+            "kind": "bool",
+            "default": _flag_default("features", "autonomous_agent_enabled", False),
+            "hint": (
+                "Autonomous agent: an agent's owner can pause an agent, and a paused agent starts "
+                "no schedule, run or chat turn; a message an unattended run posts to its owner also sends one "
+                "Slack direct message with the conversation title and a link, when Slack is set up and linked. "
+                "Needs agent conversations, agent topics and durable agent runs. OFF: pausing answers 409 "
+                "autonomous_agent_disabled, an existing pause stays in force and can be resumed, and no Slack "
+                "message is sent. Turn on only once every gateway, API process and worker runs a release that "
+                "carries it."
+            ),
+        },
+        "standing_instructions_enabled": {
+            "kind": "bool",
+            "default": _flag_default("features", "standing_instructions_enabled", False),
+            "hint": (
+                "Standing instructions: lasting preferences a person gives an agent, kept per person and agent "
+                "and applied in every run of that agent for that person. OFF records and applies nothing and "
+                "personal artifact agent rules work as before. Turn on only once every gateway, API process "
+                "and worker runs a release that carries it."
+            ),
+        },
         "personal_agent_digest_enabled": {
             "kind": "bool",
             "default": _flag_default("features", "personal_agent_digest_enabled", True),
@@ -5510,6 +6252,17 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "Agnes features: the pages that explain what Agnes can do and what is "
                 "new, reached from the Help menu, plus their API (/api/agnes-features*). "
                 "OFF by default. Off: the pages and the API answer 404."
+            ),
+        },
+        "desktop_app_download": {
+            "kind": "bool",
+            "default": _flag_default("features", "desktop_app_download", False),
+            "hint": (
+                "macOS app download: signed-in people can download the prebuilt Agnes "
+                "app for macOS that ships in this image, from How it works, "
+                "`agnes desktop download` and /api/desktop/macos/latest. OFF by default. "
+                "Off: the section is hidden and the API and the download answer 404. "
+                "Read on every request."
             ),
         },
         "chat_stream_block_sealing": {
@@ -5645,6 +6398,24 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "conversation. OFF by default. Requires a Postgres-backed instance "
                 "and agent profiles. Turning it off keeps saved notes and stops "
                 "using them."
+            ),
+        },
+        "personal_memory_capture": {
+            "kind": "bool",
+            "default": _flag_default("features", "personal_memory_capture", False),
+            "hint": (
+                "Session analysis proposes notes to each person from what they said about "
+                "themselves, their work and the people they work with; each waits for them "
+                "to save it. OFF by default. Requires corporate memory, session analysis "
+                "and chat user memory."
+            ),
+        },
+        "agent_memory_capture": {
+            "kind": "bool",
+            "default": _flag_default("features", "agent_memory_capture", False),
+            "hint": (
+                "What people teach a named agent in its conversations also waits as a note in that "
+                "agent's notebook for its owner. OFF by default. Requires corporate memory and agent profiles."
             ),
         },
         "chat_pdf_conversion": {
@@ -8118,6 +8889,7 @@ def update_server_config(
     # masked `support.push_secret` must not be refused for a sentinel it
     # never typed.
     _validate_support_section(scrubbed_sections)
+    _validate_product_events_section(scrubbed_sections)
     _validate_jira_section(scrubbed_sections)
     _validate_sharepoint_section(scrubbed_sections)
     _validate_group_sources_section(scrubbed_sections)
@@ -8154,6 +8926,8 @@ def update_server_config(
         projects_before = resolved_bigquery_projects()
         before = _load_current_instance_yaml()
         overlay_before = _read_overlay_leniently(config_path)
+
+        _validate_logo_mark_in_patch(before, request.sections)
 
         # Field-level danger gate, INSIDE the lock and before any write, on the
         # SAME snapshot the merge below and the audit diff are computed from — a
@@ -8226,6 +9000,14 @@ def update_server_config(
         from src.artifacts.usage_telemetry import resume as _resume_usage_telemetry
 
         _resume_usage_telemetry()
+
+    product_events_patch = scrubbed_sections.get("product_events")
+    if isinstance(product_events_patch, dict):
+        from src.product_events import sink as _product_events_sink
+
+        _product_events_sink.resume()
+        if product_events_patch.get("enabled") is True:
+            _product_events_sink.mark_live()
 
     # Audit entry — diff is computed on RAW values then `_diff_dicts`
     # redacts each row whose leaf key matches `_is_secret_key`. Pre-
@@ -10068,7 +10850,41 @@ def _overlay_after_configure(overlay: dict, request: ConfigureRequest) -> dict:
     return {**overlay, "data_source": {**data_source, "bigquery": _configured_bigquery_block(request)}}
 
 
-@router.get("/discover-tables")
+class DiscoveredTable(BaseModel):
+    """One table or dataset the configured data source offers for registration."""
+
+    model_config = ConfigDict(extra="allow")
+
+    id: str | None = None
+    name: str | None = None
+    bucket_id: str | None = None
+    bucket_name: str | None = None
+    row_count: int | None = None
+
+
+class DiscoveredDataset(BaseModel):
+    """One BigQuery dataset the configured project offers for browsing."""
+
+    model_config = ConfigDict(extra="allow")
+
+    dataset_id: str
+    full_id: str | None = None
+
+
+class DiscoveredTables(BaseModel):
+    """What the instance's configured data source offers for registration."""
+
+    model_config = ConfigDict(extra="allow")
+
+    tables: list[DiscoveredTable] | None = None
+    datasets: list[DiscoveredDataset] | None = None
+    dataset: str | None = None
+    count: int
+    source: str | None = None
+    error: str | None = None
+
+
+@router.get("/discover-tables", response_model=DiscoveredTables, response_model_exclude_unset=True)
 async def discover_tables(
     user: dict = Depends(require_admin),
     dataset: str | None = None,
@@ -10426,6 +11242,7 @@ def _read_registry():
         t["rows"] = state.get("rows") if state else None
         t["file_size_bytes"] = state.get("file_size_bytes") if state else None
 
+        t["display_name"] = display_name_for_registry_row(t)
         t["refresh_mode"] = refresh_mode_for_row(t)
         # The cadence the sweep actually applies — differs from the stored
         # string only for a materialized row with none (the hourly default).
@@ -10923,12 +11740,33 @@ def _run_bigquery_materialize_with_timeout(
     return {"status": "timeout"}
 
 
+class RegisteredTable(BaseModel):
+    """The registry row a registration created, and what happens to it next."""
+
+    model_config = ConfigDict(extra="allow")
+
+    id: str
+    name: str | None = None
+    status: str | None = None
+    view_name: str | None = None
+    message: str | None = None
+    detail: str | None = None
+    warnings: list[Any] | None = None
+
+
 @router.post(
     "/register-table",
+    response_model=RegisteredTable,
     responses={
         200: {"description": "BigQuery row registered + materialized synchronously"},
-        201: {"description": "Non-BigQuery row registered (no post-insert materialize)"},
-        202: {"description": "BigQuery row registered; materialize continues in background"},
+        201: {
+            "model": RegisteredTable,
+            "description": "Non-BigQuery row registered (no post-insert materialize)",
+        },
+        202: {
+            "model": RegisteredTable,
+            "description": "BigQuery row registered; materialize continues in background",
+        },
         409: {"description": "Table id or view name already in use"},
         500: {"description": "BigQuery row registered but post-insert rebuild failed"},
     },
@@ -15787,6 +16625,13 @@ def configure_instance(
     from app.instance_config import reset_cache
 
     reset_cache()
+    if request.data_source == "keboola":
+        from app.connections_seed import point_setup_keboola_connection
+
+        try:
+            point_setup_keboola_connection(request.keboola_url)
+        except Exception:
+            logger.exception("Could not point the Keboola source connection at the configured stack")
     rebuild_bigquery_extract_if_projects_moved(background, projects_before)
 
     # Changed key NAMES only — never values (secret-bearing keys/config
@@ -18070,6 +18915,7 @@ class DataSourcesOverview(BaseModel):
     """Every source on this instance, connection rows first, derived ones last."""
 
     can_store_secrets: bool
+    admin_uploads_shared: bool = False
     sources: list[DataSourceCard]
 
 
@@ -18112,6 +18958,7 @@ def get_data_sources_overview(
     - Plain ``def``: every call below is blocking I/O, so it runs in the thread pool.
     """
     from app.secrets_vault import can_store_secrets
+    from app.switches import switch_value
     from app.web.router import _source_inventory
 
     inventory = _source_inventory(user=user)
@@ -18119,6 +18966,7 @@ def get_data_sources_overview(
     rows = [*inventory["connections"], *inventory["derived"]]
     return DataSourcesOverview(
         can_store_secrets=can_store_secrets(),
+        admin_uploads_shared=bool(switch_value("library_auto_share_admin_uploads")),
         sources=[_data_source_card(row, pipelines.get(str(row["id"]), {})) for row in rows],
     )
 

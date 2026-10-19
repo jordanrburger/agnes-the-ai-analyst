@@ -1,3 +1,4 @@
+import { Link } from '@keboola/design'
 import {
   Timestamp,
   parseTimestamp,
@@ -10,6 +11,10 @@ const VISIBILITY_LABEL: Record<DataAppDetail['visibility'], string> = {
   private: 'Private',
   shared: 'Specific groups',
   workspace: 'Everyone',
+}
+
+export function sharingReadout(app: DataAppDetail): string {
+  return VISIBILITY_LABEL[app.visibility]
 }
 
 export function appStatus(app: DataAppDetail): PageHeaderStatus {
@@ -26,7 +31,6 @@ export function appFacts(app: DataAppDetail): PageHeaderFact[] {
       label: app.kind === 'linked' ? 'Source' : 'Owner',
       value: app.kind === 'linked' ? 'Keboola' : app.owner_email,
     },
-    { label: 'Sharing', value: VISIBILITY_LABEL[app.visibility] },
   ]
   if (app.data_package_ids.length > 0) {
     facts.push({
@@ -41,5 +45,16 @@ export function appFacts(app: DataAppDetail): PageHeaderFact[] {
       value: <Timestamp value={app.last_deploy_at} />,
     })
   }
+  facts.push({
+    label: 'URL',
+    wide: true,
+    value: app.reachable ? (
+      <Link href={app.url} title={app.url}>
+        {app.url} ↗
+      </Link>
+    ) : (
+      <code title={app.url}>{app.url}</code>
+    ),
+  })
   return facts
 }

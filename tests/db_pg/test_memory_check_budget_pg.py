@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import threading
 from datetime import UTC, datetime
 
 import pytest
@@ -109,7 +110,6 @@ def test_spend_counts_only_todays_check_purposes(ledger, now):
         ]
     )
     assert check_budget.spent_today(now) == pytest.approx(0.5)
-    assert check_budget.budget_left({"check_daily_budget_usd": 2.0}, now=now) == pytest.approx(1.5)
 
 
 def test_spend_counts_an_unlabelled_completion_of_a_check_session_once(ledger, check_session, now):
@@ -132,25 +132,75 @@ def test_spend_counts_an_unlabelled_completion_of_a_check_session_once(ledger, c
     assert check_budget.spent_today(now) == pytest.approx(0.5)
 
 
-def test_budget_left_is_never_negative(ledger, now):
+def test_no_check_has_room_when_the_budget_is_zero(ledger, now):
     from src.corporate_memory import check_budget
 
-    ledger.insert_batch([_row(workload="corporate_memory", purpose="memory_check_run", created_at=now, cost=3)])
-    assert check_budget.budget_left({"check_daily_budget_usd": 1.0}, now=now) == 0.0
+    assert not check_budget.CheckBudget({"check_daily_budget_usd": 0}).has_room()
+    assert not check_budget.CheckBudget({}).has_room()
 
 
-def test_budget_left_is_zero_when_the_budget_is_zero(ledger, now):
-    from src.corporate_memory import check_budget
-
-    assert check_budget.budget_left({"check_daily_budget_usd": 0}, now=now) == 0.0
-    assert check_budget.budget_left({}, now=now) == 0.0
-
-
-def test_budget_left_is_zero_when_the_ledger_cannot_be_read(monkeypatch, now):
+def test_no_check_has_room_when_the_ledger_cannot_be_read(monkeypatch, now):
     from src.corporate_memory import check_budget
 
     def boom(**_):
         raise RuntimeError("db down")
 
     monkeypatch.setattr(check_budget, "_cost_since", boom)
-    assert check_budget.budget_left({"check_daily_budget_usd": 5.0}, now=now) == 0.0
+    assert not check_budget.CheckBudget({"check_daily_budget_usd": 5.0}).has_room()
+
+
+def test_concurrent_attempts_reserve_atomically(ledger, monkeypatch):
+    from src.corporate_memory import check_budget
+
+    monkeypatch.setattr(check_budget, "DEFAULT_ATTEMPT_ESTIMATE_USD", 0.25)
+    budget = check_budget.CheckBudget({"check_daily_budget_usd": 1.0})
+    tried = threading.Barrier(9, timeout=30)
+    release = threading.Event()
+    granted: list[bool] = []
+    lock = threading.Lock()
+
+    def worker():
+        with budget.attempt() as ok:
+            with lock:
+                granted.append(ok)
+            tried.wait()
+            if ok:
+                release.wait(30)
+
+    threads = [threading.Thread(target=worker) for _ in range(8)]
+    for thread in threads:
+        thread.start()
+    tried.wait()
+    release.set()
+    for thread in threads:
+        thread.join(30)
+    assert sorted(granted) == [False] * 4 + [True] * 4
+    assert budget.has_room()
+
+
+def test_a_finished_attempt_holds_its_estimate_until_its_cost_reaches_the_ledger(stores, check_session, now, monkeypatch):
+    from src.corporate_memory import check_budget
+
+    _, checks, ledger = stores
+    monkeypatch.setattr(check_budget, "DEFAULT_ATTEMPT_ESTIMATE_USD", 0.25)
+    config = {"check_daily_budget_usd": 0.45}
+    checks.finish_attempt(check_session, status="passed", detail={}, cost_usd=0.0)
+    assert not check_budget.CheckBudget(config).has_room()
+    ledger.insert_batch([_row(workload="chat", purpose="chat_turn", created_at=now, cost=0.2, session_id=check_session)])
+    assert check_budget.CheckBudget(config).has_room()
+
+
+def test_an_attempt_is_estimated_at_the_dearest_finished_session_plus_the_dearest_grade(stores, check_session, now):
+    from src.corporate_memory import check_budget
+
+    _, checks, ledger = stores
+    ledger.insert_batch(
+        [
+            _row(workload="chat", purpose="chat_turn", created_at=now, cost=0.3, session_id=check_session),
+            _row(workload="chat", purpose="chat_turn", created_at=now, cost=0.2, session_id=check_session),
+            _row(workload="corporate_memory", purpose="memory_check_grade", created_at=now, cost=0.05),
+        ]
+    )
+    assert check_budget.attempt_estimate(now) == check_budget.DEFAULT_ATTEMPT_ESTIMATE_USD
+    checks.finish_attempt(check_session, status="passed", detail={}, cost_usd=0.5)
+    assert check_budget.attempt_estimate(now) == pytest.approx(0.55)

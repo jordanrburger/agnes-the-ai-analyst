@@ -464,7 +464,7 @@ _SHARE_SAFE = re.compile(r"[^A-Za-z0-9_-]")
 
 #: Where a user mints the personal access token an assistant needs, on the
 #: main origin (the Tokens section of the profile page).
-PAT_PAGE_PATH = "/me/profile#tokens"
+PAT_PAGE_PATH = "/settings/api"
 
 
 def _safe_share(share_id: str) -> str:
@@ -1019,7 +1019,7 @@ def live_data_script_tag(
     return (
         '<script src="/_static/agnes-artifact.js"'
         f' data-share="{html.escape(share_id, quote=True)}"'
-        f' data-token="{html.escape(token, quote=True)}"'
+        + (f' data-token="{html.escape(token, quote=True)}"' if token else "")
         + (f' data-token-ttl="{html.escape(ttl_text, quote=True)}"' if ttl_s else "")
         + (' data-public-snapshot="1"' if public_snapshot else "")
         + (' data-form-responses="1"' if form_responses else "")

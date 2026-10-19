@@ -61,7 +61,7 @@ def test_chat_document_persists_as_artefact(seeded_app):
     assert any(i["slug"] == slug for i in items), "artifact not listed in /api/collections"
 
     # …and on the Artifacts page, presented AS the file (filename shown).
-    art = seeded_app["client"].get("/library", headers=_auth(seeded_app["admin_token"])).text
+    art = seeded_app["client"].get("/_legacy/library", headers=_auth(seeded_app["admin_token"])).text
     assert "brief.txt" in art
 
 

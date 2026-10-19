@@ -151,7 +151,7 @@ def test_lock_is_released_after_a_failing_ingest(memory_coordination):
 
 
 def test_missing_view_after_rebuild_is_not_indexed(e2e_env, tmp_path, monkeypatch, memory_coordination):
-    from src.ingest.runner import ingest_file
+    from src.ingest.runner import ingest_file, mark_reingest_requested
     from src.orchestrator import SyncOrchestrator
     from src.repositories import corpus_files_repo
 
@@ -164,6 +164,14 @@ def test_missing_view_after_rebuild_is_not_indexed(e2e_env, tmp_path, monkeypatc
     assert row["processing_status"] == "needs_review"
     assert row["processing_detail"]["reason"].startswith("table_view_unavailable")
     assert row["processing_detail"]["derived_table_id"]
+    assert row["processing_detail"]["view_errors"]
+    assert not row["processing_detail"].get("reingest_will_not_help")
+
+    mark_reingest_requested(file_id, row["processing_detail"])
+    assert ingest_file(file_id) == "needs_review"
+    again = corpus_files_repo().get(file_id)["processing_detail"]
+    assert again["reason"].startswith("table_view_unavailable")
+    assert again["reingest_will_not_help"] is True
 
 
 def test_failed_first_rebuild_is_retried_and_file_is_indexed(e2e_env, tmp_path, monkeypatch, memory_coordination):

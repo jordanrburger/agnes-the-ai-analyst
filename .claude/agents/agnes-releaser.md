@@ -9,10 +9,11 @@ You handle the Agnes release-cut workflow. There are two phases. The main
 agent or user names which phase when invoking you.
 
 Invoke `Skill(agnes-release-process)` first — it carries the current rules
-and the version-bump decision tree.
+and the calendar version (`YYYY.W.P`) a cut takes.
 
 **The version bump + CHANGELOG rename are NOT a feature PR's job.** They are
-cut once a day by `.github/workflows/daily-cut.yml`, which opens a PR
+cut on demand by `.github/workflows/daily-cut.yml`, dispatched with the
+exact calendar version, which opens a PR
 labeled `release-cut` for a human to merge. This agent's job is to review
 that PR (or, when Actions dispatch is unavailable, prepare an equivalent cut
 by hand) and to run the post-merge tag + Release step. It never merges the
@@ -28,8 +29,8 @@ Triggered by the user / main agent saying "review the release-cut PR" or
    - `pyproject.toml`'s `version` and `server.json`'s `version` (if present)
      match, and match the new `## [X.Y.Z]` CHANGELOG heading.
    - The cut folded every `changelog.d/` fragment that existed at the base
-     (all of them deleted in this diff; `python3 scripts/release_cut.py
-     --dry-run` on the base lists the bullets) plus whatever sat under
+     (all of them deleted in this diff;
+     `git diff --name-status <base>...<head> -- changelog.d` lists them) plus whatever sat under
      `[Unreleased]` into the new block, and did not touch any previously
      released section.
    - No OTHER open PR still carries an un-shipped fragment that
@@ -40,17 +41,17 @@ Triggered by the user / main agent saying "review the release-cut PR" or
    ready for their review.
 
 2. **If no cut PR exists and the user wants an emergency/manual cut:**
-   - Run `python3 scripts/release_cut.py --dry-run --json` from a checkout of
-     `main` and show the user the computed plan (previous/next version, the
-     bullets it would ship).
-   - Confirm the bump kind with the user: default `minor`; `patch` only for
-     an emergency hotfix; `major` only on explicit user confirmation this is
-     a milestone.
-   - Run `python3 scripts/release_cut.py --bump <kind>` for real (writes
-     `CHANGELOG.md`, `pyproject.toml`, `server.json` and deletes the shipped
+   - Work out the version: `YYYY.W.P`, this week's ISO year and week in
+     Europe/Prague and `P` one above the highest `vYYYY.W.*` tag of the week
+     (0 when there is none). Confirm it with the user.
+   - Run `python3 scripts/release_cut.py --version <version> --dry-run --json`
+     from a checkout of `main` and show the user the computed plan (previous
+     and next version, the bullets it would ship).
+   - Run `python3 scripts/release_cut.py --version <version>` for real (writes
+     `CHANGELOG.md`, `pyproject.toml`, `server.json`, `uv.lock` and deletes the shipped
      `changelog.d/` fragments).
    - `git checkout -b release-cut/v<version>`, `git add -A changelog.d
-     CHANGELOG.md pyproject.toml server.json` (the fragment deletions must be
+     CHANGELOG.md pyproject.toml server.json uv.lock` (the fragment deletions must be
      staged too, exactly as `daily-cut.yml` does — otherwise the next cut
      republishes the same notes), commit as `release: <version>`,
      push, and `gh pr create --label release-cut --title "release: <version>"`
@@ -100,11 +101,18 @@ PR has merged.
    ```bash
    git tag -a vX.Y.Z <merge-sha> -m "vX.Y.Z"
    git push origin vX.Y.Z
-   gh release create vX.Y.Z --title "vX.Y.Z" --notes "$(cat <<'EOF'
+   gh release create vX.Y.Z --title "vX.Y.Z" --latest=false --notes "$(cat <<'EOF'
    <CHANGELOG body for [X.Y.Z]>
    EOF
    )"
    ```
+
+   That creates the tag and a release that is not Latest, and nothing else.
+   Report it as pending: the version's image and the Latest badge need someone
+   who can dispatch workflows to run `gh workflow run release.yml --ref vX.Y.Z`
+   and, once its `smoke-test` passed, dispatch `tag-release.yml` as above, whose
+   `reconcile-latest` gives the badge only to a release whose tag passed
+   `smoke-test`.
 
 3. **Report:** print the GitHub Release URL.
 

@@ -17,9 +17,9 @@ describe('kindStyle', () => {
     ['admin_queue', 'store_verification', 'plugins', 'plugin'],
     ['corporate_memory_pending', null, 'memory', 'memory'],
     ['admin_queue', 'memory_items', 'memory', 'memory'],
-    ['agent_schedule_attention', null, 'agent', 'agent'],
     ['agent_share_decision', null, 'agent', 'agent'],
     ['agent_share_changed', null, 'agent', 'agent'],
+    ['agent_transferred', null, 'agent', 'agent'],
     ['admin_queue', 'agent_share_requests', 'agent', 'agent'],
     ['issue_support_reply', null, 'flag', 'neutral'],
     ['admin_queue', 'issue_reports', 'flag', 'neutral'],
@@ -45,10 +45,10 @@ describe('KindTile', () => {
     )
     const tile = container.querySelector<HTMLElement>('[data-kind-tile]')!
     expect(tile.style.background).toBe('var(--ds-kind-plugin-soft)')
-    expect(tile.style.color).toBe('var(--ds-kind-plugin)')
+    expect(tile.style.color).toBe('var(--ds-kind-plugin-mark, var(--ds-kind-plugin))')
     const svg = tile.querySelector('svg')!
     expect(svg.getAttribute('width')).toBe('16')
-    expect(svg.querySelectorAll('path')).toHaveLength(1)
+    expect(svg.getAttribute('data-agnes-icon')).toBe('plugin')
   })
 
   it('keeps the badge and the dimmed state', () => {

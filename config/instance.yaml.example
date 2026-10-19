@@ -554,6 +554,11 @@ auth:
 #   stale_after_days: 90          # propose retiring items unused and not re-verified this long; 0 = never
 #   trust_upstream_approval: false  # apply a Keboola Kai note the project already approved, no person
 
+# company_decisions:
+#   enabled: false
+#   bundle_token_budget: 4000   # tokens, 500-50000; size cap of the decisions file delivered to agents
+#   request_file_per_minute: 6  # 1-120; decision requests one person (or their agents) may file a minute
+
 # --- Per-trail retention (optional, Track E3 Slice 1) ---
 # Opt-in day windows for the other unbounded audit/activity trails. EVERY
 # key below defaults to 0 = keep forever = the daily retention-prune
@@ -1475,6 +1480,15 @@ data_apps:
   tables_max_parts_per_table: 4096     # hard cap even after inline compaction
   tables_compact_after_hours: 6        # nightly sweep: merge parts older than this
   tables_compact_max_bytes: 4294967296 # 4 GiB — nightly sweep candidate-set cap
+  object_store:
+    bucket: ""
+    prefix: ""
+    endpoint_url: ""
+    region: ""
+  files_max_file_bytes: 10485760
+  files_max_files_per_app: 1000
+  files_max_total_bytes_per_app: 1073741824
+  deployments_keep: 50
 
 
 # --- Collections search (hybrid lexical+vector chunk search) ---
@@ -1552,6 +1566,7 @@ sharepoint:
   # access:
   #   rate_limit_ru_per_minute: 1000  # Graph resource units per minute per app registration (60-100000)
   #   refresh_interval_hours: 2       # hours between permission refreshes (1-24), below max_age_hours
+  #   membership_refresh_interval_hours: 2  # hours between scheduled group-membership refreshes per person (1-24), below max_age_hours
   #   reconcile_interval_hours: 3     # hours between full permission reconciliations (1-24)
   #   max_age_hours: 24               # hours after which stored permissions count as stale (1-72)
 

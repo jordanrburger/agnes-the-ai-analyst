@@ -8,10 +8,7 @@ readme = "README.md"
 
 dependencies = [
     # Core database
-    # 1.5.2 fixes a FK-dependency regression that affected ALTER TABLE on
-    # tables referenced by other tables — broke the test_db migration
-    # ladder replay on 1.5.1. CI runs 1.5.2; local devs need it too.
-    "duckdb>=1.5.2",
+    "duckdb>=1.5.6",
     # DuckDB RUNTIME dependency, not a first-party import: duckdb's Python
     # timezone path (ICU casts, `ducklake_snapshots()`, tz-aware timestamp
     # ops) imports `pytz` by NAME at query time, so no static grep of our
@@ -204,7 +201,7 @@ server = [
     # google-auth, declared explicitly here because we depend on it directly).
     "cachetools>=5.3.0",
     # Claude agent SDK for in-process chat sessions
-    "claude-agent-sdk>=0.2.140,<0.3.0",
+    "claude-agent-sdk>=0.2.163,<0.3.0",
     # Per-IP rate limiting on auth endpoints (#45). In-process counters by
     # default — fine for single-replica deploys. Multi-replica rollouts
     # (`coordination.backend=redis`) automatically point slowapi's

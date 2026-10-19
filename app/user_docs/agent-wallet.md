@@ -603,7 +603,7 @@ budget belongs to one agent and one task.
 - **Which token the CLI needs.** Creating a budget is reserved for a person.
   The token `agnes auth login` stores is a stack-surface token and is refused
   with `stack_surface_credential`. Create a full-surface token on
-  [your profile](/me/profile) and load it with `agnes auth import-token --server
+  [your settings](/settings/api) and load it with `agnes auth import-token --server
   {{ server_url }}`. That makes this CLI login able to control spending, so keep
   it on your own machine and never put it in a sandbox or chat. An agent token
   is refused too (`agent_pat_not_allowed`): the person who owns the agent makes

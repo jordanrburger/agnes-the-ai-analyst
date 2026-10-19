@@ -4,7 +4,7 @@ import logging
 import time
 import uuid
 from datetime import UTC, datetime, timedelta
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, HTTPException, Response
@@ -24,6 +24,9 @@ from src.source_access.modes import any_bigquery_passthrough
 from src.source_access.principal import PassthroughHuman, resolve_passthrough_human
 from src.source_access.refusals import EnforcementUnresolvable, SourceAccessRefusal
 
+if TYPE_CHECKING:
+    from app.services.connection_popularity import InstancePopularity
+
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/source-credentials", tags=["source-credentials"])
@@ -31,6 +34,7 @@ router = APIRouter(prefix="/api/source-credentials", tags=["source-credentials"]
 SUPPORTED_CONNECTIONS: tuple[str, ...] = ("bigquery",)
 
 CONNECTION_LABELS: dict[str, str] = {"bigquery": "Google (BigQuery)"}
+CONNECTION_SUMMARIES: dict[str, str] = {"bigquery": "Query BigQuery data with your own Google account."}
 
 CALLBACK_PATH = "/api/source-credentials/callback"
 
@@ -86,7 +90,7 @@ class SourceCredentialStatus(BaseModel):
 def _err_redirect(code: str) -> RedirectResponse:
     if code not in SOURCE_CONNECT_ERROR_MESSAGES:
         code = "connect_failed"
-    return RedirectResponse(url=f"/me/connections?connect_error={quote(code)}", status_code=303)
+    return RedirectResponse(url=f"/settings/connections?connect_error={quote(code)}", status_code=303)
 
 
 def _audit_refusal(user_id: str, connection: str, reason: str) -> None:
@@ -299,7 +303,8 @@ def _required(connection: str) -> bool:
         return False
 
 
-def connection_cards(user: dict) -> list[dict[str, Any]]:
+def connection_cards(user: dict, *, popularity: InstancePopularity | None = None) -> list[dict[str, Any]]:
+    from app.services.connection_popularity import credential_key
     from src.repository_errors import RequiresPostgresBackend
 
     try:
@@ -325,6 +330,11 @@ def connection_cards(user: dict) -> list[dict[str, Any]]:
                 "required": required,
                 "display_key": row.get("display_key") if row else None,
                 "updated_at": _iso(row.get("updated_at")) if row else None,
+                "display_name": CONNECTION_LABELS.get(connection, connection),
+                "summary": CONNECTION_SUMMARIES.get(connection, ""),
+                "category": "Data",
+                "user_count": popularity.user_count(credential_key(connection)) if popularity else None,
+                "popular": popularity.is_popular(credential_key(connection)) if popularity else False,
             }
         )
     return cards
@@ -397,10 +407,10 @@ def _failure(next_path: str, code: str) -> RedirectResponse:
 def connect_source_credential(connection: str, next: str | None = None, user: dict | None = Depends(get_optional_user)):
     """Start connecting your own account for ``connection``: 302 to Google's consent screen.
 
-    A browser navigation (the Connect button on ``/me/connections``, the link
+    A browser navigation (the Connect button on ``/settings/connections``, the link
     in a ``credential_missing`` refusal, or the URL ``agnes sources connect``
     prints). Without a session it bounces through login and returns here.
-    Failures land back on ``/me/connections`` with a fixed banner code.
+    Failures land back on ``/settings/connections`` with a fixed banner code.
     """
     next_path = _safe_next(next)
     if user is None:
@@ -456,13 +466,13 @@ def source_credential_callback(
     """Google redirects the browser here after consent (or refusal).
 
     A landing page, not a JSON API: every outcome is a 303 to
-    ``/me/connections`` — ``?connected=<connection>`` on success, else
+    ``/settings/connections`` — ``?connected=<connection>`` on success, else
     ``?connect_error=<code>``. ``error_description`` is accepted and ignored:
     it is attacker-controllable text on a URL anyone can craft.
     """
     del error_description
     if user is None:
-        return RedirectResponse(url="/login?next=/me/connections", status_code=303)
+        return RedirectResponse(url="/login?next=/settings/connections", status_code=303)
     flows = source_oauth_flows_repo()
     try:
         human = _human(user)
@@ -543,7 +553,7 @@ def source_credential_callback(
 
     if next_path:
         return RedirectResponse(url=next_path, status_code=303)
-    return RedirectResponse(url=f"/me/connections?connected={quote(connection)}", status_code=303)
+    return RedirectResponse(url=f"/settings/connections?connected={quote(connection)}", status_code=303)
 
 
 @router.get("", response_model=list[SourceCredentialStatus])

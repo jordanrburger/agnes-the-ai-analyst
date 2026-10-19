@@ -444,7 +444,8 @@ def _describe(item_type: str, item_id: str, lk: _Lookups) -> tuple[str, str | No
         return str(row.get("name") or item_id), _short(row.get("description")), f"/catalog/t/{item_id}"
     if item_type == "collection":
         row = lk.collections.get(item_id) or {}
-        return str(row.get("name") or item_id), _short(row.get("description")), None
+        slug = row.get("slug")
+        return str(row.get("name") or item_id), _short(row.get("description")), f"/library/{slug}" if slug else None
     if item_type == "memory_domain":
         row = lk.domains.get(item_id) or {}
         slug = row.get("slug")
@@ -497,7 +498,13 @@ def _store_in_scope(row: dict[str, Any], scoped: set[str]) -> bool:
 
 
 def build_share_preview(
-    agent: dict[str, Any], group_id: str, group_name: str, is_everyone: bool, show_all: bool = False
+    agent: dict[str, Any],
+    group_id: str,
+    group_name: str,
+    is_everyone: bool,
+    show_all: bool = False,
+    *,
+    attached_connections: bool = False,
 ) -> dict[str, Any]:
     """The preview for ``agent`` (a live ``agents`` row) and one audience."""
     from app.api.mcp_passthrough import _may_call, _visible_passthrough_tools
@@ -595,7 +602,7 @@ def build_share_preview(
         unresolved.add("connections")
     if modes["connections"] == "all":
         candidates = sorted(tools_by_source)
-    elif tools_known:
+    elif tools_known and not attached_connections:
         candidates = sorted(c for c in set(scope_ids["connection"]) if c in tools_by_source)
     else:
         candidates = sorted(scope_ids["connection"])

@@ -1,3 +1,4 @@
+import AgnesCore
 import AppKit
 import SwiftUI
 
@@ -9,8 +10,6 @@ struct LibraryView: View {
   @ObservedObject var model: LibraryBrowseModel
   @ObservedObject var app: AppModel
   @ObservedObject var account: AccountModel
-
-  @State private var searchTask: Task<Void, Never>?
 
   /// A `Picker`'s label is required by the initializer but has no visible
   /// text once `.labelsHidden()` is applied — kept as a named constant
@@ -42,7 +41,7 @@ struct LibraryView: View {
     // `ContentView` — not here too.
     .task(id: executable) {
       guard let executable else { return }
-      await model.refresh(executable: executable)
+      await model.ensureLoaded(executable: executable)
       await consumePendingReveal(executable: executable)
     }
     // A search result naming a Library row while Library is already the
@@ -52,7 +51,6 @@ struct LibraryView: View {
       guard newValue != nil, let executable else { return }
       Task { await consumePendingReveal(executable: executable) }
     }
-    .onDisappear { searchTask?.cancel() }
     .sheet(
       isPresented: Binding(
         get: { model.presentedRow != nil },
@@ -69,10 +67,10 @@ struct LibraryView: View {
   private var header: some View {
     VStack(alignment: .leading, spacing: 6) {
       Text(Vocabulary.libraryTitle)
-        .font(AgnesTheme.font(size: 27, weight: .bold, relativeTo: .largeTitle))
+        .font(AgnesTheme.pageTitleFont)
         .foregroundStyle(AgnesTheme.text)
       Text(Vocabulary.libraryLede)
-        .font(AgnesTheme.font(size: 14, weight: .regular, relativeTo: .body))
+        .font(AgnesTheme.font(size: 14, weight: .regular))
         .foregroundStyle(AgnesTheme.textSecondary)
     }
   }
@@ -82,7 +80,7 @@ struct LibraryView: View {
     if let definitions = model.model?.definitions {
       HStack(spacing: AgnesTheme.compactSpacing) {
         Text(Vocabulary.libraryDefinitions)
-          .font(AgnesTheme.font(size: 13, weight: .semibold, relativeTo: .body))
+          .font(AgnesTheme.font(size: 13, weight: .semibold))
           .foregroundStyle(AgnesTheme.text)
         Text(
           Vocabulary.libraryDefinitionsCounts(
@@ -90,7 +88,7 @@ struct LibraryView: View {
             metrics: definitions.metrics,
             glossaryTerms: definitions.glossaryTerms)
         )
-        .font(AgnesTheme.font(size: 13, weight: .regular, relativeTo: .body))
+        .font(AgnesTheme.font(size: 13, weight: .regular))
         .foregroundStyle(AgnesTheme.textSecondary)
         Spacer(minLength: 0)
         Button {
@@ -113,7 +111,10 @@ struct LibraryView: View {
         TextField(Vocabulary.librarySearchPlaceholder, text: $model.searchTerm)
           .textFieldStyle(.roundedBorder)
           .frame(maxWidth: 260)
-          .onChange(of: model.searchTerm) { _, _ in scheduleDebouncedRefresh() }
+          .onChange(of: model.searchTerm) { _, _ in
+            guard let executable else { return }
+            model.searchTermChanged(executable: executable)
+          }
 
         filterMenu
         agentsUseItToggle
@@ -224,9 +225,6 @@ struct LibraryView: View {
       Button(Vocabulary.libraryBuildPlugin) {
         WebLinkOpener.open(webUrl: account.webUrl, path: Vocabulary.Path.buildPlugin)
       }
-      Button(Vocabulary.libraryBuildAgentTemplate) {
-        WebLinkOpener.open(webUrl: account.webUrl, path: Vocabulary.Path.buildAgentTemplate)
-      }
     } label: {
       Text(Vocabulary.libraryAddMenu)
     }
@@ -315,7 +313,7 @@ struct LibraryView: View {
 
   private func staleDataBanner(_ message: String) -> some View {
     HStack(alignment: .top, spacing: 10) {
-      Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+      Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(AgnesTheme.warnInk)
       VStack(alignment: .leading, spacing: 2) {
         Text(Vocabulary.libraryLoadFailed)
           .font(.caption.weight(.semibold))
@@ -334,7 +332,7 @@ struct LibraryView: View {
   private var updateCLINotice: some View {
     VStack(alignment: .leading, spacing: 8) {
       Text(Vocabulary.desktopUpdateCLI)
-        .font(AgnesTheme.font(size: 14, weight: .semibold, relativeTo: .body))
+        .font(AgnesTheme.font(size: 14, weight: .semibold))
         .foregroundStyle(AgnesTheme.text)
     }
     .agnesCard(padding: 20)
@@ -343,7 +341,7 @@ struct LibraryView: View {
   private func errorState(_ message: String) -> some View {
     VStack(spacing: 12) {
       Text(Vocabulary.libraryLoadFailed)
-        .font(AgnesTheme.font(size: 14, weight: .semibold, relativeTo: .body))
+        .font(AgnesTheme.font(size: 14, weight: .semibold))
         .foregroundStyle(AgnesTheme.text)
       Text(message)
         .font(.caption)
@@ -362,15 +360,15 @@ struct LibraryView: View {
     VStack(alignment: .leading, spacing: AgnesTheme.compactSpacing) {
       HStack(alignment: .firstTextBaseline) {
         Text(section.label)
-          .font(AgnesTheme.font(size: 16, weight: .semibold, relativeTo: .headline))
+          .font(AgnesTheme.font(size: 16, weight: .semibold))
           .foregroundStyle(AgnesTheme.text)
         Text(section.total, format: .number)
-          .font(AgnesTheme.font(size: 13, weight: .regular, relativeTo: .body))
+          .font(AgnesTheme.font(size: 13, weight: .regular))
           .foregroundStyle(AgnesTheme.textMuted)
       }
       if let lede = section.lede {
         Text(lede)
-          .font(AgnesTheme.font(size: 13, weight: .regular, relativeTo: .body))
+          .font(AgnesTheme.font(size: 13, weight: .regular))
           .foregroundStyle(AgnesTheme.textSecondary)
       }
 
@@ -408,10 +406,10 @@ struct LibraryView: View {
         ForEach(rows) { row in
           nameCell(row)
           Text(row.owner.label)
-            .font(AgnesTheme.font(size: 13, weight: .regular, relativeTo: .body))
+            .font(AgnesTheme.font(size: 13, weight: .regular))
             .foregroundStyle(AgnesTheme.textSecondary)
           Text(row.sharing.label)
-            .font(AgnesTheme.font(size: 13, weight: .regular, relativeTo: .body))
+            .font(AgnesTheme.font(size: 13, weight: .regular))
             .foregroundStyle(AgnesTheme.textSecondary)
           accessCell(row)
         }
@@ -449,7 +447,7 @@ struct LibraryView: View {
           .frame(width: 16)
         VStack(alignment: .leading, spacing: 2) {
           Text(row.name)
-            .font(AgnesTheme.font(size: 13, weight: .medium, relativeTo: .body))
+            .font(AgnesTheme.font(size: 13, weight: .medium))
             .foregroundStyle(AgnesTheme.text)
           if let description = row.description {
             Text(description).font(.caption).foregroundStyle(AgnesTheme.textMuted).lineLimit(1)
@@ -505,17 +503,6 @@ struct LibraryView: View {
         .disabled(model.isMutating)
         .accessibilityLabel(Vocabulary.desktopRowMoreActions)
       }
-    }
-  }
-
-  private func scheduleDebouncedRefresh() {
-    searchTask?.cancel()
-    guard let executable else { return }
-    searchTask = Task {
-      try? await Task.sleep(
-        nanoseconds: UInt64(LibraryBrowseModel.searchDebounceSeconds * 1_000_000_000))
-      guard !Task.isCancelled else { return }
-      await model.refresh(executable: executable)
     }
   }
 

@@ -1,9 +1,6 @@
+import AgnesCore
 import SwiftUI
 
-/// The pre-conversation chat screen (spec 3.2): greeting, "Suggested for
-/// you", the two doors and the trust line. Shown whenever no conversation is
-/// selected — sending a suggestion or picking an agent below the composer
-/// (`ChatComposerView`) is what leaves it.
 struct ChatEmptyStateView: View {
   @ObservedObject var dashboard: ChatDashboardModel
   @ObservedObject var chat: ChatModel
@@ -15,49 +12,69 @@ struct ChatEmptyStateView: View {
 
   var body: some View {
     ScrollView {
-      VStack(alignment: .leading, spacing: AgnesTheme.sectionSpacing) {
+      VStack(spacing: AgnesTheme.sectionSpacing) {
         header
+        ChatComposerView(model: chat, app: app, account: account, isHero: true)
         suggestionsBand
-        doors
         trustLine
       }
-      .padding(AgnesTheme.spacing)
-      .frame(maxWidth: 640, alignment: .leading)
+      .padding(.horizontal, AgnesTheme.sectionSpacing)
+      .padding(.vertical, 48)
+      .frame(maxWidth: 720)
       .frame(maxWidth: .infinity)
     }
     .frame(maxWidth: .infinity, maxHeight: .infinity)
     .task(id: app.executableURL) {
       guard let executable = app.executableURL else { return }
-      await dashboard.refresh(executable: executable)
+      await dashboard.ensureLoaded(executable: executable)
     }
   }
 
   private var header: some View {
-    VStack(alignment: .leading, spacing: 6) {
+    VStack(spacing: 10) {
       // `dashboard.now` (refreshed on every `refresh(executable:)`,
       // including the spec 3.9 visibility timer), not a `Date()` read at
       // body-evaluation time — a window left open across noon or 18:00
       // now re-evaluates the greeting on the same cadence everything else
       // does.
-      Text(ChatDashboardModel.greeting(for: dashboard.now, firstName: firstName))
-        .font(.callout)
-        .foregroundStyle(AgnesTheme.textSecondary)
-      Text(Vocabulary.chatAskAnything(brand: brand))
-        .font(AgnesTheme.font(size: 24, weight: .bold, relativeTo: .title))
-        .foregroundStyle(AgnesTheme.text)
+      HStack(spacing: 6) {
+        Image(systemName: ChatDashboardModel.isEvening(dashboard.now) ? "moon.fill" : "sun.max.fill")
+          .foregroundStyle(AgnesTheme.warnIcon)
+          .accessibilityHidden(true)
+        Text(ChatDashboardModel.greeting(for: dashboard.now, firstName: firstName))
+          .font(AgnesTheme.font(size: 14, weight: .medium))
+          .foregroundStyle(AgnesTheme.textSecondary)
+      }
+      orb
       Text(Vocabulary.chatAskAnythingLede(brand: brand))
-        .font(.callout)
+        .font(AgnesTheme.font(size: 14))
         .foregroundStyle(AgnesTheme.textSecondary)
+        .multilineTextAlignment(.center)
+        .fixedSize(horizontal: false, vertical: true)
     }
-    .frame(maxWidth: .infinity, alignment: .leading)
+    .frame(maxWidth: .infinity)
+  }
+
+  private var orb: some View {
+    ZStack {
+      Circle()
+        .fill(
+          RadialGradient(
+            colors: [AgnesTheme.assistant.opacity(0.28), AgnesTheme.assistant.opacity(0)],
+            center: .center, startRadius: 0, endRadius: AgnesTheme.orbSize))
+        .frame(width: AgnesTheme.orbSize * 2, height: AgnesTheme.orbSize * 2)
+      AgnesTheme.mark.resizable().scaledToFit()
+        .frame(width: AgnesTheme.orbSize, height: AgnesTheme.orbSize)
+    }
+    .frame(height: AgnesTheme.orbSize + 24)
+    .accessibilityHidden(true)
   }
 
   @ViewBuilder
   private var suggestionsBand: some View {
     VStack(alignment: .leading, spacing: 10) {
       Text(Vocabulary.chatSuggestedForYou)
-        .font(.subheadline.weight(.semibold))
-        .foregroundStyle(AgnesTheme.textMuted)
+        .agnesSectionLabel()
 
       // Spec 3.2: only a `prompt` suggestion this build can send is offered.
       let promptable = dashboard.promptableSuggestions
@@ -110,18 +127,21 @@ struct ChatEmptyStateView: View {
       guard let text = suggestion.promptText else { return }
       Task { await chat.sendSuggestionFromEmptyState(text) }
     } label: {
-      HStack(spacing: 8) {
-        if let icon = suggestion.icon { Image(systemName: icon) }
-        Text(suggestion.label)
+      HStack(spacing: 10) {
+        Image(systemName: "bubble.left")
+          .foregroundStyle(AgnesTheme.textMuted)
+          .accessibilityHidden(true)
+        (Text(suggestion.label).foregroundColor(AgnesTheme.text)
+          + Text(suggestion.provenance.map { " " + $0 } ?? "").foregroundColor(AgnesTheme.textMuted))
+          .font(AgnesTheme.bodyFont)
+          .lineLimit(2)
         Spacer(minLength: 0)
       }
       .padding(.horizontal, 12)
       .frame(minHeight: 38)
       .frame(maxWidth: .infinity, alignment: .leading)
-      .background(AgnesTheme.surface, in: RoundedRectangle(cornerRadius: AgnesTheme.controlRadius))
-      .overlay {
-        RoundedRectangle(cornerRadius: AgnesTheme.controlRadius).stroke(AgnesTheme.border)
-      }
+      .contentShape(Rectangle())
+      .agnesRowHighlight(isSelected: false)
     }
     .buttonStyle(.plain)
     .disabled(blockedReason != nil)
@@ -130,53 +150,6 @@ struct ChatEmptyStateView: View {
     // — verbatim `chat_dashboard.js`'s own chip aria-label
     // (`ChatSuggestion.accessibilityValue`).
     .accessibilityValue(suggestion.accessibilityValue)
-  }
-
-  /// The two doors (spec 3.2): Library, and the browser jump to the
-  /// connect-your-tools page.
-  private var doors: some View {
-    VStack(spacing: 10) {
-      doorCard(
-        title: Vocabulary.chatDoorSeeWhatAgnesKnows(brand: brand),
-        lede: Vocabulary.chatDoorSeeWhatAgnesKnowsLede,
-        systemImage: "doc.text"
-      ) {
-        app.selectedDestination = .library
-      }
-      doorCard(
-        title: Vocabulary.railTakeToYourTools(brand: brand),
-        lede: Vocabulary.opensInYourBrowser,
-        systemImage: "arrow.up.forward.app"
-      ) {
-        WebLinkOpener.open(webUrl: account.webUrl, path: Vocabulary.Path.howItWorksConnect)
-      }
-    }
-    .frame(maxWidth: .infinity, alignment: .leading)
-  }
-
-  private func doorCard(
-    title: String, lede: String, systemImage: String, action: @escaping () -> Void
-  ) -> some View {
-    Button(action: action) {
-      HStack(spacing: 12) {
-        Image(systemName: systemImage)
-          .foregroundStyle(AgnesTheme.action)
-        VStack(alignment: .leading, spacing: 2) {
-          Text(title)
-            .font(AgnesTheme.font(size: 14, weight: .semibold, relativeTo: .body))
-            .foregroundStyle(AgnesTheme.text)
-          Text(lede).font(.caption).foregroundStyle(AgnesTheme.textMuted)
-        }
-        Spacer(minLength: 0)
-      }
-      .padding(14)
-      .frame(maxWidth: .infinity, alignment: .leading)
-      .background(AgnesTheme.surface, in: RoundedRectangle(cornerRadius: AgnesTheme.cardRadius))
-      .overlay {
-        RoundedRectangle(cornerRadius: AgnesTheme.cardRadius).stroke(AgnesTheme.border)
-      }
-    }
-    .buttonStyle(.plain)
   }
 
   /// Spec 3.9: "Always in sync" is entitled only by a refresh that actually

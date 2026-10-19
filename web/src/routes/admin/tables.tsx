@@ -16,6 +16,8 @@ import { sectionTabsFor } from '../../bootstrap'
 import { toast } from '../../patterns/toast'
 import { adminTablesApi } from '../../features/admin-tables/api'
 import { AssignDialog } from '../../features/admin-tables/AssignDialog'
+import { RegisterPanel, type RegisterForm } from '../../features/admin-tables/RegisterPanel'
+import { errorText, registerMessage, registerPicked } from '../../features/admin-tables/register'
 import { editHref, TABLE_COLUMNS } from '../../features/admin-tables/columns'
 import {
   DEFAULT_SORT,
@@ -85,10 +87,6 @@ function widenTables(error: unknown): number | null {
   return Array.isArray(detail.tables) ? detail.tables.length : 1
 }
 
-function errorText(error: unknown): string {
-  return error instanceof Error ? error.message : 'Request failed.'
-}
-
 function readDismissed(): boolean {
   try {
     return window.sessionStorage.getItem(NUDGE_DISMISSED) === '1'
@@ -111,6 +109,8 @@ function AdminTablesRoute() {
   const [widening, setWidening] = useState<{ rows: TableRow[]; count: number } | null>(null)
   const [nudgeDismissed, setNudgeDismissed] = useState(readDismissed)
   const [busy, setBusy] = useState(false)
+  const [registering, setRegistering] = useState(false)
+  const [registerBusy, setRegisterBusy] = useState(false)
 
   useEffect(() => {
     document.title = `Tables — ${bootstrap.instance.name}`
@@ -207,6 +207,17 @@ function AdminTablesRoute() {
           : `${failed} of ${n} tables failed: ${errorText(first)} The rest succeeded.`,
       'error',
     )
+  }
+
+  const registerTables = async (form: RegisterForm) => {
+    if (form.tables.length === 0) return
+    setRegisterBusy(true)
+    const outcome = await registerPicked(client, form)
+    setRegisterBusy(false)
+    void refresh()
+    const { text, tone } = registerMessage(outcome)
+    toast(text, tone)
+    if (outcome.failed.length === 0) setRegistering(false)
   }
 
   const syncNow = async (targets: TableRow[]) => {
@@ -394,6 +405,7 @@ function AdminTablesRoute() {
       }}
       tabs={<SectionTabs items={sectionTabsFor(bootstrap, '/admin/tables')} />}
       notice={notice}
+      primaryAction={{ label: 'Register table', onClick: () => setRegistering(true) }}
       query={{
         data: rows,
         isPending: registry.isPending,
@@ -519,6 +531,13 @@ function AdminTablesRoute() {
         tone="danger"
         onCancel={() => setWidening(null)}
         onConfirm={() => widening && void unregister(widening.rows, true)}
+      />
+      <RegisterPanel
+        open={registering}
+        onOpenChange={setRegistering}
+        client={client}
+        busy={registerBusy}
+        onSubmit={(form) => void registerTables(form)}
       />
     </IndexPage>
   )

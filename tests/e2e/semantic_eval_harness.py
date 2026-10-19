@@ -374,6 +374,7 @@ def render_workspace_prompt(*, has_models: bool) -> str:
         # graph feature is off for both arms, same as an instance that hasn't
         # enabled it.
         "graph": {"enabled": False},
+        "company_decisions": {"enabled": False},
         # Referenced unconditionally by the "Documents" section (TEAG-21). The
         # eval has no document corpus, so the inventory is empty — the rule
         # that connected file sources are collections still renders.

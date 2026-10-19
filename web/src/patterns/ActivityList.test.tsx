@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react'
+import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 import { ActivityList } from './ActivityList'
@@ -81,11 +81,17 @@ function feed(props: { items?: Run[]; selectedId?: string | null; onActivate?: (
 describe('ActivityList feed', () => {
   it('groups by period and folds consecutive identical items into one row', async () => {
     render(feed())
-    expect(screen.getAllByRole('heading', { level: 4 })).toHaveLength(3)
+    expect(screen.getAllByRole('heading', { level: 3 })).toHaveLength(3)
     expect(screen.getAllByRole('option')).toHaveLength(2)
     const fold = screen.getByRole('button', { expanded: false })
     await userEvent.click(fold)
     expect(screen.getAllByRole('option')).toHaveLength(5)
+    const unfolded = within(fold.closest<HTMLElement>('[role="group"]')!).getAllByRole('option')
+    expect(unfolded).toHaveLength(3)
+    for (const row of unfolded) {
+      expect(row.textContent?.match(/Failed/g) ?? []).toHaveLength(1)
+      expect(row).not.toHaveTextContent('reason')
+    }
     await userEvent.click(screen.getByRole('button', { expanded: true }))
     expect(screen.getAllByRole('option')).toHaveLength(2)
   })

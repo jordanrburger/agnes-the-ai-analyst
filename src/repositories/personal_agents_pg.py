@@ -44,6 +44,16 @@ class PersonalAgentsPgRepository:
     def is_personal_agent(self, agent_id: str) -> bool:
         return self.get_by_agent(agent_id) is not None
 
+    def personal_agent_ids(self, agent_ids: list[str]) -> set[str]:
+        ids = sorted(set(agent_ids))
+        if not ids:
+            return set()
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text("SELECT agent_id FROM personal_agents WHERE agent_id = ANY(:ids)"), {"ids": ids}
+            ).all()
+        return {r[0] for r in rows}
+
     def insert(self, conn: Connection, user_id: str, agent_id: str) -> None:
         conn.execute(
             sa.text("INSERT INTO personal_agents (user_id, agent_id) VALUES (:uid, :aid) ON CONFLICT DO NOTHING"),

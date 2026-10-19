@@ -1,20 +1,31 @@
-import { useQuery } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { createFileRoute } from '@tanstack/react-router'
 import { useEffect, useMemo } from 'react'
 import { sectionTabsFor } from '../../bootstrap'
-import { IndexPage, Note, SectionTabs } from '../../patterns'
+import { IndexPage, LogoOrMonogram, Note, SectionTabs } from '../../patterns'
 import { toast } from '../../patterns/toast'
+import { AddSourcePanel, initialChoice } from '../../features/admin-data-sources/AddSourcePanel'
 import { adminDataSourcesApi } from '../../features/admin-data-sources/api'
 import { DATA_SOURCE_COLUMNS, dataSourceCard } from '../../features/admin-data-sources/columns'
-import { searchText } from '../../features/admin-data-sources/model'
+import { kindLabel, searchText, sourceStatus } from '../../features/admin-data-sources/model'
+import { SourceDetail } from '../../features/admin-data-sources/SourceDetail'
 import type { DataSource } from '../../features/admin-data-sources/types'
 
 const ADD_HREF = '/admin/data-sources?add=1'
 
-type DataSourcesSearch = { q?: string }
+type DataSourcesSearch = { q?: string; source?: string; add?: string | number }
+
+const text = (v: unknown) => (typeof v === 'string' && v !== '' ? v : undefined)
 
 function validateSearch(raw: Record<string, unknown>): DataSourcesSearch {
-  return typeof raw.q === 'string' && raw.q !== '' ? { q: raw.q } : {}
+  const q = text(raw.q)
+  const source = text(raw.source)
+  const add = typeof raw.add === 'number' ? raw.add : text(raw.add)
+  return {
+    ...(q ? { q } : {}),
+    ...(source ? { source } : {}),
+    ...(add !== undefined ? { add } : {}),
+  }
 }
 
 export const Route = createFileRoute('/admin/data-sources')({
@@ -27,6 +38,7 @@ function AdminDataSourcesRoute() {
   const client = useMemo(() => adminDataSourcesApi(api), [api])
   const search = Route.useSearch()
   const navigate = Route.useNavigate()
+  const queryClient = useQueryClient()
   const overview = useQuery({ queryKey: ['admin-data-sources'], queryFn: client.overview })
 
   useEffect(() => {
@@ -34,6 +46,16 @@ function AdminDataSourcesRoute() {
   }, [overview.error])
 
   const canAdd = overview.data?.can_store_secrets ?? false
+  const selected = search.source
+    ? overview.data?.sources.find((s) => s.id === search.source && !s.derived)
+    : undefined
+  const status = selected ? sourceStatus(selected) : null
+  const setSearch = (patch: DataSourcesSearch) =>
+    void navigate({
+      search: (prev) => validateSearch({ ...prev, ...patch }),
+      replace: true,
+      resetScroll: false,
+    })
 
   return (
     <IndexPage<DataSource>
@@ -64,13 +86,13 @@ function AdminDataSourcesRoute() {
         label: 'Search sources',
         placeholder: 'Search by name or kind',
         value: search.q ?? '',
-        onChange: (q) =>
-          void navigate({ search: validateSearch({ q }), replace: true, resetScroll: false }),
+        onChange: (q) => setSearch({ q }),
         searchText,
       }}
       body={{
         columns: DATA_SOURCE_COLUMNS,
         rowKey: (s: DataSource) => s.id,
+        selectedKey: selected?.id,
         messages: {
           loading: 'Loading sources…',
           empty: search.q
@@ -79,6 +101,38 @@ function AdminDataSourcesRoute() {
           failed: overview.error ? 'Failed to load sources: ' + overview.error.message : undefined,
         },
       }}
-    />
+      aside={{
+        open: selected !== undefined,
+        label: 'Source details',
+        onClose: () => setSearch({ source: undefined }),
+        title: selected?.name ?? '',
+        subtitle: selected
+          ? [kindLabel(selected.source_type), status?.reason].filter(Boolean).join(' · ')
+          : undefined,
+        lead: selected ? (
+          <LogoOrMonogram name={selected.name} seed={selected.source_type} size={32} />
+        ) : undefined,
+        focusKey: selected?.id,
+        content: selected ? (
+          <SourceDetail source={selected} loadConnection={client.connection} />
+        ) : null,
+      }}
+    >
+      {canAdd && (
+        <AddSourcePanel
+          open={search.add !== undefined}
+          onOpenChange={(open) => {
+            if (open) return
+            setSearch({ add: undefined })
+            void queryClient.invalidateQueries({ queryKey: ['admin-data-sources'] })
+          }}
+          client={client}
+          sources={overview.data?.sources ?? []}
+          initial={initialChoice(search.add === undefined ? undefined : String(search.add))}
+          brand={bootstrap.instance.brand || 'Agnes'}
+          uploadsShared={overview.data?.admin_uploads_shared ?? false}
+        />
+      )}
+    </IndexPage>
   )
 }

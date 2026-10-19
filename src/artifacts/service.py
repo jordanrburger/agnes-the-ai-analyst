@@ -115,6 +115,7 @@ from src.models.artifacts import (
     COMMENT_STATUSES,
     HEAD_MODES,
 )
+from src.product_events import emit as product_events
 from src.repositories.artifacts_pg import ReservationLost
 
 log = logging.getLogger(__name__)
@@ -409,7 +410,9 @@ def reader_urls_for(artifact: dict, config: dict) -> dict:
     host = (config.get("host") or "").strip()
     if not host or not artifact.get("share_id"):
         return {}
-    base = f"https://{host}/p/{artifact['share_id']}"
+    from app.instance_config import artifacts_origin
+
+    base = f"{artifacts_origin(host)}/p/{artifact['share_id']}"
     return {
         "url": base,
         "raw_url": f"{base}/raw",
@@ -1187,6 +1190,13 @@ class ArtifactsService:
             actor=actor,
             attributes={"agnes.version.action": "publish", "agnes.artifact.version": created.get("head_version")},
         )
+        product_events.record(
+            "artifact.created",
+            actor=actor,
+            object_id=created["id"],
+            source_ref=("artifact", created["id"]),
+            attrs={"data_mode": created.get("data_mode") or "none"},
+        )
         return self._decorated(created)
 
     def _create_uploaded(
@@ -1364,6 +1374,14 @@ class ArtifactsService:
             artifact_id,
             actor=actor,
             attributes={"agnes.version.action": "publish", "agnes.artifact.version": written.get("number")},
+        )
+        published_number = written.get("number")
+        product_events.record(
+            "artifact.edited",
+            actor=actor,
+            object_id=artifact_id,
+            source_ref=("artifact_version", f"{artifact_id}:{published_number}"),
+            attrs={"version_number": published_number, "data_mode": artifact.get("data_mode") or "none"},
         )
         return written
 
@@ -2167,17 +2185,21 @@ class ArtifactsService:
         report_actions.check_against_manifest(actions, manifest.names if manifest else [])
         return report_actions.seal(actions, self._user_id(actor, required=False))
 
-    def set_visibility(self, *, actor: Any, artifact_id: str, visibility: str) -> dict:
+    def set_visibility(self, *, actor: Any, artifact_id: str, visibility: str, password: str | None = None) -> dict:
         """Switch between an instance-only and a public link."""
         artifact = self._require(artifact_id)
         self._refuse_if_trashed(artifact)
         self._check_visibility(visibility)
+        patch: dict[str, Any] = {"visibility": visibility}
+        if password is not None:
+            self._require_public_for_password(visibility)
+            patch["password_hash"] = self._password_hash(password)
         with self.repo.reach_lock(artifact_id):
             artifact = self._require(artifact_id)
             self._reauthorize(actor, artifact, "owner")
             self._require_reach_covered(artifact, actor=actor, visibility=visibility)
             changed = visibility != artifact.get("visibility")
-            written = self._write_settings(artifact_id, {"visibility": visibility}, bump=changed, actor=actor)
+            written = self._write_settings(artifact_id, patch, bump=changed, actor=actor)
         return self._decorated(written)
 
     def set_password(self, *, actor: Any, artifact_id: str, password: str | None) -> dict:
@@ -2477,6 +2499,13 @@ class ArtifactsService:
             actor=actor,
             attributes={"agnes.comment.action": "create", "agnes.artifact.version": version["number"]},
         )
+        product_events.record(
+            "artifact.commented",
+            actor=actor,
+            object_id=artifact_id,
+            source_ref=("artifact_comment", str(thread["id"])),
+            attrs={"comment_action": "create"},
+        )
         return self._with_author_names([thread])[0]
 
     def list_comments(
@@ -2579,6 +2608,13 @@ class ArtifactsService:
         self.notify_changed(artifact_id, "comment", comment_author=thread.get("author_user_id"))
         usage_telemetry.emit(
             usage_telemetry.EVENT_COMMENT, artifact_id, actor=actor, attributes={"agnes.comment.action": "reply"}
+        )
+        product_events.record(
+            "artifact.commented",
+            actor=actor,
+            object_id=artifact_id,
+            source_ref=("artifact_comment", str(added["id"])),
+            attrs={"comment_action": "reply"},
         )
         return self._with_author_names([{"replies": [added]}])[0]["replies"][0]
 

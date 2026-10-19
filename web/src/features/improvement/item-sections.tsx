@@ -14,7 +14,9 @@ import {
 import type { ImprovementApi } from './api'
 import { ChecksList } from './checks'
 import { EvidenceTable } from './evidence'
-import { ITEM_VERIFICATION_LABELS, label, SharedWithCell } from './format'
+import { DomainCell } from './DomainCell'
+import { ITEM_VERIFICATION_LABELS, label } from './format'
+import { ReachCell } from './ReachCell'
 import { ITEMS_PATH, proposalPath } from './paths'
 import type { Domain, ItemDetail, Revision, Usage, UsageResponse } from './types'
 
@@ -146,13 +148,22 @@ export function itemAside(item: ItemDetail, domains: Domain[]): DetailSection[] 
         <FactList
           facts={[
             {
-              label: 'Shared with',
+              label: 'Reaches',
               value: (
-                <SharedWithCell
+                <ReachCell
                   shared={item.shared_with}
-                  domainIds={item.domain_ids}
                   domains={domains}
                   retired={item.status !== 'active'}
+                />
+              ),
+            },
+            {
+              label: 'Domain',
+              value: (
+                <DomainCell
+                  domainIds={item.domain_ids}
+                  unsharedIds={item.shared_with.unshared_domains}
+                  domains={domains}
                 />
               ),
             },

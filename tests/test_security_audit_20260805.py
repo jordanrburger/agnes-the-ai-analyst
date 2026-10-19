@@ -453,6 +453,10 @@ _NON_SQL_QUOTED_FAMILIES: list[tuple[str, str]] = [
         r'src/voice/prompt\.py:\d+:.*"\{disclosure\}"',
         "voice-call system prompt: quotes delimit the AI disclosure sentence the model speaks, not a SQL identifier",
     ),
+    (
+        r'scripts/agnes_icons\.py:\d+:.*"\{%',
+        "icon macro generator: Jinja block tags ({% macro %}, {% endif %}) written into a template file, not a SQL identifier",
+    ),
     (r"require_resource_access\(", 'FastAPI path-template argument, e.g. "{collection_id}"'),
     (
         r"require_collection_access\(",
@@ -512,6 +516,10 @@ _NON_SQL_QUOTED_FAMILIES: list[tuple[str, str]] = [
     (
         r"current_location = f\'in section \"\{current_heading\}\"\'",
         "ingest image-loss disclosure text (src/ingest/convert.py's _disclose_image_placeholders) — a markdown section heading quoted for a human-readable message, never a SQL identifier",
+    ),
+    (
+        r"src/data_apps/files\.py:\d+:\s*return f\'\"\{sha256\}\"\'",
+        "data-app files: the ETag value built from a file's content hash (RFC 7232 quoting), not a SQL identifier — see etag_for",
     ),
     (
         r'^scripts/c4\.py:\d+:.*[\[(]"\{(?:label|mermaid_text\([^)]*\))\}"[\])]',

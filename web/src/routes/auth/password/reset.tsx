@@ -57,7 +57,7 @@ function PasswordResetRoute() {
       {
         kind: 'secret',
         name: 'password',
-        label: 'New Password',
+        label: 'New password',
         state: 'unset',
         placeholder: 'Create a strong password',
         help: 'At least 8 characters.',
@@ -65,7 +65,7 @@ function PasswordResetRoute() {
       {
         kind: 'secret',
         name: 'confirm_password',
-        label: 'Confirm Password',
+        label: 'Confirm password',
         state: 'unset',
         placeholder: 'Re-enter your password',
       },

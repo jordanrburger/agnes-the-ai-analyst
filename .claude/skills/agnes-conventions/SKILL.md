@@ -12,6 +12,7 @@ first, then load the one playbook matching your task:
 - `references/connector.md` — new data-source connector (the `extract.duckdb` contract)
 - `references/endpoint-rbac.md` — new REST endpoint + the correct RBAC gate
 - `references/web-page.md` — new web page (React: one archetype, slots from the pattern catalogue `web/src/patterns/README.md`), migrating a Jinja page, or changing a page that is still Jinja
+- `references/ui.md` — the UI work procedure for any change under `web/src/`, `app/web/templates/` or `app/web/static/`: read the catalogue, pick the archetype, fill slots from patterns, when nothing fits compose or extend (a new pattern only with the person's approval), status and time vocabulary, tokens, every state, check desktop + phone + dark. **Read it together with `web-page.md` for any UI change.**
 - `references/design-system.md` — visual standard for Jinja pages and shared CSS (a React page gets its look from the patterns): `--ds-*` tokens, theme switch (`paper` default, `blue` etc. still supported), the rail chrome (the only layout), accent vocabularies, scoping rules
 - `references/repo-parity.md` — new repository / method with DuckDB↔Postgres parity
 - `references/migration.md` — schema migration on both the DuckDB and Alembic ladders

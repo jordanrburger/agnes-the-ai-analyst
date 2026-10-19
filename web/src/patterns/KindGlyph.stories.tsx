@@ -18,6 +18,7 @@ const KINDS: KindGlyphProps['kind'][] = [
   'metric',
   'flag',
   'bulb',
+  'app',
   'fallback',
 ]
 

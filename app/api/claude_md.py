@@ -87,6 +87,7 @@ _VALIDATION_STUB_CONTEXT = {
     "has_cli": True,
     "data_overview": {"shipped": False},
     "user_memory": {"enabled": False},
+    "company_decisions": {"enabled": False},
     "chat_icons": list(CHAT_INLINE_ICON_NAMES),
 }
 

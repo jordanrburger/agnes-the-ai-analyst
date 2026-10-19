@@ -3,6 +3,7 @@ import { ChevronDownIcon } from '@keboola/design/icons'
 import type { Meta, StoryObj } from '@storybook/react-vite'
 import { useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { ListRow } from './ListRow'
+import { OverflowMenu } from './OverflowMenu'
 import { StatusMark } from './StatusMark'
 
 const meta = {
@@ -148,6 +149,38 @@ export const WithAction: Story = {
           </Button>
         }
       />
+    </Column>
+  ),
+}
+
+export const ActionOnHover: Story = {
+  parameters: {
+    docs: {
+      description: {
+        story:
+          'A dense list whose rows each carry a menu: `actionReveal="hover"` keeps the ⋯ out of sight until the row is hovered or focused, and always shows it on touch screens.',
+      },
+    },
+  },
+  render: () => (
+    <Column>
+      {['Q3 cost spikes', 'Vendor invoices'].map((title, i) => (
+        <ListRow
+          key={title}
+          href="#"
+          clamp={1}
+          selected={i === 0}
+          title={title}
+          actionReveal="hover"
+          action={
+            <OverflowMenu
+              label={`More actions for ${title}`}
+              variant="invisible"
+              items={[{ label: 'Rename…' }, { label: 'Mark done' }]}
+            />
+          }
+        />
+      ))}
     </Column>
   ),
 }

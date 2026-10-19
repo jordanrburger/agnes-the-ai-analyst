@@ -303,12 +303,32 @@ the app still requires the same `resource_grants(data_app, …)` row as
 always. Postgres-backed instances only (A3 ratchet); see
 [`docs/superpowers/specs/2026-09-09-data-app-viewer-identity-and-sharing-design.md`](superpowers/specs/2026-09-09-data-app-viewer-identity-and-sharing-design.md).
 
+### App collaborators: who may change a hosted or linked app
+
+Besides the owner, an app can name **collaborators**: users or groups
+(`data_app_collaborators`, PG-only, set with `PUT /api/data-apps/{slug}/collaborators`,
+`agnes app collaborators`, MCP `data_app_collaborator_*`). A collaborator
+can open the app and do everything the owner can except delete it, which stays
+owner/Admin; they can also change who it is shared with (the `data_app` grants)
+and manage other collaborators. Changing the app's data identity stays
+owner/Admin (403 `collaborator_cannot_change_data_identity`). One definition decides it: `can_edit_data_app` in
+`app/auth/data_app_viewer.py` (owner, Admin, a direct user collaborator, or a
+member of a collaborator group), used by `_require_app_editor` on every
+control-plane route and by the git surface for pushes; `_require_owner_or_admin`
+remains for the owner/Admin-only actions. The collaborator's own identity signs
+the git credential, never the owner's. A service account is never a
+collaborator, system groups (`Admin`, `Everyone`) cannot be one, and on an app
+in `owner` data identity adding a collaborator needs
+`confirm_owner_data_access` because their code runs with the owner's data
+access (audited as `data_app.collaborator_add`). A collaborator also reads the
+app's own tables, below.
+
 ### App-owned tables: a `data_app` grant does not carry to its tables
 
 A hosted app can declare tables and append rows to them (see
 [`architecture.md`](architecture.md#hosted-data-apps) → *App-owned tables*).
 Reading those tables' declarations, stats, or rows is deliberately **not**
-part of the `data_app` grant above: only the app's owner and an Admin can
+part of the `data_app` grant above: only the app's owner, its collaborators and an Admin can
 reach `GET`/`PUT`/`POST rows` on `/api/data-apps/{slug}/tables*`, so granting
 someone (or `Everyone`) access to *open* an app does not also hand them every
 respondent's raw submissions the way it hands them the app's rendered output.
@@ -361,6 +381,23 @@ async def get_plugin(
 The `path_template` argument is a Python format string resolved against the request's `path_params` at gate time — `"{slug}/{name}"` becomes the `resource_id` for the grant lookup.
 
 Admin short-circuits both helpers — admins never need explicit grants.
+
+### Content exemption: personal Memory Notes
+
+The first content exemption from the Admin short-circuit, and a deliberate
+one: an admin does **not** read a person's own Memory Notes (scope
+`user:<id>`) or the notes a caller's runs wrote in an agent
+(`agent:<id>/user:<caller>`). The notebook routes answer an admin exactly as
+they answer any other non-owner (`404 agent_not_found` on someone's default
+agent). An admin sees counts and can erase one person's personal memory
+(`GET /api/admin/users/{user_id}/memory/summary`,
+`DELETE /api/admin/users/{user_id}/memory`, `agnes admin user memory
+summary|erase`), both audited. An admin still reads an agent's shared notes
+(`agent:<id>`), which every caller of the agent receives, for governance.
+Do not restore the short-circuit for these notes: the reads go through a
+`MemoryReader` that admits only the owner, and the memory isolation sweep
+(`tests/db_pg/test_memory_isolation_sweep_pg.py`) fails if any route or
+repository read returns one to anyone else.
 
 ### Admin elevation consent gate
 
@@ -644,7 +681,7 @@ without re-authenticating constantly:
 
 Option 2 ships: it needs no new server-side grant type, no new secret class
 to protect, and no new revocation surface — the existing PAT list/revoke
-API (`agnes auth token list` / `revoke`, `/me/profile`) already covers it.
+API (`agnes auth token list` / `revoke`, `/settings/api`) already covers it.
 The tradeoff is a small UX cost (an occasional re-login) in exchange for
 not introducing a longer-lived secret than the 90-day PAT already is.
 

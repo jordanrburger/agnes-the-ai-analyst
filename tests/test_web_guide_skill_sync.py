@@ -71,6 +71,14 @@ ALLOWED_EXTRA_PATHS: dict[str, str] = {
         "(app/auth/providers/password.py), outside app/web/router.py's "
         "sweep; linked from the rail's user menu as 'Change password'"
     ),
+    "/agents": (
+        "live SPA page (web/pages/agents.json) listing the user's agents beside the one that is open; "
+        "the Jinja builder it replaced lives at /agents/build"
+    ),
+    "/apps": (
+        "live SPA page with a Jinja twin registered on apps_web_router in "
+        "app/web/router.py, outside the @router sweep; linked from the rail's Apps entry"
+    ),
     "/artifacts": (
         "live SPA page (web/pages route record, legacy: false) that replaced the Jinja list in "
         "app/web/router.py; linked from the rail's Artifacts entry"
@@ -79,13 +87,33 @@ ALLOWED_EXTRA_PATHS: dict[str, str] = {
         "live SPA page (web/pages route record, legacy: false) with no Jinja route in "
         "app/web/router.py; linked from the rail's Inbox entry with the unread badge"
     ),
-    "/me/connections": (
+    "/settings": (
+        "live SPA page (web/pages route record, legacy: false) with no Jinja route in "
+        "app/web/router.py; redirects to the Settings profile page"
+    ),
+    "/settings/profile": (
+        "live SPA page (web/pages route record, legacy: false) with no Jinja route in "
+        "app/web/router.py; the Settings profile page"
+    ),
+    "/settings/notifications": (
+        "live SPA page (web/pages route record, legacy: false) with no Jinja route in "
+        "app/web/router.py; the Settings notifications page"
+    ),
+    "/settings/connections": (
         "live SPA page (web/pages route record, legacy: false) with no Jinja route in "
         "app/web/router.py; where a person connects, tests and removes their own MCP credentials"
     ),
-    "/me/memories": (
+    "/settings/memory": (
         "live SPA page (web/pages route record, legacy: false) with no Jinja route in "
-        "app/web/router.py; linked from the rail's account menu as 'What Agnes remembers'"
+        "app/web/router.py; what Agnes remembers about the person"
+    ),
+    "/settings/access": (
+        "live SPA page (web/pages route record, legacy: false) with no Jinja route in "
+        "app/web/router.py; the person's groups and effective access"
+    ),
+    "/settings/api": (
+        "live SPA page (web/pages route record, legacy: false) with no Jinja route in "
+        "app/web/router.py; personal access tokens and session troubleshooting"
     ),
     "/me/personal-agent": (
         "live SPA page (web/pages route record, legacy: false) with no Jinja route in "
