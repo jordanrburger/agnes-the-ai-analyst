@@ -657,6 +657,7 @@ class ImprovementProposalsPgRepository:
         limit: int | None = 50,
         action: str | None = None,
         include_admin_only: bool = True,
+        metric_ids: Sequence[str] | None = None,
         reader: MemoryReader,
     ) -> list[dict]:
         proposals = self._proposals
@@ -679,6 +680,11 @@ class ImprovementProposalsPgRepository:
             assigned = sa.and_(is_array, domains.has_any(sa.cast(list(domain_ids), ARRAY(sa.String))))
             unassigned = array_len == 0
             stmt = stmt.where(sa.or_(assigned, unassigned) if include_unassigned else assigned)
+        if metric_ids is not None:
+            stmt = stmt.where(
+                proposals.c.payload["metric_id"].astext.in_(list(metric_ids)),
+                sa.func.coalesce(proposals.c.payload["scope"].astext, "all") == "all",
+            )
         with self._engine.connect() as conn:
             return [dict(r._mapping) for r in conn.execute(stmt)]
 
@@ -818,6 +824,32 @@ class ImprovementProposalsPgRepository:
         )
         with self._engine.connect() as conn:
             return [dict(r._mapping) for r in conn.execute(stmt)]
+
+    def open_for_target_kind(self, target_kind: str, *, reader: MemoryReader) -> list[dict]:
+        reader.require_organisation()
+        proposals = self._proposals
+        stmt = sa.select(proposals).where(
+            proposals.c.target_kind == target_kind,
+            proposals.c.status.in_(OPEN_STATUSES),
+            reader.proposal_clause(proposals),
+        )
+        with self._engine.connect() as conn:
+            return [dict(r._mapping) for r in conn.execute(stmt)]
+
+    def set_payload_value(self, proposal_id: str, key: str, value: Any) -> bool:
+        proposals = self._proposals
+        payload = (
+            proposals.c.payload.op("-")(key)
+            if value is None
+            else proposals.c.payload.op("||")(sa.func.jsonb_build_object(key, value))
+        )
+        stmt = (
+            sa.update(proposals)
+            .where(proposals.c.id == proposal_id, proposals.c.status.in_(OPEN_STATUSES))
+            .values(payload=payload, updated_at=sa.func.now())
+        )
+        with self._engine.begin() as conn:
+            return (conn.execute(stmt).rowcount or 0) == 1
 
     def judgement_since(self, since: datetime, *, reader: MemoryReader) -> list[dict]:
         reader.require_organisation()

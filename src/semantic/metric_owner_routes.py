@@ -1,0 +1,93 @@
+from __future__ import annotations
+
+from collections.abc import Mapping
+from typing import Any
+
+ORG_SCOPE = "all"
+
+
+def governance_on() -> bool:
+    from app.instance_config import get_metric_governance_enabled
+    from src.repositories import use_pg
+
+    return use_pg() and get_metric_governance_enabled()
+
+
+def live_owners() -> dict[str, str]:
+    if not governance_on():
+        return {}
+    from src.repositories import metric_owners_repo, users_repo
+    from src.service_accounts import is_person
+
+    users = users_repo()
+    owners: dict[str, str] = {}
+    people: dict[str, bool] = {}
+    for row in metric_owners_repo().list_all():
+        user_id = row["owner_user_id"]
+        if user_id not in people:
+            user = users.get_by_id(user_id)
+            people[user_id] = bool(user) and user.get("active", True) is not False and is_person(user)
+        if people[user_id]:
+            owners[row["metric_id"]] = user_id
+    return owners
+
+
+def owned_metric_ids(user_id: str | None) -> frozenset[str]:
+    if not user_id:
+        return frozenset()
+    return frozenset(metric_id for metric_id, owner in live_owners().items() if owner == user_id)
+
+
+def finding_scope(payload: Mapping[str, Any]) -> str:
+    return str(payload.get("scope") or ORG_SCOPE)
+
+
+def finding_metric_id(payload: Mapping[str, Any]) -> str | None:
+    value = payload.get("metric_id")
+    return str(value) if value else None
+
+
+def owner_may_see(owned: frozenset[str], proposal: Mapping[str, Any]) -> bool:
+    from src.semantic.annotation_review import TARGET_KIND
+
+    if not owned or proposal.get("target_kind") != TARGET_KIND:
+        return False
+    payload = proposal.get("payload") or {}
+    if finding_scope(payload) != ORG_SCOPE or payload.get("admin_only") is True:
+        return False
+    return metric_id_for_finding(payload) in owned
+
+
+def metric_id_for_finding(payload: Mapping[str, Any], models: dict[str, Any] | None = None) -> str | None:
+    from src.repositories import semantic_model_repo
+    from src.semantic.addresses import AddressError, parse_address
+
+    try:
+        address = parse_address(str(payload.get("address") or ""))
+    except AddressError:
+        return None
+    model_id = str(payload.get("model_id") or "")
+    if models is None:
+        row = semantic_model_repo().get(model_id)
+    else:
+        if model_id not in models:
+            models[model_id] = semantic_model_repo().get(model_id)
+        row = models[model_id]
+    return metric_id_for_address(row, address) if row is not None else None
+
+
+def metric_id_for_address(model_row: Mapping[str, Any], address: Any) -> str | None:
+    from src.semantic.addresses import AddressError, select_model
+    from src.semantic.projection import projected_metric_id
+
+    names = [name for kind, name in getattr(address, "segments", ()) if kind == "metric"]
+    document = model_row.get("document_json")
+    if len(names) != 1 or not isinstance(document, dict):
+        return None
+    try:
+        model = select_model(document, address.model_slug)
+    except AddressError:
+        return None
+    if not any(isinstance(m, dict) and m.get("name") == names[0] for m in model.get("metrics") or []):
+        return None
+    return projected_metric_id(str(model_row.get("source") or ""), model_row.get("source_ref"), model, names[0])
