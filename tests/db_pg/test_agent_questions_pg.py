@@ -41,6 +41,9 @@ def world(state_backend, seeded_app_both, monkeypatch):
     }
     monkeypatch.setattr(switches, "switch_value", lambda name: flags[name] if name in flags else real(name))
     monkeypatch.setenv("AGNES_CHAT_ENABLED", "true")
+    from app.chat.persistence import ChatRepository
+
+    monkeypatch.setattr(seeded_app_both["client"].app.state, "chat_repo", ChatRepository(None), raising=False)
     users_repo().create(id=CSM_ID, email=CSM, name="Cora CSM")
     users_repo().create(id="stranger1", email="stranger@test.com", name="Stranger")
     everyone = next(g for g in user_groups_repo().list_all() if g["name"] == "Everyone")
