@@ -146,17 +146,15 @@ def _as_utc(moment: datetime) -> datetime:
 
 
 def _active_notes_in_budget(agent: dict[str, Any], session: Any) -> list[dict[str, Any]]:
-    from app.chat.agent_profile import _MEMORY_BUDGET_CHARS, memory_reader_ids, memory_visible_to, select_in_budget
-    from src.repositories import agent_memories_repo
+    from app.chat.agent_profile import _MEMORY_BUDGET_CHARS, select_in_budget
+    from src.corporate_memory.scope import MemoryReader
+    from src.repositories import memory_notes_repo
     from src.sharepoint_access.manifest import readable_agent_memories, reader_scopes
 
-    readers = memory_reader_ids(session)
-    notes = [
-        note
-        for note in agent_memories_repo().list_active(agent["id"])
-        if memory_visible_to(note, agent.get("owner_user_id"), readers)
-    ]
-    notes = readable_agent_memories(reader_scopes(readers), notes)
+    user_id = str(agent["owner_user_id"])
+    notes = readable_agent_memories(
+        reader_scopes([user_id]), memory_notes_repo().list_active(reader=MemoryReader.notebook_of_user(user_id))
+    )
     as_of = getattr(session, "started_at", None)
     if as_of is not None:
         cutoff = _as_utc(as_of)
@@ -184,7 +182,7 @@ def _user_memory_agent(session: Any, owner: dict[str, Any] | None) -> dict[str, 
 
 
 def _user_memory_members(session: Any, agent: dict[str, Any]) -> dict[str, bytes]:
-    from app.chat.user_memory import memory_on_for
+    from app.chat.user_memory import memory_on_for, write_mode_of
 
     if not memory_on_for(session, agent):
         return {}
@@ -194,9 +192,7 @@ def _user_memory_members(session: Any, agent: dict[str, Any]) -> dict[str, bytes
     try:
         from app.chat.user_memory_rules import render_user_memory_rules
 
-        text = render_user_memory_rules(
-            _active_notes_in_budget(agent, session), write_mode=agent.get("memory_write_mode") or "propose"
-        )
+        text = render_user_memory_rules(_active_notes_in_budget(agent, session), write_mode=write_mode_of(agent))
     except Exception:
         logger.exception("session context: user memory rule file failed")
         return {}
