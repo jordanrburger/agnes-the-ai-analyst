@@ -7587,6 +7587,7 @@ button[data-state='open'] > .pattern-access-face .pattern-access-caret {
   width: 40px;
   height: 40px;
   margin: -20px 0 0 -20px;
+  z-index: var(--orbit-z, 2);
 }
 
 .library-orbit__body {
@@ -7640,7 +7641,7 @@ button[data-state='open'] > .pattern-access-face .pattern-access-caret {
   left: 50%;
   bottom: calc(100% + 8px);
   padding: 4px 8px;
-  border-radius: 6px;
+  border-radius: var(--ds-radius-sm);
   background: var(--ds-text-primary);
   color: var(--ds-surface);
   font-size: 12px;
@@ -7655,7 +7656,7 @@ button[data-state='open'] > .pattern-access-face .pattern-access-caret {
 }
 
 .library-orbit__tile:hover {
-  z-index: 40 !important;
+  z-index: 40;
 }
 
 .library-orbit__tile:hover .library-orbit__body {
@@ -7759,7 +7760,7 @@ button[data-state='open'] > .pattern-access-face .pattern-access-caret {
 }
 
 .library-orbit--focus .library-orbit__tile--lit {
-  z-index: 30 !important;
+  z-index: 30;
 }
 
 .library-orbit--focus .library-orbit__tile--lit .library-orbit__body {
@@ -7838,10 +7839,6 @@ button[data-state='open'] > .pattern-access-face .pattern-access-caret {
   padding: 8px;
   border-radius: var(--ds-radius-card);
   background: var(--ds-surface-dim);
-}
-
-.library-home__block--side .library-home__row:hover {
-  background: var(--ds-surface);
 }
 
 .library-home__head {
@@ -7953,45 +7950,6 @@ button[data-state='open'] > .pattern-access-face .pattern-access-caret {
   list-style: none;
 }
 
-.library-home__row {
-  position: relative;
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 10px;
-  border-radius: 10px;
-  cursor: pointer;
-  transition: background-color 200ms ease;
-}
-
-.library-home__row:hover {
-  background: var(--ds-surface-sunken);
-}
-
-.library-home__row .library-home__link::after {
-  content: '';
-  position: absolute;
-  inset: 0;
-  border-radius: 10px;
-}
-
-.library-home__row .library-home__link:focus-visible {
-  outline: none;
-}
-
-.library-home__row:has(.library-home__link:focus-visible) {
-  outline: var(--ds-focus-outline);
-  outline-offset: calc(var(--ds-focus-outline-offset) * -1);
-}
-
-.library-home__row-main {
-  display: flex;
-  flex: 1 1 auto;
-  flex-direction: column;
-  gap: 3px;
-  min-width: 0;
-}
-
 .library-home__row-title {
   display: flex;
   align-items: center;
@@ -8086,7 +8044,6 @@ button[data-state='open'] > .pattern-access-face .pattern-access-caret {
   .library-home__visual,
   .library-home__lower,
   .library-home__pick,
-  .library-home__row,
   .library-home__sentence .library-home__link,
   .library-home__count--roll,
   .library-orbit__halo,

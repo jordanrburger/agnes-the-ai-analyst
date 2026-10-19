@@ -172,7 +172,7 @@ export function LibraryOrbit({
         const z = String(depth > 0.5 ? 10 + Math.round(depth * 10) : 2)
         if (z !== node.z) {
           node.z = z
-          tile.style.zIndex = z
+          tile.style.setProperty('--orbit-z', z)
         }
       }
     }

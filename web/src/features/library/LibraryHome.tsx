@@ -10,7 +10,14 @@ import {
   type RefObject,
 } from 'react'
 import { Avatar, Button, ButtonInline, HoverCard, Popover } from '@keboola/design'
-import { AppLink, DebouncedSearchInput, KindTile, type QuietRowActions } from '../../patterns'
+import {
+  AppLink,
+  DebouncedSearchInput,
+  KindTile,
+  ListRow,
+  relativeAgo,
+  type QuietRowActions,
+} from '../../patterns'
 import { ResourceChip, type ResourceKind } from '../../patterns/ResourceChip'
 import { agentsState } from './AgentsUseIt'
 import {
@@ -20,7 +27,6 @@ import {
   EntryMark,
   glyphOf,
   toneOf,
-  type ColumnContext,
 } from './columns'
 import { displayName, isOrganizationOwner } from './display'
 import { LibraryOrbit, orbitItems, prefersReducedMotion } from './LibraryOrbit'
@@ -32,10 +38,8 @@ const CARD_NAMES = 5
 
 export interface LibraryHomeProps {
   entries: readonly Entry[]
-  ctx: ColumnContext
   brand: string
   q: string | undefined
-  picks: number
   searchRef: RefObject<HTMLInputElement | null>
   cardActions: QuietRowActions<Entry>
   onSearch: (q: string) => void
@@ -72,7 +76,7 @@ export interface LedgerColumn {
   of?: number
   label: string
   lead: string
-  link: string
+  noun: string
   items: LedgerItem[]
 }
 
@@ -107,7 +111,7 @@ export function ledger(entries: readonly Entry[]): LedgerColumn[] {
       count: data.length,
       label: data.length === 1 ? 'Data source' : 'Data sources',
       lead: 'answer from',
-      link: `${plural(data.length, 'data source', 'data sources')}`,
+      noun: data.length === 1 ? 'data source' : 'data sources',
       items: names(data),
     },
     {
@@ -115,7 +119,7 @@ export function ledger(entries: readonly Entry[]): LedgerColumn[] {
       count: files.length,
       label: files.length === 1 ? 'Document' : 'Documents',
       lead: 'read',
-      link: `${plural(files.length, 'document', 'documents')}`,
+      noun: files.length === 1 ? 'document' : 'documents',
       items: names(files),
     },
     {
@@ -123,7 +127,7 @@ export function ledger(entries: readonly Entry[]): LedgerColumn[] {
       count: skills.length,
       label: skills.length === 1 ? 'Skill on' : 'Skills on',
       lead: 'follow',
-      link: `${plural(skills.length, 'skill', 'skills')}`,
+      noun: skills.length === 1 ? 'skill' : 'skills',
       items: names(skills),
     },
     {
@@ -132,7 +136,7 @@ export function ledger(entries: readonly Entry[]): LedgerColumn[] {
       of: connections.length,
       label: 'Tools ready',
       lead: 'work in',
-      link: `${plural(ready.length, 'tool', 'tools')}`,
+      noun: ready.length === 1 ? 'tool' : 'tools',
       items: [...ready, ...connections.filter((e) => !ready.includes(e))]
         .slice(0, CARD_NAMES)
         .map((e) => ({ name: displayName(e), ready: ready.includes(e), entry: e })),
@@ -142,7 +146,7 @@ export function ledger(entries: readonly Entry[]): LedgerColumn[] {
       count: apps.length,
       label: apps.length === 1 ? 'App' : 'Apps',
       lead: 'use',
-      link: `${plural(apps.length, 'app', 'apps')}`,
+      noun: apps.length === 1 ? 'app' : 'apps',
       items: names(apps),
     },
   ]
@@ -190,15 +194,6 @@ export function recentFromTeam(entries: readonly Entry[], now = Date.now(), n = 
     .filter((e) => now - Date.parse(e.page.added_iso!) < 30 * DAY)
     .sort((a, b) => Date.parse(b.page.added_iso!) - Date.parse(a.page.added_iso!))
     .slice(0, n)
-}
-
-function ago(iso: string, now = Date.now()): string {
-  const days = Math.floor((now - Date.parse(iso)) / DAY)
-  if (days <= 0) return 'today'
-  if (days === 1) return 'yesterday'
-  if (days < 7) return `${days} days ago`
-  if (days < 14) return 'last week'
-  return `${Math.floor(days / 7)} weeks ago`
 }
 
 const plainClick = (event: MouseEvent) =>
@@ -421,7 +416,7 @@ function SummaryPhrase({
   const phrase = (
     <>
       <Count value={c.count} />
-      {c.link.replace(/^\d+/, '')}
+      {` ${c.noun}`}
     </>
   )
   if (!canHover)
@@ -489,7 +484,8 @@ export function LibraryHome({
   const signIn = needsSignIn(entries)
   const columns = ledger(entries)
   const said = columns.filter((c) => c.count > 0)
-  const popular = useLeaving(skillsToAdd(entries, 4), entries, () => {
+  const toAdd = useMemo(() => skillsToAdd(entries, 4), [entries])
+  const popular = useLeaving(toAdd, entries, () => {
     const active = document.activeElement
     if (!active || active === document.body) picksHead.current?.focus()
   })
@@ -674,25 +670,18 @@ export function LibraryHome({
               <SectionHead title="Recently added by your team" hint="In the last 30 days." />
               <ul className="library-home__rows">
                 {recent.map((entry) => (
-                  <li key={entry.key} className="library-home__row">
-                    <EntryMark entry={entry} size={32} />
-                    <span className="library-home__row-main">
-                      <span className="library-home__row-title">
-                        <AppLink
-                          href={`/library?sel=${encodeURIComponent(entry.key)}`}
-                          className="library-home__link"
-                          onClick={open(entry)}
-                        >
+                  <li key={entry.key}>
+                    <ListRow
+                      href={`/library?view=${tabOfSection(entry.section.key) ?? 'all'}&sel=${encodeURIComponent(entry.key)}`}
+                      mark={<EntryMark entry={entry} size={32} />}
+                      title={
+                        <span className="library-home__row-title">
                           {displayName(entry)}
-                        </AppLink>
-                        <span className="library-home__kind">{kindName(entry)}</span>
-                      </span>
-                      <span className="library-home__row-meta">
-                        <span>
-                          Added by {entry.page.owner_label} · {ago(entry.page.added_iso!)}
+                          <span className="library-home__kind">{kindName(entry)}</span>
                         </span>
-                      </span>
-                    </span>
+                      }
+                      sub={`Added by ${entry.page.owner_label} · ${relativeAgo(entry.page.added_iso!)}`}
+                    />
                   </li>
                 ))}
               </ul>

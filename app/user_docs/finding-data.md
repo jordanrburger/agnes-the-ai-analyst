@@ -9,7 +9,7 @@ The [Library](/library) is where you see everything your agents can draw on: dat
 
 ## The Library in one minute
 
-Open [Library](/library). It opens on **Overview**: one search across everything, a note when a connection needs you to sign in, a short list of skills your team uses that your agents don't have yet, and one card per kind summarising what you can use. The other tabs list one kind each:
+Open [Library](/library). It opens on **Overview**: one search across everything, a note when a connection needs you to sign in, a sentence summarising what you and Agnes can use (hover a phrase such as "9 data sources", or tap it on a phone, to see what is in it), a short list of skills your team uses that your agents don't have yet, and what your team added recently. The other tabs list one kind each:
 
 - **Skills**: skills and plugins (see [Skills and plugins](/documentation/skills-and-plugins)).
 - **Data**: data packages, recipes and, if your instance has them turned on, the tables hosted apps collect.

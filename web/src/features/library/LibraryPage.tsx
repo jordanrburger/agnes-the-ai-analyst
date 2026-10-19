@@ -743,10 +743,8 @@ export function useLibraryPage({
     ) : (
       <LibraryHome
         entries={allEntries}
-        ctx={columnContext}
         brand={brand}
         q={search.q}
-        picks={3}
         searchRef={homeSearch}
         cardActions={
           ('rowActions' in page.body ? page.body.rowActions : undefined) as QuietRowActions<Entry>
