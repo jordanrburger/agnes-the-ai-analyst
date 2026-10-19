@@ -14,6 +14,7 @@ export type Dialog =
   | { type: 'private'; entry: Entry }
 
 const ADMIN = 'Admin'
+export const UPLOAD_LABEL = 'Upload files'
 
 const menuTile = (kind: KindGlyphName, tone: string) =>
   createElement(KindTile, { kind, tone, size: 28 })
@@ -39,7 +40,7 @@ export function addMenu(
     [
       menu.upload,
       {
-        label: 'Upload files',
+        label: UPLOAD_LABEL,
         icon: menuTile('doc', 'file'),
         hint: 'Documents your agents can search',
         onClick: () => open({ type: 'upload' }),

@@ -1,6 +1,6 @@
 import { Button, DropdownMenu, SearchInput, TooltipProvider } from '@keboola/design'
 import { ChevronDown } from '@keboola/design/icons'
-import { Fragment, useEffect, useRef, useState, type ReactNode, type RefObject } from 'react'
+import { Fragment, useEffect, useId, useRef, useState, type ReactNode, type RefObject } from 'react'
 import { useElementWidth } from './useElementWidth'
 import { appliedCount, type Facet, type FacetSelection } from './facets'
 import {
@@ -238,7 +238,18 @@ function ActionButton({
   )
 }
 
+function menuRuns(menu: readonly PageAction[]) {
+  const runs: { group?: string; items: { item: PageAction; i: number }[] }[] = []
+  menu.forEach((item, i) => {
+    const last = runs[runs.length - 1]
+    if (last && last.group === item.group) last.items.push({ item, i })
+    else runs.push({ group: item.group, items: [{ item, i }] })
+  })
+  return runs
+}
+
 export function PrimaryActionButton({ action }: { action: PrimaryAction }) {
+  const menuId = useId()
   if (!('menu' in action)) return <ActionButton action={action} variant="primary" />
   return (
     <DropdownMenu>
@@ -249,30 +260,51 @@ export function PrimaryActionButton({ action }: { action: PrimaryAction }) {
         </Button>
       </DropdownMenu.Trigger>
       <DropdownMenu.Content align="end" className="page-action-menu">
-        {action.menu.map((item, i) => {
-          const opensGroup = item.group !== undefined && item.group !== action.menu[i - 1]?.group
-          const body = (
-            <>
-              {item.icon}
-              <span className="page-action-menu__text">
-                <span>{item.label}</span>
-                {item.hint && <span className="page-action-menu__hint">{item.hint}</span>}
-              </span>
-            </>
-          )
+        {menuRuns(action.menu).map((run, r) => {
+          const items = run.items.map(({ item, i }) => {
+            const hintId = item.hint ? `${menuId}-hint-${i}` : undefined
+            const body = (
+              <>
+                {item.icon}
+                <span className="page-action-menu__text">
+                  <span>{item.label}</span>
+                  {item.hint && (
+                    <span className="page-action-menu__hint" aria-hidden id={hintId}>
+                      {item.hint}
+                    </span>
+                  )}
+                </span>
+              </>
+            )
+            return 'href' in item ? (
+              <DropdownMenu.Item
+                key={item.label}
+                asChild
+                className="page-action-menu__item"
+                aria-describedby={hintId}
+              >
+                <a href={item.href}>{body}</a>
+              </DropdownMenu.Item>
+            ) : (
+              <DropdownMenu.Item
+                key={item.label}
+                className="page-action-menu__item"
+                aria-describedby={hintId}
+                onSelect={item.onClick}
+              >
+                {body}
+              </DropdownMenu.Item>
+            )
+          })
+          if (run.group === undefined) return <Fragment key={`run-${r}`}>{items}</Fragment>
+          const labelId = `${menuId}-group-${r}`
           return (
-            <Fragment key={item.label}>
-              {opensGroup && i > 0 && <DropdownMenu.Separator />}
-              {opensGroup && <DropdownMenu.Label>{item.group}</DropdownMenu.Label>}
-              {'href' in item ? (
-                <DropdownMenu.Item asChild className="page-action-menu__item">
-                  <a href={item.href}>{body}</a>
-                </DropdownMenu.Item>
-              ) : (
-                <DropdownMenu.Item className="page-action-menu__item" onSelect={item.onClick}>
-                  {body}
-                </DropdownMenu.Item>
-              )}
+            <Fragment key={`run-${r}`}>
+              {r > 0 && <DropdownMenu.Separator />}
+              <DropdownMenu.Group aria-labelledby={labelId}>
+                <DropdownMenu.Label id={labelId}>{run.group}</DropdownMenu.Label>
+                {items}
+              </DropdownMenu.Group>
             </Fragment>
           )
         })}

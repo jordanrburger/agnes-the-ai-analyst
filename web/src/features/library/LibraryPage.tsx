@@ -25,7 +25,7 @@ import {
 } from '../../patterns'
 import { applyFacets, appliedCount, type FacetSelection } from '../../patterns/facets'
 import { CardAction } from './AgentsUseIt'
-import { addMenu, newFolderAction, type Dialog } from './addMenu'
+import { addMenu, newFolderAction, UPLOAD_LABEL, type Dialog } from './addMenu'
 import { KEYS, libraryApi, type CreatedCollection } from './api'
 import {
   ACTIONS_COLUMN,
@@ -591,12 +591,13 @@ export function useLibraryPage({
 
   const selected = lookup(search.sel)
 
+  const primaryAction = addMenu(data, setDialog, view)
   const page: IndexPageBase & IndexPageSingle<Entry> = {
     header: narrowedPage
       ? { title: 'Library', subtitle: data?.lede, count: 'auto' }
       : { count: 'auto' },
-    primaryAction: addMenu(data, setDialog, view),
-    secondaryAction: newFolderAction(data, setDialog, view),
+    primaryAction,
+    secondaryAction: newFolderAction(data, setDialog, narrowedPage ? 'files' : view),
     viewsModel,
     notice: (
       <>
@@ -653,7 +654,13 @@ export function useLibraryPage({
       footer: connectNote,
       messages: {
         loading: 'Loading the library',
-        empty: emptyMessage({ data, isAdmin: user.isAdmin, emptyLibrary, openDialog }),
+        empty: emptyMessage({
+          data,
+          isAdmin: user.isAdmin,
+          emptyLibrary,
+          openDialog,
+          headerUploads: primaryAction?.label === UPLOAD_LABEL,
+        }),
         failed: (
           <>
             The library could not be loaded.{' '}

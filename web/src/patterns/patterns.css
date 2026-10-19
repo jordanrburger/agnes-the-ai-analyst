@@ -286,6 +286,16 @@ tr.is-checked:hover,
   flex: 1 1 auto;
 }
 
+@media (max-width: 479px) {
+  .index-page .page-header--plain.page-header--with-actions {
+    flex-wrap: wrap;
+  }
+
+  .index-page .page-header--plain.page-header--with-actions .page-header__main {
+    flex: 1 1 160px;
+  }
+}
+
 .detail-page > .page-header--plain {
   margin-bottom: 32px;
   padding-bottom: 0;
@@ -312,7 +322,7 @@ tr.is-checked:hover,
   display: inline-flex;
 }
 
-a[role='menuitem']:focus-visible {
+a[role='menuitem'].page-action-menu__item:focus-visible {
   outline: none;
 }
 
