@@ -270,9 +270,11 @@ domain's curators as reviewers. The model is shown, for each domain, the groups
 it is shared with (`everyone` for an everyone-scoped grant), and, for the
 signal, the non-system groups of the person who taught it. It is told to
 choose by who will ask the questions the knowledge answers, and to name one
-domain: the one shared with everyone when people across most teams will ask
-them (revenue, customers, headline metrics), or the team's domain when the
-knowledge is about one team's own data, codes or procedures, and a second only
+domain: the team's domain when the knowledge is one team's own procedure,
+approval rule, code or internal measure, even when it mentions data the whole
+organisation uses; the one shared with everyone only when people across most
+teams will ask what it answers (what a headline figure such as revenue means
+or how it is counted); and a second only
 when two specific teams will ask and nobody else should receive it. Domain
 descriptions that say what each team owns sharpen the choice. Domains
 shared with no group are not offered at all, so a domain the model names that
@@ -884,9 +886,18 @@ An evaluation's attempts run in parallel on the chat loop, on up to
 time. Each position runs at most one live attempt (a unique index
 on the run and ordinal), and the lease is renewed before every attempt. When
 one position has to stop the evaluation (its lease was taken, the proposal was
-decided, the budget ran out, two errors at one position, or the tick's time ran
-out), no new attempt starts anywhere; the attempts already running finish and
-are recorded, and only then is the evaluation paused or closed, once. A
+decided, the budget ran out, or the tick's time ran out), no new attempt starts
+anywhere; the attempts already running finish and are recorded, and only then
+is the evaluation paused or closed, once.
+
+A failed attempt (the engine turn failed or timed out, or its rules were not
+materialised) is retried in a fresh session; a position that errors twice is
+lost. Lost positions do not stop the others while the evaluation can still be
+scored: a proposal is scored from the attempts that completed when each check's
+arm completed at least two thirds of its `check_runs_per_arm` runs, rounded up
+(all of one or two, two of three, three of four). Once an arm has lost more
+positions than that allows, the evaluation stops and ends `unverified` with
+reason `error`, and the proposal waits in Review, never applied. A
 proposal has one to four checks (up to two drafted and up to two regression
 checks), so with `check_runs_per_arm: 3` its evaluation is 6 to 24 attempts;
 an explicit capture's proposal then finishes in a few rounds of parallel

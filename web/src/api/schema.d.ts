@@ -5863,6 +5863,148 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/product-events/auth-header": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Auth Header
+         * @description Presence only, never a value.
+         */
+        get: operations["get_auth_header_api_admin_product_events_auth_header_get"];
+        /**
+         * Set Auth Header
+         * @description Store or rotate the receiver's auth header, one `Name: value` line, in
+         *     the vault. Write-only: the value is never returned or audited.
+         */
+        put: operations["set_auth_header_api_admin_product_events_auth_header_put"];
+        post?: never;
+        /** Clear Auth Header */
+        delete: operations["clear_auth_header_api_admin_product_events_auth_header_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/product-events/backfill": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Backfill Product Events
+         * @description Queue the backfill of events from existing history for `[since, until)`.
+         *     `until` defaults to the moment reporting first went live and may only lower
+         *     that bound. `409` while a backfill is queued or running.
+         */
+        post: operations["backfill_product_events_api_admin_product_events_backfill_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/product-events/endpoint-secret": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Endpoint Secret
+         * @description Presence only, never a value.
+         */
+        get: operations["get_endpoint_secret_api_admin_product_events_endpoint_secret_get"];
+        /**
+         * Set Endpoint Secret
+         * @description Store or rotate the secret appended to the endpoint as its last path
+         *     segment, for receivers whose URL carries the credential. One URL path
+         *     segment; write-only: the value is never returned or audited.
+         */
+        put: operations["set_endpoint_secret_api_admin_product_events_endpoint_secret_put"];
+        post?: never;
+        /** Clear Endpoint Secret */
+        delete: operations["clear_endpoint_secret_api_admin_product_events_endpoint_secret_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/product-events/export": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Export Product Events
+         * @description Stream the recorded events whose `occurred_at` falls in `[since, until)`
+         *     (default: the last 30 days) in the columns the receiver gets, with the same
+         *     `include_person` rule applied.
+         */
+        get: operations["export_product_events_api_admin_product_events_export_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/product-events/send-test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Send Product Events Test
+         * @description Post one synthetic `product.test` event to the receiver now and report
+         *     how it took it: `200` whatever the receiver said. It never touches the
+         *     outbox, so it works while reporting is off. A passing test clears the
+         *     recorded error and resumes a paused flush. 20 per admin per hour.
+         */
+        post: operations["send_product_events_test_api_admin_product_events_send_test_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/product-events/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Product Events Status
+         * @description Delivery health: whether reporting is on, the receiver's host (never the
+         *     full URL: it can carry a secret path segment), whether the two vault
+         *     secrets are set, and the outbox and delivery state.
+         */
+        get: operations["product_events_status_api_admin_product_events_status_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/prompts/iwt-files": {
         parameters: {
             query?: never;
@@ -21958,6 +22100,31 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/me/product-events": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Record Client Tool Call
+         * @description Record one tool call a local MCP client served itself. The server stamps
+         *     the time, the person and the section; the tool must be one the MCP server
+         *     or the local bridge offers, an unknown error type becomes `other`, the
+         *     duration is capped at one hour and the client name and version are
+         *     normalised. A client-reported call never counts toward an active person.
+         *     2000 per user per hour.
+         */
+        post: operations["record_client_tool_call_api_me_product_events_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/me/profile": {
         parameters: {
             query?: never;
@@ -22602,7 +22769,8 @@ export interface paths {
          *     Admins see all; a domain curator sees memory proposals in their domains, except one an admin moved over from
          *     the semantic layer, whose evidence stays admin-only. `target_kind=semantic_model` lists semantic-layer findings
          *     instead, and `target_kind=source_gap` lists the source gaps found in conversations, which never enter Review;
-         *     both are admin-only. `action` narrows the list to one proposal action, e.g. `resolve_conflict`.
+         *     both are admin-only, except that a metric owner sees the organisation-wide semantic-layer findings on the metrics
+         *     they own. `action` narrows the list to one proposal action, e.g. `resolve_conflict`.
          */
         get: operations["list_memory_proposals_api_memory_proposals_get"];
         put?: never;
@@ -22623,6 +22791,9 @@ export interface paths {
         /**
          * Get Memory Proposal
          * @description One memory proposal with its evidence. Admins, or a curator of one of its domains.
+         *
+         *     The owner of the metric an organisation-wide semantic-layer finding is about may open it too; they get an
+         *     evidence summary in place of the evidence, which quotes other people's conversations.
          */
         get: operations["get_memory_proposal_api_memory_proposals__proposal_id__get"];
         put?: never;
@@ -22638,8 +22809,9 @@ export interface paths {
          *     also curate every domain the approval touches: the domains after any edit, and the current domains of the
          *     item it updates or retires and of every item a conflict resolution retires. A reject ignores edits.
          *
-         *     A semantic-layer finding (`target_kind=semantic_model`) is decided by an admin only: approving it writes a
-         *     semantic annotation, returned as `annotation`, and `new_text` is the one field an approval may edit.
+         *     A semantic-layer finding (`target_kind=semantic_model`) is decided by an admin, or by the owner of the metric
+         *     it is about when it is organisation-wide: approving it writes a semantic annotation, returned as `annotation`,
+         *     and `new_text` is the one field an approval may edit.
          */
         patch: operations["decide_memory_proposal_api_memory_proposals__proposal_id__patch"];
         trace?: never;
@@ -22925,6 +23097,28 @@ export interface paths {
          * @description Revoke the metric's current approval (owner or admin).
          */
         post: operations["revoke_metric_approval_api_metric_approvals__metric_id__revoke_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/metric-catalog/{metric_id}/waiting": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Metric Waiting
+         * @description What waits on a metric's owner: open organisation-wide semantic-layer findings and open reports of a wrong answer.
+         *
+         *     The metric's owner or an admin; 404 for anyone else, and while metric governance is off.
+         */
+        get: operations["get_metric_waiting_api_metric_catalog__metric_id__waiting_get"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -23523,6 +23717,29 @@ export interface paths {
          *     the admin queue.
          */
         post: operations["submit_semantic_feedback_api_semantic_feedback_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/semantic-feedback/{feedback_id}/resolution": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Resolve Owned Semantic Feedback
+         * @description Close one report of a wrong answer, as the owner of the metric it is about or as an admin.
+         *
+         *     404 when it does not exist or the caller neither owns its metric nor is an admin, so a report's existence
+         *     never leaks; 409 when somebody already resolved it.
+         */
+        post: operations["resolve_owned_semantic_feedback_api_semantic_feedback__feedback_id__resolution_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -31362,7 +31579,10 @@ export interface paths {
         put?: never;
         /**
          * Confirm
-         * @description Mint a single-use code bound to a PKCE challenge and return the CLI loopback URL that carries it.
+         * @description Mint a single-use code bound to a PKCE challenge and return the callback URL that carries it.
+         *
+         *     Exactly one of ``port`` (CLI loopback on 127.0.0.1) or ``redirect=ios``
+         *     (the Agnes iPhone app's registered URL scheme) selects the destination.
          */
         post: operations["confirm_cli_auth_start_post"];
         delete?: never;
@@ -37804,7 +38024,9 @@ export interface components {
             /** Code Challenge Method */
             code_challenge_method?: string | null;
             /** Port */
-            port: number;
+            port?: number | null;
+            /** Redirect */
+            redirect?: string | null;
             /** State */
             state: string;
         };
@@ -49940,6 +50162,21 @@ export interface components {
             /** Withdrawn At */
             withdrawn_at?: string | null;
         };
+        /** MemoryEvidenceSummaryOut */
+        MemoryEvidenceSummaryOut: {
+            /** Conversations */
+            conversations: number;
+            /** First At */
+            first_at: string | null;
+            /** Last At */
+            last_at: string | null;
+            /** People */
+            people: number;
+            /** Signal Kinds */
+            signal_kinds: {
+                [key: string]: number;
+            };
+        };
         /** MemoryItemDetailOut */
         MemoryItemDetailOut: {
             /**
@@ -50173,6 +50410,13 @@ export interface components {
              * @default 0
              */
             evidence_count: number;
+            evidence_summary?: components["schemas"]["MemoryEvidenceSummaryOut"] | null;
+            /**
+             * Evidence Withheld
+             * @description True when the caller reviews this finding as its metric owner: `evidence` is empty and `evidence_summary` says how much evidence there is, from how many people and when.
+             * @default false
+             */
+            evidence_withheld: boolean;
             /** Id */
             id: string;
             /** Policy Decision */
@@ -50718,6 +50962,17 @@ export interface components {
             slug: string;
             /** Title */
             title: string;
+        };
+        /** MetricWaitingOut */
+        MetricWaitingOut: {
+            /** Findings */
+            findings: components["schemas"]["WaitingFindingOut"][];
+            /** Metric Id */
+            metric_id: string;
+            /** Owner User Id */
+            owner_user_id: string | null;
+            /** Reports */
+            reports: components["schemas"]["WaitingReportOut"][];
         };
         /**
          * MigrateRequest
@@ -52995,6 +53250,95 @@ export interface components {
             session_id: string;
             /** Status */
             status: string;
+        };
+        /** ProductEventsBackfillAccepted */
+        ProductEventsBackfillAccepted: {
+            /** Job Id */
+            job_id: string;
+        };
+        /** ProductEventsClientRecord */
+        ProductEventsClientRecord: {
+            /** Client Name */
+            client_name?: string | null;
+            /** Client Version */
+            client_version?: string | null;
+            /** Duration Ms */
+            duration_ms?: number | null;
+            /** Error Type */
+            error_type?: string | null;
+            /**
+             * Event
+             * @constant
+             */
+            event: "tool.called";
+            /**
+             * Ok
+             * @default true
+             */
+            ok: boolean;
+            /** Tool Name */
+            tool_name: string;
+        };
+        /** ProductEventsSecretBody */
+        ProductEventsSecretBody: {
+            /** Value */
+            value: string;
+        };
+        /** ProductEventsSecretPresence */
+        ProductEventsSecretPresence: {
+            /** Has Value */
+            has_value: boolean;
+        };
+        /** ProductEventsStatus */
+        ProductEventsStatus: {
+            /** Auth Header Set */
+            auth_header_set: boolean;
+            /** Counts 24H */
+            counts_24h: {
+                [key: string]: number;
+            };
+            /** Crm Account Id */
+            crm_account_id: string | null;
+            /**
+             * Delivery
+             * @enum {string}
+             */
+            delivery: "ok" | "stalled";
+            /** Enabled */
+            enabled: boolean;
+            /** Endpoint Host */
+            endpoint_host: string | null;
+            /** Endpoint Secret Set */
+            endpoint_secret_set: boolean;
+            /** Instance */
+            instance: string;
+            /** Last Error */
+            last_error: string | null;
+            /** Last Flush At */
+            last_flush_at: string | null;
+            /** Last Success At */
+            last_success_at: string | null;
+            /** Oldest Pending At */
+            oldest_pending_at: string | null;
+            /** Paused */
+            paused: boolean;
+            /** Queued */
+            queued: number;
+            /** Reason */
+            reason: string | null;
+            /** Rejected */
+            rejected: number;
+        };
+        /** ProductEventsTestResult */
+        ProductEventsTestResult: {
+            /** Duration Ms */
+            duration_ms: number;
+            /** Error */
+            error: string | null;
+            /** Ok */
+            ok: boolean;
+            /** Status Code */
+            status_code: number | null;
         };
         /** ProfileAccount */
         ProfileAccount: {
@@ -61217,6 +61561,11 @@ export interface components {
         /** VisibilityUpdate */
         VisibilityUpdate: {
             /**
+             * Password
+             * @description Reader password set in the same write; only with visibility 'public'. Omit to keep the current one.
+             */
+            password?: string | null;
+            /**
              * Visibility
              * @enum {string}
              */
@@ -61347,6 +61696,28 @@ export interface components {
             calls_this_month: number;
             /** Minutes This Month */
             minutes_this_month: number;
+        };
+        /** WaitingFindingOut */
+        WaitingFindingOut: {
+            /** Address */
+            address: string | null;
+            /** Created At */
+            created_at: string | null;
+            /** Id */
+            id: string;
+            /** Title */
+            title: string;
+        };
+        /** WaitingReportOut */
+        WaitingReportOut: {
+            /** Comment */
+            comment: string | null;
+            /** Created At */
+            created_at: string | null;
+            /** Id */
+            id: string;
+            /** Question */
+            question: string;
         };
         /** WalletCatalogRefresh */
         WalletCatalogRefresh: {
@@ -62175,6 +62546,8 @@ export interface components {
             expires_at: string | null;
             /** Token */
             token: string;
+            /** Token Id */
+            token_id: string;
         };
         /** ExchangeRequest */
         app__api__cowork_bundle__ExchangeRequest: {
@@ -74934,6 +75307,464 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AckResult"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_auth_header_api_admin_product_events_auth_header_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProductEventsSecretPresence"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    set_auth_header_api_admin_product_events_auth_header_put: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProductEventsSecretBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    clear_auth_header_api_admin_product_events_auth_header_delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    backfill_product_events_api_admin_product_events_backfill_post: {
+        parameters: {
+            query: {
+                since: string;
+                until?: string | null;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProductEventsBackfillAccepted"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_endpoint_secret_api_admin_product_events_endpoint_secret_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProductEventsSecretPresence"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    set_endpoint_secret_api_admin_product_events_endpoint_secret_put: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProductEventsSecretBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    clear_endpoint_secret_api_admin_product_events_endpoint_secret_delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    export_product_events_api_admin_product_events_export_get: {
+        parameters: {
+            query?: {
+                since?: string | null;
+                until?: string | null;
+                format?: "ndjson" | "csv";
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description One row per event in the wire format, newline-delimited JSON or CSV. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/x-ndjson": unknown;
+                    "text/csv": unknown;
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    send_product_events_test_api_admin_product_events_send_test_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProductEventsTestResult"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    product_events_status_api_admin_product_events_status_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProductEventsStatus"];
                 };
             };
             /** @description Not authenticated */
@@ -105638,6 +106469,53 @@ export interface operations {
             };
         };
     };
+    record_client_tool_call_api_me_product_events_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProductEventsClientRecord"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     get_profile_api_me_profile_get: {
         parameters: {
             query?: never;
@@ -107766,6 +108644,53 @@ export interface operations {
             };
         };
     };
+    get_metric_waiting_api_metric_catalog__metric_id__waiting_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                metric_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MetricWaitingOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     list_metrics_api_metrics_get: {
         parameters: {
             query?: {
@@ -108976,6 +109901,57 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    resolve_owned_semantic_feedback_api_semantic_feedback__feedback_id__resolution_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                feedback_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FeedbackResolve"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SemanticFeedbackItem"];
                 };
             };
             /** @description Not authenticated */

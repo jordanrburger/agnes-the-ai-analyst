@@ -1,12 +1,12 @@
 import Foundation
 
-struct AgentMarkdownListItem: Equatable, Sendable {
-  let level: Int
-  let ordinal: Int?
-  let text: String
+public struct AgentMarkdownListItem: Equatable, Sendable {
+  public let level: Int
+  public let ordinal: Int?
+  public let text: String
 }
 
-enum AgentMarkdownBlock: Equatable, Sendable {
+public enum AgentMarkdownBlock: Equatable, Sendable {
   case heading(level: Int, text: String)
   case paragraph(String)
   case list(ordered: Bool, items: [AgentMarkdownListItem])
@@ -16,8 +16,8 @@ enum AgentMarkdownBlock: Equatable, Sendable {
   case divider
 }
 
-enum AgentMarkdownParser {
-  static func parse(_ markdown: String) -> [AgentMarkdownBlock] {
+public enum AgentMarkdownParser {
+  public static func parse(_ markdown: String) -> [AgentMarkdownBlock] {
     let normalized =
       markdown
       .replacingOccurrences(of: "\r\n", with: "\n")
@@ -373,8 +373,8 @@ enum AgentMarkdownParser {
   }
 }
 
-enum AgentInlineMarkdown {
-  static func attributedString(for source: String) -> AttributedString {
+public enum AgentInlineMarkdown {
+  public static func attributedString(for source: String) -> AttributedString {
     let options = AttributedString.MarkdownParsingOptions(
       interpretedSyntax: .inlineOnlyPreservingWhitespace,
       failurePolicy: .returnPartiallyParsedIfPossible

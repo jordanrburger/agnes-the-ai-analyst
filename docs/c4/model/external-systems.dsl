@@ -134,6 +134,10 @@ otlpCollector = softwareSystem "OTLP collector" "Admin-configured endpoint for L
     tags "Vendor"
 }
 
+usageReceiver = softwareSystem "Usage receiver" "The operator-configured HTTPS endpoint product events are sent to, such as a Keboola Stream source." {
+    tags "Vendor"
+}
+
 evmChain = softwareSystem "EVM chain (Base)" "JSON-RPC node for USDC state and wallet reconciliation." {
     tags "Vendor"
 }
@@ -147,6 +151,10 @@ e2b = softwareSystem "E2B" "Remote microVM sandboxes the kai-agent engine can ru
 }
 
 clientApp = softwareSystem "Client application" "Calls a named agent profile with a PAT, or fires a signed trigger webhook, and gets a one-shot or streamed answer." {
+    tags "Vendor"
+}
+
+iphoneApp = softwareSystem "iPhone app" "The native Agnes app for an iPhone: signs in through the browser approval with PKCE, holds its own PAT and chats with the user's agents." {
     tags "Vendor"
 }
 

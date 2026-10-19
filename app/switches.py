@@ -1733,6 +1733,25 @@ SWITCHES: tuple[Switch, ...] = (
             "the fast path skips the console UTF-8 setup the full CLI performs."
         ),
     ),
+    Switch(
+        name="product_events",
+        config_keys=("product_events", "enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Product events: Agnes records what people and agents do (which action, when, from which "
+            "client, how long it took, whether it worked; never a prompt, message, title, comment, query "
+            "or file name) in a table on the instance and sends it in batches to the receiver set under "
+            "`product_events.endpoint`. People appear only as hashed ids, and `product_events.include_person` "
+            "removes even those from what is sent. Off: nothing is recorded and nothing leaves the instance; "
+            "events already queued stay until the retention window ends. Postgres only; on the DuckDB "
+            "app-state backend the switch has no effect."
+        ),
+    ),
 )
 
 _BY_NAME: dict[str, Switch] = {s.name: s for s in SWITCHES}

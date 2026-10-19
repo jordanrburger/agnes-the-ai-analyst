@@ -180,6 +180,7 @@ from src.models.personal_agent import (
     PersonalAgentRule,
     PersonalAgentSpend,
 )
+from src.models.product_events import McpClientName, ProductEvent, ProductEventsState
 from src.models.process_restart import ProcessRestartRequest
 from src.models.standing_instructions import StandingInstruction, StandingInstructionRevision
 from src.models.rbac import (
@@ -525,6 +526,9 @@ __all__ = [
     "UserWorkdir",
     "ViewOwnership",
     "WebJourneySample",
+    "McpClientName",
+    "ProductEvent",
+    "ProductEventsState",
     "AgentInstructionArtifact",
     "AgentVoiceSettings",
     "PhoneEnrolmentChallenge",

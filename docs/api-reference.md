@@ -4442,6 +4442,8 @@ CLI: `agnes admin semantic mute <scope> [--reason …] [--expires <ISO8601>]`,
 - /api/semantic-feedback
 - /api/admin/semantic-feedback
 - /api/admin/semantic-feedback/{feedback_id}/resolve
+- /api/semantic-feedback/{feedback_id}/resolution
+- /api/metric-catalog/{metric_id}/waiting
 
 The one report channel coverage and health structurally cannot cover: they say
 what is undocumented and what is broken, not the case where the layer looked
@@ -4466,7 +4468,19 @@ a typo. `POST /api/admin/semantic-feedback/{id}/resolve` (admin,
 somebody already resolved it — the transition is guarded, so a second admin
 never overwrites who actually fixed it.
 
-**Postgres-only.** All three routes read `semantic_feedback`, which exists on
+With metric governance on, a report about a metric that has an owner goes to
+that owner, not the admin queue. `POST /api/semantic-feedback/{id}/resolution`
+(`{resolution_note?}`) is the same close for the metric's owner or an admin:
+`404` for anyone else, so a report's existence never leaks, and `409` when it
+was already resolved. `GET /api/metric-catalog/{metric_id}/waiting` lists what
+waits on the owner: open organisation-wide semantic-layer findings about the
+metric (`findings`: id, title, address, created) and open reports
+(`reports`: id, question, comment, created). It answers the owner or an admin,
+and `404` for anyone else and while metric governance is off. The owner decides
+a finding through `PATCH /api/memory/proposals/{id}` and sees an evidence
+summary in place of the evidence (`evidence_withheld`, `evidence_summary`).
+
+**Postgres-only.** All these routes read `semantic_feedback`, which exists on
 Postgres only (see `docs/migrations.md` → "Adding a PG-only feature"); on an
 instance still running the frozen DuckDB app-state backend they answer `501`
 with `error: "requires_postgres_backend"`.
@@ -4474,7 +4488,9 @@ with `error: "requires_postgres_backend"`.
 CLI: `agnes semantic-model feedback submit "<question>" [--sql …] [--metric …]
 [--comment …]` (any signed-in caller), `agnes admin semantic feedback list
 [--status open] [--json]` and `agnes admin semantic feedback resolve <id>
-[--note …]` (admin — the queue follows the endpoint's authority). MCP: `flag_semantic_issue` (the tool a
+[--note …]` (admin — the queue follows the endpoint's authority), `agnes metrics waiting
+<metric_id>` and `agnes metrics reports resolve <id> [--note …]` (metric owner or admin; no
+MCP tool, deciding is a person's). MCP: `flag_semantic_issue` (the tool a
 chat agent offers to call when it cannot support its own answer),
 `semantic_feedback_list`, `semantic_feedback_resolve`. UI:
 `/admin/semantic-layer?tab=feedback`.
@@ -5038,7 +5054,7 @@ browser-only routes are `embed-codes` (the compare modal's visual side-by-side a
 - /api/artifacts/{artifact_id}/decisions — `GET` the decisions recorded on the artifact, newest first: `{data, may_manage, artifact_status}`; every reader may list them. `POST {title, statement?, rationale?, outcome?, decided_by_name?, decided_by_user_id?, decided_at?, version_number?, source_thread_ids?, supersedes_id?}` records one (Editor, `403 insufficient_level` otherwise), also while the artifact is `final`, refused only in the bin. `outcome` is `accepted` (default), `rejected` or `deferred`; `supersedes_id` names an accepted, not yet superseded decision of the same artifact, which then reads `superseded: true` (derived, never stored; deleting the newer decision frees it again). Each row carries `source_threads`: `{available, id, kind, label, url, version_number}` for a comment thread the caller may see and `{available: false}` for one they may not (or one that is gone), so a private comment's existence is not revealed. `400 invalid_content` for a bad field, `429 quota_exceeded` past 500 decisions. CLI `agnes artifact decision list|add`, MCP `artifact_decisions`, `artifact_decision_add`.
 - /api/artifacts/{artifact_id}/decisions/{decision_id} — `GET` one decision (`404 not_found` for an unknown id); `PATCH` changes only the fields sent (Editor; an explicit `null` clears an optional one; `supersedes_id` supersedes an older decision); `DELETE` removes it (Editor, `204`). CLI `agnes artifact decision update|delete`, MCP `artifact_decision_update`, `artifact_decision_delete`.
 - /api/artifacts/{artifact_id}/versions/{number}/decision-suggestions — `POST` (no body, Editor): the instance's server-side model drafts candidate decisions for that version from the diff to the previous live version, the version note and the comment threads addressed in it (or dismissed on it), and they are RETURNED, not saved: `{version, drafts: [{title, statement, rationale, outcome, source_thread_ids}]}`; every cited thread id is one the model was shown. `409 llm_not_configured`, `409 nothing_to_suggest` when the version has no note, change or resolved comment, `502 llm_failed` on a provider error or past `artifacts.summaries.suggest_timeout_seconds`, `429 rate_limited` past `artifacts.summaries.suggest_per_minute`. Recorded in the `llm_calls` ledger as workload `artifacts`, purpose `artifact_decision_suggest`. CLI `agnes artifact decision suggest`, MCP `artifact_decision_suggest`.
-- /api/artifacts/{artifact_id}/visibility
+- /api/artifacts/{artifact_id}/visibility — `PUT {visibility, password?}` (owner): `instance` or `public`. An optional `password` is set in the same write as the switch to `public`, so a refused password (`400 invalid_content` for an empty one) leaves the visibility unchanged; `409 password_requires_public_link` with `instance`.
 - /api/artifacts/{artifact_id}/password
 - /api/artifacts/{artifact_id}/rotate-link
 - /api/artifacts/{artifact_id}/cover — the artifact's cover image, always 1200x630. `GET` (read level) returns the image bytes: the uploaded cover, else the one extracted from the head version's own `data:` image, else a generated card; `Cache-Control: private, max-age=300`, and `cover_url` on every artifact row carries an `h` parameter that changes with the image. `PUT {image}` (Editor) sets the uploaded cover from a base64 data URL (PNG, JPEG, WebP or GIF, at most 2 MB, 6000 px per side, 25 megapixels; SVG refused) and returns `{cover_source, cover_url}`; it publishes no version. `DELETE` (Editor) removes it and answers `204`. `400 cover_image_invalid` (with `reason`: `not_a_data_url`, `not_base64`, `svg_refused`, `unsupported_format`, `undecodable`, `dimensions_too_large`, `decompression_bomb`) and `413 cover_image_too_large`. `POST /api/artifacts` accepts the same data URL as optional `cover`. `GET /api/artifacts` rows and `GET /api/artifacts/{id}` carry `cover_source` (`author` | `extracted` | `generated`) and `cover_url`.
@@ -5330,6 +5346,18 @@ secret it was shown and compares in constant time. A webhook is deactivated
 after `agent_api.webhook_max_failures` (default 5, shared knob with agent
 webhooks) consecutive delivery failures; the owner's own `DELETE` is the
 only way to remove the row.
+
+### `/api/admin/product-events` — Product events
+
+Every instance records what people and agents do (metadata only, never content) in its own `product_events` table and, once an admin turns reporting on, sends it in JSON batches to one HTTPS receiver. Postgres-only: on an instance still on the DuckDB app-state backend every route below answers the typed `501 requires_postgres_backend`. Admin routes (`app/api/admin_product_events.py`) are `require_admin`; the reporting route for the local MCP bridge is `app/api/me_product_events.py`. Reporting is the `product_events` switch plus the `product_events` section of `/admin/server-config`; the two credentials are the vault rows set below.
+
+- /api/admin/product-events/status — `GET` → `{enabled, endpoint_host, auth_header_set, endpoint_secret_set, instance, crm_account_id, queued, oldest_pending_at, last_flush_at, last_success_at, last_error, paused, rejected, delivery, reason, counts_24h}` (the receiver's host only, never the URL, which can carry a secret path segment; `counts_24h` is the events recorded in the last 24 hours by event name). `delivery` is `ok`, or `stalled` with `reason` `no_worker` (the oldest pending event is older than twice `flush_interval_s` and no flush ran since it was queued: no worker runs the light lane), `instance_slug_missing` (no `instance_slug` and no public URL configured, so nothing is sent) or `disabled` (reporting is off and events are queued). Audited `product_events.status.read`. CLI `agnes admin product-events status`.
+- /api/admin/product-events/send-test — `POST` (no body): posts one synthetic `product.test` event (`actor_kind=system`, no person) to the endpoint through the webhook SSRF guard and answers `{status_code, ok, error, duration_ms}` (`200` whatever the receiver said). Works while reporting is off and never touches the outbox. A passing test clears the recorded error and resumes a paused flush. 20 per admin per hour (`429`). Audited `product_events.test`. CLI `agnes admin product-events send-test`.
+- /api/admin/product-events/export — `GET ?since=&until=&format=ndjson|csv` streams the events whose `occurred_at` falls in `[since, until)` (ISO 8601; `since` defaults to 30 days ago, `until` to now) in the wire columns, one JSON object per line or CSV with `attrs` JSON-encoded. `include_person` is applied exactly as for delivery. Audited `product_events.export`. CLI `agnes admin product-events export`.
+- /api/admin/product-events/backfill — `POST ?since=&until=` → `202 {job_id}`: queues the `product-events-backfill` job, which rebuilds events from existing history with the same deterministic ids, so a re-run adds nothing. Only history from before reporting first went live is rebuilt: `until` defaults to that moment and may only lower it (`422 until_after_live_since`), and `422 not_live_yet` until reporting has been on once. `409 backfill_running` while one is queued or running. Audited `product_events.backfill`. CLI `agnes admin product-events backfill`.
+- /api/admin/product-events/auth-header — the receiver's auth header, one `Name: value` line, a write-only vault secret (`product_events/auth_header`). `GET` → `{has_value}` (presence only), `PUT {value}` → `204` (`400` empty, `422 invalid_header_line` for anything but a safe single header line, `409 vault_key_not_configured`), `DELETE` → `204`. A `PUT` resumes a paused flush. The value is never returned or audited (`product_events.auth_header.read|set|clear`). CLI `agnes admin product-events auth-header set|clear|status`; no MCP tool (vault writes are never MCP-exposed).
+- /api/admin/product-events/endpoint-secret — the secret appended to the endpoint as its last path segment, for receivers whose URL carries the credential, a write-only vault secret (`product_events/endpoint_secret`). `GET` → `{has_value}`, `PUT {value}` → `204` (`400` empty, `422 invalid_path_segment` unless the value is one URL path segment of letters, digits and `._~-`, up to 128 characters, `409 vault_key_not_configured`), `DELETE` → `204`. A `PUT` resumes a paused flush. Never returned or audited (`product_events.endpoint_secret.read|set|clear`). CLI `agnes admin product-events endpoint-secret set|clear|status`; no MCP tool.
+- /api/me/product-events — `POST {event: "tool.called", tool_name, ok?, error_type?, duration_ms?, client_name?, client_version?}` → `204` (signed-in user or PAT; no admin right): the local MCP bridge reports one tool call it served itself, which the server cannot see. The server stamps the time and the person and fixes the client kind to `mcp`; `occurred_at` and any other field are ignored. `tool_name` must be a tool the MCP server serves or one of the bridge's own, else `422 unknown_tool`; an `error_type` outside `tool_error|timeout|cancelled|transport_error|other` becomes `other`; `duration_ms` is capped at one hour; `client_name` and `client_version` are normalised, and a known name is kept for the caller's credential so later server-observed calls carry it. A client-reported call never counts toward an active person. While the `product_events` switch is off the route answers `204` and records nothing. 2000 per user per hour (`429 quota_exceeded`). No audit row per call. No CLI command and no MCP tool: it is the bridge's own channel.
 
 ### `/api/artifact-starters` — Artifact starters
 
@@ -6929,6 +6957,23 @@ connector tokens, Cowork PATs, the scheduler token, the
 the `403` as "skip the `.env`", and the connector-gws skill falls back to
 its interactive setup. `POST /cli/auth/rescope-surface` applies the same
 rule.
+
+### `POST /cli/auth/start` and `POST /cli/auth/exchange` — browser sign-in
+
+`GET /cli/auth/start` is the page that asks the signed-in person to approve a
+sign-in; `POST /cli/auth/start` (browser session required) mints a 120-second
+single-use code bound to a PKCE S256 `code_challenge` and returns
+`{"redirect_url": ...}` carrying `code`, `state` and `iss`. The request names
+its destination with exactly one of `port` (the CLI's loopback listener,
+1024-65535, answered as `http://127.0.0.1:<port>/callback`) or `redirect`
+(`"ios"`, the Agnes iPhone app, answered as
+`com.keboola.agnes.ios:/auth/callback`). Both, neither or any other `redirect`
+value is `400`; the page takes the same two query parameters.
+
+`POST /cli/auth/exchange` with `{"code", "code_verifier", "name"}` trades the
+code for a 90-day personal access token and returns `{"token", "email",
+"expires_at", "token_id"}`. `token_id` is the token's id, so a client can
+revoke its own token with `DELETE /auth/tokens/{token_id}`.
 
 ### `POST /auth/tokens/telemetry` — telemetry-only token
 

@@ -1,3 +1,4 @@
+import AgnesCore
 import Foundation
 
 /// The minimal `UserDefaults` surface `AppModel` needs.

@@ -108,7 +108,7 @@ from src.chat_cost import build_payload as build_chat_cost_payload
 from src.chat_cost import window_since
 from src.next_actions import TEXT_MAX_CHARS, extract_next_actions, normalize_suggestion
 from src.observability import otel as _otel
-from src.request_memo import request_memo_scope
+from src.product_events import emit as product_events
 from src.repositories import (
     RequiresPostgresBackend,
     agents_repo,
@@ -116,6 +116,7 @@ from src.repositories import (
     use_pg,
     user_journey_repo,
 )
+from src.request_memo import request_memo_scope
 from src.session_purge import PurgeReport, purge_chat_sessions
 from src.sharepoint_access.scope import read_scope_for_request
 from src.source_access import session_audience
@@ -2061,6 +2062,14 @@ async def submit_feedback(
         user_email=user["email"],
         action="chat.feedback",
         details={"session_id": chat_id, "turn_id": body.turn_id, "verdict": body.verdict},
+    )
+    product_events.record(
+        "chat.answer_rated",
+        actor=user,
+        object_id=chat_id,
+        source_ref=("chat_feedback", str(row["id"])),
+        upsert=True,
+        attrs={"verdict": body.verdict, "turn_id": body.turn_id},
     )
     logger.info(
         "chat feedback",

@@ -300,7 +300,8 @@ class NotificationsInboxPgRepository:
             "WHERE s.queue_key = notifications.target_type)) "
             "WHEN kind = 'admin_queue' AND target_type = 'admin_queue' AND event_key = 'admin_queue:' || target_id "
             "THEN GREATEST(1, (SELECT count(*) FROM admin_queue_backlog b WHERE b.queue_key = notifications.target_id)) "
-            "ELSE 1 END"
+            "ELSE COALESCE((SELECT GREATEST(1, rc.last_count) FROM rolling_notification_counts rc "
+            "WHERE rc.user_id = notifications.user_id AND rc.event_key = notifications.event_key), 1) END"
         )
         with self._engine.connect() as conn:
             row = (
@@ -388,6 +389,20 @@ class NotificationsInboxPgRepository:
                     "WHERE event_key = :ek AND resolved_at IS NULL"
                 ),
                 {"ek": event_key, "res": resolution, "by": by_user_id},
+            )
+            return int(result.rowcount or 0)
+
+    def resolve_for_user(
+        self, user_id: str, event_key: str, resolution: str | None = None, by_user_id: str | None = None
+    ) -> int:
+        with self._engine.begin() as conn:
+            result = conn.execute(
+                sa.text(
+                    "UPDATE notifications SET resolved_at = now(), resolution = CAST(:res AS text), "
+                    "resolved_by = CAST(:by AS text) "
+                    "WHERE user_id = :uid AND event_key = :ek AND resolved_at IS NULL"
+                ),
+                {"uid": user_id, "ek": event_key, "res": resolution, "by": by_user_id},
             )
             return int(result.rowcount or 0)
 

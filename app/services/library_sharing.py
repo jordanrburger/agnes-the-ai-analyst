@@ -616,6 +616,22 @@ def approve_pending_for_grant(
     record an ``added`` event for the same grant)."""
     if not approval_gated(resource_type, resource_id):
         return False
+    approved = _approve_pending_for_grant(
+        resource_type, resource_id, group_id, actor_id=actor_id, via=via, background_tasks=background_tasks
+    )
+    close_requests_covered_by_everyone(resource_type, resource_id, actor_id=actor_id, via=via)
+    return approved
+
+
+def _approve_pending_for_grant(
+    resource_type: str,
+    resource_id: str,
+    group_id: str,
+    *,
+    actor_id: str,
+    via: str,
+    background_tasks: Any,
+) -> bool:
     from src.repositories import RequiresPostgresBackend, share_requests_repo
 
     try:
@@ -673,7 +689,7 @@ def share_approval_required(resource_type: str, resource_id: str | None = None) 
     return use_pg()
 
 
-def _audit_request_closed(actor_id: str, action: str, row: dict[str, Any], *, via: str | None = None) -> None:
+def _audit_request_closed(actor_id: str | None, action: str, row: dict[str, Any], *, via: str | None = None) -> None:
     from src.audit_helpers import log_safe
 
     log_safe(
@@ -688,6 +704,46 @@ def _audit_request_closed(actor_id: str, action: str, row: dict[str, Any], *, vi
             **({"via": via} if via else {}),
         },
     )
+
+
+COVERED_BY_EVERYONE = "covered_by_everyone"
+
+
+def closed_as_covered(row: dict[str, Any]) -> bool:
+    from src.repositories.share_requests_pg import COVERED_NOTE
+
+    return row.get("status") == "withdrawn" and row.get("note") == COVERED_NOTE
+
+
+def close_requests_covered_by_everyone(
+    resource_type: str | None = None,
+    resource_id: str | None = None,
+    *,
+    actor_id: str | None = None,
+    via: str | None = None,
+) -> list[dict[str, Any]]:
+    if resource_type is not None and resource_type not in _APPROVAL_GATED_TYPES:
+        return []
+    from src.repositories import RequiresPostgresBackend, share_requests_repo
+
+    try:
+        closed = share_requests_repo().close_covered_by_everyone(
+            carrier_group_id=carrier_group_id(),
+            resource_type=resource_type,
+            resource_id=resource_id,
+        )
+    except RequiresPostgresBackend:
+        return []
+    except Exception:
+        logger.exception("could not close share requests already covered by everyone")
+        return []
+    for row in closed:
+        _audit_request_closed(actor_id, "share_request.withdrawn", row, via=via or COVERED_BY_EVERYONE)
+    if closed:
+        from app.services.admin_queue_notify import request_refresh
+
+        request_refresh()
+    return closed
 
 
 def withdraw_pending_shares(resource_type: str, resource_id: str) -> None:
@@ -987,6 +1043,11 @@ def set_shares(
             "queued_group_ids": [],
         }
 
+    if gated:
+        for row in close_requests_covered_by_everyone(
+            resource_type, resource_id, actor_id=actor_id, via="admin" if is_admin else "owner"
+        ):
+            queued.discard(row["requested_group_id"])
     if queued or pending_by_group:
         from app.services.admin_queue_notify import request_refresh
 

@@ -34,6 +34,10 @@ _SAFE_VERSION_RE = re.compile(r"^[A-Za-z0-9._+\-]+\Z")
 router = APIRouter(tags=["cli"])
 
 
+class _WheelResponse(FileResponse):
+    chunk_size = 1024 * 1024
+
+
 def _dist_dir() -> Path:
     return Path(os.environ.get("AGNES_CLI_DIST_DIR", "/app/dist"))
 
@@ -80,7 +84,7 @@ async def cli_download():
                 "or run the official docker image (which builds on image-build)."
             ),
         )
-    return FileResponse(
+    return _WheelResponse(
         path=str(wheel),
         filename=wheel.name,
         media_type="application/octet-stream",
@@ -99,7 +103,7 @@ async def cli_wheel_versioned(wheel_name: str):
     wheel = _find_wheel()
     if not wheel or wheel.name != wheel_name:
         raise HTTPException(status_code=404, detail="Wheel not found")
-    return FileResponse(
+    return _WheelResponse(
         path=str(wheel),
         filename=wheel.name,
         media_type="application/octet-stream",
