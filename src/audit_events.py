@@ -963,6 +963,39 @@ CATALOG: dict[str, AuditEvent] = {
         "chat.copresence.leave", "mutation", "A participant left a co-presence chat session."
     ),
     # Task 4 (F2b — agent invocation + worker/job execution + silent scheduler jobs)
+    "agent.paused": AuditEvent(
+        "agent.paused",
+        "mutation",
+        "An agent was paused by its owner or an admin: it starts no schedule, run or chat turn until resumed.",
+    ),
+    "agent.resumed": AuditEvent("agent.resumed", "mutation", "A paused agent was resumed by its owner or an admin."),
+    "agent.task.continue": AuditEvent(
+        "agent.task.continue",
+        "mutation",
+        "A running unattended agent opened or continued the task for one subject, or was told another run holds it.",
+    ),
+    "agent.task.cancel": AuditEvent(
+        "agent.task.cancel", "mutation", "An agent's owner or an admin cancelled an agent task and stopped its run."
+    ),
+    "agent.task.retry": AuditEvent(
+        "agent.task.retry", "mutation", "An agent's owner queued a failed agent task again with its failures reset."
+    ),
+    "agent.question.ask": AuditEvent(
+        "agent.question.ask",
+        "mutation",
+        "A running unattended agent asked one of its contacts a question about a task and went to wait for the answer.",
+    ),
+    "agent.question.answer": AuditEvent(
+        "agent.question.answer", "mutation", "A person answered a question an agent asked them."
+    ),
+    "agent.contact.add": AuditEvent(
+        "agent.contact.add",
+        "mutation",
+        "An agent's owner let the agent ask a person questions and agreed it may share what it worked on with them.",
+    ),
+    "agent.contact.remove": AuditEvent(
+        "agent.contact.remove", "mutation", "An agent's owner stopped letting the agent ask a person questions."
+    ),
     "agent.invoke": AuditEvent(
         "agent.invoke", "mutation", "An agent was invoked via POST /api/v1/agents/{slug}/responses."
     ),

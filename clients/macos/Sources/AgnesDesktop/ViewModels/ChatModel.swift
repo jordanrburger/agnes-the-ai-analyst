@@ -47,7 +47,20 @@ public final class ChatModel: ObservableObject {
   @Published public private(set) var states: [String: ConversationState] = [:]
 
   // Live-connection state.
-  @Published public private(set) var turn: TurnState = .idle
+  @Published public private(set) var turn: TurnState = .idle {
+    didSet {
+      if !turn.isActive {
+        turnStartedAt = nil
+      } else if !oldValue.isActive || turnStartedAt == nil {
+        turnStartedAt = Date()
+      }
+    }
+  }
+  @Published public private(set) var turnStartedAt: Date?
+
+  public var awaitsTurnOutput: Bool {
+    ToolSteps.awaitsOutput(currentState.items, turnActive: turn.isActive)
+  }
   // `internal(set)`, not `private(set)`: `ChatModelDirectory.swift` (Task 6)
   // reserves the upload/history slots, and `private` means file scope.
   @Published public internal(set) var pending = PendingCommands()
@@ -89,6 +102,7 @@ public final class ChatModel: ObservableObject {
   /// entitles the screen to claim "Always in sync". Written by
   /// `ChatModelDirectory.swift`'s `refreshConversations()`.
   @Published public internal(set) var lastRefreshSucceeded = false
+  @Published public internal(set) var hasListedConversations = false
   /// Set when the currently open conversation disappeared from a refreshed
   /// listing (spec 3.9: renamed/archived/deleted on the web). Cleared
   /// whenever a conversation is (re)selected — `launch(_:)` resets it for
@@ -215,18 +229,8 @@ public final class ChatModel: ObservableObject {
   /// coordinator calls it synchronously mid-transition), so the default
   /// value must match that isolation rather than inherit the class's own.
   public nonisolated static func defaultExecutableLocator() -> Result<URL, ExecutableLocationError> {
-    let raw = (UserDefaults.standard.string(forKey: "agnesExecutablePath") ?? "")
-      .trimmingCharacters(in: .whitespacesAndNewlines)
-    if !raw.isEmpty {
-      guard FileManager.default.isExecutableFile(atPath: raw) else {
-        return .failure("The Agnes CLI path in Settings is not an executable file: \(raw)")
-      }
-      return .success(URL(fileURLWithPath: raw))
-    }
-    guard let located = ExecutableLocator.locate(preferredPath: nil) else {
-      return .failure("Agnes CLI was not found. Choose its executable in Settings.")
-    }
-    return .success(located)
+    ExecutableLocator.resolve(
+      preferredPath: UserDefaults.standard.string(forKey: "agnesExecutablePath"))
   }
 
   // MARK: - Derived state
@@ -458,6 +462,7 @@ public final class ChatModel: ObservableObject {
     agentCardsLoad.cancel()
     states = [:]
     lastRefreshSucceeded = false
+    hasListedConversations = false
     directoryEpoch += 1
     selectedConversationID = nil
     acknowledgedSeq = [:]

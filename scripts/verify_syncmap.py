@@ -63,6 +63,13 @@ try:
 except ImportError:
     from syncmap_read_guards import SP_MODELS_PATH, check_read_guards
 
+try:
+    from scripts.dev.desktop_parity import LEDGER_PATH as DESKTOP_PARITY_LEDGER
+    from scripts.dev.desktop_parity import ledger_problems
+except ImportError:
+    from dev.desktop_parity import LEDGER_PATH as DESKTOP_PARITY_LEDGER
+    from dev.desktop_parity import ledger_problems
+
 BLOCKING = "BLOCKING"
 WARN = "WARN"
 
@@ -1396,6 +1403,29 @@ MIGRATION_VERSIONS_PREFIX = "migrations/versions/"
 MIGRATION_HEAD_PATH = "migrations/HEAD"
 
 
+def check_desktop_parity_ledger(changed_paths: list[str], *, repo_root: Path = REPO_ROOT) -> list[Finding]:
+    problems = ledger_problems(repo_root)
+    if problems is None:
+        return []
+    invalid, dangling = problems
+    edited = DESKTOP_PARITY_LEDGER in changed_paths
+    mirror = "python3 scripts/dev/desktop_parity.py validate"
+    findings = [Finding(DESKTOP_PARITY_LEDGER, 1, BLOCKING, "desktop-parity-ledger", m, mirror) for m in invalid]
+    severity = BLOCKING if edited else WARN
+    findings += [
+        Finding(
+            DESKTOP_PARITY_LEDGER,
+            1,
+            severity,
+            "desktop-parity-ledger",
+            m if edited else f"{m} (not blocking: this change does not edit the ledger, the next parity review does)",
+            mirror,
+        )
+        for m in dangling
+    ]
+    return findings
+
+
 def check_migration_head(name_status: str) -> list[Finding]:
     added: list[str] = []
     head_changed = False
@@ -1586,6 +1616,7 @@ def collect_findings(base: str, *, agent_rules_only: bool = False) -> list[Findi
     name_status = _git_or_empty("diff", "--name-status", "-M", base)
     findings += check_shipped_markers(name_status)
     findings += check_migration_head(name_status)
+    findings += check_desktop_parity_ledger(changed_paths)
     findings += check_label_exemptions(
         _git_or_empty("show", f"{base}:{LABELS_PATH}"),
         _read_or_empty(REPO_ROOT / LABELS_PATH),

@@ -41,6 +41,8 @@ public final class RefreshCoordinator: ObservableObject {
   private let agentConversations: AgentConversationsModel?
   private let inbox: InboxModel?
   private let artifacts: ArtifactsModel?
+  private let channels: ChannelsModel?
+  private let channel: ChannelModel?
   /// The rail search's owner. Optional only so a test that does not care
   /// about search can leave it out; production always passes it.
   private let app: AppModel?
@@ -54,13 +56,6 @@ public final class RefreshCoordinator: ObservableObject {
   /// from a screen's own callback (which knows nothing about the current
   /// executable) refreshes against.
   private var lastExecutable: URL?
-  /// The `executableProvider` from the most recent `startTimer` call,
-  /// stored even when that call's own signed-out guard turned it into a
-  /// no-op — `ContentView`'s launch `.task` calls `startTimer`
-  /// unconditionally, so this is populated from app launch onward. What
-  /// `onSignedIn` (below) restarts the timer with, so an in-app sign-in
-  /// resumes the same cadence a later app-activation would have used,
-  /// without needing its own copy of that closure.
   private var lastExecutableProvider: (@MainActor () -> URL?)?
 
   /// `refreshAll` no longer runs unboundedly concurrently with itself.
@@ -81,9 +76,6 @@ public final class RefreshCoordinator: ObservableObject {
   /// lives with the timer, not with every call site that might invoke it.
   private var isVisible = true
 
-  /// Updates the visible/active flag `startTimer` guards on, and stops an
-  /// already-running timer the moment visibility is lost (mirrors the
-  /// signed-out guard's own immediate-stop behavior in `attach()`).
   public func setVisible(_ visible: Bool) {
     isVisible = visible
     if !visible {
@@ -109,6 +101,8 @@ public final class RefreshCoordinator: ObservableObject {
     agentConversations: AgentConversationsModel? = nil,
     inbox: InboxModel? = nil,
     artifacts: ArtifactsModel? = nil,
+    channels: ChannelsModel? = nil,
+    channel: ChannelModel? = nil,
     processes: CLIProcessRegistry = .shared,
     scheduler: any RefreshScheduling = SystemRefreshScheduler(),
     log: CLIInvocationLog = .shared
@@ -125,6 +119,8 @@ public final class RefreshCoordinator: ObservableObject {
     self.agentConversations = agentConversations
     self.inbox = inbox
     self.artifacts = artifacts
+    self.channels = channels
+    self.channel = channel
     self.scheduler = scheduler
   }
 
@@ -159,13 +155,6 @@ public final class RefreshCoordinator: ObservableObject {
       if self.announcedWorkspace != nil { self.log.clear() }
       self.announcedWorkspace = key
       self.invalidateCaches()
-    }
-    // Sign-out is tied to the ACCOUNT's own state, not to any view's
-    // appear/disappear — `ContentView` never disappears for the signed-out
-    // state (it is swapped in inside the same body), so nothing else would
-    // ever stop this timer.
-    account.onSignedOut = { [weak self] in
-      self?.stopTimer()
     }
     // The counterpart — nothing else restarts the timer after an in-app
     // sign-in that never cost the window focus (no
@@ -214,6 +203,11 @@ public final class RefreshCoordinator: ObservableObject {
     agentConversations?.onRowsChanged = { [weak self] in
       self?.reconcileOpenConversation()
     }
+    channel?.onReadChanged = { [weak self] channelID, delta in
+      guard let self, let channels = self.channels else { return }
+      let executable = self.currentExecutable
+      Task { await channels.markRead(channelID: channelID, threadUnreadDelta: delta, executable: executable) }
+    }
   }
 
   private var currentExecutable: URL? { app?.executableURL ?? lastExecutable }
@@ -222,16 +216,37 @@ public final class RefreshCoordinator: ObservableObject {
     guard !processes.isTerminating, account.state != .signedOut,
       let executable = currentExecutable
     else { return }
+    var loads: [Task<Void, Never>] = []
     let conversationsState = account.identity?.features.state(.canAgentConversations) ?? .unknown
-    if conversationsState != .off {
-      await agentConversations?.refresh(
-        executable: executable, respectingBackoff: respectingBackoff, capability: conversationsState)
+    if conversationsState != .off, let agentConversations {
+      loads.append(
+        Task {
+          await agentConversations.refresh(
+            executable: executable, respectingBackoff: respectingBackoff,
+            capability: conversationsState)
+        })
     }
     if account.identity?.features.state(.canNotifications) == .on, let inbox {
-      await inbox.refreshCounts(executable: executable, respectingBackoff: respectingBackoff)
-      if app?.selectedDestination == .inbox, inbox.loadedSections.contains(inbox.section) {
-        await inbox.load(inbox.section, executable: executable)
-      }
+      loads.append(
+        Task {
+          await inbox.refreshCounts(executable: executable, respectingBackoff: respectingBackoff)
+          if self.app?.selectedDestination == .inbox, inbox.loadedSections.contains(inbox.section) {
+            await inbox.load(inbox.section, executable: executable)
+          }
+        })
+    }
+    loads.append(
+      Task { await self.refreshChannels(executable: executable, respectingBackoff: respectingBackoff) })
+    for load in loads { await load.value }
+  }
+
+  private func refreshChannels(executable: URL, respectingBackoff: Bool) async {
+    guard let channels else { return }
+    let state = account.identity?.features.state(.canChatChannels) ?? .unknown
+    await channels.refresh(
+      executable: executable, respectingBackoff: respectingBackoff, capability: state)
+    if app?.selectedDestination == .channel, let channel {
+      await channel.refreshListing()
     }
   }
 
@@ -277,15 +292,7 @@ public final class RefreshCoordinator: ObservableObject {
   public func startTimer(executableProvider: @escaping @MainActor () -> URL?) {
     lastExecutableProvider = executableProvider
     stopTimer()
-    // A signed-out app must never even START the loop — every sweep it would
-    // run fails authentication. `attach()`'s `onSignedOut` handler stops an
-    // ALREADY-running loop the moment sign-out happens; this guard is what
-    // also keeps `ContentView`'s own launch `.task` (which calls this
-    // unconditionally) from starting one in the first place when the
-    // credential is already missing at launch. An explicit guard here, not
-    // just at every call site — `onSignedIn` (below) calls this too, and must
-    // not start a loop the app is not currently visible for.
-    guard account.state != .signedOut, isVisible, !processes.isTerminating else { return }
+    guard isVisible, !processes.isTerminating else { return }
     timerTask = Task { [weak self] in
       while !Task.isCancelled {
         guard let self else { return }
@@ -296,11 +303,6 @@ public final class RefreshCoordinator: ObservableObject {
     }
   }
 
-  /// Stops the timer; called whenever the window is no longer visible
-  /// (the app resigning active, or the main window minimizing) or the
-  /// user is signed out. No `NSWindow.occlusionState` observer exists, so
-  /// an occluded-but-not-minimized window (fully covered by another app)
-  /// does not stop this timer today.
   public func stopTimer() {
     timerTask?.cancel()
     timerTask = nil
@@ -314,6 +316,8 @@ public final class RefreshCoordinator: ObservableObject {
     agentConversations?.cancelLoads()
     inbox?.cancelLoads()
     artifacts?.cancelLoads()
+    channels?.cancelLoads()
+    channel?.setVisible(false)
   }
 
   /// Drops every cached list — the chat directory included, not just
@@ -327,6 +331,9 @@ public final class RefreshCoordinator: ObservableObject {
     agentConversations?.invalidate()
     inbox?.invalidate()
     artifacts?.invalidate()
+    channels?.invalidate()
+    channel?.invalidate()
+    if app?.selectedDestination == .channel { app?.selectedDestination = .chat }
     chat.invalidateWorkspace()
   }
 
@@ -377,27 +384,14 @@ public final class RefreshCoordinator: ObservableObject {
     // A sweep already queued when quitting began must not start either.
     guard !processes.isTerminating else { return }
     if reason == .workspaceChanged {
-      // Idempotent with the immediate drop in `attach()`'s handler — this
-      // covers a caller that invokes `refreshAll(reason: .workspaceChanged)`
-      // directly (as this file's own tests do) without going through
-      // `AccountModel.onWorkspaceChanged` first. Runs even while signed
-      // out (the guard below is next): dropping a cache is harmless, and
-      // sign-out itself routes through this same reason via
-      // `announceWorkspaceIfChanged(nil)`.
       invalidateCaches()
     }
-    // A signed-out sweep would just run six commands that all fail
-    // authentication — never actually reached in practice since
-    // `attach()`'s `onSignedOut` handler stops the timer and `startTimer`
-    // itself refuses to start one, but this is the backstop for any other
-    // caller of `refreshAll` (a `didBecomeActiveNotification`, say, that
-    // fires between sign-out and the window closing).
-    guard account.state != .signedOut else { return }
     onSweepForTesting?(reason)
     guard let executable else { return }
     lastExecutable = executable
 
     if reason == .mutation {
+      guard account.state != .signedOut else { return }
       // "a mutation triggers only the affected refreshes" — Library's
       // own counts and the suggestions a Library change can affect,
       // never the rail/agents/chats sweep.
@@ -407,6 +401,7 @@ public final class RefreshCoordinator: ObservableObject {
     }
 
     await account.refresh(executable: executable)
+    guard account.allowsContentRefresh else { return }
     let loadsAgents = AppModel.Destination.agents.isVisible(for: account.identity)
     var loads: [Task<Void, Never>] = [
       Task {
@@ -426,9 +421,9 @@ public final class RefreshCoordinator: ObservableObject {
     if loadsAgents {
       loads.append(Task { await self.agents.refreshSharingInFlight(executable: executable) })
     }
+    loads.append(Task { await self.refreshAgentSurfaces(respectingBackoff: reason == .timer) })
+    loads.append(Task { await self.refreshArtifacts(executable: executable) })
     for load in loads { await load.value }
-    await refreshAgentSurfaces(respectingBackoff: reason == .timer)
-    await refreshArtifacts(executable: executable)
   }
 
   private func refreshArtifacts(executable: URL) async {

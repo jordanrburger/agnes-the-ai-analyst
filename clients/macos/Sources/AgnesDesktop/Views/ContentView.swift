@@ -15,6 +15,8 @@ struct ContentView: View {
   @ObservedObject private var agentConversations: AgentConversationsModel
   @ObservedObject private var inbox: InboxModel
   @ObservedObject private var artifacts: ArtifactsModel
+  @ObservedObject private var channels: ChannelsModel
+  @ObservedObject private var channel: ChannelModel
   @StateObject private var coordinator: RefreshCoordinator
   /// The actual `NSWindow` hosting this view, captured via
   /// `WindowAccessor` below — never assumed from the window's `id`/title
@@ -35,6 +37,8 @@ struct ContentView: View {
     agentConversations = workspace.agentConversations
     inbox = workspace.inbox
     artifacts = workspace.artifacts
+    channels = workspace.channels
+    channel = workspace.channel
     // Spec 3.9: one coordinator owns every refresh trigger (foreground, the
     // visible timer, a mutation, a browser jump returning focus, a
     // workspace change) so no screen has to invent its own — see
@@ -44,22 +48,30 @@ struct ContentView: View {
         account: account, library: workspace.library, agents: workspace.agents,
         chats: workspace.chats, dashboard: workspace.dashboard, chat: chat, app: model,
         agentConversations: workspace.agentConversations, inbox: workspace.inbox,
-        artifacts: workspace.artifacts))
+        artifacts: workspace.artifacts, channels: workspace.channels, channel: workspace.channel))
   }
 
   var body: some View {
     HStack(spacing: 0) {
       RailView(
         app: model, chat: chat, account: account, coordinator: coordinator,
-        agentConversations: agentConversations, inbox: inbox, artifacts: artifacts)
+        agentConversations: agentConversations, inbox: inbox, artifacts: artifacts,
+        channels: channels, channel: channel)
       Divider().overlay(AgnesTheme.border)
 
       Group {
-        if account.state == .signedOut {
+        switch account.state {
+        case .signedOut:
           SignedOutView(account: account, executable: model.executableURL)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-        } else {
-          detail
+        case .rejected(let reason):
+          AccountRejectedView(account: account, reason: reason, executable: model.executableURL)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        case .unknown, .signedIn, .unavailable, .cliBroken:
+          VStack(spacing: 0) {
+            AccountStatusBanner(account: account, executable: model.executableURL)
+            detail
+          }
         }
       }
       .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -76,9 +88,12 @@ struct ContentView: View {
       agentConversations.onAuthenticationFailure = { error in account.handle(error) }
       inbox.onAuthenticationFailure = { error in account.handle(error) }
       artifacts.onAuthenticationFailure = { error in account.handle(error) }
+      channels.onAuthenticationFailure = { error in account.handle(error) }
+      channel.onAuthenticationFailure = { error in account.handle(error) }
       coordinator.attach()
       await model.bootstrap()
-      await account.bootstrap(executable: model.executableURL)
+      await account.bootstrap(
+        executable: model.executableURL, unavailableMessage: model.cliUnavailableReason)
       // Spec 3.9: "the desktop refreshes … when the app becomes active
       // again (foreground)" — this first pass covers the app's own launch,
       // which is not itself a `didBecomeActiveNotification`.
@@ -144,6 +159,8 @@ struct ContentView: View {
         agentConversations: agentConversations)
     case .artifacts:
       ArtifactsView(model: artifacts, app: model, account: account)
+    case .channel:
+      ChannelView(model: channel, app: model, account: account)
     }
   }
 }

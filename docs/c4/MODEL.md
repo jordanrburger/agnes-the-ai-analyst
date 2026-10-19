@@ -945,7 +945,7 @@ The one place that decides which corpus files, chunks, claims and aliases a call
 
 *Component · FastAPI*
 
-/api/v1/agents CRUD, scope grants and agent-PAT issuance, admin actions on others' agents, instructions, per-agent credentials, execution profile, unattended tool approvals, outbound webhooks, schedules, signed inbound triggers, voice settings, the agent panel's read model (what an owner, a recipient or an admin may see of an agent) and the remember tool, which with the owner's suggest action on a pending note stores explicit-capture memory signals and queues a direct improvement run. Management is owner-scoped and never accepts an agent PAT or a sandbox principal: creating, deleting and rescoping an agent and minting its PAT need an interactive session, while reads and some edits also accept the owner's user PAT. A memory write binds to the calling session, never the path id.
+/api/v1/agents CRUD, scope grants and agent-PAT issuance, admin actions on others' agents, instructions, per-agent credentials, execution profile, unattended tool approvals, outbound webhooks, schedules, signed inbound triggers, voice settings, pausing and resuming an agent (owner; a stored pause stops its schedules, runs, chat turns and brokered model calls), the agent tasks an unattended run keeps per subject (the task_continue and agent_task_list tools, the final delivery of post_to_conversation, and the owner's list, cancel and retry), the agent's contact list (owner consent that the agent may share what it worked on with a person who can run it) and the ask_contact tool, which asks one contact a question, puts the task to wait and yields the run, with the addressee's answer route (human credential only, the question's stored state decides between answer, late answer and ignored), the agent panel's read model (what an owner, a recipient or an admin may see of an agent) and the remember tool, which with the owner's suggest action on a pending note stores explicit-capture memory signals and queues a direct improvement run. Management is owner-scoped and never accepts an agent PAT or a sandbox principal: creating, deleting and rescoping an agent and minting its PAT need an interactive session, while reads and some edits also accept the owner's user PAT. A memory write binds to the calling session, never the path id.
 
 - Uses:
   - → `apiAgentAuthority` Agent authority and runs — Owner grants intersected with the declared scope; trigger verification [in-process]
@@ -1460,7 +1460,7 @@ Write-only PUT and DELETE plus presence-only GET for datasource credentials, the
 
 *Component · FastAPI*
 
-/api/me\* (onboarding and its milestones, stats, phone enrolment), the notification inbox, the Telegram link, browser loopback CLI login, the CLI wheel and install script, the Cowork bundle and setup tokens, headless MCP connect, /llms.txt, the workspace CLAUDE.md, welcome and managed prompts, the initial workspace template, the connector manifest, news (sanitized admin HTML), documentation, what's new and the bundled Agnes features pages. A template clone URL is SSRF-validated before git runs.
+/api/me\* (onboarding and its milestones, stats, phone enrolment), the notification inbox, the Telegram link, browser loopback CLI login, the CLI wheel and install script, the macOS app download (switch-gated, digest-qualified, baked into the image), the Cowork bundle and setup tokens, headless MCP connect, /llms.txt, the workspace CLAUDE.md, welcome and managed prompts, the initial workspace template, the connector manifest, news (sanitized admin HTML), documentation, what's new and the bundled Agnes features pages. A template clone URL is SSRF-validated before git runs.
 
 - Uses:
   - → `apiWorkspaceTemplates` Workspace templates and prompts — Initial workspace template and CLAUDE.md rendering [in-process]
@@ -1473,7 +1473,7 @@ Write-only PUT and DELETE plus presence-only GET for datasource credentials, the
   - ← `apiChatClient` Chat browser client — Telegram link during onboarding [HTTPS]
   - ← `cliAuth` Sign-in and tokens — Loopback login: /cli/auth/start and /cli/auth/exchange; /api/me [HTTPS]
   - ← `cliKnowledge` Knowledge, semantics and sources commands — Documentation and the connector manifest [HTTPS]
-  - ← `cliConverge` Init, update and hooks — Server-rendered CLAUDE.md, the initial workspace template, connector params, the CLI wheel [HTTPS]
+  - ← `cliConverge` Init, update and hooks — Server-rendered CLAUDE.md, the initial workspace template, connector params, the CLI wheel, the macOS app [HTTPS]
   - ← `cliAdminContent` Admin commands for content and observability — News and UI preview feedback [HTTPS]
   - ← `cliSupport` Status, diagnostics and issues — Notifications and what's new [HTTPS]
   - ← `spaCatalog` Catalog, connections and docs pages — MCP connect, personal connections and documentation [HTTPS]
@@ -2152,19 +2152,20 @@ Durable jobs: lane slots claim with claim_next (FOR UPDATE SKIP LOCKED, a fresh 
 
 *Component · Python*
 
-Handlers for agent_run (a durable agent run on the agent lane, registered only on a process with a live ChatManager) and agent-job-sweep (registered on every worker); support-sync retries of the support mirror; voice-call-post and voice-call-sweep summaries; wallet-reconcile and wallet-catalog-sync.
+Handlers for agent_run (a durable agent run on the agent lane, registered only on a process with a live ChatManager) and agent-job-sweep (registered on every worker); agent-notify-sweep, which sends the Slack direct message with a conversation title and link that an unattended agent post queued in the same transaction, from a claim-fenced outbox, retrying once and leaving a note in the conversation when the send fails or Slack is not set up; agent-task-sweep, which settles the agent tasks whose run ended (a confirmed failure is retried a bounded number of times, an unknown outcome never, a run stopped by a pause goes back to the queue without a failure), starts the next queued task of each agent in a new durable run created with its claim in one transaction, and reminds and then expires an unanswered agent question after working days in the addressee's time zone (the owner is told and the task continues without the answer); support-sync retries of the support mirror; voice-call-post and voice-call-sweep summaries; wallet-reconcile and wallet-catalog-sync.
 
 - Uses:
   - → `gwChatManager` ChatManager — Runs the agent turn on the live ChatManager [in-process]
   - → `apiNotify` Notifications and operator mirrors — Retries undelivered support reports and comments [in-process]
   - → `wkLlmClient` LLM extraction client — Voice-call summary [in-process]
   - → `apiWalletAccess` Paid access adapters — Reconciles purchased access [in-process]
-  - → `appState` App state — agent_job_protocol, agent_runs, wallet and voice call rows [SQL]
+  - → `appState` App state — agent_job_protocol, agent_runs, the agent notify outbox, agent tasks and questions, wallet and voice call rows [SQL]
   - → `evmChain` EVM chain (Base) — Reconciles purchases against the chain [JSON-RPC over HTTPS]
   - → `x402Network` x402 merchants and discovery — Refreshes the x402 discovery catalog [HTTPS]
   - → `apiWalletPayments` Agent wallet payments — Wallet reconcile, purchased-access notices and the x402 catalog sync [in-process]
   - → `apiVoice` Voice calls — Voice-call lifecycle, transcript and sweep [in-process]
   - → `gwAgentRuns` Agent runs — Agent job turns and the agent-job sweep [in-process]
+  - → `slack` Slack — Direct message with a conversation title and link for an unattended agent post [HTTPS]
 - Used by:
   - ← `apiWalletApi` Agent wallet API — Queues wallet-catalog-sync on demand [job queue]
   - ← `apiVoice` Voice calls — Queues the post-call summary and the sweep [job queue]
@@ -2958,7 +2959,7 @@ Users, groups, grants, table_registry, jobs, chat, knowledge, semantic models, a
   - ← `gwSlackBot` Slack bot — Slack binding codes and audit rows [SQL]
   - ← `gwVoice` Voice call endpoints — voice_calls rows [SQL]
   - ← `wkRuntime` Job runtime — claim_next, heartbeat, complete and fail on jobs; LISTEN agnes_jobs wakeup [SQL]
-  - ← `wkProductJobs` Agent, support, voice and wallet jobs — agent_job_protocol, agent_runs, wallet and voice call rows [SQL]
+  - ← `wkProductJobs` Agent, support, voice and wallet jobs — agent_job_protocol, agent_runs, the agent notify outbox, agent tasks and questions, wallet and voice call rows [SQL]
   - ← `wkPersonalAgent` Personal artifact agent — personal_agents, batches, intents, outbox, digest items, digests, the disposition log, missed reports, notes, rules, the spend ledger and mention and share notices [SQL]
   - ← `wkDeliveries` Outbound deliveries — Delivery outbox, watch channels and agent webhooks [SQL]
   - ← `wkProductEventsJobs` Product-event jobs — Claims, sends and prunes the outbox [SQL]
@@ -3202,10 +3203,10 @@ Commands over semantic models, the glossary, collections, the fact graph, in-app
 
 *Component · Python*
 
-agnes init, onboard, update, update-workspace and self-upgrade plus the client hook entry points: bootstrap an analyst workspace and re-converge it on every SessionStart (CLI upgrade, workspace template, hooks, status line, slash commands, marketplace, pull) under a single-instance lock. Every step is best-effort and every hook ends with '; true'; the update and push hooks run detached, the SessionStart status-line hook runs synchronously to report the previous run's problems, and third-party hooks are left untouched.
+agnes init, onboard, update, update-workspace, self-upgrade and desktop download (the macOS app, checksum-verified before it is saved) plus the client hook entry points: bootstrap an analyst workspace and re-converge it on every SessionStart (CLI upgrade, workspace template, hooks, status line, slash commands, marketplace, pull) under a single-instance lock. Every step is best-effort and every hook ends with '; true'; the update and push hooks run detached, the SessionStart status-line hook runs synchronously to report the previous run's problems, and third-party hooks are left untouched.
 
 - Uses:
-  - → `apiOnboarding` Onboarding and self-service API — Server-rendered CLAUDE.md, the initial workspace template, connector params, the CLI wheel [HTTPS]
+  - → `apiOnboarding` Onboarding and self-service API — Server-rendered CLAUDE.md, the initial workspace template, connector params, the CLI wheel, the macOS app [HTTPS]
   - → `claudeCode` Claude Code workspace — Workspace hooks, status line, slash commands and the CLAUDE.md profile block [File]
   - → `codex` Codex workspace — Re-converges the Codex workspace configuration [File]
   - → `cliPull` Pull and distribution sync — Runs the data pull step [in-process]
@@ -3438,7 +3439,7 @@ The second agent client the CLI converges: config.toml with Agnes's MCP entry an
 - **Hugging Face Hub** — `huggingFaceHub`: Model weights for the self-hosted embedder when the configured model is not baked into the image, and Docling's layout models on the -rich image. Linked to: `agnes`.
 - **Python package index** — `packageIndex`: PyPI or an internal mirror: uv resolves the agnes CLI's dependencies on install and self-upgrade, and the server fetches the pinned keboola-mcp-server for Keboola MCP tools. Linked to: `agnes`, `apiMcpConnector`, `cli`, `cliConverge`, `workstation`.
 - **Upstream MCP servers** — `externalMcpServers`: Admin-registered remote or stdio MCP servers whose tools Agnes materializes or passes through, and paid MCP endpoints. Linked to: `agnes`, `apiMcpConnector`, `apiWalletAccess`.
-- **Slack** — `slack`: Events over HTTP or Socket Mode, threaded replies and artifact watch digests. Linked to: `agnes`, `gwSlackBot`, `wkDeliveries`.
+- **Slack** — `slack`: Events over HTTP or Socket Mode, threaded replies and artifact watch digests. Linked to: `agnes`, `gwSlackBot`, `wkDeliveries`, `wkProductJobs`.
 - **Telegram** — `telegram`: Bot API: verification codes, notifications and watch digests. Linked to: `agnes`, `telegramBot`, `wkDeliveries`.
 - **Twilio** — `twilio`: Phone calls: signed webhooks and media streams in, enrolment calls out. Linked to: `agnes`, `apiVoice`, `gwVoice`.
 - **SMTP relay** — `smtpRelay`: Magic links, invites and mention, expiry and grant emails. Linked to: `agnes`, `apiArtifactsSharing`, `apiAuthProviders`, `apiWalletPayments`, `wkDeliveries`.

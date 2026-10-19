@@ -97,7 +97,11 @@ struct ChatComposerView: View {
         .foregroundStyle(AgnesTheme.text)
         .lineLimit(1...8)
         .focused($isEditorFocused)
-        .onSubmit { Task { await model.send() } }
+        .onKeyPress(.return, phases: .down) { press in
+          ComposerReturnKey.handle(press) {
+            Task { await model.send() }
+          }
+        }
         .frame(minHeight: AgnesTheme.sendButtonSize, alignment: .center)
 
       sendOrStopButton
@@ -142,7 +146,7 @@ struct ChatComposerView: View {
       .keyboardShortcut(.return, modifiers: .command)
       .disabled(!model.canSend)
       .opacity(model.canSend ? 1 : 0.45)
-      .help(model.sendBlockedReason ?? "\(Vocabulary.chatSend) (\u{2318}\u{21A9})")
+      .help(model.sendBlockedReason ?? "\(Vocabulary.chatSend) (\u{21A9})")
       .accessibilityLabel(Vocabulary.chatSend)
     }
   }

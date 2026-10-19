@@ -36,6 +36,7 @@ export const BootstrapSchema = z.object({
       section_tabs: z.array(SectionTabSchema).optional(),
       detail_back: z.object({ href: z.string(), label: z.string() }).optional(),
       stylesheets: z.array(z.string()).optional(),
+      app_screen: z.boolean().optional(),
     }),
   ),
   chat_return: z.object({ href: z.string(), label: z.string() }).optional(),

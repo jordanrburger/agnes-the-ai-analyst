@@ -51,6 +51,7 @@ final class AppModel: ObservableObject {
     case agents
     case inbox
     case artifacts
+    case channel
 
     var id: String { rawValue }
 
@@ -63,6 +64,7 @@ final class AppModel: ObservableObject {
       case .agents: Vocabulary.railAgents
       case .inbox: Vocabulary.railInbox
       case .artifacts: Vocabulary.railArtifacts
+      case .channel: Vocabulary.railChannelsHeading
       }
     }
 
@@ -74,6 +76,7 @@ final class AppModel: ObservableObject {
       case .agents: "cpu"
       case .inbox: "bell"
       case .artifacts: RailLayout.artifactsSymbol
+      case .channel: "number"
       }
     }
 
@@ -85,6 +88,7 @@ final class AppModel: ObservableObject {
       case .agents: identity?.features.state(.canAgentProfiles) == .on
       case .inbox: identity?.features.state(.canNotifications) == .on
       case .artifacts: identity?.features.state(.canArtifacts) == .on
+      case .channel: identity?.features.state(.canChatChannels) != .off
       case .chat, .chats: identity?.features.state(.canChat) != .off
       case .library: true
       }
@@ -318,6 +322,11 @@ final class AppModel: ObservableObject {
   }
 
   var resolvedExecutablePath: String? { executableURL?.path }
+
+  var cliUnavailableReason: String? {
+    guard case .unavailable(let message) = cliStatus else { return nil }
+    return message
+  }
 
   var cliVersion: String? {
     guard case .ready(let version) = cliStatus else { return nil }
@@ -698,10 +707,9 @@ final class AppModel: ObservableObject {
     await runTask?.value
   }
 
-  private func resolveExecutable() -> URL? {
-    let preferred = preferredExecutablePath.trimmingCharacters(in: .whitespacesAndNewlines)
-    let resolved = ExecutableLocator.locate(preferredPath: preferred.isEmpty ? nil : preferred)
-    executableURL = resolved
+  private func resolveExecutable() -> Result<URL, ExecutableLocationError> {
+    let resolved = ExecutableLocator.resolve(preferredPath: preferredExecutablePath)
+    executableURL = try? resolved.get()
     return resolved
   }
 
@@ -722,9 +730,11 @@ final class AppModel: ObservableObject {
 
   private func resolveAndVerifyExecutable() async -> URL? {
     guard !isTerminating else { return nil }
-    guard let executable = resolveExecutable() else {
-      let message = "Agnes CLI was not found. Choose its executable in Settings."
-      cliStatus = .unavailable(message)
+    let executable: URL
+    switch resolveExecutable() {
+    case .success(let url): executable = url
+    case .failure(let error):
+      cliStatus = .unavailable(error.message)
       return nil
     }
 

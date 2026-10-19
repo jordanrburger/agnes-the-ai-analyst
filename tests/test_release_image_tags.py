@@ -224,9 +224,9 @@ class TestTheRetryCannotLaunderARealFailure:
         assert first.get("continue-on-error") is True, (
             "without continue-on-error the job dies on the first attempt and the retry never runs"
         )
-        assert retry["if"].strip() == "steps.push.outcome == 'failure'", (
-            "the retry must fire ONLY after a failure — an unconditional second push "
-            "doubles every build's registry traffic"
+        assert retry["if"].strip() == ("steps.push.outcome == 'failure' && !startsWith(github.ref, 'refs/tags/v')"), (
+            "the retry must fire ONLY after a failure, and never for a version image: the "
+            "first push may have landed, and a second one could re-point the immutable tag"
         )
         assert "continue-on-error" not in retry, "a failing retry must fail the job"
 

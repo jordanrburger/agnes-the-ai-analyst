@@ -328,10 +328,11 @@ def require_agent_runtime_principal(
 
 
 def refuse_paused_agent(agent: dict | None, caller_id: Any = None) -> None:
-    from app.auth.run_identity import agent_owner_paused
+    from app.auth.run_identity import agent_run_block
 
-    if agent_owner_paused(agent, caller_id):
-        raise HTTPException(status_code=403, detail={"code": "agent_owner_deactivated"})
+    block = agent_run_block(agent, caller_id)
+    if block:
+        raise HTTPException(status_code=403, detail={"code": block})
 
 
 def _is_agent_not_found(exc: HTTPException) -> bool:

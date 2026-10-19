@@ -20,7 +20,7 @@ const base: AgentPanel = {
   description: null,
   owner_name: 'Dana Novak',
   can_manage: true,
-  builder_path: '/agents?open=a1',
+  builder_path: '/agents/build?open=a1',
   personal_settings_path: null,
   reach: null,
   channels: [{ id: 'c1', name: 'E2E cloud costs' }],
@@ -126,7 +126,7 @@ afterEach(() => {
   document.body.innerHTML = ''
 })
 
-const builderLink = () => document.querySelector('a[href="/agents?open=a1"]')
+const builderLink = () => document.querySelector('a[href="/agents/build?open=a1"]')
 
 describe('AgentPanelIsland', () => {
   it('shows the owner the builder link and their own channels', async () => {

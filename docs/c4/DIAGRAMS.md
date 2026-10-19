@@ -2656,12 +2656,13 @@ flowchart LR
   e_wkProductJobs -->|"Retries undelivered support reports and comments [in-process]"| e_apiNotify
   e_wkProductJobs -->|"Voice-call summary [in-process]"| e_wkLlmClient
   e_wkProductJobs -->|"Reconciles purchased access [in-process]"| e_apiWalletAccess
-  e_wkProductJobs -->|"agent_job_protocol, agent_runs, wallet and voice call rows [SQL]"| e_appState
+  e_wkProductJobs -->|"agent_job_protocol, agent_runs, the agent notify outbox, agent tasks and…"| e_appState
   e_wkProductJobs -->|"Reconciles purchases against the chain [JSON-RPC over HTTPS]"| e_evmChain
   e_wkProductJobs -->|"Refreshes the x402 discovery catalog [HTTPS]"| e_x402Network
   e_wkProductJobs -->|"Wallet reconcile, purchased-access notices and the x402 catalog sync…"| e_apiWalletPayments
   e_wkProductJobs -->|"Voice-call lifecycle, transcript and sweep [in-process]"| e_apiVoice
   e_wkProductJobs -->|"Agent job turns and the agent-job sweep [in-process]"| e_gwAgentRuns
+  e_wkProductJobs -->|"Direct message with a conversation title and link for an unattended agent post…"| e_slack
   e_wkPersonalAgent -->|"Wake tool loop on Claude with SDK retries off [HTTPS]"| e_anthropic
   e_wkPersonalAgent -->|"Wake tool loop on Claude on Vertex with application default credentials [HTTPS]"| e_vertex
   e_wkPersonalAgent -->|"One trace per wake model call [in-process]"| e_apiLlmObservability

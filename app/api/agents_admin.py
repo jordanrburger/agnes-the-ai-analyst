@@ -32,7 +32,13 @@ from sqlalchemy import exc as sa_exc
 from starlette.concurrency import run_in_threadpool
 
 from app.agent_templates import BUILTIN_PREFIX
-from app.agents_model import build_agent_card, may_manage_agent, shared_via_by_agent, sharing_summaries
+from app.agents_model import (
+    build_agent_card,
+    is_admin_manageable_system_agent,
+    may_manage_agent,
+    shared_via_by_agent,
+    sharing_summaries,
+)
 from app.api.agent_templates import AgentTemplateItem
 from app.auth.access import _allowed_ids_for_user, is_user_admin, require_agent_profiles_enabled
 from app.auth.dependencies import _get_db, require_session_or_user_pat, require_session_token
@@ -59,6 +65,7 @@ from src.repositories import (
     agent_connection_sign_ins_repo,
     agent_credentials_repo,
     agent_execution_profiles_repo,
+    agent_pauses_repo,
     agent_runs_repo,
     agent_schedules_repo,
     agent_triggers_repo,
@@ -73,6 +80,7 @@ from src.repositories import (
     use_pg,
     users_repo,
 )
+from src.request_memo import memoized, prime, request_memo, request_memo_scope
 from src.sharepoint_access.disclosure import agent_sharepoint_collections, agent_sharepoint_collections_for
 from src.sharepoint_access.manifest import readable_agent_memories, reader_scopes
 from src.sharepoint_access.scope import read_scope_for_request
@@ -433,6 +441,7 @@ def _serialize(
     sharepoint_collections_by_agent: dict[str, list[dict[str, str]]] | None = None,
     with_toolset: bool = True,
     personal_modes: dict[str, str] | None = None,
+    caller_is_admin: bool | None = None,
 ) -> dict[str, Any]:
     """Wire shape for one agent row.
 
@@ -459,6 +468,13 @@ def _serialize(
     builder's own `_agent_out`, which computed `mine` unconditionally.
     """
     from app.api.agents_builder_shared import _decode, _hydrate_builder_axes
+
+    admin_cache: list[bool] = [] if caller_is_admin is None else [caller_is_admin]
+
+    def caller_admin() -> bool:
+        if not admin_cache:
+            admin_cache.append(is_user_admin(uid))
+        return admin_cache[0]
 
     out = dict(row)
     for key in ("created_at", "updated_at", "deleted_at"):
@@ -530,7 +546,7 @@ def _serialize(
     # own runs bind the grantee's identity, so the owner's slice is of no
     # operational use to them either; they get an empty list, never a 404.
     owner_id_for_disclosure = row.get("owner_user_id")
-    disclose = uid is not None and (uid == owner_id_for_disclosure or is_user_admin(uid))
+    disclose = uid is not None and (uid == owner_id_for_disclosure or caller_admin())
     policied = _policied_tables_disclosure(knowledge, owner_id_for_disclosure) if disclose else []
     out["policied_tables"] = policied
     out["policied_tables_in_scope"] = [t["table_id"] for t in policied]
@@ -588,7 +604,7 @@ def _serialize(
             # substitution would break that management path for no runtime
             # benefit, since this row is never resolved through
             # `get_runnable_by_slug` in the first place.
-            if not may_manage_agent(row, uid=uid, is_admin=is_user_admin(uid)):
+            if not may_manage_agent(row, uid=uid, is_admin=caller_admin()):
                 out["owner_slug"] = row.get("slug")
                 out["slug"] = out["id"]
     if uid is not None and auth is not None:
@@ -605,7 +621,7 @@ def _serialize(
                 shared_via = shared_via_by_agent(uid)
             shared = shared_via.get(str(out["id"]))
         out["card"] = build_agent_card(out, auth, shared)
-    if uid is not None and not (uid == row.get("owner_user_id") or is_user_admin(uid)):
+    if uid is not None and not (uid == row.get("owner_user_id") or caller_admin()):
         # A recipient reads what the agent does through `/reach`, which names
         # only what they could see themselves. The raw attachment ids would
         # tell them what exists on the instance, so they are not sent. The
@@ -865,7 +881,7 @@ def _load_agent(
     reads (unaffected by this flag), a grantee 404s exactly like
     `require_owner=True` would, existence never leaked.
     """
-    row = agents_repo().get_by_id(agent_id)
+    row = memoized(("agent_row", agent_id), lambda: agents_repo().get_by_id(agent_id))
     if not row or row.get("deleted_at") is not None:
         raise _err(404, "agent_not_found", "Agent not found")
     is_owner = row["owner_user_id"] == user["id"]
@@ -1037,7 +1053,7 @@ async def create_agent(
     return _serialize(row, uid=user["id"], auth=build_auth_context(user, conn=conn))  # type: ignore[arg-type]
 
 
-@router.get("")
+@router.get("", dependencies=[Depends(request_memo_scope)])
 def list_agents(
     user: dict = Depends(require_session_or_user_pat(allow_stack_surface=True)),
     runnable: bool = Query(
@@ -1046,6 +1062,14 @@ def list_agents(
             "When true, the response is scoped to exactly the agents the caller may "
             "start a session against (owned, or shared via a ResourceType.AGENT grant) "
             "— the data source for a runtime agent picker (e.g. `agnes chat`)."
+        ),
+    ),
+    view: Literal["full", "picker"] = Query(
+        "full",
+        description=(
+            "`picker` returns only what an agent picker shows (id, slug, name, role, greeting, status, "
+            "monogram, ownership) for the same owned-or-granted agents, without the card, counts, "
+            "toolset or sharing detail. It always lists runnable agents."
         ),
     ),
 ):
@@ -1063,6 +1087,8 @@ def list_agents(
     second time, so the two cannot drift apart later (e.g. a per-agent
     runtime precondition added down the line).
     """
+    if view == "picker":
+        return {"data": _agent_picker_rows(user), "has_more": False, "next_cursor": None}
     return {
         "data": _agent_rows(user, runnable=runnable),
         "has_more": False,
@@ -1071,21 +1097,83 @@ def list_agents(
 
 
 def _agent_rows(user: dict, *, runnable: bool = False) -> list[dict[str, Any]]:
+    with request_memo():
+        return _agent_rows_in_request(user, runnable)
+
+
+def _owned_and_granted_rows(uid: str) -> tuple[list[dict[str, Any]], set[str]]:
     from app.api.agents_builder_shared import _granted_agent_ids
 
     repo = agents_repo()
-    uid = user["id"]
     rows: list[dict[str, Any]] = list(repo.list_for_user(uid))
     seen = {r["id"] for r in rows}
-    for agent_id in _granted_agent_ids(uid):
-        if agent_id in seen:
-            continue
-        row = repo.get_by_id(agent_id)
+    granted_for_caller = _granted_agent_ids(uid)
+    granted_rows = repo.get_by_ids([a for a in granted_for_caller if a not in seen])
+    for agent_id in granted_for_caller:
+        row = granted_rows.get(agent_id)
         if row and row.get("deleted_at") is None:
             rows.append(row)
             seen.add(agent_id)
+    return rows, granted_for_caller
+
+
+def _agent_picker_rows(user: dict) -> list[dict[str, Any]]:
+    with request_memo():
+        uid = user["id"]
+        rows, granted_for_caller = _owned_and_granted_rows(uid)
+        rows = [r for r in rows if r.get("owner_user_id") == uid or r["id"] in granted_for_caller]
+        shared = [r for r in rows if r.get("owner_user_id") != uid]
+        owner_ids = sorted({r["owner_user_id"] for r in shared if r.get("owner_user_id")})
+        owner_names = users_repo().get_info_by_ids(owner_ids) if owner_ids else {}
+        shared_via = shared_via_by_agent(uid, with_writers=False) if shared else {}
+        voice_enabled_ids = _voice_enabled_agent_ids() if rows else set()
+        data = []
+        for r in rows:
+            mine = r.get("owner_user_id") == uid
+            item: dict[str, Any] = {
+                "id": r["id"],
+                "slug": r.get("slug"),
+                "name": r.get("name"),
+                "role": r.get("role"),
+                "greeting": r.get("greeting"),
+                "status": r.get("status"),
+                "is_default": bool(r.get("is_default")),
+                "mine": mine,
+                "initials": agent_initials(r.get("name") or ""),
+                "voice_enabled": str(r["id"]) in voice_enabled_ids,
+            }
+            if not mine:
+                info = owner_names.get(r.get("owner_user_id")) or {}
+                owner_name = (info.get("name") or info.get("email")) if info else None
+                via = shared_via.get(str(r["id"])) or {}
+                item["owner_name"] = owner_name
+                item["owner_active"] = info.get("active") is not False if info else True
+                item["card"] = {
+                    "ownership": {
+                        "kind": "shared",
+                        "owner_name": owner_name,
+                        "owner_active": item["owner_active"],
+                        "via_groups": [{"id": v["id"], "name": v["name"]} for v in via.get("via_groups") or []],
+                        "via_everyone": bool(via.get("via_everyone")),
+                    }
+                }
+                if not may_manage_agent(
+                    r, uid=uid, is_admin=is_admin_manageable_system_agent(r) and is_user_admin(uid)
+                ):
+                    item["owner_slug"] = r.get("slug")
+                    item["slug"] = r["id"]
+            else:
+                item["card"] = {"ownership": {"kind": "default" if r.get("is_default") else "mine", "owner_name": None}}
+            data.append(item)
+        return data
+
+
+def _agent_rows_in_request(user: dict, runnable: bool) -> list[dict[str, Any]]:
+    repo = agents_repo()
+    uid = user["id"]
+    rows, granted_for_caller = _owned_and_granted_rows(uid)
     if runnable:
-        rows = [r for r in rows if repo.get_runnable_by_slug(uid, r["id"]) is not None]
+        rows = [r for r in rows if r.get("owner_user_id") == uid or r["id"] in granted_for_caller]
     # ONE scope read for the whole page — `_serialize` hydrates an empty
     # knowledge/plugins declaration from `agent_scope`, and per-agent reads
     # would turn this listing into an N+1 (mirrors the retired `/agents`
@@ -1115,6 +1203,10 @@ def _agent_rows(user: dict, *, runnable: bool = False) -> list[dict[str, Any]]:
     auth = build_auth_context(user)
     modes_by_agent = _sign_in_modes_by_agent([r["id"] for r in rows])
     policies_by_agent = _action_policies_by_agent([r["id"] for r in rows])
+    for r in rows:
+        prime(("agent_row", r["id"]), r)
+        prime(("sign_in_modes", r["id"]), modes_by_agent.get(r["id"], {}))
+        prime(("action_policy", r["id"]), policies_by_agent.get(r["id"], {}))
     # ONE grant resolution for every shared card's "via <group>" line.
     shared_via = shared_via_by_agent(uid) if any(r.get("owner_user_id") != uid for r in rows) else {}
     caller_is_admin = is_user_admin(uid)
@@ -1139,6 +1231,7 @@ def _agent_rows(user: dict, *, runnable: bool = False) -> list[dict[str, Any]]:
             voice_enabled_ids=voice_enabled_ids,
             sharepoint_collections_by_agent=sharepoint_by_agent,
             with_toolset=False,
+            caller_is_admin=caller_is_admin,
         )
         for r in rows
     ]
@@ -1450,9 +1543,8 @@ def list_agent_action_tools(
         raise RequiresPostgresBackend("agent action policies")
     agent = _load_agent(agent_id, user, conn, require_owner=True)
     from app.api.agent_tool_approvals import _reachable_passthrough_tools
-    from src.wallet.access_classify import without_purchased
-
     from app.api.mcp_policy import uses_personal_login
+    from src.wallet.access_classify import without_purchased
 
     sources = {s["id"]: s for s in without_purchased(mcp_sources_repo().list_all(enabled_only=True))}
     tools = []
@@ -2118,6 +2210,11 @@ def _cascade_delete_agent_resources(agent_id: str) -> None:
     # Postgres-only and never held anything on a DuckDB instance.
     try:
         agent_execution_profiles_repo().delete_for_agent(agent_id)
+    except RequiresPostgresBackend:
+        pass
+
+    try:
+        agent_pauses_repo().delete_for_agent(agent_id)
     except RequiresPostgresBackend:
         pass
 

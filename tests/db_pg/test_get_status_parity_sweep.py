@@ -313,16 +313,16 @@ _PG_ONLY_ROUTE_EXEMPTIONS: dict[str, str] = {
         "artifacts_repo() is PG-only (0169_usage_telemetry_state, A3 ratchet); see src/repositories/artifacts_pg.py"
     ),
     "GET /api/admin/product-events/status": (
-        "product_events_repo() is PG-only (0356_product_events, A3 ratchet); see src/repositories/product_events_pg.py"
+        "product_events_repo() is PG-only (0360_product_events, A3 ratchet); see src/repositories/product_events_pg.py"
     ),
     "GET /api/admin/product-events/export": (
-        "product_events_repo() is PG-only (0356_product_events, A3 ratchet); see src/repositories/product_events_pg.py"
+        "product_events_repo() is PG-only (0360_product_events, A3 ratchet); see src/repositories/product_events_pg.py"
     ),
     "GET /api/admin/product-events/auth-header": (
-        "product_events_repo() is PG-only (0356_product_events, A3 ratchet); see src/repositories/product_events_pg.py"
+        "product_events_repo() is PG-only (0360_product_events, A3 ratchet); see src/repositories/product_events_pg.py"
     ),
     "GET /api/admin/product-events/endpoint-secret": (
-        "product_events_repo() is PG-only (0356_product_events, A3 ratchet); see src/repositories/product_events_pg.py"
+        "product_events_repo() is PG-only (0360_product_events, A3 ratchet); see src/repositories/product_events_pg.py"
     ),
     "GET /api/admin/wallet/secrets": (
         "wallet_repo() is PG-only (0185_agent_wallet, A3 ratchet); see src/repositories/wallet_pg.py"

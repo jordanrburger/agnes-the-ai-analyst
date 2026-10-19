@@ -39,7 +39,7 @@ def _predicate_src() -> str:
     sliced as one range, because everything between them builds DOM."""
     js = _read(CHAT_JS)
     src = ""
-    for name in ("const _SOURCES_OPEN_RE", "const _NEXT_ACTIONS_OPEN_RE"):
+    for name in ("const _SOURCES_OPEN_RE", "const _NEXT_ACTIONS_OPEN_RE", "const _RUN_REPORT_OPEN_RE"):
         i = js.index(name)
         src += js[i : js.index("\n", i) + 1]
     i = js.index("function _inWithheldTrailer")

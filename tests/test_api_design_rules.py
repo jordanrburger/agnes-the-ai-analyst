@@ -333,6 +333,7 @@ _CREATOR_POST_ALLOWLIST = frozenset(
         # re-renders HTML (200), not a JSON resource create. The GET on the same
         # path renders the confirmation form (security audit F2 CSRF fix).
         "/slack/bind",
+        "/api/v1/agents/{agent_id}/pause",
     }
 )
 

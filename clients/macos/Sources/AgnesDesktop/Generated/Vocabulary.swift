@@ -20,10 +20,11 @@ public enum Vocabulary {
     public static let artifactWatches = "/me/artifact-watches"
     public static let artifacts = "/artifacts"
     public static let artifactsNew = "/artifacts?new=1"
-    public static let buildAgentTemplate = "/skills?type=agent"
     public static let buildPlugin = "/skills?type=plugin"
     public static let buildSkill = "/skills?type=skill"
     public static let changePassword = "/auth/password/change"
+    public static let channels = "/channels"
+    public static let channelsNew = "/channels/new"
     public static let connections = "/me/connections"
     public static let documentation = "/documentation"
     public static let featuresWhatsNew = "/features/whats-new"
@@ -95,7 +96,6 @@ public enum Vocabulary {
   public static let libraryUploadFile = "Upload a file"
   public static let libraryBuildSkill = "Build a skill"
   public static let libraryBuildPlugin = "Build a plugin"
-  public static let libraryBuildAgentTemplate = "Build an agent template"
   public static let libraryColumnName = "Name"
   public static let libraryColumnOwner = "Owner"
   public static let libraryColumnSharing = "Sharing"
@@ -207,6 +207,115 @@ public enum Vocabulary {
   public static let chatOriginData = "data gap"
   public static let chatOriginJudgment = "own judgment"
   public static let chatOriginUnstated = "origin not stated"
+  public static let railChannelsHeading = "Channels"
+  public static let railNewChannel = "New channel"
+  public static func railChannelWithAgent(agent: CustomStringConvertible) -> String {
+    "with \(agent)"
+  }
+  public static let railChannelPaused = "paused"
+  public static let railChannelHidden = "hidden"
+  public static let railChannelAgentPaused = "agent paused"
+  public static func railChannelHistoryHidden(name: CustomStringConvertible) -> String {
+    "\(name), history hidden"
+  }
+  public static let railChannelMentioned = "you were mentioned"
+  public static let railChannelUnread = "unread messages"
+  public static let channelsViewLabel = "Channel"
+  public static func channelsWithAgent(agent: CustomStringConvertible) -> String {
+    "Channel with \(agent)"
+  }
+  public static let channelsTeamTopics = "Team topics"
+  public static let channelsNewTopicPlaceholder = "New team topic"
+  public static let channelsStart = "Start"
+  public static let channelsDoneTopics = "Done team topics"
+  public static let channelsNoDoneTopics = "No done team topics."
+  public static let channelsNoTopics = "No team topics yet. Start one in the Team topics list to begin talking with your team."
+  public static let channelsMarkDone = "Mark done"
+  public static let channelsMarkDoneTitle = "Mark this team topic done?"
+  public static let channelsMarkDoneMessage = "It is marked done for everyone in the channel. Anyone can reopen it later."
+  public static let channelsWriteMessage = "Write a message"
+  public static let channelsTopicDonePlaceholder = "This team topic is done. Reopen it to post."
+  public static let channelsArchivedPlaceholder = "This channel is archived."
+  public static func channelsAskHint(agent: CustomStringConvertible) -> String {
+    "Type @ to ask \(agent) or to mention a teammate."
+  }
+  public static let channelsMentionHint = "Type @ to mention a teammate."
+  public static func channelsWorking(who: CustomStringConvertible, agent: CustomStringConvertible) -> String {
+    "\(who) asked \(agent). It is working on an answer and will post it here when it is finished."
+  }
+  public static let channelsYou = "You"
+  public static let channelsSomeone = "Someone"
+  public static let channelsAMember = "A member"
+  public static func channelsPostedBut(reason: CustomStringConvertible) -> String {
+    "Your message was posted. \(reason)"
+  }
+  public static let channelsSendFailed = "The message could not be sent. Try again."
+  public static let channelsStartFailed = "Could not start the team topic. Try again."
+  public static let channelsChangeFailed = "Could not change the team topic. Try again."
+  public static let channelsStopFailed = "The agent could not be stopped. Try again."
+  public static let channelsEarlierFailed = "Could not load earlier messages. Try again."
+  public static let channelsDoneTopicsFailed = "Could not load done team topics. Try again."
+  public static let channelsAskAnswering = "The agent is answering in this team topic."
+  public static let channelsAskTopicDone = "This team topic is done."
+  public static let channelsAskPausedScope = "The agent is paused: a member lost access to part of this channel's data."
+  public static let channelsAskPausedSealed = "The agent is paused: a restriction was added to the channel's data."
+  public static let channelsAskUnavailable = "You cannot ask the agent right now."
+  public static let channelsStatusSealed = "A restriction was added to data this channel uses. Its history is hidden from everyone and the agent is paused."
+  public static let channelsStatusBlocked = "A member lost access to part of this channel's data, so the agent is paused for everyone."
+  public static let channelsReasonChannelNotFound = "This channel does not exist, or you are not a member of it."
+  public static let channelsReasonThreadNotFound = "This team topic does not exist, or you can no longer open it."
+  public static let channelsReasonNotAMember = "You are not a member of this channel."
+  public static let channelsReasonScopeNotShared = "A member lost access to part of this channel's data, and so did you, so it is closed to you until that is fixed."
+  public static let channelsReasonSealed = "A restriction was added to data this channel uses, so its history is hidden from everyone."
+  public static let channelsReasonChatAccessDenied = "You no longer have chat access."
+  public static let channelsReasonDisabled = "Channels are switched off on this instance."
+  public static let channelsReasonArchived = "This channel is archived and read-only."
+  public static let channelsReasonAgentUnavailable = "The agent of this channel is not available."
+  public static let channelsReasonAgentNotAllowed = "The agent's owner does not allow it in channels."
+  public static let channelsReasonMentionRequiresAccess = "Only people who may run this agent can ask it. Ask its owner for access."
+  public static let channelsReasonTurnRunning = "The agent is answering in this team topic. Mark it done when it has finished."
+  public static let channelsReasonThreadLimit = "This channel already has the most open team topics allowed. Mark one done first."
+  public static let channelsReasonThreadBusy = "The agent is answering another question in this team topic. Ask again when it has finished."
+  public static let channelsReasonConcurrencyCap = "You have too many agent runs going at once. Try again when one finishes."
+  public static let channelsReasonChatDisabled = "This server cannot run agents right now."
+  public static let channelsReasonMessageTooLong = "That message is too long."
+  public static let channelsReasonGeneric = "Something went wrong. Try again."
+  public static let channelsCauseScopeNotShared = "a member lost access to part of the data"
+  public static let channelsCauseSealed = "a restriction was added to the data"
+  public static let channelsCauseLeaseExpired = "it took too long"
+  public static let channelsCauseStopped = "someone stopped it"
+  public static let channelsCauseMemberRemoved = "the person who asked left the channel"
+  public static let channelsCauseAgentNotAllowed = "the agent's owner withdrew permission"
+  public static let channelsCauseArchived = "the channel was archived"
+  public static let channelsCauseContextChanged = "the rules for the channel's data changed while it was working"
+  public static let channelsCauseAgentUnavailable = "the agent became unavailable"
+  public static let channelsNoteWithheld = "The agent's answer was withheld"
+  public static let channelsNoteFailed = "The agent could not finish its answer"
+  public static let channelsNoteCancelled = "The agent's answer was cancelled"
+  public static let channelsNoteRefused = "The agent's answer was not published"
+  public static let channelsNoteNotPublished = "The agent's answer was not published."
+  public static func channelsNoteWithCause(lead: CustomStringConvertible, why: CustomStringConvertible) -> String {
+    "\(lead): \(why)."
+  }
+  public static func channelsNoteLead(lead: CustomStringConvertible) -> String {
+    "\(lead)."
+  }
+  public static let channelsMembersTitle = "People in this channel"
+  public static func channelsMembersAccessibility(names: CustomStringConvertible) -> String {
+    "People in this channel: \(names)"
+  }
+  public static func channelsPeopleCount(count: CustomStringConvertible) -> String {
+    "\(count) people"
+  }
+  public static let channelsOnlyYou = "Only you so far"
+  public static func channelsYouNamed(name: CustomStringConvertible) -> String {
+    "You (\(name))"
+  }
+  public static let channelsMemberFallback = "Member"
+  public static let channelsMentionNobody = "Nobody here matches."
+  public static let channelsKindAgent = "Agent"
+  public static let channelsKindPerson = "Person"
+  public static let channelsLoadFailed = "Could not load this channel. Try again."
 
   public static let railAdminTag = "Admin"
   public static let desktopAgentsLede = "An agent is a narrower version of the chat in your sidebar: one role, only the data you give it, only the tools you enable — and never more than you can reach yourself. Build one here and try it in Preview before you mark it ready."
@@ -214,7 +323,7 @@ public enum Vocabulary {
   public static let desktopSettingsHeading = "Desktop settings"
   public static let desktopSettingsLede = "Connect the desktop app to the Agnes CLI already configured on this Mac."
   public static let desktopCliLabel = "Agnes CLI"
-  public static let desktopCliPathHint = "Leave the path empty to search the standard shell locations automatically."
+  public static let desktopCliPathHint = "Leave the path empty to use the Agnes CLI that comes with the app, or the one found in the standard shell locations."
   public static let desktopCliPathPlaceholder = "Auto-detect Agnes CLI"
   public static let desktopCliChoose = "Choose…"
   public static let desktopCliCheckAgain = "Check again"
@@ -342,6 +451,16 @@ public enum Vocabulary {
   public static let desktopAccountOfflineCachedToken = "Offline — showing your last known sign-in."
   public static let desktopChatFilesTruncated = "Listing truncated — not every file is shown."
   public static let desktopAccountIdentityIncomplete = "Couldn't confirm your account — showing your last known sign-in."
+  public static let desktopAccountChecking = "Checking your sign-in…"
+  public static func desktopAccountCantReachHost(host: CustomStringConvertible) -> String {
+    "Can't reach \(host)"
+  }
+  public static let desktopAccountCantReachServer = "Can't reach the Agnes server"
+  public static let desktopAccountOfflineShort = "Offline"
+  public static let desktopAccountUnavailableLede = "You are still signed in. Agnes keeps trying and keeps what it already loaded on screen."
+  public static let desktopAccountRejectedTitle = "Access rejected"
+  public static let desktopAccountRejectedLede = "Signing in again may not help if your account was deactivated or this kind of credential is not accepted. Ask your administrator if it keeps happening."
+  public static let desktopAccountCliUnavailable = "Agnes CLI unavailable"
   public static func chatAskAnything(brand: CustomStringConvertible) -> String {
     "Ask \(brand) anything"
   }
@@ -585,7 +704,6 @@ public enum Vocabulary {
   public static func railNewTopicHeading(agent: CustomStringConvertible) -> String {
     "New topic with \(agent)"
   }
-  public static let railNoAgentConversations = "No agent conversations yet. Find an agent to chat with on Agents."
   public static let railNoClosedTopics = "No closed topics."
   public static let railNoOpenTopics = "No open topics."
   public static let railOpenTopics = "Open topics"
@@ -671,6 +789,61 @@ public enum Vocabulary {
   public static let artifactsCommentsLoadFailed = "The comments could not be loaded."
   public static let artifactsTextNewerVersion = "The current version of this artifact has changed."
   public static let artifactsReloadText = "Reload"
+  public static func channelsMembersOverflow(count: CustomStringConvertible) -> String {
+    "+\(count)"
+  }
+  public static let channelsFilterPeople = "Filter people"
+  public static let channelsManageMembers = "Manage members"
+  public static let chatTurnWorking = "Working…"
+  public static func chatTurnWorkingElapsed(seconds: CustomStringConvertible) -> String {
+    "Working… · \(seconds)s"
+  }
+  public static func channelsAskToggle(agent: CustomStringConvertible) -> String {
+    "Ask \(agent)"
+  }
+  public static let channelsTurnStatusLost = "The agent's status could not be read. Open the team topic again later to see its answer."
+  public static let channelsRefreshFailed = "This team topic could not be refreshed. Agnes keeps trying."
+  public static let channelsCliUpdate = "Update the Agnes CLI to open channels in the app."
+  public static let railChannelsError = "Channels could not be loaded."
+  public static func channelsNotPosted(reason: CustomStringConvertible) -> String {
+    "Your message was not posted. \(reason)"
+  }
+  public static let channelsMayHavePosted = "Your message may have been posted. Check the team topic before you send it again."
+  public static let channelsPossibleDuplicate = "A message with this text appeared after you sent. If it is yours, discard the draft."
+  public static let channelsDiscardDraft = "Discard draft"
+  public static let desktopCliDamaged = "The Agnes CLI inside this app is missing or damaged. Download the Agnes app again from your Agnes instance."
+  public static let desktopCliForIntel = "This copy of the app is for Intel Macs. Download the Apple Silicon version of the Agnes app from your Agnes instance."
+  public static let desktopCliForAppleSilicon = "This copy of the app is for Apple Silicon Macs. Download the Intel version of the Agnes app from your Agnes instance."
+  public static let desktopCliOpenWithoutRosetta = "Open this app without Rosetta. It is the Apple Silicon version, and its CLI cannot run under Rosetta. In Finder, select the app, choose File, then Get Info, and clear Open using Rosetta."
+  public static let desktopInstanceAddressLabel = "Agnes address"
+  public static let desktopInstanceAddressPlaceholder = "agnes.example.com"
+  public static let desktopInstanceAddressLede = "Enter the address of your Agnes instance. Signing in opens your browser there."
+  public static let desktopInstanceAddressInvalid = "That is not an address the app can sign in to. Use the https address of your Agnes instance, for example agnes.example.com."
+  public static func desktopConnectNewTitle(instance: CustomStringConvertible) -> String {
+    "Connect to \(instance)?"
+  }
+  public static func desktopConnectNewBody(instance: CustomStringConvertible) -> String {
+    "The app will open your browser so you can sign in to \(instance). Continue only if you started this from your own Agnes instance."
+  }
+  public static func desktopConnectSignedOutTitle(instance: CustomStringConvertible) -> String {
+    "Sign in to \(instance)?"
+  }
+  public static func desktopConnectSignedOutBody(instance: CustomStringConvertible) -> String {
+    "You are signed out. The app will open your browser so you can sign in to \(instance)."
+  }
+  public static func desktopConnectSwitchTitle(instance: CustomStringConvertible) -> String {
+    "Switch to \(instance)?"
+  }
+  public static func desktopConnectSwitchBody(profile: CustomStringConvertible, account: CustomStringConvertible, current: CustomStringConvertible, instance: CustomStringConvertible) -> String {
+    "The Agnes CLI profile \(profile) is signed in as \(account) on \(current). Signing in to \(instance) switches the whole profile, so terminal commands that use it switch to \(instance) too. If you cancel or the sign-in fails, nothing changes."
+  }
+  public static func desktopConnectSwitchButton(instance: CustomStringConvertible) -> String {
+    "Sign in to \(instance)"
+  }
+  public static let desktopConnectChanged = "Your sign-in changed while this window was open. Check the details again."
+  public static let desktopConnectInvalid = "The app ignored a link it could not trust. An Agnes link must carry the https address of your instance."
+  public static let desktopConnectCliTooOld = "This Agnes CLI cannot tell which instance it is signed in to. Update the Agnes CLI, then open the link again."
+  public static let desktopConnectWaiting = "Waiting for you to finish signing in in your browser."
 
   /// Spec section 4: the registry a review reads on every addition.
   public static let exceptions: [VocabularyException] = [
@@ -680,7 +853,7 @@ public enum Vocabulary {
     VocabularyException(key: "desktop.settings_heading", text: "Desktop settings", rationale: "The screen's own heading needs an ellipsis-free key distinct from desktop.settings, whose trailing '…' belongs to the menu item that opens it, not to a page title."),
     VocabularyException(key: "desktop.settings_lede", text: "Connect the desktop app to the Agnes CLI already configured on this Mac.", rationale: "The Desktop settings screen's own subheading, no web counterpart."),
     VocabularyException(key: "desktop.cli_label", text: "Agnes CLI", rationale: "The CLI-path card's label on Desktop settings; no web counterpart."),
-    VocabularyException(key: "desktop.cli_path_hint", text: "Leave the path empty to search the standard shell locations automatically.", rationale: "Explains the executable-path field's auto-detect behavior; no web counterpart."),
+    VocabularyException(key: "desktop.cli_path_hint", text: "Leave the path empty to use the Agnes CLI that comes with the app, or the one found in the standard shell locations.", rationale: "Explains the executable-path field's default: the CLI bundled in the app, and for builds without one the standard shell locations; no web counterpart."),
     VocabularyException(key: "desktop.cli_path_placeholder", text: "Auto-detect Agnes CLI", rationale: "The executable-path field's placeholder text; no web counterpart."),
     VocabularyException(key: "desktop.cli_choose", text: "Choose…", rationale: "Opens the file picker for the CLI executable; no web counterpart."),
     VocabularyException(key: "desktop.cli_check_again", text: "Check again", rationale: "Re-runs the CLI verify pass; no web counterpart."),
@@ -798,6 +971,14 @@ public enum Vocabulary {
     VocabularyException(key: "desktop.account_offline_cached_token", text: "Offline — showing your last known sign-in.", rationale: "cli/commands/auth.py whoami falls back to decoding the stored JWT locally when the server is totally unreachable (source: cached_token) — the desktop renders this as its own unavailable state rather than crashing on the shape or treating it as a normal, fully-populated signed-in identity. The web has no offline JWT-decode fallback of its own."),
     VocabularyException(key: "desktop.chat_files_truncated", text: "Listing truncated — not every file is shown.", rationale: "SessionFilesResponse.truncated (cli/commands/chat.py:1151-1152 prints the same fact to stderr as \"(listing truncated — not every file is shown)\") — the desktop Files drawer says the same rather than reading a truncated listing as complete. No web equivalent (the web Files drawer has no truncation notice of its own)."),
     VocabularyException(key: "desktop.account_identity_incomplete", text: "Couldn't confirm your account — showing your last known sign-in.", rationale: "A whoami body that decodes (the tolerant init(from:)) but is missing account_id/instance (not the labelled cached_token fallback, just a degenerate or truncated 200 body) must not be announced as a workspace (the phantom-key failure mode) or rendered as a blank-named signed-in identity. No web equivalent — the web trusts /api/me unconditionally."),
+    VocabularyException(key: "desktop.account_checking", text: "Checking your sign-in…", rationale: "The user menu's label while the first `agnes whoami` probe has not answered yet. The web is never in this state: its pages load behind a session cookie."),
+    VocabularyException(key: "desktop.account_cant_reach_host", text: "Can't reach {host}", rationale: "The account state when `agnes whoami` could not get an answer from the server (a 5xx, a timeout, a DNS or connection failure, or the cached-token fallback). The credential is kept and the desktop keeps retrying; the web shows its own browser error page instead."),
+    VocabularyException(key: "desktop.account_cant_reach_server", text: "Can't reach the Agnes server", rationale: "desktop.account_cant_reach_host when no host is known yet (the CLI never answered with a server URL)."),
+    VocabularyException(key: "desktop.account_offline_short", text: "Offline", rationale: "The user card's one-word label while the server cannot be reached, in place of the account name."),
+    VocabularyException(key: "desktop.account_unavailable_lede", text: "You are still signed in. Agnes keeps trying and keeps what it already loaded on screen.", rationale: "The banner under desktop.account_cant_reach_host: says the outage did not sign the user out, which the incident that motivated it got wrong."),
+    VocabularyException(key: "desktop.account_rejected_title", text: "Access rejected", rationale: "The account state for the CLI's typed `credential_rejected` (cli/auth_errors.py): the server refused the credential for a reason signing in again may not fix. The web shows its own error page."),
+    VocabularyException(key: "desktop.account_rejected_lede", text: "Signing in again may not help if your account was deactivated or this kind of credential is not accepted. Ask your administrator if it keeps happening.", rationale: "Explains desktop.account_rejected_title next to the server's own reason."),
+    VocabularyException(key: "desktop.account_cli_unavailable", text: "Agnes CLI unavailable", rationale: "The account state when the CLI itself failed (missing executable, a crash, invalid JSON, an untyped error): never read as a sign-out."),
     VocabularyException(key: "chat.ask_anything", text: "Ask {brand} anything", rationale: "Merge with main (2026-09-25): the web chat landing was redesigned after this key was authored (app/web/templates/chat.html no longer renders it at \".rdb-ask-heading\"). The desktop landing keeps its current copy until it adopts the new web layout; moved here so the rendered-page guard does not assert a web location that no longer exists."),
     VocabularyException(key: "chat.ask_anything_lede", text: "{brand} answers from your company's own data, documents and shared memory — and shows you where each answer came from.", rationale: "Merge with main (2026-09-25): the web chat landing was redesigned after this key was authored (app/web/templates/chat.html no longer renders it at \".cld-lede\"). The desktop landing keeps its current copy until it adopts the new web layout; moved here so the rendered-page guard does not assert a web location that no longer exists."),
     VocabularyException(key: "chat.suggested_for_you", text: "Suggested for you", rationale: "Merge with main (2026-09-25): the web chat landing was redesigned after this key was authored (app/web/templates/chat.html no longer renders it at \"#rdb-actions h2\"). The desktop landing keeps its current copy until it adopts the new web layout; moved here so the rendered-page guard does not assert a web location that no longer exists."),
@@ -983,7 +1164,6 @@ public enum Vocabulary {
     VocabularyException(key: "rail.hide_topics", text: "Hide topics", rationale: "The desktop rail's Agents section (agent conversations and topics); the web rail renders it from JS without a catalogued string."),
     VocabularyException(key: "rail.new_topic", text: "New topic", rationale: "The desktop rail's Agents section (agent conversations and topics); the web rail renders it from JS without a catalogued string."),
     VocabularyException(key: "rail.new_topic_heading", text: "New topic with {agent}", rationale: "The desktop rail's Agents section (agent conversations and topics); the web rail renders it from JS without a catalogued string."),
-    VocabularyException(key: "rail.no_agent_conversations", text: "No agent conversations yet. Find an agent to chat with on Agents.", rationale: "The desktop rail's Agents section (agent conversations and topics); the web rail renders it from JS without a catalogued string."),
     VocabularyException(key: "rail.no_closed_topics", text: "No closed topics.", rationale: "The desktop rail's Agents section (agent conversations and topics); the web rail renders it from JS without a catalogued string."),
     VocabularyException(key: "rail.no_open_topics", text: "No open topics.", rationale: "The desktop rail's Agents section (agent conversations and topics); the web rail renders it from JS without a catalogued string."),
     VocabularyException(key: "rail.open_topics", text: "Open topics", rationale: "The desktop rail's Agents section (agent conversations and topics); the web rail renders it from JS without a catalogued string."),
@@ -1059,5 +1239,38 @@ public enum Vocabulary {
     VocabularyException(key: "artifacts.comments_load_failed", text: "The comments could not be loaded.", rationale: "The native artifact detail sheet; the web reads an artifact on its reader host, which has no catalogued string."),
     VocabularyException(key: "artifacts.text_newer_version", text: "The current version of this artifact has changed.", rationale: "The native artifact detail sheet; the web reads an artifact on its reader host, which has no catalogued string."),
     VocabularyException(key: "artifacts.reload_text", text: "Reload", rationale: "The native artifact detail sheet; the web reads an artifact on its reader host, which has no catalogued string."),
+    VocabularyException(key: "channels.members_overflow", text: "+{count}", rationale: "The desktop channel header's avatar stack; the web builds its overflow count inside a nested template literal the catalog check cannot read."),
+    VocabularyException(key: "channels.filter_people", text: "Filter people", rationale: "The members popover's filter field; on the web the same words are a placeholder attribute of a template block shown only when channels are on, which the rendered check does not reach."),
+    VocabularyException(key: "channels.manage_members", text: "Manage members", rationale: "The desktop members popover links every member to the channel's settings page on the web, where the server decides who may change members; the web offers Add people only to a manager of a one-person channel."),
+    VocabularyException(key: "chat.turn_working", text: "Working…", rationale: "The desktop's in-flight turn row shown between sending and the first step or text; the web's placeholder has no elapsed timer."),
+    VocabularyException(key: "chat.turn_working_elapsed", text: "Working… · {seconds}s", rationale: "The desktop's in-flight turn row with the seconds since the message was sent; the web's placeholder has no elapsed timer."),
+    VocabularyException(key: "channels.ask_toggle", text: "Ask {agent}", rationale: "The web asks the agent only through the @ menu in the message box; the desktop composer has no mention menu, so an explicit toggle states the same choice."),
+    VocabularyException(key: "channels.turn_status_lost", text: "The agent's status could not be read. Open the team topic again later to see its answer.", rationale: "The web polls the thread state endpoint, which the CLI does not expose; the desktop reads the turn through `agnes channel turn` and says so when that keeps failing instead of showing the working row forever."),
+    VocabularyException(key: "channels.refresh_failed", text: "This team topic could not be refreshed. Agnes keeps trying.", rationale: "The web retries its poll silently; the desktop names a refresh that keeps failing so stale messages are not mistaken for current ones."),
+    VocabularyException(key: "channels.cli_update", text: "Update the Agnes CLI to open channels in the app.", rationale: "Shown only by the desktop when the installed CLI predates `agnes channel`; the web has no CLI."),
+    VocabularyException(key: "rail.channels_error", text: "Channels could not be loaded.", rationale: "The web's rail drops a failed channel list silently; the desktop says so, like its Agents section."),
+    VocabularyException(key: "channels.not_posted", text: "Your message was not posted. {reason}", rationale: "The web keeps the text in the box and shows only the reason; the desktop says outright that nothing was stored, so a refusal is never mistaken for a posted message."),
+    VocabularyException(key: "channels.may_have_posted", text: "Your message may have been posted. Check the team topic before you send it again.", rationale: "The web posts over one HTTP request and learns the outcome; the desktop posts through a CLI process whose answer can be lost after the server stored the message, so it says the outcome is unknown instead of resending."),
+    VocabularyException(key: "channels.possible_duplicate", text: "A message with this text appeared after you sent. If it is yours, discard the draft.", rationale: "The desktop cannot tell whether a lost CLI answer stored the message; the web learns it from its own request, so it never needs this."),
+    VocabularyException(key: "channels.discard_draft", text: "Discard draft", rationale: "The desktop cannot tell whether a lost CLI answer stored the message; the web learns it from its own request, so it never needs this."),
+    VocabularyException(key: "desktop.cli_damaged", text: "The Agnes CLI inside this app is missing or damaged. Download the Agnes app again from your Agnes instance.", rationale: "The bundled CLI is part of the app bundle; the web has no counterpart."),
+    VocabularyException(key: "desktop.cli_for_intel", text: "This copy of the app is for Intel Macs. Download the Apple Silicon version of the Agnes app from your Agnes instance.", rationale: "Each download carries the CLI for one kind of Mac; the web has no counterpart."),
+    VocabularyException(key: "desktop.cli_for_apple_silicon", text: "This copy of the app is for Apple Silicon Macs. Download the Intel version of the Agnes app from your Agnes instance.", rationale: "Each download carries the CLI for one kind of Mac; the web has no counterpart."),
+    VocabularyException(key: "desktop.cli_open_without_rosetta", text: "Open this app without Rosetta. It is the Apple Silicon version, and its CLI cannot run under Rosetta. In Finder, select the app, choose File, then Get Info, and clear Open using Rosetta.", rationale: "An Apple Silicon download started under Rosetta; the web has no counterpart."),
+    VocabularyException(key: "desktop.instance_address_label", text: "Agnes address", rationale: "Signing in from the desktop app; the web signs in through its own pages."),
+    VocabularyException(key: "desktop.instance_address_placeholder", text: "agnes.example.com", rationale: "Signing in from the desktop app; the web signs in through its own pages."),
+    VocabularyException(key: "desktop.instance_address_lede", text: "Enter the address of your Agnes instance. Signing in opens your browser there.", rationale: "Signing in from the desktop app; the web signs in through its own pages."),
+    VocabularyException(key: "desktop.instance_address_invalid", text: "That is not an address the app can sign in to. Use the https address of your Agnes instance, for example agnes.example.com.", rationale: "Signing in from the desktop app; the web signs in through its own pages."),
+    VocabularyException(key: "desktop.connect_new_title", text: "Connect to {instance}?", rationale: "Opening the app from the Open in the Agnes app link on the web; the web has no counterpart."),
+    VocabularyException(key: "desktop.connect_new_body", text: "The app will open your browser so you can sign in to {instance}. Continue only if you started this from your own Agnes instance.", rationale: "Opening the app from the Open in the Agnes app link on the web; the web has no counterpart."),
+    VocabularyException(key: "desktop.connect_signed_out_title", text: "Sign in to {instance}?", rationale: "Opening the app from the Open in the Agnes app link on the web; the web has no counterpart."),
+    VocabularyException(key: "desktop.connect_signed_out_body", text: "You are signed out. The app will open your browser so you can sign in to {instance}.", rationale: "Opening the app from the Open in the Agnes app link on the web; the web has no counterpart."),
+    VocabularyException(key: "desktop.connect_switch_title", text: "Switch to {instance}?", rationale: "Opening the app from the Open in the Agnes app link on the web; the web has no counterpart."),
+    VocabularyException(key: "desktop.connect_switch_body", text: "The Agnes CLI profile {profile} is signed in as {account} on {current}. Signing in to {instance} switches the whole profile, so terminal commands that use it switch to {instance} too. If you cancel or the sign-in fails, nothing changes.", rationale: "Opening the app from the Open in the Agnes app link on the web; the web has no counterpart."),
+    VocabularyException(key: "desktop.connect_switch_button", text: "Sign in to {instance}", rationale: "Opening the app from the Open in the Agnes app link on the web; the web has no counterpart."),
+    VocabularyException(key: "desktop.connect_changed", text: "Your sign-in changed while this window was open. Check the details again.", rationale: "Opening the app from the Open in the Agnes app link on the web; the web has no counterpart."),
+    VocabularyException(key: "desktop.connect_invalid", text: "The app ignored a link it could not trust. An Agnes link must carry the https address of your instance.", rationale: "Opening the app from the Open in the Agnes app link on the web; the web has no counterpart."),
+    VocabularyException(key: "desktop.connect_cli_too_old", text: "This Agnes CLI cannot tell which instance it is signed in to. Update the Agnes CLI, then open the link again.", rationale: "Opening the app from the Open in the Agnes app link on the web; the web has no counterpart."),
+    VocabularyException(key: "desktop.connect_waiting", text: "Waiting for you to finish signing in in your browser.", rationale: "Opening the app from the Open in the Agnes app link on the web; the web has no counterpart."),
   ]
 }

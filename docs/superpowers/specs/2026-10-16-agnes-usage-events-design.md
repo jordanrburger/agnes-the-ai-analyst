@@ -726,7 +726,7 @@ departs from the text above, and why:
   (the backfill's unknown outcome). An upsert that changes nothing returns
   `None` and leaves `sent_at` alone. A principal actor with no stamped request
   context defaults to `client_kind='agent'`.
-- **§3 revision id** is `0356_product_events` (0331 and 0354 were taken on
+- **§3 revision id** is `0360_product_events` (0331 and 0354 were taken on
   `main` while the branch was open). `mcp_client_names` rows are pruned with
   `retention_days` by the same job as the outbox.
 - **§4 flush**: HTTP 401 and 403 from the receiver are deferred and counted

@@ -12,6 +12,7 @@ struct ChatTranscriptView: View {
   @State private var earlierAnchor: String?
 
   private static let bottomAnchor = "transcript-bottom"
+  private static let workingAnchor = "transcript-working"
 
   var body: some View {
     GeometryReader { geometry in
@@ -46,6 +47,11 @@ struct ChatTranscriptView: View {
                 isRunning: model.turn.isActive && block.id == blocks.last?.id
               ).id(id)
             }
+          }
+          if model.awaitsTurnOutput {
+            TurnWorkingLabel(startedAt: model.turnStartedAt)
+              .frame(maxWidth: .infinity, alignment: .leading)
+              .id(Self.workingAnchor)
           }
           // A zero-height sentinel: visible exactly when the reader is at the
           // bottom, which is the only time auto-scroll should follow.

@@ -412,6 +412,8 @@ def rendered(tmp_path, monkeypatch, seeded_app):
         "_personal_agent_nav_enabled",
         "_chat_user_memory_nav_enabled",
         "_wallet_nav_enabled",
+        "_agent_conversations_nav_enabled",
+        "_chat_channels_nav_enabled",
     ):
         monkeypatch.setattr(web_router, gate, lambda *a, **k: True)
     monkeypatch.setattr(web_router, "_artifacts_nav_enabled", lambda: True)
@@ -462,7 +464,7 @@ def rendered(tmp_path, monkeypatch, seeded_app):
     _add("app/web/templates/_app_rail.html", r.text)
     _add("app/web/templates/chat.html", r.text)
 
-    r = client.get("/library", headers=admin)
+    r = client.get("/_legacy/library", headers=admin)
     assert r.status_code == 200, r.text
     _add("app/web/templates/_app_rail.html", r.text)
     _add("app/web/templates/library.html", r.text)
@@ -477,11 +479,11 @@ def rendered(tmp_path, monkeypatch, seeded_app):
 
     _seed_library_rows(client, admin, everyone["id"])
     with patch.object(instance_config, "get_stack_auto_membership", return_value=False):
-        r = client.get("/library", headers=admin)
+        r = client.get("/_legacy/library", headers=admin)
         assert r.status_code == 200, r.text
         _add("app/web/templates/library.html", r.text)
 
-    r = client.get("/agents", headers=admin)
+    r = client.get("/_legacy/agents", headers=admin)
     assert r.status_code == 200, r.text
     _add("app/web/templates/agents.html", r.text)
 

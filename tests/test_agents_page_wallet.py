@@ -13,7 +13,7 @@ def page(seeded_app):
     headers = {"Authorization": f"Bearer {seeded_app['analyst_token']}"}
 
     def get():
-        return client.get("/agents", headers=headers)
+        return client.get("/agents/build", headers=headers)
 
     return get
 

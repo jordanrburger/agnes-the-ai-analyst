@@ -21,9 +21,26 @@ struct RailItem: Identifiable, Equatable {
 
 enum RailSection: String, Identifiable, Equatable {
   case agents
+  case channels
   case chats
 
   var id: String { rawValue }
+}
+
+enum RailSectionPhase: Equatable {
+  case loading
+  case rows
+  case failed
+  case hidden
+
+  static func resolve(hasRows: Bool, hasLoaded: Bool, failed: Bool, unavailable: Bool)
+    -> RailSectionPhase
+  {
+    if unavailable { return .hidden }
+    if hasRows { return .rows }
+    if failed { return .failed }
+    return hasLoaded ? .hidden : .loading
+  }
 }
 
 struct AccountMenuItem: Identifiable, Equatable {
@@ -140,12 +157,16 @@ enum RailLayout {
     }
   }
 
-  static func sections(for identity: AccountIdentity?) -> [RailSection] {
+  static func sections(for identity: AccountIdentity?, accountPending: Bool = false)
+    -> [RailSection]
+  {
     guard AppModel.Destination.chats.isVisible(for: identity) else { return [] }
-    guard let identity, identity.features.state(.canAgentConversations) != .off else {
-      return [.chats]
-    }
-    return [.agents, .chats]
+    guard let identity else { return accountPending ? [.agents, .channels, .chats] : [.chats] }
+    var sections: [RailSection] = []
+    if identity.features.state(.canAgentConversations) != .off { sections.append(.agents) }
+    if identity.features.state(.canChatChannels) != .off { sections.append(.channels) }
+    sections.append(.chats)
+    return sections
   }
 
   static func accountMenu(for identity: AccountIdentity?) -> [[AccountMenuItem]] {

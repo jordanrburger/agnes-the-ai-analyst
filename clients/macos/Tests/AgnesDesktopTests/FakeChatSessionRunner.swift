@@ -279,11 +279,15 @@ final class ChatTestCLI: AgnesCLIProviding, @unchecked Sendable {
   /// shared "not used" default.
   private var _statusResult: Result<CLIStatusReport, Error>?
   private var _statusCallCount = 0
+  private var _whoamiCallCount = 0
   // Satisfies `CLIRequirements` by default so a test that does not care
   // about the version gate does not have to restate it; the too-old and
   // command-unavailable paths override this explicitly.
   private var _versionResult = "agnes, version \(CLIRequirements.step1Release.displayText)"
   private var _authLoginCallCount = 0
+  private var _authLoginTargets: [SignInTarget?] = []
+  private var _authLoginError: Error?
+  private var _authStatusResult: Result<AuthStatus, Error>?
   private var _authLogoutCallCount = 0
   private var _authLogoutError: Error?
   private var _searchResult: Result<SearchResponse, Error> = .success(SearchResponse())
@@ -409,6 +413,7 @@ final class ChatTestCLI: AgnesCLIProviding, @unchecked Sendable {
     set { lock.withLock { _whoamiResult = newValue } }
   }
   var statusCallCount: Int { lock.withLock { _statusCallCount } }
+  var whoamiCallCount: Int { lock.withLock { _whoamiCallCount } }
   var statusResult: Result<CLIStatusReport, Error>? {
     get { lock.withLock { _statusResult } }
     set { lock.withLock { _statusResult = newValue } }
@@ -418,6 +423,15 @@ final class ChatTestCLI: AgnesCLIProviding, @unchecked Sendable {
     set { lock.withLock { _versionResult = newValue } }
   }
   var authLoginCallCount: Int { lock.withLock { _authLoginCallCount } }
+  var authLoginTargets: [SignInTarget?] { lock.withLock { _authLoginTargets } }
+  var authLoginError: Error? {
+    get { lock.withLock { _authLoginError } }
+    set { lock.withLock { _authLoginError = newValue } }
+  }
+  var authStatusResult: Result<AuthStatus, Error>? {
+    get { lock.withLock { _authStatusResult } }
+    set { lock.withLock { _authStatusResult = newValue } }
+  }
   var authLogoutCallCount: Int { lock.withLock { _authLogoutCallCount } }
   var authLogoutError: Error? {
     get { lock.withLock { _authLogoutError } }
@@ -721,7 +735,9 @@ final class ChatTestCLI: AgnesCLIProviding, @unchecked Sendable {
 
   func version(executable: URL) async throws -> String { versionResult }
   func whoami(executable: URL) async throws -> AccountIdentity {
-    try whoamiResult.get()
+    lock.withLock { _whoamiCallCount += 1 }
+    await gate("whoami")
+    return try whoamiResult.get()
   }
   func status(executable: URL) async throws -> CLIStatusReport {
     lock.withLock { _statusCallCount += 1 }
@@ -729,11 +745,19 @@ final class ChatTestCLI: AgnesCLIProviding, @unchecked Sendable {
     guard let statusResult else { throw AgnesCLIError.invalidJSON("not used") }
     return try statusResult.get()
   }
-  // `authStatus` is unused by any test today and comes from the shared
-  // default in `AgnesCLIProvidingTestDefaults.swift` (dropped rather than
-  // kept as scaffolding nothing exercises).
-  func authLogin(executable: URL) async throws {
-    lock.withLock { _authLoginCallCount += 1 }
+  func authLogin(executable: URL, target: SignInTarget?) async throws {
+    lock.withLock {
+      _authLoginCallCount += 1
+      _authLoginTargets.append(target)
+    }
+    if let error = lock.withLock({ _authLoginError }) { throw error }
+  }
+  func authStatus(executable: URL) async throws -> AuthStatus {
+    await gate("authStatus")
+    guard let result = lock.withLock({ _authStatusResult }) else {
+      throw AgnesCLIError.invalidJSON("not used")
+    }
+    return try result.get()
   }
   func authLogout(executable: URL) async throws -> AuthLogoutResult {
     lock.withLock { _authLogoutCallCount += 1 }

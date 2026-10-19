@@ -19,8 +19,7 @@ Add/Remove from stack writes ``POST``/``DELETE
 /api/store/entities/{id}/install`` — a different API from an artifact's, which
 is why each row carries its own ``data-stack-endpoint``.
 
-AGENTS are deliberately not swept — they keep their own surface at /agents — but
-an agent the caller INSTALLED still lists.
+Agents and agent templates are not listed — they live under /agents.
 """
 
 from __future__ import annotations
@@ -100,7 +99,7 @@ def test_skill_shared_with_everyone_appears_in_every_library(seeded_app):
     eid = _entity(owner="admin", owner_name="admin", etype="skill", name="Shared Skill", status="approved")
     assert eid
 
-    text = seeded_app["client"].get("/library", headers=_auth(seeded_app["analyst_token"])).text
+    text = seeded_app["client"].get("/_legacy/library", headers=_auth(seeded_app["analyst_token"])).text
     row = _row(text, "Shared Skill")
     assert row, "an approved skill is missing from another user's Library"
     assert 'data-ownership="shared_with_me"' in row
@@ -114,7 +113,7 @@ def test_someone_elses_unapproved_skill_stays_out(seeded_app):
     _entity(owner="admin", owner_name="admin", etype="skill", name="Still In Review", status="pending")
     _entity(owner="admin", owner_name="admin", etype="skill", name="Hidden Away", status="hidden")
 
-    text = seeded_app["client"].get("/library", headers=_auth(seeded_app["analyst_token"])).text
+    text = seeded_app["client"].get("/_legacy/library", headers=_auth(seeded_app["analyst_token"])).text
     assert "Still In Review" not in text
     assert "Hidden Away" not in text
 
@@ -124,47 +123,31 @@ def test_your_own_unpublished_skill_is_yours_alone(seeded_app):
     store state rather than pretending to be published."""
     _entity(owner="analyst1", owner_name="analyst1", etype="skill", name="My Draft Skill", status="hidden")
 
-    mine = seeded_app["client"].get("/library", headers=_auth(seeded_app["analyst_token"])).text
+    mine = seeded_app["client"].get("/_legacy/library", headers=_auth(seeded_app["analyst_token"])).text
     row = _row(mine, "My Draft Skill")
     assert row, "the caller's own unpublished skill is missing from their Library"
     assert 'data-ownership="mine"' in row
     assert 'data-visibility="private"' in row
 
-    theirs = seeded_app["client"].get("/library", headers=_auth(seeded_app["admin_token"])).text
+    theirs = seeded_app["client"].get("/_legacy/library", headers=_auth(seeded_app["admin_token"])).text
     assert "My Draft Skill" not in theirs
 
 
-def test_all_three_published_types_are_swept(seeded_app):
-    """Skills, plugins AND agent templates are listed whether or not they are
-    installed.
-
-    Agent templates used to be excluded from the sweep, which contradicted two
-    things the product already said: the builder publishes them into "your
-    Library" and offers "Open in Library" on success, and the error beside
-    that listing named them among what it shows. So an author followed their
-    own success banner to a page that did not contain their work. (The live
-    /agents surface is a different thing — an agent PROFILE is not a published
-    template.)
-    """
+def test_published_skills_and_plugins_are_swept_and_agent_templates_are_not(seeded_app):
     _entity(owner="admin", owner_name="admin", etype="plugin", name="Shared Plugin", status="approved")
     _entity(owner="admin", owner_name="admin", etype="agent", name="Shared Agent", status="approved")
 
-    text = seeded_app["client"].get("/library", headers=_auth(seeded_app["analyst_token"])).text
+    text = seeded_app["client"].get("/_legacy/library", headers=_auth(seeded_app["analyst_token"])).text
     assert _row(text, "Shared Plugin"), "an approved plugin is missing from the Library"
-    assert _row(text, "Shared Agent"), "an approved agent template is missing from the Library"
+    assert not _row(text, "Shared Agent")
 
 
-def test_installed_agent_lists_once(seeded_app):
-    """Installed or not, it appears — and only once: the sweep and the
-    installed-items pass must not both list it."""
+def test_installed_agent_template_is_not_listed(seeded_app):
     eid = _entity(owner="admin", owner_name="admin", etype="agent", name="Installed Agent", status="approved")
     _install(eid, "analyst1")
 
-    text = seeded_app["client"].get("/library", headers=_auth(seeded_app["analyst_token"])).text
-    row = _row(text, "Installed Agent")
-    assert row, "an installed agent is missing from the Library"
-    assert 'data-type="agent"' in row
-    assert text.count('data-title="Installed Agent"') == 1
+    text = seeded_app["client"].get("/_legacy/library", headers=_auth(seeded_app["analyst_token"])).text
+    assert not _row(text, "Installed Agent")
 
 
 def test_an_entity_is_listed_exactly_once_when_installed(seeded_app):
@@ -173,7 +156,7 @@ def test_an_entity_is_listed_exactly_once_when_installed(seeded_app):
     eid = _entity(owner="admin", owner_name="admin", etype="skill", name="Installed Once", status="approved")
     _install(eid, "analyst1")
 
-    text = seeded_app["client"].get("/library", headers=_auth(seeded_app["analyst_token"])).text
+    text = seeded_app["client"].get("/_legacy/library", headers=_auth(seeded_app["analyst_token"])).text
     assert text.count('data-title="Installed Once"') == 1
 
 
@@ -213,7 +196,7 @@ def test_unverified_community_marker_present_by_default(seeded_app, monkeypatch)
     monkeypatch.delenv("AGNES_LIBRARY_SHOW_UNVERIFIED_TRUST", raising=False)
     _entity(owner="admin", owner_name="admin", etype="skill", name="Default On Skill", status="approved")
 
-    text = seeded_app["client"].get("/library", headers=_auth(seeded_app["analyst_token"])).text
+    text = seeded_app["client"].get("/_legacy/library", headers=_auth(seeded_app["analyst_token"])).text
     row = _row(text, "Default On Skill")
     assert row, "approved skill must appear in library"
     assert "ds-trust--community" in row
@@ -226,7 +209,7 @@ def test_unverified_chip_absent_when_flag_explicitly_off(seeded_app, monkeypatch
     monkeypatch.setenv("AGNES_LIBRARY_SHOW_UNVERIFIED_TRUST", "false")
     _entity(owner="admin", owner_name="admin", etype="skill", name="Flag Off Skill", status="approved")
 
-    text = seeded_app["client"].get("/library", headers=_auth(seeded_app["analyst_token"])).text
+    text = seeded_app["client"].get("/_legacy/library", headers=_auth(seeded_app["analyst_token"])).text
     row = _row(text, "Flag Off Skill")
     assert row, "approved skill must appear in library"
     assert "ds-trust--community" not in row
@@ -240,7 +223,7 @@ def test_trust_markers_ride_the_name_and_the_owner_column_holds_only_a_name(seed
     monkeypatch.setenv("AGNES_LIBRARY_SHOW_UNVERIFIED_TRUST", "true")
     _entity(owner="admin", owner_name="admin", etype="skill", name="Placement Skill", status="approved")
 
-    text = seeded_app["client"].get("/library", headers=_auth(seeded_app["analyst_token"])).text
+    text = seeded_app["client"].get("/_legacy/library", headers=_auth(seeded_app["analyst_token"])).text
     row = _row(text, "Placement Skill")
     assert row, "approved skill must appear in library"
     # Inside the title line, which is inside the name cell.
@@ -259,7 +242,7 @@ def test_org_marker_is_not_gated_by_the_unverified_flag(seeded_app, monkeypatch)
     eid = _entity(owner="admin", owner_name="admin", etype="skill", name="Org Skill Flag Off", status="approved")
     _set_publisher_kind(eid, "organization")
 
-    text = seeded_app["client"].get("/library", headers=_auth(seeded_app["analyst_token"])).text
+    text = seeded_app["client"].get("/_legacy/library", headers=_auth(seeded_app["analyst_token"])).text
     row = _row(text, "Org Skill Flag Off")
     assert row, "approved org skill must appear in library"
     assert "ds-trust--org" in row
@@ -282,7 +265,7 @@ def test_org_published_owned_entity_offers_no_make_private_control(seeded_app):
     eid = _entity(owner="analyst1", owner_name="analyst1", etype="skill", name="Org Owned Skill", status="approved")
     _set_publisher_kind(eid, "organization")
 
-    text = seeded_app["client"].get("/library", headers=_auth(seeded_app["analyst_token"])).text
+    text = seeded_app["client"].get("/_legacy/library", headers=_auth(seeded_app["analyst_token"])).text
     row = _row(text, "Org Owned Skill")
     assert row, "the caller's own approved org-published skill must appear in their Library"
     assert f'data-share-info="{eid}"' not in row, "an org-published row must not wire the doomed make-private action"
@@ -301,7 +284,7 @@ def test_org_published_unowned_entity_keeps_shared_with_you_reading(seeded_app):
     eid = _entity(owner="admin", owner_name="admin", etype="skill", name="Org Someone Elses", status="approved")
     _set_publisher_kind(eid, "organization")
 
-    text = seeded_app["client"].get("/library", headers=_auth(seeded_app["analyst_token"])).text
+    text = seeded_app["client"].get("/_legacy/library", headers=_auth(seeded_app["analyst_token"])).text
     row = _row(text, "Org Someone Elses")
     assert row, "an approved org-published skill must appear in every eligible Library"
     assert f'data-share-info="{eid}"' not in row
@@ -322,7 +305,7 @@ class TestLibraryDraftsBand:
         """Placement in the Library implies account-scoped durability that
         localStorage cannot keep, so the limit is stated on the band AND on
         every row — a row can be read on its own."""
-        text = seeded_app["client"].get("/library", headers=_auth(seeded_app["analyst_token"])).text
+        text = seeded_app["client"].get("/_legacy/library", headers=_auth(seeded_app["analyst_token"])).text
         assert "Saved in this browser only — not yet in your Library" in text
         assert "this browser only" in text
         # A plugin draft never keeps its .zip (a File cannot be serialized),
@@ -330,7 +313,7 @@ class TestLibraryDraftsBand:
         assert "bundle not saved — re-attach to publish" in text
 
     def test_drafts_resume_links_target_the_builder_by_type(self, seeded_app):
-        text = seeded_app["client"].get("/library", headers=_auth(seeded_app["analyst_token"])).text
+        text = seeded_app["client"].get("/_legacy/library", headers=_auth(seeded_app["analyst_token"])).text
         assert "/skills?type=' + k" in text
         assert "agnes_builder_draft_v1_" in text
         # The pre-redesign single-slot key is still read, so a draft written by
@@ -345,7 +328,7 @@ class TestLibraryDraftsBand:
         something its own menu does not contain: the menu offers Build a
         skill / plugin / agent and Upload a file, never a draft.
         """
-        text = seeded_app["client"].get("/library", headers=_auth(seeded_app["analyst_token"])).text
+        text = seeded_app["client"].get("/_legacy/library", headers=_auth(seeded_app["analyst_token"])).text
         assert "lib-new-draftcount" not in text
         assert "lib-new__count" not in text
 
@@ -374,7 +357,7 @@ def test_row_publishes_its_real_sharing_label_for_the_card_to_print(seeded_app):
     _entity(owner="admin", owner_name="admin", etype="skill", name="Public Skill", status="approved")
     _entity(owner="analyst1", owner_name="analyst1", etype="skill", name="Kept Back", status="hidden")
 
-    text = seeded_app["client"].get("/library", headers=_auth(seeded_app["analyst_token"])).text
+    text = seeded_app["client"].get("/_legacy/library", headers=_auth(seeded_app["analyst_token"])).text
 
     pending = _row(text, "Review Me")
     assert pending, "the caller's own pending skill must be in their Library"
@@ -416,7 +399,7 @@ def test_owner_badge_and_ownership_follow_an_everyone_grant(seeded_app):
     assert put.status_code == 200, put.text
     assert put.json()["visibility"] == "workspace"  # the write path is right
 
-    page = c.get("/library", headers=auth).text
+    page = c.get("/_legacy/library", headers=auth).text
     row = _row(page, "Shared Draft Skill")
     assert row, "owner's own row missing"
     assert 'data-visibility="workspace"' in row, row[:400]
@@ -441,7 +424,7 @@ def test_owner_badge_and_ownership_follow_a_one_group_grant(seeded_app):
     finally:
         conn.close()
 
-    page = seeded_app["client"].get("/library", headers=_auth(seeded_app["analyst_token"])).text
+    page = seeded_app["client"].get("/_legacy/library", headers=_auth(seeded_app["analyst_token"])).text
     row = _row(page, "Group Shared Skill")
     assert row, "owner's own row missing"
     assert 'data-visibility="shared"' in row, row[:400]
@@ -468,7 +451,7 @@ def test_recipient_of_a_group_scoped_grant_is_not_told_everyone(seeded_app):
     finally:
         conn.close()
 
-    page = seeded_app["client"].get("/library", headers=_auth(seeded_app["analyst_token"])).text
+    page = seeded_app["client"].get("/_legacy/library", headers=_auth(seeded_app["analyst_token"])).text
     row = _row(page, "Group Only Skill")
     assert row, "granted row missing (628f8c45d should list it)"
     assert 'data-visibility="shared"' in row, row[:400]
@@ -526,7 +509,7 @@ def test_curated_plugin_row_is_marked_organization_published(seeded_app):
     """
     _granted_curated_plugin(marketplace_id="org-curated", name="curated-kit", user_id="analyst1")
 
-    text = seeded_app["client"].get("/library", headers=_auth(seeded_app["analyst_token"])).text
+    text = seeded_app["client"].get("/_legacy/library", headers=_auth(seeded_app["analyst_token"])).text
     row = _row(text, "curated-kit")
     assert row, "granted curated plugin missing from the Library"
     assert "ds-trust--org" in row

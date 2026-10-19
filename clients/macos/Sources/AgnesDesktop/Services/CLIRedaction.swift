@@ -10,7 +10,9 @@ enum CLIRedaction {
     ["artifact", "list"], ["artifact", "read"], ["artifact", "show"], ["artifact", "versions"],
     ["artifact", "watch", "add"], ["artifact", "watch", "list"], ["artifact", "watch", "remove"],
     ["auth", "login"], ["auth", "logout"], ["auth", "status"],
-    ["channel", "post"], ["channel", "rail"], ["channel", "turn"],
+    ["channel", "messages"], ["channel", "post"], ["channel", "rail"], ["channel", "read"],
+    ["channel", "show"], ["channel", "thread", "close"], ["channel", "thread", "create"],
+    ["channel", "thread", "list"], ["channel", "thread", "reopen"], ["channel", "turn"],
     ["chat", "conversation", "read"], ["chat", "conversations"],
     ["chat", "sessions", "archive"], ["chat", "sessions", "delete"],
     ["chat", "sessions", "files", "download"], ["chat", "sessions", "files"],
@@ -28,7 +30,7 @@ enum CLIRedaction {
   ]
 
   static let contentFlags: Set<String> = [
-    "--once", "--query", "--to", "--title", "--message", "--prompt", "--ask", "--text",
+    "--once", "--query", "--to", "--title", "--message", "--prompt", "--text",
     "--body", "--token", "--password", "--file", "--path", "--content", "--note",
   ]
 
@@ -37,13 +39,16 @@ enum CLIRedaction {
     "agent instructions add": 1, "agent instructions edit": 2, "channel post": 1,
     "artifact comment": 1, "library upload": 0, "artifact show": 1, "artifact versions": 1,
     "artifact comments": 1, "artifact read": 1, "artifact watch add": 1, "artifact watch list": 1,
-    "artifact watch remove": 2,
+    "artifact watch remove": 2, "channel thread create": 1, "channel show": 1,
+    "channel thread list": 1, "channel thread close": 1, "channel thread reopen": 1,
+    "channel turn": 1,
   ]
 
   static let mutatingOperations: Set<String> = [
     "agent instructions", "agent instructions add", "agent instructions edit", "artifact comment",
     "artifact watch add", "artifact watch remove",
-    "auth login", "auth logout", "channel post", "chat", "chat conversation read",
+    "auth login", "auth logout", "channel post", "channel read", "channel thread create",
+    "channel thread close", "channel thread reopen", "chat", "chat conversation read",
     "chat topic new", "chat topic rename", "chat topic close", "chat topic reopen",
     "agent instructions remove", "agent instructions undo",
     "chat sessions archive", "chat sessions delete", "chat sessions files download",
@@ -64,6 +69,7 @@ enum CLIRedaction {
 
   static func isReadOperation(_ operation: String, arguments: [String]) -> Bool {
     if mutatingOperations.contains(operation) { return false }
+    if operation == "channel turn", arguments.contains("--stop") { return false }
     return !arguments.contains("--once")
   }
 
