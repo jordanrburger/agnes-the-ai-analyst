@@ -215,13 +215,30 @@ describe('RunCard', () => {
     expect(screen.queryByRole('button', { name: 'Stop' })).toBeNull()
     rerender(<RunCard card={card({ type: 'live', items: [hung] })} on={handlers()} />)
     expect(screen.getByText((text) => text.endsWith(stopOffText(false)))).toBeInTheDocument()
+  })
+
+  it('shows a run whose stop was already requested the same as one being stopped here', () => {
+    const hung = item({
+      live: true,
+      status: 'running',
+      can_cancel: false,
+      started_at: '2026-10-14T11:00:00Z',
+      moment: '2026-10-14T11:00:00Z',
+    })
+    const { container, rerender } = render(
+      <RunCard
+        card={card({ type: 'live', items: [hung], stopping: true, admin: true })}
+        on={handlers()}
+      />,
+    )
+    const stopping = container.textContent
     rerender(
       <RunCard
         card={card({ type: 'live', items: [{ ...hung, cancel_requested: true }], admin: true })}
         on={handlers()}
       />,
     )
-    expect(screen.queryByText((text) => text.endsWith(stopOffText(true)))).toBeNull()
+    expect(container.textContent).toBe(stopping)
   })
 
   it('shows a run still within its time as a quiet running line', () => {
