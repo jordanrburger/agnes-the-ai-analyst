@@ -183,13 +183,13 @@ def test_registry_deletion_ends_history_identity_but_plugin_removal_does_not(his
     ]
 
 
-def test_history_owner_migration_preserves_dates_and_prunes_only_orphans(pg_engine_at_head):
+def test_history_owner_migration_preserves_dates_and_prunes_only_orphans(pg_engine):
     from alembic import command
     from tests.db_pg.test_alembic_roundtrip import _alembic_config
 
-    engine = pg_engine_at_head
+    engine = pg_engine
     cfg = _alembic_config(str(engine.url))
-    command.downgrade(cfg, "0362_marketplace_history")
+    command.upgrade(cfg, "0362_marketplace_history")
     observed = datetime(2026, 10, 1, tzinfo=UTC)
     with engine.begin() as conn:
         for mid in ("kept", "deleted"):
