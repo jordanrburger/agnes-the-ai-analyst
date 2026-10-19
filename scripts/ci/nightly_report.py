@@ -7,10 +7,9 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 
 from scripts.ci.annotate_test_failures import read_failures
+from scripts.rc.slack_message import escape, field, link, message
 
-TITLE = "[nightly] main full suite red"
 RED_CONCLUSIONS = {"failure", "cancelled", "timed_out"}
-MAX_TESTS_LISTED = 60
 
 
 def gh(*args: str) -> str:
@@ -33,68 +32,54 @@ def failed_tests(junit_dir: Path) -> list[str]:
     return found
 
 
-def render(repo: str, run_id: str, sha: str, jobs: list[dict], tests: list[str]) -> str:
+def slack_payload(
+    repo: str, run_id: str, sha: str, jobs: list[dict], tests: list[str], *, green: str, red: str, max_tests: int
+) -> dict:
     run_url = f"https://github.com/{repo}/actions/runs/{run_id}"
-    lines = [f"Nightly run {run_url} on `{sha[:10]}`.", "", f"Failing jobs ({len(jobs)}):"]
-    lines += [f"- [{job['name']}]({job['html_url']}) ({job['conclusion']})" for job in jobs]
-    lines += ["", f"Failing tests ({len(tests)}):"]
-    lines += [f"- `{test}`" for test in tests[:MAX_TESTS_LISTED]]
-    if len(tests) > MAX_TESTS_LISTED:
-        lines.append(f"- and {len(tests) - MAX_TESTS_LISTED} more in the run's JUnit artifacts")
-    if not tests:
-        lines.append(
-            "- none in the JUnit reports: a timeout, a crash, a job that does not write one, or a non-pytest job. Read the job logs."
+    commit = link(f"https://github.com/{repo}/commit/{sha}", sha[:10])
+    run = link(run_url, f"run {run_id}")
+    if not jobs:
+        return message(
+            f"Nightly main full suite: green ({sha[:10]})",
+            [],
+            colour=green,
+            fields=[field("Nightly main full suite", "green"), field("Commit", commit), field("Run", run)],
         )
-    return "\n".join(lines)
-
-
-def open_issues(repo: str) -> list[int]:
-    listing = json.loads(
-        gh(
-            "issue",
-            "list",
-            "--repo",
-            repo,
-            "--state",
-            "open",
-            "--search",
-            f"{TITLE} in:title",
-            "--json",
-            "number,title",
-        )
+    job_lines = "\n".join(f"• {link(job['html_url'], job['name'])} ({escape(job['conclusion'])})" for job in jobs)
+    if tests:
+        test_lines = "\n".join(f"• `{escape(test)}`" for test in tests[:max_tests])
+        if len(tests) > max_tests:
+            test_lines += f"\n• and {len(tests) - max_tests} more in the run's JUnit artifacts"
+    else:
+        test_lines = "none in the JUnit reports: a timeout, a crash, a job without a report or a non-pytest job. Read the job logs."
+    return message(
+        f"Nightly main full suite: red, {len(jobs)} failing jobs ({sha[:10]})",
+        [field(f"Failing jobs ({len(jobs)})", job_lines), field(f"Failing tests ({len(tests)})", test_lines)],
+        colour=red,
+        fields=[field("Nightly main full suite", "red"), field("Commit", commit), field("Run", run)],
     )
-    return sorted(issue["number"] for issue in listing if issue["title"] == TITLE)
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser()
+    parser = argparse.ArgumentParser(description="Build the Slack message for the nightly full-suite run on main.")
     parser.add_argument("--repo", required=True)
     parser.add_argument("--run-id", required=True)
     parser.add_argument("--sha", required=True)
     parser.add_argument("--own-job", required=True)
     parser.add_argument("--junit-dir", type=Path, required=True)
-    parser.add_argument("--owner", required=True)
+    parser.add_argument("--slack-out", type=Path, required=True)
+    parser.add_argument("--green", required=True, help="attachment colour of a green night, #RRGGBB")
+    parser.add_argument("--red", required=True, help="attachment colour of a red night, #RRGGBB")
+    parser.add_argument("--max-tests", type=int, required=True, help="failing tests listed in the message")
     args = parser.parse_args()
 
     jobs = failed_jobs(args.repo, args.run_id, args.own_job)
-    existing = open_issues(args.repo)
-    run_url = f"https://github.com/{args.repo}/actions/runs/{args.run_id}"
-
-    if not jobs:
-        for number in existing:
-            gh("issue", "close", str(number), "--repo", args.repo, "--comment", f"Green again: {run_url}")
-        print("nightly green")
-        return 0
-
-    body = render(args.repo, args.run_id, args.sha, jobs, failed_tests(args.junit_dir))
-    if not existing:
-        gh("issue", "create", "--repo", args.repo, "--title", TITLE, "--assignee", args.owner, "--body", body)
-        existing = open_issues(args.repo)
-    else:
-        gh("issue", "comment", str(existing[0]), "--repo", args.repo, "--body", body)
-    for duplicate in existing[1:]:
-        gh("issue", "close", str(duplicate), "--repo", args.repo, "--comment", f"Duplicate of #{existing[0]}")
-    print(f"nightly red: {len(jobs)} failing jobs")
+    tests = failed_tests(args.junit_dir) if jobs else []
+    payload = slack_payload(
+        args.repo, args.run_id, args.sha, jobs, tests, green=args.green, red=args.red, max_tests=args.max_tests
+    )
+    args.slack_out.write_text(json.dumps(payload), encoding="utf-8")
+    print(f"nightly {'red' if jobs else 'green'}: {len(jobs)} failing jobs, {len(tests)} failing tests")
     return 0
 
 

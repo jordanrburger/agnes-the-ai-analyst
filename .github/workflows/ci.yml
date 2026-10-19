@@ -1046,7 +1046,11 @@ jobs:
     permissions:
       contents: read
       actions: read
-      issues: write
+    env:
+      NIGHTLY_SLACK_GREEN: "#2EB67D"
+      NIGHTLY_SLACK_RED: "#E01E5A"
+      NIGHTLY_SLACK_MAX_TESTS: "40"
+      NIGHTLY_SLACK_TIMEOUT_S: "30"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -1063,8 +1067,20 @@ jobs:
           pattern: nightly-junit-*
           path: ${{ runner.temp }}/nightly-junit
 
-      - name: Open, update or close the nightly issue
-        run: python3 -m scripts.ci.nightly_report --repo "$GITHUB_REPOSITORY" --run-id "$GITHUB_RUN_ID" --sha "$GITHUB_SHA" --own-job nightly-report --junit-dir "$RUNNER_TEMP/nightly-junit" --owner "$NIGHTLY_OWNER"
+      - name: Build the Slack message
+        run: >-
+          python3 -m scripts.ci.nightly_report --repo "$GITHUB_REPOSITORY" --run-id "$GITHUB_RUN_ID" --sha "$GITHUB_SHA"
+          --own-job nightly-report --junit-dir "$RUNNER_TEMP/nightly-junit" --slack-out "$RUNNER_TEMP/nightly-slack.json"
+          --green "$NIGHTLY_SLACK_GREEN" --red "$NIGHTLY_SLACK_RED" --max-tests "$NIGHTLY_SLACK_MAX_TESTS"
         env:
           GH_TOKEN: ${{ github.token }}
-          NIGHTLY_OWNER: jhvlk-keb
+
+      - name: Check the message for secrets
+        run: python3 scripts/rc/scan_secrets.py "$RUNNER_TEMP/nightly-slack.json"
+
+      - name: Send the message to Slack
+        env:
+          CI_NIGHTLY_SLACK_WEBHOOK: ${{ secrets.CI_NIGHTLY_SLACK_WEBHOOK }}
+        run: >-
+          python3 scripts/rc/slack_message.py --payload "$RUNNER_TEMP/nightly-slack.json"
+          --webhook-env CI_NIGHTLY_SLACK_WEBHOOK --timeout-s "$NIGHTLY_SLACK_TIMEOUT_S"
