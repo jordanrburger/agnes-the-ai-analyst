@@ -45,12 +45,11 @@ describe('TopicTree', () => {
     expect(group).toBeInTheDocument()
     expect(screen.getByRole('link', { name: 'Vendor invoices' })).toHaveAttribute(
       'aria-current',
-      'true',
+      'page',
     )
-    expect(screen.getByRole('link', { name: /Q3 cost spikes/ })).toHaveAttribute(
-      'data-unread',
-      'true',
-    )
+    expect(
+      screen.getByRole('link', { name: /Q3 cost spikes/ }).closest('.list-row'),
+    ).toHaveAttribute('data-strong', 'true')
   })
 
   it('opens a topic in place and starts a new one', async () => {

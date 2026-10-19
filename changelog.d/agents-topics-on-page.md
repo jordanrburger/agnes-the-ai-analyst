@@ -18,3 +18,9 @@
   conversation at that run**, instead of doing nothing. A run picked in the
   panel also stays in view when the conversation opens on a card that needs
   you.
+
+### Internal
+- `ListRow` takes `actionReveal="hover"`, which keeps a row's action out of
+  sight until the row is hovered or focused (always shown on touch screens),
+  and link rows take an `onClick`. Topic rows on the Agents page are built on
+  it.

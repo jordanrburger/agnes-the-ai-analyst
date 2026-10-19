@@ -1513,60 +1513,9 @@
 .agents-topics {
   display: flex;
   flex-direction: column;
-  gap: 1px;
   margin: 0 0 4px 21px;
-  padding-left: 10px;
+  padding: 0 8px 0 18px;
   border-left: 1.5px solid var(--ds-border);
-}
-
-.agents-topic {
-  display: flex;
-  box-sizing: border-box;
-  height: 32px;
-  align-items: center;
-  gap: 8px;
-  padding: 0 10px;
-  border-radius: var(--ds-radius-md);
-  color: var(--ds-text-secondary);
-  font-size: 13px;
-  text-decoration: none;
-}
-
-.agents-topic:hover {
-  background: var(--ds-state-hover);
-}
-
-.agents-topic[aria-current='true'] {
-  background: var(--ds-state-selected-bg);
-  color: var(--ds-text-primary);
-  font-weight: 500;
-}
-
-.agents-topic:focus-visible {
-  outline: var(--ds-focus-outline);
-  outline-offset: -2px;
-}
-
-.agents-topic[data-unread] {
-  color: var(--ds-text-primary);
-  font-weight: 600;
-}
-
-
-.agents-topic__name {
-  min-width: 0;
-  flex: 1 1 auto;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.agents-topic__dot {
-  flex: none;
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  background: var(--ds-primary);
 }
 
 .agents-topics__actions {
@@ -1574,15 +1523,14 @@
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  margin-left: 2px;
-  padding-right: 10px;
+  margin-left: -6px;
+  padding-right: 2px;
   font-size: 12px;
 }
 
 .agents-topics__done {
   display: flex;
   flex-direction: column;
-  gap: 1px;
   margin-top: 2px;
   padding-top: 6px;
   border-top: 1px solid var(--ds-border);
@@ -1590,46 +1538,10 @@
 
 .agents-topics__label {
   margin: 0;
-  padding: 0 10px 2px;
+  padding: 0 0 4px;
   color: var(--ds-text-muted);
   font-size: 11px;
   font-weight: 600;
   letter-spacing: 0.04em;
   text-transform: uppercase;
-}
-
-.agents-topic[data-done] .agents-topic__name {
-  color: var(--ds-text-muted);
-}
-
-.agents-topic__check {
-  flex: none;
-  color: var(--ds-text-muted);
-}
-
-.agents-topic-row {
-  position: relative;
-}
-
-.agents-topic-row .agents-topic {
-  padding-right: 36px;
-}
-
-.agents-topic-row__menu {
-  position: absolute;
-  top: 0;
-  right: 0;
-  opacity: 0;
-}
-
-.agents-topic-row:hover .agents-topic-row__menu,
-.agents-topic-row:focus-within .agents-topic-row__menu,
-.agents-topic-row__menu:has([data-state='open']) {
-  opacity: 1;
-}
-
-@media (hover: none) {
-  .agents-topic-row__menu {
-    opacity: 1;
-  }
 }
