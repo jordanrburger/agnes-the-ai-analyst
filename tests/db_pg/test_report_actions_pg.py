@@ -160,6 +160,7 @@ def test_a_literal_brace_and_a_placeholder_render_without_evaluating_the_data():
 def test_an_input_renders_as_plain_text_in_the_task():
     render = action_inputs.render_text
     assert render(["value"], [[33750419.8849]], 1, False) == "33750419.88"
+    assert render(["r", "t", "s"], [[0.153, 0.0012, 0.000012]], 1, False) == "r: 0.153, t: 0.0012, s: 0.000012"
     assert render(["n", "ok"], [[3.0, True]], 1, False) == "n: 3, ok: true"
     assert render(["m", "v"], [["a", 1.5], ["b", 2]], 5, True) == "m=a v=1.5; m=b v=2 (first 2 of 5 rows)"
     assert render(["v"], [], 0, False) == "no rows"

@@ -4,6 +4,7 @@ import hashlib
 import json
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from decimal import Decimal
 from typing import Any
 
 from src.artifacts.errors import ArtifactError
@@ -77,7 +78,12 @@ def _plain(value: Any) -> str:
     if isinstance(value, bool):
         return "true" if value else "false"
     if isinstance(value, float):
-        text = f"{value:.2f}".rstrip("0").rstrip(".")
+        if value != value or value in (float("inf"), float("-inf")):
+            return str(value)
+        spec = ".2f" if abs(value) >= 1000 else ".6g"
+        text = format(Decimal(format(value, spec)), "f")
+        if "." in text:
+            text = text.rstrip("0").rstrip(".")
         return "0" if text in ("-0", "") else text
     return str(value)
 
