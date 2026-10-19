@@ -2576,6 +2576,7 @@ def _refresh_capture_notice(agent: dict[str, Any], note: dict[str, Any]) -> None
 
 
 def _erase_agent_lessons(agent_id: str) -> None:
+    from app.services.memory_capture_notify import resolve_agent_capture_notice
     from src.corporate_memory.agent_capture import erase_lessons_of_agent
 
     try:
@@ -2584,6 +2585,7 @@ def _erase_agent_lessons(agent_id: str) -> None:
         return
     except Exception:
         logger.exception("agent memory: captured lessons not erased for deleted agent %s", agent_id)
+    resolve_agent_capture_notice(agent_id)
 
 
 def _record_personal_decline(agent_id: str, note: dict) -> None:

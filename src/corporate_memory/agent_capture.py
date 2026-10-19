@@ -5,7 +5,7 @@ from src.corporate_memory.scope import MemoryReader
 import logging
 from datetime import UTC, datetime, timedelta
 
-from app.services.memory_capture_notify import notify_agent_capture
+from app.services.memory_capture_notify import notify_agent_capture, refresh_agent_capture_notice
 from app.switches import switch_value
 from connectors.llm.base import StructuredExtractor
 from src.audit_helpers import log_safe
@@ -147,6 +147,9 @@ def erase_agent_lessons_from(user_id: str) -> int:
                     notes.erase(note_id, reader=reader)
                     erased += 1
             erased += signals.delete_agent_signals_from_user(user_id, agent_id=agent_id)
+        agent = agents_repo().get_by_id(agent_id)
+        if agent:
+            refresh_agent_capture_notice(agent)
     return erased
 
 

@@ -80,12 +80,17 @@ def _payload(user_id: str, remembered: int, waiting: int) -> dict[str, Any] | No
 
 def _agent_payload(agent: dict[str, Any], remembered: int, waiting: int) -> dict[str, Any] | None:
     name = str(agent.get("name") or "Your agent")
+    review = f"agnes agent memory list {agent.get('slug') or agent['id']}"
     if remembered:
         title = f"{name} learned {_count(remembered, 'lesson')} from its conversations"
-        body = row_body("Every caller of the agent gets them", f"{waiting} more waiting for you" if waiting else None)
+        body = row_body(
+            "Every caller of the agent gets them",
+            f"{waiting} more waiting for you" if waiting else None,
+            f"Review them with {review}",
+        )
     elif waiting:
         title = f"{_count(waiting, 'lesson')} for {name} {_waits(waiting)} waiting for you"
-        body = row_body("Save or dismiss them")
+        body = row_body("Save or dismiss them", f"Review them with {review} --status pending")
     else:
         return None
     agent_id = str(agent["id"])
@@ -138,6 +143,15 @@ def refresh_agent_capture_notice(agent: dict[str, Any]) -> None:
         _refresh(agent_capture_event_key(agent_id), "agent", agent_id, _agent_payload(agent, *_agent_counts(agent)))
     except Exception:
         logger.warning("memory capture: refreshing the Inbox notice failed for agent %s", agent_id, exc_info=True)
+
+
+def resolve_agent_capture_notice(agent_id: str) -> None:
+    try:
+        from src.repositories import notifications_inbox_repo
+
+        notifications_inbox_repo().resolve(agent_capture_event_key(agent_id), "The agent was deleted")
+    except Exception:
+        logger.warning("memory capture: resolving the Inbox notice failed for agent %s", agent_id, exc_info=True)
 
 
 def notify_memory_capture(user_id: str) -> None:

@@ -198,10 +198,12 @@ def test_under_auto_a_lesson_applies_only_when_the_check_passes_and_the_owner_is
 
 
 def test_erasing_a_caller_or_deleting_the_agent_removes_what_their_lessons_left(world):
-    from src.corporate_memory.agent_capture import erase_lessons_of_agent, route_agent
-    from src.repositories import agents_repo, users_repo
+    from app.api.agents_admin import _erase_agent_lessons
+    from src.corporate_memory.agent_capture import route_agent
+    from src.repositories import agents_repo, memory_notes_repo, notifications_inbox_repo, users_repo
     from src.session_purge import purge_user
     from tests._notebook import notes as notebook
+    from tests._notebook import reader_of
     from tests._stub_llm import stub_extractor
 
     named = world["named"]
@@ -214,13 +216,24 @@ def test_erasing_a_caller_or_deleting_the_agent_removes_what_their_lessons_left(
 
     users_repo().create(id="auto_caller", email="auto@example.com", name="Auto")
     agents_repo().update(named["id"], memory_write_mode="auto")
-    _store(named["id"], "chat-from-auto", "Margin is revenue minus cost of goods.", user_id="auto_caller")
+    _store(
+        named["id"],
+        "chat-from-auto",
+        "Margin is revenue minus cost of goods.",
+        "Bookings count signed orders only.",
+        user_id="auto_caller",
+    )
     route_agent(
         named["id"], extractor=stub_extractor(lambda prompt: {"kind": "fact", "about": "the_work", "sensitive": False})
     )
-    assert [note["status"] for note in notebook(named)] == ["active"]
+    assert [note["status"] for note in notebook(named)] == ["active", "active"]
+    adopted = next(note for note in notebook(named) if "Bookings" in note["content"])
+    memory_notes_repo().revert(adopted["id"], reader=reader_of(named))
+    memory_notes_repo().approve(adopted["id"], reader=reader_of(named))
     purge_user("auto_caller", "auto@example.com", ["chat-from-auto"])
-    assert notebook(named) == []
+    assert [note["content"] for note in notebook(named)] == ["Bookings count signed orders only."]
+    [notice] = notifications_inbox_repo().list_for_user("owner")
+    assert notice["resolved_at"] is not None
     agents_repo().update(named["id"], memory_write_mode="propose")
 
     users_repo().delete("caller")
@@ -229,9 +242,15 @@ def test_erasing_a_caller_or_deleting_the_agent_removes_what_their_lessons_left(
     assert notebook(named, status="pending") == []
     assert _agent_rows() == []
 
+    agents_repo().update(named["id"], memory_write_mode="auto")
     _store(named["id"], "chat-two", "Revenue excludes test orders.", user_id="owner")
-    erase_lessons_of_agent(named["id"])
+    route_agent(
+        named["id"], extractor=stub_extractor(lambda prompt: {"kind": "fact", "about": "the_work", "sensitive": False})
+    )
+    assert notifications_inbox_repo().list_for_user("owner")[0]["resolved_at"] is None
+    _erase_agent_lessons(named["id"])
     assert _agent_rows() == []
+    assert notifications_inbox_repo().list_for_user("owner")[0]["resolved_at"] is not None
 
 
 def test_a_slack_channel_thread_teaches_the_agent_nothing(world, monkeypatch):
