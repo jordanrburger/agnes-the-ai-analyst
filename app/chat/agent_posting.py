@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import re
 import uuid
 from dataclasses import dataclass
 from urllib.parse import quote
@@ -33,7 +34,7 @@ logger = logging.getLogger(__name__)
 POST_MAX_CHARS = 8000
 OPERATION_KEY_MAX_CHARS = 128
 SOURCES_MAX = 20
-SOURCE_MAX_CHARS = 300
+SOURCE_MAX_CHARS = 200
 SOURCES_HEADING = "**Sources**"
 NOTIFY_TITLE_MAX_CHARS = 150
 NOTIFY_FALLBACK_TITLE = "New message from your agent"
@@ -74,15 +75,25 @@ def execution_identity(session_id: str) -> str:
     raise _error(409, "post_requires_active_turn")
 
 
+_SOURCE_MARKUP = re.compile(r"([\\\[\]()<>*_`#|~!])")
+
+
+def _plain_source(item: object) -> str:
+    return _SOURCE_MARKUP.sub(r"\\\1", " ".join(str(item).split()))
+
+
 def render_with_sources(text: str, sources: list[str] | None) -> str:
     content = text.strip()
-    entries = [" ".join(str(item).split()) for item in (sources or [])]
+    submitted = list(sources or [])
+    if len(submitted) > SOURCES_MAX:
+        raise _error(422, "post_sources_invalid")
+    entries = [" ".join(str(item).split()) for item in submitted]
     entries = [item for item in entries if item]
     if not entries:
         return content
-    if len(entries) > SOURCES_MAX or any(len(item) > SOURCE_MAX_CHARS for item in entries):
+    if any(len(item) > SOURCE_MAX_CHARS for item in entries):
         raise _error(422, "post_sources_invalid")
-    listing = "\n".join(f"- {item}" for item in entries)
+    listing = "\n".join(f"- {_plain_source(item)}" for item in entries)
     return f"{content}\n\n{SOURCES_HEADING}\n{listing}"
 
 

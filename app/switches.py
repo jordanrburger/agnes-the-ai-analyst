@@ -1595,7 +1595,7 @@ SWITCHES: tuple[Switch, ...] = (
         editable=True,
         description=(
             "Autonomous agent: an agent that works without anyone typing to it. With this on, a message an "
-            "unattended run (schedule, trigger, delegation) posts with `post_to_conversation` also sends its "
+            "unattended run (schedule or trigger) posts with `post_to_conversation` also sends its "
             "owner one Slack direct message per run and conversation that carries only the conversation "
             "title and a link, when Slack is set up and the person linked it; the message is kept in Agnes "
             "either way, a failed or impossible send leaves a note in the conversation. Needs "

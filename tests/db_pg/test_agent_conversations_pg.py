@@ -736,29 +736,56 @@ def test_unattended_post_shows_sources_and_queues_one_slack_link_per_run_and_thr
     assert "renewed" not in " ".join(str(v) for v in rows[0].values())
 
 
-def test_too_many_sources_are_refused(world, autonomous_on):
+def test_too_many_sources_are_refused_even_when_most_are_blank(world, autonomous_on):
     from fastapi import HTTPException
 
     with pytest.raises(HTTPException) as refused:
-        _unattended_post(_producer_session(world.agent_id), sources=[f"s{i}" for i in range(21)])
+        _unattended_post(_producer_session(world.agent_id), sources=["a", *[" "] * 25])
     assert refused.value.detail["code"] == "post_sources_invalid"
 
 
-def test_a_post_and_its_slack_notification_commit_or_fail_together(world, autonomous_on, monkeypatch):
-    from src.repositories import agent_conversation_repo, agent_notify_outbox_repo
+def test_a_post_and_its_slack_notification_commit_or_fail_together(world, autonomous_on):
+    from src.db_pg import get_engine
+    from src.repositories import agent_conversation_repo
 
     session = _producer_session(world.agent_id)
-
-    def boom(*args, **kwargs):
-        raise RuntimeError("outbox down")
-
-    monkeypatch.setattr(type(agent_notify_outbox_repo()), "enqueue_on", boom)
-    with pytest.raises(RuntimeError):
-        _unattended_post(session, key="k1")
+    engine = get_engine()
+    with engine.begin() as conn:
+        conn.execute(
+            sa.text(
+                "CREATE FUNCTION agent_notify_outbox_refuse() RETURNS trigger AS "
+                "$$ BEGIN RAISE EXCEPTION 'outbox refused'; END $$ LANGUAGE plpgsql"
+            )
+        )
+        conn.execute(
+            sa.text(
+                "CREATE TRIGGER agent_notify_outbox_refuse BEFORE INSERT ON agent_notify_outbox "
+                "FOR EACH ROW EXECUTE FUNCTION agent_notify_outbox_refuse()"
+            )
+        )
+    try:
+        with pytest.raises(sa.exc.DBAPIError):
+            _unattended_post(session, key="k1")
+    finally:
+        with engine.begin() as conn:
+            conn.execute(sa.text("DROP TRIGGER agent_notify_outbox_refuse ON agent_notify_outbox"))
+            conn.execute(sa.text("DROP FUNCTION agent_notify_outbox_refuse()"))
 
     main = agent_conversation_repo().get_main(GRANTEE, world.agent_id)
     assert main is None or _thread_texts(main.id) == []
     assert _outbox_rows() == []
+
+
+def test_a_source_cannot_turn_into_a_link_or_markup(world, autonomous_on):
+    posted = _unattended_post(
+        _producer_session(world.agent_id),
+        sources=["[click](https://evil.example/x) <b>hi</b>\n- **injected** `code`"],
+    )
+
+    listing = _thread_texts(posted.session_id)[0].split("**Sources**\n", 1)[1]
+    assert "\n" not in listing
+    for ch in "[]()<>*`":
+        assert ch not in listing.replace("\\" + ch, "")
 
 
 def test_no_slack_notification_while_the_switch_is_off(world, topics_on):
