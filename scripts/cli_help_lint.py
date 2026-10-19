@@ -5,7 +5,6 @@ import argparse
 import inspect
 import re
 import sys
-from dataclasses import dataclass
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -30,19 +29,8 @@ RULES = {
     ),
 }
 
-_INTERNAL = re.compile(
-    r"\b(?:GET|POST|PUT|PATCH|DELETE) /|/api/|\bspec\b|§|`|\bapp-state\b|\bserver-only\b|\bPAT\b",
-    re.IGNORECASE,
-)
-
-
-@dataclass(frozen=True)
-class Violation:
-    rule: str
-    path: str
-
-    def line(self) -> str:
-        return f"{self.rule} {self.path}"
+_INTERNAL_WORDS = re.compile(r"(?<![\w/])/(?:api|v\d+)/|\bspec\b|§|`|\bapp-state\b|\bserver-only\b", re.IGNORECASE)
+_INTERNAL_TERMS = re.compile(r"\b(?:GET|POST|PUT|PATCH|DELETE|PAT)\b")
 
 
 def summary_of(command) -> str:
@@ -62,7 +50,7 @@ def summary_violations(summary: str) -> list[str]:
         found.append("summary-capital")
     if not summary.endswith("."):
         found.append("summary-period")
-    if _INTERNAL.search(summary):
+    if _INTERNAL_WORDS.search(summary) or _INTERNAL_TERMS.search(summary):
         found.append("summary-internal")
     return found
 
@@ -71,23 +59,23 @@ def _visible(group) -> list[tuple[str, object]]:
     return [(name, sub) for name, sub in group.commands.items() if not sub.hidden]
 
 
-def collect(root, root_name: str = "agnes") -> list[Violation]:
+def collect(root, root_name: str = "agnes") -> list[str]:
     import click
 
-    found: list[Violation] = []
+    found: list[str] = []
 
     def walk(command, path: str) -> None:
         if path != root_name:
-            found.extend(Violation(rule, path) for rule in summary_violations(summary_of(command)))
+            found.extend(f"{rule} {path}" for rule in summary_violations(summary_of(command)))
         if isinstance(command, click.Group):
             subs = _visible(command)
             if len(subs) > SECTION_THRESHOLD and any(not getattr(sub, "rich_help_panel", None) for _, sub in subs):
-                found.append(Violation("group-sections", path))
+                found.append(f"group-sections {path}")
             for name, sub in subs:
                 walk(sub, f"{path} {name}")
 
     walk(root, root_name)
-    return sorted(set(found), key=Violation.line)
+    return sorted(set(found))
 
 
 def current_violations() -> list[str]:
@@ -96,7 +84,7 @@ def current_violations() -> list[str]:
     sys.path.insert(0, str(REPO_ROOT))
     from cli.main import app
 
-    return [v.line() for v in collect(typer.main.get_command(app))]
+    return collect(typer.main.get_command(app))
 
 
 def committed_violations() -> list[str] | None:

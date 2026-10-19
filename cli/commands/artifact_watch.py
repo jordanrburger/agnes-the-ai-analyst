@@ -180,7 +180,10 @@ def channel_remove(channel: str = _CHANNEL):
 
 @channel_app.command("test")
 def channel_test(channel: str = _CHANNEL, as_json: bool = typer.Option(False, "--json")):
-    """Send one test: a signed POST (url) or one real run of your agent (agent)."""
+    """Send one test through a channel: a signed delivery, or one run of its agent.
+
+    Send one test: a signed POST (url) or one real run of your agent (agent).
+    """
     resp = api_post(f"{_ME}/{quote(channel, safe='')}/test", json={})
     if resp.status_code != 200:
         _fail(resp)
