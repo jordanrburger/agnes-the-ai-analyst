@@ -468,7 +468,7 @@ function startsWithBytes(bytes: Uint8Array, signature: number[]): boolean {
 function sniffImage(bytes: Uint8Array): string | null {
   if (startsWithBytes(bytes, PNG_SIGNATURE)) return 'image/png'
   if (startsWithBytes(bytes, ICO_SIGNATURE)) return 'image/x-icon'
-  const head = new TextDecoder().decode(bytes.subarray(0, 4096))
+  const head = new TextDecoder().decode(bytes)
   return imageSource(head.startsWith('\ufeff') ? head.slice(1) : head)?.startsWith(
     'data:image/svg+xml',
   )
@@ -501,6 +501,7 @@ async function uploadedValue(file: File, rule: UploadRule): Promise<string> {
 }
 
 function rejectionText(rejection: FileUploadRejection, rule: UploadRule): string {
+  if (rejection.errors.some((e) => e.code === 'too-many-files')) return 'Choose one file.'
   if (rejection.errors.some((e) => e.code === 'file-too-large')) {
     return `This file is ${formatSize(rejection.file.size)}. Choose one up to ${formatSize(rule.maxBytes)}.`
   }
@@ -539,18 +540,20 @@ function UploadControl({ item, id, value, disabled, onChange }: ControlProps) {
       <FileUpload
         maxFiles={1}
         disabled={disabled}
+        forcedState={error ? 'error' : undefined}
         accept={rule?.accept}
         maxSize={rule?.maxBytes}
         onFilesChange={choose}
         onFilesRejected={(rejections: FileUploadRejection[]) => {
           const first = rejections[0]
+          setFiles([])
           if (first && rule) setError(rejectionText(first, rule))
         }}
       >
         <FileUpload.DropZone>
           <span className="settings__hint">
             {rule
-              ? value
+              ? preview
                 ? 'Drop a new file to replace it'
                 : `Drop a ${rule.types} file, or click to choose one`
               : value
@@ -570,8 +573,11 @@ function UploadControl({ item, id, value, disabled, onChange }: ControlProps) {
           aria-label={`${item.label}: web address or path`}
           value={typed}
           disabled={disabled}
-          placeholder="Or a web address or a path"
-          onValueChange={(next: string) => onChange({ value: next })}
+          placeholder="Or a web address"
+          onValueChange={(next: string) => {
+            setError(null)
+            onChange({ value: next })
+          }}
         />
       )}
     </div>

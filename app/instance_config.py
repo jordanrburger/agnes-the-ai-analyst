@@ -1903,18 +1903,18 @@ FAVICON_MAX_BYTES: Final = 50 * 1024
 
 
 def is_usable_favicon_data_uri(value: str) -> bool:
-    header, comma, payload = value.strip()[len("data:") :].partition(",")
-    if not comma:
+    text = value.strip()
+    if not text.startswith("data:image/"):
         return False
+    header, comma, payload = text[len("data:") :].partition(",")
     media_type, *params = (part.strip().lower() for part in header.split(";"))
-    if not media_type.startswith("image/") or len(media_type) == len("image/"):
+    if not comma or len(media_type) == len("image/") or "base64" in params[:-1]:
         return False
-    if "base64" in params:
-        compact = "".join(payload.split())
-        if len(compact) > (FAVICON_MAX_BYTES + 2) // 3 * 4:
+    if params[-1:] == ["base64"]:
+        if len(payload) > (FAVICON_MAX_BYTES + 2) // 3 * 4:
             return False
         try:
-            data = base64.b64decode(compact, validate=True)
+            data = base64.b64decode(payload, validate=True)
         except binascii.Error:
             return False
     else:

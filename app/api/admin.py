@@ -315,17 +315,13 @@ def _validate_logo_mark_in_patch(before: dict, sections: dict[str, dict[str, Any
 # Values that reach a page, or a shell command the page tells someone to paste, in a way HTML autoescape
 # cannot make safe: an `href` (autoescape leaves the SCHEME alone), a `<style>` declaration (a `<style>`
 # element does not decode entities, so the `;` of an escaped quote ends the declaration) and a folder
-# name spliced into `mkdir -p ~/<name>` (autoescape is not shell quoting). Each is held to the predicate
-# its resolver applies at render time, so what the editor accepts is what the page will actually use.
+# name spliced into `mkdir -p ~/<name>` (autoescape is not shell quoting).
 #
 # Only a value the patch CHANGES is checked. The editor resends every leaf it holds, and a stored value
 # that predates the check (an old privacy link, a font stack with quotes) must not turn every unrelated
 # save into a 422; the resolvers already refuse to render it. Not danger fields: an ordinary value is
 # nothing to confirm, an unusable one is something to refuse.
 def _validate_sink_values_in_patch(before: dict, sections: dict[str, dict[str, Any]]) -> None:
-    """``before`` is the stored config the patch is merged into; a value equal to the stored one, blank or
-    ``null`` is never refused.
-    """
     from app.instance_config import (
         FAVICON_MAX_BYTES,
         THEME_CSS_VAR_MAP,
