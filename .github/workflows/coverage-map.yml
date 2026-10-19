@@ -119,4 +119,4 @@ jobs:
           name: coverage-map
           path: coverage-map.json.gz
           if-no-files-found: error
-          retention-days: 30
+          retention-days: 90
