@@ -64,14 +64,12 @@ def _quoted(value: str) -> str:
 
 
 def addressee_timezone(user_id: str) -> str:
-    from src.personal_agent.settings import instance_timezone, valid_timezone
+    from src.personal_agent.settings import instance_timezone, user_timezone
 
     try:
-        from src.repositories import personal_agent_settings_repo
-
-        own = (personal_agent_settings_repo().get(user_id) or {}).get("timezone")
-        if valid_timezone(own):
-            return str(own).strip()
+        own = user_timezone(user_id)
+        if own:
+            return own
     except Exception:
         logger.warning("agent question: could not read the time zone of %s", user_id, exc_info=True)
     return instance_timezone()

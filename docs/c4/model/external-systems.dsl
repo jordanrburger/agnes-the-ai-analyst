@@ -158,7 +158,7 @@ clientApp = softwareSystem "Client application" "Calls a named agent profile wit
     tags "Vendor"
 }
 
-iphoneApp = softwareSystem "iPhone app" "The native Agnes app for an iPhone: signs in through the browser approval with PKCE, holds its own PAT and chats with the user's agents." {
+iphoneApp = softwareSystem "iPhone app" "The native Agnes app for an iPhone: signs in through the browser approval with PKCE, holds its own PAT, chats with the user's agents and registers its APNs device token to receive push notifications." {
     tags "Vendor"
 }
 

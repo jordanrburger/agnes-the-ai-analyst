@@ -12,6 +12,7 @@ final class APIErrorTests: XCTestCase {
       (501, #"{"error":"requires_postgres_backend","message":"x"}"#, nil, .requiresPostgres),
       (403, #"{"detail":{"code":"chat_access_denied"}}"#, nil, .chatAccessDenied),
       (503, #"{"detail":{"code":"chat_disabled"}}"#, nil, .chatDisabled),
+      (503, #"{"error":"push_not_enabled"}"#, nil, .pushNotEnabled),
       (429, #"{"detail":"slow down"}"#, "12", .rateLimited(retryAfterSeconds: 12)),
       (429, "", nil, .rateLimited(retryAfterSeconds: nil)),
       (401, #"{"detail":"Not authenticated"}"#, nil, .unauthorized),

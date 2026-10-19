@@ -167,7 +167,7 @@ def _sql(statement: str, **params) -> None:
         conn.execute(sa.text(statement), params)
 
 
-def test_only_a_users_own_pat_registers_a_device_and_only_the_owner_removes_it(pg_only):
+def test_only_a_users_own_pat_registers_a_device_and_only_the_owner_removes_it(pg_only, store_key):
     client = pg_only["client"]
     pat, _ = _mint_pat("analyst1", "analyst@test.com")
     other_pat, _ = _mint_pat("admin1", "admin@test.com")
@@ -194,6 +194,8 @@ def test_only_a_users_own_pat_registers_a_device_and_only_the_owner_removes_it(p
     assert _register(client, pat, TOKEN_A.upper()).json() == first.json()
     listed = client.get("/api/v1/me/push-devices", headers=_bearer(pat)).json()["devices"]
     assert [d["id"] for d in listed] == [first.json()["id"]]
+    assert first.json()["registration_generation"] == 1
+    assert listed[0]["registration_generation"] == 1
     assert TOKEN_A not in json.dumps(listed)
 
     device_id = first.json()["id"]
@@ -202,7 +204,34 @@ def test_only_a_users_own_pat_registers_a_device_and_only_the_owner_removes_it(p
     assert client.get("/api/v1/me/push-devices", headers=_bearer(pat)).json() == {"devices": []}
 
 
-def test_registration_is_capped_and_refused_while_push_is_off(pg_only, monkeypatch):
+def test_a_replaced_token_cannot_remove_the_registration_a_newer_login_made(pg_only, store_key):
+    client = pg_only["client"]
+    old_pat, _ = _mint_pat("analyst1", "analyst@test.com")
+    new_pat, _ = _mint_pat("analyst1", "analyst@test.com")
+    device_id = _register(client, old_pat).json()["id"]
+    assert _register(client, new_pat).json()["id"] == device_id
+
+    assert client.delete(f"/api/v1/me/push-devices/{device_id}", headers=_bearer(old_pat)).status_code == 404
+    listed = client.get("/api/v1/me/push-devices", headers=_bearer(new_pat)).json()["devices"]
+    assert [d["id"] for d in listed] == [device_id]
+
+    assert client.delete(f"/api/v1/me/push-devices/{device_id}", headers=_bearer(new_pat)).status_code == 204
+
+    again = _register(client, old_pat).json()
+    generation = again["registration_generation"]
+    other_pat, _ = _mint_pat("analyst1", "analyst@test.com")
+    url = f"/api/v1/me/push-devices/{again['id']}"
+    assert (
+        client.delete(url, params={"registration_generation": generation + 1}, headers=_bearer(other_pat)).status_code
+        == 404
+    )
+    assert (
+        client.delete(url, params={"registration_generation": generation}, headers=_bearer(other_pat)).status_code
+        == 204
+    )
+
+
+def test_registration_is_capped_and_refused_while_push_is_not_ready(pg_only, store_key):
     client = pg_only["client"]
     pat, _ = _mint_pat("analyst1", "analyst@test.com")
     from app.instance_config import reset_cache
@@ -223,6 +252,18 @@ def test_registration_is_capped_and_refused_while_push_is_off(pg_only, monkeypat
     reset_cache()
     off = _register(client, pat, "11" * 32)
     assert off.status_code == 503 and off.json() == {"error": "push_not_enabled"}
+
+    overlay["push"]["apns"]["enabled"] = True
+    path.write_text(yaml.safe_dump(overlay))
+    reset_cache()
+    assert _register(client, pat, "11" * 32).status_code == 200
+    no_production_key = _register(client, pat, "11" * 32, "production")
+    assert no_production_key.status_code == 503 and no_production_key.json() == {"error": "push_not_enabled"}
+
+    overlay["push"]["apns"]["sandbox_key_id"] = ""
+    path.write_text(yaml.safe_dump(overlay))
+    reset_cache()
+    assert _register(client, pat, "11" * 32).status_code == 503
 
 
 def test_rebinding_a_token_to_another_account_bumps_the_generation_and_strands_queued_alerts(

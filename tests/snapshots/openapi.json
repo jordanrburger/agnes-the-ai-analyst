@@ -23546,6 +23546,33 @@
         "title": "ConfirmOut",
         "type": "object"
       },
+      "ConfirmScheduleProposalOut": {
+        "properties": {
+          "created": {
+            "title": "Created",
+            "type": "boolean"
+          },
+          "proposal": {
+            "$ref": "#/components/schemas/ScheduleProposalOut"
+          },
+          "schedule": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ScheduleOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "proposal",
+          "created"
+        ],
+        "title": "ConfirmScheduleProposalOut",
+        "type": "object"
+      },
       "ConfirmScopeBody": {
         "properties": {
           "access_mode": {
@@ -26744,6 +26771,17 @@
           "schedule": {
             "title": "Schedule",
             "type": "string"
+          },
+          "timezone": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Timezone"
           }
         },
         "required": [
@@ -50239,6 +50277,45 @@
         "title": "MemoryCheckRunOut",
         "type": "object"
       },
+      "MemoryCheckWaitOut": {
+        "properties": {
+          "budget_spent": {
+            "description": "Today's memory check budget has no room for another check.",
+            "title": "Budget Spent",
+            "type": "boolean"
+          },
+          "budget_too_small": {
+            "description": "One check costs more than the whole daily budget, so the checks cannot run until it is raised.",
+            "title": "Budget Too Small",
+            "type": "boolean"
+          },
+          "position": {
+            "description": "The proposal's place among the memory proposals waiting for checks, from 1.",
+            "title": "Position",
+            "type": "integer"
+          },
+          "runs_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When the checks can run again because the daily budget resets; null when they run on the next check run.",
+            "title": "Runs At"
+          }
+        },
+        "required": [
+          "position",
+          "runs_at",
+          "budget_spent",
+          "budget_too_small"
+        ],
+        "title": "MemoryCheckWaitOut",
+        "type": "object"
+      },
       "MemoryCreateRequest": {
         "properties": {
           "content": {
@@ -51492,6 +51569,16 @@
             ],
             "title": "Audience Hint"
           },
+          "check_wait": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MemoryCheckWaitOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "conflict_item_ids": {
             "items": {
               "type": "string"
@@ -51782,6 +51869,16 @@
               }
             ],
             "title": "Audience Hint"
+          },
+          "check_wait": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MemoryCheckWaitOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "conflict_item_ids": {
             "items": {
@@ -59062,13 +59159,47 @@
           "captures": {
             "$ref": "#/components/schemas/CaptureHealthOut"
           },
+          "check_budget_resets_at": {
+            "description": "When the daily memory check budget starts again (UTC midnight).",
+            "format": "date-time",
+            "title": "Check Budget Resets At",
+            "type": "string"
+          },
+          "check_budget_state": {
+            "description": "off: the budget is 0; near: 80% of it is spent; spent: no further memory check can start today; over: today's spend passed the budget; too_small: one check costs more than the whole budget.",
+            "enum": [
+              "off",
+              "ok",
+              "near",
+              "spent",
+              "over",
+              "too_small"
+            ],
+            "title": "Check Budget State",
+            "type": "string"
+          },
+          "check_budget_too_small": {
+            "description": "One check costs more than the whole daily budget, so no reset lets checks run until it is raised.",
+            "title": "Check Budget Too Small",
+            "type": "boolean"
+          },
           "check_budget_usd": {
             "title": "Check Budget Usd",
+            "type": "number"
+          },
+          "check_estimate_usd": {
+            "description": "What one memory check attempt is expected to cost: the dearest recent attempt with its grading.",
+            "title": "Check Estimate Usd",
             "type": "number"
           },
           "check_spent_today_usd": {
             "title": "Check Spent Today Usd",
             "type": "number"
+          },
+          "checks_waiting": {
+            "description": "Memory proposals waiting for their checks, including those stopped by a spent budget.",
+            "title": "Checks Waiting",
+            "type": "integer"
           },
           "cost": {
             "items": {
@@ -59114,6 +59245,11 @@
           "cost",
           "check_budget_usd",
           "check_spent_today_usd",
+          "check_budget_state",
+          "check_budget_too_small",
+          "check_estimate_usd",
+          "check_budget_resets_at",
+          "checks_waiting",
           "signals",
           "judgement",
           "embeddings",
@@ -61305,6 +61441,40 @@
         "title": "PromptPutRequest",
         "type": "object"
       },
+      "ProposeScheduleRequest": {
+        "properties": {
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "prompt": {
+            "title": "Prompt",
+            "type": "string"
+          },
+          "schedule": {
+            "title": "Schedule",
+            "type": "string"
+          },
+          "timezone": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Timezone"
+          }
+        },
+        "required": [
+          "name",
+          "schedule",
+          "prompt"
+        ],
+        "title": "ProposeScheduleRequest",
+        "type": "object"
+      },
       "PublishFileBody": {
         "properties": {
           "content_system": {
@@ -61981,6 +62151,10 @@
             "title": "Last Seen At",
             "type": "string"
           },
+          "registration_generation": {
+            "title": "Registration Generation",
+            "type": "integer"
+          },
           "topic": {
             "title": "Topic",
             "type": "string"
@@ -61990,6 +62164,7 @@
           "id",
           "environment",
           "topic",
+          "registration_generation",
           "created_at",
           "last_seen_at"
         ],
@@ -62019,10 +62194,15 @@
           "id": {
             "title": "Id",
             "type": "string"
+          },
+          "registration_generation": {
+            "title": "Registration Generation",
+            "type": "integer"
           }
         },
         "required": [
-          "id"
+          "id",
+          "registration_generation"
         ],
         "title": "PushDeviceRegistered",
         "type": "object"
@@ -66492,6 +66672,17 @@
             ],
             "title": "Schedule Label"
           },
+          "timezone": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Timezone"
+          },
           "updated_at": {
             "anyOf": [
               {
@@ -66513,6 +66704,133 @@
           "enabled"
         ],
         "title": "ScheduleOut",
+        "type": "object"
+      },
+      "ScheduleProposalOut": {
+        "properties": {
+          "agent_id": {
+            "title": "Agent Id",
+            "type": "string"
+          },
+          "agent_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Agent Name"
+          },
+          "agent_slug": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Agent Slug"
+          },
+          "confirm_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Confirm Url"
+          },
+          "created_at": {
+            "title": "Created At",
+            "type": "string"
+          },
+          "decided_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Decided At"
+          },
+          "expires_at": {
+            "title": "Expires At",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "next_runs": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Next Runs",
+            "type": "array"
+          },
+          "prompt": {
+            "title": "Prompt",
+            "type": "string"
+          },
+          "schedule": {
+            "title": "Schedule",
+            "type": "string"
+          },
+          "schedule_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Schedule Id"
+          },
+          "schedule_label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Schedule Label"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "timezone": {
+            "title": "Timezone",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "agent_id",
+          "name",
+          "schedule",
+          "timezone",
+          "prompt",
+          "status",
+          "created_at",
+          "expires_at"
+        ],
+        "title": "ScheduleProposalOut",
         "type": "object"
       },
       "ScheduleRowOut": {
@@ -66680,6 +66998,17 @@
               }
             ],
             "title": "Schedule Label"
+          },
+          "timezone": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Timezone"
           }
         },
         "required": [
@@ -84705,6 +85034,17 @@
               }
             ],
             "title": "Schedule"
+          },
+          "timezone": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Timezone"
           }
         },
         "title": "UpdateScheduleRequest",
@@ -167804,6 +168144,72 @@
         ]
       }
     },
+    "/api/v1/agent-schedule-proposals": {
+      "post": {
+        "description": "Record a recurring run the agent proposes for its owner, from inside the owner's live web chat. Nothing is scheduled: the proposal is inert until the owner opens `confirm_url` in a browser and presses Create schedule. The agent and the owner come from the session, never from the body. The time zone is the one given, else the owner's, else the instance default, and is frozen into the proposal. `403 not_your_agent` for anyone but the agent's owner, `403 human_turn_required` for a scheduled, triggered, delegated, API or channel run, `409 agent_is_draft` / `agent_paused` / `default_agent`, `429 too_many_pending_proposals`.",
+        "operationId": "propose_schedule_api_v1_agent_schedule_proposals_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProposeScheduleRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScheduleProposalOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Propose Schedule",
+        "tags": [
+          "agent-schedule-proposals"
+        ]
+      }
+    },
     "/api/v1/agent-schedules": {
       "get": {
         "description": "Every schedule you own, across every agent \u2014 the activity view's read.\n\nNot `/api/v1/agents/schedules`, for the reason the module note above gives\nabout `/agents/attention`: `agents_admin` owns that prefix and declares\n`GET /{agent_id}`, so the path would resolve as `agent_id=\"schedules\"` and\n404. This sits beside `/agent-runs/attention`, which spans an owner's\nagents the same way.\n\nThe row shape, and why `last_dispatch_status` and `last_run` are two\nseparate fields rather than one, live in `app.services.agent_activity` \u2014\nthe `/agents/schedules` page server-renders from the same assembly, and the\ntwo must not be able to drift.",
@@ -176316,7 +176722,7 @@
             "description": "push_registration_rate_limited"
           },
           "503": {
-            "description": "push_not_enabled"
+            "description": "push_not_enabled: push is off or not set up for the requested environment"
           }
         },
         "summary": "Register Push Device",
@@ -176327,7 +176733,7 @@
     },
     "/api/v1/me/push-devices/{device_id}": {
       "delete": {
-        "description": "Remove one of the caller's push devices. Another account's device answers 404.",
+        "description": "Remove one of the caller's push devices.\n\nAllowed for the personal access token that registered the device, or for any of the caller's credentials that\nnames the device's current registration_generation. A token that was replaced by a newer registration removes\nnothing. Another account's device answers 404.",
         "operationId": "remove_push_device_api_v1_me_push_devices__device_id__delete",
         "parameters": [
           {
@@ -176337,6 +176743,24 @@
             "schema": {
               "title": "Device Id",
               "type": "string"
+            }
+          },
+          {
+            "description": "The device's current registration_generation, to remove it with a credential other than the one that registered it.",
+            "in": "query",
+            "name": "registration_generation",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The device's current registration_generation, to remove it with a credential other than the one that registered it.",
+              "title": "Registration Generation"
             }
           },
           {
@@ -176383,6 +176807,201 @@
         "summary": "Remove Push Device",
         "tags": [
           "push-devices"
+        ]
+      }
+    },
+    "/api/v1/schedule-proposals/{proposal_id}": {
+      "get": {
+        "description": "One schedule proposal an agent made for the caller, with its exact terms, the next run times in its time zone and its state (`pending`, `created`, `declined` or `expired`). Anyone but the owner gets `404 proposal_not_found`.",
+        "operationId": "get_schedule_proposal_api_v1_schedule_proposals__proposal_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "proposal_id",
+            "required": true,
+            "schema": {
+              "title": "Proposal Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScheduleProposalOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Schedule Proposal",
+        "tags": [
+          "agent-schedule-proposals"
+        ]
+      }
+    },
+    "/api/v1/schedule-proposals/{proposal_id}/confirm": {
+      "post": {
+        "description": "Create the schedule a proposal describes, running unattended as the caller. Only the owner's own browser session can do this: a chat or agent sandbox credential, a personal access token and an MCP connector token are all refused. Confirming twice returns the same schedule without creating another. `409 proposal_expired` / `proposal_declined` / `schedule_name_taken`, `400 schedule_limit`.",
+        "operationId": "confirm_schedule_proposal_api_v1_schedule_proposals__proposal_id__confirm_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "proposal_id",
+            "required": true,
+            "schema": {
+              "title": "Proposal Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConfirmScheduleProposalOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Confirm Schedule Proposal",
+        "tags": [
+          "agent-schedule-proposals"
+        ]
+      }
+    },
+    "/api/v1/schedule-proposals/{proposal_id}/decline": {
+      "post": {
+        "description": "Decline a schedule proposal; nothing is scheduled. Only the owner's own browser session can do this. Declining twice is harmless; `409 proposal_already_created` once the schedule exists.",
+        "operationId": "decline_schedule_proposal_api_v1_schedule_proposals__proposal_id__decline_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "proposal_id",
+            "required": true,
+            "schema": {
+              "title": "Proposal Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScheduleProposalOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Decline Schedule Proposal",
+        "tags": [
+          "agent-schedule-proposals"
         ]
       }
     },

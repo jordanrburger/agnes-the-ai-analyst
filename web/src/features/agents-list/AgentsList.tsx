@@ -1,6 +1,6 @@
 import { Button, Tooltip } from '@keboola/design'
 import { PlusIcon } from '@keboola/design/icons'
-import type { ReactNode } from 'react'
+import { Fragment, type ReactNode } from 'react'
 import {
   DisplayMenu,
   FacetChips,
@@ -98,6 +98,8 @@ export function AgentsList({
   emptyMine,
   templatesBody,
   templateFilter,
+  mainOpen = true,
+  under,
 }: {
   brand: string
   rows: AgentIndexRow[]
@@ -131,6 +133,8 @@ export function AgentsList({
   emptyMine?: ReactNode
   templatesBody?: ReactNode
   templateFilter?: TemplateFilter
+  mainOpen?: boolean
+  under?: (agent: AgentIndexRow) => ReactNode
 }) {
   const phone = useNarrow(PHONE_QUERY)
   const menu = useFacetMenu()
@@ -148,16 +152,18 @@ export function AgentsList({
     count: v.value === 'needs_you' && needsYou > 0 ? needsYou : undefined,
   }))
   const row = (agent: AgentIndexRow, end: ReactNode, quiet = false) => (
-    <AgentRow
-      key={agent.id}
-      agent={agent}
-      brand={brand}
-      open={agent.id === openId}
-      focusable={agent.id === focusId}
-      quiet={quiet}
-      end={end}
-      onOpen={onOpen}
-    />
+    <Fragment key={agent.id}>
+      <AgentRow
+        agent={agent}
+        brand={brand}
+        open={agent.id === openId && mainOpen}
+        focusable={agent.id === focusId}
+        quiet={quiet}
+        end={end}
+        onOpen={onOpen}
+      />
+      {under?.(agent)}
+    </Fragment>
   )
   const agentRow = (agent: AgentIndexRow) => row(agent, statusEnd(agent), listsAsDraft(agent))
 

@@ -326,6 +326,59 @@ def test_budget_running_out_mid_evaluation_stops_it_unverified(world):
     assert latest["cost_usd"] == pytest.approx(5.01)
 
 
+def test_parallel_attempts_stop_where_the_budget_would_be_crossed(world, monkeypatch):
+    from src.corporate_memory import check_budget
+
+    monkeypatch.setattr(check_budget, "DEFAULT_ATTEMPT_ESTIMATE_USD", 0.5)
+    use_check_config(world, monkeypatch, check_runs_per_arm=3, check_parallel_attempts=4, check_daily_budget_usd=2.0)
+    proposal = _create_proposal()
+    flight, meet = _in_flight_counter(4)
+    executor = _executor(on_call=meet)
+    _run(executor)
+    latest = _latest(proposal["id"])
+    assert flight["peak"] == 4
+    assert executor.calls == 4
+    assert (latest["status"], latest["reason"]) == ("unverified", "budget_exhausted")
+
+
+def test_a_proposal_the_budget_stopped_is_checked_once_the_budget_has_room(world):
+    proposal = _create_proposal()
+    _settled(proposal["id"], "budget_exhausted")
+    stats = _run(_executor())
+    assert stats["requeued"] == 1
+    assert (_latest(proposal["id"])["status"], _status(proposal["id"])) == ("verified", "verified")
+
+
+def test_a_proposal_the_budget_stopped_three_times_is_left_for_a_person(world):
+    proposal = _create_proposal()
+    for _ in range(3):
+        _settled(proposal["id"], "budget_exhausted")
+    executor = _executor()
+    stats = _run(executor)
+    assert stats["requeued"] == 0
+    assert executor.calls == 0
+    assert _status(proposal["id"]) == "unverified"
+
+
+def test_a_proposal_waiting_on_a_spent_budget_knows_its_place_and_the_reset(world):
+    from src.corporate_memory.check_budget import next_reset
+    from src.corporate_memory.checks import check_waits
+
+    first = _create_proposal("BENCH-NEW first.")
+    second = _create_proposal("BENCH-NEW second.")
+    _settled(second["id"], "budget_exhausted")
+    now = datetime.now(UTC)
+    _seed_llm_call(cost_usd=5.01, created_at=now)
+    waits = check_waits([first["id"], second["id"]], world.config, now)
+    assert [waits[p["id"]]["position"] for p in (first, second)] == [1, 2]
+    assert waits[second["id"]] == {
+        "position": 2,
+        "runs_at": next_reset(now),
+        "budget_spent": True,
+        "budget_too_small": False,
+    }
+
+
 def test_a_chat_budget_error_ends_the_evaluation_without_a_retry(world):
     proposal, _ = _update_proposal(world)
     executor = _executor(errors={1: "budget_exhausted"})
