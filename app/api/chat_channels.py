@@ -18,6 +18,7 @@ from app.chat import channel_turns
 from app.chat.manager import get_current_chat_manager
 from app.cursor import check_limit
 from app.resource_types import ResourceType
+from src.agent_runnable import runnable_agent_ids
 from src.audit_helpers import WindowedAuditGate, log_safe
 from src.chat_channels import config as channel_config
 from src.chat_channels import mentions as person_mentions
@@ -25,6 +26,7 @@ from src.chat_channels import rules
 from src.chat_channels.capabilities import CHANNEL_ENGINE_PROVIDERS
 from src.repositories import agents_repo, chat_channel_repo, users_repo
 from src.repositories import chat_channels_pg as pg
+from src.request_memo import request_memo_scope
 
 logger = logging.getLogger(__name__)
 
@@ -84,12 +86,20 @@ def require_channels_enabled() -> None:
 router = APIRouter(
     prefix="/api/v1",
     tags=["chat-channels"],
-    dependencies=[Depends(require_channels_enabled), Depends(require_agent_profiles_enabled)],
+    dependencies=[
+        Depends(request_memo_scope),
+        Depends(require_channels_enabled),
+        Depends(require_agent_profiles_enabled),
+    ],
 )
 agent_router = APIRouter(
     prefix="/api/v1",
     tags=["chat-channels"],
-    dependencies=[Depends(require_channels_enabled), Depends(require_agent_profiles_enabled)],
+    dependencies=[
+        Depends(request_memo_scope),
+        Depends(require_channels_enabled),
+        Depends(require_agent_profiles_enabled),
+    ],
 )
 admin_router = APIRouter(
     prefix="/api/admin",
@@ -499,10 +509,10 @@ def _message_view(message: dict, names: dict[str, str | None]) -> dict:
 
 
 def _names(user_ids: set[str]) -> dict[str, str | None]:
-    users = users_repo()
+    info = users_repo().get_info_by_ids(sorted(user_ids))
     out: dict[str, str | None] = {}
     for user_id in user_ids:
-        row = users.get_by_id(user_id) or {}
+        row = info.get(user_id) or {}
         out[user_id] = row.get("name") or (row.get("email") or "").split("@", 1)[0] or None
     return out
 
@@ -510,7 +520,7 @@ def _names(user_ids: set[str]) -> dict[str, str | None]:
 def _channel_ctx(channel_id: str, user: dict, *, require_readable: bool) -> tuple[dict, dict, list[dict]]:
     repo = chat_channel_repo()
     channel = repo.get_channel(channel_id)
-    member = repo.get_member(channel_id, user["id"]) if channel is not None else None
+    member = rules.channel_member(channel_id, user["id"]) if channel is not None else None
     if channel is None or member is None:
         raise _error(404, "channel_not_found")
     items = repo.list_scope_items(channel_id)
@@ -568,28 +578,37 @@ def channel_rail(user: dict = Depends(_person)) -> dict:
     """The caller's channels grouped by the agent they share, for the navigation rail: per channel the number of unread messages in the threads the caller can currently read (none while the channel is sealed for them or they lost part of its data), whether an unread message mentions the caller (`mentioned`), and whether the agent is paused (`blocked`) or the history is hidden (`sealed`). Channels the caller left or was removed from never appear."""
     repo = chat_channel_repo()
     channels = repo.list_channels_for_user(user["id"])
-    states = repo.read_state(user["id"], channel_ids=[c["id"] for c in channels])
-    mentions_by_channel = repo.unread_mention_counts(user["id"], [c["id"] for c in channels])
+    channel_ids = [c["id"] for c in channels]
+    states = repo.read_state(user["id"], channel_ids=channel_ids)
+    mentions_by_channel = repo.unread_mention_counts(user["id"], channel_ids)
     unread_by_channel: dict[str, int] = {}
     for row in states:
         if not row["closed"]:
             unread_by_channel[row["channel_id"]] = unread_by_channel.get(row["channel_id"], 0) + row["unread"]
     from src.agent_scope_intersection import reach_resolver
 
+    items_by_channel = repo.list_scope_items_for_channels(channel_ids)
+    policy = rules.policy_states([i for items in items_by_channel.values() for i in items])
+    agents = agents_repo().get_by_ids(sorted({c["agent_id"] for c in channels}))
+    rules.prime_agents({agent_id: agents.get(agent_id) for agent_id in {c["agent_id"] for c in channels}})
+    runnable_ids = runnable_agent_ids(user["id"], agents)
     groups: dict[str, dict] = {}
     reach = reach_resolver()
     for channel in channels:
-        items = repo.list_scope_items(channel["id"])
-        sealed = bool(rules.sealed_item_keys(items))
-        refusal = rules.readable_refusal(channel, user["id"], items, reach=reach, chat_allowed=True)
+        items = items_by_channel[channel["id"]]
+        sealed = bool(rules.sealed_item_keys(items, policy))
+        refusal = rules.readable_refusal(
+            channel, user["id"], items, reach=reach, chat_allowed=True, states=policy, member_known=True
+        )
         readable = refusal is None
         blocked = not sealed and (
-            (refusal is not None and refusal[0] == "channel_scope_not_shared") or _paused_for_rail(channel, items)
+            (refusal is not None and refusal[0] == "channel_scope_not_shared")
+            or _paused_for_rail(channel, items, policy)
         )
         group = groups.get(channel["agent_id"])
         if group is None:
-            agent = agents_repo().get_by_id(channel["agent_id"]) or {}
-            runnable = agents_repo().get_runnable_by_slug(user["id"], channel["agent_id"]) is not None
+            agent = agents.get(channel["agent_id"]) or {}
+            runnable = channel["agent_id"] in runnable_ids
             group = groups[channel["agent_id"]] = {
                 "agent_id": channel["agent_id"],
                 "agent_name": agent.get("name") or "Agent",
@@ -757,10 +776,10 @@ def list_members(channel_id: str, user: dict = Depends(_person)) -> dict:
     """The channel's current members with their roles."""
     _channel_ctx(channel_id, user, require_readable=False)
     members = chat_channel_repo().list_members(channel_id)
-    users = users_repo()
+    info = users_repo().get_info_by_ids([m["user_id"] for m in members])
     data = []
     for member in members:
-        row = users.get_by_id(member["user_id"]) or {}
+        row = info.get(member["user_id"]) or {}
         data.append(
             {
                 "user_id": member["user_id"],
@@ -905,7 +924,8 @@ def list_threads(channel_id: str, include_closed: bool = False, user: dict = Dep
     repo = chat_channel_repo()
     threads = repo.list_threads(channel_id, include_closed=include_closed)
     reads = _read_seqs(user["id"], [t["id"] for t in threads])
-    data = [_thread_view(t, repo.running_turn_for_thread(t["id"]), reads.get(t["id"], 0)) for t in threads]
+    running = repo.running_turns_for_threads([t["id"] for t in threads])
+    data = [_thread_view(t, running.get(t["id"]), reads.get(t["id"], 0)) for t in threads]
     return {"source": "server", "data": data}
 
 
@@ -1306,11 +1326,11 @@ def _allow_view(agent_id: str, user_id: str, allowed: bool) -> dict:
     }
 
 
-def _paused_for_rail(channel: dict, items: list[dict]) -> bool:
+def _paused_for_rail(channel: dict, items: list[dict], states: dict[tuple[str, str], str] | None = None) -> bool:
     hit, value = _rail_paused.get(channel["id"])
     if hit:
         return value
-    state = rules.evaluate_channel(channel, chat_channel_repo().list_members(channel["id"]), items)
+    state = rules.evaluate_channel(channel, chat_channel_repo().list_members(channel["id"]), items, states=states)
     paused = state.status in (rules.STATUS_BLOCKED, rules.STATUS_AGENT_UNAVAILABLE)
     _rail_paused.put(channel["id"], paused)
     return paused

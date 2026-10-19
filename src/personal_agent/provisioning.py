@@ -182,6 +182,15 @@ def run_provision_job(payload: dict) -> dict:
     return {"agent_id": binding["agent_id"], "state": binding["state"]}
 
 
+def personal_agent_ids(agent_ids: list[str]) -> set[str]:
+    from src.repositories import RequiresPostgresBackend, personal_agents_repo
+
+    try:
+        return personal_agents_repo().personal_agent_ids([str(a) for a in agent_ids])
+    except RequiresPostgresBackend:
+        return set()
+
+
 def is_personal_agent(agent_id: str) -> bool:
     from src.repositories import RequiresPostgresBackend, personal_agents_repo
 
