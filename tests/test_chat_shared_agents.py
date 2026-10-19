@@ -327,6 +327,21 @@ class TestDraftIdentity:
         )
         assert _run(script) == {"found": "Half built", "none": None}
 
+    def test_an_own_draft_opens_by_id_or_slug(self):
+        src = _src()
+        ready = _own("r1", "Digest")
+        draft = _own("d1", "Board pack")
+        draft["status"] = "draft"
+        script = "\n".join(
+            [
+                f"let _agentsCache = {json.dumps([ready])}, _runnableAgents = {json.dumps([ready])};",
+                f"let _knownAgents = {json.dumps([ready, draft])};",
+                _slice(src, "function _agentFromRef(ref) {"),
+                "console.log(JSON.stringify({byId: (_agentFromRef('d1') || {}).name, bySlug: (_agentFromRef('board pack') || {}).name, ready: (_agentFromRef('r1') || {}).name, none: _agentFromRef('zz')}));",
+            ]
+        )
+        assert _run(script) == {"byId": "Board pack", "bySlug": "Board pack", "ready": "Digest", "none": None}
+
     def test_refresh_keeps_drafts_in_the_lookup_list_only(self):
         body = _slice(_src(), "async function _refreshAgents() {")
         assert "_knownAgents = (res.data || [])" in body
