@@ -182,10 +182,11 @@ def _resolve_agent_share_requests() -> Optional[Signal]:
     if not use_pg():
         return None
     repo = share_requests_repo()
-    total = repo.count_pending_for_live_resources("agent")
+    total = sum(repo.count_pending_for_live_resources(kind) for kind in ("agent", "store_entity"))
     if not total:
         return None
-    oldest = repo.oldest_pending_at("agent")
+    stamps = [at for at in (repo.oldest_pending_at(kind) for kind in ("agent", "store_entity")) if at is not None]
+    oldest = min(stamps) if stamps else None
     # The card title already says "Agent shares to approve"; the blurb adds the
     # one fact the title can't — how long the oldest request has been waiting.
     blurb = f"Oldest waiting since {oldest.day} {oldest.strftime('%b')}." if oldest is not None else ""

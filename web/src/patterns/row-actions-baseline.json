@@ -2,6 +2,7 @@
   "functionForm": [
     "features/admin-prompts/repository.tsx",
     "features/admin-user-detail/sections.tsx",
+    "features/library/DraftsGroup.tsx",
     "features/mcp-source-detail/sections.tsx",
     "features/metrics/useCertificationQueue.tsx",
     "features/store-submission-detail/sections.tsx",
@@ -27,7 +28,6 @@
     "routes/admin/tables.tsx",
     "routes/admin/tokens.tsx",
     "routes/admin/users.tsx",
-    "routes/agents/schedules.tsx",
     "routes/chats/index.tsx",
     "routes/me/memories.tsx",
     "routes/memory/items.tsx",

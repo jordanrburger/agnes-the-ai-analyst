@@ -1,13 +1,14 @@
 from __future__ import annotations
 
 import json
+from pathlib import Path
 from typing import Any
 
 import typer
 
 from cli.api_paths import encode_segment
 from cli.auth_errors import AuthError
-from cli.commands.chat import _mutate, _render_chat_error
+from cli.commands.chat import _mutate, _render_chat_error, _typed_error
 from cli.v2_client import V2ClientError, api_delete, api_get_json, api_patch_json, api_post_json, api_put_json
 
 channel_app = typer.Typer(
@@ -432,11 +433,30 @@ def channel_messages(
 @channel_app.command("post")
 def channel_post(
     thread_id: str = typer.Argument(..., help="Thread id"),
-    text: str = typer.Argument(..., help="Message text; @<agent-slug> asks the agent, @<handle> of a member notifies them"),
+    text: str | None = typer.Argument(
+        None, help="Message text; @<agent-slug> asks the agent, @<handle> of a member notifies them"
+    ),
+    file: Path | None = typer.Option(
+        None, "--file", exists=True, dir_okay=False, help="Read the message text from this UTF-8 file instead"
+    ),
     ask: bool = typer.Option(False, "--ask", help="Ask the channel's agent even without an @mention in the text"),
     as_json: bool = typer.Option(False, "--json"),
 ) -> None:
-    """Post a message into a thread. Asking the agent starts one buffered turn: the answer appears as a later message."""
+    """Post a message into a thread. Asking the agent starts one buffered turn: the answer appears as a later message.
+    A refusal after the message was stored prints the stored message as `message` under --json."""
+    if (text is None) == (file is None):
+        typer.echo("Error: give the message text or --file, not both and not neither.", err=True)
+        raise typer.Exit(2)
+    message_text = text
+    if file is not None:
+        try:
+            message_text = file.read_text(encoding="utf-8")
+        except (OSError, UnicodeError) as exc:
+            _typed_error(
+                "message_file_unreadable",
+                f"Could not read {file} as UTF-8 text: {exc.__class__.__name__}",
+                as_json=as_json,
+            )
 
     def summary(body: dict) -> str:
         turn = body.get("turn")
@@ -444,13 +464,26 @@ def channel_post(
             return f"Posted. The agent is answering (turn {turn.get('id')}); read it with: agnes channel messages {thread_id}"
         return "Posted."
 
-    _mutate(
-        as_json,
-        lambda: api_post_json(
-            f"/api/v1/chat-channel-threads/{encode_segment(thread_id)}/messages", {"text": text, "mention_agent": ask}
-        ),
-        summary,
-    )
+    try:
+        body = api_post_json(
+            f"/api/v1/chat-channel-threads/{encode_segment(thread_id)}/messages",
+            {"text": message_text, "mention_agent": ask},
+        )
+    except V2ClientError as exc:
+        detail = exc.body.get("detail") if isinstance(exc.body, dict) else None
+        stored = detail.get("message") if isinstance(detail, dict) else None
+        if as_json and isinstance(stored, dict) and detail.get("code"):
+            typer.echo(json.dumps({**detail, "error": detail["code"], "message": stored}, default=str))
+            raise typer.Exit(1) from exc
+        _render_chat_error(exc, as_json=as_json)
+        return
+    except AuthError as exc:
+        _render_chat_error(exc, as_json=as_json)
+        return
+    if as_json:
+        typer.echo(json.dumps(body, indent=2, default=str))
+    else:
+        typer.echo(summary(body))
 
 
 @channel_app.command("turn")

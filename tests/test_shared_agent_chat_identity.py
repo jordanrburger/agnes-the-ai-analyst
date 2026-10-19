@@ -214,6 +214,7 @@ class TestDeepLinkRefusal:
                 f"let currentChatId = {json.dumps(current_chat_id)}; const _artifactId = null;",
                 "const handleExpiredSession = () => false; const showCapabilities = () => {};",
                 "const _syncAgentIdentity = () => {}; const requestErrorTone = () => 'error';",
+                "const _endAgentLoad = () => {};",
                 _slice(src, "const AGENT_REFUSAL_TEXT", "\n"),
                 _slice(src, "function _isAgentRefusal(err)"),
                 _slice(src, "function _setAgentRefusal(on)"),

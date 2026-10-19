@@ -117,6 +117,11 @@ def queue_title(count: int, blurb: str) -> str:
     return f"{count} {blurb}".rstrip(".")
 
 
+def waiting_phrase(queue_key: str, count: int, title: str) -> str:
+    one, many = _QUEUE_NOUNS.get(queue_key, (title.lower(), title.lower()))
+    return f"{count} {one if count == 1 else many}"
+
+
 def backlog_title(queue_key: str, count: int) -> str:
     one, many = _QUEUE_NOUNS[queue_key]
     return f"{count} {one if count == 1 else many} from before the Inbox"
@@ -141,8 +146,22 @@ def _person(value: Any) -> str | None:
     return text
 
 
+def display_name(name: Any) -> str:
+    text = re.sub(r"__archived__\d+$", "", str(name or "")).strip()
+    if re.fullmatch(r"[a-z0-9]+(?:[-_][a-z0-9]+)*", text):
+        words = _humanize(text)
+        return words[:1].upper() + words[1:]
+    return text
+
+
+def _readable_version(version: Any) -> str | None:
+    text = str(version or "").strip()
+    return None if not text or re.fullmatch(r"[0-9a-f]{12,}", text, re.IGNORECASE) else text
+
+
 def _submission_card(row: dict) -> dict:
-    name = _join(row.get("name"), row.get("version"), sep=" ") or "Untitled"
+    name = _join(row.get("title") or display_name(row.get("name")), _readable_version(row.get("version")), sep=" ")
+    name = name or "Untitled"
     event = _SUBMISSION_EVENTS.get(row.get("status"), "Blocked before publishing")
     return {
         "title": name,
@@ -160,10 +179,12 @@ def _verification_card(row: dict) -> dict:
 
 
 def _share_card(row: dict) -> dict:
-    group = row.get("group_name") or "a group"
+    name = row.get("group_name")
+    group = "a group" if not name else name if name == "Everyone" else f"“{name}”"
+    template = row.get("resource_type") == "store_entity"
     return {
-        "title": row.get("resource_name") or "Agent",
-        "body": _join(f"Share with {group}?", _person(row.get("requester"))),
+        "title": row.get("resource_name") or ("Template" if template else "Agent"),
+        "body": _join(f"Share {'template ' if template else ''}with {group}?", _person(row.get("requester"))),
         "url": f"/admin/agents/requests#request-{quote(str(row['id']), safe='')}",
     }
 
@@ -253,8 +274,9 @@ _OUTCOMES: dict[str, dict[str, Callable[[str | None], str]]] = {
     },
     "agent_share_requests": {
         "approved": lambda actor: _by("Approved", actor),
-        "rejected": lambda actor: _by("Rejected", actor),
+        "rejected": lambda actor: _by("Declined", actor),
         "withdrawn": lambda actor: _by("Withdrawn", actor),
+        "covered": lambda actor: "Closed, everyone already has it",
         "pending": lambda actor: "Agent deleted",
     },
     "studio_suggestions": {
@@ -559,6 +581,9 @@ def run_admin_queue_notifications(payload: dict | None = None) -> dict[str, Any]
 
     if not use_pg():
         return {"status": "skipped", "reason": "requires_postgres_backend"}
+    from app.services.library_sharing import close_requests_covered_by_everyone
+
+    close_requests_covered_by_everyone()
     inbox = notifications_inbox_repo()
     state = admin_queue_notification_state_repo()
     with state.exclusive_run() as acquired:

@@ -9,7 +9,7 @@
   const channelParam = params.get("channel");
   const PAGE = 100;
   const FETCH_LIMIT = 200;
-  const NEW_HIGHLIGHT_MS = 6000;
+  const NEW_HIGHLIGHT_MS = 3000;
   const POLL_VISIBLE_MS = 3000;
   const POLL_HIDDEN_MS = 15000;
   const LIST_VISIBLE_MS = 15000;
@@ -93,6 +93,7 @@
 
   const S = {
     channelGen: 0,
+    channelReady: null,
     threadGen: 0,
     channelId: null,
     channel: null,
@@ -402,6 +403,10 @@
     setText(banner, text);
   }
 
+  function agentPanelOn() {
+    return !!document.querySelector('[data-agnes-island="agent-panel"]');
+  }
+
   function openAgentPanel(agentId) {
     const send = () => document.dispatchEvent(new CustomEvent("agnes:agent-panel-open", { detail: { agentId } }));
     const ready = () => !!document.querySelector('[data-agnes-island="agent-panel"][data-ready]');
@@ -425,7 +430,7 @@
       return;
     }
     node.appendChild(document.createTextNode("Channel with "));
-    if (S.panelAllowed && S.panelAgentId === channel.agent_id) {
+    if (agentPanelOn() && S.panelAllowed && S.panelAgentId === channel.agent_id) {
       const button = document.createElement("button");
       button.type = "button";
       button.className = "cc-agent-link";
@@ -443,7 +448,7 @@
 
   async function probeAgentPanel(tok) {
     const agentId = S.channel && S.channel.agent_id;
-    if (!agentId) return;
+    if (!agentId || !agentPanelOn()) return;
     let allowed = false;
     try {
       await api("GET", `/api/v1/agents/${enc(agentId)}/panel`);
@@ -623,6 +628,7 @@
       if (!freshChannel(tok)) return false;
       S.closedThreads = (all.data || []).filter((t) => t.closed_at);
     }
+    setText(el("cc-thread-error"), "");
     paintThreads();
     return true;
   }
@@ -637,7 +643,8 @@
     if (S.membersOpen || (typeof channel.member_count === "number" && channel.member_count !== S.members.length)) {
       loadMembers(tok);
     }
-    await loadThreads(tok);
+    const loaded = await loadThreads(tok);
+    if (loaded && !S.threadId && S.threads.length && !S.locked) await selectThread(S.threads[0].id, false);
   }
 
   function listDelay() {
@@ -701,6 +708,8 @@
         "GET",
         `/api/v1/chat-channel-threads/${enc(S.threadId)}/messages?after_seq=${S.fetchedTo}&limit=${FETCH_LIMIT}`
       );
+      if (!fresh(tok)) return false;
+      if (S.channelReady) await S.channelReady;
       if (!fresh(tok)) return false;
       applyPage(page);
       advanceFetched(page);
@@ -1101,7 +1110,7 @@
     }
   }
 
-  async function selectThread(threadId, deepLink = false) {
+  async function selectThread(threadId, deepLink = false, prefetched = null) {
     if (S.locked) return;
     resetThreadState();
     S.threadId = threadId;
@@ -1110,7 +1119,7 @@
     syncUrl();
     const tok = token();
     try {
-      const thread = await api("GET", `/api/v1/chat-channel-threads/${enc(threadId)}`);
+      const thread = prefetched || (await api("GET", `/api/v1/chat-channel-threads/${enc(threadId)}`));
       if (!fresh(tok)) return;
       S.thread = thread;
       S.threadClosed = !!thread.closed_at;
@@ -1140,7 +1149,7 @@
     empty.hidden = false;
   }
 
-  async function openChannel(channelId, preferThreadId) {
+  async function openChannel(channelId, preferThreadId, prefetchedThread = null) {
     S.locked = false;
     document.dispatchEvent(new CustomEvent("agnes:agent-panel-close"));
     S.channelGen += 1;
@@ -1157,6 +1166,7 @@
     resetThreadState();
     S.channelId = channelId;
     S.channel = null;
+    S.channelReady = null;
     S.threads = [];
     S.closedThreads = null;
     S.closedOpen = false;
@@ -1179,23 +1189,48 @@
     paintHeader();
     const tok = token();
     try {
-      const channel = await api("GET", `/api/v1/chat-channels/${enc(channelId)}`);
-      if (!freshChannel(tok)) return;
-      S.channel = channel;
-      paintHeader();
+      const channelP = api("GET", `/api/v1/chat-channels/${enc(channelId)}`).then((channel) => {
+        if (!freshChannel(tok)) return false;
+        S.channel = channel;
+        paintHeader();
+        paintMembers();
+        paintComposer();
+        probeAgentPanel(tok);
+        return true;
+      });
+      S.channelReady = channelP;
+      let threadsError = null;
+      const threadsP = loadThreads(tok).catch((err) => {
+        threadsError = err;
+        return false;
+      });
+      const reportThreadsError = () => {
+        if (!threadsError || !freshChannel(tok) || handleLock(threadsError)) return;
+        setText(el("cc-thread-error"), "Could not load team topics. Try again.");
+        scheduleList();
+      };
       loadMembers(tok);
-      probeAgentPanel(tok);
-      const loaded = await loadThreads(tok);
-      if (!loaded) return;
+      if (preferThreadId) {
+        const selectP = selectThread(preferThreadId, true, prefetchedThread);
+        const [channelOk, loaded] = await Promise.all([channelP, threadsP, selectP]);
+        reportThreadsError();
+        if (!channelOk || !loaded) return;
+        scheduleList();
+        return;
+      }
+      const [channelOk, loaded] = await Promise.all([channelP, threadsP]);
+      reportThreadsError();
+      if (!channelOk || !loaded) return;
       scheduleList();
-      const pick = preferThreadId || (S.threads.length ? S.threads[0].id : null);
-      if (pick) await selectThread(pick, !!preferThreadId);
+      const pick = S.threads.length ? S.threads[0].id : null;
+      if (pick) await selectThread(pick, false);
       else {
         syncUrl();
         showNoThreads();
       }
     } catch (err) {
       if (!freshChannel(tok)) return;
+      resetThreadState();
       showFailure(err);
     }
   }
@@ -1417,16 +1452,7 @@
       list.appendChild(empty);
       return;
     }
-    let previousKind = null;
     S.menu.items.forEach((item, index) => {
-      if (item.kind !== previousKind) {
-        const heading = document.createElement("li");
-        heading.className = "cc-menu-heading";
-        heading.setAttribute("role", "presentation");
-        heading.textContent = item.kind === "agent" ? "Agent" : "People";
-        list.appendChild(heading);
-        previousKind = item.kind;
-      }
       const row = document.createElement("li");
       row.dataset.index = String(index);
       row.className = `cc-menu-row is-${item.kind}`;
@@ -1436,20 +1462,17 @@
       if (item.disabled) row.setAttribute("aria-disabled", "true");
       row.appendChild(avatarNode(item.label, item.kind === "agent"));
       const name = document.createElement("span");
-      name.className = "cloud-chat-slash-menu-name";
-      name.textContent = `@${item.handle}`;
+      name.className = "cc-menu-name";
+      name.textContent = item.label;
       row.appendChild(name);
-      if (item.kind === "agent") {
-        const badge = document.createElement("span");
-        badge.className = "cc-kind-badge";
-        badge.textContent = "Agent";
-        row.appendChild(badge);
-      }
-      const detail = document.createElement("span");
-      detail.className = "cloud-chat-slash-menu-desc";
-      const text = item.kind === "agent" ? item.label : `${item.label} (${item.detail})`;
-      detail.textContent = item.disabled && item.reason ? `${item.label}: ${item.reason}` : text;
-      row.appendChild(detail);
+      const handle = document.createElement("span");
+      handle.className = "cc-menu-handle";
+      handle.textContent = `@${item.handle}`;
+      row.appendChild(handle);
+      const type = document.createElement("span");
+      type.className = "cc-menu-type";
+      type.textContent = item.disabled && item.reason ? item.reason : item.kind === "agent" ? "Agent" : "Person";
+      row.appendChild(type);
       row.addEventListener("mouseenter", () => {
         if (item.disabled || S.menu.selected === index) return;
         S.menu.selected = index;
@@ -1595,7 +1618,7 @@
   el("cc-input").addEventListener("keydown", (event) => {
     onMenuKey(event);
     if (event.defaultPrevented) return;
-    if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
+    if (event.key === "Enter" && !event.shiftKey && !event.isComposing && event.keyCode !== 229) {
       event.preventDefault();
       el("cc-composer").requestSubmit();
     }
@@ -1689,7 +1712,7 @@
     if (threadParam) {
       try {
         const thread = await api("GET", `/api/v1/chat-channel-threads/${enc(threadParam)}`);
-        await openChannel(thread.channel_id, threadParam);
+        await openChannel(thread.channel_id, threadParam, thread);
       } catch (err) {
         shell.classList.add("is-channel");
         view.hidden = false;

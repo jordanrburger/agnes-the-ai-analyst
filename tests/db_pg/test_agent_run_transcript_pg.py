@@ -609,6 +609,8 @@ class TestRunListPrivacy:
         assert mine["prompt"] == "grantee1 prompt"
         theirs = world.client.get(f"/api/v1/agents/{world.agent_id}/runs/{other}", headers=headers).json()
         assert theirs["content_withheld"] is True
+        assert theirs["started_by"] == "someone"
+        assert mine["started_by"] == "you"
         assert theirs["prompt"] is None
         assert theirs["summary"] is None
         assert theirs["outcome"] is None
@@ -634,6 +636,66 @@ class TestRunListPrivacy:
         assert rows[own]["summary"] == "grantee1 summary"
         assert rows[other]["summary"] == "g2 summary"
         assert not rows[other]["content_withheld"]
+
+    @pytest.mark.pg_only
+    def test_a_grantee_sees_who_started_each_run_without_its_content(self, world):
+        own, other = self._two_grantee_runs(world)
+        scheduled = _run(world, kind="schedule", starter=None, status="failed", summary="schedule secret")
+        owner_chat = _run(world, kind="chat", starter="owner1", summary="owner chat secret")
+
+        body = world.client.get(f"/api/v1/agents/{world.agent_id}/runs", headers=_auth(world.tokens["grantee1"])).json()
+
+        rows = {r["id"]: r for r in body["data"]}
+        assert body["owner_name"] == "owner1"
+        assert rows[scheduled]["trigger_kind"] == "schedule"
+        assert rows[scheduled]["started_by"] == "owner"
+        assert rows[scheduled]["content_withheld"] is True
+        assert rows[owner_chat]["trigger_kind"] == "chat"
+        assert rows[owner_chat]["started_by"] == "someone"
+        assert rows[own]["started_by"] == "you"
+        assert rows[other]["started_by"] == "someone"
+        assert rows[other]["triggered_by_user_id"] is None
+        assert "schedule secret" not in str(body)
+        assert "owner chat secret" not in str(body)
+
+    @pytest.mark.pg_only
+    def test_mine_lists_only_the_callers_own_runs(self, world):
+        own, other = self._two_grantee_runs(world)
+        _run(world, kind="schedule", starter=None)
+
+        body = world.client.get(
+            f"/api/v1/agents/{world.agent_id}/runs", params={"mine": "true"}, headers=_auth(world.tokens["grantee1"])
+        ).json()
+
+        assert [r["id"] for r in body["data"]] == [own]
+        assert body["data"][0]["content_withheld"] is False
+        assert body["has_more"] is False
+
+    @pytest.mark.pg_only
+    def test_mine_pages_through_the_callers_runs(self, world):
+        session = _session(world.emails["grantee1"])
+        ids = [_run(world, starter="grantee1", session_id=session) for _ in range(3)]
+        _run(world, starter="grantee2")
+        headers = _auth(world.tokens["grantee1"])
+        url = f"/api/v1/agents/{world.agent_id}/runs"
+
+        first = world.client.get(url, params={"mine": "true", "limit": 2}, headers=headers).json()
+        second = world.client.get(
+            url, params={"mine": "true", "limit": 2, "cursor": first["next_cursor"]}, headers=headers
+        ).json()
+
+        assert first["has_more"] is True
+        assert second["has_more"] is False
+        assert sorted(r["id"] for r in first["data"] + second["data"]) == sorted(ids)
+
+    @pytest.mark.pg_only
+    def test_the_owner_gets_no_owner_name(self, world):
+        _run(world, kind="schedule", starter=None)
+
+        body = world.client.get(f"/api/v1/agents/{_SLUG}/runs", headers=_auth(world.tokens["owner1"])).json()
+
+        assert body["owner_name"] is None
+        assert body["data"][0]["started_by"] == "owner"
 
 
 def test_duckdb_answers_the_typed_501(seeded_app_both):

@@ -274,6 +274,7 @@ async def run_one_shot(
     run_id: str | None = None,
     memory_off: bool = False,
     on_session_created: Callable[[str], None] | None = None,
+    response_format: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Create a FRESH session, send ``prompt``, and wait up to
     ``timeout_s`` seconds for the turn to complete.
@@ -342,6 +343,8 @@ async def run_one_shot(
         await _kill_abandoned(manager, chat_id, "one_shot_attach_failed", archive=True)
         raise
     turn_kwargs = {"turn_id": turn_id} if turn_id is not None else {}
+    if response_format is not None:
+        turn_kwargs["response_format"] = response_format
     expect_run = getattr(manager, "expect_run", None)
     if turn_id is not None and run_id and expect_run is not None:
         expect_run(chat_id, turn_id, run_id)
@@ -522,14 +525,23 @@ async def await_completion(
     Returns the same shape as :func:`run_one_shot` minus the answer having
     necessarily come from a prompt sent in THIS call.
     """
-    if await _owned_elsewhere(manager, chat_id):
-        observed, remaining = await _observe_foreign_turn(manager, chat_id, timeout_s, expected_turn_id)
-        if observed is not None:
-            return observed
-        timeout_s = max(1, int(remaining))
+    from app.chat.manager import SessionRuntimeUnavailable
 
     sink = HeadlessSink(expected_turn_id=expected_turn_id)
-    await manager.attach(chat_id, sink, is_primary=False)
+    try:
+        if await _owned_elsewhere(manager, chat_id):
+            observed, remaining = await _observe_foreign_turn(manager, chat_id, timeout_s, expected_turn_id)
+            if observed is not None:
+                return observed
+            timeout_s = max(1, int(remaining))
+        await manager.attach(chat_id, sink, is_primary=False)
+    except SessionRuntimeUnavailable as exc:
+        return {
+            "chat_id": chat_id,
+            "answer": None,
+            "timed_out": False,
+            "error": {"kind": exc.code, "message": str(exc)},
+        }
 
     live = next((entry for entry in manager.list_live() if entry.chat_id == chat_id), None)
     if _turn_already_ended(sink, live):
