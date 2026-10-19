@@ -1392,6 +1392,17 @@ class ChatRepository:
         ).fetchall()
         return [(r[0], r[1], bool(r[2])) for r in rows]
 
+    def list_agent_sessions(self, user_email: str, agent_id: str) -> list[ChatSession]:
+        """Every conversation (archived or not) the user has had with ``agent_id``, newest first."""
+        if self._sessions_pg is not None:
+            return self._sessions_pg.list_agent_sessions(user_email, agent_id)
+        rows = self._conn.execute(
+            _SESSION_SELECT + " WHERE s.user_email = ? AND s.agent_id = ?" + _SESSION_GROUP
+            + " ORDER BY s.started_at DESC, s.id DESC",
+            [user_email, agent_id],
+        ).fetchall()
+        return [_row_to_session(r) for r in rows]
+
     def list_delegated_children(self, parent_id: str, user_email: str, *, limit: int = 20) -> list[ChatSession]:
         if self._sessions_pg is not None:
             return self._sessions_pg.list_delegated_children(parent_id, user_email, limit=limit)

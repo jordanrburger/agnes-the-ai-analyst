@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { SharingDecisionPanel } from './SharingDecisionPanel'
 import { sharingEvent } from './sharingEvent'
-import { Providers, currentApi, json, notification, stubApi } from './testSupport'
+import { Providers, currentApi, json, notification, stubApi, NOW } from './testSupport'
 
 afterEach(() => vi.unstubAllGlobals())
 
@@ -21,7 +21,12 @@ describe('sharingEvent', () => {
       'approved',
       'Approved · Sales Ops can use it',
     ],
-    ['agent_share_changed', 'Shared with Marketing · Admin', 'added', 'Admin added Marketing'],
+    [
+      'agent_share_changed',
+      'Shared with Marketing · Admin',
+      'added',
+      'Admin shared it with Marketing',
+    ],
     [
       'agent_share_changed',
       'Removed from Customer Success · Admin',
@@ -69,6 +74,7 @@ function mountPanel(
         item={item}
         agentId="ag1"
         kind={item.kind}
+        now={NOW}
         onOpenPage={onOpenPage}
         onMarkRead={vi.fn()}
       />
@@ -91,7 +97,7 @@ describe('SharingDecisionPanel', () => {
       'href',
       '/agents?open=ag1&share=1',
     )
-    await userEvent.click(screen.getByRole('button', { name: 'Dismiss' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Got it' }))
     expect(
       calls.find((c) => c.method === 'POST' && c.path.endsWith('/declines/seen'))?.body,
     ).toEqual({ group_id: 'g_sales' })
@@ -103,7 +109,7 @@ describe('SharingDecisionPanel', () => {
       pending_group_ids: ['g_sales'],
     })
     expect(await screen.findByText('No reason given')).toBeInTheDocument()
-    expect(screen.getByText('You asked again · waiting for an admin')).toBeInTheDocument()
+    expect(screen.getByText('You asked again · Waiting for approval')).toBeInTheDocument()
   })
 
   it('matches Everyone across its sentinel and carrier ids', async () => {
@@ -116,7 +122,7 @@ describe('SharingDecisionPanel', () => {
       [{ id: 'everyone', name: 'Everyone (workspace)', is_everyone: true }],
     )
     expect(await screen.findByText('Too broad.')).toBeInTheDocument()
-    expect(screen.getByText('You asked again · waiting for an admin')).toBeInTheDocument()
+    expect(screen.getByText('You asked again · Waiting for approval')).toBeInTheDocument()
   })
 
   it('does not bind an unrelated decline to a notice whose group no longer exists', async () => {
@@ -125,17 +131,17 @@ describe('SharingDecisionPanel', () => {
     ])
     await screen.findByRole('link', { name: 'Change sharing…' })
     expect(screen.queryByText('Finance reason.')).toBeNull()
-    expect(screen.queryByRole('button', { name: 'Dismiss' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Got it' })).toBeNull()
   })
 
-  it('has no Dismiss for an approval', async () => {
+  it('has no Got it for an approval', async () => {
     mountPanel(notification({ ...DECLINED, body: 'Shared with Sales Ops' }), {
       group_ids: ['g_sales'],
     })
     expect(
       await screen.findByRole('heading', { name: 'Approved · Sales Ops can use it' }),
     ).toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: 'Dismiss' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Got it' })).toBeNull()
     expect(screen.getByRole('link', { name: 'Change sharing…' })).toBeInTheDocument()
   })
 })

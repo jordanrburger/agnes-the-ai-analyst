@@ -119,7 +119,7 @@ async def get_agent_panel(
         "description": agent.get("description"),
         "owner_name": owner_name,
         "can_manage": can_manage,
-        "builder_path": f"/agents?open={agent['id']}" if can_manage else None,
+        "builder_path": f"/agents/build?open={agent['id']}" if can_manage else None,
         "personal_settings_path": "/me/personal-agent" if owner and kind == "personal" else None,
         "reach": reach,
         "channels": channels,

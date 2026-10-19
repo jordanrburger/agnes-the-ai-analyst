@@ -71,7 +71,7 @@ def _remember(content, *, confirm_line=True):
 
     return am.write_memory(
         user_id="u1",
-        agent={"id": "a1", "owner_user_id": "u1", "memory_write_mode": "propose"},
+        agent={"id": "a1", "owner_user_id": "u1", "is_default": True},
         session=None,
         session_id="s1",
         content=content,
@@ -120,12 +120,12 @@ def _run_requested_checks(job_id):
 
 def test_suggest_for_everyone_reaches_the_review_queue_with_a_run_check(instance, monkeypatch):
     from src.corporate_memory.explicit_capture import suggest_memory_note
-    from src.repositories import agent_memories_repo, improvement_proposals_repo, memory_checks_repo
+    from src.repositories import improvement_proposals_repo, memory_checks_repo, memory_notes_repo
 
     engine, queued = instance
     note = _remember("Our fiscal year starts in July.")
     assert _signals(engine) == 0
-    suggest_memory_note(note=agent_memories_repo().get(note["id"]), user_id="u1", content=None, cfg=ChatConfig())
+    suggest_memory_note(note=memory_notes_repo().get(note["id"], reader=MemoryReader.notebook_of_user("u1")), user_id="u1", content=None, cfg=ChatConfig())
     assert queued == [1]
     result = _run_fast_path(monkeypatch, _create("Our fiscal year starts in July."))
     [proposal_id] = result["proposal_ids"]
@@ -140,11 +140,11 @@ def test_suggest_for_everyone_reaches_the_review_queue_with_a_run_check(instance
 
 
 def test_save_for_me_writes_no_signal(instance):
-    from src.repositories import agent_memories_repo
+    from src.repositories import memory_notes_repo
 
     engine, queued = instance
     note = _remember("Our fiscal year starts in July.")
-    agent_memories_repo().approve(note["id"])
+    memory_notes_repo().approve(note["id"], reader=MemoryReader.notebook_of_user("u1"))
     assert _signals(engine) == 0 and queued == []
 
 
@@ -156,12 +156,12 @@ def test_an_unconfirmed_call_on_a_line_writes_nothing(instance):
 
 def test_two_facts_in_one_turn_are_two_signals_and_two_proposals(instance, monkeypatch):
     from src.corporate_memory.explicit_capture import suggest_memory_note
-    from src.repositories import agent_memories_repo
+    from src.repositories import memory_notes_repo
 
     engine, _ = instance
     for content in ("Our fiscal year starts in July.", "Test orders never count as revenue."):
         note = _remember(content)
-        suggest_memory_note(note=agent_memories_repo().get(note["id"]), user_id="u1", content=None, cfg=ChatConfig())
+        suggest_memory_note(note=memory_notes_repo().get(note["id"], reader=MemoryReader.notebook_of_user("u1")), user_id="u1", content=None, cfg=ChatConfig())
     assert _signals(engine) == 2
     result = _run_fast_path(
         monkeypatch, _create("Our fiscal year starts in July."), _create("Test orders never count as revenue.")

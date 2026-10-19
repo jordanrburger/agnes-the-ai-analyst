@@ -15,7 +15,23 @@ pytestmark = pytest.mark.pg
 
 SECRET = "zz-private-marker-7f3a"
 
-PREFIXES = ("/api/memory", "/api/knowledge/search", "/api/sync", "/api/v1/agents/{agent_id}/memories")
+PREFIXES = (
+    "/api/memory",
+    "/api/knowledge/search",
+    "/api/sync",
+    "/api/v1/agents/{agent_id}/memories",
+    "/api/me/memory",
+    "/api/admin/users/{user_id}/memory",
+)
+
+OWNER_READS = {
+    ("GET", "/api/v1/agents/{agent_id}/memories"),
+    ("GET", "/api/me/memory/notes"),
+}
+
+SHARED = "Every caller of the helper gets this."
+
+NAMED_AGENT = "named-agent"
 
 SINCE = datetime(2000, 1, 1, tzinfo=UTC)
 
@@ -38,8 +54,44 @@ def isolation_world(tmp_path, monkeypatch, pg_engine):
     )
     from tests.db_pg._parity_sweep_util import build_seeded_client
 
+    import app.chat.user_memory as user_memory
+    from src.db import SYSTEM_EVERYONE_GROUP
+    from src.repositories import (
+        memory_notes_repo,
+        resource_grants_repo,
+        user_group_members_repo,
+        users_repo,
+    )
+
     client, admin_token = build_seeded_client("pg", tmp_path, monkeypatch, pg_engine)
+    monkeypatch.setattr(user_memory, "chat_user_memory_available", lambda: True)
+    users_repo().create(id="outsider1", email="outsider@test.com", name="Outsider")
+    everyone = user_groups_repo().get_by_name(SYSTEM_EVERYONE_GROUP) or user_groups_repo().create(
+        SYSTEM_EVERYONE_GROUP, is_system=True
+    )
+    for user_id in ("analyst1", "outsider1"):
+        user_group_members_repo().add_member(user_id, everyone["id"], source="system_seed")
+    resource_grants_repo().create(everyone["id"], "chat", "chat", assigned_by="test")
     agent = agents_repo().get_or_create_default("analyst1")
+    agents_repo().create(id=NAMED_AGENT, owner_user_id="analyst1", name="Helper", slug="helper")
+    notes = memory_notes_repo()
+    for note_id, scope, content in (
+        ("n_personal", "user:analyst1", f"Personal: {SECRET}."),
+        ("n_caller", f"agent:{NAMED_AGENT}/user:analyst1", f"Caller: {SECRET}."),
+        ("n_shared", f"agent:{NAMED_AGENT}", SHARED),
+    ):
+        owner_reader = (
+            MemoryReader.notebook_of_user("analyst1") if scope.startswith("user:") else MemoryReader.notebook_of_agent(NAMED_AGENT)
+        )
+        notes.create(
+            id=note_id,
+            scope=scope,
+            content=content,
+            status="active",
+            created_by="analyst1",
+            reader=owner_reader,
+            source_session_id="t-secret",
+        )
     closed = user_groups_repo().create("Closed group", created_by="admin1")
     statement = f"The analyst keeps {SECRET} private."
     items = memory_items_repo()
@@ -138,10 +190,13 @@ def isolation_world(tmp_path, monkeypatch, pg_engine):
         client=client,
         admin={"Authorization": f"Bearer {admin_token}"},
         analyst={"Authorization": f"Bearer {create_access_token('analyst1', 'analyst@test.com')}"},
+        outsider={"Authorization": f"Bearer {create_access_token('outsider1', 'outsider@test.com')}"},
+        agent_ids=(agent["id"], NAMED_AGENT),
         ids={
             "item_id": "mi_personal",
             "proposal_id": proposal["id"],
             "agent_id": agent["id"],
+            "user_id": "analyst1",
             "memory_id": "mi_personal",
             "check_id": check["id"],
             "evaluation_id": evaluation["id"],
@@ -163,17 +218,33 @@ def _routes(app):
     )
 
 
-def test_no_memory_route_returns_a_personal_or_agent_scoped_row_to_anyone(isolation_world):
-    client, seeded = isolation_world.client, isolation_world.ids
-    reached = []
+def _urls(path, world):
+    agent_ids = world.agent_ids if "{agent_id}" in path else (world.ids["agent_id"],)
+    for agent_id in agent_ids:
+        values = {**world.ids, "agent_id": agent_id}
+        yield re.sub(r"\{(\w+)\}", lambda m: values.get(m.group(1), "missing"), path)
+
+
+def test_no_memory_route_returns_a_personal_or_agent_scoped_row_to_anyone_but_its_owner(isolation_world):
+    world = isolation_world
+    client = world.client
+    reached, owner_saw, governance_saw = set(), set(), False
     for method, path in _routes(client.app):
-        url = re.sub(r"\{(\w+)\}", lambda m: seeded.get(m.group(1), "missing"), path)
-        for headers in (isolation_world.admin, isolation_world.analyst):
+        for url in _urls(path, world):
             params = {"q": "analyst keeps private"} if "search" in path else {}
-            response = client.request(method, url, headers=headers, params=params)
-            assert SECRET not in response.text, f"{method} {path} returned a personal or agent row"
-            reached.append(path)
-    assert reached, "the sweep reached no route"
+            for viewer, headers in (("admin", world.admin), ("analyst", world.analyst), ("outsider", world.outsider)):
+                response = client.request(method, url, headers=headers, params=params)
+                reached.add((method, path))
+                if viewer == "analyst" and (method, path) in OWNER_READS:
+                    if SECRET in response.text:
+                        owner_saw.add((method, path))
+                    continue
+                assert SECRET not in response.text, f"{method} {url} returned a personal or agent row to {viewer}"
+                if viewer == "admin" and url.endswith(f"/agents/{NAMED_AGENT}/memories"):
+                    governance_saw = SHARED in response.text
+    assert OWNER_READS <= reached, f"the sweep no longer reaches {sorted(OWNER_READS - reached)}"
+    assert owner_saw == OWNER_READS, f"an owner read stopped returning the owner's notes: {sorted(OWNER_READS - owner_saw)}"
+    assert governance_saw, "an admin no longer sees an agent's shared notes"
 
 
 def _argument(name, world, conn):
@@ -204,6 +275,8 @@ def _argument(name, world, conn):
         "external_id": "missing",
         "include_decided": True,
         "question_key": "missing",
+        "question_keys": [SECRET],
+        "topic_ids": ["missing"],
         "statement_norm": f"the analyst keeps {SECRET} private.",
         "target_id": "mi_personal",
         "action": "create",
@@ -221,6 +294,8 @@ def _argument(name, world, conn):
         "question_id": None,
         "k": "missing",
         "domain_id": None,
+        "id": "n_personal",
+        "session_ids": ["t-secret"],
     }
     return values[name]
 
@@ -232,11 +307,14 @@ def test_no_memory_repository_read_returns_a_personal_or_agent_row_to_the_organi
         memory_checks_repo,
         memory_item_usage_repo,
         memory_items_repo,
+        memory_notes_repo,
         memory_open_questions_repo,
         memory_signals_repo,
+        user_groups_repo,
     )
 
     instances = {
+        "MemoryNotesPgRepository": memory_notes_repo(),
         "MemoryItemsPgRepository": memory_items_repo(),
         "ImprovementProposalsPgRepository": improvement_proposals_repo(),
         "MemorySignalsPgRepository": memory_signals_repo(),
@@ -244,6 +322,18 @@ def test_no_memory_repository_read_returns_a_personal_or_agent_row_to_the_organi
         "MemoryItemUsagePgRepository": memory_item_usage_repo(),
         "MemoryOpenQuestionsPgRepository": memory_open_questions_repo(),
     }
+    closed = next(g for g in user_groups_repo().list_all() if g["name"] == "Closed group")
+    outsiders = (
+        MemoryReader.organisation(),
+        MemoryReader.member({closed["id"]}),
+        MemoryReader.notebook_of_user("outsider1"),
+        MemoryReader.notebook_of_user("admin1"),
+        MemoryReader.agent_shared(NAMED_AGENT),
+        MemoryReader.agent_run(NAMED_AGENT, ["outsider1"]),
+        MemoryReader.agent_run(NAMED_AGENT, ["analyst1", "outsider1"]),
+        MemoryReader.notebook_of_agent("another-agent"),
+        MemoryReader.export_metadata(["t-secret"]),
+    )
     swept, unbuildable = [], []
     with db_pg.get_engine().connect() as conn:
         for cls in REPOSITORIES:
@@ -264,11 +354,12 @@ def test_no_memory_repository_read_returns_a_personal_or_agent_row_to_the_organi
                 except KeyError as missing:
                     unbuildable.append(f"{key} needs {missing}")
                     continue
-                try:
-                    result = getattr(instances[cls.__name__], name)(*args, reader=MemoryReader.organisation(), **kwargs)
-                except ValueError:
-                    result = None
-                assert SECRET not in repr(result), f"{key} returned a personal or agent row to the organisation"
+                for reader in outsiders:
+                    try:
+                        result = getattr(instances[cls.__name__], name)(*args, reader=reader, **kwargs)
+                    except ValueError:
+                        result = None
+                    assert SECRET not in repr(result), f"{key} returned a personal or agent row to {reader}"
                 swept.append(key)
     assert not unbuildable, f"reads the sweep cannot call; add an argument or an EXEMPT_READS reason: {unbuildable}"
     assert not set(EXEMPT_READS) - {f"{c.__name__}.{n}" for c in REPOSITORIES for n in _public_methods(c)}
@@ -280,3 +371,10 @@ def test_no_memory_repository_read_returns_a_personal_or_agent_row_to_the_organi
     }
     assert set(swept) == reads
     assert {key.split(".")[0] for key in swept} == {cls.__name__ for cls in REPOSITORIES}
+    notes = instances["MemoryNotesPgRepository"]
+    for owner in (
+        MemoryReader.notebook_of_user("analyst1"),
+        MemoryReader.notebook_of_agent(NAMED_AGENT),
+        MemoryReader.agent_run(NAMED_AGENT, ["analyst1"]),
+    ):
+        assert SECRET in repr(notes.list(reader=owner)), f"the owner reader {owner} no longer reads its own notes"

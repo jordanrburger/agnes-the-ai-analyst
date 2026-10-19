@@ -117,6 +117,7 @@ from cli.commands.content_system import content_system_app
 from cli.commands.design_system import design_system_app
 from cli.commands.diagnose import diagnose_app
 from cli.commands.disk_info import disk_info_app
+from cli.commands.desktop import desktop_app
 from cli.commands.docs import docs_app
 from cli.commands.memory_user import memory_app
 from cli.commands.doctor import doctor_app
@@ -546,6 +547,7 @@ app.add_typer(notifications_app, name="notifications", rich_help_panel=_PANEL_GE
 app.add_typer(update_app, name="update", rich_help_panel=_PANEL_GETTING_STARTED)
 app.add_typer(changelog_app, name="changelog", rich_help_panel=_PANEL_GETTING_STARTED)
 app.add_typer(self_upgrade_app, name="self-upgrade", rich_help_panel=_PANEL_GETTING_STARTED)
+app.add_typer(desktop_app, name="desktop", rich_help_panel=_PANEL_GETTING_STARTED)
 # Hidden verb alias: `agnes self-update` resolves to the SAME callback as
 # `agnes self-upgrade` (issue #617 asked for `self-update`; `self-upgrade`
 # stays canonical and is what the out-of-date banner recommends). Both

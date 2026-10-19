@@ -273,6 +273,21 @@ class ChatSessionPgRepository:
             ).all()
         return [(r[0], r[1], bool(r[2])) for r in rows]
 
+    def list_agent_sessions(self, user_email: str, agent_id: str) -> list[ChatSession]:
+        with self._engine.connect() as conn:
+            rows = (
+                conn.execute(
+                    sa.text(
+                        "SELECT * FROM chat_sessions WHERE user_email = :user_email AND agent_id = :agent_id "
+                        "ORDER BY started_at DESC, id DESC"
+                    ),
+                    {"user_email": user_email, "agent_id": agent_id},
+                )
+                .mappings()
+                .all()
+            )
+        return [_row_to_session(r) for r in rows]
+
     def list_delegated_children(self, parent_id: str, user_email: str, *, limit: int = 20) -> list[ChatSession]:
         with self._engine.connect() as conn:
             rows = (

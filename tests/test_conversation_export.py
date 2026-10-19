@@ -496,7 +496,7 @@ class TestFeedbackAndMemoryJoins:
                 "id": "mem_1",
                 "agent_id": "agent_1",
                 "owner_user_id": "user_123",
-                "content": "remember this fact",
+                "content_length": len("remember this fact"),
                 "source_session_id": "chat_1",
                 "status": "pending",
                 "created_at": _dt("2026-01-01T10:06:00"),
@@ -508,7 +508,7 @@ class TestFeedbackAndMemoryJoins:
         assert record["memory_writes_json"] == [
             {"memory_id": "mem_1", "turn_id": "t1", "status": "pending", "content_length": len("remember this fact")}
         ]
-        assert "remember this fact" not in json.dumps(record)
+        assert "content" not in record["memory_writes_json"][0]
 
 
 class TestContentPolicy:
@@ -763,7 +763,7 @@ class _FakeBulkRepo:
         self._by_session = by_session or {}
         self.calls = 0
 
-    def list_for_sessions(self, session_ids):
+    def list_for_sessions(self, session_ids, **_kwargs):
         self.calls += 1
         return {sid: self._by_session[sid] for sid in session_ids if sid in self._by_session}
 

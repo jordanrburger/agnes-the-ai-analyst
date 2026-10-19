@@ -31,8 +31,18 @@ permissions:
   packages: write
 
 jobs:
-  build-rich:
+  identity:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      channel: ${{ steps.meta.outputs.channel }}
+      version: ${{ steps.meta.outputs.version }}
+      stamped_version: ${{ steps.meta.outputs.stamped_version }}
+      build_id: ${{ steps.meta.outputs.build_id }}
+      suffix: ${{ steps.meta.outputs.suffix }}
+      short_sha: ${{ steps.meta.outputs.short_sha }}
+      sha: ${{ steps.meta.outputs.sha }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -44,9 +54,6 @@ jobs:
         id: meta
         run: |
           set -euo pipefail
-          # Same channel rule release.yml uses: main is `stable`, anything
-          # else is a dev build. Kept simple on purpose — this workflow does
-          # not publish floating per-user tags.
           if [ "${{ github.ref }}" = "refs/heads/main" ] && [ -z "${{ inputs.ref }}" ]; then
             CHANNEL="stable"
           elif [ "${{ inputs.ref }}" = "main" ]; then
@@ -57,32 +64,51 @@ jobs:
           VERSION="$(grep -m1 '^version' pyproject.toml | sed 's/.*"\(.*\)".*/\1/')"
           SUFFIX="${{ inputs.tag_suffix }}"
           SUFFIX="${SUFFIX:-rich}"
-          # Build id for the CLI version stamp. This workflow has no claimed
-          # CalVer counter (it builds an arbitrary ref on demand), so the
-          # built commit's timestamp stands in for N: monotonic for this
-          # channel, which is all the upgrade check compares. Without it a
-          # variant image's wheel keeps the bare base version and analysts on
-          # a variant instance stop receiving CLI updates entirely — the very
-          # failure this stamp exists to prevent, just on another channel.
-          # Run id, not the commit timestamp: commit time is author-controlled
-          # and this repository's history contains both a duplicate and a
-          # decrease along first-parent, either of which stops the CLI
-          # upgrading. Same source in every publishing workflow so the channels
-          # stay comparable — see release.yml for the full note.
           BUILD_ID="$(date -u +%Y.%m).${GITHUB_RUN_ID}"
           echo "build_id=${BUILD_ID}" >> "$GITHUB_OUTPUT"
-          # AGNES_VERSION must be the STAMPED version, not the bare one. The
-          # Dockerfile stamps the wheel from AGNES_BUILD_ID, but AGNES_VERSION
-          # is a separate build arg and feeds /api/version and /cli/install.sh;
-          # passing the bare value would make those disagree with /cli/latest
-          # and with the installed package's own metadata on this image.
           STAMPED="$(python3 scripts/ci/stamp_build_version.py --build-id "$BUILD_ID" --base "$VERSION")"
           echo "stamped_version=${STAMPED}" >> "$GITHUB_OUTPUT"
           echo "channel=${CHANNEL}" >> "$GITHUB_OUTPUT"
           echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
           echo "suffix=${SUFFIX}" >> "$GITHUB_OUTPUT"
           echo "short_sha=$(git rev-parse --short HEAD)" >> "$GITHUB_OUTPUT"
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
           echo "Building ${CHANNEL}-${SUFFIX} from $(git rev-parse --short HEAD) (v${VERSION})"
+
+  macos-app:
+    needs: identity
+    permissions:
+      contents: read
+    uses: ./.github/workflows/macos-app.yml
+    with:
+      ref: ${{ needs.identity.outputs.sha }}
+      version: ${{ needs.identity.outputs.version }}
+      build_id: ${{ needs.identity.outputs.build_id }}
+
+  build-rich:
+    needs: [identity, macos-app]
+    if: always() && needs.identity.result == 'success'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.identity.outputs.sha }}
+
+      - name: Fetch the macOS app for the image
+        if: needs.macos-app.outputs.available == 'true'
+        continue-on-error: true
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: macos-app
+          path: desktop-dist
+
+      - name: Decide whether the image carries the macOS app
+        id: desktop
+        env:
+          OFFICIAL: "true"
+          MACOS_APP_RESULT: ${{ needs.macos-app.result }}
+          MACOS_APP_AVAILABLE: ${{ needs.macos-app.outputs.available }}
+        run: scripts/ci/check_desktop_dist.sh
 
       - name: Free disk space
         # The torch wheels the extras pull do not fit alongside the runner's
@@ -102,19 +128,20 @@ jobs:
       - name: Build and push
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
+          context: .
           push: true
           build-args: |
-            AGNES_VERSION=${{ steps.meta.outputs.stamped_version }}
-            RELEASE_CHANNEL=${{ steps.meta.outputs.channel }}
-            AGNES_COMMIT_SHA=${{ github.sha }}
-            AGNES_TAG=${{ steps.meta.outputs.version }}-${{ steps.meta.outputs.suffix }}
-            AGNES_BUILD_TAG=sha-${{ steps.meta.outputs.short_sha }}-${{ steps.meta.outputs.suffix }}
-            AGNES_BUILD_ID=${{ steps.meta.outputs.build_id }}
+            AGNES_VERSION=${{ needs.identity.outputs.stamped_version }}
+            RELEASE_CHANNEL=${{ needs.identity.outputs.channel }}
+            AGNES_COMMIT_SHA=${{ needs.identity.outputs.sha }}
+            AGNES_TAG=${{ needs.identity.outputs.version }}-${{ needs.identity.outputs.suffix }}
+            AGNES_BUILD_TAG=sha-${{ needs.identity.outputs.short_sha }}-${{ needs.identity.outputs.suffix }}
+            AGNES_BUILD_ID=${{ needs.identity.outputs.build_id }}
             EXTRA_EXTRAS=,docling,embeddings
           tags: |
-            ghcr.io/${{ github.repository }}:${{ steps.meta.outputs.channel }}-${{ steps.meta.outputs.suffix }}
-            ghcr.io/${{ github.repository }}:v${{ steps.meta.outputs.version }}-${{ steps.meta.outputs.suffix }}
-            ghcr.io/${{ github.repository }}:sha-${{ steps.meta.outputs.short_sha }}-${{ steps.meta.outputs.suffix }}
+            ghcr.io/${{ github.repository }}:${{ needs.identity.outputs.channel }}-${{ needs.identity.outputs.suffix }}
+            ghcr.io/${{ github.repository }}:v${{ needs.identity.outputs.version }}-${{ needs.identity.outputs.suffix }}
+            ghcr.io/${{ github.repository }}:sha-${{ needs.identity.outputs.short_sha }}-${{ needs.identity.outputs.suffix }}
 
       - name: Verify the extras are actually present
         # A rich image whose extras silently failed to install is worse than
@@ -124,7 +151,7 @@ jobs:
         # probes, not just that the build succeeded.
         run: |
           set -euo pipefail
-          IMAGE="ghcr.io/${{ github.repository }}:${{ steps.meta.outputs.channel }}-${{ steps.meta.outputs.suffix }}"
+          IMAGE="ghcr.io/${{ github.repository }}:${{ needs.identity.outputs.channel }}-${{ needs.identity.outputs.suffix }}"
           docker run --rm --entrypoint python "$IMAGE" -c "
           from src.ingest.retrieval import retrieval_mode
           from src.ingest.text_extract import docling_capability
@@ -144,8 +171,15 @@ jobs:
           assert clustering, 'scikit-learn (embeddings extra) is not importable in the rich image'
           "
 
+      - name: Verify the image carries the macOS app
+        if: steps.desktop.outputs.in_image == 'true'
+        run: |
+          set -euo pipefail
+          IMAGE="ghcr.io/${{ github.repository }}:${{ needs.identity.outputs.channel }}-${{ needs.identity.outputs.suffix }}"
+          docker run --rm --entrypoint python "$IMAGE" -c "from app.api.desktop_artifacts import macos_app_release; release = macos_app_release(); print(release.model_dump_json()); assert release.available, release.reason"
+
       - name: Report the size cost
         run: |
-          IMAGE="ghcr.io/${{ github.repository }}:${{ steps.meta.outputs.channel }}-${{ steps.meta.outputs.suffix }}"
+          IMAGE="ghcr.io/${{ github.repository }}:${{ needs.identity.outputs.channel }}-${{ needs.identity.outputs.suffix }}"
           docker image inspect "$IMAGE" --format 'rich image size: {{.Size}} bytes' || true
-          echo "Instances opt in by setting image_tag to ${{ steps.meta.outputs.channel }}-${{ steps.meta.outputs.suffix }}"
+          echo "Instances opt in by setting image_tag to ${{ needs.identity.outputs.channel }}-${{ needs.identity.outputs.suffix }}"

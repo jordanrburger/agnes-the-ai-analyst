@@ -413,6 +413,13 @@ class ReadScope:
             return Sql(non_sharepoint)
         return Sql(f"({non_sharepoint} OR {bound.text})", bound.params)
 
+    def readable_file_sources(self, alias: str) -> Sql:
+        files = self.readable_files("rs_f")
+        return Sql(
+            f"(SELECT rs_s.* FROM corpus_file_sources rs_s JOIN {files.text} ON rs_f.id = rs_s.corpus_file_id) AS {alias}",
+            dict(files.params),
+        )
+
     def readable_claims(self, alias: str) -> Sql:
         rule = self._claim_rule("rs_i")
         if rule.text == "TRUE":

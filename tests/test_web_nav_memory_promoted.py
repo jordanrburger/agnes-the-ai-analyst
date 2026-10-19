@@ -68,6 +68,6 @@ def test_non_admin_reaches_granted_curated_memory(seeded_app):
     assert hop.status_code == 302, f"non-admin got {hop.status_code}, not a redirect into the Library"
     assert hop.headers["location"] == "/library?section=memory_domain"
 
-    landing = c.get(hop.headers["location"], headers=_auth(token))
+    landing = c.get("/_legacy" + hop.headers["location"], headers=_auth(token))
     assert landing.status_code == 200
     assert "Nav Memory" in landing.text, "the granted domain is not on the page the redirect lands on"

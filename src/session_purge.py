@@ -33,6 +33,7 @@ class PurgeReport:
     annotations: int = 0
     facets: int = 0
     memory_signals: int = 0
+    memory_notes: int = 0
     memory_usage: int = 0
     decision_usage: int = 0
     proposal_evidence: int = 0
@@ -148,6 +149,7 @@ def purge_user(user_id: str, user_email: str, chat_ids: Sequence[str]) -> PurgeR
         company_decision_usage_repo,
         llm_calls_repo,
         llm_usage_repo,
+        memory_notes_repo,
         memory_signals_repo,
         usage_repo,
         usage_turns_repo,
@@ -184,6 +186,7 @@ def purge_user(user_id: str, user_email: str, chat_ids: Sequence[str]) -> PurgeR
     report.memory_signals += _attempt(
         report, "memory_signals", lambda: memory_signals_repo().delete_personal_for_owner(user_id)
     )
+    report.memory_notes += _attempt(report, "memory_items", lambda: memory_notes_repo().erase_user(user_id, forget_setting=True)["notes"])
     report.decision_usage += _attempt(
         report, "company_decision_usage", lambda: company_decision_usage_repo().delete_for_user(user_id)
     )

@@ -2022,6 +2022,7 @@ def test_messages_limit_switches_to_the_paged_envelope(api_client: TestClient, l
     ).json()
     assert len(body2["messages"]) == 1
     assert body2["next_cursor"] is None
+    assert body2["agent_post_seq"] == 0
     assert [m["content"] for m in body["messages"] + body2["messages"]] == ["msg 0", "msg 1", "msg 2"]
 
 

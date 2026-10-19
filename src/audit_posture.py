@@ -60,6 +60,7 @@ POSTURE: dict[str, str] = {
     "DELETE /api/admin/groups/{group_id}": "user_group.deleted",
     "DELETE /api/admin/groups/{group_id}/members/{user_id}": "user_group.member_removed",
     "DELETE /api/admin/users/{user_id}/memberships/{group_id}": "user_group.member_removed",
+    "DELETE /api/admin/users/{user_id}/memory": "memory.user_erase",
     "PATCH /api/admin/groups/{group_id}": "user_group.updated",
     "POST /api/admin/grants": "resource_grant.created",
     "POST /api/admin/grants/reconcile-everyone-scope": "resource_grant.everyone_scope_reconciled",
@@ -480,6 +481,7 @@ POSTURE: dict[str, str] = {
     # -- app.api.admin_agents --------------------------------------------------
     "DELETE /api/admin/agents/{agent_id}": "agent.admin_delete",
     "POST /api/admin/agents/{agent_id}/revoke-tokens": "agent.admin_tokens_revoke",
+    "POST /api/admin/agents/{agent_id}/transfer-ownership": "agent.admin_transfer",
     # -- app.api.agents_admin --------------------------------------------------
     "DELETE /api/v1/agents/{agent_id}": "agent.delete",
     "POST /api/v1/agents/{agent_id}/memories": "agent.memory.create",
@@ -492,6 +494,11 @@ POSTURE: dict[str, str] = {
     "DELETE /api/v1/agents/{agent_id}/memories/{memory_id}": "agent.memory.delete",
     "PATCH /api/v1/agents/{agent_id}/memories/{memory_id}": "agent.memory.dynamic",
     "POST /api/v1/agents": "agent.create",
+    "POST /api/v1/agents/{agent_id}/duplicate": "agent.duplicate",
+    "POST /api/v1/agents/{agent_id}/template": "agent.save_template",
+    "PATCH /api/v1/agent-templates/{template_id}": "agent_template.edit",
+    "POST /api/v1/agent-templates/{template_id}/update-from-agent": "agent_template.update_from_agent",
+    "DELETE /api/v1/agent-templates/{template_id}": "agent_template.delete",
     "POST /api/v1/agents/{agent_id}/tokens": "agent.token_create",
     "PUT /api/v1/agents/{agent_id}": "agent.update",
     "PUT /api/v1/agents/{agent_id}/scope": "agent.scope_update",
@@ -1532,6 +1539,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/admin/telemetry/summary": "usage.summary",
     # -- app.api.admin_user_sessions --
     "GET /api/admin/users/{user_id}/activity": "admin.user_activity_read",
+    "GET /api/admin/users/{user_id}/memory/summary": "memory.user_summary_read",
     "GET /api/admin/users/{user_id}/sessions": "admin.user_sessions_read",
     "GET /api/admin/users/{user_id}/sessions/download-all": "session_bulk_download",
     "GET /api/admin/users/{user_id}/sessions/{session_file:path}/download": "session_download",
@@ -1609,6 +1617,9 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/v1/agents/{slug}/webhooks": "exempt:self",
     # -- app.api.agents_admin --
     "GET /api/v1/agents": "exempt:self",
+    "GET /api/v1/agents/index": "exempt:self",
+    "GET /api/v1/agent-templates": "exempt:ui_support",
+    "GET /api/v1/agent-templates/{template_id}": "exempt:ui_support",
     "GET /api/v1/agents/{agent_id}": "exempt:self",
     "GET /api/v1/agents/{agent_id}/reach": "exempt:self",
     "GET /api/v1/agents/{agent_id}/panel": "exempt:self",
@@ -1671,6 +1682,11 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/chat/uploads": "exempt:self",
     # -- app.api.chat --
     "GET /api/chat/journey": "exempt:self",
+    "GET /api/chat/agents/{agent_ref}/conversation": "exempt:self",
+    "GET /api/chat/agents/{agent_ref}/conversations": "exempt:self",
+    "GET /api/chat/agents/{agent_ref}/runs": "exempt:self",
+    "GET /api/chat/agents/{agent_ref}/runs/{run_id}": "exempt:self",
+    "GET /api/chat/agents/{agent_ref}/runs/{run_id}/conversation": "exempt:self",
     "GET /api/chat/sessions": "exempt:self",
     "GET /api/chat/overview": "exempt:self",
     # A self-service read of the caller's OWN session's measured cost
@@ -1775,6 +1791,8 @@ READ_POSTURE: dict[str, str] = {
     # -- app.api.db_state --
     "GET /api/admin/db/job/{job_id}": "exempt:noise",
     "GET /api/admin/db/state": "exempt:noise",
+    "GET /api/desktop/macos/latest": "exempt:static",
+    "GET /desktop/macos/{sha256}/{filename}": "exempt:static",
     # -- app.api.graph --
     # Retired `/api/facts/*` read aliases — see the mutating block above.
     "GET /api/facts/corrections": "exempt:ui_support",
@@ -1847,6 +1865,9 @@ READ_POSTURE: dict[str, str] = {
     # same authorization context; no content beyond what `/library`'s own
     # detail sheet already renders to this caller (task-3, spec §5.1 `show`).
     "GET /api/library/{kind}/{item_id:path}": "exempt:ui_support",
+    "GET /api/library/page": "exempt:ui_support",
+    "GET /api/library/folders/{collection_id}/files": "exempt:ui_support",
+    "GET /api/library/facets/{facet}": "exempt:ui_support",
     # -- app.api.marketplace --
     "GET /api/marketplace/categories": "exempt:ui_support",
     "GET /api/marketplace/format-guide": "exempt:static",
@@ -1913,6 +1934,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/memory/items/{item_id}": "memory.items_browse",
     "GET /api/memory/items/{item_id}/usage": "memory.items_browse",
     "GET /api/memory/open-questions": "memory.signals_browse",
+    "GET /api/memory/open-questions/{question_id}": "memory.signals_browse",
     "GET /api/decisions/bundle": "decision.bundle_download",
     "GET /api/decisions": "decision.browse",
     "GET /api/decisions/{decision_id}": "decision.browse",
@@ -2241,6 +2263,12 @@ READ_POSTURE: dict[str, str] = {
     "GET /chat": "exempt:ui_support",
     "GET /chats": "exempt:ui_support",
     "GET /_legacy/chats": "exempt:ui_support",
+    "GET /_legacy/agents": "exempt:ui_support",
+    "GET /agents/build": "exempt:ui_support",
+    "GET /agents/templates": "exempt:ui_support",
+    "GET /agents/templates/{template_id}": "exempt:ui_support",
+    "GET /agents/{agent_id}": "exempt:ui_support",
+    "GET /_legacy/library": "exempt:ui_support",
     "GET /connections/{source_id}": "exempt:ui_support",
     "GET /corporate-memory": "exempt:ui_support",
     # Data packages — its own named destination when `named_browse_
@@ -2328,6 +2356,10 @@ READ_POSTURE: dict[str, str] = {
     "GET /decisions": "exempt:ui_support",
     "GET /decisions/new": "exempt:ui_support",
     "GET /decisions/{_splat:path}": "exempt:ui_support",
+    "GET /decisions/requests": "exempt:ui_support",
+    "GET /decisions/requests/new": "exempt:ui_support",
+    "GET /decisions/requests/{request_id}": "exempt:ui_support",
+    "GET /decisions/requests/{request_id}/decide": "exempt:ui_support",
     "GET /me/artifact-watches": "exempt:ui_support",
     "GET /me/mcp": "exempt:ui_support",
     "GET /me/memories": "exempt:ui_support",
@@ -2538,6 +2570,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/issues/{issue_id}/attachments/{attachment_id}": "issue.read",
     "GET /api/issues/{issue_id}/uploads/{upload_id}": "issue.read",
     "GET /api/issue-file-links/{issue_id}/{upload_id}/{expires}/{signature}": "issue.file_link_download",
+    "GET /api/issue-screenshot-links/{issue_id}/{expires}/{signature}": "issue.screenshot_link_view",
     # -- app.api.artifacts_usage_telemetry_admin (design 2026-09-26 §2, Task 4) --
     "GET /api/admin/artifacts/usage-telemetry/headers": "artifact.usage_telemetry.headers.read",
     "GET /api/admin/artifacts/store-credentials": "artifact.store_credentials.read",
@@ -2589,6 +2622,7 @@ READ_SELF_AUDITING: frozenset[str] = frozenset(
         "GET /api/admin/telemetry/required",
         "GET /api/admin/telemetry/summary",
         "GET /api/admin/users/{user_id}/activity",
+        "GET /api/admin/users/{user_id}/memory/summary",
         "GET /api/admin/users/{user_id}/sessions/download-all",
         "GET /api/admin/users/{user_id}/sessions/{session_file:path}/download",
         "GET /api/attachments/{source}/{attachment_id}/download",
@@ -3259,6 +3293,7 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     "design_system_import_examples": "design_system.create",
     "admin_artifacts_usage": "artifact.usage",
     "admin_artifacts_transfer": "artifact.ownership.transfer",
+    "admin_agents_transfer": "agent.admin_transfer",
     # Readers' watches: the caller's own channels and watches.
     "artifact_webhook_test_url": "artifact.webhook.test_url",
     "artifact_watch_channel_add": "artifact.watch_channel.create",

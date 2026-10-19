@@ -13,12 +13,18 @@ struct SignedOutView: View {
         .scaledToFit()
         .frame(width: 44, height: 44)
       Text(Vocabulary.accountSignedInTitle)
-        .font(AgnesTheme.font(size: 22, weight: .semibold, relativeTo: .title2))
+        .font(AgnesTheme.font(size: 22, weight: .semibold))
         .foregroundStyle(AgnesTheme.text)
       Text(Vocabulary.accountSignedOutLede)
-        .font(AgnesTheme.font(size: 13, weight: .regular, relativeTo: .body))
+        .font(AgnesTheme.font(size: 13, weight: .regular))
         .foregroundStyle(AgnesTheme.textSecondary)
         .multilineTextAlignment(.center)
+      if let failure = account.signInFailure {
+        Text(failure)
+          .font(AgnesTheme.font(size: 12, weight: .regular))
+          .foregroundStyle(AgnesTheme.textSecondary)
+          .multilineTextAlignment(.center)
+      }
       Button(Vocabulary.accountSignIn) {
         guard let executable else { return }
         Task { await account.signIn(executable: executable) }

@@ -78,7 +78,7 @@ agnes library show <kind> <item_id> [--json]
 ```
 
 `kind` is one of `data_package | data_app_table | memory_domain | files | data_app | recipe |
-skill | plugin | agent_template | mcp_source` — the row's own `kind` field from
+skill | plugin | mcp_source` — the row's own `kind` field from
 `agnes library list`. `item_id` is the row's `id`; a plugin's id is
 `<marketplace_id>/<plugin_name>` (a literal `/`), every other kind's id has
 none.
@@ -115,7 +115,7 @@ agnes library remove <kind> <item_id> [--json]
 Add or remove a row from what your agents can use. Both dispatch to the SAME
 underlying service the specialist page already uses for that kind (data
 packages/memory domains via `agnes stack`'s subscribe/unsubscribe, skills/
-agent templates/plugins via the store or curated marketplace install) —
+plugins via the store or curated marketplace install) —
 never a second, independent decision. Both are idempotent: adding an
 already-member row, or removing an already-non-member row, succeeds and
 returns the row unchanged. Both print the row's freshly re-read,

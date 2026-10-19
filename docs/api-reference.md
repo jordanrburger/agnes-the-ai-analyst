@@ -1196,6 +1196,8 @@ the three guards (no interactive session, no Admin group, PAT-only minting).
 - /api/admin/users/{user_id}/library-preview
 - /api/admin/users/{user_id}/memberships
 - /api/admin/users/{user_id}/memberships/{group_id}
+- /api/admin/users/{user_id}/memory
+- /api/admin/users/{user_id}/memory/summary
 - /api/admin/users/{user_id}/revoke-sessions
 - /api/admin/users/{user_id}/shares
 - /api/admin/users/{user_id}/sessions
@@ -1589,6 +1591,22 @@ by an admin — soft-delete, token revocation, cascade, grant cleanup — and
 refuses the seeded default agent (400 `default_agent_undeletable`) exactly as
 the owner route does.
 
+`POST /api/admin/agents/{agent_id}/transfer-ownership` with
+`{"new_owner_user_id"}` hands the agent to another active person. The agent
+keeps its configuration, schedules, memories and the groups it is shared
+with; its slug is kept unless the new owner already uses it, in which case it
+gets the next free one. Scope rows the old owner authorised are re-attributed
+to the new owner, so the agent reaches only what the new owner can (rows an
+admin granted it directly stay). Its webhooks are removed (they post to addresses the old
+owner chose), live agent PATs are revoked and the new owner
+gets an `agent_transferred` Inbox notice. Answers
+`{agent_id, owner_id, owner_name, slug, previous_owner_id, revoked_tokens, shared_groups}`.
+`400 default_agent_untransferable` / `system_agent_untransferable` /
+`system_user_cannot_own`, `404 agent_not_found` / `user_not_found`,
+`409 already_owner` / `user_inactive` / `agent_changed`. Audited as
+`agent.admin_transfer`. CLI: `agnes admin agents transfer <agent_id> --to <id|email>`;
+MCP: `admin_agents_transfer`.
+
 `GET /api/admin/agents/{agent_id}/tools?user=<id|email>&surface=interactive|api`
 is a read-only look at which passthrough tools a named person would have on
 the agent, each with a fixed reason code when one is missing. It evaluates that
@@ -1610,6 +1628,7 @@ tool.
 - /api/admin/agents/{agent_id}/sharing-history
 - /api/admin/agents/{agent_id}/share-preview
 - /api/admin/agents/{agent_id}/tools
+- /api/admin/agents/{agent_id}/transfer-ownership
 
 ### `/api/admin/sessions` — Session management (admin)
 
@@ -4567,6 +4586,16 @@ expired link, a deleted upload and missing bytes all answer the same `404`.
 Always `application/octet-stream` with `Content-Disposition: attachment`,
 `nosniff`, a sandboxing CSP and `Cache-Control: private, no-store`; every
 download writes an `issue.file_link_download` audit row.
+`GET /api/issue-screenshot-links/{issue_id}/{expires}/{signature}`
+(**no authentication**) shows a report's screenshot through the link the
+Google Chat operator mirror put on the card's **Screenshot** button (see
+[`issue-reporting.md`](issue-reporting.md)). `expires` is a Unix time 30 days
+after the report was mirrored and `signature` an HMAC-SHA256 over the report
+and the expiry, under a key separate from the file links above; a bad
+signature, an expired link, a deleted report and a report with no screenshot
+all answer the same `404`. Always the stored PNG as `image/png`, inline, with
+`nosniff`, a sandboxing CSP and `Cache-Control: private, no-store`; every view
+writes an `issue.screenshot_link_view` audit row.
 `GET /api/issues/{issue_id}/uploads/{upload_id}` (reporter or admin) streams
 one back with the same allowlist, headers and 404 posture as the inbound
 attachment route above. **A separate route segment from `/attachments/` on
@@ -6036,6 +6065,47 @@ field ever being non-empty.
   boundary to a different list. Traversal is deliberately not a snapshot — a
   conversation that moves ahead of the boundary between pages is not chased
   — but no row is served twice.
+- /api/chat/agents/{agent_ref}/conversation — `GET`. The caller's one ongoing
+  conversation with a named agent (`agent_ref` is the agent's id or a slug the
+  caller can run): `200 {session}` where `session` has the shape of the
+  `POST /api/chat/sessions` response. With the `agent_conversations` switch on
+  it is the caller's main conversation with the agent (see
+  `/api/v1/agents/{agent_id}/conversation`); otherwise the newest non-archived
+  web chat with that agent, preferring one that has messages. It never creates
+  one: `404 conversation_not_found` until the first message starts it, and a
+  conversation is never replaced or archived from here. The default agent
+  answers `400 default_agent_has_chats` (it keeps many separate chats); an
+  agent the caller cannot run is `404`.
+- /api/chat/agents/{agent_ref}/conversations — `GET`. `200 {live_session_id,
+  items: [{id, title, started_at, last_message_at, message_count, archived,
+  live}]}`, the caller's own conversations with that agent, newest first.
+- /api/chat/agents/{agent_ref}/runs — `GET ?session_id=<conversation id>`. The
+  scheduled and Run now runs (not chat turns) of that agent that belong to one
+  of the caller's conversations with it: those whose `finished_at` (or
+  `started_at` while live) falls in the conversation's window, which starts at
+  its `started_at` (the first conversation also owns up to 60 days before it)
+  and ends at the next conversation's start (the newest one runs to now);
+  windows never overlap and only the newest 200 runs of a window are returned. `200 {items,
+  live}` oldest first, each item `{run_id, schedule_id, schedule_name,
+  run_now, status, live, report_kind, headline, summary, body, started_at,
+  finished_at, moment, error: {text, code, cause, raw, fix: {label, href} | null} | null,
+  superseded_by_run_id, files: [{name, url, kind}], session_id}` (`body` is the run's final answer with the machine-readable trailers removed, for runs that report something; `files` link to the run's session files). Only the
+  agent's owner gets items; anyone else the agent is shared with gets an empty
+  list. An unknown conversation is `404 session_not_found`. Postgres app-state
+  only (`501` otherwise), like every run surface.
+- /api/chat/agents/{agent_ref}/runs/{run_id} — `GET`. One scheduled or Run now run
+  of the caller's agent as the same card item (with `body` and `files`), for
+  the panel's Run details. `404 run_not_found` for anyone but the run's owner.
+- /api/chat/agents/{agent_ref}/runs/{run_id}/conversation — `GET`. Which of the
+  caller's conversations holds that run: `200 {session_id, live}`. `404
+  run_not_found` for a run that is not a scheduled run of that agent owned by
+  the caller.
+- The chat stream's `user_msg` frame accepts `reply_to_run_id` on a conversation
+  with an agent: when it names a scheduled run of that agent owned by the
+  conversation's owner, the run's headline, summary, outcome and file names
+  ride ahead of the message as a fenced context block (a run of anyone else's,
+  or of another agent, is ignored). The persisted message carries the block, so
+  a reload still shows which run it was about.
 - /api/chat/sessions/{chat_id}
 - /api/chat/sessions/{chat_id}/archived — `PUT {archived}`. Archiving takes
   a conversation out of the normal history, so it must not leave a sandbox
@@ -7390,6 +7460,34 @@ declaration whose app row is gone. Caps (`tables_max_tables_per_app`,
 
 - /api/debug/throw
 
+### `/api/desktop/macos/latest` — The macOS app download (user-facing)
+
+The prebuilt Agnes app for macOS that ships inside this server's image (a
+universal Apple Silicon + Intel build, macOS 14 or later, not Developer ID
+signed or notarized). Off until the `desktop_app_download` switch is on
+(`features.desktop_app_download`). A signed-in person's browser session or
+their own personal access token; every response, refusals included, carries
+`Cache-Control: private, no-store`.
+
+| Condition | `GET /api/desktop/macos/latest` | `GET /desktop/macos/{sha256}/{filename}` |
+|---|---|---|
+| no credential | 401 | 401 |
+| switch off | 404 `desktop_app_download_disabled` | 404 `desktop_app_download_disabled` |
+| switch on, the image carries no app (a local or source build, or a release whose macOS build failed) | 200 `available: false`, `reason: "not_bundled"` (`"invalid_metadata"` when the bundled metadata is unusable) | 404 `desktop_app_unavailable` |
+| switch on, app present | 200 `available: true` with `version`, `build_id`, `source_sha`, `sha256`, `size`, `architectures`, `min_macos`, `filename`, `download_path` | 200 `application/zip` attachment `Agnes-<version>-macOS.zip`; byte ranges supported |
+| a digest or file name of another build | — | 404 `desktop_app_build_not_found` |
+
+- /api/desktop/macos/latest
+- /desktop/macos/{sha256}/{filename} — the `download_path` from the metadata;
+  only the digest this image carries is served, so a download started before
+  an upgrade can never receive a different build.
+
+CLI: `agnes desktop download [--to PATH] [--json]` downloads it, checks the
+SHA-256 and size, and only then moves it into place (an existing file is kept
+on failure); `--json` reports `instance`, `version`, `sha256`, `size` and
+`destination`. No MCP tool: installing an app on a person's own computer is
+not something an agent can do for them.
+
 ### `/api/documentation` — The user guide shipped with the instance (user-facing)
 
 The pages in `app/user_docs/` (the same ones `/documentation` renders), with
@@ -7666,7 +7764,7 @@ metered server-side.
 
 The same rows the web `/library` page renders for the caller — one read/write
 surface across governed data, documents, memory, recipes, hosted apps,
-skills, plugins, agent templates and connections to external systems (MCP
+skills, plugins and connections to external systems (MCP
 sources, kind `mcp_source`). `app.library_model.build_library_model`
 is the single derivation both the page and this API call; `agnes library
 list|show|add|remove` is the CLI façade, and `library_list`/`library_show`/
@@ -7721,6 +7819,17 @@ list|show|add|remove` is the CLI façade, and `library_list`/`library_show`/
   legitimate first page. Traversal is not a snapshot: a row
   that moves ahead of the boundary between pages is not chased, but no row
   is served twice.
+- `GET /api/library/page` — the render model of the `/library` page for an
+  interactive session (a personal access token answers `403`). Same rows and
+  RBAC as the page; each row is the wire row plus a `page` object projected
+  from an explicit allowlist. Visiting it records the "explored your library"
+  onboarding step, as the page does.
+- `GET /api/library/folders/{collection_id}/files` — the files of one
+  collection as Library child rows (`q`, `limit`): the first ten without `q`,
+  the matching files (capped at 25) with it, plus `total` and `hidden`. `404`
+  for a missing collection and for one the caller cannot access.
+- `GET /api/library/facets/{facet}` — typed alias of the page's facet
+  typeahead (`q`, `limit`): `{values: [{value, label, count}]}`.
 - `GET /api/library/{kind}/{item_id}` — one row's detail model plus its
   access block: `{row: <row>, detail: <kind-specific fields>, access:
   <row.access>}`. `detail` varies by `kind` (a plugin's version/tagline/use
@@ -7748,7 +7857,7 @@ list|show|add|remove` is the CLI façade, and `library_list`/`library_show`/
 - `POST /api/library/{kind}/{item_id}/membership` — add the row to what the
   caller's agents can use, dispatched to the SAME underlying service each
   specialist page already calls (data packages/memory domains via
-  `/api/stack/subscribe`, skills/agent templates/plugins via the store or
+  `/api/stack/subscribe`, skills/plugins via the store or
   curated marketplace install). `201` when this call actually changed
   membership; `200` with the row unchanged when it was already a member
   (idempotent). An action the row's own `access.actions.add` does not offer
@@ -7896,7 +8005,14 @@ feature flags (`can_chat`, `can_agent_profiles`, `can_news`, `can_agnes_features
 `password_auth`, `data_apps` — the SAME predicates the web chrome evaluates, `can_chat`
 through the rail's own `_compute_can_chat` (chat enabled AND an explicit
 `chat` grant), so a client never lights up a surface the web hides and the
-route refuses), `brand.name` / `brand.short` (the mid-sentence form, `get_instance_brand_short`), `instance.id` / `instance.web_url` (the configured
+route refuses), the destinations the rail offers this caller
+(`can_agent_conversations`, `can_agent_topics`, `can_chat_channels`,
+`can_notifications`, `can_personal_agent`, `can_artifacts`, `can_wallet`,
+`can_user_memory` — booleans from `app.web.router.rail_capabilities`, the one
+function the web rail's chrome context also reads, so the two cannot disagree;
+topics and channels are false whenever agent conversations are; never an
+allowlist or a setting; a client that finds a key absent is talking to an older
+server and must treat that destination as unknown, not as off), `brand.name` / `brand.short` (the mid-sentence form, `get_instance_brand_short`), `instance.id` / `instance.web_url` (the configured
 `PUBLIC_URL` / `server.public_url` when set — the only value that is right for
 a proxy whose public name differs from what one request reports; when neither
 is set it falls back to this request's own proxy-aware origin
@@ -8044,6 +8160,7 @@ the page is `/me/profile`.
 - /api/memory/items/{item_id}/retire
 - /api/memory/items/{item_id}/usage
 - /api/memory/open-questions
+- /api/memory/open-questions/{question_id}
 - /api/memory/open-questions/{question_id}/answer
 - /api/memory/open-questions/{question_id}/dismissal
 - /api/memory/overview
@@ -8096,14 +8213,29 @@ the current signals prompt version. Postgres-only: the typed
 
 `GET /api/memory/open-questions` (`include_decided`, default `false`;
 `limit`, 1-200, default 50) lists open knowledge questions, admin only: each
-gathers the `knowledge_missing` memory signals of the current signals prompt
-version whose subject matches once case and spacing are ignored, most-asked
-first, as `{questions: [{question_id, subject, status, reopened, signals,
-distinct_users, conversations, first_seen_at, last_seen_at, samples,
-decided_by, decided_at, answer_signal_id, note}]}`. `status` is `open`,
+gathers the `knowledge_missing` memory signals whose subject matches once
+case and spacing are ignored, most-asked first, as `{questions: [{question_id,
+subject, status, reopened, signals, distinct_users, conversations, versions,
+topics, paraphrases, first_seen_at, last_seen_at, samples, decided_by,
+decided_at, answer_signal_id, note}]}`. History carries across signals prompt
+versions: each conversation counts with the signals of the newest prompt
+version that captured it, and `versions` maps a prompt version to the signals
+it contributes. `topics` lists `{topic_id, topic_name, conversations}` for the
+Conversation Topics the question's conversations fall in, most first;
+`paraphrases` lists the ids of questions that share its dominant Conversation
+Topic and whose wording overlaps (empty with no taxonomy yet).
+`GET /api/memory/open-questions/{question_id}` returns one question as
+`{question, conversations, paraphrase_group}`: `question` as in the list,
+`conversations` holds its most recent conversations, newest first and at most
+200 (compare with `question.conversations` to tell a cut list), as `{source, thread_id, conversation_end, prompt_version, topic_id,
+topic_name}`, and `paraphrase_group` counts the whole group as `{question_ids,
+signals, distinct_users, conversations}`. `404 question_not_found` for an
+unknown id; audited as `memory.signals_browse`, like the list. `status` is `open`,
 `answered` or `dismissed`; a decided question is `open` again with
-`reopened: true` once a conversation the decision did not consider asks it
-(re-analysing a conversation the decision saw does not reopen it).
+`reopened: true` once a conversation the decision did not consider asks it in
+a signal recorded after the decision (re-analysing a conversation the decision
+saw does not reopen it, and neither does older history joining on a prompt
+bump).
 `samples` holds up
 to three `{source, thread_id, conversation_end}`.
 `POST /api/memory/open-questions/{question_id}/answer` (`{"answer"}`, 1-4000
@@ -8478,7 +8610,7 @@ Audited as `metric.approve`, `metric.revoke`, `metric.policy_update`, `metric.re
   `POST /api/notifications/seen` — `204` with no body: records that the
   caller has just looked at the Inbox. Only `needs_you_new` moves; no item
   becomes read. Idempotent, caller-scoped, no request body. Audited as
-  `notification.seen`. UI-only: no CLI command and no MCP tool.
+  `notification.seen`. CLI: `agnes notifications seen`; no MCP tool.
 
   `POST /api/notifications/{notification_id}/read` — `200 {id, read: true}`;
   idempotent; `404 notification_not_found` for an id that is not the
@@ -8509,7 +8641,11 @@ Audited as `metric.approve`, `metric.revoke`, `metric.policy_update`, `metric.re
   [--needs-you|--updates] [--limit N] [--before CURSOR] [--json]`,
   `agnes notifications read <id>|--all [--needs-you|--updates]`,
   `agnes notifications unread <id>`,
-  `agnes notifications delete <id>|--read --updates`. MCP:
+  `agnes notifications delete <id>|--read --updates`,
+  `agnes notifications count [--json]` (`GET /api/notifications/unread-count`,
+  all four counters plus `source: server`),
+  `agnes notifications seen [--json]` (`POST /api/notifications/seen`; moves
+  only the "new" count, never read or handled state). MCP:
   `notifications_list` (with `before` and `section`), `notification_mark_read`
   (with `section` alongside `all`), `notification_mark_unread`. Deleting has
   no MCP tool.
@@ -9107,7 +9243,7 @@ directly, and `slug` is optional on create (auto-derived from `name` when
 omitted). `connections` is a list of MCP source ids (`connection` scope rows),
 returned on every agent read: omitted on a `PUT` it leaves the stored rows
 untouched, a list (including `[]`) replaces them, and each id passes the same
-write-gate as the other data items (`403 scope_item_not_accessible`). A dedicated `/api/agents` adapter router served the same shape
+write-gate as the other data items (`403 scope_item_not_accessible`, naming the item). The gate checks only items the agent does not already hold, so re-saving an unchanged attachment you have since lost access to is not refused. A dedicated `/api/agents` adapter router served the same shape
 until the remediation-program's "one agent model" Track C1 folded it into
 this API (Task C1.1) and deleted the router (Task C1.2). `GET /api/v1/agents`
 and `GET /api/v1/agents/{agent_id}` are grant-aware (owner ∪ shared into one
@@ -9182,7 +9318,7 @@ agent ready" for the web page, the REST API, and the CLI alike.
 
 A `shared` ownership (a row the caller does not own) is `{kind: "shared", owner_name, owner_active, via_groups: [{id, name}], via_everyone}`. `via_groups` is the caller's own groups that hold an agent grant on the row, sorted by name, never the Everyone carrier; `via_everyone` is true when an Everyone-scoped grant exists; `owner_active` is false for a deactivated owner. These are display fields: a deactivated owner does not stop the agent, and nothing here changes who may run it.
 
-`GET /api/v1/agents/{agent_id}/reach` — what the agent can reach, phrased for the caller. Owner, grantee or admin (anyone else gets the usual `404 agent_not_found`). `200 {agent_id, owner_name, areas: [{area: "data"|"skills"|"connections"|"memory", open_ended, items: [{type, name}], hidden_count, hidden_label}], acts_as_owner: [{name}], acts_as_owner_hidden}`. It reuses the resolution behind `GET /api/admin/agents/{agent_id}/share-preview` (owner access intersected with the agent's scope). An item is named only if the caller could see it themselves (their own grants; an admin and the owner see every name); every other attached item is counted in `hidden_count` with a server-built `hidden_label` ("1 data package you can’t see") and never named, the same withholding rule as `tools_unavailable`. `open_ended` marks an area whose mode is `all` (everything the owner can reach; the listed items are capped). `acts_as_owner` lists the visible connections that run under the owner's login; `acts_as_owner_hidden` counts such connections the caller cannot see (never named; always 0 for the owner and admins). Connections whose sign-in the owner kept to themselves are omitted. Tables count as visible only through the caller's real table access (data packages), and a memory domain only when the caller holds a grant on it or can read at least one note in it. An area that cannot be resolved comes back with `items: []` rather than failing the call.
+`GET /api/v1/agents/{agent_id}/reach` — what the agent can reach, phrased for the caller. Owner, grantee or admin (anyone else gets the usual `404 agent_not_found`). `200 {agent_id, owner_name, areas: [{area: "data"|"skills"|"connections"|"memory", open_ended, items: [{type, name}], hidden_count, hidden_label}], acts_as_owner: [{name}], acts_as_owner_hidden, missing?}`. `missing`, present when above 0, counts attached data packages, memory domains and collections that no longer exist. It reuses the resolution behind `GET /api/admin/agents/{agent_id}/share-preview` (owner access intersected with the agent's scope). An item is named only if the caller could see it themselves (their own grants; an admin and the owner see every name); every other attached item is counted in `hidden_count` with a server-built `hidden_label` ("1 data package you can’t see") and never named, the same withholding rule as `tools_unavailable`. `open_ended` marks an area whose mode is `all` (everything the owner can reach; the listed items are capped). `acts_as_owner` lists the visible connections that run under the owner's login; `acts_as_owner_hidden` counts such connections the caller cannot see (never named; always 0 for the owner and admins). Connections whose sign-in the owner kept to themselves are omitted. Tables count as visible only through the caller's real table access (data packages), and a memory domain only when the caller holds a grant on it or can read at least one note in it. An area that cannot be resolved comes back with `items: []` rather than failing the call.
 
 `GET /api/v1/agents/{agent_id}/panel` — what the agent panel shows, scoped to the caller's relationship to the agent. `200 {agent_id, slug, name, kind: "default"|"personal"|"built"|"system", relation: "owner"|"recipient"|"admin", role, description, owner_name, can_manage, builder_path, personal_settings_path, reach, channels: [{id, name}], other_channel_count, tabs}`. `relation` and `tabs` are decided by the server (`tabs` is `["about"]`, plus `"schedules"` for the owner of a non-default agent, plus `"instructions"` for the owner or someone the agent is shared with on a non-default agent while the `standing_instructions` switch is on): the owner gets `builder_path`, the names of the team channels they belong to with the agent (`channels`; every other channel is only counted in `other_channel_count`) and, for a personal agent, `personal_settings_path`; someone the agent is shared with gets the details and `reach` only; an admin gets the inspection rights `GET /api/v1/agents/{agent_id}` already gives (`can_manage` only for the admin-manageable system profiles). A caller who may not see the agent, a channel-only member included, gets the usual `404 agent_not_found`. A person's own session or personal access token only; an agent credential gets `403`.
 
@@ -9197,19 +9333,19 @@ When an agent grant for a named group takes effect (an approved share request, a
 
 ### `/api/v1/agents/{agent_id}/memories` — memory management (V1c Task 5)
 
-Owner-facing inspect/approve/archive/delete over an agent's private memory notebook — the management counterpart to the "remember" tool (`POST /api/v1/sessions/{id}/memories`, above). Same auth matrix as the rest of `agents_admin.py`: `GET` allows admin read (`require_owner=False`, mirrors `GET /api/v1/agents/{id}`); `PATCH`/`DELETE` require ownership (403 `agent_not_owned` for an admin on someone else's agent, 404 for anyone else). Every route 404s `agent_not_found` for a non-owner/non-admin caller, and `memory_not_found` for a memory id that doesn't exist or belongs to a different agent than the path.
+Owner-facing inspect/approve/archive/delete over an agent's private memory notebook — the management counterpart to the "remember" tool (`POST /api/v1/sessions/{id}/memories`, above). The notes are memory items in a person's scope (`user:<id>`, a default agent's notebook) or an agent's (`agent:<id>` for every caller, `agent:<id>/user:<caller>` for one caller). `GET` admits the owner, who sees every note of the notebook, and an admin, who sees only a named agent's shared notes (`agent:<id>`) and gets `404 agent_not_found` on someone else's default agent, exactly like any other non-owner; `PATCH`/`DELETE` require ownership (403 `agent_not_owned` for an admin on someone else's agent, 404 for anyone else). Every route 404s `agent_not_found` for a non-owner/non-admin caller, and `memory_not_found` for a memory id that doesn't exist or belongs to a different agent than the path. Postgres-only: on the DuckDB app-state backend every route answers `501 requires_postgres_backend`. `DELETE` erases the note for good, with its history and the personal signals linked to it.
 
 **C4 — "active" ≠ "in effect".** `materialize_memories` packs an agent's active memories (newest-first) into a spawned session's workdir up to a ~6000-token budget (`app.chat.agent_profile._MEMORY_BUDGET_CHARS`); with enough active memories, older ones — including a just-approved one sitting behind newer content — never actually materialize. `GET` marks every `active` row with `in_budget: bool`, computed via the same `select_in_budget` split `materialize_memories` uses at spawn time, so this list can never drift from what a live spawn would actually see. The key is omitted entirely for `pending`/`archived` rows (neither ever materializes, budget or not).
 
 `GET /api/v1/agents/{agent_id}/memories?status=` — `200 {data: [{id, agent_id, content, status, source_session_id, created_at, activated_at, archived_at, written_by_user_id, shared_at, flags, in_budget?}], has_more, next_cursor}`. `status` (optional) filters to one value (`pending`/`active`/`archived`); omitted returns all statuses, newest-first.
 
-`PATCH /api/v1/agents/{agent_id}/memories/{memory_id}` — `{action: "approve" | "archive" | "revert" | "undo" | "edit" | "restore" | "suggest" | "share" | "unshare", content?: string}` → `200` (the updated memory, same shape as a `GET` row). `approve` flips a `pending` row to `active` (no-op if it isn't currently `pending` — mirrors `agent_memories_repo().approve`'s semantics); `archive` moves any row to `archived`. An unrecognized `action` is `400 {"code": "invalid_action"}`. `content` is accepted only with `approve`, `edit` and `suggest`; `edit` requires it and replaces the text of an `active` note (`409 memory_not_active` otherwise). With `approve` the note is stored with that text (as sent, not trimmed) in the same write that activates it and retires a note it replaces. With `suggest` the text is stored on the note, the note moves to `suggested` and the signal is written from that text, whitespace-normalised and with contact details masked; it neither activates the note nor replaces another. `content` with any other action is `400 content_not_allowed`; `approve` with `content` on a note that is not `pending` is `409 memory_not_pending`; blank text is `400 empty_content`; text over the instance's note size limit is `413 memory_too_large`. The audit row of an edited approval carries `edited` and `content_length`, never the text. `revert` takes an `active` note back to `pending` (clearing `activated_at`) and, in the same write, makes the note it replaced `active` again only when that note is still archived, belongs to the same agent, and was retired by this note's approval; `revert` of a note that is not `active` is `409 memory_not_active`. `undo` removes an `active` note (it moves to `archived`) and, in the same write, makes the note it replaced `active` again under the same conditions as `revert`; it is what the chat's **Undo** sends for a note saved automatically, and `undo` of a note that is not `active` is `409 memory_not_active`. `suggest` (optionally with `content`, stored as the suggested text) turns a `pending` note into a confirmed corporate-memory signal (`user_taught`, queued for the improvement agent) and moves the note to `suggested`, so it leaves the owner's notebook; `409 memory_not_pending`, `400 invalid_organization_note` for an `observed` note or one that replaces another, `501 organization_scope_unavailable` with corporate memory or session analysis off or on DuckDB, `429 memory_rate_limited` past the hourly per-user cap; an interactive session only. Every action on a `suggested` note is `409 memory_suggested`, since it is no longer in the owner's notebook; `DELETE` still removes it.
+`PATCH /api/v1/agents/{agent_id}/memories/{memory_id}` — `{action: "approve" | "archive" | "revert" | "undo" | "edit" | "restore" | "suggest" | "share" | "unshare", content?: string}` → `200` (the updated memory, same shape as a `GET` row). `approve` flips a `pending` row to `active` (no-op if it isn't currently `pending`); `archive` moves any row to `archived`. An unrecognized `action` is `400 {"code": "invalid_action"}`. `content` is accepted only with `approve`, `edit` and `suggest`; `edit` requires it and replaces the text of an `active` note (`409 memory_not_active` otherwise). With `approve` the note is stored with that text (as sent, not trimmed) in the same write that activates it and retires a note it replaces. With `suggest` the text is stored on the note, the note moves to `suggested` and the signal is written from that text, whitespace-normalised and with contact details masked; it neither activates the note nor replaces another. `content` with any other action is `400 content_not_allowed`; `approve` with `content` on a note that is not `pending` is `409 memory_not_pending`; blank text is `400 empty_content`; text over the instance's note size limit is `413 memory_too_large`. The audit row of an edited approval carries `edited` and `content_length`, never the text. `revert` takes an `active` note back to `pending` (clearing `activated_at`) and, in the same write, makes the note it replaced `active` again only when that note is still archived, belongs to the same agent, and was retired by this note's approval; `revert` of a note that is not `active` is `409 memory_not_active`. `undo` removes an `active` note (it moves to `archived`) and, in the same write, makes the note it replaced `active` again under the same conditions as `revert`; it is what the chat's **Undo** sends for a note saved automatically, and `undo` of a note that is not `active` is `409 memory_not_active`. `suggest` (optionally with `content`, stored as the suggested text) turns a `pending` note into a confirmed corporate-memory signal (`user_taught`, queued for the improvement agent) and moves the note to `suggested`, so it leaves the owner's notebook; `409 memory_not_pending`, `400 invalid_organization_note` for an `observed` note or one that replaces another, `501 organization_scope_unavailable` with corporate memory or session analysis off or on DuckDB, `429 memory_rate_limited` past the hourly per-user cap; an interactive session only. Every action on a `suggested` note is `409 memory_suggested`, since it is no longer in the owner's notebook; `DELETE` still removes it.
 
 `POST /api/v1/agents/{agent_id}/memories` — `{content: string}` → `201` (the new memory, same shape as a `GET` row). The owner adds a note that is `active` at once, with `origin: "stated"`. The same size limit and `flags` apply as for any note: blank text is `400 empty_content`, text over the limit is `413 memory_too_large`. Audited as `agent.memory.create` (with `content_length`, never the text).
 
 `PATCH` also accepts `edit` and `restore`. `edit` requires `content` and replaces the text of an `active` note (`400 content_required` without it, `409 memory_not_active` for any other status). `restore` brings an `archived` note back to `active` (`409 memory_not_archived` for any other status); when a newer note has replaced it, the answer is `409 memory_superseded`.
 
-`PATCH` also accepts `share` and `unshare` (no `content`). A note reaches a run only when every person the run is for is the agent's owner, wrote the note (`written_by_user_id`), or the note is shared (`shared_at` set). `share` stamps `shared_at` so the note reaches everyone who runs the agent; `unshare` clears it. Both are `501 requires_postgres_backend` on DuckDB, where the provenance columns do not exist and a non-owner caller gets no notes at all. `in_budget` is the owner's view. Notes written before migration `0270` take the user of their source session as writer, and a note with no session takes the owner.
+`PATCH` also accepts `share` and `unshare` (no `content`). A run receives the agent's shared notes, and a caller's own notes only when that caller is the run's one reader: the owner's runs do not receive a colleague's notes until the owner shares them, and a co-session or a Slack channel thread receives only the shared notes. `share` moves the note to the agent's scope for every caller and stamps `shared_at`; `unshare` moves it back to its writer's scope and clears it. `in_budget` is computed over the notes the caller of `GET` sees. Notes written before migration `0270` take the user of their source session as writer, and a note with no session takes the owner.
 
 `DELETE /api/v1/agents/{agent_id}/memories/{memory_id}` — `204`.
 
@@ -9522,7 +9658,7 @@ There is no artifact event on this stream. Sandbox artifacts are harvested by a 
 
 While the response is open the server emits an SSE comment line `: keepalive` every 15 s of silence — transport liveness only (proxies, the CLI's 320 s read timeout); it never counts as runner progress. A turn with a card pending gets its idle allowance stretched to that card's `timeout_seconds` plus a 30 s grace, never shortened below the default idle window.
 
-`GET /api/v1/sessions/{id}` — `{session_id, agent_id, state, messages: [...]}` — session state (`active`/`archived`) plus the message history. With `direction=backward` it returns the newest `limit` (1..200, default 50) messages instead, oldest first within the page, plus `next_cursor` naming the page just older (null at the start); pass it back as `cursor`. An unknown or foreign cursor is `400 invalid_cursor`. Backward paging on a DuckDB app-state backend is a typed `501`.
+`GET /api/v1/sessions/{id}` — `{session_id, agent_id, state, agent_post_seq?, messages: [...]}` — session state (`active`/`archived`) plus the message history. `agent_post_seq` is the agent-post counter of an agent conversation or topic as it stood before the messages were read (`0` for any other session), so a client that acknowledges it through the read routes below never marks a post it did not display. It is present only when the response includes the newest message: the unpaged history when it is not cut at its 500-message limit, and the first `direction=backward` page (no `cursor`); an older page carries none. `GET /api/chat/sessions/{id}/messages` carries the same field in its paged envelope (with `limit`, `cursor` or `direction`) on the page that reaches the newest message only: the forward page with `next_cursor: null`, or the backward page requested without a `cursor`. With `direction=backward` it returns the newest `limit` (1..200, default 50) messages instead, oldest first within the page, plus `next_cursor` naming the page just older (null at the start); pass it back as `cursor`. An unknown or foreign cursor is `400 invalid_cursor`. Backward paging on a DuckDB app-state backend is a typed `501`.
 
 A session that has read BigQuery under its starter's own credential is private to the starter: every `/api/v1/sessions/{id}` route answers anyone else (the agent's owner, an agent PAT of an agent the starter does not own) `404 session_not_found`, and its runs store no `summary`. A delegated read in a session that cannot be private (someone else's agent, a shared or co-driven conversation) answers `403 session_not_private`. See [`source-permissions.md`](source-permissions.md#private-sessions).
 
@@ -9551,9 +9687,9 @@ One main conversation per person and agent, behind the `agent_conversations` swi
 
 `GET /api/v1/agents/{agent_id}/conversation` — the same body without `created`; `404 conversation_not_found` when there is none yet. Never creates one.
 
-`POST /api/v1/agents/{agent_id}/conversation/read` — `{seq}` → the conversation body. Moves `read_seq` forward to `seq` (never backward, never past `agent_post_seq`); `unread` is `agent_post_seq > read_seq`.
+`POST /api/v1/agents/{agent_id}/conversation/read` — `{seq}` → the conversation body. Moves `read_seq` forward to `seq` (never backward, never past `agent_post_seq`); `unread` is `agent_post_seq > read_seq`. It never touches a topic. CLI: `agnes chat conversation read <agent> --seq N [--json]` (`--seq` is required; there is no "latest").
 
-`GET /api/v1/agent-conversations` — `[{session_id, agent_id, agent_slug, agent_name, is_default, is_personal_agent, last_message_at, agent_post_seq, read_seq, unread, topics}]`. The caller's main conversations, newest activity first, one per agent the caller can still run (a deleted agent or one no longer shared drops out). Same access rules as the routes above. Never creates a conversation. This is what the web rail's Agents section reads. With the `agent_topics` switch on, `topics` lists the agent's open topics `[{session_id, title, last_message_at, agent_post_seq, read_seq, unread, created_by}]` and the row's `unread` is true when the main conversation or any open topic has an unread post; with it off `topics` is empty and `unread` is the main conversation's alone.
+`GET /api/v1/agent-conversations` — `[{session_id, agent_id, agent_slug, agent_name, is_default, is_personal_agent, last_message_at, agent_post_seq, read_seq, unread, topics}]`. The caller's main conversations, newest activity first, one per agent the caller can still run (a deleted agent or one no longer shared drops out). Same access rules as the routes above. Never creates a conversation. This is what the web rail's Agents section reads. With the `agent_topics` switch on, `topics` lists the agent's open topics `[{session_id, title, last_message_at, agent_post_seq, read_seq, unread, created_by}]` and the row's `unread` is true when the main conversation or any open topic has an unread post; with it off `topics` is empty and `unread` is the main conversation's alone. CLI: `agnes chat conversations [--json]` — `--json` prints `{data: [...], source: "server"}`, each row adding `main_unread` (`agent_post_seq > read_seq` of the main conversation alone) and a relative `url` (`/chat?agent=<agent_id>`, a topic's `/chat?session=<id>`).
 
 Covered by the path list:
 
@@ -9573,7 +9709,7 @@ Besides the main conversation a person can keep several topics with an agent, ea
 
 `PATCH /api/v1/agent-threads/{session_id}` — `{title?, closed?}` → the thread body. Renames a topic and/or closes it (`closed: true`) or reopens it (`closed: false`). `409 turn_running` while an answer is being written in the topic, `409 topic_limit_reached` when reopening would pass the open-topic limit, `409 main_conversation` for the main conversation, `404 thread_not_found` for a thread that is not the caller's. A closed topic is hidden from the rail, keeps its history, refuses new messages (`409 topic_closed`) and is never written to by the agent. A body with both a rename and a close or reopen is applied in one transaction or not at all. Archiving a topic through `PUT /api/chat/sessions/{id}/archived` closes it and restoring reopens it; `PUT /api/chat/sessions/{id}/title` refuses a topic (`409 agent_topic`), rename with this route.
 
-`POST /api/v1/agent-threads/{session_id}/read` — `{seq}` → the thread body. Session-addressed twin of the conversation read route: moves `read_seq` forward to `seq`, never backward and never past `agent_post_seq`. Works for the main conversation and topics.
+`POST /api/v1/agent-threads/{session_id}/read` — `{seq}` → the thread body. Session-addressed twin of the conversation read route: moves `read_seq` forward to `seq`, never backward and never past `agent_post_seq`. Works for the main conversation and topics. CLI: `agnes chat topic read <topic-id> --seq N [--json]`.
 
 `POST /api/v1/agent-posts` — `{text, topic_id?, new_topic_title?, key?}` → `200 {session_id, message_id, seq, replayed, topic_created, title}`. The running agent's own posting tool (`post_to_conversation`), not a durable user credential: it is authenticated by the identity credential of a live agent session (an interactive turn, a schedule, Run now, an inbound trigger or a delegated child), and the person and agent come from that session, never from the body. A delegated agent posts into the original caller's conversation with itself. With no target the message goes to the person's main conversation; `topic_id` names one of their topics; `new_topic_title` opens a new topic and posts its first message. Giving both is `422 post_one_target_only`. Refusals: `409 topic_closed`, `404 topic_not_found` (also for another person's topic), `409 topic_limit_reached`, `409 post_own_thread` (the thread the turn is answering), `409 post_requires_active_turn` (no turn of the session is executing: a finished or only queued turn cannot post), `429 post_rate_limited` (more than `agent_conversations.max_posts_per_run`, default 20, posts by one run or turn), `403 agent_access_revoked` / `chat_access_denied` when the person can no longer run the agent. `key` makes a retry safe: the same run and `key` with the same text and target returns the stored result (`replayed: true`) even if the topic was since renamed or closed, and the same `key` with different text or target is `409 operation_key_conflict`; a replay returns the stored response exactly as the first call answered it. Without `key` every call is a new post: nothing is deduplicated, so a retry that must be safe has to carry a `key`; the per-run post limit still bounds it. The message is stored as an agent post and shown to the agent at its next turn in that thread (at most 10 posts of 2000 characters each; delivery is at least once, not exactly once), and the person is told live through the notification socket.
 
@@ -9593,7 +9729,7 @@ A team keeps one conversation space with one shared agent. Behind the `chat_chan
 
 `GET /api/v1/chat-channels` — `{source: "server", data: [channel]}` for the channels the caller belongs to; `include_archived` adds archived ones.
 
-`GET /api/v1/chat-channels/rail` — `{source: "server", data: [{agent_id, agent_name, channels: [{id, name, unread, blocked, sealed}]}]}`: the caller's channels grouped by the agent they share, for the navigation rail. `unread` counts the messages after the caller's read position in the open threads the caller can read right now, and is `0` while the channel is sealed or the caller lost part of its data; `blocked` means the agent is paused for everyone and `sealed` that the history is hidden. A channel the caller left or was removed from never appears. A new member's read position starts at each thread's last message, closed threads included, and a rejoin starts over.
+`GET /api/v1/chat-channels/rail` — `{source: "server", data: [{agent_id, agent_name, channels: [{id, name, unread, blocked, sealed, mentioned}]}]}`: the caller's channels grouped by the agent they share, for the navigation rail. `unread` counts the messages after the caller's read position in the open threads the caller can read right now, and is `0` while the channel is sealed or the caller lost part of its data; `blocked` means the agent is paused for everyone and `sealed` that the history is hidden. `mentioned` is true while a message that mentions the caller is after their read position in an open thread they can read. A channel the caller left or was removed from never appears. A new member's read position starts at each thread's last message, closed threads included, and a rejoin starts over.
 
 `GET /api/v1/chat-channels/agent-options` — `{source, data: [{id, slug, name, description}]}`: the agents the caller may seat in a new channel (owned or shared with them, available, and allowed in channels by their owner). `GET /api/v1/chat-channels/agent-options/{agent_ref}/scope` — `{source, data_packages: [{id, name, table_count}], tables: [{id, name}], collections: [{id, name}]}`: what the caller may declare as the scope of a channel with that agent, limited to data both the caller and the agent reach and free of row-level policies and per-document access; a package is listed only when every table in it qualifies.
 
@@ -9615,7 +9751,7 @@ A team keeps one conversation space with one shared agent. Behind the `chat_chan
 
 `GET /api/v1/chat-channel-threads/{thread_id}/state` — `{source, last_seq, read_seq, thread_closed, turn}`: the content-free state of a thread for a client that polls, with `turn` the running turn's `{id, kind, status, actor_user_id}` or `null`. It checks the switch, the person credential and the caller's live membership on every call (`404 thread_not_found` for anyone who is not a member), and answers whether the caller may read the channel's data right now from a per-person cache of at most one minute (`409 channel_scope_not_shared`, `409 channel_sealed`), so a client reads `messages` only when `last_seq`, `turn` or `thread_closed` moved; `messages` always checks live.
 
-`POST /api/v1/chat-channel-threads/{thread_id}/messages` — `{text, mention_agent?}` → `201 {message, turn}`. A message mentioning the channel's agent (`@<agent-slug>` in the text, or `mention_agent`) starts one turn when the poster is a member who may run the agent. There is no queue and nothing is streamed: the answer is stored as a later `agent` message once it is finished and has been checked against the current members. The message is stored whatever happens to the turn; refusals carry it as `detail.message`: `409 channel_thread_busy`, `403 mention_requires_agent_access`, `403 agent_not_allowed_in_channels`, `409 channel_scope_not_shared`, `409 channel_sealed`, `409 channel_agent_unavailable`, `429 concurrency_cap`, `503 chat_disabled` (a process without agent runtime). `422 message_too_long` at `chat_channels.message_max_chars`; `409 thread_closed`.
+`POST /api/v1/chat-channel-threads/{thread_id}/messages` — `{text, mention_agent?}` → `201 {message, turn}`. A message mentioning the channel's agent (`@<agent-slug>` in the text, or `mention_agent`) starts one turn when the poster is a member who may run the agent. `@<handle>` of another current member, being the local part of their email or the full email when two members share it, is a person mention: it is stored on the message and notifies that member once in their inbox with a link to the thread, never starts a turn, and an @ naming a non-member or the poster stays plain text. There is no queue and nothing is streamed: the answer is stored as a later `agent` message once it is finished and has been checked against the current members. The message is stored whatever happens to the turn; refusals carry it as `detail.message`: `409 channel_thread_busy`, `403 mention_requires_agent_access`, `403 agent_not_allowed_in_channels`, `409 channel_scope_not_shared`, `409 channel_sealed`, `409 channel_agent_unavailable`, `429 concurrency_cap`, `503 chat_disabled` (a process without agent runtime). `422 message_too_long` at `chat_channels.message_max_chars`; `409 thread_closed`.
 
 `POST /api/v1/chat-channel-threads/{thread_id}/read` — `{seq}` → `{thread_id, read_seq, last_seq, unread}`. Records that the caller read the thread up to message `seq`; only a member who can read the thread may, the mark never moves backwards (an older `seq` leaves it where it is) and a `seq` beyond the thread's last message is `422 read_beyond_thread`. Posting a message moves the author's mark to it.
 
@@ -9709,7 +9845,7 @@ The caller's own notebook, the one their conversations use (their default agent'
 
 `GET /api/me/memory/notes?status=` — `200 {data: [<memory row, the shape of GET /api/v1/agents/{agent_id}/memories plus client and client_session_id>], has_more: false, next_cursor: null}`. A person who never had a notebook gets an empty list.
 
-`POST /api/me/memory/notes` — `{content: str (required), scope?: "personal" | "organization" (default personal), origin?: "stated" | "observed", reason?: str, replaces?: str, client?: "claude_code" | "codex", client_session_id?: str}` → `201 {id, status, scope, agent_id, replaces, flags, client, client_session_id, signal_id}`. The write goes through `write_memory`, so the size cap, the hourly and pending caps, the replacement rules and the `agent.memory.write` audit row are the chat's; the notebook is created on first touch. The person confirmed the note in their terminal, so there is no line: a `personal` note is written and approved in one call (`status: "active"`, applies from the next conversation; a replaced note retires with it), and an `organization` fact is written as a pending note and suggested at once (`status: "suggested"`, `signal_id` names the reviewer's signal) — `501 organization_scope_unavailable` before anything is written while corporate memory or session analysis is off. `client` and `client_session_id` record the laptop session the note came from (the id `agnes push` and telemetry know); both or neither, `400 invalid_client` / `400 invalid_client_session_id` otherwise, and `403 client_session_not_yours` when telemetry already attributes that session to another account. `403 memory_writes_disabled` while the person's memory is off.
+`POST /api/me/memory/notes` — `{content: str (required), scope?: "personal" | "organization" (default personal), origin?: "stated" | "observed", reason?: str, replaces?: str, client?: "claude_code" | "codex", client_session_id?: str}` → `201 {id, status, scope, agent_id, replaces, flags, client, client_session_id, signal_id}`. The write goes through `write_memory`, so the size cap, the hourly and pending caps, the replacement rules and the `agent.memory.write` audit row are the chat's; the notebook is created on first touch. The person confirmed the note in their terminal, so there is no line: a `personal` note is written and approved in one call (`status: "active"`, applies from the next conversation; a replaced note retires with it), and an `organization` fact is written as a pending note and suggested at once (`status: "suggested"`, `signal_id` names the reviewer's signal) — `501 organization_scope_unavailable` before anything is written while corporate memory or session analysis is off. `client` and `client_session_id` record the laptop session the note came from (the id `agnes push` and telemetry know); both or neither, `400 invalid_client` / `400 invalid_client_session_id` otherwise, and `403 client_session_not_yours` when telemetry already attributes that session to another account. `403 memory_writes_disabled` for a `personal` note while the person's memory is off; an `organization` fact can still be suggested.
 
 `DELETE /api/me/memory/notes/{memory_id}` — `204`: the note moves to Removed (archived); Restore on the notes page brings it back. `404 memory_not_found` for a note outside the caller's notebook, `409 memory_suggested` for one already suggested for everyone.
 
@@ -9779,6 +9915,38 @@ CLI: `agnes agent schedule list|add|edit|run|remove|enable|disable <slug> ...` (
 - /api/v1/agents/{slug}/schedules/{schedule_id}
 - /api/v1/agents/{slug}/schedules/{schedule_id}/runs
 - /api/v1/agents/run-due
+
+### `/api/v1/agents/index` — the agents page list
+
+`GET /api/v1/agents/index` — `200 {agents: [...], attention_total, chat_enabled, can_chat, is_admin}`: every agent the caller owns or has been shared, shaped for the agents page. Each row carries its ownership and sharing, `attention` (schedules waiting on the owner), `failed` (a schedule's newest run failed and the owner hasn't marked it handled), `running`, `stuck` (a schedule's newest run has been active longer than the shared stuck threshold). `attention`, `failed`, `running` and `stuck` describe the caller's own schedules only: for an agent shared with the caller they are never set, so a recipient never sees the owner's schedule or run status. `counts.schedules` is the caller's own schedule count for their agents and, for an agent shared with them, the number of the owner's enabled schedules, so a recipient can tell it runs on a schedule. The per-agent reads stay on `/api/v1/agents`.
+
+- /api/v1/agents/index
+
+### `/api/v1/agent-templates` and saving an agent as a template
+
+`GET /api/v1/agent-templates` — `200 {sections: [{key, templates: [...]}], categories, share_approval_required}` with sections `team` (agent templates shared with the caller's groups or with everyone, not their own), `mine` (the caller's own, any state but archived) and `builtin` (the starters shipped with the product). Each template is `{id, name, description, owner_name, access, used_count, category, schedule_text}`, and the caller's own also carry `shared_with`, `waiting_for`, `declined_for` (group names), `source_agent_id`, `source_agent_name` and `pending_review`; `access` is `private`, `groups`, `in_review` (a share waits for an admin), `everyone` or `builtin`, and a built-in's `id` is `builtin:<slug>`. Either id can be passed as `template_entity_id` to `POST /api/v1/agents`. `share_approval_required` is true when sharing a template with a new group waits for an admin, the same rule as sharing an agent.
+
+`GET /api/v1/agent-templates/{template_id}` — one template, readable by its owner, the groups it is shared with, everyone when shared with everyone, and admins (`404 template_not_found` otherwise). The list fields plus `section`, `instructions`, `role`, `tone`, `greeting`, `suggested_schedule` (`{cadence, text, prompt}` or `null`), `suggested_data` (`[{name, package_id}]`, only packages that exist here and that the caller can use), `suggested_data_names` and, for the owner, `source_agent_state` (`linked`, `never_linked` or `gone`). CLI `agnes agent template`; MCP `agent_template_get`.
+
+Sharing a template goes through `PUT /api/sharing/store_entity/{id}` and follows the agent rule: a non-admin owner's new group (or everyone) is queued for an admin (`202`, `pending_group_ids`), decided at `PATCH /api/admin/share-requests/{id}` (items carry `resource_kind: "template"`), and a decline comes back in `declined`. A template the store approved for everyone shows `everyone` in `group_ids` and removing it makes the template private. `access` on `PUT /api/store/entities/{id}` for an agent template takes the same path.
+
+`POST /api/v1/agents/{agent_id}/template` — owner only, interactive session. Body `{name?, description?, access?: "private"|"everyone", group_ids?: [...]}`; `201` with one template in the list shape. Copies only the role, instructions, tone and greeting, never data, connections, memory, schedules or sharing. Refusals: `400 default_agent_not_templatable`, `400 template_description_too_short` / `template_instructions_too_short` (each with the instance's `min`), `403 group_not_shareable`. CLI `agnes agent templates` / `agnes agent save-template`; MCP `agent_templates_list` / `agent_save_template`.
+
+`POST /api/v1/agents/{agent_id}/duplicate` — no body; the owner, a grantee of a shared agent or an admin, interactive session (every PAT is refused); `404` for anyone else. `201 {id, slug, name, status, dropped_items, dropped}`: a new agent owned by the caller, named `<name> (copy)` with a derived slug, copying the role, instructions, description, tone, greeting, model, graph mode and plugins. Its status is the source's when the caller owns it, otherwise `ready`. Attached knowledge and connections are copied only where the caller has access themselves; the rest are left out, counted in `dropped_items` and listed by kind in `dropped` (`[{type, count}]`, where `type` is `data_package`, `memory_domain`, `collection`, `connection`, `skill` or `missing` for an attached item that no longer exists; never names). Schedules, sharing, tokens, memories, sign-in modes, the action policy and surfaces are never copied. `400 default_agent_not_duplicable`. Audited as `agent.duplicate`. CLI `agnes agent duplicate`; MCP `agent_duplicate`.
+
+`POST /api/v1/agents` with a stored template's id as `template_entity_id` counts one use of that template (`used_count`); built-ins are not counted.
+
+`PATCH /api/v1/agent-templates/{template_id}` — owner only (`404 template_not_found` for anyone else, a built-in or a deleted template), interactive session. Body `{name?, description?, instructions?, role?, tone?, greeting?, category?, suggested_schedule?, suggested_schedule_prompt?, suggested_data?}`; `200` with the template. `name` is 1-100 characters (`400 template_name_required` / `template_name_too_long`), `description` has the instance's minimum (`400 template_description_too_short` with `min`) and at most 500 characters (`400 template_description_too_long`). Name and description are a metadata-only store edit; any other field saves a new version that is checked like any store edit (`pending_review`). `400 template_instructions_too_short`, `template_category_unknown` (with `valid`), `template_schedule_invalid`; `409 prior_version_pending` while an earlier change is still being checked. CLI `agnes agent edit-template`; MCP `agent_template_edit`.
+
+`POST /api/v1/agent-templates/{template_id}/update-from-agent` — owner only. Copies the role, instructions, tone and greeting again from the agent the template was saved from (`source_agent_id` / `source_agent_name` on the caller's own templates). `409 source_agent_missing` when that agent no longer exists or the template predates this link; `400 template_instructions_too_short`. The new text is a new store version and is reviewed like any other edit; `pending_review` is `true` while it waits. CLI `agnes agent update-template`; MCP `agent_template_update_from_agent`.
+
+`DELETE /api/v1/agent-templates/{template_id}` — owner only; `204`. Archives the template the way the store does: it leaves every template list, while agents already made from it are unaffected. CLI `agnes agent delete-template`; MCP `agent_template_delete`.
+
+- /api/v1/agent-templates
+- /api/v1/agents/{agent_id}/template
+- /api/v1/agents/{agent_id}/duplicate
+- /api/v1/agent-templates/{template_id}
+- /api/v1/agent-templates/{template_id}/update-from-agent
 
 ### `/api/v1/agent-schedules` — every schedule one owner has
 
@@ -9858,7 +10026,7 @@ One `agent_runs` row per agent execution, whatever triggered it (wave 1 of `docs
 
 **Postgres-only** (A3 PG-first ratchet): on a DuckDB-backed instance these routes answer `501 {"error": "requires_postgres_backend"}`, and every write path swallows the same error — recording a run must never be able to break the run.
 
-`GET /api/v1/agents/{slug}/runs?status=&trigger_kind=&trigger_ref=&limit=&cursor=` — `200 {data: [...], has_more, next_cursor}`, newest first. One list for every trigger, because "how did it go" is the same question whatever started the run; `trigger_kind` (`manual|chat|schedule|webhook|delegation|api`) is a filter, not a separate surface. `trigger_ref` narrows to one CAUSE — the runs a single schedule produced, which is what the activity view asks for when a row is opened; it is deliberately unvalidated, so an unknown ref is an empty page rather than a `400`, and callers pair it with `trigger_kind` because the ref's namespace is the kind. `status` is one of `queued|running|succeeded|failed|needs_input|needs_attention|cancelled|expired`. `needs_attention` is a run that DID produce an answer but whose turn ran unattended (no client could ever be asked — `Surface.API`) and had at least one tool call auto-denied for it; the owner never got to weigh in on that refusal, so it is not filed as a clean `succeeded` (`src.agent_runs.unattended_denial_outcome`). Keyset-paginated on `(started_at, id)` rather than OFFSET, so a run opened mid-scroll cannot shift the page boundary and hide a row — pass a previous response's `next_cursor` back as `cursor`. An unknown `status`/`trigger_kind` is `400 {"code": "invalid_status"|"invalid_trigger_kind"}` (with the accepted values as a hint) rather than a silently empty page. A malformed cursor is `400 {"code": "invalid_cursor"}`. Each row carries `{id, agent_id, trigger_kind, trigger_ref, triggered_by_user_id, status, needs_attention, attention_reason, summary, session_id, url, job_id, error_code, error_message, usage: {input, output, cache_read, cache_creation}, cost_usd, started_at, finished_at, duration_ms, acknowledged_at, cleared_by, asks_owner}`. `cancel_status` is `requested` while a stop of the run awaits confirmation, `stopped` once it is confirmed, `null` when nobody asked; `can_cancel` is what the web Runs list offers a Cancel button on: the `agent_run_cancel` switch is on, the caller started the run, owns the agent and it runs with their permissions, or is an Admin, it is not a chat turn, no stop is pending, and the run is still `queued` or `running`. An ended run is `false` even when its completion was not verified; `POST /api/v1/agent-runs/{run_id}/cancel` (and the CLI and MCP tool) still accept such a run under their own rules. `url` is the run's conversation as a relative web link, `/chat?session=<id>` (the id percent-encoded), and `null` when the run has no session or the caller cannot open that conversation (only its owner and live participants can; an agent owner or another grantee of a shared agent gets `null`). `asks_owner` says the run is in the set the owner's attention badge counts (`/api/v1/agent-runs/attention`): unresolved (`needs_attention` below), of a trigger kind the Schedules page shows (today `schedule`), and not a schedule run a person started with Run now. A chat turn or API call that failed is unresolved but not news to anyone, so it is `needs_attention: true, asks_owner: false`; every "needs you" mark and Dismiss in the product keys off `asks_owner`. `fix` is the one next step for a run that failed or is waiting (`null` otherwise), `{kind, label, href}` from `src.agent_runs.fix_for`: `section` (a link into the agent's builder at the section that changes the cause, e.g. `run_budget_exhausted` → Execution; a `needs_attention` run links to Unattended approvals with `&tool=<the refused tool>`, recorded at close in `agent_runs.attention_tool`, migration `0179`, so the list opens on that tool), `retry` (usually temporary — `href` null, a client offers Run now), `admin` (not the owner's to fix — `href` null, the label says who can), `conversation` (a question to answer, or the fallback when the run has a session) or `agent` (the last fallback). Codes come from `app/chat/agent_run_close.py` and the chat engine's error kinds; a cause that reaches a run only as free text (a refused data scope, an expired sign-in) is not guessed from the message and gets the fallback. `attention_summary.fix` on schedule rows is the newest waiting run's. `cleared_by` says who stopped a run asking: `person` (a Dismiss), `later_success` (a LATER run of the same schedule succeeded, which clears that schedule's earlier unseen failures, questions and `needs_attention` runs at the close — the runs keep their status, only the asking stops), or `null`. `needs_attention` (the boolean field) is DERIVED (`status` in `needs_input|failed|needs_attention` and not yet acknowledged), never stored — a boolean column would be a second source of truth for what those already decide; for a `needs_attention`-status row, `attention_reason` names the denied tool, and a `failed` run closed on `run_budget_exhausted` carries a one-line `attention_reason` saying the run budget was reached. `cost_usd` comes from `src/llm_pricing.py`, the one model- and cache-aware price table. **Shared agents.** A caller the agent is shared with (not its owner, not an Admin) sees a run's content only for runs they started themselves on a session that ran as them; every other run comes back with `content_withheld: true` and `trigger_ref`, `triggered_by_user_id`, `attention_reason`, `summary`, `session_id`, `job_id`, `error_message`, `usage`, `cost_usd`, `cleared_by`, `fix` and `url` all `null` — the row still says that the run happened, its trigger kind, status, `error_code` and timestamps. The owner and an Admin see every run in full (`content_withheld: false`).
+`GET /api/v1/agents/{slug}/runs?status=&trigger_kind=&trigger_ref=&limit=&cursor=` — `200 {data: [...], has_more, next_cursor}`, newest first. One list for every trigger, because "how did it go" is the same question whatever started the run; `trigger_kind` (`manual|chat|schedule|webhook|delegation|api`) is a filter, not a separate surface. `trigger_ref` narrows to one CAUSE — the runs a single schedule produced, which is what the activity view asks for when a row is opened; it is deliberately unvalidated, so an unknown ref is an empty page rather than a `400`, and callers pair it with `trigger_kind` because the ref's namespace is the kind. `status` is one of `queued|running|succeeded|failed|needs_input|needs_attention|cancelled|expired`. `needs_attention` is a run that DID produce an answer but whose turn ran unattended (no client could ever be asked — `Surface.API`) and had at least one tool call auto-denied for it; the owner never got to weigh in on that refusal, so it is not filed as a clean `succeeded` (`src.agent_runs.unattended_denial_outcome`). Keyset-paginated on `(started_at, id)` rather than OFFSET, so a run opened mid-scroll cannot shift the page boundary and hide a row — pass a previous response's `next_cursor` back as `cursor`. An unknown `status`/`trigger_kind` is `400 {"code": "invalid_status"|"invalid_trigger_kind"}` (with the accepted values as a hint) rather than a silently empty page. A malformed cursor is `400 {"code": "invalid_cursor"}`. Each row carries `{id, agent_id, trigger_kind, trigger_ref, triggered_by_user_id, status, needs_attention, attention_reason, summary, report_kind, headline, session_id, url, job_id, error_code, error_message, usage: {input, output, cache_read, cache_creation}, cost_usd, started_at, finished_at, duration_ms, acknowledged_at, cleared_by, asks_owner}`. `cancel_status` is `requested` while a stop of the run awaits confirmation, `stopped` once it is confirmed, `null` when nobody asked; `can_cancel` is what the web Runs list offers a Cancel button on: the `agent_run_cancel` switch is on, the caller started the run, owns the agent and it runs with their permissions, or is an Admin, it is not a chat turn, no stop is pending, and the run is still `queued` or `running`. An ended run is `false` even when its completion was not verified; `POST /api/v1/agent-runs/{run_id}/cancel` (and the CLI and MCP tool) still accept such a run under their own rules. `url` is the run's conversation as a relative web link, `/chat?session=<id>` (the id percent-encoded), and `null` when the run has no session or the caller cannot open that conversation (only its owner and live participants can; an agent owner or another grantee of a shared agent gets `null`). `asks_owner` says the run is in the set the owner's attention badge counts (`/api/v1/agent-runs/attention`): unresolved (`needs_attention` below), of a trigger kind the Schedules page shows (today `schedule`), and not a schedule run a person started with Run now. A chat turn or API call that failed is unresolved but not news to anyone, so it is `needs_attention: true, asks_owner: false`; every "needs you" mark and Dismiss in the product keys off `asks_owner`. `fix` is the one next step for a run that failed or is waiting (`null` otherwise), `{kind, label, href}` from `src.agent_runs.fix_for`: `section` (a link into the agent's builder at the section that changes the cause, e.g. `run_budget_exhausted` → Execution; a `needs_attention` run links to Unattended approvals with `&tool=<the refused tool>`, recorded at close in `agent_runs.attention_tool`, migration `0179`, so the list opens on that tool), `retry` (usually temporary — `href` null, a client offers Run now), `admin` (not the owner's to fix — `href` null, the label says who can), `conversation` (a question to answer, or the fallback when the run has a session) or `agent` (the last fallback). Codes come from `app/chat/agent_run_close.py` and the chat engine's error kinds; a cause that reaches a run only as free text (a refused data scope, an expired sign-in) is not guessed from the message and gets the fallback. `attention_summary.fix` on schedule rows is the newest waiting run's. `cleared_by` says who stopped a run asking: `person` (a Dismiss), `later_success` (a LATER run of the same schedule succeeded, which clears that schedule's earlier unseen failures, questions and `needs_attention` runs at the close — the runs keep their status, only the asking stops), or `null`. `report_kind` (`none|findings|question|problem`) and `headline` (one sentence, at most 140 characters) are the run's own report of its result, written at close: a scheduled run is asked to end with a `run_report` block and a failed or waiting run is `problem`/`question` whatever it wrote; a run closed without a report derives them (a success with a summary is `findings`, without one `none`; the headline is the summary's first sentence). `report_kind: none` is a quiet run. Both are withheld on a shared agent's runs like `summary`. `needs_attention` (the boolean field) is DERIVED (`status` in `needs_input|failed|needs_attention` and not yet acknowledged), never stored — a boolean column would be a second source of truth for what those already decide; for a `needs_attention`-status row, `attention_reason` names the denied tool, and a `failed` run closed on `run_budget_exhausted` carries a one-line `attention_reason` saying the run budget was reached. `cost_usd` comes from `src/llm_pricing.py`, the one model- and cache-aware price table. **Shared agents.** A caller the agent is shared with (not its owner, not an Admin) sees a run's content only for runs they started themselves on a session that ran as them; every other run comes back with `content_withheld: true` and `trigger_ref`, `triggered_by_user_id`, `attention_reason`, `summary`, `session_id`, `job_id`, `error_message`, `usage`, `cost_usd`, `cleared_by`, `fix` and `url` all `null` — the row still says that the run happened, its trigger kind, status, `error_code` and timestamps. The owner and an Admin see every run in full (`content_withheld: false`).
 
 `GET /api/v1/agents/{slug}/runs/{run_id}` — the same shape plus `prompt` and `outcome`. Those two are on the detail read only: repeating every prompt inline would make a run history both wide and expensive. `outcome` is the run's schema-validated structured answer when the run asked for one (`response_format` on the direct call, or on its schedule) and `null` otherwise. `404 {"code": "run_not_found"}` for an unknown id or one belonging to a different agent — 404 not 403, the same not-leaking-existence posture `GET /api/v1/jobs/{job_id}` documents. A caller the agent is shared with gets `prompt`, `summary` and `outcome` only for a run they started themselves; for anyone else's run those are `null` and `content_withheld` is `true` (same rule as the list).
 
@@ -9866,7 +10034,7 @@ One `agent_runs` row per agent execution, whatever triggered it (wave 1 of `docs
 
 **Why a run ended.** Every run row, list and detail, also carries `end_reason`, `compactions` and `end_detail`. `end_reason` is derived on every read, never stored, and is `null` while the run is `queued` or `running`; otherwise one of `not_started` (`start_deadline_passed`), `waiting_for_input`, `cancelled`, `timed_out` (`wait_exhausted`), `budget_exhausted`, `max_turns`, `context_exhausted`, `error`, `output_truncated`, `refused`, `interrupted`, `background_wait` (the turn ended cleanly while background tasks the agent started were still running), `completed` or `unknown`. First match wins and server-side causes and failures outrank engine signals. `completed` needs affirmative terminal evidence from the engine (a result or finish event with a recognised normal stop); a premature end of stream, a missing terminal event or an unrecognised stop reason is `unknown`, and `completed` says the engine's turn terminated normally, not that the task succeeded. `compactions` is the number of context compactions the engine reported: `null` only for runs recorded before this existed or on a DuckDB-backed instance, `0` for a run whose final record counted none; the kai-agent engine's count comes from the `compacting` activity transitions of its stream. `end_detail` holds only closed vocabularies and counts: `engine`, `local_cause` (`human_input_timeout|cancel_requested|run_budget_exhausted|turn_crashed|turn_spend_fuse`; a turn paused by the engine's spend fuse is `budget_exhausted`), `result_subtype`, `stop_reason`, `terminal_reason`, `num_turns`, `is_error`, `api_error_status`, `context_exhausted`, `background_tasks_pending` (`null` when the engine does not track them) and `compactions_complete` (false when the run ended without a final count, so `compactions` is a lower bound). It never carries message text, tool names or engine error strings, and a session purge clears it (`compactions` stays, like the token columns). Recorded for chat turns on the non-API surfaces, `POST /agents/{slug}/responses` and worker runs on Postgres; the multi-turn session API and a DuckDB-backed instance record nothing and leave the fields `null`.
 
-`POST /api/v1/agents/{slug}/runs/{run_id}/acknowledge` — `200` (the updated run). Marks that a human has seen this run's question or failure. Deliberately does NOT change `status`: acknowledging is about the reader, not about rewriting what the run did, so a failed run stays failed and simply stops asking. Idempotent — a second call is not a second event. **Owner only** — the owner's session or PAT, or this agent's own agent PAT: a run asks its owner, so nobody else may say it has been seen. A grantee of a shared agent, admin included, gets `403 {"code": "agent_run_acknowledge_owner_only"}` for a run they started themselves and `404 {"code": "run_not_found"}` for anyone else's.
+`POST /api/v1/agents/{slug}/runs/{run_id}/acknowledge` — `200` (the updated run). Marks that a human has seen this run's question or failure. Deliberately does NOT change `status`: acknowledging is about the reader, not about rewriting what the run did, so a failed run stays failed and simply stops asking. Idempotent — a second call is not a second event. A run still `queued` or `running` more than an hour after it started is dismissed as stuck instead (`stuck_dismissed_at` on the run): it stops counting in the badge and the attention `count`, and its own outcome is untouched, so a failure that follows still asks. **Owner only** — the owner's session or PAT, or this agent's own agent PAT: a run asks its owner, so nobody else may say it has been seen. A grantee of a shared agent, admin included, gets `403 {"code": "agent_run_acknowledge_owner_only"}` for a run they started themselves and `404 {"code": "run_not_found"}` for anyone else's.
 
 `POST /api/v1/agents/{slug}/runs/{run_id}/outcome` — record what became of the run's work, days after it ran (autonomous-coding-agents design §G, the retrospective loop). Body `{result: "success"|"failure", kind: "pr_merged"|"pr_closed"|"reverted"|"reopened"|"custom", url?: http(s) URL, note?: str (≤2000 chars)}` → `200` (the updated run, as the detail read, plus `feedback_id` and `turn_id`). Writes two things: a `chat_message_feedback` row on the run's own LAST turn (the newest turn written inside the run's `[started_at, finished_at]` window — a chat-triggered run is one turn of a longer session, so the session's newest turn may belong to a later run) with `user_id="external:<run_id>:<kind>"`, `source="external_outcome"`, `verdict` `up`/`down`, `comment` = `note` (or the `url`), `external_ref` = `url` — which session analysis reconciles right after a person's own thumb and before everything inferred, through the existing late-feedback sweep with no LLM call (see `docs/session-analysis.md` → *Reconciliation*) — and `{"external_outcome": {kind, result, url, recorded_at}}` merged into `outcome_json` (the run's own outcome keys survive). Idempotent per `(run_id, kind)`: a re-report of the same kind updates the same row, even after the session grew a turn. **Owner only** — the owner's session or PAT, or this agent's own agent PAT; another agent's PAT is `403 agent_pat_wrong_agent`, a grantee who may run a shared agent is `403 agent_outcome_owner_only`, anyone else `404`. `409 {"code": "run_has_no_session"}` when the run never reached a conversation turn. `422` for a result/kind outside the vocabulary, a non-http(s) `url`, or an over-long `note`. Postgres app-state only (typed `501` on DuckDB). Audited as `agent.run_outcome.record` (kind, result, session — never the note or URL).
 

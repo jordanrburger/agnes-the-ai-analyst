@@ -539,8 +539,8 @@ archive and the prompt are byte-for-byte what they were.
 Off by default (`features.chat_user_memory`, `/admin/server-config`);
 `kai-agent` only; needs a Postgres-backed instance and agent profiles.
 
-The note store is the notebook of the user's default agent
-(`agent_memories`). With the feature available, a plain solo session of that
+The note store is the user's own Memory Notes: memory items in the
+`user:<id>` scope, served as the notebook of the user's default agent. With the feature available, a plain solo session of that
 agent gets `.claude/rules/agnes_memory.md` in its archive: the user's active
 notes, one per line with its id and with `&`, `<` and `>` written as entities,
 inside a fence the header names as saved data, and the recipe for

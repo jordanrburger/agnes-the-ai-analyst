@@ -2591,7 +2591,7 @@ def test_a_denied_caller_touches_neither_the_object_store_nor_the_memory_repo(en
             memory_calls.append("create")
 
     monkeypatch.setattr(agent_sessions, "object_store", lambda: _TripwireStore())
-    monkeypatch.setattr(agent_memory, "agent_memories_repo", lambda: _TripwireMemories())
+    monkeypatch.setattr(agent_memory, "memory_notes_repo", lambda: _TripwireMemories())
 
     for method, path, body in _SESSION_ROUTES:
         r = _call(env["client"], method, path.format(sid=sid), body, env["other_token"])

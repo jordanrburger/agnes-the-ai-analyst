@@ -1658,16 +1658,16 @@ def _as_utc(moment: datetime) -> datetime:
 
 
 def _active_notes_in_budget(agent: dict[str, Any], session: Any) -> list[dict[str, Any]]:
-    from app.chat.agent_profile import _MEMORY_BUDGET_CHARS, memory_reader_ids, memory_visible_to, select_in_budget
-    from src.repositories import agent_memories_repo
+    from app.chat.agent_profile import _MEMORY_BUDGET_CHARS, memory_reader_ids, select_in_budget
+    from src.corporate_memory.scope import MemoryReader
+    from src.repositories import memory_notes_repo
     from src.sharepoint_access.manifest import readable_agent_memories, reader_scopes
 
+    owner = str(agent.get("owner_user_id") or "")
     readers = memory_reader_ids(session)
-    notes = [
-        note
-        for note in agent_memories_repo().list_active(agent["id"])
-        if memory_visible_to(note, agent.get("owner_user_id"), readers)
-    ]
+    if not agent.get("is_default") or readers != [owner]:
+        return []
+    notes = memory_notes_repo().list_active(reader=MemoryReader.notebook_of_user(owner))
     notes = readable_agent_memories(reader_scopes(readers), notes)
     as_of = getattr(session, "started_at", None)
     if as_of is not None:
@@ -1700,6 +1700,7 @@ def _user_memory_members(session: Any, agent: dict[str, Any]) -> dict[str, bytes
 
     if not memory_on_for(session, agent):
         return {}
+    from app.chat.user_memory import write_mode_of
     from app.services.memory_auto_default_notify import notify_memory_auto_default
 
     notify_memory_auto_default(agent)
@@ -1708,7 +1709,7 @@ def _user_memory_members(session: Any, agent: dict[str, Any]) -> dict[str, bytes
 
         text = render_user_memory_rules(
             _active_notes_in_budget(agent, session),
-            write_mode=agent.get("memory_write_mode") or "propose",
+            write_mode=write_mode_of(agent),
         )
     except Exception:
         logger.exception("kai workspace: user memory rule file failed")

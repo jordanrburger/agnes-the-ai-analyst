@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import asyncio
-import re
+import logging
 import threading
 import time
 from datetime import datetime
@@ -20,10 +20,13 @@ from app.cursor import check_limit
 from app.resource_types import ResourceType
 from src.audit_helpers import WindowedAuditGate, log_safe
 from src.chat_channels import config as channel_config
+from src.chat_channels import mentions as person_mentions
 from src.chat_channels import rules
 from src.chat_channels.capabilities import CHANNEL_ENGINE_PROVIDERS
 from src.repositories import agents_repo, chat_channel_repo, users_repo
 from src.repositories import chat_channels_pg as pg
+
+logger = logging.getLogger(__name__)
 
 DISABLED_CODE = "chat_channels_disabled"
 
@@ -327,6 +330,7 @@ class ChatChannelRailChannelOut(BaseModel):
     unread: int
     blocked: bool
     sealed: bool
+    mentioned: bool = False
 
 
 class ChatChannelRailAgentOut(BaseModel):
@@ -509,9 +513,9 @@ def _channel_ctx(channel_id: str, user: dict, *, require_readable: bool) -> tupl
     member = repo.get_member(channel_id, user["id"]) if channel is not None else None
     if channel is None or member is None:
         raise _error(404, "channel_not_found")
-    channel, cancelled = rules.reconcile_channel(channel_id)
-    channel_turns.schedule_revocation(cancelled)
     items = repo.list_scope_items(channel_id)
+    channel, cancelled = rules.reconcile_channel(channel_id, channel=channel, items=items)
+    channel_turns.schedule_revocation(cancelled)
     if require_readable:
         refusal = rules.readable_refusal(channel, user["id"], items)
         if refusal is not None:
@@ -561,10 +565,11 @@ def list_channels(include_archived: bool = False, user: dict = Depends(_person))
 
 @router.get("/chat-channels/rail", response_model=ChatChannelRailOut)
 def channel_rail(user: dict = Depends(_person)) -> dict:
-    """The caller's channels grouped by the agent they share, for the navigation rail: per channel the number of unread messages in the threads the caller can currently read (none while the channel is sealed for them or they lost part of its data), and whether the agent is paused (`blocked`) or the history is hidden (`sealed`). Channels the caller left or was removed from never appear."""
+    """The caller's channels grouped by the agent they share, for the navigation rail: per channel the number of unread messages in the threads the caller can currently read (none while the channel is sealed for them or they lost part of its data), whether an unread message mentions the caller (`mentioned`), and whether the agent is paused (`blocked`) or the history is hidden (`sealed`). Channels the caller left or was removed from never appear."""
     repo = chat_channel_repo()
     channels = repo.list_channels_for_user(user["id"])
     states = repo.read_state(user["id"], channel_ids=[c["id"] for c in channels])
+    mentions_by_channel = repo.unread_mention_counts(user["id"], [c["id"] for c in channels])
     unread_by_channel: dict[str, int] = {}
     for row in states:
         if not row["closed"]:
@@ -597,6 +602,7 @@ def channel_rail(user: dict = Depends(_person)) -> dict:
                 "id": channel["id"],
                 "name": channel["name"],
                 "unread": unread_by_channel.get(channel["id"], 0) if readable else 0,
+                "mentioned": readable and mentions_by_channel.get(channel["id"], 0) > 0,
                 "blocked": blocked,
                 "sealed": sealed,
             }
@@ -676,7 +682,13 @@ def get_channel(channel_id: str, user: dict = Depends(_person)) -> dict:
     repo = chat_channel_repo()
     members = repo.list_members(channel_id)
     state = rules.evaluate_channel(channel, members, items)
-    ask_refusal = rules.turn_conditions(channel, members, user["id"], items)
+    ask_refusal = rules.turn_conditions(
+        channel,
+        members,
+        user["id"],
+        items,
+        problems=None if state.status in (rules.STATUS_SEALED, rules.STATUS_ARCHIVED) else state.problems,
+    )
     extra: dict[str, Any] = {
         "status": state.status,
         "member_count": len(members),
@@ -1043,23 +1055,66 @@ def mark_thread_read(thread_id: str, body: ChatChannelReadBody, user: dict = Dep
 
 
 def _mentions(text: str, slug: str | None) -> bool:
-    if not slug:
-        return False
-    return re.search(rf"(?<![\w@.]){re.escape('@' + slug)}(?![\w-])", text, re.IGNORECASE) is not None
+    return person_mentions.agent_mentioned(text, slug)
+
+
+def _mention_resolver(text: str, author_id: str, agent_slug: str | None, channel: dict) -> Any:
+    allowed: set[str] = set()
+    if "@" in text:
+        users = users_repo()
+        members = chat_channel_repo().list_members(channel["id"])
+        emails = {m["user_id"]: email for m in members if (email := (users.get_by_id(m["user_id"]) or {}).get("email"))}
+        rows = [{"user_id": uid, "email": email} for uid, email in emails.items()]
+        found = person_mentions.resolve_person_mentions(text, rows, author_user_id=author_id, agent_slug=agent_slug)
+        if found:
+            items = chat_channel_repo().list_scope_items(channel["id"])
+            allowed = {uid for uid in found if rules.readable_refusal(channel, uid, items) is None}
+
+    def resolve(_locked_channel: dict, current: list[dict]) -> list[str]:
+        still_members = {m["user_id"] for m in current}
+        return [uid for uid in allowed if uid in still_members]
+
+    return resolve
+
+
+def _notify_mentioned(user: dict, channel: dict, thread: dict, stored: dict, recipients: list[str]) -> None:
+    from app.notifications import clip_text, publish_notification
+
+    sender = user.get("name") or (user.get("email") or "").split("@", 1)[0] or "Someone"
+    url = f"/chat?channel={channel['id']}&channel_thread={thread['id']}"
+    for recipient in recipients:
+        publish_notification(
+            recipient,
+            {
+                "kind": "channel_mention",
+                "title": clip_text(f"{sender} mentioned you in a team channel", 200),
+                "url": url,
+                "event_key": f"channel_mention:{stored['id']}",
+                "target_type": "chat_channel_thread",
+                "target_id": thread["id"],
+            },
+        )
 
 
 def _store_message(thread_id: str, user: dict, text: str, mention_flag: bool) -> tuple[dict, dict, bool]:
-    _thread, channel, _member, _items = _thread_ctx(thread_id, user)
+    thread, channel, _member, _items = _thread_ctx(thread_id, user)
     agent = agents_repo().get_by_id(channel["agent_id"]) or {}
     mentions = mention_flag or _mentions(text, agent.get("slug"))
 
-    def precheck(_channel: dict, _thread_row: dict, members: list[dict]) -> None:
-        if all(m["user_id"] != user["id"] for m in members):
+    resolve_mentions = _mention_resolver(text, user["id"], agent.get("slug"), channel)
+
+    def precheck(_channel: dict, _thread_row: dict, current: list[dict]) -> None:
+        if all(m["user_id"] != user["id"] for m in current):
             raise _error(404, "channel_not_found")
 
     try:
         stored = chat_channel_repo().post_message(
-            thread_id, author_user_id=user["id"], body=text, mentions_agent=mentions, precheck=precheck
+            thread_id,
+            author_user_id=user["id"],
+            body=text,
+            mentions_agent=mentions,
+            resolve_mentions=resolve_mentions,
+            precheck=precheck,
         )
     except pg.ThreadClosed as exc:
         raise _error(409, "thread_closed") from exc
@@ -1070,8 +1125,19 @@ def _store_message(thread_id: str, user: dict, text: str, mention_flag: bool) ->
         user,
         "chat_channel.message_post",
         f"chat_channel:{channel['id']}",
-        {"thread_id": thread_id, "message_id": stored["id"], "chars": len(text), "mention": mentions},
+        {
+            "thread_id": thread_id,
+            "message_id": stored["id"],
+            "chars": len(text),
+            "mention": mentions,
+            "people_mentioned": len(stored["mentioned_user_ids"]),
+        },
     )
+    if stored["mentioned_user_ids"]:
+        try:
+            _notify_mentioned(user, channel, thread, stored, list(stored["mentioned_user_ids"]))
+        except Exception:
+            logger.warning("channel mention notification failed for message %s", stored["id"], exc_info=True)
     return channel, _message_view(stored, names), mentions
 
 
@@ -1127,7 +1193,7 @@ def _admit_mention(manager: Any, thread_id: str, user: dict, channel: dict, mess
 
 @router.post("/chat-channel-threads/{thread_id}/messages", response_model=ChatChannelPostedMessageOut, status_code=201)
 async def post_message(thread_id: str, body: ChatChannelPostMessageBody, user: dict = Depends(_person)) -> dict:
-    """Post a message as the caller. A message that @mentions the channel's agent (`@<agent-slug>`, or `mention_agent`) starts one agent turn when the caller may run the agent; the answer appears as a later message of the thread once it is finished and has been checked against the current members. The message is stored whatever happens to the turn: `409 channel_thread_busy` while the agent is answering, `403 mention_requires_agent_access` for a member who may not run the agent, `409 channel_scope_not_shared` / `channel_sealed` while the channel is blocked or sealed, `429 concurrency_cap`, `503 chat_disabled` on a process that cannot run agents. Each refusal carries the stored `message`."""
+    """Post a message as the caller. A message that @mentions the channel's agent (`@<agent-slug>`, or `mention_agent`) starts one agent turn when the caller may run the agent; the answer appears as a later message of the thread once it is finished and has been checked against the current members. The message is stored whatever happens to the turn: `409 channel_thread_busy` while the agent is answering, `403 mention_requires_agent_access` for a member who may not run the agent, `409 channel_scope_not_shared` / `channel_sealed` while the channel is blocked or sealed, `429 concurrency_cap`, `503 chat_disabled` on a process that cannot run agents. Each refusal carries the stored `message`. `@<handle>` of another current member (their email's local part, or the full email when two members share it) is a person mention: it is stored on the message and notifies that member once, never starts an agent turn, and an @ that names a non-member or yourself stays plain text."""
     text = body.text.strip()
     if not text:
         raise _error(422, "message_empty")

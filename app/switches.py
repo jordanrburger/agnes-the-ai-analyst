@@ -1660,6 +1660,23 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="desktop_app_download",
+        config_keys=("features", "desktop_app_download"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "macOS app download: signed-in people can download the prebuilt Agnes app for macOS "
+            "baked into this image, from How it works, `agnes desktop download` and "
+            "/api/desktop/macos/latest. Off by default. Off: the section is hidden and the API and "
+            "the download answer 404. An image built without the app reports it unavailable. "
+            "Read on every request."
+        ),
+    ),
+    Switch(
         name="mcp_fast_start_windows",
         config_keys=("features", "mcp_fast_start_windows"),
         env_var="AGNES_MCP_FAST_START_WINDOWS",

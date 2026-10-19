@@ -78,7 +78,7 @@
 }
 
 :is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .btn-secondary {
-    background: color-mix(in srgb, var(--ds-primary) 10%, transparent);
+    background: var(--ds-primary-tint);
     border-color: transparent;
     color: var(--ds-primary);
 }

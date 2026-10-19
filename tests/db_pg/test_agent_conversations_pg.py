@@ -99,6 +99,8 @@ def test_history_pages_back_to_the_oldest_message(world):
     assert [m["content"] for m in second["messages"]] == ["m1", "m2"]
     assert [m["content"] for m in last["messages"]] == ["m0"] and last["next_cursor"] is None
     assert [m["content"] for m in everything["messages"]] == ["m0", "m1", "m2", "m3", "m4"]
+    assert first["agent_post_seq"] == 0 and everything["agent_post_seq"] == 0
+    assert "agent_post_seq" not in second and "agent_post_seq" not in last
 
 
 def test_agent_post_with_the_same_key_is_stored_once(world):
@@ -119,6 +121,8 @@ def test_agent_post_with_the_same_key_is_stored_once(world):
     assert again.message.id == first.message.id
     refreshed = repo.get_main(GRANTEE, world.agent_id)
     assert refreshed.thread_agent_post_seq == 1 and refreshed.message_count == 1
+    history = world.client.get(f"/api/v1/sessions/{session.id}", headers=_auth(world.grantee_token)).json()
+    assert history["agent_post_seq"] == 1
     assert repo.mark_read(session.id, 5) == 1
 
 
@@ -428,6 +432,29 @@ def test_topic_routes_refuse_while_the_switch_is_off(world, monkeypatch):
         f"/api/v1/agents/{world.agent_id}/topics", json={"title": "x"}, headers=_auth(world.grantee_token)
     )
     assert response.status_code == 409 and response.json()["detail"]["code"] == "agent_topics_disabled"
+
+
+def test_me_reports_agent_destinations_through_their_dependency_chain(world, monkeypatch):
+    from app import switches
+
+    real = switches.switch_value
+    flags = {"agent_conversations": True, "agent_topics": True, "chat_channels": True}
+    monkeypatch.setattr(switches, "switch_value", lambda name: flags[name] if name in flags else real(name))
+
+    def destinations() -> tuple[bool, bool, bool, bool]:
+        features = world.client.get("/api/me", headers=_auth(world.grantee_token)).json()["features"]
+        return (
+            features["can_agent_conversations"],
+            features["can_agent_topics"],
+            features["can_chat_channels"],
+            features["can_notifications"],
+        )
+
+    assert destinations() == (True, True, True, True)
+    flags["agent_topics"] = False
+    assert destinations() == (True, False, True, True)
+    flags["agent_conversations"] = False
+    assert destinations() == (False, False, False, True)
 
 
 def test_delegated_child_posts_into_the_callers_conversation_with_the_delegate(world, topics_on):

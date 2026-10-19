@@ -554,7 +554,7 @@ def _dim(text: str) -> str:
 # ``extractNextActions`` (the CLI ships standalone and never imports
 # ``app.*``): same tolerant opener, same linear ``find``-based close scan,
 # same "an unterminated opener is not a block" rule.
-_NEXT_ACTIONS_OPEN_RE = re.compile(r"```next_actions[ \t]*\r?\n", re.IGNORECASE)
+_NEXT_ACTIONS_OPEN_RE = re.compile(r"```(?:next_actions|run_report)[ \t]*\r?\n", re.IGNORECASE)
 _NEXT_ACTIONS_CLOSE = "```"
 
 #: How much buffer tail is worth holding while it could still grow into the
@@ -587,13 +587,14 @@ def _is_opener_prefix(s: str) -> bool:
     """Could ``s`` still be the START of a ```next_actions opener once more
     characters arrive? (``s`` begins at a backtick; a newline would already
     have completed the opener and matched the regex instead.)"""
-    head = "```next_actions"
     sl = s.lower()
-    if len(sl) <= len(head):
-        return head.startswith(sl)
-    if not sl.startswith(head):
-        return False
-    return re.fullmatch(r"[ \t]*\r?", sl[len(head) :]) is not None
+    for head in ("```next_actions", "```run_report"):
+        if len(sl) <= len(head):
+            if head.startswith(sl):
+                return True
+        elif sl.startswith(head) and re.fullmatch(r"[ \t]*\r?", sl[len(head) :]) is not None:
+            return True
+    return False
 
 
 def _possible_opener_start(text: str) -> int:
@@ -2472,6 +2473,72 @@ def _mutate(as_json: bool, fn, summary) -> None:
         typer.echo(summary(body))
 
 
+def _conversation_path(agent: str) -> str:
+    return f"/api/chat/agents/{encode_segment(agent)}/conversation"
+
+
+@chat_app.command("conversation")
+def chat_conversation(
+    agent: str = typer.Argument(..., help="Agent slug or id (not the default agent)"),
+    as_json: bool = typer.Option(False, "--json"),
+) -> None:
+    """Your one ongoing conversation with an agent. Never creates one: 404 until your first message starts it."""
+    _mutate(
+        as_json,
+        lambda: api_get_json(_conversation_path(agent)),
+        _conversation_summary,
+    )
+
+
+def _conversation_summary(body: dict) -> str:
+    session = body.get("session") or {}
+    sid = session.get("id", "")
+    link = conversation_link(None, sid)
+    return f"{sid}  {link}" if link else str(sid)
+
+
+@chat_app.command("conversations")
+def chat_conversations(
+    agent: str = typer.Argument(..., help="Agent slug or id (not the default agent)"),
+    as_json: bool = typer.Option(False, "--json"),
+) -> None:
+    """Your earlier conversations with an agent, newest first."""
+
+    def summary(body: dict) -> str:
+        rows = body.get("items") or []
+        lines = [
+            f"{'*' if r.get('live') else ' '} {r.get('id', ''):20s} {r.get('title') or '(untitled)':40.40s} "
+            f"msgs={r.get('message_count', 0)}{'  archived' if r.get('archived') else ''}"
+            for r in rows
+        ]
+        return "\n".join(lines) or "No conversations."
+
+    _mutate(as_json, lambda: api_get_json(f"/api/chat/agents/{encode_segment(agent)}/conversations"), summary)
+
+
+@chat_app.command("conversation-runs")
+def chat_conversation_runs(
+    agent: str = typer.Argument(..., help="Agent slug or id (not the default agent)"),
+    session: str = typer.Option(..., "--session", help="Conversation id (see `agnes chat conversations`)"),
+    as_json: bool = typer.Option(False, "--json"),
+) -> None:
+    """The scheduled and Run now results that landed in one conversation with an agent."""
+
+    def summary(body: dict) -> str:
+        lines = [
+            f"{r.get('run_id', ''):22s} {r.get('report_kind') or '-':9s} {r.get('status', ''):16s} "
+            f"{r.get('headline') or ''}"
+            for r in body.get("items") or []
+        ]
+        return "\n".join(lines) or "No runs in this conversation."
+
+    _mutate(
+        as_json,
+        lambda: api_get_json(f"/api/chat/agents/{encode_segment(agent)}/runs", session_id=session),
+        summary,
+    )
+
+
 sessions_app = typer.Typer(
     # Server-only is stated HERE, not only in the callback's docstring: a
     # Typer group renders this string as its help, so the docstring below
@@ -2591,6 +2658,144 @@ def chat_topic_reopen(
         lambda: api_patch_json(f"/api/v1/agent-threads/{encode_segment(topic_id)}", {"closed": False}),
         lambda body: f"Reopened {topic_id}.",
     )
+
+
+@topic_app.command("read")
+def chat_topic_read(
+    topic_id: str = typer.Argument(..., help="Topic id"),
+    seq: int = typer.Option(..., "--seq", min=0, help="The agent_post_seq you displayed; required, never 'latest'"),
+    as_json: bool = typer.Option(False, "--json"),
+) -> None:
+    """Mark a topic read up to the agent post `--seq` you showed the user; the main conversation is not touched."""
+    missing = f"No topic {topic_id} of yours. See: agnes chat conversations"
+    try:
+        thread = api_get_json(f"/api/v1/agent-threads/{encode_segment(topic_id)}")
+    except (V2ClientError, AuthError) as exc:
+        _render_read_error(exc, as_json=as_json, hint=missing)
+        return
+    if thread.get("kind") != "topic":
+        agent = thread.get("agent_slug") or "<agent>"
+        _typed_error(
+            "main_conversation",
+            f"{topic_id} is your main conversation, not a topic. Use: agnes chat conversation read {agent} --seq {seq}",
+            as_json=as_json,
+        )
+    try:
+        body = api_post_json(f"/api/v1/agent-threads/{encode_segment(topic_id)}/read", {"seq": seq})
+    except (V2ClientError, AuthError) as exc:
+        _render_read_error(exc, as_json=as_json, hint=missing)
+        return
+    _print_read(body, as_json=as_json, what=f"topic {topic_id}")
+
+
+conversation_app = typer.Typer(
+    help=(
+        "Your main conversation with an agent — mark what you have read. "
+        "Server-only: conversations are server app-state. Where agent conversations are off the server answers "
+        "`agent_conversations_disabled`."
+    ),
+)
+chat_app.add_typer(conversation_app, name="conversation")
+
+
+def _render_read_error(exc: V2ClientError | AuthError, *, as_json: bool, hint: str) -> None:
+    if isinstance(exc, V2ClientError) and exc.status_code == 404:
+        code, _message, _reason = _unwrap_chat_error(exc)
+        _typed_error(code, hint, as_json=as_json)
+    _render_chat_error(exc, as_json=as_json)
+
+
+def _print_read(body: dict, *, as_json: bool, what: str) -> None:
+    if as_json:
+        typer.echo(json.dumps(body, indent=2, default=str))
+        return
+    newer = " Newer agent posts are still unread." if body.get("unread") else ""
+    typer.echo(f"Marked {what} read up to {body.get('read_seq')}.{newer}")
+
+
+@conversation_app.command("read")
+def chat_conversation_read(
+    slug: str = typer.Argument(..., help="Agent slug"),
+    seq: int = typer.Option(..., "--seq", min=0, help="The agent_post_seq you displayed; required, never 'latest'"),
+    as_json: bool = typer.Option(False, "--json"),
+) -> None:
+    """Mark your main conversation with an agent read up to the agent post `--seq` you showed the user; topics are not touched."""
+    try:
+        body = api_post_json(f"/api/v1/agents/{encode_segment(slug)}/conversation/read", {"seq": seq})
+    except (V2ClientError, AuthError) as exc:
+        _render_read_error(
+            exc, as_json=as_json, hint=f"No conversation with {slug} to mark read. See: agnes chat conversations"
+        )
+        return
+    _print_read(body, as_json=as_json, what=f"your conversation with {slug}")
+
+
+def _with_link(row: dict, url: str) -> dict:
+    return {**row, "url": url}
+
+
+def _conversation_rows(body: object) -> list[dict]:
+    rows: list[dict] = []
+    for row in body if isinstance(body, list) else []:
+        if not isinstance(row, dict):
+            continue
+        topics = [
+            _with_link(topic, f"/chat?session={quote(str(topic.get('session_id', '')), safe='')}")
+            for topic in row.get("topics") or []
+            if isinstance(topic, dict)
+        ]
+        main_unread = int(row.get("agent_post_seq") or 0) > int(row.get("read_seq") or 0)
+        rows.append(
+            {
+                **_with_link(row, f"/chat?agent={quote(str(row.get('agent_id', '')), safe='')}"),
+                "main_unread": main_unread,
+                "topics": topics,
+            }
+        )
+    return rows
+
+
+@chat_app.command("conversations")
+def chat_conversations(
+    as_json: bool = typer.Option(
+        False, "--json", help="Emit {data: [...], source: server}; each row adds main_unread and a relative url"
+    ),
+) -> None:
+    """Your main conversation with each agent you can run, with its open topics; `*` marks unread.
+
+    Server-only: conversations are server app-state, never pulled locally, so
+    there is no --scope; the output ends with `source: server`. A row's
+    `unread` covers the main conversation and its open topics, `main_unread`
+    the main conversation alone.
+    """
+    try:
+        body = api_get_json("/api/v1/agent-conversations")
+    except (V2ClientError, AuthError) as exc:
+        _render_chat_error(exc, as_json=as_json)
+        return
+    rows = _conversation_rows(body)
+    if as_json:
+        typer.echo(json.dumps({"data": rows, "source": "server"}, indent=2, default=str))
+        return
+    if not rows:
+        typer.echo("No agent conversations yet. Start one: agnes chat <agent>  (agents: agnes agent list)")
+        typer.echo("source: server")
+        return
+    for row in rows:
+        mark = "*" if row.get("unread") else " "
+        personal = "  (personal agent)" if row.get("is_personal_agent") else ""
+        typer.echo(f"{mark} {row.get('agent_slug', '')}  {row.get('agent_name', '')}{personal}")
+        link = conversation_link(row.get("url"), row.get("session_id"))
+        if link:
+            typer.echo(f"    {link}")
+        for topic in row["topics"]:
+            topic_mark = "*" if topic.get("unread") else " "
+            typer.echo(f"    {topic_mark} {topic.get('session_id', '')}  {topic.get('title') or 'Untitled topic'}")
+            topic_link = conversation_link(topic.get("url"), topic.get("session_id"))
+            if topic_link:
+                typer.echo(f"        {topic_link}")
+    typer.echo("Open one: agnes chat <agent>  ·  a topic: agnes chat <agent> --topic <id>")
+    typer.echo("source: server")
 
 
 def _paged_rows(body: object, key: str) -> tuple[list[dict], str | None]:
@@ -3180,11 +3385,15 @@ def chat_transcript(
     rather than reading it as "empty, keep paging" and printing nothing
     (task-5-review Important 2).
 
-    `--json` emits `{"messages": [...]}` only — no title, no header — so it
-    never pages the session list to resolve one (task-13 brief parked item):
-    `_find_session_row`'s exhaustive lookup is real network work (up to
-    `_SESSION_LOOKUP_PAGE_SIZE`-row pages until a match or exhaustion) spent
-    purely on a field the JSON body doesn't carry.
+    `--json` emits `{"messages": [...], "agent_post_seq": N}` only — no
+    title, no header — so it never pages the session list to resolve one
+    (task-13 brief parked item): `_find_session_row`'s exhaustive lookup is
+    real network work (up to `_SESSION_LOOKUP_PAGE_SIZE`-row pages until a
+    match or exhaustion) spent purely on a field the JSON body doesn't carry.
+    `agent_post_seq` is the agent-post counter to pass to `agnes chat
+    conversation read` or `agnes chat topic read`. It comes from the last
+    page, the only one the server stamps because it reaches the newest
+    message, and is `null` from a server that does not report it.
     """
     title = UNTITLED_CHAT_LABEL
     if not as_json:
@@ -3201,6 +3410,7 @@ def chat_transcript(
 
     messages: list[dict] = []
     cursor: str | None = None
+    agent_post_seq: int | None = None
     while True:
         params: dict = {"limit": _TRANSCRIPT_PAGE_SIZE}
         if cursor:
@@ -3210,12 +3420,14 @@ def chat_transcript(
         except (V2ClientError, AuthError) as exc:
             _render_chat_error(exc, as_json=as_json)
             return
+        if isinstance(body, dict) and isinstance(body.get("agent_post_seq"), int):
+            agent_post_seq = body["agent_post_seq"]
         page, cursor = _paged_rows(body, "messages")
         messages.extend(page)
         if not cursor:
             break
     if as_json:
-        typer.echo(json.dumps({"messages": messages}, indent=2, default=str))
+        typer.echo(json.dumps({"messages": messages, "agent_post_seq": agent_post_seq}, indent=2, default=str))
         return
     exported_at = datetime.now(UTC).isoformat()
     typer.echo(render_transcript(messages, title=title, chat_id=chat_id, exported_at=exported_at), nl=False)
