@@ -13,6 +13,7 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.engine import Connection, Engine
 
 from src.corporate_memory.candidates import candidate_item_id
+from src.corporate_memory.check_budget import CHECK_DRAFT_PURPOSE, CHECK_WORKLOAD
 from src.models.improvement_proposals import ImprovementProposal
 from src.models.memory_checks import MemoryCheck, MemoryCheckAttempt, MemoryCheckEvaluation, MemoryCheckRun
 from src.models.memory_items import MemoryItem, MemoryItemDomain
@@ -732,35 +733,45 @@ class MemoryChecksPgRepository:
             )
 
     def settle_costs_from_ledger(self, *, finished_since: datetime, finished_before: datetime) -> int:
-        statement = sa.text(
-            "WITH ledger AS ("
-            " SELECT a.session_id, a.run_id, a.evaluation_id, a.cost_usd AS stored,"
-            " CAST(COALESCE((SELECT SUM(c.cost_usd) FROM llm_calls c WHERE c.session_id = a.session_id), 0)"
-            " AS DOUBLE PRECISION) AS cost"
-            " FROM memory_check_attempts a"
-            " WHERE a.status <> :running AND a.finished_at >= :since AND a.finished_at < :before"
-            "), changed AS ("
-            " UPDATE memory_check_attempts a SET cost_usd = l.cost FROM ledger l"
-            " WHERE a.session_id = l.session_id AND ABS(l.cost - l.stored) > 1e-9"
-            " RETURNING l.run_id, l.evaluation_id, l.cost - l.stored AS delta"
-            "), runs AS ("
-            " UPDATE memory_check_runs r SET cost_usd = r.cost_usd + d.delta"
-            " FROM (SELECT run_id, SUM(delta) AS delta FROM changed GROUP BY run_id) d"
-            " WHERE r.id = d.run_id AND r.closed_at IS NOT NULL RETURNING r.id"
-            "), evaluations AS ("
-            " UPDATE memory_check_evaluations e SET cost_usd = e.cost_usd + d.delta"
-            " FROM (SELECT evaluation_id, SUM(delta) AS delta FROM changed GROUP BY evaluation_id) d"
-            " WHERE e.id = d.evaluation_id AND e.status <> :evaluating RETURNING e.id"
-            ") SELECT COUNT(*) FROM changed"
+        attempts = sa.text(
+            "UPDATE memory_check_attempts a SET cost_usd = l.cost FROM ("
+            " SELECT a2.session_id, CAST(COALESCE(SUM(c.cost_usd), 0) AS DOUBLE PRECISION) AS cost"
+            " FROM memory_check_attempts a2 LEFT JOIN llm_calls c ON c.session_id = a2.session_id"
+            " WHERE a2.status <> :running AND a2.finished_at >= :since AND a2.finished_at < :before"
+            " GROUP BY a2.session_id) l"
+            " WHERE a.session_id = l.session_id AND ABS(a.cost_usd - l.cost) > 1e-9"
+        )
+        runs = sa.text(
+            "UPDATE memory_check_runs r SET cost_usd = s.cost FROM ("
+            " SELECT r2.id, COALESCE(SUM(a.cost_usd), 0) AS cost FROM memory_check_runs r2"
+            " JOIN memory_check_evaluations e ON e.id = r2.evaluation_id"
+            " LEFT JOIN memory_check_attempts a ON a.run_id = r2.id"
+            " WHERE e.status <> :evaluating AND e.finished_at >= :since AND e.finished_at < :before"
+            " GROUP BY r2.id) s"
+            " WHERE r.id = s.id AND ABS(r.cost_usd - s.cost) > 1e-9"
+        )
+        evaluations = sa.text(
+            "UPDATE memory_check_evaluations e SET cost_usd = s.cost FROM ("
+            " SELECT e2.id,"
+            " COALESCE((SELECT SUM(a.cost_usd) FROM memory_check_attempts a WHERE a.evaluation_id = e2.id), 0)"
+            " + CAST(COALESCE((SELECT SUM(c.cost_usd) FROM llm_calls c"
+            " WHERE e2.proposal_id IS NOT NULL AND c.workload = :workload AND c.purpose = :drafting"
+            " AND c.subject_id = e2.proposal_id AND c.created_at >= e2.started_at"
+            " AND c.created_at <= e2.finished_at), 0) AS DOUBLE PRECISION) AS cost"
+            " FROM memory_check_evaluations e2"
+            " WHERE e2.status <> :evaluating AND e2.finished_at >= :since AND e2.finished_at < :before) s"
+            " WHERE e.id = s.id AND ABS(e.cost_usd - s.cost) > 1e-9"
         )
         params = {
             "running": ATTEMPT_RUNNING,
             "evaluating": EVALUATION_RUNNING,
+            "workload": CHECK_WORKLOAD,
+            "drafting": CHECK_DRAFT_PURPOSE,
             "since": finished_since,
             "before": finished_before,
         }
         with self._engine.begin() as conn:
-            return int(conn.execute(statement, params).scalar_one())
+            return sum(conn.execute(statement, params).rowcount for statement in (attempts, runs, evaluations))
 
     def attempts_for_run(self, run_id: str, *, reader: MemoryReader) -> list[dict]:
         reader.require_organisation()

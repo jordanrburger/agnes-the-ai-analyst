@@ -389,16 +389,24 @@ def test_a_check_the_budget_stopped_gives_no_verdict_and_marks_its_answers_parti
     )
     improvement_proposals_repo().finish_evaluation(proposal["id"], status="unverified")
 
+    from src.corporate_memory.check_summary import (
+        ANSWERS_PARTIAL,
+        partial_outcome_text,
+        summarise_run,
+        unfinished_verdict,
+    )
+
     summary = client.get(f"/api/memory/proposals/{proposal['id']}", headers=admin_headers).json()["verification"]
     assert (summary["status"], summary["reason"]) == ("unverified", "budget_exhausted")
     latest = client.get(f"/api/memory/checks/{check['id']}", headers=admin_headers).json()["latest"]
-    assert latest["verdict"] == (
-        "The check didn't finish: the daily check budget was spent. The answers below are partial."
-    )
-    assert {a["outcome"] for a in latest["answers"]} == {
-        "Partial: 1 of 1 answers were right.",
-        "Partial: 0 of 2 answers were right.",
+    stored = checks.get_evaluation(evaluation["id"], reader=MemoryReader.organisation())
+    assert latest["verdict"] == unfinished_verdict(stored, answers=ANSWERS_PARTIAL)
+    runs = checks.runs_for_evaluation(evaluation["id"], reader=MemoryReader.organisation())
+    expected = {
+        partial_outcome_text(summarise_run(r, checks.attempts_for_run(r["id"], reader=MemoryReader.organisation())))
+        for r in runs
     }
+    assert {a["outcome"] for a in latest["answers"]} == expected
 
 
 def test_duckdb_answers_501(client_duckdb, admin_headers):

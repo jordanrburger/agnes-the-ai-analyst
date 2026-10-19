@@ -20,6 +20,9 @@ from app.instance_config import get_memory_config
 from src.corporate_memory.checks import check_waits
 from src.corporate_memory.check_scoring import ROLE_PROPOSAL, ROLE_RECHECK
 from src.corporate_memory.check_summary import (
+    ANSWERS_EARLIER,
+    ANSWERS_NONE,
+    ANSWERS_PARTIAL,
     ArmSummary,
     arm_label,
     expectation_text,
@@ -649,14 +652,19 @@ def _check_run(row: dict[str, Any]) -> MemoryCheckRunOut:
 def _latest_check_run(
     runs: list[dict[str, Any]], reader: MemoryReader, proposal_id: str | None
 ) -> MemoryCheckLatestOut | None:
+    repo = memory_checks_repo()
+    current = repo.latest_evaluation(proposal_id, reader=reader) if proposal_id else None
     latest = latest_arms(runs)
     if latest is None:
-        return None
+        stopped = unfinished_verdict(current, answers=ANSWERS_NONE) if current else None
+        if current is None or stopped is None:
+            return None
+        return MemoryCheckLatestOut(evaluation_id=current["id"], verdict=stopped, answers=[])
     evaluation_id, role, with_item, without_item = latest
-    repo = memory_checks_repo()
     evaluation = repo.get_evaluation(evaluation_id, reader=reader) or {}
-    current = repo.latest_evaluation(proposal_id, reader=reader) if role == ROLE_PROPOSAL and proposal_id else None
-    partial = unfinished_verdict(evaluation, earlier=False)
+    if role != ROLE_PROPOSAL:
+        current = None
+    partial = unfinished_verdict(evaluation, answers=ANSWERS_PARTIAL)
     outcome = partial_outcome_text if partial else outcome_text
     answers = [
         MemoryCheckAnswerOut(
@@ -665,8 +673,9 @@ def _latest_check_run(
         for s in (with_item, without_item)
         if s is not None
     ]
+    shown = ANSWERS_PARTIAL if current is not None and current["id"] == evaluation_id else ANSWERS_EARLIER
     verdict = (
-        (unfinished_verdict(current, earlier=current["id"] != evaluation_id) if current else None)
+        (unfinished_verdict(current, answers=shown) if current else None)
         or partial
         or verdict_text(role, with_item, without_item, margin=float(evaluation.get("margin") or 0.0))
     )

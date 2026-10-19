@@ -21,7 +21,7 @@ PROBLEM_WORDS = {
     "lease_lost": "the check was interrupted",
 }
 UNKNOWN_PROBLEM = "something went wrong"
-SCORED_REASONS = frozenset({"no_lift", "regression"})
+SCORED_REASONS = frozenset({"no_lift", "regression", "recheck_passed", "recheck_failed", "recheck_flaky"})
 UNFINISHED_WORDS = {
     "no_checks": "no checks could be drafted",
     "error": "a run errored",
@@ -122,16 +122,26 @@ def verdict_text(
     return f"The change makes no clear difference: {counts}."
 
 
-def unfinished_verdict(evaluation: Mapping, *, earlier: bool) -> str | None:
+ANSWERS_PARTIAL = "partial"
+ANSWERS_EARLIER = "earlier"
+ANSWERS_NONE = "none"
+ANSWERS_NOTE = {
+    ANSWERS_PARTIAL: " The answers below are partial.",
+    ANSWERS_EARLIER: " The answers below are from an earlier check.",
+    ANSWERS_NONE: "",
+}
+
+
+def unfinished_verdict(evaluation: Mapping, *, answers: str) -> str | None:
     status = evaluation.get("status")
-    shown = "The answers below are from an earlier check." if earlier else "The answers below are partial."
+    shown = ANSWERS_NOTE[answers]
     if status == "running":
-        return f"Still checking. {shown}"
+        return f"Still checking.{shown}"
     if status == "abandoned":
-        return f"The check stopped: the proposal was decided while it ran. {shown}"
+        return f"The check stopped: the proposal was decided while it ran.{shown}"
     if status == "unverified" and evaluation.get("reason") not in SCORED_REASONS:
         why = UNFINISHED_WORDS.get(str(evaluation.get("reason") or ""), UNKNOWN_UNFINISHED)
-        return f"The check didn't finish: {why}. {shown}"
+        return f"The check didn't finish: {why}.{shown}"
     return None
 
 

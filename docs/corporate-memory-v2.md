@@ -861,9 +861,11 @@ check with a `must_state` or `must_contain`, and once more for each
 so an attempt's and an evaluation's cost include them. The broker writes
 ledger rows in batches (up to 30 seconds late), so the cost an attempt stores
 when it finishes can be short; every check tick re-reads the ledger for
-attempts that finished between 90 seconds and 7 days ago, stores each one's
-ledger total, and moves its closed run's and finished evaluation's cost by
-the same difference. A tick that finds nothing changed writes nothing. The judge reads the
+what finished between 90 seconds and 7 days ago. An attempt stores its
+session's ledger total, a run of a finished evaluation the sum of its
+attempts, and a finished evaluation the sum of its attempts plus the drafting
+rows booked to its proposal between its start and its finish. A tick that
+finds nothing changed writes nothing. The judge reads the
 whole answer; an answer over 60,000 characters is not judged and makes the
 attempt an error. The day's budget counts those rows and also any `llm_calls`
 row whose session is a check attempt's session, so a missing label can only
