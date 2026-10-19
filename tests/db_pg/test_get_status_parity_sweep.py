@@ -59,6 +59,10 @@ _SKIP_SUBSTR = ("throw", "stream", "sse", "/events", "/openapi.json")
 # from `graph_repo()` (see src/repositories/graph_ingest_runs_pg.py) so it
 # needs its own exemption entry even though the reason reads similarly.
 _PG_ONLY_ROUTE_EXEMPTIONS: dict[str, str] = {
+    "GET /api/v1/me/push-devices": (
+        "push_devices_repo() is PG-only (0362_push_notifications, A3 ratchet); see "
+        "src/repositories/push_devices_pg.py"
+    ),
     "GET /api/me/phone-numbers": (
         "user_phone_numbers_repo() is PG-only (0224_agent_voice_calls, A3 ratchet); see "
         "src/repositories/user_phone_numbers_pg.py"
@@ -311,6 +315,18 @@ _PG_ONLY_ROUTE_EXEMPTIONS: dict[str, str] = {
     # pair, and answer the same on both backends -- no entry.
     "GET /api/admin/artifacts/usage-telemetry/status": (
         "artifacts_repo() is PG-only (0169_usage_telemetry_state, A3 ratchet); see src/repositories/artifacts_pg.py"
+    ),
+    "GET /api/admin/product-events/status": (
+        "product_events_repo() is PG-only (0360_product_events, A3 ratchet); see src/repositories/product_events_pg.py"
+    ),
+    "GET /api/admin/product-events/export": (
+        "product_events_repo() is PG-only (0360_product_events, A3 ratchet); see src/repositories/product_events_pg.py"
+    ),
+    "GET /api/admin/product-events/auth-header": (
+        "product_events_repo() is PG-only (0360_product_events, A3 ratchet); see src/repositories/product_events_pg.py"
+    ),
+    "GET /api/admin/product-events/endpoint-secret": (
+        "product_events_repo() is PG-only (0360_product_events, A3 ratchet); see src/repositories/product_events_pg.py"
     ),
     "GET /api/admin/wallet/secrets": (
         "wallet_repo() is PG-only (0185_agent_wallet, A3 ratchet); see src/repositories/wallet_pg.py"

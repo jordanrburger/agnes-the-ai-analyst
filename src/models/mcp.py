@@ -94,6 +94,7 @@ class ToolRegistry(Base):
     input_schema: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
     description: Mapped[str | None] = mapped_column(String, nullable=True)
     mutating: Mapped[bool] = mapped_column(Boolean, server_default=text("FALSE"), nullable=False)
+    read_only_hint: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
     pii_fields: Mapped[list | None] = mapped_column(JSONB, nullable=True)
     rate_limit_pm: Mapped[int | None] = mapped_column(Integer, nullable=True)
     schedule: Mapped[str | None] = mapped_column(String, nullable=True)

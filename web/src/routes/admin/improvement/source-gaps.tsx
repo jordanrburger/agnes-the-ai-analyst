@@ -90,17 +90,18 @@ function SourceGapsRoute() {
               columns: CONVERSATION_GAP_COLUMNS,
               rowKey: (row) => row.id,
               onRowActivate: open,
-              rowActions: (row) => (
-                <RowActions
-                  actions={[
-                    {
-                      label: 'Promote',
-                      disabled: promote.isPending,
-                      onClick: () => setPromoting(row),
-                    },
-                  ]}
-                />
-              ),
+              rowActions: (row) =>
+                row.gap_kind === 'fix' ? null : (
+                  <RowActions
+                    actions={[
+                      {
+                        label: 'Promote',
+                        disabled: promote.isPending,
+                        onClick: () => setPromoting(row),
+                      },
+                    ]}
+                  />
+                ),
               messages: {
                 loading: 'Loading gaps found in conversations',
                 empty: '',
@@ -123,7 +124,7 @@ function SourceGapsRoute() {
               ],
             }}
             nothingFound="No source gap matches the filter."
-            empty={<StateView state="empty" message="No source gap is waiting." />}
+            empty={<StateView state="empty" message="No semantic-layer finding is waiting." />}
             body={{
               columns: GAP_COLUMNS,
               rowKey: (row) => row.id,

@@ -112,7 +112,7 @@ def test_library_table_scrolls_inside_its_wrapper(open_page, seeded_app, viewpor
     )
     assert created.status_code == 201, created.text
 
-    page = open_page("/library", viewport, token)
+    page = open_page("/_legacy/library", viewport, token)
     page.wait_for_selector(".lib-table")
     page.wait_for_load_state("networkidle")
 
@@ -149,7 +149,7 @@ def test_agents_long_names_stay_inside_their_cards(open_page, seeded_app, dismis
     for name in (LONG_WORDS_NAME, LONG_TOKEN_NAME, LONG_URL_NAME):
         _create_agent(client, token, name)
 
-    page = open_page("/agents", PHONE, token)
+    page = open_page("/_legacy/agents", PHONE, token)
     page.wait_for_selector(".ag-card h3")
     if dismiss_tour:
         page.get_by_text("Got it").click()
@@ -169,7 +169,7 @@ def test_agent_builder_header_and_section_summary_fit_the_phone(open_page, seede
     token = seeded_app["analyst_token"]
     agent_id = _create_agent(client, token, LONG_URL_NAME)
 
-    page = open_page(f"/agents?open={agent_id}", PHONE, token)
+    page = open_page(f"/agents/build?open={agent_id}", PHONE, token)
     page.wait_for_function(
         "(document.querySelector('[data-sec=\"identity\"] .ag-sec-sum') || {textContent: ''}).textContent.length > 40"
     )
@@ -415,7 +415,7 @@ def test_chat_desktop_keeps_its_type_size_and_draws_no_cue_on_a_table_that_fits(
 @pytest.mark.parametrize(
     ("path", "token_key", "selector"),
     [
-        ("/library", "analyst_token", "#lib-search"),
+        ("/_legacy/library", "analyst_token", "#lib-search"),
         ("/_legacy/semantic-layer", "analyst_token", "#sl-search"),
     ],
     ids=["toolbar-search", "semantic-layer-search"],
@@ -480,7 +480,7 @@ def test_library_group_band_pins_below_the_phone_top_bar(open_page, seeded_app):
         )
         assert created.status_code == 201, created.text
 
-    page = open_page("/library", {"width": 375, "height": 500}, token)
+    page = open_page("/_legacy/library", {"width": 375, "height": 500}, token)
     page.wait_for_selector(".lib-band")
     page.wait_for_load_state("networkidle")
     band_top = page.evaluate("document.querySelector('.lib-band').getBoundingClientRect().top + window.scrollY")

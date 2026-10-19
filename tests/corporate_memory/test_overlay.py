@@ -13,7 +13,7 @@ T = datetime(2026, 10, 9, tzinfo=UTC)
 def _item(item_id, statement, revision=1, domains=("d1",)):
     return {
         "id": item_id, "status": "active", "revision": revision, "title": item_id, "statement": statement,
-        "entities": [], "audience": "all", "domain_ids": list(domains), "updated_at": T, "proposal_id": None,
+        "entities": [], "scope": "all", "domain_ids": list(domains), "updated_at": T, "proposal_id": None,
     }
 
 
@@ -21,7 +21,7 @@ def _proposal(action, statement="", target=None, losers=(), pid="prop_1", suppor
     return {
         "id": pid, "target_kind": "memory", "action": action, "target_id": target, "status": "evaluating",
         "subject": "bench", "support_distinct_users": support, "created_at": T,
-        "payload": {"title": "Bench", "statement": statement, "domain_ids": ["d1"], "audience": "all",
+        "payload": {"title": "Bench", "statement": statement, "domain_ids": ["d1"], "scope": "all",
                     "conflict_item_ids": list(losers)},
     }
 

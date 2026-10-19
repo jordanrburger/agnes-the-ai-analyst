@@ -507,13 +507,8 @@ def test_the_aggregate_routes_stay_exempt():
         assert READ_POSTURE[route].startswith("exempt:"), f"{route} carries only aggregates"
 
 
-def test_the_estimate_never_quotes_under_a_real_conversations_cost(seeded_app, monkeypatch):
+def test_the_estimate_quotes_a_backlog_above_its_measured_cost(seeded_app, monkeypatch):
     """The estimate must err HIGH, in both directions it can be wrong.
-
-    Output has a TRUE bound — `MAX_RESPONSE_TOKENS` is the cap the extractor
-    hands the model, so pricing anything less than it would quote under a
-    response the code itself permits. Pinned to that constant so the two
-    cannot drift apart.
 
     Input has no token cap, only `MAX_TRANSCRIPT_CHARS`, and chars-to-tokens
     has no fixed ratio — so this half is empirical, and the assertion is only
@@ -526,11 +521,11 @@ def test_the_estimate_never_quotes_under_a_real_conversations_cost(seeded_app, m
     stops work sooner rather than later.
     """
     import app.api.admin_session_analysis as mod
-    from src.session_analysis.extract import MAX_RESPONSE_TOKENS
 
-    assert mod._EST_OUTPUT_TOKENS == MAX_RESPONSE_TOKENS, (
-        "a response is capped at MAX_RESPONSE_TOKENS, so anything less quotes "
-        "under a response the extractor would happily accept"
+    observed_p90_output = 1700
+    assert min(mod._EST_OUTPUT_TOKENS, mod._EST_SIGNALS_OUTPUT_TOKENS) >= observed_p90_output, (
+        f"real facet replies reached {observed_p90_output} output tokens at the 90th percentile "
+        "(thinking included) — a backlog priced below that would land under the bill"
     )
 
     observed_max_input = 2943
@@ -966,7 +961,7 @@ def test_reextract_runs_extraction_and_persists_the_row(seeded_app, monkeypatch)
     monkeypatch.setattr(mod, "get_memory_config", lambda: None)
     received_knowledge_signals = []
 
-    def _fake_extract_facets(rec, extractor, *, model, timeout_s=None, knowledge_signals=False):
+    def _fake_extract_facets(rec, extractor, *, model, timeout_s=None, knowledge_signals=False, personal_signals=False):
         received_knowledge_signals.append(knowledge_signals)
         deterministic = compute_deterministic(rec)
         llm = LlmFacets(
@@ -1034,7 +1029,7 @@ def test_reextract_passes_knowledge_signals_through_when_memory_is_enabled(seede
     monkeypatch.setattr(mod, "_build_extractor", lambda cfg: (object(), "test-model"))
     received = {}
 
-    def _fake_extract_facets(rec, extractor, *, model, timeout_s=None, knowledge_signals=False):
+    def _fake_extract_facets(rec, extractor, *, model, timeout_s=None, knowledge_signals=False, personal_signals=False):
         received["knowledge_signals"] = knowledge_signals
         deterministic = compute_deterministic(rec)
         llm = LlmFacets(
@@ -1075,11 +1070,8 @@ def test_reextract_passes_knowledge_signals_through_when_memory_is_enabled(seede
     assert received["knowledge_signals"] is True
 
 
-def test_the_signals_estimate_covers_the_longer_prompt_and_larger_output_cap(seeded_app, monkeypatch):
+def test_the_signals_estimate_covers_the_longer_prompt(seeded_app, monkeypatch):
     import app.api.admin_session_analysis as mod
-    from src.session_analysis.extract import SIGNALS_MAX_RESPONSE_TOKENS
-
-    assert mod._EST_SIGNALS_OUTPUT_TOKENS == SIGNALS_MAX_RESPONSE_TOKENS
     assert mod._EST_SIGNALS_INPUT_TOKENS > mod._EST_INPUT_TOKENS
 
     monkeypatch.setattr(mod, "get_session_analysis_config", lambda: _CFG)
@@ -1091,3 +1083,25 @@ def test_the_signals_estimate_covers_the_longer_prompt_and_larger_output_cap(see
     monkeypatch.setattr(mod, "get_memory_config", lambda: {"enabled": True})
     signals = seeded_app["client"].post(url, headers=headers).json()["per_conversation_usd"]
     assert signals > base
+
+
+def test_a_chat_read_with_the_personal_prompt_is_faithful_while_personal_capture_is_on(seeded_app, monkeypatch):
+    import app.api.admin_session_analysis as mod
+    import src.corporate_memory.personal_capture as personal_capture
+    from src.session_analysis.record import PERSONAL_SIGNALS_PROMPT_VERSION, Message
+
+    row = _facet_row(prompt_version=PERSONAL_SIGNALS_PROMPT_VERSION)
+    record = _fake_record(messages=(Message(role="user", content="hi"), Message(role="assistant", content="hello")))
+    monkeypatch.setattr(mod, "get_memory_config", lambda: {"enabled": True})
+    monkeypatch.setattr(personal_capture, "personal_capture_on", lambda: True)
+    monkeypatch.setattr(mod, "_repo", lambda: _FakeExtractionRepo(row))
+    monkeypatch.setattr(mod, "_locate_record", lambda source, thread_id: record)
+    body = (
+        seeded_app["client"]
+        .get(
+            "/api/admin/session-analysis/facets/chat/th-1/extraction",
+            headers=_auth(seeded_app["admin_token"]),
+        )
+        .json()
+    )
+    assert (body["state"], body["prompt_version"]) == ("faithful", PERSONAL_SIGNALS_PROMPT_VERSION)

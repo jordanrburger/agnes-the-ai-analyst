@@ -1,6 +1,7 @@
 import Foundation
 import XCTest
 
+@testable import AgnesCore
 @testable import AgnesDesktop
 
 /// The Library workspace-change guard, applied to the Chats page: a pin, rename, archive or delete

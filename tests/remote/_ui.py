@@ -58,7 +58,7 @@ PAGES: tuple[tuple[str, str, str], ...] = (
     ("chat", "/chat", ANALYST),
     ("agents", "/agents", ANALYST),
     ("agent_builder", "/agents?open={agent_id}", ANALYST),
-    ("profile", "/me/profile", ANALYST),
+    ("profile", "/settings/profile", ANALYST),
     ("whats_new", "/whats-new", ANALYST),
     ("admin_users", "/admin/users", ADMIN),
     ("admin_server_config", "/admin/server-config", ADMIN),

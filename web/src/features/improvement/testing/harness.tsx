@@ -63,7 +63,11 @@ export function renderAt(
     csrf_token: 'csrf-test',
     instance: { name: 'Acme Analyst', brand: 'Agnes' },
     route: path,
-    routes: [{ path: new URL(path, 'http://localhost').pathname, spa: true }],
+    routes: [
+      { path: new URL(path, 'http://localhost').pathname, spa: true },
+      { path: '/admin/improvement', spa: true },
+      { path: '/admin/improvement/{rest:path}', spa: true },
+    ],
   }
   const router = createAppRouter(bootstrap, api, createMemoryHistory({ initialEntries: [path] }))
   render(
@@ -94,6 +98,7 @@ export function proposal(overrides: Record<string, unknown> = {}) {
     subject: 'bench',
     title: 'Bench',
     statement: 'Bench is is_bench',
+    scope: 'all',
     audience: 'all',
     audience_hint: null,
     domain_ids: ['md_finance'],
@@ -131,6 +136,7 @@ export function item(overrides: Record<string, unknown> = {}) {
     title: 'Bench',
     statement: 'Bench is the is_bench flag',
     entities: [],
+    scope: 'all',
     audience: 'all',
     domain_ids: ['md_finance'],
     shared_with: {

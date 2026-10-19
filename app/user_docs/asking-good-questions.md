@@ -54,10 +54,15 @@ lists:
 - the **artifacts** it read (if your instance has Artifacts turned on),
   shown by title with the version read and, for a live-data query, when
   its data was last computed — see
-  [Artifacts in a conversation](/documentation/chats#artifacts-in-a-conversation).
+  [Artifacts in a conversation](/documentation/chats#artifacts-in-a-conversation),
+- the **corporate-memory items** it relied on, shown by title, whether it
+  searched for them or already had them when the conversation started. An
+  item appears only if it was given to this conversation and you can still
+  see it.
 
 Each source is a chip you can click — a table opens its page, a metric or
-term opens it in Definitions, an artifact opens the published page.
+term opens it in Definitions, an artifact opens the published page. A
+corporate-memory item's chip only names the item; it does not open anything.
 {{ brand }} checks each listed source against
 what it actually ran during that answer: a source that nothing in the answer
 touched is marked with a warning as unverified. An answer that shows a figure

@@ -53,6 +53,7 @@ from starlette.requests import Request
 from starlette.responses import Response
 from starlette.types import ASGIApp, Receive, Scope, Send
 
+from app.api.mcp.client_name_capture import McpClientNameCapture
 from app.api.mcp.foundation_tools import MCP_MAX_REQUEST_BODY_SIZE, SERVER_INSTRUCTIONS, register_foundation_tools
 from app.auth.mcp_oauth import AgnesMCPOAuthProvider
 from app.auth.public_url import (
@@ -723,7 +724,7 @@ def _make_streamable_app() -> ASGIApp:
     # so VS Code native MCP proceeds with Dynamic Client Registration.
     patched = _PatchPublicClientDiscoveryMiddleware(wrapped)
     patched.state = inner.state  # type: ignore[attr-defined]
-    return patched
+    return McpClientNameCapture(patched)
 
 
 def _caller_graph_disabled() -> bool:

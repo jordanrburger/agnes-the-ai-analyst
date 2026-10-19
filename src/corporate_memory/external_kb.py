@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from src.corporate_memory.scope import MemoryReader
+
 import json
 import logging
 from collections.abc import Callable
@@ -93,8 +95,7 @@ def _supersede(source: str, thread_id: str, statement: str) -> int:
 
     closed = 0
     for proposal_id in improvement_proposals_repo().open_withdrawal_proposals(
-        source=source, thread_id=thread_id, created_by=IMPROVEMENT_AGENT_ACTOR, statement=statement
-    ):
+        source=source, thread_id=thread_id, created_by=IMPROVEMENT_AGENT_ACTOR, statement=statement, reader=MemoryReader.organisation()):
         try:
             decide(proposal_id, decision="reject", actor_id=None, note=SUPERSEDED_NOTE)
         except ReviewError as exc:
@@ -107,7 +108,7 @@ def _supersede(source: str, thread_id: str, statement: str) -> int:
 def _withdraw(signals: Any, source: str, connection_id: str, gone: set[str], result: dict[str, Any]) -> None:
     newly = signals.withdraw_external(source=source, source_ref=connection_id, external_ids=gone)
     result["withdrawn"] = len(newly)
-    still = signals.withdrawn_external(source=source, source_ref=connection_id)
+    still = signals.withdrawn_external(source=source, source_ref=connection_id, reader=MemoryReader.organisation())
     pending = list({row["id"]: row for row in (*newly, *still)}.values())
     if not pending:
         return
@@ -124,7 +125,7 @@ def _count(result: dict[str, Any], outcome: dict[str, Any]) -> None:
 def _withdraw_old_text(
     signals: Any, source: str, connection_id: str, external_id: str, statement: str, result: dict[str, Any]
 ) -> None:
-    stored = signals.get_external(source=source, source_ref=connection_id, external_id=external_id)
+    stored = signals.get_external(source=source, source_ref=connection_id, external_id=external_id, reader=MemoryReader.organisation())
     if stored is None or stored["withdrawn_at"] is not None:
         return
     if normalise_statement(stored["statement"]) == normalise_statement(statement):
@@ -158,7 +159,7 @@ def sync_kai_memory(connection_id: str, *, client_factory: Callable[[str, str], 
     result["unreadable_ids"] = list(read.unreadable_ids)
     result["schema_missing"] = read.schema_missing
     previously_withdrawn = {
-        row["external_id"] for row in signals.withdrawn_external(source=KAI_MEMORY_SOURCE, source_ref=connection_id)
+        row["external_id"] for row in signals.withdrawn_external(source=KAI_MEMORY_SOURCE, source_ref=connection_id, reader=MemoryReader.organisation())
     }
     for note in read.notes:
         prepared = prepare_statement(note.content)
@@ -186,7 +187,7 @@ def sync_kai_memory(connection_id: str, *, client_factory: Callable[[str, str], 
 
     if read.listed > 0:
         gone = (
-            signals.external_ids(source=KAI_MEMORY_SOURCE, source_ref=connection_id)
+            signals.external_ids(source=KAI_MEMORY_SOURCE, source_ref=connection_id, reader=MemoryReader.organisation())
             - {note.uuid for note in read.notes}
             - set(read.unreadable_ids)
         )

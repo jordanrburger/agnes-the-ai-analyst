@@ -178,6 +178,11 @@ Notes:
   so the engine used its own default, `claude-opus-4-6`.
 - Every phase resumes: `download`, `ingest`, `answer`, `judge`, `diagnose` and `report` each skip work already on
   disk.
+- A provider refusal stops the run: a workspace usage limit, an exhausted credit balance or budget, or an
+  authentication or permission refusal, from the harness's own calls or from the instance broker. The harness keeps
+  what is on disk, writes the report, prints the resume command and exits with code 4.
+- `judge` and `all` check for `nltk` before anything else and exit with the install command when it is missing.
+- An arm with an errored answer or judge verdict reports `incomplete (k of n errored)`, never an accuracy.
 - `--tier regression` runs the milestone tier instead; its time and cost are below.
 - `--arms a1,b1` runs a subset.
 - `--pool-size` sets how many notebooks are ingested in parallel (default 2).
@@ -268,7 +273,7 @@ Review policies (`--policy`):
 |---|---|---|
 | `scripted-oracle` | `approval_policy: review`, checks off | approves a proposal whose statement states a current lesson, once per lesson, setting its domains to the lesson's audience; rejects the rest |
 | `approve-all` | `approval_policy: review`, checks off | approves every proposal that is not a `retire` or `resolve_conflict`, unedited |
-| `auto` | `approval_policy: auto`, `min_distinct_users: 1`, `check_runs_per_arm: 1`, a $20 check budget | decides nothing; runs the memory-check job the way the scheduler would, until no proposal is left drafted or evaluating, two ticks make no progress, or `--check-timeout-s` passes |
+| `auto` | `approval_policy: auto`, `min_distinct_users: 1`, the product's default `check_runs_per_arm` (3), a $20 check budget | decides nothing; runs the memory-check job the way the scheduler would, until no proposal is left drafted or evaluating, two ticks make no progress, or `--check-timeout-s` passes |
 
 The answers' model is the engine's: `stack.sh up --engine-model` sets and records it, and the runner refuses to start
 without a recorded model or when `--answer-model` names another. After each batch of answers, once the broker's
@@ -289,10 +294,10 @@ Time and cost, measured on 2026-10-11 and 2026-10-12 on an M-series MacBook, `re
 | Run | Wall time | Spend |
 |---|---|---|
 | `scripted-oracle`, all three arms | 62 min | $27.24: A0 and A1 answers $15.00 (36 questions each), M3 answers $11.17 (58 questions), judges $0.87, ingest $0.19 |
-| `auto`, M3 only, A0 and A1 reused | 53 min | $27.13: memory checks and the improvement agent $13.56, M3 answers $13.80, judges $0.41, session analysis $0.09 |
+| `auto`, M3 only, A0 and A1 reused, one run per arm | 53 min | $27.13: memory checks and the improvement agent $13.56, M3 answers $13.80, judges $0.41, session analysis $0.09 |
 | ingest and review alone, no questions | 35 min | $0.35 |
 
-An answer costs about $0.15–0.30, and memory checks about $0.60 per proposal. About 4 minutes of every run are provisioning, which signs in 25 people one by
+An answer costs about $0.15–0.30, and memory checks about $0.60 per proposal at one run per arm; the product default of three runs per arm costs about three times that, which can exceed the $20 check budget on the regression tier. About 4 minutes of every run are provisioning, which signs in 25 people one by
 one, and `auto` adds two to three minutes of memory checks per proposal.
 
 ## Tear down

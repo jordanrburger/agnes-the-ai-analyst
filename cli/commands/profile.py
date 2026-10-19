@@ -400,7 +400,7 @@ def remove_command(
     else:
         typer.echo(
             "Server-side token not revoked (offline, or already gone). If it is still listed, revoke it at "
-            f"{display(str(server).rstrip('/'))}/me/profile."
+            f"{display(str(server).rstrip('/'))}/settings/api."
         )
     for row in global_layer:
         typer.echo(f"  {row['stage']:<12} {row['status']:<10} {display(row['detail'])}")

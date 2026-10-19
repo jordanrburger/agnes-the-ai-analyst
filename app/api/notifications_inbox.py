@@ -11,6 +11,7 @@ from pydantic import BaseModel
 from app.auth.dependencies import require_session_or_user_pat
 from app.middleware.frame_embedding import frame_url_for
 from app.notifications import NEEDS_YOU_KINDS, inbox_reason, needs_you
+from app.services.admin_queue_notify import ROLLED_UP_QUEUE_KEYS
 
 Section = Literal["needs_you", "updates"]
 
@@ -163,7 +164,7 @@ def unread_count(user: dict = Depends(_caller), repo: Any = Depends(_repo)) -> U
     of those arrived or came back since you last called ``POST /seen``. ``updates_unread`` counts unread
     items that ask nothing of you.
     """
-    counts = repo.counts(user["id"], sorted(NEEDS_YOU_KINDS))
+    counts = repo.counts(user["id"], sorted(NEEDS_YOU_KINDS), sorted(ROLLED_UP_QUEUE_KEYS))
     return UnreadCount(
         count=counts["unread"],
         needs_you=counts["needs_you"],
@@ -228,7 +229,9 @@ def delete_notification(notification_id: str, user: dict = Depends(_caller), rep
     if outcome == "not_found":
         raise HTTPException(status_code=404, detail="notification_not_found")
     if outcome == "needs_you":
-        raise HTTPException(status_code=409, detail="This still needs you, so it cannot be deleted until it is handled.")
+        raise HTTPException(
+            status_code=409, detail="This still needs you, so it cannot be deleted until it is handled."
+        )
     return Response(status_code=204)
 
 

@@ -36,8 +36,7 @@ from src.session_analysis.record import (
 )
 from src.session_analysis.signals import PERSONAL_KIND, KnowledgeSignalRef, parse_knowledge_signals
 
-MAX_RESPONSE_TOKENS = 800
-SIGNALS_MAX_RESPONSE_TOKENS = 1200
+MAX_RESPONSE_TOKENS = 4800
 
 
 class FacetExtractionError(RuntimeError):
@@ -219,6 +218,7 @@ def extract_facets(
     model: str,
     timeout_s: float | None = None,
     knowledge_signals: bool = False,
+    personal_signals: bool = False,
 ) -> Facets:
     """Deterministic facets, then one LLM call, then reconciliation.
 
@@ -248,10 +248,10 @@ def extract_facets(
         ):
             payload = extractor.extract_json(
                 prompt=prompt,
-                max_tokens=SIGNALS_MAX_RESPONSE_TOKENS if knowledge_signals else MAX_RESPONSE_TOKENS,
-                json_schema=facet_schema(knowledge_signals=knowledge_signals),
+                max_tokens=MAX_RESPONSE_TOKENS,
+                json_schema=facet_schema(knowledge_signals=knowledge_signals, personal_signals=personal_signals),
                 schema_name="conversation_facets",
-                system=system_prompt(knowledge_signals=knowledge_signals),
+                system=system_prompt(knowledge_signals=knowledge_signals, personal_signals=personal_signals),
                 timeout_s=timeout_s,
             )
     except LLMError as exc:
@@ -270,7 +270,7 @@ def extract_facets(
         reconciled=reconcile(record, deterministic, llm),
         model=model,
         extracted_at=datetime.now(UTC),
-        prompt_version=facets_prompt_version(knowledge_signals=knowledge_signals),
+        prompt_version=facets_prompt_version(knowledge_signals=knowledge_signals, personal_signals=personal_signals),
         knowledge_signals=(
             parse_knowledge_signals(payload.get("knowledge_signals"), message_count=len(record.messages))
             if knowledge_signals

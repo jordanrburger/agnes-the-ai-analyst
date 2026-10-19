@@ -1,3 +1,4 @@
+import AgnesCore
 import SwiftUI
 
 struct AgentMarkdownView: View {
@@ -39,7 +40,7 @@ struct AgentMarkdownView: View {
         ForEach(Array(items.enumerated()), id: \.offset) { index, item in
           HStack(alignment: .firstTextBaseline, spacing: 8) {
             Text(listMarker(ordered: ordered, item: item, fallbackIndex: index))
-              .font(AgnesTheme.monoFont(size: 13, relativeTo: .body))
+              .font(AgnesTheme.monoFont(size: 13))
               .foregroundStyle(AgnesTheme.textMuted)
               .frame(width: ordered ? 28 : 14, alignment: .trailing)
             AgentInlineMarkdownText(source: item.text)
@@ -89,8 +90,13 @@ private struct AgentInlineMarkdownText: View {
   let source: String
 
   var body: some View {
-    Text(AgentInlineMarkdown.attributedString(for: source))
-      .tint(AgnesTheme.action)
+    ChatInlineIcons.segments(source).reduce(Text(verbatim: "")) { text, segment in
+      switch segment {
+      case .text(let part): text + Text(AgentInlineMarkdown.attributedString(for: part))
+      case .icon(let symbol): text + Text(Image(systemName: symbol)).foregroundColor(AgnesTheme.action)
+      }
+    }
+    .tint(AgnesTheme.action)
   }
 }
 
@@ -109,7 +115,7 @@ private struct AgentMarkdownCodeBlock: View {
       }
       ScrollView(.horizontal) {
         Text(content)
-          .font(AgnesTheme.monoFont(size: 12.5, relativeTo: .footnote))
+          .font(AgnesTheme.monoFont(size: 12.5))
           .foregroundStyle(AgnesTheme.text)
           .fixedSize(horizontal: true, vertical: false)
           .padding(11)

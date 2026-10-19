@@ -43,10 +43,13 @@ work — that is worse than not having the flag.
 | `agnes artifact follow list\|settings` and `agnes artifact events` | follows, the personal agent settings and the event feed are per-user server app-state, never pulled locally; text output ends with `source: server`. |
 | `agnes docs list` | the user documentation ships inside the server image (`app/user_docs/`) and is filtered by which features that instance has on; there is no local copy. Output ends with `source: server`. |
 | `agnes changelog` | the product changelog is the server's own shipped `CHANGELOG.md` + pending fragments, never pulled locally; output ends with `source: server`. |
-| `agnes notifications list` | the notification inbox is per-user server app-state, never pulled locally; output ends with `source: server`. |
+| `agnes notifications list\|count` | the notification inbox is per-user server app-state, never pulled locally; output ends with `source: server`. |
+| `agnes chat conversations` | agent conversations, their topics and read marks are per-user server app-state, never pulled locally; output ends with `source: server`. |
 | `agnes wallet discover` | the x402 discovery catalog is mirrored into server app-state on a schedule and searched there, never pulled locally; output names the server searched and the snapshot's refresh time, warns on stderr when the snapshot is stale, and ends with `source: server`. |
 | `agnes admin wallet catalog status\|refresh` | the catalog copy and its sync state are server app-state and the refresh is a server job; `status` ends with `source: server`. |
+| `agnes admin memory questions show` | open knowledge questions, their history and their paraphrase groups are corporate memory app-state on the server, never pulled locally; text output ends with `source: server`. |
 | `agnes admin kai e2b-key status` | the key's presence lives in the server's secrets vault and the domain in its config overlay, never pulled locally; output ends with `source: server`. |
+| `agnes admin product-events status\|export` | the product-event outbox, its delivery state and the presence of the receiver's credentials are server app-state, never pulled locally; `status` output ends with `source: server`. |
 | `agnes admin wallet overview\|purchases\|purchase\|reconciliation\|ledger\|exposure\|mandates\|mandate show\|funding-users\|people\|agents\|allowance list\|merchants\|trend\|top\|notice show\|notice-settings` | Agent Wallet records, ledger and controls are server app-state, never pulled locally; text output ends with `source: server`. |
 
 Reference implementations: `cli/commands/query.py` (`--scope auto` with

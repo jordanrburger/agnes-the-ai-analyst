@@ -157,3 +157,47 @@ def notifications_delete(
         typer.echo(f"Deleted {data.get('deleted', 0)} read update(s).")
     else:
         typer.echo("Deleted.")
+
+
+@notifications_app.command("count")
+def notifications_count(
+    json: bool = typer.Option(False, "--json", help="Emit {count, needs_you, needs_you_new, updates_unread, source}"),
+) -> None:
+    """What the bell counts: work waiting on you, how much of it is new, and unread updates.
+
+    ``count`` is every unread notification still waiting to be handled;
+    ``needs_you`` is the work still waiting on you, read or not, and
+    ``needs_you_new`` how much of it arrived or came back since you last ran
+    ``agnes notifications seen``; ``updates_unread`` counts unread items that
+    ask nothing of you. Server-only: the inbox is server app-state and is
+    never pulled locally.
+    """
+    resp = api_get("/api/notifications/unread-count")
+    if resp.status_code != 200:
+        _fail(resp)
+    data = resp.json()
+    if json:
+        typer.echo(json_lib.dumps({**data, "source": "server"}, indent=2))
+        return
+    typer.echo(f"Needs you: {data.get('needs_you', 0)} ({data.get('needs_you_new', 0)} new)")
+    typer.echo(f"Unread updates: {data.get('updates_unread', 0)}")
+    typer.echo(f"Unread in total: {data.get('count', 0)}")
+    typer.echo("source: server")
+
+
+@notifications_app.command("seen")
+def notifications_seen(
+    json: bool = typer.Option(False, "--json", help="Emit {seen: true}"),
+) -> None:
+    """Record that you have just looked at your Inbox.
+
+    Only the "new" count moves: nothing is marked read and nothing is
+    handled, so work that waits on you keeps waiting until it is done.
+    """
+    resp = api_post("/api/notifications/seen")
+    if resp.status_code not in (200, 204):
+        _fail(resp)
+    if json:
+        typer.echo(json_lib.dumps({"seen": True}, indent=2))
+    else:
+        typer.echo("Inbox marked as seen. Nothing was marked read or handled.")

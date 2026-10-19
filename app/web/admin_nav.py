@@ -874,6 +874,16 @@ def attention_counts(signals: Iterable[tuple[str, int]]) -> dict[str, int]:
     return counts
 
 
+def attention_hints(signals: Iterable[tuple[str, str]]) -> dict[str, str]:
+    parts: dict[str, list[str]] = {}
+    for path, phrase in signals:
+        for key in (resolve_active_href(path), resolve_active_section_key(path)):
+            if key:
+                slot = key if key.startswith("/") else "section:" + key
+                parts.setdefault(slot, []).append(phrase)
+    return {key: ", ".join(phrases) + " waiting" for key, phrases in parts.items()}
+
+
 def resolve_home_active(path: str) -> bool:
     """Whether the sidebar's first row (``ADMIN_NAV_HOME``) is the active one.
 

@@ -1,7 +1,8 @@
-import { Button, DropdownMenu, SearchInput, ToggleGroup } from '@keboola/design'
-import { ChevronDown, LayoutGrid, Menu } from '@keboola/design/icons'
-import { useState, type ReactNode } from 'react'
-import { applyFacets, appliedCount, countText, type FacetSelection } from './facets'
+import { Button, DropdownMenu, SearchInput, TooltipProvider } from '@keboola/design'
+import { ChevronDown } from '@keboola/design/icons'
+import { Fragment, useEffect, useId, useRef, useState, type ReactNode, type RefObject } from 'react'
+import { useElementWidth } from './useElementWidth'
+import { appliedCount, type Facet, type FacetSelection } from './facets'
 import {
   mergeFacets,
   SharedToolbarProvider,
@@ -10,25 +11,43 @@ import {
 } from './sharedToolbar'
 import { FacetChipRow, FacetMenuControl, type ListFacets } from './facetBar'
 import { useFacetMenu } from './FacetFilter'
+import type { CardContext, Column, IndexBodyProps, IndexResultsProps, IndexView } from './IndexBody'
+import type { IndexDisplay } from './indexDisplay'
+import { IndexLayoutContext } from './indexLayout'
+import { computeSingle, isServerSearch, SingleList } from './indexSingle'
 import {
-  IndexBody,
-  IndexResults,
-  type IndexBodyProps,
-  type IndexResultsProps,
-  type IndexView,
-} from './IndexBody'
+  focusActiveTab,
+  IndexViewTabs,
+  viewsHeading,
+  type IndexViewsModel,
+  type ViewEditor,
+} from './indexViews'
 import { usePaneHost } from './PaneHost'
-import { PageHeader, type PageHeaderProps } from './PageHeader'
 import { matchesAllTerms } from './quickFilter'
-import type { ViewState } from './StateView'
+import { PageHeader, type PageHeaderProps } from './PageHeader'
+import { SidePanel, type SidePanelBar } from './SidePanel'
+import { withSideNav } from './SideNavPage'
+import type { StateMessage } from './StateView'
 import { FlatBody, FlatDisplay, isKindGrouping, orderingCompare, type FlatList } from './sharedFlat'
 import { useNarrow } from './useNarrow'
+
+export interface IndexMore {
+  busy: boolean
+  auto?: boolean
+  error?: boolean
+  onLoad: () => void
+}
 
 export interface QueryLike<T> {
   data?: T
   isPending: boolean
   isError: boolean
   error?: unknown
+  total?: number
+  truncated?: boolean
+  more?: IndexMore
+  narrowed?: boolean
+  stale?: boolean
 }
 
 interface IndexSearchBase {
@@ -36,6 +55,7 @@ interface IndexSearchBase {
   placeholder?: string
   value: string
   onChange: (v: string) => void
+  onClear?: () => void
 }
 
 export interface IndexSearchLocal<T> extends IndexSearchBase {
@@ -56,7 +76,14 @@ export function searchRows<T>(rows: T[], search: IndexSearch<T> | undefined): T[
   return rows.filter((row) => matchesAllTerms(searchText(row), value))
 }
 
-export type PageAction = { label: string; hint?: string } & (
+export type IndexServerSearch = IndexSearchServer
+
+export type IndexHeader = Omit<PageHeaderProps, 'title' | 'count'> & {
+  title?: string
+  count?: ReactNode | 'auto'
+}
+
+export type PageAction = { label: string; hint?: string; group?: string; icon?: ReactNode } & (
   { onClick: () => void } | { href: string }
 )
 
@@ -70,27 +97,55 @@ export interface SharedToolbar {
   flat?: FlatList<unknown>
 }
 
-interface IndexPageBase {
-  header: PageHeaderProps
+export interface IndexAside {
+  open: boolean
+  label: string
+  onClose: () => void
+  content: ReactNode
+  title: string
+  subtitle?: ReactNode
+  lead?: ReactNode
+  footer?: ReactNode
+  bar?: SidePanelBar
+  bare?: boolean
+  focusKey?: string | null
+  holdFocus?: boolean
+}
+
+export interface IndexAsideLegacy {
+  open: boolean
+  label: string
+  docked: ReactNode
+  panel: ReactNode
+  onDockedChange?: (docked: boolean) => void
+}
+
+export interface IndexPageBase {
+  header: IndexHeader
   /** The section's tab strip (`SectionTabs`), fed by `sectionTabsFor(bootstrap,
       path)` — rendered directly after the header, exactly as `_admin_tabs.html`
       sits under the Jinja twin's hero. Omitted (not merely empty) on a page
       below its section's lenses, e.g. a detail page. */
   tabs?: ReactNode
   views?: ReactNode
+  viewsModel?: IndexViewsModel
   primaryAction?: PrimaryAction
   secondaryAction?: PageAction
+  narrowQuery?: string
   intro?: ReactNode
   /** A page-level strip above the list(s) — e.g. a `Note` warning. */
   notice?: ReactNode
+  aside?: IndexAside | IndexAsideLegacy
+  nav?: ReactNode
   children?: ReactNode // dialogs (ConfirmAction, the page's edit dialog) and toasts
 }
 
 /** Offers a Table / Cards switch in the toolbar. `card` renders one record's
     content; the row actions render in the card's footer, so a page supplies
-    one `rowActions` for both views. */
+    one `rowActions` for both views. A card that declares `(row, { actions })`
+    receives quiet row actions instead and places them itself. */
 export interface IndexCards<T> {
-  card: (row: T) => ReactNode
+  card: (row: T, context: CardContext) => ReactNode
   /** Remembers the viewer's choice in this browser (per page); a missing or
       blocked `localStorage` just falls back to `defaultView`. */
   storageKey?: string
@@ -102,16 +157,45 @@ export interface IndexCards<T> {
   onViewChange?: (view: IndexView) => void
 }
 
+type IndexBodyMessages<T> = Omit<IndexBodyProps<T>['messages'], 'empty' | 'nothingFound'> & {
+  empty: ReactNode | StateMessage
+  nothingFound?: ReactNode | StateMessage
+  nothingFoundExtra?: ReactNode
+  emptyBlock?: ReactNode
+}
+
+export type IndexListBody<T> = Omit<
+  IndexBodyProps<T>,
+  'rows' | 'state' | 'view' | 'card' | 'messages' | 'columns'
+> & {
+  columns: Column<T>[] | ((shown: T[]) => Column<T>[])
+  messages: IndexBodyMessages<T>
+  results?: never
+}
+
+export type IndexResultsBody<T> = Omit<IndexResultsProps<T>, 'onClear' | 'messages'> & {
+  messages: IndexBodyMessages<T>
+  groups?: never
+  columns?: never
+}
+
 export interface IndexPageSingle<T> {
   query: QueryLike<T[]>
-  search?: IndexSearch<T>
+  search?: IndexSearch<T> | IndexServerSearch
   filter?: ReactNode
-  facets?: ListFacets<T> & { noun?: string }
-  display?: ReactNode
+  facets?: ListFacets<T> & {
+    noun?: string
+    filtersLead?: string
+    relaxSkip?: (facet: Facet<T>) => boolean
+    onRelax?: (selection: FacetSelection) => void
+    onClearAll?: () => void
+  }
+  display?: ReactNode | IndexDisplay<T>
   cards?: IndexCards<T>
-  body:
-    | Omit<IndexBodyProps<T>, 'rows' | 'state' | 'view' | 'card' | 'onClear'>
-    | (Omit<IndexResultsProps<T>, 'onClear'> & { groups?: never })
+  renderStep?: number
+  chrome?: 'full' | 'none'
+  beforeBody?: ReactNode
+  body: IndexListBody<T> | IndexResultsBody<T>
   sections?: never
   sharedToolbar?: never
 }
@@ -128,22 +212,10 @@ export interface IndexPageSections {
   display?: never
   cards?: never
   body?: never
+  searchRef?: RefObject<HTMLInputElement | null>
 }
 
 export type IndexPageProps<T> = IndexPageBase & (IndexPageSingle<T> | IndexPageSections)
-
-function deriveState<T>(
-  query: QueryLike<T[]>,
-  rows: T[],
-  narrowed: boolean,
-  narrowedOnServer: boolean,
-): ViewState | 'ready' {
-  if (query.isPending) return 'loading'
-  if (query.isError) return 'failed'
-  if ((query.data ?? []).length === 0 && !narrowedOnServer) return 'empty'
-  if (narrowed && rows.length === 0) return 'nothing_found'
-  return 'ready'
-}
 
 function ActionButton({
   action,
@@ -168,7 +240,18 @@ function ActionButton({
   )
 }
 
+function menuRuns(menu: readonly PageAction[]) {
+  const runs: { group?: string; items: { item: PageAction; i: number }[] }[] = []
+  menu.forEach((item, i) => {
+    const last = runs[runs.length - 1]
+    if (last && last.group === item.group) last.items.push({ item, i })
+    else runs.push({ group: item.group, items: [{ item, i }] })
+  })
+  return runs
+}
+
 export function PrimaryActionButton({ action }: { action: PrimaryAction }) {
+  const menuId = useId()
   if (!('menu' in action)) return <ActionButton action={action} variant="primary" />
   return (
     <DropdownMenu>
@@ -178,20 +261,55 @@ export function PrimaryActionButton({ action }: { action: PrimaryAction }) {
           <ChevronDown aria-hidden size={16} />
         </Button>
       </DropdownMenu.Trigger>
-      <DropdownMenu.Content align="end">
-        {action.menu.map((item) =>
-          'href' in item ? (
-            <DropdownMenu.Item key={item.label} asChild>
-              <a href={item.href} title={item.hint}>
-                {item.label}
-              </a>
-            </DropdownMenu.Item>
-          ) : (
-            <DropdownMenu.Item key={item.label} title={item.hint} onSelect={item.onClick}>
-              {item.label}
-            </DropdownMenu.Item>
-          ),
-        )}
+      <DropdownMenu.Content align="end" className="page-action-menu">
+        {menuRuns(action.menu).map((run, r) => {
+          const items = run.items.map(({ item, i }) => {
+            const hintId = item.hint ? `${menuId}-hint-${i}` : undefined
+            const body = (
+              <>
+                {item.icon}
+                <span className="page-action-menu__text">
+                  <span>{item.label}</span>
+                  {item.hint && (
+                    <span className="page-action-menu__hint" aria-hidden id={hintId}>
+                      {item.hint}
+                    </span>
+                  )}
+                </span>
+              </>
+            )
+            return 'href' in item ? (
+              <DropdownMenu.Item
+                key={item.label}
+                asChild
+                className="page-action-menu__item"
+                aria-describedby={hintId}
+              >
+                <a href={item.href}>{body}</a>
+              </DropdownMenu.Item>
+            ) : (
+              <DropdownMenu.Item
+                key={item.label}
+                className="page-action-menu__item"
+                aria-describedby={hintId}
+                onSelect={item.onClick}
+              >
+                {body}
+              </DropdownMenu.Item>
+            )
+          })
+          if (run.group === undefined) return <Fragment key={`run-${r}`}>{items}</Fragment>
+          const labelId = `${menuId}-group-${r}`
+          return (
+            <Fragment key={`run-${r}`}>
+              {r > 0 && <DropdownMenu.Separator />}
+              <DropdownMenu.Group aria-labelledby={labelId}>
+                <DropdownMenu.Label id={labelId}>{run.group}</DropdownMenu.Label>
+                {items}
+              </DropdownMenu.Group>
+            </Fragment>
+          )
+        })}
       </DropdownMenu.Content>
     </DropdownMenu>
   )
@@ -248,41 +366,159 @@ function SharedToolbarRow({ toolbar }: { toolbar: SharedToolbar }) {
     or the ready rows. Sections mode stacks titled `IndexSection`s under one
     header, for pages that inventory more than one kind of thing. */
 export function IndexPage<T>(props: IndexPageProps<T>) {
-  const { header, tabs, views, primaryAction, secondaryAction, intro, notice, children } = props
+  const {
+    header,
+    tabs,
+    views,
+    viewsModel,
+    primaryAction,
+    secondaryAction,
+    narrowQuery,
+    intro,
+    notice,
+    aside,
+    nav,
+    children,
+  } = props
   const host = usePaneHost()
-  const primary =
-    header.primaryAction ??
-    (primaryAction ? <PrimaryActionButton action={primaryAction} /> : undefined)
-  return (
-    <>
-      <div className="index-page" data-in-pane={host ? '' : undefined}>
-        <PageHeader
-          {...header}
-          primaryAction={primary}
-          secondaryAction={
-            header.secondaryAction ??
-            (secondaryAction ? (
-              <ActionButton action={secondaryAction} variant="secondary" />
-            ) : undefined)
+  const narrow = useNarrow(narrowQuery)
+  const menu = useFacetMenu()
+  const searchRef = useRef<HTMLInputElement | null>(null)
+  const [editor, setEditor] = useState<ViewEditor>(null)
+  const [frame, setFrame] = useState<HTMLDivElement | null>(null)
+  const width = useElementWidth(frame)
+  const docked = Boolean(aside?.open) && !host && (frame === null || width >= ASIDE_DOCK_MIN)
+  const legacy = aside && 'docked' in aside ? aside : undefined
+  const onDockedChange = legacy?.onDockedChange
+  useEffect(() => {
+    onDockedChange?.(docked)
+  }, [docked, onDockedChange])
+  const single = 'sections' in props ? undefined : (props as IndexPageSingle<T>)
+  const model = single ? computeSingle(single) : undefined
+  const heading = viewsModel ? viewsHeading(viewsModel) : undefined
+  const title = header.title ?? heading?.title ?? ''
+  const lede = heading?.lede
+  const sectionsSearchRef = 'sections' in props ? (props as IndexPageSections).searchRef : undefined
+  const shortcuts = Boolean(
+    single && (viewsModel || (single.search && isServerSearch(single.search))),
+  )
+  const activeSearchRef = shortcuts ? searchRef : sectionsSearchRef
+  const v2 = aside && 'content' in aside ? aside : undefined
+  useAsideKeys({
+    docked: docked && v2 !== undefined,
+    onClose: v2?.onClose,
+    searchRef: activeSearchRef,
+    menu: shortcuts && single?.facets ? menu : undefined,
+  })
+  useFocusReturn(frame, Boolean(v2?.open), activeSearchRef)
+  const asideRef = useRef<HTMLElement | null>(null)
+  useAsideFocus(asideRef, docked && v2 !== undefined, v2?.focusKey, v2?.holdFocus === true)
+  const list = (
+    <div className="index-page" data-in-pane={host ? '' : undefined}>
+      <PageHeader
+        {...header}
+        title={title}
+        count={header.count === 'auto' ? model?.count : header.count}
+        subtitle={
+          header.subtitle ??
+          (lede ? (
+            <span className="index-lede" title={heading?.tooltip}>
+              {lede}
+            </span>
+          ) : undefined)
+        }
+        primaryAction={
+          header.primaryAction ??
+          (primaryAction && !editor ? <PrimaryActionButton action={primaryAction} /> : undefined)
+        }
+        secondaryAction={
+          header.secondaryAction ??
+          (secondaryAction ? (
+            <ActionButton action={secondaryAction} variant="secondary" />
+          ) : undefined)
+        }
+      />
+      {tabs}
+      {viewsModel ? <IndexViewTabs model={viewsModel} setEditor={setEditor} /> : views}
+      {host ? null : intro}
+      {notice}
+      {single ? (
+        <SingleList
+          single={single}
+          model={model!}
+          title={title}
+          viewsModel={viewsModel}
+          editor={editor}
+          setEditor={(next) => {
+            setEditor(next)
+            if (next === null) focusActiveTab()
+          }}
+          menu={menu}
+          searchRef={shortcuts ? searchRef : undefined}
+          pagePrimary={
+            header.primaryAction ??
+            (primaryAction ? <PrimaryActionButton action={primaryAction} /> : undefined)
           }
         />
-        {tabs}
-        {views}
-        {host ? null : intro}
-        {notice}
-        {/* The key, not its value: `sections={undefined}` (a page whose
-            sections are still loading) is sections mode, not a single list
-            with no query. */}
-        {'sections' in props ? (
+      ) : (
+        'sections' in props && (
           <SectionsBody sections={props.sections} toolbar={props.sharedToolbar} />
-        ) : (
-          <SingleList {...(props as IndexPageSingle<T>)} pagePrimary={primary} />
-        )}
-      </div>
-      {children}
-    </>
+        )
+      )}
+    </div>
+  )
+  const layout = { docked, narrow, compact: docked || narrow, width }
+  const panel = v2 && (
+    <SidePanel
+      docked={docked}
+      open={v2.open}
+      onOpenChange={(open) => {
+        if (!open) v2.onClose()
+      }}
+      title={v2.title}
+      subtitle={v2.subtitle}
+      lead={v2.lead}
+      footer={v2.footer}
+      bar={v2.bar}
+    >
+      {v2.content}
+    </SidePanel>
+  )
+  if (!aside)
+    return withSideNav(
+      nav,
+      <TooltipProvider>
+        <IndexLayoutContext.Provider value={layout}>
+          {list}
+          {children}
+        </IndexLayoutContext.Provider>
+      </TooltipProvider>,
+    )
+  return withSideNav(
+    nav,
+    <TooltipProvider>
+      <IndexLayoutContext.Provider value={layout}>
+        <div ref={setFrame} className={docked ? 'index-page-frame is-docked' : 'index-page-frame'}>
+          <div className="index-page-frame__list">{list}</div>
+          {docked && (
+            <aside
+              ref={asideRef}
+              className="index-page-frame__aside"
+              aria-label={aside.label}
+              tabIndex={v2 ? -1 : undefined}
+            >
+              {legacy ? legacy.docked : panel}
+            </aside>
+          )}
+        </div>
+        {!docked && aside.open && (legacy ? legacy.panel : panel)}
+        {children}
+      </IndexLayoutContext.Provider>
+    </TooltipProvider>,
   )
 }
+
+const ASIDE_DOCK_MIN = 1100
 
 function SectionsBody({ sections, toolbar }: { sections: ReactNode; toolbar?: SharedToolbar }) {
   if (!toolbar) return <>{sections}</>
@@ -303,164 +539,95 @@ function SectionsBody({ sections, toolbar }: { sections: ReactNode; toolbar?: Sh
   )
 }
 
-const VIEW_KEY_PREFIX = 'agnes.indexView:'
-
-function readView(storageKey: string | undefined, fallback: IndexView): IndexView {
-  if (!storageKey) return fallback
-  try {
-    const stored = window.localStorage.getItem(VIEW_KEY_PREFIX + storageKey)
-    return stored !== null && isView(stored) ? stored : fallback
-  } catch {
-    return fallback
-  }
+function isTyping(target: HTMLElement | null) {
+  return (
+    target?.isContentEditable === true ||
+    ['INPUT', 'TEXTAREA', 'SELECT'].includes(target?.tagName ?? '') ||
+    target?.closest('[role="menu"], [role="dialog"], [role="listbox"]') != null
+  )
 }
 
-function writeView(storageKey: string | undefined, view: IndexView) {
-  if (!storageKey) return
-  try {
-    window.localStorage.setItem(VIEW_KEY_PREFIX + storageKey, view)
-  } catch {
-    // A private window or blocked site data: the choice lasts this visit only.
-  }
-}
-
-// Icon-only, like the Library page's table/grid toggle (the same two glyphs):
-// the accessible name lives on each item, the title gives sighted users the
-// same words on hover.
-const VIEWS: { value: IndexView; label: string; icon: ReactNode }[] = [
-  { value: 'table', label: 'Table view', icon: <Menu aria-hidden size={16} /> },
-  { value: 'cards', label: 'Cards view', icon: <LayoutGrid aria-hidden size={16} /> },
+const OVERLAY_SELECTOR = [
+  '[role="dialog"]',
+  '[role="alertdialog"]',
+  '[role="menu"]',
+  '[role="listbox"]',
 ]
+  .map((role) => `${role}[data-state="open"]`)
+  .join(', ')
 
-const isView = (v: string): v is IndexView => VIEWS.some((option) => option.value === v)
-
-function ViewSwitch({ view, onChange }: { view: IndexView; onChange: (v: IndexView) => void }) {
-  return (
-    <ToggleGroup
-      type="single"
-      size="small"
-      className="index-view"
-      aria-label="View"
-      value={view}
-      // A single ToggleGroup reports "" when the active item is clicked again;
-      // one view is always shown, so that click keeps the current one.
-      onValueChange={(next) => {
-        if (isView(next)) onChange(next)
-      }}
-    >
-      {VIEWS.map((v) => (
-        <ToggleGroup.Item key={v.value} value={v.value} aria-label={v.label} title={v.label}>
-          {v.icon}
-        </ToggleGroup.Item>
-      ))}
-    </ToggleGroup>
-  )
+function useAsideKeys({
+  docked,
+  onClose,
+  searchRef,
+  menu,
+}: {
+  docked: boolean
+  onClose?: () => void
+  searchRef?: { current: HTMLInputElement | null }
+  menu?: { setOpen: (open: boolean) => void }
+}) {
+  const latest = useRef({ docked, onClose, searchRef, menu })
+  latest.current = { docked, onClose, searchRef, menu }
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      const { docked, onClose, searchRef, menu } = latest.current
+      if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey) return
+      if (isTyping(event.target as HTMLElement | null)) return
+      if (event.key === 'Escape' && docked && onClose) {
+        if (document.querySelector(OVERLAY_SELECTOR)) return
+        event.preventDefault()
+        onClose()
+        return
+      }
+      if (event.key === '/' && searchRef?.current) {
+        event.preventDefault()
+        searchRef.current.focus()
+        return
+      }
+      if ((event.key === 'f' || event.key === 'F') && menu) {
+        event.preventDefault()
+        menu.setOpen(true)
+      }
+    }
+    document.addEventListener('keydown', onKey)
+    return () => document.removeEventListener('keydown', onKey)
+  }, [])
 }
 
-function SingleList<T>({
-  query,
-  search,
-  filter,
-  facets,
-  display,
-  cards,
-  body,
-  pagePrimary,
-}: IndexPageSingle<T> & { pagePrimary?: ReactNode }) {
-  const host = usePaneHost()
-  const menu = useFacetMenu()
-  const narrow = useNarrow()
-  const [view, setView] = useState<IndexView>(() =>
-    cards
-      ? host
-        ? 'cards'
-        : cards.switchable === false
-          ? (cards.defaultView ?? 'table')
-          : readView(cards.storageKey, cards.defaultView ?? 'table')
-      : 'table',
-  )
-  const all = query.data ?? []
-  const term = search?.value ?? ''
-  const searched = searchRows(all, search)
-  const rows = facets ? applyFacets(searched, facets.list, facets.selection) : searched
-  const narrowed = term.trim() !== '' || (facets ? appliedCount(facets.selection) > 0 : false)
-  const state = deriveState(query, rows, narrowed, search?.server === true && term.trim() !== '')
-  const clear = () => {
-    if (search && term !== '') search.onChange('')
-    if (facets && appliedCount(facets.selection) > 0) facets.onChange({})
-  }
-  const showCards = !display && cards && cards.switchable !== false
-  const controlled = cards?.view !== undefined
-  const shownView = cards?.view ?? view
-  const chooseView = (next: IndexView) => {
-    if (!controlled) setView(next)
-    writeView(cards?.storageKey, next)
-    cards?.onViewChange?.(next)
-  }
-  return (
-    <>
-      {(search || filter || facets || display || showCards) && (
-        <div className="index-toolbar">
-          {search && (
-            <SearchInput
-              type="search"
-              sizing="medium"
-              className="index-toolbar__search"
-              placeholder={search.placeholder}
-              aria-label={search.label}
-              autoComplete="off"
-              value={search.value}
-              disableDebounce
-              allowClear
-              onValueChange={search.onChange}
-            />
-          )}
-          {facets && (
-            <FacetMenuControl
-              facets={facets}
-              rows={all}
-              menu={menu}
-              trigger={narrow ? 'icon' : 'filter'}
-            />
-          )}
-          {display}
-          {filter}
-          {showCards && (
-            <div className="index-toolbar__end">
-              <ViewSwitch view={shownView} onChange={chooseView} />
-            </div>
-          )}
-        </div>
-      )}
-      {facets && (narrowed || appliedCount(facets.selection) > 0) && (
-        <div className="tw:mb-3 tw:flex tw:flex-wrap tw:items-center tw:justify-between tw:gap-x-4 tw:gap-y-2">
-          <FacetChipRow facets={facets} menu={menu} />
-          {facets.noun && (
-            <span className="fbar__count" role="status" aria-live="polite">
-              {state === 'loading' ? '' : countText(rows.length, all.length, facets.noun)}
-            </span>
-          )}
-        </div>
-      )}
-      {body.results ? (
-        <IndexResults
-          {...body}
-          emptyAction={body.emptyAction ?? pagePrimary}
-          onClear={narrowed ? clear : undefined}
-          rows={rows}
-          state={state}
-        />
-      ) : (
-        <IndexBody
-          {...body}
-          emptyAction={'emptyAction' in body ? body.emptyAction : pagePrimary}
-          onClear={narrowed ? clear : undefined}
-          rows={rows}
-          state={state}
-          view={cards ? shownView : 'table'}
-          card={cards?.card}
-        />
-      )}
-    </>
-  )
+function useAsideFocus(
+  asideRef: { current: HTMLElement | null },
+  docked: boolean,
+  key: string | null | undefined,
+  hold: boolean,
+) {
+  const latest = useRef({ hold })
+  latest.current = { hold }
+  useEffect(() => {
+    if (!docked || !key || latest.current.hold) return
+    asideRef.current?.focus({ preventScroll: true })
+  }, [asideRef, docked, key])
+}
+
+function useFocusReturn(
+  frame: HTMLElement | null,
+  open: boolean,
+  fallback?: { current: HTMLElement | null },
+) {
+  const target = useRef<HTMLElement | null>(null)
+  const wasOpen = useRef(false)
+  useEffect(() => {
+    if (open)
+      target.current =
+        frame?.querySelector<HTMLElement>('.is-selected [data-card-title]') ?? target.current
+  })
+  useEffect(() => {
+    if (wasOpen.current && !open) {
+      const el = target.current?.isConnected ? target.current : fallback?.current
+      if (el && (!document.activeElement || document.activeElement === document.body))
+        el.focus({ preventScroll: true })
+      target.current = null
+    }
+    wasOpen.current = open
+  }, [open, fallback])
 }

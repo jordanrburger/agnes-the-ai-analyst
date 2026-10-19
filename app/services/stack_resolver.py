@@ -372,8 +372,9 @@ class StackResolver:
         # Admin god-mode: zombie-subscription protection doesn't apply —
         # admin sees all their actual subscriptions even without a grant.
         from app.auth.access import is_user_admin
+        from app.auth.elevation import elevation_paused
 
-        admin_bypass = is_user_admin(user_id, self.conn)
+        admin_bypass = is_user_admin(user_id, self.conn) and not elevation_paused(user_id)
         materialized_ids = raw_subscribed if admin_bypass else (raw_subscribed & available_ids)
         from app.instance_config import get_stack_auto_membership
 

@@ -1,31 +1,32 @@
 import { useRouter } from '@tanstack/react-router'
-import type { MouseEvent, ReactNode } from 'react'
+import type { AnchorHTMLAttributes, MouseEvent, ReactNode } from 'react'
+import type { RouterContext } from '../router'
+import { leavesShell } from '../routePattern'
 
-export function AppLink({
-  href,
-  className,
-  children,
-  onClick: onClickProp,
-  ...rest
-}: {
+export type AppLinkProps = Omit<AnchorHTMLAttributes<HTMLAnchorElement>, 'href' | 'children'> & {
   href: string
-  className?: string
   children: ReactNode
-  onClick?: (e: MouseEvent<HTMLAnchorElement>) => void
-  'aria-current'?: 'page' | 'true' | undefined
-  'aria-label'?: string
-  title?: string
-}) {
+}
+
+export function AppLink({ href, children, onClick: onClickProp, ...rest }: AppLinkProps) {
   const router = useRouter()
   const onClick = (e: MouseEvent<HTMLAnchorElement>) => {
     onClickProp?.(e)
     if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey)
       return
+    if (rest.download !== undefined || (rest.target && rest.target !== '_self')) return
+    const context = router.options.context as Partial<RouterContext> | undefined
+    const bootstrap = context?.bootstrap
+    if (
+      bootstrap &&
+      leavesShell(bootstrap.routes, bootstrap.route, href, context.embedded === true)
+    )
+      return
     e.preventDefault()
     router.history.push(href)
   }
   return (
-    <a href={href} className={className} onClick={onClick} {...rest}>
+    <a href={href} onClick={onClick} {...rest}>
       {children}
     </a>
   )

@@ -1,5 +1,6 @@
 import XCTest
 
+@testable import AgnesCore
 @testable import AgnesDesktop
 
 final class NextActionsTrailerTests: XCTestCase {
@@ -82,7 +83,7 @@ final class NextActionsTrailerTests: XCTestCase {
       id: "m1", role: "assistant",
       content: "Revenue rose.\n\n```next_actions\n- Compare Q2\n```\n\n```sources\ntable: revenue\n```",
       toolCalls: nil, createdAt: nil, contentTruncated: false)
-    let item = ChatModel.historyItem(message)
+    let item = TranscriptItem(historyMessage: message)
     XCTAssertEqual(item.actions, ["Compare Q2"])
     XCTAssertTrue(item.text.hasSuffix("```sources\ntable: revenue\n```"))
     XCTAssertFalse(item.text.contains("next_actions"))

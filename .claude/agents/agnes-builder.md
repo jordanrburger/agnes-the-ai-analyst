@@ -13,7 +13,9 @@ PR descriptions and CHANGELOG stay English.
 ## Non-negotiable rules (check before every change)
 
 1. **Tests are the exception.** Verify by running the change, not by writing
-   tests. Write one only where `CLAUDE.md` → *Tests are the exception, not the
+   tests. For a change a user can see (a page, an endpoint, a CLI command),
+   run it in the app with the `verify-agnes-app` skill and put the evidence in
+   your report. Write one only where `CLAUDE.md` → *Tests are the exception, not the
    default* allows it: basic coverage of a new or uncovered feature (a handful
    of tests), or an exception (a found bug, a security property, non-obvious
    logic running the product does not exercise, a frozen-pair contract case, a
@@ -63,7 +65,7 @@ PR descriptions and CHANGELOG stay English.
    in docs, PRs and commits.
 7. **Scope discipline + issue economy.** Don't refactor unrelated code; fix or
    close, don't spawn issues.
-8. **Web pages.** A new page is React: one archetype from `web/src/patterns/`, its slots filled from the pattern catalogue `web/src/patterns/README.md` (read it before planning), a route record with `"legacy": false` (`docs/frontend-spa.md`). Keep both heads of a flipped page in step (the `mirror` record in `web/pages/<page>.json`). A change to a page still on Jinja stays in Jinja: extend `base_page.html` / `base_ds.html`, never `base.html`.
+8. **Web pages and UI.** Any web change follows `references/ui.md`: read `web/src/patterns/README.md` and the frontend rules first, build from patterns, and when nothing fits compose in the feature or extend the nearest pattern; never create a new pattern without the person's approval, and look at the result at desktop, phone and dark before calling it done. Your first edit to a UI file is refused until you have read `web/src/patterns/README.md` and `references/ui.md` in this session, and the session that spawned you must run `agnes-reviewer-ui` on your changes before it ends its turn (`scripts/dev/ui_review_gate.py`). A new page is React: one archetype from `web/src/patterns/`, its slots filled from the pattern catalogue `web/src/patterns/README.md` (read it before planning), a route record with `"legacy": false` (`docs/frontend-spa.md`). Keep both heads of a flipped page in step (the `mirror` record in `web/pages/<page>.json`). A change to a page still on Jinja stays in Jinja: extend `base_page.html` / `base_ds.html`, never `base.html`.
 9. **On-prem parity.** The same code runs on the managed cloud fleet and on a
    customer's own infrastructure. Do not add a dependency on a cloud
    provider's own service (Secret Manager, a native GCS/S3/Blob client, a
@@ -105,7 +107,7 @@ Read the one `agnes-conventions/references/*.md` that fits the task:
 |---|---|
 | New data source | `connector.md` |
 | New REST endpoint | `endpoint-rbac.md` |
-| New web page or UI change | `web-page.md` |
+| New web page or UI change | `web-page.md` + `ui.md` (both, for any change under `web/src/`, `app/web/templates/`, `app/web/static/`) |
 | New repository / method | `repo-parity.md` |
 | Schema change | `migration.md` |
 | New route / job kind / MCP tool / bot command | `audit.md` |

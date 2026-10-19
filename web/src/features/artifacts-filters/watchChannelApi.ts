@@ -49,7 +49,7 @@ export const SURFACE_NOT_LINKED: Record<
   'telegram' | 'slack',
   { text: string; href: string | null }
 > = {
-  telegram: { text: 'Connect Telegram in your profile', href: '/me/profile#notifications' },
+  telegram: { text: 'Connect Telegram in Settings', href: '/settings/notifications' },
   slack: { text: 'Connect Slack: run /agnes link in Slack', href: null },
 }
 

@@ -539,6 +539,9 @@ jobs:
     # quietly fallen six releases behind before this gate existed. Blocking:
     # the `test` rollup below needs it. Fix is `uv lock` + commit the result.
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -547,11 +550,22 @@ jobs:
       - name: uv.lock matches pyproject.toml
         run: uv lock --check
 
+      - name: Eject the merge-queue entry on the first failure
+        if: (failure() || cancelled()) && github.event_name == 'merge_group'
+        run: gh run cancel "$RUN_ID" --repo "$REPO" || true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.run_id }}
+          REPO: ${{ github.repository }}
+
   web-static:
     name: Web static (types, lint, format, typecheck, build)
     needs: decide
     if: needs.decide.outputs.web == 'true'
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: write
     timeout-minutes: 20
     defaults:
       run:
@@ -584,14 +598,25 @@ jobs:
       - name: Patterns Storybook builds
         run: pnpm build-storybook
 
+      - name: Eject the merge-queue entry on the first failure
+        if: (failure() || cancelled()) && github.event_name == 'merge_group'
+        run: gh run cancel "$RUN_ID" --repo "$REPO" || true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.run_id }}
+          REPO: ${{ github.repository }}
+
   web-unit:
     name: Web unit tests (shard ${{ matrix.shard }}/3)
     needs: decide
     if: needs.decide.outputs.web == 'true'
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: write
     timeout-minutes: 15
     strategy:
-      fail-fast: false
+      fail-fast: ${{ github.event_name == 'merge_group' }}
       matrix:
         shard: [1, 2, 3]
     defaults:
@@ -610,6 +635,14 @@ jobs:
         run: pnpm gen:routes
       - name: Unit tests
         run: pnpm exec vitest run --shard=${{ matrix.shard }}/3
+
+      - name: Eject the merge-queue entry on the first failure
+        if: (failure() || cancelled()) && github.event_name == 'merge_group'
+        run: gh run cancel "$RUN_ID" --repo "$REPO" || true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.run_id }}
+          REPO: ${{ github.repository }}
 
   agent-rules:
     needs: decide
@@ -867,6 +900,10 @@ jobs:
       needs.decide.outputs.scope == 'full' || needs.decide.outputs.scope == 'impacted' ||
       needs.decide.outputs.scope == 'sample'
     runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      actions: write
     env:
       DOCKERHUB_USER: ${{ secrets.DOCKERHUB_USER }}
     steps:
@@ -924,6 +961,14 @@ jobs:
         if: failure()
         run: |
           AGNES_IMAGE_REPO=agnes-ci-local AGNES_TAG=ci-pr POSTGRES_PASSWORD=x docker compose -f docker-compose.yml -f docker-compose.postgres.yml -f docker-compose.prod.yml -f docker-compose.ci.yml logs 2>&1 | tail -400
+
+      - name: Eject the merge-queue entry on the first failure
+        if: (failure() || cancelled()) && github.event_name == 'merge_group'
+        run: gh run cancel "$RUN_ID" --repo "$REPO" || true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.run_id }}
+          REPO: ${{ github.repository }}
 
   rich-extras:
     # The extras-present half of tests/test_ingest_optional_extras.py. Every

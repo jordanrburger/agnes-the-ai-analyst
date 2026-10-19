@@ -183,7 +183,7 @@ def cap_env(tmp_path, monkeypatch):
         provider=provider,
         workdir_mgr=workdir_mgr,
         repo=repo,
-        config=ChatConfig(enabled=True, concurrency_per_user=2),
+        config=ChatConfig(enabled=True, concurrency_per_user=2, provider="docker"),
     )
 
     app = FastAPI()

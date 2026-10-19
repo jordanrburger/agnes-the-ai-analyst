@@ -1,6 +1,7 @@
 import Foundation
 import XCTest
 
+@testable import AgnesCore
 @testable import AgnesDesktop
 
 final class VocabularyTests: XCTestCase {
@@ -10,7 +11,7 @@ final class VocabularyTests: XCTestCase {
 
   private static var generatedURL: URL {
     ChatFixture.repositoryRoot
-      .appendingPathComponent("clients/macos/Sources/AgnesDesktop/Generated/Vocabulary.swift")
+      .appendingPathComponent("clients/macos/Sources/AgnesCore/Generated/Vocabulary.swift")
   }
 
   private static var generatorURL: URL {
@@ -19,6 +20,10 @@ final class VocabularyTests: XCTestCase {
 
   private static var sourcesRoot: URL {
     ChatFixture.repositoryRoot.appendingPathComponent("clients/macos/Sources/AgnesDesktop")
+  }
+
+  private static var coreSourcesRoot: URL {
+    ChatFixture.repositoryRoot.appendingPathComponent("clients/macos/Sources/AgnesCore")
   }
 
   /// Runs the generator against `catalog` (a fixture file written under
@@ -156,7 +161,14 @@ final class VocabularyTests: XCTestCase {
       // two independent lists, one word. Both are desktop_only since
       // the main merge (the web pages page by cursor without a "Load
       // more" control of their own).
-      ["desktop_only:chats.load_more", "desktop_only:library.load_more"],
+      [
+        "desktop_only:artifacts.load_more", "desktop_only:chats.load_more",
+        "desktop_only:library.load_more",
+      ],
+      ["desktop_only:artifacts.sort_title", "desktop_only:chats.column_title"],
+      ["channels.kind_agent", "desktop_only:chats.column_agent", "desktop_only:desktop.inspector_agent"],
+      ["desktop_only:artifacts.comment_dismissed", "desktop_only:chat.question_dismissed"],
+      ["desktop_only:artifacts.watch", "desktop_only:inbox.kind_watch"],
       // The Agents card's "Shared with you" lock badge and the Library
       // ownership filter's "Shared with you" chip (the web's own
       // `_OWNERSHIP_LABELS['shared_with_me']`) are the same relationship
@@ -174,6 +186,8 @@ final class VocabularyTests: XCTestCase {
       // screen already uses for its own sharing state — two different
       // surfaces, one correct phrase each.
       ["agents.shared_with_you", "library.filter_shared"],
+      ["rail.artifacts", "search.group_artifacts"],
+      ["desktop_only:desktop.menu_settings", "menu.profile"],
     ]
 
     for (text, keys) in textToKeys where keys.count > 1 {
@@ -262,19 +276,18 @@ final class VocabularyTests: XCTestCase {
       ".alert(\"", ".searchable(",
     ]
 
-    guard
-      let enumerator = FileManager.default.enumerator(
-        at: Self.sourcesRoot, includingPropertiesForKeys: nil)
-    else {
-      XCTFail("could not enumerate \(Self.sourcesRoot.path)")
-      return
-    }
-
     var swiftFiles: [(relativePath: String, url: URL)] = []
-    for case let url as URL in enumerator where url.pathExtension == "swift" {
-      let relativePath = url.path.replacingOccurrences(
-        of: Self.sourcesRoot.path + "/", with: "")
-      swiftFiles.append((relativePath, url))
+    for root in [Self.sourcesRoot, Self.coreSourcesRoot] {
+      guard
+        let enumerator = FileManager.default.enumerator(at: root, includingPropertiesForKeys: nil)
+      else {
+        XCTFail("could not enumerate \(root.path)")
+        return
+      }
+      for case let url as URL in enumerator where url.pathExtension == "swift" {
+        let relativePath = url.path.replacingOccurrences(of: root.path + "/", with: "")
+        swiftFiles.append((relativePath, url))
+      }
     }
     XCTAssertFalse(swiftFiles.isEmpty, "Sources/AgnesDesktop must not be empty")
 

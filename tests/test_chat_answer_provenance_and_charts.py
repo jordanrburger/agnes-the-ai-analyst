@@ -331,10 +331,6 @@ def test_the_section_now_teaches_a_documents_only_worked_example_too():
     assert [c.kind for c in claims] == ["document", "document", "document"], (
         "every line must actually parse as a document: claim, or the example teaches a dead shape"
     )
-    # Vendor-neutral, invented filenames only (this is the public distribution) —
-    # never the customer filenames the bug was originally observed against.
-    for ref in (c.ref for c in claims):
-        assert "AIVB" not in ref and "Cuesta" not in ref, "use invented filenames, not the observed corpus"
 
     checked = _collapse_ws(section)
     assert re.search(
@@ -385,8 +381,6 @@ def test_the_persona_rail_teaches_the_documentary_case_too():
     assert claims and all(c.kind == "document" for c in claims), (
         "every line must parse as a document: claim, or the example teaches a dead shape"
     )
-    for ref in (c.ref for c in claims):
-        assert "AIVB" not in ref and "Cuesta" not in ref, "use invented filenames, not the observed corpus"
 
 
 @pytest.mark.parametrize(

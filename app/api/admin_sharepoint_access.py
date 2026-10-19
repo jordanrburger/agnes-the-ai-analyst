@@ -12,6 +12,7 @@ from starlette.concurrency import run_in_threadpool
 from app.api.admin_sharepoint import _require_sharepoint_enabled, _sharepoint_connection_or_404
 from app.auth.access import require_admin
 from src.audit_helpers import log_safe
+from src.sharepoint_access.membership_refresh import connection_tenant
 
 logger = logging.getLogger(__name__)
 
@@ -141,6 +142,17 @@ class MembershipRefreshStarted(BaseModel):
     deduped: bool
 
 
+class UserMembershipRefreshJob(BaseModel):
+    connection_id: str
+    job_id: str | None
+    deduped: bool
+
+
+class UserMembershipRefreshStarted(BaseModel):
+    user_id: str
+    jobs: list[UserMembershipRefreshJob]
+
+
 class PermissionRefreshJob(BaseModel):
     drive_id: str
     job_id: str | None
@@ -180,7 +192,6 @@ def connection_access_status(connection_id: str, _user: dict = Depends(require_a
     membership snapshots, and readiness for the `document` read model."""
     from connectors.sharepoint.access.jobs import last_full_refresh
     from connectors.sharepoint.drive_paths import connection_collection_ids, scope_drives_and_sites
-    from connectors.sharepoint.settings import SharePointSettingsError, resolve_sharepoint_settings
     from connectors.sharepoint.subscriptions import subscription_state
     from src.repositories import sharepoint_acl_repo, sharepoint_drive_sync_repo, sharepoint_memberships_repo
     from src.sharepoint_access.origin import classification_pending
@@ -213,10 +224,7 @@ def connection_access_status(connection_id: str, _user: dict = Depends(require_a
         for drive_id in scope_drives
         if drive_id not in {d["drive_id"] for d in drives}
     ] + [{"kind": "site", "id": site_id} for site_id in scope_sites if site_id not in {d["site_id"] for d in drives}]
-    try:
-        tenant_id = resolve_sharepoint_settings(row).tenant_id
-    except SharePointSettingsError:
-        tenant_id = str(config.get("tenant_id") or "")
+    tenant_id = connection_tenant(row)
     collections = connection_collection_ids(config)
     files = acl.unbound_sharepoint_files(collections)
     not_ready = acl.files_not_ready(collections, datetime.now(UTC) - max_age)
@@ -269,19 +277,51 @@ async def start_permission_walk(connection_id: str, user: dict = Depends(require
     "/connections/{connection_id}/access/membership-refresh", status_code=202, response_model=MembershipRefreshStarted
 )
 def refresh_memberships_now(connection_id: str, user: dict = Depends(require_admin)) -> dict[str, Any]:
-    """Refresh the connection's site-group snapshots and every due user's membership snapshot now,
-    once, without waiting for the next run of the refresh chain."""
+    """Refresh the connection's site-group snapshots now, and mark the membership snapshot of every linked
+    user of the connection's tenant due now, so each is refreshed at once instead of on its schedule."""
     from app.worker.kinds_sharepoint_access import enqueue_membership_refresh
+    from src.repositories import sharepoint_memberships_repo
 
-    _sharepoint_connection_or_404(connection_id)
+    row = _sharepoint_connection_or_404(connection_id)
+    tenant_id = connection_tenant(row)
+    marked = sharepoint_memberships_repo().mark_due(tenant_id) if tenant_id else 0
     job = enqueue_membership_refresh(connection_id, once=True)
     log_safe(
         user_id=user["id"],
         action="sharepoint.membership_refresh_requested",
         resource=f"connection:{connection_id}",
-        params={},
+        params={"scope": "connection", "marked": marked},
     )
     return {"job_id": job["id"] if job else None, "deduped": bool(job and job.get("deduped"))}
+
+
+@router.post("/users/{user_id}/membership-refresh", status_code=202, response_model=UserMembershipRefreshStarted)
+def refresh_user_membership_now(user_id: str, user: dict = Depends(require_admin)) -> dict[str, Any]:
+    """Refresh one user's membership snapshot now: mark it due and start the users refresh of every SharePoint
+    connection in the tenant of the user's linked Entra identity. `409 no_linked_entra_identity` when the user
+    has none, `409 no_sharepoint_connection_for_tenant` when no SharePoint connection reads that tenant."""
+    from src.repositories import users_repo
+    from src.sharepoint_access.membership_refresh import (
+        NoLinkedEntraIdentity,
+        NoSharePointConnection,
+        refresh_user_now,
+    )
+
+    if users_repo().get_by_id(user_id) is None:
+        raise HTTPException(status_code=404, detail="user_not_found")
+    try:
+        connections, jobs = refresh_user_now(user_id)
+    except NoLinkedEntraIdentity:
+        raise HTTPException(status_code=409, detail={"error": "no_linked_entra_identity"}) from None
+    except NoSharePointConnection:
+        raise HTTPException(status_code=409, detail={"error": "no_sharepoint_connection_for_tenant"}) from None
+    log_safe(
+        user_id=user["id"],
+        action="sharepoint.membership_refresh_requested",
+        resource=f"user:{user_id}",
+        params={"scope": "user", "connections": connections},
+    )
+    return {"user_id": user_id, "jobs": jobs}
 
 
 @router.post(

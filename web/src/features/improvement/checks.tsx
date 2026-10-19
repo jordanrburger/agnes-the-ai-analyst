@@ -1,13 +1,60 @@
 import { useQuery } from '@tanstack/react-query'
-import { CollapsibleList, FactList, StateView, Timestamp, formatTimestamp } from '../../patterns'
+import {
+  ActivityList,
+  CollapsibleList,
+  FactList,
+  ReadMore,
+  StateView,
+  Timestamp,
+  formatTimestamp,
+  type Fact,
+} from '../../patterns'
+import { ProseBlock } from '../../patterns/ProseView'
 import type { ImprovementApi } from './api'
 import { checkState, checkText, percent } from './format'
-import type { Check, CheckListParams } from './types'
+import type { Check, CheckDetail, CheckListParams } from './types'
 
-function expectationText(expectations: Record<string, unknown>): string {
-  return Object.entries(expectations)
-    .map(([key, value]) => `${key}: ${Array.isArray(value) ? value.join(', ') : String(value)}`)
-    .join('; ')
+function AnswerText({
+  answer,
+  right,
+}: {
+  answer: string | null | undefined
+  right?: boolean | null
+}) {
+  if (!answer) return null
+  return (
+    <>
+      {right == null ? null : (
+        <p>{right ? 'An answer graded right:' : 'An answer graded wrong:'}</p>
+      )}
+      <ReadMore>
+        <ProseBlock source={answer} />
+      </ReadMore>
+    </>
+  )
+}
+
+function checkFacts(check: CheckDetail): Fact[] {
+  const latest = check.latest
+  const wrong = check.must_not_say ?? []
+  return [
+    { label: 'Question', value: check.question },
+    ...(check.expected_answer
+      ? [{ label: 'A right answer says', value: check.expected_answer }]
+      : []),
+    ...(wrong.length > 0 ? [{ label: 'A wrong answer says', value: wrong.join(', ') }] : []),
+    { label: 'Verdict', value: latest?.verdict ?? 'Not run yet.' },
+    ...(latest?.answers ?? []).map((answer) => ({
+      key: `answer-${answer.label}`,
+      label: answer.label,
+      value: (
+        <>
+          <p>{answer.outcome}</p>
+          <AnswerText answer={answer.answer} right={answer.answer_right} />
+        </>
+      ),
+    })),
+  ]
 }
 
 function CheckRuns({ client, check }: { client: ImprovementApi; check: Check }) {
@@ -18,15 +65,27 @@ function CheckRuns({ client, check }: { client: ImprovementApi; check: Check }) 
   if (detail.isPending) return <StateView state="loading" message="Loading runs" />
   if (detail.isError)
     return <StateView state="failed" message="Could not load this check's runs." />
-  if (detail.data.runs.length === 0) return <p>Not run yet.</p>
   return (
-    <FactList
-      facts={detail.data.runs.map((run, index) => ({
-        key: `${run.evaluation_id}-${run.arm}-${run.role}-${index}`,
-        label: `${run.arm} · ${run.role}`,
-        value: `${run.verdict ?? 'open'}, ${run.passes} of ${run.attempts} passed · ${formatTimestamp(run.created_at)}`,
-      }))}
-    />
+    <>
+      <FactList layout="columns" facts={checkFacts(detail.data)} />
+      {detail.data.runs.length > 0 && (
+        <ActivityList
+          label="Runs"
+          layout="table"
+          columns={['Run', 'Result', 'When']}
+          items={detail.data.runs.map((run, index) => ({
+            id: `${run.evaluation_id}-${run.arm}-${run.role}-${index}`,
+            tone:
+              run.attempts === 0 && (run.problems ?? []).length > 0
+                ? ('failed' as const)
+                : ('ready' as const),
+            title: run.label,
+            outcome: run.outcome,
+            when: formatTimestamp(run.created_at),
+          }))}
+        />
+      )}
+    </>
   )
 }
 
@@ -52,10 +111,8 @@ export function ChecksList({
         id: check.id,
         summary: (
           <>
-            <strong>{check.title || check.question}</strong> — {check.question}
-            {Object.keys(check.expectations).length > 0 && (
-              <> ({expectationText(check.expectations)})</>
-            )}
+            <strong>{check.title || check.question}</strong>
+            {check.title && check.title !== check.question ? ` — ${check.question}` : null}
           </>
         ),
         detail: <CheckRuns client={client} check={check} />,
@@ -75,11 +132,12 @@ export function evaluationFacts(
   },
 ) {
   const state = checkState({ status, evaluation })
+  const { passed } = state
   return [
-    { label: 'Result', value: checkText(state) },
+    ...(passed ? [] : [{ label: 'Result', value: checkText(state) }]),
     { label: 'Without it', value: percent(evaluation.baseline_rate) },
     { label: 'With it', value: percent(evaluation.candidate_rate) },
-    ...(state.detail ? [{ label: 'Why', value: state.detail }] : []),
+    ...(state.detail && !passed ? [{ label: 'Why', value: state.detail }] : []),
     ...(evaluation.finished_at
       ? [{ label: 'Finished', value: <Timestamp value={evaluation.finished_at} /> }]
       : []),

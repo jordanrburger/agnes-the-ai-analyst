@@ -20,6 +20,7 @@ manager when hydrating per-user workdirs.
 
 from __future__ import annotations
 
+import hashlib
 import io
 import logging
 import os
@@ -33,8 +34,6 @@ import zipfile
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
-
-import duckdb
 
 from app.utils import get_initial_workspace_dir
 from src.marketplace import _credential_args, _git_env, _redact, _scrub_credentialed_remote, _strip_userinfo
@@ -500,23 +499,47 @@ def build_zip(conn=None, *, user=None, server_url=None) -> bytes:
             logger.exception("build_zip: workspace-prompt overlay failed")
 
     workspace_dir = target / _WORKSPACE_SUBDIR
-    buf = io.BytesIO()
-    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
-        # Single enumeration — the guard below must see the same snapshot
-        # the loop wrote, or a file appearing between two walks could leave
-        # the zip without ANY CLAUDE.md (loop skipped it, guard saw it).
-        files = list_template_files()
-        for rel in files:
-            if rel == "CLAUDE.md" and workspace_overlay is not None:
-                zf.writestr("CLAUDE.md", workspace_overlay)
-            else:
-                zf.write(workspace_dir / rel, arcname=rel)
-        # If the clone has no CLAUDE.md at all but the admin set an editor
-        # override, still ship it — otherwise override-mode init would get
-        # no prompt despite an admin having authored one.
-        if workspace_overlay is not None and "CLAUDE.md" not in files:
-            zf.writestr("CLAUDE.md", workspace_overlay)
+    files = list_template_files()
+    base = _base_zip(workspace_dir, files)
+    if workspace_overlay is None and _CLAUDE_MD not in files:
+        return base
+    buf = io.BytesIO(base)
+    with zipfile.ZipFile(buf, "a", zipfile.ZIP_DEFLATED) as zf:
+        if workspace_overlay is not None:
+            zf.writestr(_CLAUDE_MD, workspace_overlay)
+        else:
+            zf.write(workspace_dir / _CLAUDE_MD, arcname=_CLAUDE_MD)
     return buf.getvalue()
+
+
+_CLAUDE_MD = "CLAUDE.md"
+_base_zip_cache: tuple[str, bytes] | None = None
+_base_zip_lock = threading.Lock()
+
+
+def _tree_fingerprint(workspace_dir: Path, files: list[str]) -> str:
+    digest = hashlib.sha1(str(workspace_dir).encode())
+    for rel in files:
+        stat = (workspace_dir / rel).stat()
+        digest.update(f"\n{rel}\0{stat.st_size}\0{stat.st_mtime_ns}\0{stat.st_ctime_ns}\0{stat.st_ino}".encode())
+    return digest.hexdigest()
+
+
+def _base_zip(workspace_dir: Path, files: list[str]) -> bytes:
+    global _base_zip_cache
+    fingerprint = _tree_fingerprint(workspace_dir, files)
+    with _base_zip_lock:
+        cached = _base_zip_cache
+        if cached is not None and cached[0] == fingerprint:
+            return cached[1]
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
+            for rel in files:
+                if rel != _CLAUDE_MD:
+                    zf.write(workspace_dir / rel, arcname=rel)
+        data = buf.getvalue()
+        _base_zip_cache = (fingerprint, data)
+    return data
 
 
 def delete_template_dir() -> bool:
@@ -716,6 +739,12 @@ PROMPT_SEED_PATHS = {
 }
 
 
+def _is_duckdb_connection(conn) -> bool:
+    import duckdb
+
+    return isinstance(conn, duckdb.DuckDBPyConnection)
+
+
 def _prompt_repo(kind: str, conn=None):
     """Return the repo for a managed prompt ``kind``.
 
@@ -735,7 +764,7 @@ def _prompt_repo(kind: str, conn=None):
         welcome_template_repo,
     )
 
-    if not use_pg() and conn is not None and isinstance(conn, duckdb.DuckDBPyConnection):
+    if not use_pg() and conn is not None and _is_duckdb_connection(conn):
         if kind == "workspace":
             from src.repositories.claude_md_template import ClaudeMdTemplateRepository
 

@@ -39,7 +39,7 @@ spaArtifacts -> gwChatApi "Deck island reads a session's deck file" "HTTPS"
 spaArtifacts -> spaPatterns "Page patterns" "in-process"
 spaArtifacts -> apiStackApi "Sharing" "HTTPS"
 
-spaPersonal -> apiAgentsApi "Agent memories and schedules" "HTTPS"
+spaPersonal -> apiAgentsApi "Agent memories, schedules and the agent panel read model" "HTTPS"
 spaPersonal -> apiIssues "Issue reports" "HTTPS"
 spaPersonal -> apiArtifacts "Personal artifact agent status, settings, digests and missed-change reports" "HTTPS"
 spaPersonal -> apiOnboarding "Notification inbox" "HTTPS"

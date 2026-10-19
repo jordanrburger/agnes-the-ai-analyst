@@ -134,13 +134,34 @@ unless `web/ux-exemptions.json` exempts its file
 
 `primary` for the one main action, `secondary` for every other visible action, `invisible` for quiet controls and for Cancel (any button that backs out of a dialog or panel without doing anything), `danger` for a button that deletes or revokes (a row's Delete, a danger zone, the destructive Confirm), `inline` for a text-like action. Never `outline`: it is retired and the `agnes/button-variant` lint rule refuses it, along with a Cancel that is not `invisible`. Classic Jinja pages use the same mapping through `ds.button` (`secondary` is the same tinted fill, `ghost` is invisible and is what Cancel uses). The table is in `web/src/patterns/README.md` → "Which button style"; the reasoning is D23 in `frontend-decisions.md`; the live reference is `Foundations/Buttons` in Storybook.
 
-## A missing element is a pattern change
+## When nothing fits: use, compose, extend, then ask
 
-If a page needs something `web/src/patterns/` does not offer yet — a new
-column type, a new state, a new dialog shape — that element is added to
-`web/src/patterns/` in its own PR, with its own story and a row in the
-catalogue (`web/src/patterns/README.md`), never copied into a local, one-off
-component next to the route. The catalogue row is enforced by
+A page need is met by the first of these that works:
+
+1. **Use** a catalogue pattern as it is.
+2. **Compose** it in the feature: a small part in `web/src/features/<page>/`
+   built only from patterns and `@keboola/design` components, with no native
+   elements, page CSS or restyle. A need only one page has stays here.
+3. **Extend** the pattern that already does the nearest job: a prop, slot or
+   variant, re-checking the pages built on it. It may land in the same PR as
+   the first page that needs it (D27).
+4. **Propose** a new pattern, only when the first three fail and a second page
+   needs the same thing. An agent never creates one on its own: it stops and
+   gives the person a proposal (the need, the catalogue rows it tried and why
+   each falls short, the pages that would use it, a name and props), and the
+   person decides. Creating a component file in `web/src/patterns/`, or
+   changing the shared status words, asks for their explicit approval
+   (`scripts/dev/ui_review_gate.py`).
+5. **Ask** when none of these works and only one page needs it (it cannot be
+   composed and no second page needs it): stop and give the person the same
+   proposal. They choose between a `bespoke.json` entry, a design-system
+   request, or a part in the feature they accept.
+
+A local component that re-implements what a pattern does (its own table,
+dialog, status, filter bar, row or empty state) is none of these and is never
+right. An approved new pattern lands in `web/src/patterns/` in its own PR;
+a new pattern or an extension comes with its own story and a row in the
+catalogue (`web/src/patterns/README.md`). Decision D47 records this ladder. The catalogue row is enforced by
 `web/src/patterns/catalogue-coverage.test.ts`, the story by
 `web/src/patterns/stories-coverage.test.ts` and published at
 <https://agnes-patterns.vercel.app> (`docs/frontend-spa.md` → *Patterns
@@ -152,7 +173,7 @@ change, since every consumer shares the one implementation.
 
 The full reasoning is D30 and D31 in `frontend-decisions.md`; the short form:
 
-- **Status once.** The header states it, and only when it isn't healthy; one `Note` explains it with the fix; sections and rows don't restate it (a row the note already covers shows only its dot and a muted time).
+- **Status once.** The header states it, and only when it isn't healthy; one `Note` explains it with the fix; sections don't restate it in prose, and a table row keeps its own fields (a schedule's Last run still reads "Failed · yesterday").
 - **No fact twice.** The header's one meta line is the summary (status, whose, who can use it, how many schedules); the sections below hold the detail and never repeat that line as prose. A description lives in one place, as the lead paragraph under the header, with no heading of its own.
 - **Actors get `ActorHeader`.** A record with a face and a live state (an agent) puts `ActorHeader` on top of one column (at most 640px wide); other records use `DetailPage` `header`. No eyebrow that repeats the status or the owner. Who can use the record is also its own one-line section (groups as small `ResourceChip` `kind="group"` chips, with Share).
 - **Notes with fixes.** Pass `actions` (the first is the fix) and `onDismiss`; `Note` draws the white fix button, the text actions and the ×. The heading says what happened; names and times go in the body. Several problems go in one note as a list (`items`), one row and one fix each; the × shows on hover or focus.
@@ -165,6 +186,7 @@ The full reasoning is D30 and D31 in `frontend-decisions.md`; the short form:
 - **A clickable row** (a run, an event, a schedule, a search result) is `ListRow` (D34): grows with its content, hover, selected and focus cover the whole row; never a `Button` with row content (one line, 36px at most) or a native `<button>`. An action such as Run now is its `action`, beside the row, never inside it. `list-row-guard.test.ts` rejects a `<Button` whose class names a row in features and routes; its baseline may only shrink.
 - **Status as a dot and a word** is `StatusMark`, with its words from `statusWords.ts` (D32): never a hand-drawn dot, a page's own colour map, a status glyph imported outside `web/src/patterns` or a new word for a state that already has one; map a run with `runStatus(status, report_kind)`.
 - **Empty sections** fold into one line ("No schedules · Add schedule", "Works with nothing yet · Attach data or skills"); the add action is there only for someone who can change it, and the section is left out when there is nothing to say and nothing to add.
+- **Query results** (sample rows, a preview of what someone sees) are `ResultTable`: arbitrary columns, cells a policy or edit changed marked with the primary dot and named for screen readers; never a hand-built table or a `<pre>` of rows.
 - **No machine values.** Cron, ids, slugs and ISO times go through a formatter and show raw only on hover; times are in the reader's clock.
 
 ## Filters come from the patterns

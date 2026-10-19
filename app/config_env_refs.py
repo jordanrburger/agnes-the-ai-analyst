@@ -67,6 +67,7 @@ _NON_CREDENTIAL_NAMES: frozenset[str] = frozenset(
         "max_session_tokens",
         "max_input_tokens",
         "max_output_tokens",
+        "bundle_token_budget",
         "credential_refresh_days",
         "credential_expiry_warning_days",
     }

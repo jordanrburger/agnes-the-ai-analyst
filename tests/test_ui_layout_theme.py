@@ -154,7 +154,7 @@ class TestResolvers:
         # The "no credit" half needs the YAML layer isolated too, or this fails
         # only for developers whose own config/instance.yaml sets one.
         monkeypatch.setattr(ic, "_instance_config", {})
-        resp = web_client.get("/library", cookies=admin_cookie)
+        resp = web_client.get("/_legacy/library", cookies=admin_cookie)
         assert resp.status_code == 200
         assert 'class="site-footer' in resp.text
         assert "<b>Keboola</b>" not in resp.text
@@ -173,7 +173,7 @@ class TestRedesignIsTheOnlyExperience:
     this wave retires."""
 
     def test_default_renders_rail_chrome(self, web_client, admin_cookie):
-        html = web_client.get("/library", cookies=admin_cookie).text
+        html = web_client.get("/_legacy/library", cookies=admin_cookie).text
         assert 'data-ui-layout="rail"' in html
         assert 'class="rail"' in html  # _app_rail.html rendered
         # NOT `"_app_header" not in html`: the template is deleted, so a
@@ -186,7 +186,7 @@ class TestRedesignIsTheOnlyExperience:
 
     def test_topnav_value_is_inert(self, web_client, admin_cookie, monkeypatch):
         monkeypatch.setenv("AGNES_UI_LAYOUT", "topnav")
-        html = web_client.get("/library", cookies=admin_cookie).text
+        html = web_client.get("/_legacy/library", cookies=admin_cookie).text
         assert 'data-ui-layout="rail"' in html
 
 
@@ -277,7 +277,7 @@ class TestRailOptIn:
         """Rail must carry the two-zone IA (Library + Agents as the bottom
         zone's flat destinations) and the same JS/id contract as the header:
         user menu, theme toggle."""
-        resp = web_client.get("/library", cookies=admin_cookie)
+        resp = web_client.get("/_legacy/library", cookies=admin_cookie)
         text = resp.text
         for anchor in (
             'id="userMenu"',
@@ -311,7 +311,7 @@ class TestRailOptIn:
         Library. Asserted against the rail chrome slice, not the whole
         document: the Library's own body legitimately mentions the stack
         throughout (the "In stack only" toggle)."""
-        text = web_client.get("/library", cookies=admin_cookie).text
+        text = web_client.get("/_legacy/library", cookies=admin_cookie).text
         nav = text.split('<nav class="rail"', 1)[1].split("</nav>", 1)[0]
         assert 'href="/stack"' not in nav
         assert "My Stack" not in nav
@@ -336,7 +336,7 @@ class TestRailOptIn:
         everything is in the Stack or nothing is, both cases where filtering is
         a no-op. Asserting its presence outright would just pin the fixture's
         membership mix, so this asserts the equivalence instead."""
-        resp = web_client.get("/library", cookies=admin_cookie)
+        resp = web_client.get("/_legacy/library", cookies=admin_cookie)
         assert resp.status_code == 200
         text = resp.text
         # Bounded by the browsing block, which is the next landmark after the
@@ -390,7 +390,7 @@ class TestRailOptIn:
         the Filter menu (see REDIRECTED_UNDER_RAIL — the retired browse
         pages' `?scope=available` links arrive with that one applied).
         """
-        text = web_client.get("/library", cookies=admin_cookie).text
+        text = web_client.get("/_legacy/library", cookies=admin_cookie).text
         # Engine-owned via `control` — so Clear all and reset keep working.
         # Asserted on the config string because the button itself renders
         # only when flipping it would change the list.
@@ -420,7 +420,7 @@ class TestRailOptIn:
         knowing the query string; Studio's own entries did not have that
         problem (they moved to the "+ Add" menu, a discoverable door of their
         own), so Studio's retirement is unaffected and still pinned here."""
-        text = web_client.get("/library", cookies=admin_cookie).text
+        text = web_client.get("/_legacy/library", cookies=admin_cookie).text
         assert "rail-studio" not in text
         assert ">Studio<" not in text
         assert "Corporate Memory builder" not in text
@@ -476,7 +476,7 @@ class TestRailOptIn:
         /artefacts. It carries the item count, the "+ Upload" affordance, the
         share dialog, and a "Data apps coming soon" badge on the Files band for
         the not-yet-built kind that will ship into that section."""
-        resp = web_client.get("/library", cookies=admin_cookie)
+        resp = web_client.get("/_legacy/library", cookies=admin_cookie)
         assert resp.status_code == 200
         text = resp.text
         assert "Library" in text
@@ -529,14 +529,9 @@ class TestRailOptIn:
         # header (it moved here from the My Stack header).
         assert 'class="cbn cbn--bar"' in text
         assert "Connect your AI tools to give them access to the same knowledge." in text
-        # Agents are NOT a Library kind — they live on /agents, but the create
-        # menu deep-links there via "Build an agent" (TCRD-281). An agent
-        # TEMPLATE is a Library kind, though (store `type='agent'`, renamed in
-        # AGT-4), and its menu item reads "Build an agent template" — the two
-        # labels share a prefix, so the match is on the closing tag.
         assert 'data-kind="agent"' not in text
         assert ">Build an agent<" in text
-        assert ">Build an agent template<" in text
+        assert 'href="/agents?from_template=1"' in text
 
     def test_artefacts_redirects_to_library(self, web_client, admin_cookie, monkeypatch):
         """/artefacts was renamed to /library and redirects there, so old links,
@@ -551,7 +546,7 @@ class TestRailOptIn:
         capabilities hydration off everything available to the caller. Agent
         definitions persist SERVER-SIDE in the v103 agents registry, so they
         follow the user across devices and can be shared from the Library."""
-        resp = web_client.get("/agents", cookies=admin_cookie)
+        resp = web_client.get("/_legacy/agents", cookies=admin_cookie)
         assert resp.status_code == 200
         text = resp.text
         assert "Agents" in text
@@ -595,7 +590,7 @@ class TestRailOptIn:
         builder on a fresh agent, and `?open=<id>` (the Library's agent cards)
         opens that agent. Without this the page always rendered the LIST and
         both deep links silently dead-ended one click short of the builder."""
-        resp = web_client.get("/agents", cookies=admin_cookie)
+        resp = web_client.get("/agents/build", cookies=admin_cookie)
         assert resp.status_code == 200
         text = resp.text
         assert "routeFromQuery" in text
@@ -610,12 +605,12 @@ class TestRailOptIn:
         assert "createAgent(null)" in text
 
     def test_agent_builder_has_delete_action(self, web_client, admin_cookie, monkeypatch):
-        resp = web_client.get("/agents", cookies=admin_cookie)
+        resp = web_client.get("/agents/build", cookies=admin_cookie)
         assert resp.status_code == 200
         text = resp.text
         fn = re.search(r"function headActionsHtml\(a\) \{(.*?)\n  \}", text, re.DOTALL)
         assert fn, "headActionsHtml not found"
-        existing = fn.group(1).rsplit("return statusPill(a) +", 1)[-1]
+        existing = fn.group(1).rsplit("return headerStatusPill(a) +", 1)[-1]
         assert existing.index("data-ag-build-menu") < existing.index("data-ag-save")
         menu = re.search(r"function builderMenuActions\(a\) \{(.*?)\n  \}", text, re.DOTALL)
         assert menu, "builderMenuActions not found"
@@ -629,7 +624,7 @@ class TestRailOptIn:
         """/agents lists the caller's OWN agents only — the always-on baseline
         assistant is not a card here (it is configured from the caller's
         Stack — /library?stack=in_stack, #1088)."""
-        resp = web_client.get("/agents", cookies=admin_cookie)
+        resp = web_client.get("/_legacy/agents", cookies=admin_cookie)
         assert resp.status_code == 200
         text = resp.text
         assert "ag-card--default" not in text
@@ -648,7 +643,7 @@ class TestRailOptIn:
 
     def test_paper_theme_stamped(self, web_client, admin_cookie, monkeypatch):
         monkeypatch.setenv("AGNES_INSTANCE_THEME", "paper")
-        resp = web_client.get("/library", cookies=admin_cookie)
+        resp = web_client.get("/_legacy/library", cookies=admin_cookie)
         assert resp.status_code == 200
         assert 'data-theme="paper"' in resp.text
 
@@ -659,7 +654,7 @@ class TestRailOptIn:
         neutral product mark — stays redesign-only."""
         monkeypatch.setenv("AGNES_INSTANCE_THEME", "paper")
         monkeypatch.setenv("AGNES_INSTANCE_COPYRIGHT", "Acme Corp")
-        resp = web_client.get("/library", cookies=admin_cookie)
+        resp = web_client.get("/_legacy/library", cookies=admin_cookie)
         assert resp.status_code == 200
         assert "Deployed by Acme Corp" in resp.text
         assert "<b>Keboola</b>" not in resp.text
@@ -696,7 +691,7 @@ class TestRailChatHistory:
     def test_rail_renders_history_section(self, web_client, admin_cookie, monkeypatch):
         self._enable_chat(web_client, monkeypatch)
         # Probe a NON-chat rail page — the history must render everywhere.
-        resp = web_client.get("/library", cookies=admin_cookie)
+        resp = web_client.get("/_legacy/library", cookies=admin_cookie)
         assert resp.status_code == 200
         text = resp.text
         # History section + the reused chat list ids live in the rail.
@@ -752,7 +747,7 @@ class TestRailChatHistory:
         # below) saw `None` and read it as "the resolver is broken",
         # depending only on which tests shared the worker.
         monkeypatch.setitem(_router.templates.env.globals, "admin_setup_rail", lambda: None)
-        resp = web_client.get("/library", cookies=admin_cookie)
+        resp = web_client.get("/_legacy/library", cookies=admin_cookie)
         assert resp.status_code == 200
         # Asserted against the rail chrome slice, not the whole document — the
         # page body is free to say "Get started" in its own copy.
@@ -852,18 +847,6 @@ class TestRailChatHistory:
         assert '"Continue setup"' not in code
         assert "`Set up ${brandShort()}`" not in code
 
-    def test_new_token_button_sits_outside_the_summary(self, web_client, admin_cookie, monkeypatch):
-        resp = web_client.get("/_legacy/me/profile", cookies=admin_cookie)
-        assert resp.status_code == 200
-        marker = 'id="new-token-btn"'
-        assert marker in resp.text
-        tokens = resp.text.split('<details id="tokens"', 1)[1]
-        summary = tokens.split("<summary>", 1)[1].split("</summary>", 1)[0]
-        assert marker not in summary
-        assert "<a " not in summary and "<button" not in summary
-        tag = resp.text[resp.text.index(marker) - 200 : resp.text.index(marker) + 200]
-        assert "stopPropagation" not in tag
-
     def test_help_menu_can_restart_onboarding(self, web_client, admin_cookie, monkeypatch):
         """The way back once the Finish setup row has retired itself at 5/5: the
         row's own "Start over" goes with it, so a menu pinned to the rail in
@@ -875,7 +858,7 @@ class TestRailChatHistory:
         password is how the account menu came to hold four unrelated jobs."""
         self._enable_chat(web_client, monkeypatch)
         rail = (
-            web_client.get("/library", cookies=admin_cookie).text.split('<nav class="rail"', 1)[1].split("</nav>", 1)[0]
+            web_client.get("/_legacy/library", cookies=admin_cookie).text.split('<nav class="rail"', 1)[1].split("</nav>", 1)[0]
         )
         assert 'id="rail-restart-onboarding"' in rail
         assert "Start over onboarding" in rail
@@ -895,12 +878,12 @@ class TestRailChatHistory:
 
     def test_restart_onboarding_entry_is_chat_gated(self, web_client, admin_cookie, monkeypatch):
         """No chat grant → no onboarding row and nothing to restart."""
-        resp = web_client.get("/library", cookies=admin_cookie)
+        resp = web_client.get("/_legacy/library", cookies=admin_cookie)
         assert 'id="rail-restart-onboarding"' not in resp.text
 
     def test_pins_and_recents_share_one_chats_list(self, web_client, admin_cookie, monkeypatch):
         self._enable_chat(web_client, monkeypatch)
-        text = web_client.get("/library", cookies=admin_cookie).text
+        text = web_client.get("/_legacy/library", cookies=admin_cookie).text
         rail = text.split('<nav class="rail"', 1)[1].split("</nav>", 1)[0]
         assert 'id="rail-pinned"' not in rail
         assert rail.count('class="rail-chatsec-title"') == 1
@@ -951,7 +934,7 @@ class TestRailChatHistory:
 
     def test_the_chats_section_collapses_and_remembers_it(self, web_client, admin_cookie, monkeypatch):
         self._enable_chat(web_client, monkeypatch)
-        rail = web_client.get("/library", cookies=admin_cookie).text.split('<nav class="rail"', 1)[1].split("</nav>", 1)[0]
+        rail = web_client.get("/_legacy/library", cookies=admin_cookie).text.split('<nav class="rail"', 1)[1].split("</nav>", 1)[0]
         hd = rail.split('class="rail-chatsec-hd"', 1)[1].split('<div class="rail-chatsec-body"', 1)[0]
         assert "localStorage.getItem('agnes.rail.chats.collapsed')==='1'" in hd
         assert "document.getElementById('rail-chats').classList.add('is-collapsed')" in hd, "the saved state applies before the rows paint"
@@ -1042,7 +1025,7 @@ class TestRailChatHistory:
         Finish setup row, no loader (matches the "Chat slot only when
         reachable" contract)."""
         # Chat is disabled by default in tests, so can_chat is False.
-        resp = web_client.get("/library", cookies=admin_cookie)
+        resp = web_client.get("/_legacy/library", cookies=admin_cookie)
         assert resp.status_code == 200
         assert 'class="rail-history"' not in resp.text
         assert 'id="new-chat"' not in resp.text
@@ -1079,7 +1062,7 @@ class TestRailTwoZones:
         monkeypatch.setitem(_router.templates.env.globals, "admin_setup_rail", lambda: None)
 
     def _rail(self, web_client, admin_cookie):
-        text = web_client.get("/library", cookies=admin_cookie).text
+        text = web_client.get("/_legacy/library", cookies=admin_cookie).text
         return text.split('<nav class="rail"', 1)[1].split("</nav>", 1)[0]
 
     def test_zone_order(self, web_client, admin_cookie, monkeypatch):
@@ -1501,17 +1484,16 @@ class TestRailHelpMenuAndAccountMenu:
         assert 'href="/how-it-works"' in panel
 
     def test_the_account_menu_is_account_and_identity_only(self, web_client, admin_cookie, monkeypatch):
-        """Profile, Change password, My connections, My activity, Logout, Theme.
-        Everything about the PRODUCT rather than about the caller moved to the
-        `?` — which is the only reason this menu has a predictable shape."""
         self._enable_chat(web_client, monkeypatch)
         monkeypatch.setattr("app.web.router._issue_reporting_available", lambda: True)
         rail = self._rail(web_client, admin_cookie)
         panel = self._account_panel(rail)
-        for kept in ("/me/profile", "/auth/password/change", "/me/connections", "/me/activity", "/me/issues"):
+        for kept in ("/settings/profile", "/me/activity"):
             assert f'href="{kept}"' in panel, kept
-        assert 'href="/me/issues"' in self._help_panel(rail), "My reports is in both menus"
-        assert "Logout" in panel
+        for moved_to_settings in ("/auth/password/change", "/settings/connections", "/me/issues"):
+            assert f'href="{moved_to_settings}"' not in panel, moved_to_settings
+        assert 'href="/me/issues"' in self._help_panel(rail), "My reports lives in the help menu"
+        assert "Sign out" in panel
         assert 'id="themeToggle"' in panel, "the theme switcher stays in the account menu"
         for moved in (
             "Report a problem",
@@ -1565,7 +1547,7 @@ class TestRailHelpMenuAndAccountMenu:
         bug this change actually shipped and then fixed, so the guard is on the
         attribute's PLACE, not merely its presence."""
         self._enable_chat(web_client, monkeypatch)
-        page = web_client.get("/library", cookies=admin_cookie).text
+        page = web_client.get("/_legacy/library", cookies=admin_cookie).text
         assert "js/rail_menu.js" in page
         rail = page.split('<nav class="rail"', 1)[1].split("</nav>", 1)[0]
         assert 'id="userMenu" data-rail-menu-wired' in rail
@@ -2158,7 +2140,7 @@ class TestRailChatsDestination:
                 ],
             },
         )
-        page = web_client.get("/library", cookies=admin_cookie).text
+        page = web_client.get("/_legacy/library", cookies=admin_cookie).text
         rail = page.split('<nav class="rail"', 1)[1].split("</nav>", 1)[0]
 
         # The launcher: a button (not a link), naming the task, carrying the count.
@@ -2221,7 +2203,7 @@ class TestRailChatsDestination:
                 "steps": [{"label": "Simulate a person", "done": False, "failed": False, "href": "/admin/access"}],
             },
         )
-        page = web_client.get("/library", cookies=admin_cookie).text
+        page = web_client.get("/_legacy/library", cookies=admin_cookie).text
         rail = page.split('<nav class="rail"', 1)[1].split("</nav>", 1)[0]
 
         # The control: a button inside the panel, under the door to /admin.
@@ -2282,7 +2264,7 @@ class TestRailChatsDestination:
         import app.web.router as _router
 
         def _rail_now():
-            return web_client.get("/library", cookies=admin_cookie).text.split('<nav class="rail"', 1)[1].split(
+            return web_client.get("/_legacy/library", cookies=admin_cookie).text.split('<nav class="rail"', 1)[1].split(
                 "</nav>", 1
             )[0]
 
@@ -2305,7 +2287,7 @@ class TestRailChatsDestination:
         assert 'aria-controls="rail-setupchain-panel"' in show_tag, "the entry does not name the panel it opens"
         assert ">Show setup steps<" in rail
         assert 'id="rail-restart-onboarding"' not in rail
-        page = web_client.get("/library", cookies=admin_cookie).text
+        page = web_client.get("/_legacy/library", cookies=admin_cookie).text
         assert "rail_setupchain.js" in page, "the entry renders but nothing wires it"
         assert "js/chat_onboarding.js" not in page, "the analyst module has nothing to mount into here"
         # …and on an admin page too, where the setup card also renders.
@@ -2345,7 +2327,7 @@ class TestRailChatsDestination:
             "admin_setup_rail",
             lambda: {"done": 6, "total": 6, "remaining": 0, "complete": True, "steps": []},
         )
-        rail = web_client.get("/library", cookies=admin_cookie).text.split('<nav class="rail"', 1)[1].split("</nav>", 1)[0]
+        rail = web_client.get("/_legacy/library", cookies=admin_cookie).text.split('<nav class="rail"', 1)[1].split("</nav>", 1)[0]
         assert 'href="/admin"' in rail
         assert 'class="rail-i rail-setup"' not in rail and ">Finish setup<" not in rail
         # (The Getting started row that takes the slot carries its OWN count —
@@ -2371,7 +2353,7 @@ class TestRailAdminIsOnePlainLink:
 
     def test_no_flyout_markup_on_a_non_admin_rail_page(self, web_client, admin_cookie, monkeypatch):
         monkeypatch.setenv("AGNES_UI_LAYOUT", "rail")
-        resp = web_client.get("/library", cookies=admin_cookie)
+        resp = web_client.get("/_legacy/library", cookies=admin_cookie)
         assert resp.status_code == 200
         rail = resp.text.split('<nav class="rail', 1)[1].split("</nav>", 1)[0]
         for gone in (
@@ -2386,7 +2368,7 @@ class TestRailAdminIsOnePlainLink:
 
     def test_admin_is_a_row_and_an_account_menu_entry_active_across_the_subtree(self, web_client, admin_cookie, monkeypatch):
         monkeypatch.setenv("AGNES_UI_LAYOUT", "rail")
-        resp = web_client.get("/library", cookies=admin_cookie)
+        resp = web_client.get("/_legacy/library", cookies=admin_cookie)
         rail = resp.text.split('<nav class="rail', 1)[1].split("</nav>", 1)[0]
         admin_row = rail.split('<div class="rail-admin">', 1)[1].split("</div>", 1)[0]
         assert '<a class="rail-i " href="/admin"' in admin_row
@@ -2394,7 +2376,7 @@ class TestRailAdminIsOnePlainLink:
         panel = rail.split('id="userMenuPanel"', 1)[1].split('id="railHelpMenu"', 1)[0]
         item = panel.split('id="rail-admin-link"', 1)[0].rsplit("<a ", 1)[1]
         assert 'href="/admin"' in item and "is-active" not in item
-        assert panel.index('id="rail-admin-link"') < panel.index('href="/me/profile"'), "Admin leads the account menu"
+        assert panel.index('id="rail-admin-link"') < panel.index('href="/settings/profile"'), "Admin leads the account menu"
         for path in ("/admin", "/admin/users"):
             resp = web_client.get(path, cookies=admin_cookie)
             assert resp.status_code == 200, path
@@ -2643,9 +2625,16 @@ class TestRailDashboard:
         # The ordinary landing's title is the AGENT IDENTITY — an <h1> around
         # the switcher — not `.rdb-ask-heading`, which is now the zero state's
         # own heading and disappears with it.
-        assert 'class="cld-identity"' in text
+        assert '<h1 class="cld-identity">' in text
         assert 'class="rdb-ask-heading"' not in text
         assert 'id="chat-input"' in text
+
+    def test_embedded_landing_leaves_the_h1_to_the_page_around_it(self, web_client, admin_cookie, monkeypatch):
+        self._enable_chat(web_client, monkeypatch)
+        self._tables_registered(monkeypatch)
+        text = web_client.get("/chat?embedded=1", cookies=admin_cookie, follow_redirects=False).text
+        assert '<h2 class="cld-identity">' in text
+        assert '<h1 class="cld-identity">' not in text
 
     def test_non_admin_never_sees_the_admin_notice(self, web_client, monkeypatch):
         """A member cannot act on it, so it would be a dead end."""
@@ -2758,7 +2747,7 @@ class TestRailDashboard:
         New chat is the single chat entry point; the only /dashboard href left
         is the rail logo (href = home_route, default /dashboard)."""
         self._enable_chat(web_client, monkeypatch)
-        resp = web_client.get("/library", cookies=admin_cookie)
+        resp = web_client.get("/_legacy/library", cookies=admin_cookie)
         assert resp.status_code == 200
         text = resp.text
         assert 'id="new-chat"' in text
@@ -2788,23 +2777,10 @@ class TestRailDashboard:
         """Without a chat grant the chat slot renders nothing; the only
         /dashboard href left is the logo (whose route bounces grant-less
         callers to /library)."""
-        resp = web_client.get("/library", cookies=admin_cookie)
+        resp = web_client.get("/_legacy/library", cookies=admin_cookie)
         assert resp.status_code == 200
         assert 'id="new-chat"' not in resp.text
         assert resp.text.count('href="/dashboard"') == 1
-
-
-class TestProfileNotifications:
-    """The Notifications channels moved off the retired /dashboard onto the
-    account page (/me/profile), where they belong. Rendered on both layouts."""
-
-    def test_profile_renders_notifications_section(self, web_client, admin_cookie, monkeypatch):
-        resp = web_client.get("/_legacy/me/profile", cookies=admin_cookie)
-        assert resp.status_code == 200
-        assert "Notifications" in resp.text
-        assert 'class="pf-notif-list"' in resp.text
-        # Telegram link affordance is present (unlinked state → Link button).
-        assert "showTelegramVerify()" in resp.text
 
 
 class TestStackWorkspace:
@@ -2874,7 +2850,7 @@ class TestCatalogRecommendations:
         assert "Unstacked Package XYZ" not in resp.text, "granted package must not appear anywhere on the Catalog"
 
         # ...but it IS on My Stack, where the caller's holdings live.
-        resp = web_client.get("/library?stack=in_stack", cookies=admin_cookie)
+        resp = web_client.get("/_legacy/library?stack=in_stack", cookies=admin_cookie)
         assert "Unstacked Package XYZ" in resp.text
 
         # Materializing (subscribing) it must not pull it back into the Catalog.
@@ -2886,7 +2862,7 @@ class TestCatalogRecommendations:
 
         resp = web_client.get("/catalog", cookies=admin_cookie)
         assert "Unstacked Package XYZ" not in resp.text
-        resp = web_client.get("/library?stack=in_stack", cookies=admin_cookie)
+        resp = web_client.get("/_legacy/library?stack=in_stack", cookies=admin_cookie)
         assert "Unstacked Package XYZ" in resp.text
 
 
@@ -3151,7 +3127,7 @@ class TestRedesignedPageContracts:
     """
 
     def test_library_is_the_unified_library(self, web_client, admin_cookie, monkeypatch):
-        resp = web_client.get("/library", cookies=admin_cookie)
+        resp = web_client.get("/_legacy/library", cookies=admin_cookie)
         assert resp.status_code == 200
         assert 'id="lib-search"' in resp.text
         assert "Your collections" not in resp.text
@@ -3270,11 +3246,6 @@ class TestRedesignedPageContracts:
 
     # ── Wave 2 (spec 2026-08-07-default-chrome-ux-parity): the page rewrites. ──
 
-    def test_profile_is_the_redesigned_page(self, web_client, admin_cookie, monkeypatch):
-        resp = web_client.get("/_legacy/me/profile", cookies=admin_cookie)
-        assert resp.status_code == 200
-        assert 'id="pf-name-edit"' in resp.text
-
     def test_activity_is_the_redesigned_page(self, web_client, admin_cookie, monkeypatch):
         resp = web_client.get("/me/activity", cookies=admin_cookie)
         assert resp.status_code == 200
@@ -3284,11 +3255,6 @@ class TestRedesignedPageContracts:
         resp = web_client.get("/me/ai-connector", cookies=admin_cookie, follow_redirects=False)
         assert resp.status_code == 302
         assert resp.headers["location"] == "/how-it-works#connect"
-
-    def test_does_not_ship_the_legacy_tour(self, web_client, admin_cookie, monkeypatch):
-        resp = web_client.get("/_legacy/me/profile", cookies=admin_cookie)
-        assert 'id="agnesTour"' not in resp.text
-        assert "tour_legacy.js" not in resp.text
 
 
 class TestDetailPageParity:
@@ -3429,8 +3395,8 @@ class TestSidebarShortcutsMenusAndCounts:
     def test_logout_is_the_last_account_item(self, web_client, admin_cookie, monkeypatch):
         self._enable_chat(web_client, monkeypatch)
         panel = self._rail(self._page(web_client, admin_cookie)).split('id="userMenuPanel"', 1)[1]
-        assert panel.index('id="themeToggle"') < panel.index(">Logout<")
-        assert "app-user-menu-item" not in panel.split(">Logout<", 1)[1]
+        assert panel.index('id="themeToggle"') < panel.index(">Sign out<")
+        assert "app-user-menu-item" not in panel.split(">Sign out<", 1)[1]
 
     def test_the_overview_does_not_repeat_its_own_checklist(self, web_client, admin_cookie, monkeypatch):
         import app.web.router as _router

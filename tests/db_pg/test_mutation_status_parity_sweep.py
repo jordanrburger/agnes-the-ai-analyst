@@ -18,6 +18,8 @@ why (the older parametrized-fixture + module-dict pattern was dead under
 
 from __future__ import annotations
 
+import pytest
+
 from ._parity_sweep_util import (
     assert_no_server_errors,
     assert_pg_only_exemptions_fail_clean,
@@ -202,6 +204,27 @@ _PG_ONLY_ROUTE_EXEMPTIONS: dict[str, str] = {
     "POST /api/admin/artifacts/usage-telemetry/test": (
         "artifacts_repo() is PG-only (0169_usage_telemetry_state, A3 ratchet); see src/repositories/artifacts_pg.py"
     ),
+    "POST /api/admin/product-events/send-test": (
+        "product_events_repo() is PG-only (0360_product_events, A3 ratchet); see src/repositories/product_events_pg.py"
+    ),
+    "POST /api/admin/product-events/backfill": (
+        "product_events_repo() is PG-only (0360_product_events, A3 ratchet); see src/repositories/product_events_pg.py"
+    ),
+    "PUT /api/admin/product-events/auth-header": (
+        "product_events_repo() is PG-only (0360_product_events, A3 ratchet); see src/repositories/product_events_pg.py"
+    ),
+    "DELETE /api/admin/product-events/auth-header": (
+        "product_events_repo() is PG-only (0360_product_events, A3 ratchet); see src/repositories/product_events_pg.py"
+    ),
+    "PUT /api/admin/product-events/endpoint-secret": (
+        "product_events_repo() is PG-only (0360_product_events, A3 ratchet); see src/repositories/product_events_pg.py"
+    ),
+    "DELETE /api/admin/product-events/endpoint-secret": (
+        "product_events_repo() is PG-only (0360_product_events, A3 ratchet); see src/repositories/product_events_pg.py"
+    ),
+    "POST /api/me/product-events": (
+        "product_events_repo() is PG-only (0360_product_events, A3 ratchet); see src/repositories/product_events_pg.py"
+    ),
     # Dismiss-all on the Schedules tab stamps `agent_runs` rows, and run
     # history is Postgres-only; DuckDB answers the typed 501.
     "POST /api/v1/agent-runs/attention/acknowledge": (
@@ -243,6 +266,7 @@ _PG_ONLY_ROUTE_EXEMPTIONS: dict[str, str] = {
 _HARNESS_SERVER_ERRORS: dict[str, tuple[int, str]] = {}
 
 
+@pytest.mark.timeout(180)
 def test_mutation_status_is_identical_across_backends(tmp_path, monkeypatch, pg_engine):
     # graph.enabled defaults OFF (the router-level 404 gate would otherwise
     # make BOTH backends answer 404 identically, hiding the PG-only

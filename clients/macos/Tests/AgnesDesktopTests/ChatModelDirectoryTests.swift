@@ -1,6 +1,7 @@
 import Foundation
 import XCTest
 
+@testable import AgnesCore
 @testable import AgnesDesktop
 
 @MainActor
@@ -256,7 +257,7 @@ final class ChatModelDirectoryTests: XCTestCase {
       id: "m9", role: "tool", content: "tool output", toolCalls: nil,
       createdAt: "2026-01-01T00:00:00Z", contentTruncated: false)
 
-    let item = ChatModel.historyItem(message)
+    let item = TranscriptItem(historyMessage: message)
 
     XCTAssertEqual(item.kind, .note)
     XCTAssertEqual(item.raw, .object([
@@ -271,8 +272,8 @@ final class ChatModelDirectoryTests: XCTestCase {
   /// Standard roles must not gain a raw payload they never had before —
   /// this is additive only for the roles that had nothing to inspect.
   func testHistoryItemDoesNotAddARawPayloadForStandardRoles() {
-    let user = ChatModel.historyItem(
-      ChatHistoryMessage(
+    let user = TranscriptItem(
+      historyMessage: ChatHistoryMessage(
         id: "u1", role: "user", content: "hi", toolCalls: nil, createdAt: nil,
         contentTruncated: false))
     XCTAssertNil(user.raw)

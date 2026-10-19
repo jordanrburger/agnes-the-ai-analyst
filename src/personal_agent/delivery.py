@@ -6,6 +6,7 @@ from datetime import UTC, datetime
 from typing import Any
 from urllib.parse import quote, urlencode, urlsplit
 
+from src.personal_agent import conversation
 from src.personal_agent.batches import live_reason
 from src.personal_agent.owner_reads import deps_still_valid
 
@@ -18,15 +19,16 @@ SUGGESTION_LABEL = "Suggested by your artifact agent: "
 SUGGESTION_MAX_CHARS = 500
 SUGGESTION_NOTE = "Open to review a draft request from your agent."
 DIGEST_TITLE = "Your artifact agent: daily digest"
+CONVERSATION_LINK_LABEL = "Open"
 LINK_REMOVED = "[link removed]"
 _LINK = re.compile(r"(?:https?://|www\.)[^\s<>()\[\]{}\"']+", re.IGNORECASE)
 
 
 def own_hosts() -> frozenset[str]:
     from app.auth.public_url import pinned_public_base_url, shareable_origin
-    from app.instance_config import artifacts_config
+    from app.instance_config import artifacts_config, artifacts_origin
 
-    hosts = {_authority(f"https://{str(artifacts_config().get('host') or '').strip()}")}
+    hosts = {_authority(artifacts_origin(str(artifacts_config().get("host") or "")))}
     for origin in (shareable_origin(), pinned_public_base_url()):
         if origin:
             hosts.add(_authority(origin))
@@ -140,6 +142,32 @@ def _store_inbox(row: dict[str, Any]) -> bool:
     if envelope is None:
         raise ValueError("inbox envelope rejected")
     return bool(notifications_inbox_repo().add(user_id=str(row["user_id"]), **envelope))
+
+
+def _conversation_content(row: dict[str, Any]) -> str:
+    parts = [str(row["text"])]
+    suggestion = _suggestion(row)
+    if suggestion is not None:
+        parts.append(SUGGESTION_LABEL + suggestion[0])
+    if row.get("url"):
+        parts.append(f"[{CONVERSATION_LINK_LABEL}]({row['url']})")
+    return neutralize_foreign_links("\n\n".join(parts), own_hosts())
+
+
+def _announce_conversation(row: dict[str, Any], session_id: str) -> None:
+    from app.notifications import INBOX_BODY_MAX, publish_notification
+
+    payload = {
+        "kind": "personal_agent_message",
+        "title": DIGEST_TITLE if row.get("digest_id") else INBOX_TITLE,
+        "body": str(row["text"])[:INBOX_BODY_MAX],
+        "event_key": f"personal_agent:{row['id']}",
+        "url": conversation.link(session_id),
+    }
+    try:
+        publish_notification(str(row["user_id"]), payload, inbox=False)
+    except Exception:
+        log.warning("personal agent: live notification failed", exc_info=True)
 
 
 def _announce(row: dict[str, Any]) -> None:
@@ -261,6 +289,83 @@ def _deliver_message_inbox(repo: Any, row: dict[str, Any]) -> dict[str, Any] | N
     return None
 
 
+def _persisted_target(row: dict[str, Any]) -> tuple[str, str] | None:
+    session_id = row.get("target_session_id")
+    if not session_id:
+        return None
+    return str(session_id), str(row.get("target_client_msg_id") or conversation.POST_KEY.format(row["id"]))
+
+
+def _choose_target(repo: Any, row: dict[str, Any]) -> tuple[str, str] | None:
+    session_id = conversation.resolve_main(str(row["user_id"]))
+    if session_id is None:
+        return None
+    key = conversation.POST_KEY.format(row["id"])
+    if repo.set_conversation_target(str(row["id"]), session_id, key):
+        return session_id, key
+    return _persisted_target(repo.get_outbox(str(row["id"])) or {})
+
+
+def _conversation_step(
+    repo: Any, row: dict[str, Any], target: tuple[str, str]
+) -> tuple[dict[str, Any] | None, dict[str, Any]]:
+    from src.personal_agent.notices import claim_for_message
+    from src.repositories import personal_agent_digests_repo
+
+    session_id, key = target
+    outbox_id = str(row["id"])
+    user_id = str(row["user_id"])
+    state = str(row["inbox_state"])
+    digest_id = row.get("digest_id")
+    if state in ("pending", "uncertain"):
+        verdict = _gate(repo, row)
+        if verdict is not None:
+            return verdict, row
+        try:
+            bound = conversation.still_bound(user_id, session_id)
+        except Exception:
+            log.warning("personal agent: conversation binding check failed, will retry", exc_info=True)
+            return {"deferred": "conversation_unavailable"}, row
+        if not bound:
+            _skip_unsent(repo, row)
+            if digest_id:
+                _release_digest(row)
+            return {"dropped": "conversation_binding"}, row
+        content = _conversation_content(row)
+        covered = [] if digest_id else _covered_event_ids(repo, outbox_id)
+        try:
+            with repo.engine.begin() as conn:
+                if not repo.claim_destination_on(conn, outbox_id, "inbox", state, "sent"):
+                    return {"skipped": "claimed"}, row
+                if not digest_id and not claim_for_message(conn, user_id, covered):
+                    for destination in ("inbox", "slack", "telegram"):
+                        repo.set_destination_on(conn, outbox_id, destination, "skipped")
+                    return {"dropped": "notified_elsewhere"}, row
+                posted = conversation.post(conn, session_id, key, content)
+                if digest_id:
+                    personal_agent_digests_repo().mark_delivered_on(conn, str(digest_id), datetime.now(UTC))
+        except Exception:
+            log.warning("personal agent: conversation write failed, will retry", exc_info=True)
+            return {"deferred": "conversation_unavailable"}, row
+        if posted.created:
+            _announce_conversation(row, session_id)
+    elif not _has_external_pending(row):
+        return {"skipped": "not_pending"}, row
+    return None, {**row, "inbox_state": "sent", "url": conversation.absolute_link(session_id)}
+
+
+def _target_for(repo: Any, row: dict[str, Any]) -> tuple[str, str] | dict[str, Any] | None:
+    target = _persisted_target(row)
+    if target is not None:
+        return target
+    if row["inbox_state"] != "pending" or not conversation.enabled():
+        return None
+    verdict = _gate(repo, row)
+    if verdict is not None:
+        return verdict
+    return _choose_target(repo, row)
+
+
 def deliver(outbox_id: str) -> dict[str, Any]:
     from src.repositories import personal_agent_batches_repo, personal_agent_digests_repo
 
@@ -269,7 +374,14 @@ def deliver(outbox_id: str) -> dict[str, Any]:
     if row is None:
         return {"skipped": "not_pending"}
     inbox_state = row["inbox_state"]
-    if inbox_state in ("pending", "uncertain") and not row.get("digest_id"):
+    target = _target_for(repo, row)
+    if isinstance(target, dict):
+        return target
+    if target is not None:
+        verdict, row = _conversation_step(repo, row, target)
+        if verdict is not None:
+            return verdict
+    elif inbox_state in ("pending", "uncertain") and not row.get("digest_id"):
         verdict = _deliver_message_inbox(repo, row)
         if verdict is not None:
             return verdict
