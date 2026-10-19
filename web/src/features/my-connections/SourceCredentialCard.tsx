@@ -1,6 +1,6 @@
-import { Badge, Button } from '@keboola/design'
+import { Button } from '@keboola/design'
 import { useState } from 'react'
-import { ConfirmAction } from '../../patterns'
+import { ConfirmAction, SignInStatus } from '../../patterns'
 import { SectionCard } from '../../patterns/SectionCard'
 import type { MyConnectionsApi, SourceCredential } from './api'
 
@@ -11,16 +11,10 @@ export function sourceConnectHref(connection: string): string {
 }
 
 function Pill({ credential }: { credential: SourceCredential }) {
-  if (credential.connected)
-    return (
-      <Badge variant="pill" color="green-inverse">
-        Connected
-      </Badge>
-    )
   return (
-    <Badge variant="pill" color="amber-inverse">
-      {credential.stored ? 'Sign-in expired' : 'Sign in needed'}
-    </Badge>
+    <SignInStatus
+      state={credential.connected ? 'connected' : credential.stored ? 'expired' : 'needed'}
+    />
   )
 }
 
