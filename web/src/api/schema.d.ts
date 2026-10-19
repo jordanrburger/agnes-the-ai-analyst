@@ -8729,8 +8729,8 @@ export interface paths {
         put?: never;
         /**
          * Refresh Memberships Now
-         * @description Refresh the connection's site-group snapshots and every due user's membership snapshot now,
-         *     once, without waiting for the next run of the refresh chain.
+         * @description Refresh the connection's site-group snapshots now, and mark the membership snapshot of every linked
+         *     user of the connection's tenant due now, so each is refreshed at once instead of on its schedule.
          */
         post: operations["refresh_memberships_now_api_admin_sharepoint_connections__connection_id__access_membership_refresh_post"];
         delete?: never;
@@ -11044,6 +11044,28 @@ export interface paths {
          *     misconfigured connection never costs another its renewal.
          */
         post: operations["run_due_subscription_renewal_api_admin_sharepoint_subscriptions_run_due_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/sharepoint/users/{user_id}/membership-refresh": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Refresh User Membership Now
+         * @description Refresh one user's membership snapshot now: mark it due and start the users refresh of every SharePoint
+         *     connection in the tenant of the user's linked Entra identity. `409 no_linked_entra_identity` when the user
+         *     has none, `409 no_sharepoint_connection_for_tenant` when no SharePoint connection reads that tenant.
+         */
+        post: operations["refresh_user_membership_now_api_admin_sharepoint_users__user_id__membership_refresh_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -60838,6 +60860,22 @@ export interface components {
             /** User Id */
             user_id?: string | null;
         };
+        /** UserMembershipRefreshJob */
+        UserMembershipRefreshJob: {
+            /** Connection Id */
+            connection_id: string;
+            /** Deduped */
+            deduped: boolean;
+            /** Job Id */
+            job_id: string | null;
+        };
+        /** UserMembershipRefreshStarted */
+        UserMembershipRefreshStarted: {
+            /** Jobs */
+            jobs: components["schemas"]["UserMembershipRefreshJob"][];
+            /** User Id */
+            user_id: string;
+        };
         /** UserMembershipResponse */
         UserMembershipResponse: {
             /** Added At */
@@ -82683,6 +82721,53 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    refresh_user_membership_now_api_admin_sharepoint_users__user_id__membership_refresh_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                user_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UserMembershipRefreshStarted"];
                 };
             };
             /** @description Not authenticated */

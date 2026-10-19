@@ -83865,6 +83865,57 @@
         "title": "UserActivityRow",
         "type": "object"
       },
+      "UserMembershipRefreshJob": {
+        "properties": {
+          "connection_id": {
+            "title": "Connection Id",
+            "type": "string"
+          },
+          "deduped": {
+            "title": "Deduped",
+            "type": "boolean"
+          },
+          "job_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Job Id"
+          }
+        },
+        "required": [
+          "connection_id",
+          "job_id",
+          "deduped"
+        ],
+        "title": "UserMembershipRefreshJob",
+        "type": "object"
+      },
+      "UserMembershipRefreshStarted": {
+        "properties": {
+          "jobs": {
+            "items": {
+              "$ref": "#/components/schemas/UserMembershipRefreshJob"
+            },
+            "title": "Jobs",
+            "type": "array"
+          },
+          "user_id": {
+            "title": "User Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "user_id",
+          "jobs"
+        ],
+        "title": "UserMembershipRefreshStarted",
+        "type": "object"
+      },
       "UserMembershipResponse": {
         "properties": {
           "added_at": {
@@ -87857,7 +87908,7 @@
   "info": {
     "description": "Self-hosted AI harness: governed data access, skills marketplace, corporate memory, and agent workspaces",
     "title": "AI Harness",
-    "version": "1.5.0"
+    "version": "1.5.1"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -114796,7 +114847,7 @@
     },
     "/api/admin/sharepoint/connections/{connection_id}/access/membership-refresh": {
       "post": {
-        "description": "Refresh the connection's site-group snapshots and every due user's membership snapshot now,\nonce, without waiting for the next run of the refresh chain.",
+        "description": "Refresh the connection's site-group snapshots now, and mark the membership snapshot of every linked\nuser of the connection's tenant due now, so each is refreshed at once instead of on its schedule.",
         "operationId": "refresh_memberships_now_api_admin_sharepoint_connections__connection_id__access_membership_refresh_post",
         "parameters": [
           {
@@ -118276,6 +118327,71 @@
           }
         },
         "summary": "Run Due Subscription Renewal",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
+    "/api/admin/sharepoint/users/{user_id}/membership-refresh": {
+      "post": {
+        "description": "Refresh one user's membership snapshot now: mark it due and start the users refresh of every SharePoint\nconnection in the tenant of the user's linked Entra identity. `409 no_linked_entra_identity` when the user\nhas none, `409 no_sharepoint_connection_for_tenant` when no SharePoint connection reads that tenant.",
+        "operationId": "refresh_user_membership_now_api_admin_sharepoint_users__user_id__membership_refresh_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "user_id",
+            "required": true,
+            "schema": {
+              "title": "User Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UserMembershipRefreshStarted"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Refresh User Membership Now",
         "tags": [
           "admin"
         ]

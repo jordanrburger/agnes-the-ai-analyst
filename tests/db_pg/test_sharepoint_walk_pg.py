@@ -126,6 +126,8 @@ class FakeGraph:
             return httpx.Response(403) if members is None else httpx.Response(200, json={"value": members})
         if path.startswith("/v1.0/users/"):
             oid = path.split("/")[3]
+            if oid not in self.users:
+                return httpx.Response(404, json={"error": {"code": "Request_ResourceNotFound"}})
             user = self.users[oid]
             if path.endswith("transitiveMemberOf/microsoft.graph.group"):
                 return httpx.Response(200, json={"value": [{"id": g} for g in user["groups"]]})
@@ -363,14 +365,63 @@ def test_unreachable_graph_records_the_failed_attempt_on_the_part(graph, pg_env,
     assert after["members"] == before["members"] and after["last_attempt_status"] == "failed"
     assert repo.site_group_status("conn1") == {"ok": 1, "forbidden": 1, "last_attempt_failed": 2}
     assert repo.snapshot_counts(TENANT, datetime.now(UTC))["last_attempt_failed"] == 1
-    older = datetime.now(UTC) - timedelta(hours=1)
-    pt = memberships.entra_provider_type()
+    now = datetime.now(UTC)
+    due = {"provider_type": memberships.entra_provider_type(), "pass_started_at": now + timedelta(seconds=1)}
     assert (
-        repo.users_due(TENANT, older, provider_type=pt, retry_failed_before=datetime.now(UTC) - timedelta(minutes=15))
-        == []
+        repo.next_due_user(TENANT, now - timedelta(hours=1), retry_failed_before=now - timedelta(minutes=15), **due)
+        is None
     )
-    retried = repo.users_due(TENANT, older, provider_type=pt, retry_failed_before=datetime.now(UTC))
-    assert [u["user_id"] for u in retried] == ["u_full"]
+    retried = repo.next_due_user(
+        TENANT, now - timedelta(hours=1), retry_failed_before=now + timedelta(seconds=1), **due
+    )
+    assert retried is not None and retried["user_id"] == "u_full"
+
+
+def _link(pg_env, user_id: str, oid: str) -> None:
+    with pg_env.begin() as conn:
+        conn.execute(
+            sa.text("INSERT INTO users (id, email, name) VALUES (:u, :e, :u)"), {"u": user_id, "e": f"{user_id}@x"}
+        )
+        conn.execute(
+            sa.text(
+                "INSERT INTO user_external_identities (user_id, provider_type, subject, tenant_id, email_at_link) "
+                "VALUES (:u, :pt, :s, :t, :e)"
+            ),
+            {"u": user_id, "pt": memberships.entra_provider_type(), "s": oid, "t": TENANT, "e": f"{user_id}@x"},
+        )
+
+
+def test_a_deleted_entra_account_gets_an_empty_disabled_snapshot(graph, pg_env):  # noqa: F811
+    _run_walk("conn1", DRIVE)
+    _link(pg_env, "u_full", "full-oid")
+    _refresh_memberships("conn1")
+    del graph.users["full-oid"]
+    sharepoint_memberships_repo().mark_due(TENANT, ["u_full"])
+    summary, _runs = _refresh_memberships("conn1")
+    after = sharepoint_memberships_repo().user_snapshot("u_full")
+    assert summary["users_ok"] == 1
+    assert after["account_enabled"] is False and after["members"] == [] and after["last_attempt_status"] == "ok"
+
+
+def test_a_mark_that_lands_during_a_refresh_refreshes_the_person_again(graph, pg_env):  # noqa: F811
+    _run_walk("conn1", DRIVE)
+    _link(pg_env, "u_full", "full-oid")
+    _refresh_memberships("conn1")
+    repo = sharepoint_memberships_repo()
+    original = graph.handler
+    marks = []
+
+    def mark_while_reading(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("transitiveMemberOf/microsoft.graph.group") and not marks:
+            marks.append(repo.mark_due(TENANT, ["u_full"]))
+            graph.users["full-oid"]["groups"] = []
+        return original(request)
+
+    graph.handler = mark_while_reading
+    repo.mark_due(TENANT, ["u_full"])
+    summary, _runs = _refresh_memberships("conn1")
+    assert marks == [1] and summary["users_ok"] == 2
+    assert ("entra_group", "group-oid") not in {(p.kind, p.ref) for p in repo.user_snapshot("u_full")["members"]}
 
 
 def test_walk_logs_each_entry_of_a_hidden_membership_group(graph, pg_env, caplog):  # noqa: F811
