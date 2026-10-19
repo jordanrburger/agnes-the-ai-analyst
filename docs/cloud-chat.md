@@ -2228,7 +2228,13 @@ never moves `stable`, `rapid`, `daily` or another release channel.
 Use manual upgrades for this opt-in deployment: older automatic upgraders do not
 refresh the bundle helper or enforce its refusal status. Pin the variant by
 digest and set the existing `chat.docker_image` to the
-`sandbox_tag` from `deployment-release.json`. The host image helper verifies the
+`sandbox_tag` from `deployment-release.json`. For the managed Terraform module,
+set its existing `image_tag` to the manifest's `managed_image_tag`, which is
+`native-runtime-<run>-<attempt>@sha256:<digest>`. The existing repository-plus-colon
+construction then produces the valid immutable Docker reference
+`repository:tag@sha256:<digest>`; do not place a bare digest or full repository
+reference in that field. An explicitly requested sandbox tag must match the
+manifest or the helper refuses it. The host image helper verifies the
 archive, application revision, sandbox configuration and filesystem layers before
 loading it. A corrupted bundle fails deployment; it never falls back to rebuilding
 from dependency ranges. An ordinary image with no bundle retains the existing

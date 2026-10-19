@@ -17,11 +17,13 @@ def run(args, timeout=300):
     return result.stdout
 
 
-def validate_bundle(directory, app_metadata):
+def validate_bundle(directory, app_metadata, expected_tag=None):
     manifest = json.loads((directory / "release.json").read_text())
     tag = manifest["sandbox_tag"]
     if not re.fullmatch(r"agnes-chat-sandbox:native-[0-9a-f]{64}", tag):
         raise ValueError("Unexpected sandbox tag")
+    if expected_tag and expected_tag != tag:
+        raise ValueError("Requested sandbox tag differs from the bundled release")
     env = dict(value.split("=", 1) for value in app_metadata["Config"].get("Env", []) if "=" in value)
     if env.get("AGNES_COMMIT_SHA") != manifest["application_revision"]:
         raise ValueError("Sandbox and application revisions differ")
@@ -57,7 +59,7 @@ def verify_loaded(metadata, config):
         raise ValueError("Loaded sandbox does not match the release configuration and layers")
 
 
-def main(image):
+def main(image, expected_tag=None):
     metadata = json.loads(run(["docker", "image", "inspect", image]))[0]
     if (metadata["Config"].get("Labels") or {}).get("agnes.native-runtime.bundle") != "1":
         return 3
@@ -68,7 +70,7 @@ def main(image):
             run(["docker", "cp", container + ":/opt/agnes-native-runtime/.", str(directory)])
         finally:
             run(["docker", "rm", container])
-        manifest, config = validate_bundle(directory, metadata)
+        manifest, config = validate_bundle(directory, metadata, expected_tag)
         run(["docker", "load", "--input", str(directory / "sandbox.tar.gz")], timeout=600)
         loaded = json.loads(run(["docker", "image", "inspect", manifest["sandbox_tag"]]))[0]
         verify_loaded(loaded, config)
@@ -78,7 +80,7 @@ def main(image):
 
 if __name__ == "__main__":
     try:
-        raise SystemExit(main(sys.argv[1]))
+        raise SystemExit(main(sys.argv[1], sys.argv[2] if len(sys.argv) > 2 else None))
     except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError, tarfile.TarError):
         print("Native runtime bundle refused; do not start chat with an unverified image", file=sys.stderr)
         raise SystemExit(78) from None

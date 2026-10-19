@@ -206,7 +206,13 @@ def publish_variant(bundle, reference):
     refs = [value for value in metadata.get("RepoDigests", []) if value.startswith(APP_REPOSITORY + "@sha256:")]
     if len(refs) != 1:
         raise ValueError("Published variant digest could not be resolved uniquely")
-    result = {**manifest, "base_application_image": manifest["application_image"], "application_image": refs[0]}
+    result = {
+        **manifest,
+        "base_application_image": manifest["application_image"],
+        "application_image": refs[0],
+        "application_tag": reference.rsplit(":", 1)[1],
+        "managed_image_tag": reference.rsplit(":", 1)[1] + "@" + refs[0].split("@", 1)[1],
+    }
     (bundle / "deployment-release.json").write_text(json.dumps(result, indent=2) + "\n")
     return result
 

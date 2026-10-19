@@ -45,6 +45,8 @@ def fixture_bundle(tmp_path):
 def test_bundle_verifies_archive_and_loaded_execution_config(tmp_path):
     manifest, config, metadata = fixture_bundle(tmp_path)
     assert bundle.validate_bundle(tmp_path, metadata) == (manifest, config)
+    with pytest.raises(ValueError, match="Requested sandbox tag"):
+        bundle.validate_bundle(tmp_path, metadata, "agnes-chat-sandbox:custom")
     loaded = {
         "Architecture": "amd64",
         "Os": "linux",

@@ -32,7 +32,7 @@ fi
 
 BUNDLE_HELPER="$(dirname "$0")/agnes-native-runtime-bundle.py"
 if [ -f "$BUNDLE_HELPER" ]; then
-    python3 "$BUNDLE_HELPER" "$APP_IMAGE"
+    python3 "$BUNDLE_HELPER" "$APP_IMAGE" "${2:-}"
     BUNDLE_STATUS=$?
     if [ "$BUNDLE_STATUS" -eq 0 ]; then
         exit 0
