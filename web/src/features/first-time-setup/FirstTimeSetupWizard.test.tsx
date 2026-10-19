@@ -84,7 +84,6 @@ describe('FirstTimeSetupWizard', () => {
       [],
     )
 
-    expect(screen.getByRole('button', { name: 'Browse tables' })).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Skip (register tables later)' }))
     fireEvent.click(screen.getByRole('button', { name: 'Start First Sync' }))
     const signIn = await screen.findByRole('link', { name: 'Sign in to Agnes' })

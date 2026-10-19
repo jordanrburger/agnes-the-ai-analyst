@@ -117,10 +117,10 @@ export function FirstTimeSetupWizard({ brand, client, tablesClient }: Props) {
       count,
       failed: failure !== undefined,
       text: failure
-        ? `Registered ${tablesWord}. ${outcome.failed.length} could not be registered: ${errorText(failure.reason)} Browse again to retry them, or continue and register them in Admin → Tables later.`
+        ? `Registered ${tablesWord}. ${outcome.failed.length} could not be registered: ${errorText(failure.reason)} Browse again and pick them to retry, or continue and register them in Admin → Tables later.`
         : `Registered ${tablesWord}. The first sync starts in the next step.`,
     })
-    if (!failure) setBrowsing(false)
+    setBrowsing(false)
   }
 
   function startSync() {
