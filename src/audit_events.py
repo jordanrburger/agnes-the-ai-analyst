@@ -969,6 +969,17 @@ CATALOG: dict[str, AuditEvent] = {
         "An agent was paused by its owner or an admin: it starts no schedule, run or chat turn until resumed.",
     ),
     "agent.resumed": AuditEvent("agent.resumed", "mutation", "A paused agent was resumed by its owner or an admin."),
+    "agent.task.continue": AuditEvent(
+        "agent.task.continue",
+        "mutation",
+        "A running unattended agent opened or continued the task for one subject, or was told another run holds it.",
+    ),
+    "agent.task.cancel": AuditEvent(
+        "agent.task.cancel", "mutation", "An agent's owner or an admin cancelled an agent task and stopped its run."
+    ),
+    "agent.task.retry": AuditEvent(
+        "agent.task.retry", "mutation", "An agent's owner queued a failed agent task again with its failures reset."
+    ),
     "agent.invoke": AuditEvent(
         "agent.invoke", "mutation", "An agent was invoked via POST /api/v1/agents/{slug}/responses."
     ),

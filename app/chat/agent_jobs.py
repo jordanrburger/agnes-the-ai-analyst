@@ -109,6 +109,15 @@ def after_terminal(job_id: str) -> None:
     except Exception:
         logger.warning("agent job %s: attention notify failed (non-fatal)", job_id, exc_info=True)
     try:
+        from src.repositories import use_pg
+
+        if use_pg():
+            from src.agent_tasks.commands import settle_for_job
+
+            settle_for_job(job_id)
+    except Exception:
+        logger.warning("agent job %s: settling its task failed (non-fatal)", job_id, exc_info=True)
+    try:
         from app.coordination.factory import coordination
 
         coordination().publish(job_channel(job_id), "terminal")

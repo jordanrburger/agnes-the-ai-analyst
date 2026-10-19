@@ -3397,6 +3397,20 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "Besides the main conversation a person can keep topics with an agent, and the agent can post into a topic. Needs agent conversations. Off by default.",
     },
+    "autonomous_agent.task_max_attempts": {
+        "label": "Attempts per agent task",
+        "area": "server",
+        "group": "AI",
+        "tier": "advanced",
+        "help": "How many times an agent task may fail with a confirmed outcome before it is marked failed. A run with an unknown outcome is never retried.",
+    },
+    "autonomous_agent.task_retry_after_minutes": {
+        "label": "Minutes before an agent task is retried",
+        "area": "server",
+        "group": "AI",
+        "tier": "advanced",
+        "help": "How long a task waits before a new run starts after a run failed with a confirmed outcome.",
+    },
     "agent_conversations.max_open_topics_per_agent": {
         "label": "Open topics per person and agent",
         "area": "server",

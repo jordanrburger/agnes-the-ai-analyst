@@ -215,6 +215,22 @@ def run_error(
     }
 
 
+YIELD_OUTCOMES = {"deliver": "delivered", "ask": "asked"}
+
+
+def task_link(link: Mapping[str, Any] | None) -> dict[str, Any] | None:
+    if link is None:
+        return None
+    return {
+        "task_id": link["task_id"],
+        "state": link["state"],
+        "subject_label": link["subject_label"],
+        "topic_id": link["topic_session_id"],
+        "topic_title": link.get("topic_title"),
+        "outcome": YIELD_OUTCOMES.get(link.get("yield_kind") or ""),
+    }
+
+
 def card_item(
     row: Mapping[str, Any],
     *,
@@ -223,6 +239,7 @@ def card_item(
     superseded_by: str | None,
     body: str | None = None,
     connection_issue: Callable[[], Mapping[str, Any] | None] | None = None,
+    task: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     report_kind, headline = run_report(row)
     moment = row.get("finished_at") or row.get("started_at")
@@ -236,7 +253,8 @@ def card_item(
         "report_kind": report_kind,
         "headline": headline,
         "summary": row.get("summary"),
-        "body": body,
+        "body": None if task is not None else body,
+        "task": task_link(task),
         "started_at": row["started_at"].isoformat() if row.get("started_at") else None,
         "finished_at": row["finished_at"].isoformat() if row.get("finished_at") else None,
         "moment": moment.isoformat() if moment else None,

@@ -2949,6 +2949,7 @@ _STATIC_EDITABLE_SECTIONS: tuple[str, ...] = (
     "agents",
     "personal_agent",
     "agent_conversations",
+    "autonomous_agent",
     "chat_channels",
     "standing_instructions",
 )
@@ -3208,6 +3209,7 @@ _SECTION_BASELINE_EFFECT: dict[str, str] = {
     "agents": "live",
     "personal_agent": "live",
     "agent_conversations": "live",
+    "autonomous_agent": "live",
     "chat_channels": "live",
     "standing_instructions": "live",
     "graph": "live",  # both switches (enabled/visibility_mode) are read per-call — feature_enabled()/switch_value(), no cached object
@@ -4148,6 +4150,21 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "Most messages one agent run, or one interactive turn, may post into a person's conversations "
                 "with its post_to_conversation tool. Read on every call."
             ),
+        },
+    },
+    "autonomous_agent": {
+        "task_max_attempts": {
+            "kind": "int",
+            "default": 3,
+            "hint": (
+                "How many times an agent task may fail with a confirmed outcome before it is marked failed and "
+                "its owner is told. A run whose outcome is unknown is never retried. Read on every call."
+            ),
+        },
+        "task_retry_after_minutes": {
+            "kind": "int",
+            "default": 30,
+            "hint": "Minutes to wait before a task whose run failed with a confirmed outcome starts again. Read on every call.",
         },
     },
     "chat_channels": {

@@ -316,6 +316,7 @@ __all__ = [
     # Per-agent execution profiles (0151_agent_execution_profiles) — Postgres-only
     "agent_execution_profiles_repo",
     "agent_pauses_repo",
+    "agent_tasks_repo",
     # Credentials an agent holds in its own right (0148_agent_credentials) — Postgres-only
     "agent_credentials_repo",
     "agent_connection_sign_ins_repo",
@@ -1247,6 +1248,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     },
     "agent_pauses": {
         PG: ("src.repositories.agent_pauses_pg", "AgentPausesPgRepository"),
+    },
+    "agent_tasks": {
+        PG: ("src.repositories.agent_tasks_pg", "AgentTasksPgRepository"),
     },
     "agent_voice_settings": {
         PG: ("src.repositories.agent_voice_settings_pg", "AgentVoiceSettingsPgRepository"),
@@ -2243,6 +2247,10 @@ def user_phone_numbers_repo() -> Any:
 
 def agent_pauses_repo() -> Any:
     return _build("agent_pauses")
+
+
+def agent_tasks_repo() -> Any:
+    return _build("agent_tasks")
 
 
 def agent_voice_settings_repo() -> Any:
