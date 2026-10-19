@@ -30,6 +30,8 @@ from src.corporate_memory.check_scoring import (
     STATUS_UNVERIFIED,
     STATUS_VERIFIED,
     ArmResult,
+    Verdict,
+    required_attempts,
     run_verdict,
     score_evaluation,
 )
@@ -76,6 +78,7 @@ _UNRECORDED = "unrecorded"
 _BUDGET = "budget_exhausted"
 _DECIDED = "decided"
 _DEADLINE = "deadline"
+_POSITION_FAILED = "position_failed"
 _STOP_PRECEDENCE = (_LOST, _DECIDED, _BUDGET, _ERROR, _DEADLINE)
 
 
@@ -482,7 +485,14 @@ def _knowledge_fingerprint(attempts: Sequence[Mapping]) -> str | None:
     return hashlib.sha256(joined.encode()).hexdigest()
 
 
-def _close(evaluation: Mapping, proposal_id: str, plan: Sequence[Step], runs: Mapping[tuple[str, str], dict]) -> str:
+def _close(
+    evaluation: Mapping,
+    proposal_id: str,
+    plan: Sequence[Step],
+    runs: Mapping[tuple[str, str], dict],
+    *,
+    positions_failed: bool = False,
+) -> str:
     repo = memory_checks_repo()
     roles = {(check["id"], arm): role for check, role, _, arm in plan}
     expected = int(evaluation["runs_per_arm"])
@@ -509,6 +519,8 @@ def _close(evaluation: Mapping, proposal_id: str, plan: Sequence[Step], runs: Ma
         )
         results.append(ArmResult(check_id, roles[(check_id, arm)], arm, passes, len(counted), 0, expected))
     verdict = score_evaluation(results, margin=float(evaluation["margin"]))
+    if positions_failed and verdict.reason == "incomplete":
+        verdict = Verdict(STATUS_UNVERIFIED, "error", None, None)
     rates = (verdict.baseline_rate, verdict.candidate_rate)
     settled = _settle(
         evaluation, proposal_id, verdict.status, verdict.reason, rates, total + _drafting_cost(evaluation)
@@ -547,7 +559,7 @@ def _run_position(
         if any(a["status"] in RESULT_STATUSES for a in here):
             return None
         if sum(1 for a in here if _counts_as_error(a)) + unrecorded >= MAX_ERRORS_PER_POSITION:
-            return _ERROR
+            return _POSITION_FAILED
         stopped = gate()
         if stopped is not None:
             return stopped
@@ -561,6 +573,10 @@ def _run_position(
     return None
 
 
+def _tolerated_failures(runs_per_arm: int) -> int:
+    return max(0, runs_per_arm - required_attempts(runs_per_arm))
+
+
 def _run_positions(
     plan: Sequence[Step],
     runs: Mapping[tuple[str, str], dict],
@@ -570,16 +586,26 @@ def _run_positions(
     judge: Judge | None,
     gate: Gate,
     parallel: int,
+    tolerated_failures: int = 0,
 ) -> set[str]:
     stop = threading.Event()
+    failed: dict[tuple[str, str], int] = {}
+    failed_lock = threading.Lock()
 
     def position(step: Step) -> str | None:
-        run = runs[(step[0]["id"], step[3])]
+        key = (step[0]["id"], step[3])
+        run = runs[key]
         try:
             reason = _run_position(step, run, proposal_id, executor=executor, judge=judge, gate=gate, stop=stop)
         except BaseException:
             stop.set()
             raise
+        if reason == _POSITION_FAILED:
+            with failed_lock:
+                failed[key] = failed.get(key, 0) + 1
+                if failed[key] <= tolerated_failures:
+                    return reason
+            reason = _ERROR
         if reason is not None:
             stop.set()
         return reason
@@ -612,6 +638,7 @@ def _execute(
         judge=judge,
         gate=lambda: _gate(evaluation, proposal_id, config, deadline, owner),
         parallel=_parallel_attempts(config),
+        tolerated_failures=_tolerated_failures(int(evaluation["runs_per_arm"])),
     )
     reason = next((r for r in _STOP_PRECEDENCE if r in reasons), None)
     if reason in (_LOST, _DEADLINE):
@@ -622,7 +649,7 @@ def _execute(
         return _exhaust(evaluation, proposal_id)
     if reason == _ERROR:
         return _finish(evaluation, proposal_id, "error")
-    return _close(evaluation, proposal_id, plan, runs)
+    return _close(evaluation, proposal_id, plan, runs, positions_failed=_POSITION_FAILED in reasons)
 
 
 def evaluate_proposal(
