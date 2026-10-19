@@ -4,7 +4,7 @@ import logging
 import time
 import uuid
 from datetime import UTC, datetime, timedelta
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, HTTPException, Response
@@ -24,6 +24,9 @@ from src.source_access.modes import any_bigquery_passthrough
 from src.source_access.principal import PassthroughHuman, resolve_passthrough_human
 from src.source_access.refusals import EnforcementUnresolvable, SourceAccessRefusal
 
+if TYPE_CHECKING:
+    from app.services.connection_popularity import InstancePopularity
+
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/source-credentials", tags=["source-credentials"])
@@ -31,6 +34,7 @@ router = APIRouter(prefix="/api/source-credentials", tags=["source-credentials"]
 SUPPORTED_CONNECTIONS: tuple[str, ...] = ("bigquery",)
 
 CONNECTION_LABELS: dict[str, str] = {"bigquery": "Google (BigQuery)"}
+CONNECTION_SUMMARIES: dict[str, str] = {"bigquery": "Query BigQuery data with your own Google account."}
 
 CALLBACK_PATH = "/api/source-credentials/callback"
 
@@ -299,7 +303,8 @@ def _required(connection: str) -> bool:
         return False
 
 
-def connection_cards(user: dict) -> list[dict[str, Any]]:
+def connection_cards(user: dict, *, popularity: InstancePopularity | None = None) -> list[dict[str, Any]]:
+    from app.services.connection_popularity import credential_key
     from src.repository_errors import RequiresPostgresBackend
 
     try:
@@ -325,6 +330,11 @@ def connection_cards(user: dict) -> list[dict[str, Any]]:
                 "required": required,
                 "display_key": row.get("display_key") if row else None,
                 "updated_at": _iso(row.get("updated_at")) if row else None,
+                "display_name": CONNECTION_LABELS.get(connection, connection),
+                "summary": CONNECTION_SUMMARIES.get(connection, ""),
+                "category": "Data",
+                "user_count": popularity.user_count(credential_key(connection)) if popularity else None,
+                "popular": popularity.is_popular(credential_key(connection)) if popularity else False,
             }
         )
     return cards

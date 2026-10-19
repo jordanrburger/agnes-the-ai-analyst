@@ -34,6 +34,7 @@ import { AgentDetail } from '../../features/agents-list/AgentDetail'
 import { ConversationPane } from '../../features/agents-list/ConversationPane'
 import { UnavailableAgentPane } from '../../features/agents-list/UnavailableAgentPane'
 import { useRailHold } from '../../features/agents-list/useRailHold'
+import { useRailAgentCount } from '../../features/agents-list/useRailAgentCount'
 import { AgentPanel } from '../../features/agent-conversation/AgentPanel'
 import { useAgentPanel } from '../../features/agent-conversation/useAgentPanel'
 import { AgentsList } from '../../features/agents-list/AgentsList'
@@ -641,6 +642,7 @@ function AgentsRoute() {
     agentPanel.set(true)
   }
   useRailHold(openAgent !== null)
+  useRailAgentCount(agents ? agents.length : null)
 
   const listState = index.isPending ? 'loading' : index.isError ? 'failed' : 'ready'
   const schedulesState = ownerSchedules.isPending

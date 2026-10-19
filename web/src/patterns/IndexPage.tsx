@@ -448,7 +448,8 @@ export function IndexPage<T>(props: IndexPageProps<T>) {
         </IndexLayoutContext.Provider>
       </TooltipProvider>,
     )
-  return (
+  return withSideNav(
+    nav,
     <TooltipProvider>
       <IndexLayoutContext.Provider value={layout}>
         <div ref={setFrame} className={docked ? 'index-page-frame is-docked' : 'index-page-frame'}>
@@ -467,7 +468,7 @@ export function IndexPage<T>(props: IndexPageProps<T>) {
         {!docked && aside.open && (legacy ? legacy.panel : panel)}
         {children}
       </IndexLayoutContext.Provider>
-    </TooltipProvider>
+    </TooltipProvider>,
   )
 }
 

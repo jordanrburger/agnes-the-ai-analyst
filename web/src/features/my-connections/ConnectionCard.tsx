@@ -1,8 +1,6 @@
 import { Button, Markdown, PasswordInput } from '@keboola/design'
 import { useState } from 'react'
-import { ConfirmAction, SignInStatus } from '../../patterns'
-import { SectionCard } from '../../patterns/SectionCard'
-import { McpIcon } from '../mcp-sources/McpIcon'
+import { ConfirmAction } from '../../patterns'
 import type { ConnectionSource, MyConnectionsApi } from './api'
 import { formatAbsolute } from '../../patterns/timeFormat'
 
@@ -38,34 +36,58 @@ export function authorizeHref(id: string, origin: ConnectOrigin = 'connections')
   return origin === 'connections' ? href : `${href}?origin=${origin}`
 }
 
-function Pill({ source }: { source: ConnectionSource }) {
+export function ConnectLink({
+  href,
+  label,
+  name,
+  variant = 'primary',
+  size,
+}: {
+  href: string
+  label: string
+  name?: string
+  variant?: 'primary' | 'secondary'
+  size?: 'small'
+}) {
   return (
-    <SignInStatus state={source.has_secret ? 'connected' : source.stored ? 'expired' : 'needed'} />
+    <Button asChild variant={variant} size={size}>
+      <a href={href} aria-label={name ? `${label} ${name}` : undefined}>
+        {label}
+      </a>
+    </Button>
   )
 }
 
+function setupText(source: ConnectionSource): string {
+  return source.has_secret
+    ? 'You are connected, but your administrator has not enabled any actions yet.'
+    : 'Your administrator has not enabled any actions yet.'
+}
+
 function ToolsHint({ source, isAdmin }: { source: ConnectionSource; isAdmin: boolean }) {
-  if (!source.source_has_tools)
+  const setupIncomplete =
+    !source.source_has_tools ||
+    (source.has_tools && source.has_secret && source.access_level === null)
+  if (setupIncomplete)
     return (
       <p className="tw:text-sm tw:text-muted-foreground">
-        No tools are enabled for this source yet
+        {setupText(source)}
         {isAdmin && (
           <>
-            {' — '}
+            {' '}
             <a href={`/admin/mcp-sources/${encodeURIComponent(source.id)}`}>
-              open the admin page
+              Open the admin page
             </a>{' '}
-            to introspect and grant them
+            to enable them.
           </>
         )}
-        .
       </p>
     )
   if (!source.has_tools)
     return (
       <p className="tw:text-sm tw:text-muted-foreground">
-        You no longer have access to this source&apos;s tools. Your stored credential is kept here
-        so you can remove it; ask an admin to restore access.
+        This connection is no longer available to you. Your sign-in is kept here so you can remove
+        it; ask your administrator to restore access.
       </p>
     )
   return null
@@ -78,25 +100,6 @@ export interface ConnectionSignInProps {
   client: MyConnectionsApi
   onChanged: () => Promise<unknown>
   origin?: ConnectOrigin
-}
-
-export function ConnectionCard(props: ConnectionSignInProps) {
-  const { source, brand } = props
-  return (
-    <SectionCard
-      id={`source-${source.id}`}
-      title={source.name}
-      leading={<McpIcon slug={source.catalog_slug} name={source.name} size={32} />}
-      badges={<Pill source={source} />}
-      meta={
-        source.auth_kind === 'oauth'
-          ? `Sign in with your own account — ${brand} calls this source as you`
-          : `Uses your personal token — ${brand} calls this source as you`
-      }
-    >
-      <ConnectionSignIn {...props} />
-    </SectionCard>
-  )
 }
 
 export function ConnectionSignIn({
@@ -165,10 +168,6 @@ export function ConnectionSignIn({
     })
 
   const canTest = source.has_secret && source.can_act
-  const dates = [
-    oauth && source.expires_at && !source.has_secret ? `Expired ${when(source.expires_at)}` : null,
-    source.updated_at ? `Updated ${when(source.updated_at)}` : null,
-  ].filter((d): d is string => d !== null)
 
   return (
     <>
@@ -183,11 +182,15 @@ export function ConnectionSignIn({
           {oauth ? (
             <>
               {source.can_act && (
-                <Button asChild variant={source.has_secret ? 'secondary' : 'primary'}>
-                  <a href={authorizeHref(source.id, origin)}>
-                    {source.stored ? 'Reconnect' : `Connect with ${source.name}`}
-                  </a>
-                </Button>
+                <ConnectLink
+                  href={authorizeHref(source.id, origin)}
+                  variant={source.has_secret ? 'secondary' : 'primary'}
+                  label={
+                    source.stored
+                      ? 'Reconnect'
+                      : `Connect with ${source.display_name || source.name}`
+                  }
+                />
               )}
               {canTest && (
                 <Button type="button" variant="secondary" disabled={busy} onClick={test}>
@@ -215,7 +218,7 @@ export function ConnectionSignIn({
                       onValueChange={setToken}
                       autoComplete="off"
                       placeholder="Paste your token"
-                      aria-label={`Your token for ${source.name}`}
+                      aria-label={`Your token for ${source.display_name || source.name}`}
                     />
                   </div>
                   <Button
@@ -245,16 +248,22 @@ export function ConnectionSignIn({
               )}
             </>
           )}
-          <span
-            role="status"
-            className={`tw:text-sm ${status.tone ? STATUS_CLASS[status.tone] : 'tw:text-muted-foreground'}`}
-          >
-            {status.text}
-          </span>
         </div>
-        {dates.length > 0 && (
-          <p className="tw:m-0 tw:text-xs tw:text-muted-foreground">{dates.join(' · ')}</p>
+        {oauth && source.expires_at && (
+          <p className="tw:text-xs tw:text-muted-foreground">
+            Token expires {when(source.expires_at)}
+          </p>
         )}
+        {source.updated_at && (
+          <p className="tw:text-xs tw:text-muted-foreground">Updated {when(source.updated_at)}</p>
+        )}
+        <p
+          role="status"
+          style={{ minHeight: 18 }}
+          className={`tw:text-sm ${status.tone ? STATUS_CLASS[status.tone] : 'tw:text-muted-foreground'}`}
+        >
+          {status.text}
+        </p>
       </div>
       {pending && (
         <ConfirmAction

@@ -6135,7 +6135,8 @@ async function archiveSession(chatId) {
  *  conversation currently visible in the main panel. Safe to call when
  *  ``chatId`` is null — clears every highlight. */
 function markActiveSidebar(chatId) {
-  if (window.railAgents) window.railAgents.markActive(chatId);
+  const rail = _hostRail();
+  if (rail) rail.markActive(chatId);
   // Both lists: under rail the open conversation may be a pinned one, living in
   // the rail's Pinned section rather than in #chat-list (see loadSidebar).
   for (const li of _sidebarRows()) {
@@ -9202,6 +9203,7 @@ async function _syncTopicChrome(chatId) {
       artifact_chat: null,
       memory_off: false,
     });
+    _syncAgentIdentity();
   }
   setThreadTitle(view.title || "Untitled topic");
   _paintTopicBanner(!!view.closed_at);
@@ -9321,8 +9323,32 @@ document.addEventListener("click", (event) => {
   if (reopen && _openTopicIsCurrent()) reopenOpenTopic();
 });
 
+function _hostRail() {
+  if (window.railAgents) return window.railAgents;
+  if (!window.parent || window.parent === window) return null;
+  try {
+    return window.parent.railAgents || null;
+  } catch (_) {
+    return null;
+  }
+}
+
+function _hostRailReady() {
+  if (_hostRail() || !window.parent || window.parent === window) {
+    return Promise.resolve(_hostRail());
+  }
+  return new Promise((resolve) => {
+    try {
+      if (window.parent.document.readyState === "complete") return resolve(null);
+      window.parent.addEventListener("load", () => resolve(_hostRail()), { once: true });
+    } catch (_) {
+      resolve(null);
+    }
+  });
+}
+
 async function _markMainConversationRead(chatId) {
-  const rail = window.railAgents;
+  const rail = await _hostRailReady();
   if (!rail || document.visibilityState !== "visible") return;
   let row = rail.rowForSession(chatId);
   if (!row) {
@@ -9801,7 +9827,7 @@ function _readsNewestFirst(chatId) {
 function _afterHistoryRendered(chatId) {
   _armOlderHistory(chatId);
   _syncTopicChrome(chatId);
-  if (_historyPaging.has(chatId)) _markMainConversationRead(chatId);
+  if (_historyPaging.has(chatId) || _readsNewestFirst(chatId)) _markMainConversationRead(chatId);
 }
 
 function _armOlderHistory(chatId) {

@@ -1,8 +1,6 @@
 import { Button } from '@keboola/design'
 import { useState } from 'react'
-import { ConfirmAction, SignInStatus, Timestamp } from '../../patterns'
-import { SectionCard } from '../../patterns/SectionCard'
-import { McpIcon } from '../mcp-sources/McpIcon'
+import { ConfirmAction } from '../../patterns'
 import type { MyConnectionsApi, SourceCredential } from './api'
 
 type Status = { text: string; error?: boolean }
@@ -11,15 +9,7 @@ export function sourceConnectHref(connection: string): string {
   return `/api/source-credentials/${encodeURIComponent(connection)}/connect`
 }
 
-function Pill({ credential }: { credential: SourceCredential }) {
-  return (
-    <SignInStatus
-      state={credential.connected ? 'connected' : credential.stored ? 'expired' : 'needed'}
-    />
-  )
-}
-
-export function SourceCredentialCard({
+export function SourceCredentialSignIn({
   credential,
   brand,
   client,
@@ -55,24 +45,20 @@ export function SourceCredentialCard({
   }
 
   return (
-    <SectionCard
-      id={`source-cred-${credential.connection}`}
-      title={credential.label}
-      leading={<McpIcon slug="bigquery" name={credential.label} size={32} />}
-      badges={<Pill credential={credential} />}
-      meta={`Sign in with your own Google account — ${brand} reads BigQuery as you, with your own permissions`}
-    >
+    <div id={`source-cred-${credential.connection}`}>
       <div className="tw:flex tw:flex-col tw:gap-2">
+        <p className="tw:text-sm tw:text-muted-foreground">
+          You will sign in with your own Google account. {brand} reads BigQuery as you, with your
+          own permissions.
+        </p>
         {credential.required && !credential.connected && (
-          <p className="tw:m-0 tw:text-sm tw:text-muted-foreground">
+          <p className="tw:text-sm tw:text-muted-foreground">
             BigQuery queries are refused until you connect: each person reads only the data their
             own Google account may see.
           </p>
         )}
         {credential.display_key && (
-          <p className="tw:m-0 tw:text-sm tw:text-muted-foreground">
-            Account: {credential.display_key}
-          </p>
+          <p className="tw:text-sm tw:text-muted-foreground">Account: {credential.display_key}</p>
         )}
         <div className="tw:flex tw:flex-wrap tw:items-center tw:gap-2">
           <Button asChild variant={credential.connected ? 'secondary' : 'primary'}>
@@ -90,18 +76,17 @@ export function SourceCredentialCard({
               Disconnect
             </Button>
           )}
-          <span
-            role="status"
-            className={`tw:text-sm ${status.error ? 'tw:text-destructive' : 'tw:text-muted-foreground'}`}
-          >
-            {status.text}
-          </span>
         </div>
         {credential.updated_at && (
-          <p className="tw:m-0 tw:text-xs tw:text-muted-foreground">
-            Updated <Timestamp value={credential.updated_at} />
-          </p>
+          <p className="tw:text-xs tw:text-muted-foreground">Updated {credential.updated_at}</p>
         )}
+        <p
+          role="status"
+          style={{ minHeight: 18 }}
+          className={`tw:text-sm ${status.error ? 'tw:text-destructive' : 'tw:text-muted-foreground'}`}
+        >
+          {status.text}
+        </p>
       </div>
       {confirming && (
         <ConfirmAction
@@ -116,6 +101,6 @@ export function SourceCredentialCard({
           onConfirm={() => void disconnect()}
         />
       )}
-    </SectionCard>
+    </div>
   )
 }

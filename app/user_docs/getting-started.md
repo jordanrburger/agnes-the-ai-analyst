@@ -179,7 +179,9 @@ Your account menu (your name or picture) holds your personal pages:
   profile (details and your display name, the name other people see next to
   your work, also editable from the terminal with `agnes auth set-name "Your
   Name"`; your email address stays the same, and signing in again does not
-  undo the change), notifications, connections, what {{ brand }} remembers,
+  undo the change), notifications, connections (see
+  [Connecting your accounts](/documentation/connect-your-accounts)), what
+  {{ brand }} remembers,
   the groups you belong to and your effective access, and the access tokens
   for connecting other tools.
 - [Your activity](/me/activity) — your recent sessions, usage and data

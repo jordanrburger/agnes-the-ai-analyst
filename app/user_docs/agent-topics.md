@@ -18,7 +18,7 @@ When a matter is resolved, mark its topic done. A done topic leaves your list an
 
 ## In the web
 
-With topics switched on, open [Chat](/chat) and find the **Agents** section of the navigation, which lists only agents, each with its initials. Each agent has an arrow; open it to see **Your topics** with that agent, indented under it. A topic you have not read is bold with a dot, and the agent shows a dot too when any of its topics, or the main conversation, has something new. Which agents are open is forgotten when you reload the page.
+With topics switched on, open [Chat](/chat) and find the **Agents** section of the navigation, which lists only agents, each with its avatar. Each agent has an arrow; open it to see **Your topics** with that agent, indented under it. A topic you have not read is bold with a dot, and the agent shows a dot too when any of its topics, or the main conversation, has something new. Which agents are open is forgotten when you reload the page.
 
 To start a topic, use **+ New topic** in the **Your topics** header (or the **New topic** button on the agent's row), type a title and press Enter. If you are at the limit, you are told to mark one done first. Selecting a topic opens it in [Chat](/chat) and marks it read.
 
