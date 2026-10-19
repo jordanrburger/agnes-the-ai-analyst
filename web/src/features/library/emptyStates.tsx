@@ -61,8 +61,8 @@ export function emptyMessage({ data, isAdmin, emptyLibrary, openDialog }: EmptyA
     )
   return (
     <>
-      Your library is empty. Use Add to upload a file, keep it on its own or group several in a
-      folder, or to build a skill or a plugin. Everything you make lands here, ready to share.
+      Your library is empty. Use Add to upload files or build a skill. Everything you make lands
+      here, ready to share.
       {actions(upload('primary'))}
     </>
   )

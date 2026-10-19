@@ -1,6 +1,6 @@
 import { Button, DropdownMenu, SearchInput, TooltipProvider } from '@keboola/design'
 import { ChevronDown } from '@keboola/design/icons'
-import { useEffect, useRef, useState, type ReactNode, type RefObject } from 'react'
+import { Fragment, useEffect, useRef, useState, type ReactNode, type RefObject } from 'react'
 import { useElementWidth } from './useElementWidth'
 import { appliedCount, type Facet, type FacetSelection } from './facets'
 import {
@@ -82,7 +82,7 @@ export type IndexHeader = Omit<PageHeaderProps, 'title' | 'count'> & {
   count?: ReactNode | 'auto'
 }
 
-export type PageAction = { label: string; hint?: string } & (
+export type PageAction = { label: string; hint?: string; group?: string } & (
   { onClick: () => void } | { href: string }
 )
 
@@ -248,20 +248,31 @@ export function PrimaryActionButton({ action }: { action: PrimaryAction }) {
           <ChevronDown aria-hidden size={16} />
         </Button>
       </DropdownMenu.Trigger>
-      <DropdownMenu.Content align="end">
-        {action.menu.map((item) =>
-          'href' in item ? (
-            <DropdownMenu.Item key={item.label} asChild>
-              <a href={item.href} title={item.hint}>
-                {item.label}
-              </a>
-            </DropdownMenu.Item>
-          ) : (
-            <DropdownMenu.Item key={item.label} title={item.hint} onSelect={item.onClick}>
-              {item.label}
-            </DropdownMenu.Item>
-          ),
-        )}
+      <DropdownMenu.Content align="end" className="page-action-menu">
+        {action.menu.map((item, i) => {
+          const opensGroup = item.group !== undefined && item.group !== action.menu[i - 1]?.group
+          const body = (
+            <>
+              <span className="page-action-menu__label">{item.label}</span>
+              {item.hint && <span className="page-action-menu__hint">{item.hint}</span>}
+            </>
+          )
+          return (
+            <Fragment key={item.label}>
+              {opensGroup && i > 0 && <DropdownMenu.Separator />}
+              {opensGroup && <DropdownMenu.Label>{item.group}</DropdownMenu.Label>}
+              {'href' in item ? (
+                <DropdownMenu.Item asChild className="page-action-menu__item">
+                  <a href={item.href}>{body}</a>
+                </DropdownMenu.Item>
+              ) : (
+                <DropdownMenu.Item className="page-action-menu__item" onSelect={item.onClick}>
+                  {body}
+                </DropdownMenu.Item>
+              )}
+            </Fragment>
+          )
+        })}
       </DropdownMenu.Content>
     </DropdownMenu>
   )

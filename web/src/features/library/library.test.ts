@@ -1,5 +1,5 @@
 import { cardAttention, cardDescription, cardKind, cardTopics, cardWhen, cardWho } from './columns'
-import { addMenu } from './addMenu'
+import { addMenu, newFolderAction } from './addMenu'
 import { displayName, humanize } from './display'
 import { accessLabel, inReview, ownerLine } from './sharing'
 import { describe, expect, it } from 'vitest'
@@ -105,29 +105,54 @@ describe('library display names and owners', () => {
   })
 
   it('offers only the Add items that fit the tab', () => {
-    const page = {
-      add_menu: {
-        upload: true,
-        source: true,
-        tools: true,
-        package: true,
-        apps: true,
-        build: true,
-        agent: true,
-      },
-    } as unknown as LibraryPage
-    const labels = (view: ViewId) => {
-      const action = addMenu(page, () => {}, view)
-      return action && 'menu' in action ? action.menu.map((item) => item.label) : []
+    const page = (admin: boolean) =>
+      ({
+        add_menu: {
+          upload: true,
+          source: admin,
+          tools: admin,
+          package: admin,
+          apps: admin,
+          build: true,
+          agent: true,
+        },
+      }) as unknown as LibraryPage
+    const offer = (view: ViewId, admin = true) => addMenu(page(admin), () => {}, view)
+    const labels = (view: ViewId, admin = true) => {
+      const action = offer(view, admin)
+      if (!action) return []
+      return 'menu' in action ? action.menu.map((item) => item.label) : [action.label]
     }
-    expect(labels('files')).toEqual(['Upload files', 'New folder'])
-    expect(labels('skills')).toEqual([
+    expect(labels('all')).toEqual([
       'Build a skill',
-      'Build a plugin',
-      'Start an agent from a template',
+      'Upload files',
+      'Connect a data source',
+      'Connect a tool',
     ])
-    expect(labels('apps')).toEqual(['Publish external apps'])
-    expect(labels('all')).toContain('Build an agent')
+    const overview = offer('all')
+    expect(overview && 'menu' in overview && overview.menu.map((i) => i.group)).toEqual([
+      undefined,
+      undefined,
+      'Admin',
+      'Admin',
+    ])
+    expect(labels('all', false)).toEqual(['Build a skill', 'Upload files'])
+    expect(labels('skills')).toEqual(['Build a skill'])
+    expect(offer('skills')).not.toHaveProperty('menu')
+    expect(labels('files')).toEqual(['Upload files'])
+    expect(labels('data')).toEqual(['Connect a data source', 'New data package'])
+    const data = offer('data')
+    expect(data && 'menu' in data && data.menu.every((i) => i.group === undefined)).toBe(true)
+    expect(labels('data', false)).toEqual([])
+    expect(labels('apps')).toEqual(['Add an app from a tool'])
+    expect(labels('connections')).toEqual(['Connect a tool'])
+    expect(labels('memory')).toEqual([])
+  })
+
+  it('offers New folder only on the Files tab', () => {
+    const page = { add_menu: { upload: true } } as unknown as LibraryPage
+    expect(newFolderAction(page, () => {}, 'files')?.label).toBe('New folder')
+    expect(newFolderAction(page, () => {}, 'all')).toBeUndefined()
   })
 })
 

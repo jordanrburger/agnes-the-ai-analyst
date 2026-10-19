@@ -25,7 +25,7 @@ import {
 } from '../../patterns'
 import { applyFacets, appliedCount, type FacetSelection } from '../../patterns/facets'
 import { CardAction } from './AgentsUseIt'
-import { addMenu, type Dialog } from './addMenu'
+import { addMenu, newFolderAction, type Dialog } from './addMenu'
 import { KEYS, libraryApi, type CreatedCollection } from './api'
 import {
   ACTIONS_COLUMN,
@@ -596,6 +596,7 @@ export function useLibraryPage({
       ? { title: 'Library', subtitle: data?.lede, count: 'auto' }
       : { count: 'auto' },
     primaryAction: addMenu(data, setDialog, view),
+    secondaryAction: newFolderAction(data, setDialog, view),
     viewsModel,
     notice: (
       <>

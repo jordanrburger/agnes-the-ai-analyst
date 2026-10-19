@@ -10,6 +10,8 @@ export type Dialog =
   | { type: 'share'; entry: Entry }
   | { type: 'private'; entry: Entry }
 
+const ADMIN = 'Admin'
+
 export function addMenu(
   data: LibraryPage | undefined,
   open: (dialog: Dialog) => void,
@@ -17,42 +19,34 @@ export function addMenu(
 ): PrimaryAction | undefined {
   if (!data) return undefined
   const menu = data.add_menu
-  const items: Array<[boolean, PageAction, readonly ViewId[]]> = [
+  const items: Array<[boolean, PageAction, readonly ViewId[], boolean?]> = [
+    [
+      menu.build,
+      {
+        label: 'Build a skill',
+        hint: 'One skill or a bundle of several',
+        href: '/skills?type=skill',
+      },
+      ['all', 'skills'],
+    ],
     [
       menu.upload,
       {
         label: 'Upload files',
-        hint: 'Yours alone, and your agents can search it',
+        hint: 'Documents your agents can search',
         onClick: () => open({ type: 'upload' }),
       },
-      ['files'],
-    ],
-    [
-      menu.upload,
-      {
-        label: 'New folder',
-        hint: 'A place to group files',
-        onClick: () => open({ type: 'folder' }),
-      },
-      ['files'],
+      ['all', 'files'],
     ],
     [
       menu.source,
       {
-        label: 'Connect a source',
-        hint: 'Warehouse, BigQuery, Databricks, files',
+        label: 'Connect a data source',
+        hint: 'Keboola, BigQuery, Snowflake, Databricks',
         href: '/admin/data-sources?add=1',
       },
-      ['data'],
-    ],
-    [
-      menu.tools,
-      {
-        label: 'Connect a tool server',
-        hint: 'Tools an agent can call',
-        href: '/admin/mcp-sources/new',
-      },
-      ['connections'],
+      ['all', 'data'],
+      true,
     ],
     [
       menu.package,
@@ -62,55 +56,47 @@ export function addMenu(
         href: '/admin/data-packages/new',
       },
       ['data'],
+      true,
     ],
     [
       menu.apps,
       {
-        label: 'Publish external apps',
-        hint: 'Apps a connected server lists, cataloged here',
+        label: 'Add an app from a tool',
+        hint: 'Apps a connected tool offers',
         href: '/admin/linked-apps',
       },
       ['apps'],
+      true,
     ],
     [
-      menu.build,
+      menu.tools,
       {
-        label: 'Build a skill',
-        hint: 'Instructions an agent loads on demand',
-        href: '/skills?type=skill',
+        label: 'Connect a tool',
+        hint: 'Notion, Linear, Slack and more',
+        href: '/admin/mcp-sources/new',
       },
-      ['skills'],
-    ],
-    [
-      menu.build,
-      {
-        label: 'Build a plugin',
-        hint: 'One install that hands over several things',
-        href: '/skills?type=plugin',
-      },
-      ['skills'],
-    ],
-    [
-      menu.agent,
-      {
-        label: 'Start an agent from a template',
-        hint: 'Browse ready-made and shared agent templates',
-        href: '/agents?view=templates',
-      },
-      ['skills'],
-    ],
-    [
-      menu.agent,
-      {
-        label: 'Build an agent',
-        hint: 'An assistant configured for your own use',
-        href: '/agents?new=1',
-      },
-      [],
+      ['all', 'connections'],
+      true,
     ],
   ]
-  const shown = items
-    .filter(([on, , views]) => on && (view === 'all' || views.includes(view)))
-    .map(([, action]) => action)
-  return shown.length > 0 ? { label: 'Add', menu: shown } : undefined
+  const shown = items.filter(([on, , views]) => on && views.includes(view))
+  const [first] = shown
+  if (!first) return undefined
+  if (shown.length === 1) return first[1]
+  const mixed = shown.some(([, , , admin]) => !admin)
+  return {
+    label: 'Add',
+    menu: shown.map(([, action, , admin]) =>
+      mixed && admin ? { ...action, group: ADMIN } : action,
+    ),
+  }
+}
+
+export function newFolderAction(
+  data: LibraryPage | undefined,
+  open: (dialog: Dialog) => void,
+  view: ViewId,
+): PageAction | undefined {
+  if (!data?.add_menu.upload || view !== 'files') return undefined
+  return { label: 'New folder', onClick: () => open({ type: 'folder' }) }
 }

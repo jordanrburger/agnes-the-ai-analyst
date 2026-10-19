@@ -8,6 +8,23 @@
    tokens yet, so gaps/padding below are literal pixels, matching the rest
    of the codebase. */
 
+.page-action-menu {
+  max-width: 320px;
+}
+
+.page-action-menu__item {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+}
+
+.page-action-menu__hint {
+  font-size: 13px;
+  line-height: 1.35;
+  color: var(--ds-text-muted);
+  white-space: normal;
+}
+
 .index-toolbar {
   display: flex;
   flex-wrap: wrap;
