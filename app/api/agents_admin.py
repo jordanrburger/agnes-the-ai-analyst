@@ -2565,11 +2565,14 @@ def _serialize_memory(row: dict[str, Any], in_budget_ids: set) -> dict[str, Any]
 
 
 def _refresh_capture_notice(agent: dict[str, Any], note: dict[str, Any]) -> None:
-    if not agent.get("is_default") or not (note.get("captured_signal_id") or note.get("auto_applied_at")):
+    if not (note.get("captured_signal_id") or note.get("auto_applied_at")):
         return
-    from app.services.memory_capture_notify import refresh_memory_capture_notice
+    from app.services.memory_capture_notify import refresh_agent_capture_notice, refresh_memory_capture_notice
 
-    refresh_memory_capture_notice(str(agent["owner_user_id"]))
+    if agent.get("is_default"):
+        refresh_memory_capture_notice(str(agent["owner_user_id"]))
+    else:
+        refresh_agent_capture_notice(agent)
 
 
 def _erase_agent_lessons(agent_id: str) -> None:

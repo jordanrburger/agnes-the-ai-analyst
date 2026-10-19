@@ -5,8 +5,11 @@ from src.corporate_memory.scope import MemoryReader
 import logging
 from datetime import UTC, datetime, timedelta
 
+from app.services.memory_capture_notify import notify_agent_capture
 from app.switches import switch_value
+from connectors.llm.base import StructuredExtractor
 from src.audit_helpers import log_safe
+from src.corporate_memory.capture_gate import AGENT_LESSON, Gate
 from src.corporate_memory.personal_capture import (
     NEAR_DUPLICATE_SCORE,
     PERSONAL_LOOKBACK_DAYS,
@@ -78,7 +81,11 @@ def _known(statement: str, agent: dict) -> bool:
     )
 
 
-def route_agent(agent_id: str) -> dict[str, int]:
+def route_agent(agent_id: str, *, extractor: StructuredExtractor | None = None) -> dict[str, int]:
+    return _route_agent(agent_id, Gate(extractor, AGENT_LESSON))
+
+
+def _route_agent(agent_id: str, gate: Gate) -> dict[str, int]:
     from app.api.agent_memory import current_memory_config
 
     counts = _counts()
@@ -94,12 +101,16 @@ def route_agent(agent_id: str) -> dict[str, int]:
                 agent_id=agent_id, since=_lookback_start(), reader=MemoryReader.agent_router(agent_id)
             )
             if not pending:
-                return counts
-            if _route_batch(signals, pending, agent, cfg, counts):
-                return counts
+                break
+            if _route_batch(signals, pending, agent, cfg, counts, gate):
+                break
+    if counts["written"]:
+        notify_agent_capture(agent)
+    return counts
 
 
-def route_pending_agents() -> dict[str, int]:
+def route_pending_agents(*, extractor: StructuredExtractor | None = None) -> dict[str, int]:
+    gate = Gate(extractor, AGENT_LESSON)
     totals = _counts()
     try:
         memory_signals_repo().delete_stale_agent_signals(before=_lookback_start())
@@ -114,7 +125,7 @@ def route_pending_agents() -> dict[str, int]:
         return totals
     for agent_id in agent_ids:
         try:
-            counts = route_agent(agent_id)
+            counts = _route_agent(agent_id, gate)
         except Exception:
             logger.exception("agent-capture: routing failed for %s; the next improvement run retries", agent_id)
             continue
@@ -158,7 +169,7 @@ def _speaker_erased(row: dict) -> bool:
     return bool(speaker) and users_repo().get_by_id(str(speaker)) is None
 
 
-def _route_batch(signals, pending, agent, cfg, counts) -> bool:
+def _route_batch(signals, pending, agent, cfg, counts, gate: Gate) -> bool:
     from app.api.agent_memory import MemoryWriteRefused, write_memory
 
     owner = str(agent["owner_user_id"])
@@ -189,7 +200,10 @@ def _route_batch(signals, pending, agent, cfg, counts) -> bool:
                 cfg=cfg,
                 origin="observed",
                 reason=f"From a conversation with this agent on {when}",
-                always_pending=True,
+                captured_signal_id=row["id"],
+                apply_check=lambda statement=statement, signal_id=row["id"]: gate.passes(
+                    statement, f"agent_signal/{signal_id}"
+                ),
             )
         except MemoryWriteRefused as refusal:
             if refusal.code in TEMPORARY_REFUSALS:

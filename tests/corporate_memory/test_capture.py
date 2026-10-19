@@ -398,3 +398,16 @@ def test_a_named_agents_lesson_goes_to_the_agent_and_its_open_question_to_the_or
     assert sorted(row["signal_kind"] for row in repo.calls[0]["rows"]) == ["knowledge_missing", "user_corrected", "user_taught"]
     assert {row["agent_id"] for row in repo.calls[0]["rows"]} == {None}
     assert list(repo.calls[0]["agent_rows"]) == []
+
+    monkeypatch.setattr(capture_mod, "capturing_agent", lambda record, *, arrived_at: {"id": "agent_7"})
+    contact_reply = dict(
+        SIGNAL_REPLY, statement="Bench means the is_bench flag; questions go to bench-owner@example.com.", entities=[]
+    )
+    extractor = Sequenced(facets_reply, contact_reply, team_reply)
+    repo = FakeRepo()
+    capture_mod.capture_memory_signals(
+        _facets(extractor), extractor, model="m", arrived_at=datetime.now(UTC), repo_factory=lambda: repo
+    )
+    corrected = [row for row in repo.calls[0]["rows"] if row["signal_kind"] == "user_corrected"]
+    assert corrected and corrected[0]["pii_findings"]
+    assert list(repo.calls[0]["agent_rows"]) == []
