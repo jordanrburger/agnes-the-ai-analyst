@@ -988,7 +988,7 @@ function skillsSections(skills: ActivitySkills, days: number): DetailSection[] {
           </>
         ),
       footer:
-        "Counts approved store items (skills, agents, plugins): new in the week an item was uploaded, updates in the week a new version was uploaded. On the Postgres app-state backend, plugins in git marketplaces count as new in the week a sync first saw them and as an update in the week a sync last saw their version change; what a marketplace's first sync brought in is not counted. Weeks start on Monday.",
+        'Counts approved store items (skills, agents, plugins): new in the week an item was uploaded, updates in the week a new version was uploaded. On the Postgres app-state backend, plugins in git marketplaces count as new in the week a sync first saw them and as an update in each week a sync observed a version change. The first sync after history tracking starts is an import and is not counted; removing and re-adding a plugin does not reset its history. Weeks start on Monday.',
     },
   ]
 }

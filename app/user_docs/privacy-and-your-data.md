@@ -175,7 +175,10 @@ It never shows anyone's prompt text.
 The same section lists the most used skills with each skill's author and how
 many people used it, and who published or updated skills each week, in the
 store or in a git marketplace the instance syncs. It shows names and counts,
-never what a skill contains.
+never what a skill contains. Git-marketplace contribution history is available on
+Postgres: tracking begins with an uncounted import, and later additions and
+observed version changes remain in their original weeks even if a plugin is
+removed or re-added. Changes between syncs cannot be reconstructed.
 
 ## Your conversations and shared knowledge
 

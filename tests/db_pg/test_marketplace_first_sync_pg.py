@@ -1,5 +1,9 @@
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
+from datetime import UTC, datetime, timedelta
+
+import pytest
 import sqlalchemy as sa
 
 
@@ -13,7 +17,7 @@ def _plugins(engine):
 
 def test_first_sync_is_set_once_and_later_plugins_and_version_changes_land_after_it(pg_engine_at_head, monkeypatch):
     monkeypatch.setenv("AGNES_DB_URL", str(pg_engine_at_head.url))
-    import src.db_pg as db_pg
+    from src import db_pg
 
     db_pg.dispose()
     engine = db_pg.get_engine()
@@ -45,3 +49,106 @@ def test_first_sync_is_set_once_and_later_plugins_and_version_changes_land_after
     rows = _plugins(engine)
     assert rows["a"][1] == changed
     assert rows["c"][1] is None
+
+
+@pytest.fixture
+def history_repos(pg_engine_with_schema, monkeypatch):
+    from src import db_pg
+    from src.repositories import marketplace_contributions_repo, marketplace_plugins_repo, marketplace_registry_repo
+
+    monkeypatch.setenv("AGNES_DB_URL", str(pg_engine_with_schema.url))
+    monkeypatch.setenv("AGNES_ACTIVITY_LEADERBOARD", "true")
+    db_pg.dispose()
+    registry = marketplace_registry_repo()
+    registry.register(id="history", name="Team Market", url="https://example.invalid/history.git")
+    clock = [datetime.now(UTC).replace(hour=12, minute=0, second=0, microsecond=0) - timedelta(days=28)]
+
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return clock[0].astimezone(tz)
+
+    monkeypatch.setattr("src.repositories.marketplace_plugins_pg.datetime", Clock)
+    yield registry, marketplace_plugins_repo(), marketplace_contributions_repo(), clock
+    db_pg.dispose()
+
+
+def test_removal_readd_and_repeat_sync_preserve_weekly_history(history_repos):
+    from app.services.activity_summary import build_activity_skills
+
+    registry, plugins, history, clock = history_repos
+    first = clock[0]
+    imported = {"name": "imported", "version": "1"}
+    added = {"name": "added", "version": "1", "author": {"name": "Ann"}}
+    plugins.replace_for_marketplace("history", [imported])
+    assert history.list_since(first) == []
+    clock[0] += timedelta(days=7)
+    plugins.replace_for_marketplace("history", [imported, added])
+    facts = history.list_since(first)
+    assert [(f["name"], f["kind"], f["occurred_at"]) for f in facts] == [("added", "new", clock[0])]
+    plugins.replace_for_marketplace("history", [])
+    assert plugins.list_for_marketplace("history") == []
+    assert history.list_since(first) == facts
+    clock[0] += timedelta(days=1)
+    for _ in range(2):
+        plugins.replace_for_marketplace("history", [imported, added])
+        assert history.list_since(first) == facts
+    clock[0] += timedelta(days=6)
+    plugins.replace_for_marketplace("history", [imported, {**added, "version": "2"}])
+    plugins.replace_for_marketplace("history", [imported, {**added, "version": "2"}])
+    clock[0] += timedelta(days=7)
+    for version in ("3", "4", "4"):
+        plugins.replace_for_marketplace("history", [imported, {**added, "version": version}])
+    plugins.clear_for_marketplace("history")
+    result = build_activity_skills(90)
+    assert result["state"] == "ready"
+    def week(moment):
+        return (moment.date() - timedelta(days=moment.weekday())).isoformat()
+
+    assert [(w["week_start"], w["new"], w["updates"]) for w in result["weeks"] if w["new"] or w["updates"]] == [
+        (week(first + timedelta(days=7)), 1, 0),
+        (week(first + timedelta(days=14)), 0, 1),
+        (week(first + timedelta(days=21)), 0, 2),
+    ]
+    assert result["contributors"] == [{"author": "Ann", "new": 1, "updates": 3}]
+    assert registry.get("history")["first_synced_at"] == first
+    assert registry.get("history")["contribution_history_started_at"] == first
+    assert len(history.list_since(first + timedelta(days=21))) == 2
+
+
+def test_existing_first_sync_gets_no_fabricated_history_and_builtin_is_excluded(history_repos, pg_engine_with_schema):
+    registry, plugins, history, clock = history_repos
+    first = clock[0]
+    with pg_engine_with_schema.begin() as conn:
+        conn.execute(
+            sa.text("UPDATE marketplace_registry SET first_synced_at = :first WHERE id = 'history'"),
+            {"first": first - timedelta(days=20)},
+        )
+    plugins.replace_for_marketplace("history", [{"name": "a", "version": "1"}, {"name": "no-version"}])
+    assert registry.get("history")["first_synced_at"] == first - timedelta(days=20)
+    assert history.list_since(first - timedelta(days=30)) == []
+    clock[0] += timedelta(days=7)
+    plugins.replace_for_marketplace("history", [{"name": "a", "version": "2"}, {"name": "no-version", "version": "1"}])
+    plugins.replace_for_marketplace("history", [])
+    clock[0] += timedelta(days=7)
+    plugins.replace_for_marketplace("history", [{"name": "a", "version": "2"}])
+    facts = history.list_since(first)
+    assert [(f["name"], f["kind"], f["occurred_at"], f["marketplace_name"]) for f in facts] == [
+        ("a", "updates", first + timedelta(days=7), "Team Market")
+    ]
+    with pg_engine_with_schema.begin() as conn:
+        conn.execute(sa.text("UPDATE marketplace_registry SET is_builtin = TRUE WHERE id = 'history'"))
+    assert history.list_since(first) == []
+
+
+def test_concurrent_same_version_sync_records_one_update(history_repos):
+    _, plugins, history, clock = history_repos
+    first = clock[0]
+    plugins.replace_for_marketplace("history", [{"name": "a", "version": "1"}])
+    clock[0] += timedelta(days=7)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results = list(
+            pool.map(lambda _: plugins.replace_for_marketplace("history", [{"name": "a", "version": "2"}]), range(2))
+        )
+    assert results == [1, 1]
+    assert [(f["name"], f["kind"], f["occurred_at"]) for f in history.list_since(first)] == [("a", "updates", clock[0])]

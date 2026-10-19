@@ -60,6 +60,7 @@ class MarketplaceRegistry(Base):
     ref: Mapped[str | None] = mapped_column(String, nullable=True)
     token_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     first_synced_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    contribution_history_started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
 class MarketplacePlugin(Base):
@@ -352,3 +353,25 @@ class StoreLintEntityState(Base):
     content_hash: Mapped[str] = mapped_column(String, nullable=False)
     run_id: Mapped[str] = mapped_column(String, nullable=False)
     linted_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
+class MarketplacePluginHistory(Base):
+    __tablename__ = "marketplace_plugin_history"
+
+    marketplace_id: Mapped[str] = mapped_column(String, primary_key=True)
+    name: Mapped[str] = mapped_column(String, primary_key=True)
+    first_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    version: Mapped[str | None] = mapped_column(String, nullable=True)
+    author_name: Mapped[str | None] = mapped_column(String, nullable=True)
+
+
+class MarketplacePluginVersionEvent(Base):
+    __tablename__ = "marketplace_plugin_version_events"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    marketplace_id: Mapped[str] = mapped_column(String, nullable=False)
+    name: Mapped[str] = mapped_column(String, nullable=False)
+    occurred_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    version: Mapped[str] = mapped_column(String, nullable=False)
+
+    __table_args__ = (Index("idx_marketplace_plugin_version_events_occurred_at", "occurred_at"),)
