@@ -1888,6 +1888,7 @@ def _time_of_day_greeting(hour: int | None = None) -> str:
     return "Good evening"
 
 
+@router.get(f"{LEGACY_MIRROR_PREFIX}/home", response_class=HTMLResponse, include_in_schema=False)
 @router.get("/home", response_class=HTMLResponse)
 async def home_page(
     request: Request,
