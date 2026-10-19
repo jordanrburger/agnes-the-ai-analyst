@@ -90,14 +90,14 @@ def test_shared_collection_is_shared_with_me_for_grantee(seeded_app):
     _share_collection_with_user(col["id"], "analyst1")
 
     # Analyst sees it, tagged shared_with_me, owned by "Admin".
-    text = seeded_app["client"].get("/library", headers=_auth(seeded_app["analyst_token"])).text
+    text = seeded_app["client"].get("/_legacy/library", headers=_auth(seeded_app["analyst_token"])).text
     assert "Board Deck" in text
     assert 'data-ownership="shared_with_me"' in text
     assert "Admin" in text  # owner label
     assert "lib-vis--shared" in text
 
     # The owner sees the SAME collection as shared_by_me (it now carries a grant).
-    owner_text = seeded_app["client"].get("/library", headers=_auth(seeded_app["admin_token"])).text
+    owner_text = seeded_app["client"].get("/_legacy/library", headers=_auth(seeded_app["admin_token"])).text
     assert 'data-ownership="shared_by_me"' in owner_text
 
 
@@ -132,14 +132,14 @@ def test_shared_store_entity_is_shared_with_me_for_grantee(seeded_app):
     conn.close()
 
     # Analyst sees it, tagged shared_with_me, owned by "Admin".
-    text = seeded_app["client"].get("/library", headers=_auth(seeded_app["analyst_token"])).text
+    text = seeded_app["client"].get("/_legacy/library", headers=_auth(seeded_app["analyst_token"])).text
     assert "Toolbar Shared Skill" in text
     assert 'data-ownership="shared_with_me"' in text
     assert "Admin" in text  # owner label
     assert "lib-vis--shared" in text
 
     # The owner sees the SAME entity as shared_by_me (it now carries a grant).
-    owner_text = seeded_app["client"].get("/library", headers=_auth(seeded_app["admin_token"])).text
+    owner_text = seeded_app["client"].get("/_legacy/library", headers=_auth(seeded_app["admin_token"])).text
     assert 'data-ownership="shared_by_me"' in owner_text
     assert "lib-vis--shared" in owner_text
 
@@ -149,10 +149,10 @@ def test_unshared_collection_stays_private_to_owner(seeded_app):
     admin's own row is plain 'mine' (not shared_by_me)."""
     _create(seeded_app, "Private Notes", seeded_app["admin_token"])
 
-    analyst_text = seeded_app["client"].get("/library", headers=_auth(seeded_app["analyst_token"])).text
+    analyst_text = seeded_app["client"].get("/_legacy/library", headers=_auth(seeded_app["analyst_token"])).text
     assert "Private Notes" not in analyst_text
 
-    admin_text = seeded_app["client"].get("/library", headers=_auth(seeded_app["admin_token"])).text
+    admin_text = seeded_app["client"].get("/_legacy/library", headers=_auth(seeded_app["admin_token"])).text
     assert "Private Notes" in admin_text
     assert 'data-ownership="mine"' in admin_text
 
@@ -168,7 +168,7 @@ def test_files_of_every_format_share_one_files_section(seeded_app):
     )
     assert r.status_code in (200, 201), r.text
 
-    text = seeded_app["client"].get("/library", headers=_auth(seeded_app["admin_token"])).text
+    text = seeded_app["client"].get("/_legacy/library", headers=_auth(seeded_app["admin_token"])).text
     # One merged section, not per-format ones.
     assert 'data-lib-sec="files"' in text
     assert ">Files<" in text
@@ -199,11 +199,11 @@ def test_stack_deep_link_arrives_with_the_toggle_applied(seeded_app):
     assert _add_to_stack(seeded_app, added["id"], tok).status_code == 200
 
     c = seeded_app["client"]
-    assert "const STACK_ONLY = true;" in c.get("/library?stack=in_stack", headers=_auth(tok)).text
-    assert "const STACK_ONLY = false;" in c.get("/library", headers=_auth(tok)).text
+    assert "const STACK_ONLY = true;" in c.get("/_legacy/library?stack=in_stack", headers=_auth(tok)).text
+    assert "const STACK_ONLY = false;" in c.get("/_legacy/library", headers=_auth(tok)).text
     # Not a free-text hook into the page's JS — anything but the facet's one
     # legal value is simply off.
-    assert "const STACK_ONLY = false;" in c.get("/library?stack=whatever", headers=_auth(tok)).text
+    assert "const STACK_ONLY = false;" in c.get("/_legacy/library?stack=whatever", headers=_auth(tok)).text
 
 
 # (test_stack_toggle_shows_the_matching_item_count is folded into the main
@@ -219,7 +219,7 @@ def test_stack_state_is_visible_on_every_row(seeded_app):
     _create(seeded_app, "Addable", tok)
     _add_to_stack(seeded_app, added["id"], tok)
 
-    text = seeded_app["client"].get("/library", headers=_auth(tok)).text
+    text = seeded_app["client"].get("/_legacy/library", headers=_auth(tok)).text
     # Both states share the `.lib-stackpill` box (so the in-place swap can't
     # shift the row) and then diverge: `.lib-instack` is the status, the Add
     # button is the action.
@@ -236,7 +236,7 @@ def test_every_row_carries_a_stack_state(seeded_app):
 
     tok = seeded_app["admin_token"]
     _create(seeded_app, "State Check", tok)
-    text = seeded_app["client"].get("/library", headers=_auth(tok)).text
+    text = seeded_app["client"].get("/_legacy/library", headers=_auth(tok)).text
 
     rows = re.findall(r'<tr\b[^>]*data-item-id="[^"]+"[^>]*>', text)
     assert rows, "no library rows rendered"
@@ -257,7 +257,7 @@ def test_every_sortable_column_opens_a_to_z(seeded_app):
     _create(seeded_app, "Sort Direction", seeded_app["admin_token"])
     head = (
         seeded_app["client"]
-        .get("/library", headers=_auth(seeded_app["admin_token"]))
+        .get("/_legacy/library", headers=_auth(seeded_app["admin_token"]))
         .text.split("<thead>", 1)[1]
         .split("</thead>", 1)[0]
     )
@@ -272,7 +272,7 @@ def test_sharing_sorts_on_the_label_not_the_internal_key(seeded_app):
     import re
 
     _create(seeded_app, "Shared Sort", seeded_app["admin_token"])
-    text = seeded_app["client"].get("/library", headers=_auth(seeded_app["admin_token"])).text
+    text = seeded_app["client"].get("/_legacy/library", headers=_auth(seeded_app["admin_token"])).text
     assert "sharing: 'data-sharing'" in text
     labels = re.findall(r'data-sharing="([^"]*)"', text)
     assert labels, "no row carries the Sharing sort key"

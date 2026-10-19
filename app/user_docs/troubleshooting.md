@@ -14,8 +14,8 @@ Start with the question that matches what you're seeing.
 something is missing, it's usually for one of these reasons:
 
 1. **It's available, but you haven't added it yet.** Open the
-   [Library](/library) and search for it. Open **Filter** and choose **Not added
-   yet** to see things you could add, and use the row's **Add to my agents**
+   [Library](/library) and search for it. Open **Filter**, choose **Agents use it** and
+   then **Not added** to see things you could add, and use the row's **Add**
    button to add it to your stack.
 2. **You don't have access yet.** Open your [Profile](/me/profile) (also in
    the account menu). **Groups** lists the groups you belong to, and

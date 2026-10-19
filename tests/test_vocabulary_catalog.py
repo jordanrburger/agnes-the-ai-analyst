@@ -464,7 +464,7 @@ def rendered(tmp_path, monkeypatch, seeded_app):
     _add("app/web/templates/_app_rail.html", r.text)
     _add("app/web/templates/chat.html", r.text)
 
-    r = client.get("/library", headers=admin)
+    r = client.get("/_legacy/library", headers=admin)
     assert r.status_code == 200, r.text
     _add("app/web/templates/_app_rail.html", r.text)
     _add("app/web/templates/library.html", r.text)
@@ -479,7 +479,7 @@ def rendered(tmp_path, monkeypatch, seeded_app):
 
     _seed_library_rows(client, admin, everyone["id"])
     with patch.object(instance_config, "get_stack_auto_membership", return_value=False):
-        r = client.get("/library", headers=admin)
+        r = client.get("/_legacy/library", headers=admin)
         assert r.status_code == 200, r.text
         _add("app/web/templates/library.html", r.text)
 

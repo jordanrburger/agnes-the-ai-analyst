@@ -76,6 +76,8 @@ describe('library list state', () => {
     const inTab = (view: ViewId, key: string) =>
       inView(view, entry('a', {}, { section: { ...entry('a').section, key } }))
     expect(inTab('data', 'recipe')).toBe(true)
+    expect(inTab('data', 'data_app_table')).toBe(true)
+    expect(inTab('all', 'data_app_table')).toBe(true)
     expect(inTab('skills', 'plugin')).toBe(true)
     expect(inTab('data', 'skill')).toBe(false)
     expect(inTab('all', 'skill')).toBe(true)
