@@ -16,18 +16,21 @@ def due(schedule, last, now, tz=PRAGUE):
 
 
 class TestSpringGap:
-    def test_nonexistent_local_time_fires_at_first_valid_minute(self):
-        last = utc(3, 28, 1, 30)
-        assert not due("daily 02:30", last, utc(3, 29, 0, 59))
-        assert due("daily 02:30", last, utc(3, 29, 1, 0))
+    @pytest.mark.parametrize(
+        ("schedule", "last", "now", "expected"),
+        [
+            ("daily 02:30", utc(3, 28, 1, 30), utc(3, 29, 0, 59), False),
+            ("daily 02:30", utc(3, 28, 1, 30), utc(3, 29, 1, 0), True),
+            ("every 1h", utc(3, 29, 0, 30), utc(3, 29, 1, 30), True),
+            ("every 1h", utc(3, 29, 0, 30), utc(3, 29, 1, 29), False),
+        ],
+    )
+    def test_gap_fires_at_first_valid_minute_and_intervals_stay_elapsed(self, schedule, last, now, expected):
+        assert due(schedule, last, now) is expected
 
     def test_gap_slots_coalesce_into_one_run(self):
         assert due("daily 02:00,02:30", utc(3, 29, 0, 0), utc(3, 29, 1, 0))
         assert not due("daily 02:00,02:30", utc(3, 29, 1, 0), utc(3, 29, 5, 0))
-
-    def test_interval_is_pure_elapsed_time(self):
-        assert due("every 1h", utc(3, 29, 0, 30), utc(3, 29, 1, 30))
-        assert not due("every 1h", utc(3, 29, 0, 30), utc(3, 29, 1, 29))
 
     def test_next_due_names_the_first_valid_minute(self):
         after_run = utc(3, 28, 1, 30)
@@ -51,17 +54,17 @@ class TestFallFold:
 class TestWeekdayCronKeepsLocalTime:
     SCHEDULE = "cron 0 9 * * 1-5"
 
-    def test_across_spring_change(self):
-        last = utc(3, 27, 8, 0)
-        assert not due(self.SCHEDULE, last, utc(3, 30, 6, 59))
-        assert due(self.SCHEDULE, last, utc(3, 30, 7, 0))
-        assert next_due_at(self.SCHEDULE, last.isoformat(), now=utc(3, 27, 9, 0), tz=PRAGUE) == utc(3, 30, 7, 0)
-
-    def test_across_fall_change(self):
-        last = utc(10, 23, 7, 0)
-        assert not due(self.SCHEDULE, last, utc(10, 26, 7, 59))
-        assert due(self.SCHEDULE, last, utc(10, 26, 8, 0))
-        assert next_due_at(self.SCHEDULE, last.isoformat(), now=utc(10, 23, 9, 0), tz=PRAGUE) == utc(10, 26, 8, 0)
+    @pytest.mark.parametrize(
+        ("last", "before", "at"),
+        [
+            (utc(3, 27, 8, 0), utc(3, 30, 6, 59), utc(3, 30, 7, 0)),
+            (utc(10, 23, 7, 0), utc(10, 26, 7, 59), utc(10, 26, 8, 0)),
+        ],
+    )
+    def test_nine_local_across_daylight_saving_changes(self, last, before, at):
+        assert not due(self.SCHEDULE, last, before)
+        assert due(self.SCHEDULE, last, at)
+        assert next_due_at(self.SCHEDULE, last.isoformat(), now=last.replace(hour=last.hour + 1), tz=PRAGUE) == at
 
     def test_weekend_is_skipped(self):
         assert not due(self.SCHEDULE, utc(3, 27, 8, 0), utc(3, 29, 12, 0))
