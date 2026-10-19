@@ -65,14 +65,6 @@ struct AgentListView: View {
     @Bindable var app = app
     NavigationStack(path: $app.path) {
       List {
-        if let notice = app.notice {
-          Section {
-            Text(notice)
-              .foregroundStyle(Paper.infoInk)
-              .font(.callout)
-              .onTapGesture { app.dismissNotice() }
-          }
-        }
         if let error = model.error {
           Section {
             Text(error)
@@ -105,6 +97,11 @@ struct AgentListView: View {
             Section(session.email) {
               Text(session.displayHost)
             }
+            if app.push.canEnable {
+              Button(PhoneText.enableNotifications) {
+                Task { await app.push.enableNotifications() }
+              }
+            }
             Button(PhoneText.signOut, role: .destructive) { confirmingSignOut = true }
           } label: {
             Image(systemName: "person.crop.circle")
@@ -131,6 +128,22 @@ struct AgentListView: View {
         }
       }
     }
+    .overlay(alignment: .top) {
+      if let notice = app.notice {
+        Text(notice)
+          .font(.callout)
+          .foregroundStyle(Paper.infoInk)
+          .padding(12)
+          .frame(maxWidth: .infinity, alignment: .leading)
+          .background(RoundedRectangle(cornerRadius: 10).fill(Paper.infoBackground))
+          .padding(.horizontal, 16)
+          .padding(.top, 8)
+          .onTapGesture { app.dismissNotice() }
+          .accessibilityAddTraits(.updatesFrequently)
+          .transition(.move(edge: .top).combined(with: .opacity))
+      }
+    }
+    .animation(.easeOut(duration: 0.2), value: app.notice)
     .tint(Paper.action)
     .sheet(isPresented: .constant(app.push.explainerVisible)) {
       PushExplainerView()

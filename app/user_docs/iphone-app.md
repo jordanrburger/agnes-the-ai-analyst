@@ -50,7 +50,8 @@ After your first sign-in the app explains what notifications are for and then
 asks iOS for permission. Allow them to be told when an agent answers or needs
 your approval or answer, even when the app is closed. If you refuse, the app
 works the same, you just do not get notifications; you can change your mind
-later in the iPhone's Settings, under the app's notifications.
+later: choose **Turn on notifications** in the account menu of the agents list
+(it opens the iPhone's Settings when iOS has already been told no).
 
 Tapping a notification opens that conversation or topic. While you are looking
 at the same conversation the app does not show a banner for it. Notifications

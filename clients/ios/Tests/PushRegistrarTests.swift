@@ -10,6 +10,7 @@ final class FakePushSystem: PushSystem {
   private(set) var requests = 0
   private(set) var remoteRegistrations = 0
   private(set) var clearedDelivered = 0
+  private(set) var settingsOpened = 0
 
   init(status: PushAuthorization) {
     self.status = status
@@ -25,6 +26,7 @@ final class FakePushSystem: PushSystem {
 
   func registerForRemoteNotifications() { remoteRegistrations += 1 }
   func clearDelivered() { clearedDelivered += 1 }
+  func openSettings() { settingsOpened += 1 }
 }
 
 final class FakePushStore: PushBindingStoring {
@@ -228,6 +230,34 @@ final class PushRegistrarTests: XCTestCase {
     await other.answerExplainer(allow: true)
     XCTAssertEqual(denied.requests, 0)
     XCTAssertEqual(denied.remoteRegistrations, 0)
+  }
+
+  func testNotNowStillLeavesAWayToTurnNotificationsOn() async {
+    let system = FakePushSystem(status: .notDetermined)
+    let registrar = makeRegistrar(system: system)
+    registrar.begin(session: session(), revision: 1)
+    await registrar.refresh()
+    await registrar.answerExplainer(allow: false)
+    XCTAssertEqual(system.requests, 0)
+    XCTAssertFalse(registrar.explainerVisible)
+    XCTAssertTrue(registrar.canEnable)
+
+    await registrar.enableNotifications()
+    XCTAssertEqual(system.requests, 1)
+    XCTAssertEqual(system.remoteRegistrations, 1)
+    XCTAssertFalse(registrar.canEnable)
+  }
+
+  func testEnablingAfterARefusalOpensTheAppSettings() async {
+    let system = FakePushSystem(status: .denied)
+    let registrar = makeRegistrar(system: system)
+    registrar.begin(session: session(), revision: 1)
+    await registrar.refresh()
+    XCTAssertTrue(registrar.canEnable)
+
+    await registrar.enableNotifications()
+    XCTAssertEqual(system.requests, 0)
+    XCTAssertEqual(system.settingsOpened, 1)
   }
 
   func testATapResolvesToTheTopicInsideItsAgent() {

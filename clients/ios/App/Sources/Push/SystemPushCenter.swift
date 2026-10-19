@@ -24,6 +24,11 @@ final class SystemPushCenter: PushSystem {
   func clearDelivered() {
     UNUserNotificationCenter.current().removeAllDeliveredNotifications()
   }
+
+  func openSettings() {
+    guard let url = URL(string: UIApplication.openSettingsURLString) else { return }
+    UIApplication.shared.open(url)
+  }
 }
 
 extension PushRegistrar {

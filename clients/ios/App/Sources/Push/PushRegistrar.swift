@@ -7,6 +7,7 @@ protocol PushSystem: AnyObject {
   func requestAuthorization() async -> Bool
   func registerForRemoteNotifications()
   func clearDelivered()
+  func openSettings()
 }
 
 @MainActor
@@ -111,10 +112,25 @@ final class PushRegistrar {
     }
   }
 
+  var canEnable: Bool {
+    context != nil && !unavailable && authorization != .authorized
+  }
+
   func answerExplainer(allow: Bool) async {
     explained = true
     explainerVisible = false
-    guard allow, let context else { return }
+    guard allow else { return }
+    await requestAuthorizationIfNeeded(openingSettings: false)
+  }
+
+  func enableNotifications() async {
+    explained = true
+    explainerVisible = false
+    await requestAuthorizationIfNeeded(openingSettings: true)
+  }
+
+  private func requestAuthorizationIfNeeded(openingSettings: Bool) async {
+    guard let context else { return }
     let status = await system.authorizationStatus()
     guard self.context == context else { return }
     authorization = status
@@ -127,7 +143,7 @@ final class PushRegistrar {
     case .authorized:
       system.registerForRemoteNotifications()
     case .denied:
-      break
+      if openingSettings { system.openSettings() }
     }
   }
 

@@ -49,6 +49,7 @@ enum PhoneText {
   static let pushExplainerTitle = "Stay in the loop"
   static let pushExplainerBody = "Get notified when an agent answers or needs your approval."
   static let pushExplainerAllow = "Turn on notifications"
+  static let enableNotifications = "Turn on notifications"
   static let pushExplainerLater = "Not now"
   static let pushUnavailable = "Notifications are not set up on this instance."
   static let notificationUnavailable = "That conversation is no longer available."

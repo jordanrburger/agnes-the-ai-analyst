@@ -24,6 +24,7 @@ jobs:
         working-directory: clients/ios
     steps:
       - name: Require main or a release tag
+        working-directory: .
         env:
           REF: ${{ github.ref }}
         run: |
