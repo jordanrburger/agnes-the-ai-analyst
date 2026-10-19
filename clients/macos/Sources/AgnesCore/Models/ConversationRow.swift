@@ -1,18 +1,13 @@
 import Foundation
 
-/// One row of `agnes chat sessions --json`.
 public struct ConversationRow: Identifiable, Equatable, Sendable {
   public let id: String
   public var title: String?
   public var agentID: String?
   public var surface: String?
   public var lastMessageAt: String?
-  /// `nil` when the listing row did not carry this field — never coerced to
-  /// `0`/`false`, which would read as a real, known value (Task 6 Finding 10).
   public var messageCount: Int?
   public var pinned: Bool?
-  /// `nil` when the listing row did not carry this field — same convention
-  /// as `pinned`.
   public var archived: Bool?
 
   public init(
@@ -35,19 +30,8 @@ public struct ConversationRow: Identifiable, Equatable, Sendable {
     self.archived = archived
   }
 
-  /// A web conversation without an agent cannot be resumed through `--jsonl`.
   public var isResumable: Bool { agentID != nil }
 
-  /// `chat sessions pin|unpin|rename|archive|unarchive --json` return only
-  /// the fields the real route actually changed (e.g. `{"id","pinned"}` —
-  /// verified read-only against `pd-desktop-web-ia-parity`'s
-  /// `app/api/chat.py`), never the whole row. Splicing that minimal answer
-  /// into `ChatModel.conversations` by wholesale REPLACING the existing
-  /// entry would blank every field the mutation's own route does not return
-  /// — a rename's `{id,title}` would silently drop `pinned`, unpinning a
-  /// row's visible rail placement as a side effect of renaming it. This
-  /// keeps every field `other` did not carry, applying only the ones it
-  /// did.
   public func merging(_ other: ConversationRow) -> ConversationRow {
     ConversationRow(
       id: id,
@@ -66,7 +50,6 @@ public struct ConversationRow: Identifiable, Equatable, Sendable {
   }
 }
 
-/// One row of `agnes agent list --json`.
 public struct AgentRow: Identifiable, Equatable, Sendable {
   public let id: String
   public let slug: String

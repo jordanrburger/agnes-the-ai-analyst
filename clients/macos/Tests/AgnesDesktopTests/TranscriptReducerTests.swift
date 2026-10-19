@@ -88,6 +88,8 @@ final class TranscriptReducerTests: XCTestCase {
     XCTAssertEqual(RGBColor(hex: "ffffff"), RGBColor(red: 1, green: 1, blue: 1))
     XCTAssertNil(RGBColor(hex: "fff"))
     XCTAssertNil(RGBColor(hex: "zzzzzz"))
+    XCTAssertNil(RGBColor(hex: "12345z"))
+    XCTAssertNil(RGBColor(hex: "+12345"))
     XCTAssertNotNil(AgnesPalette.canvas.lightRGB)
     XCTAssertNotNil(AgnesPalette.canvas.darkRGB)
   }

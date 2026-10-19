@@ -86,14 +86,6 @@ final class AgnesThemeTests: XCTestCase {
     XCTAssertEqual(Set(AgnesPalette.kindKeys), Set(expected.keys))
   }
 
-  /// `kindColor(for:)` (colour) and `systemImage(forKind:)` (glyph) are the
-  /// two consumers of `LibraryRow.kind` and must recognise the identical key
-  /// set — the colour switch used to know `"files"`
-  /// while the old icon switch knew `"file"`/`"artifact"`/ `"collection"`
-  /// instead, so a real kind lost either its colour or its glyph identity
-  /// depending on which the server actually sends. Both now read
-  /// `AgnesPalette.kindKeys`, so this test also protects against the two
-  /// switches drifting apart again.
   func testKindColorAndIconAgreeOnEveryKnownKind() {
     for kind in AgnesPalette.kindKeys {
       XCTAssertNotEqual(

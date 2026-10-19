@@ -1,15 +1,4 @@
 #!/usr/bin/env bash
-# Generates Sources/AgnesCore/Generated/Vocabulary.swift from
-# clients/shared/vocabulary.json. The output is checked in; VocabularyTests
-# fails when the two drift.
-#
-# Validates the catalog before emitting anything:
-#   - no duplicate key across `keys` and `desktop_only` combined
-#   - every entry has non-empty `text`
-#   - the set of `{placeholder}` names in `text` exactly matches `vars`
-#     (an undeclared placeholder or an unused declared var is an error)
-# On any violation this exits non-zero with the offending key on stderr and
-# writes nothing.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 repo_root="$(cd "$here/../../.." && pwd)"

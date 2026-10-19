@@ -274,15 +274,6 @@ extension ChatModel {
     return true
   }
 
-  /// Persisted messages replace persisted items; local items that never got
-  /// marked persisted (`TranscriptReducer.finishTurn`, on a clean `TURN_END`)
-  /// stay in the transcript, flagged unconfirmed, never deduplicated by text
-  /// — two identical questions are two questions.
-  ///
-  /// The surviving remainder keeps every item's original relative order — an
-  /// activity row (a tool call, a refusal, an "abandoned" notice)
-  /// interleaved with a still-local user/agent item must stay interleaved
-  /// with it, not hoisted in front of every local item.
   func applyHistory(_ messages: [ChatHistoryMessage], historyTruncated: Bool, key: String) {
     mutate(key) { state in
       state.historyTruncated = historyTruncated
