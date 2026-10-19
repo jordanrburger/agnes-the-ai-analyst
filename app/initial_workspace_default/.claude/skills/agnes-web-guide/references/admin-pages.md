@@ -107,11 +107,6 @@ who receives it:
   The same work is in the CLI as `agnes admin memory
   proposals|items|questions|pipeline|impact`.
 
-Four pages in this section are **hidden by default** — they redirect home and
-have no sidebar row unless the instance turned them back on, so do not send
-anyone to one without checking `/admin/server-config` first. Each is one flag
-(the pages themselves are intact):
-
 ## Maintain
 
 ### Content
@@ -138,6 +133,11 @@ anyone to one without checking `/admin/server-config` first. Each is one flag
   Postgres app-state backend (issue reports are a Postgres-only table
   pair) — no sidebar row and the page redirects home on a DuckDB-backed
   instance.
+Four pages in this section are **hidden by default** — they redirect home and
+have no sidebar row unless the instance turned them back on, so do not send
+anyone to one without checking `/admin/server-config` first. Each is one flag
+(the pages themselves are intact):
+
 - `/admin/studio` and `/admin/studio/suggestions` — the Studio authoring
   surface and its moderation queue (`studio.enabled`). The Library's builders
   (`/library` → "+ New") do the same authoring jobs; go there instead.
