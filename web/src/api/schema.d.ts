@@ -49973,6 +49973,15 @@ export interface components {
             /** Content */
             content?: string | null;
         };
+        /** MemoryCheckAnswerOut */
+        MemoryCheckAnswerOut: {
+            /** Answer */
+            answer: string | null;
+            /** Label */
+            label: string;
+            /** Outcome */
+            outcome: string;
+        };
         /** MemoryCheckDetailOut */
         MemoryCheckDetailOut: {
             /** Created At */
@@ -49981,10 +49990,21 @@ export interface components {
             expectations: {
                 [key: string]: unknown;
             };
+            /**
+             * Expected Answer
+             * @description What a right answer must say, in plain words.
+             */
+            expected_answer?: string | null;
             /** Id */
             id: string;
             /** Item Id */
             item_id: string | null;
+            latest?: components["schemas"]["MemoryCheckLatestOut"] | null;
+            /**
+             * Must Not Say
+             * @description Phrases only a wrong answer would assert.
+             */
+            must_not_say?: string[];
             /** Origin */
             origin: string;
             /** Proposal Id */
@@ -50000,6 +50020,18 @@ export interface components {
             /** Title */
             title: string;
         };
+        /** MemoryCheckLatestOut */
+        MemoryCheckLatestOut: {
+            /** Answers */
+            answers: components["schemas"]["MemoryCheckAnswerOut"][];
+            /** Evaluation Id */
+            evaluation_id: string;
+            /**
+             * Verdict
+             * @description One sentence on whether the change made the answers right.
+             */
+            verdict: string;
+        };
         /** MemoryCheckListResponse */
         MemoryCheckListResponse: {
             /** Checks */
@@ -50013,10 +50045,20 @@ export interface components {
             expectations: {
                 [key: string]: unknown;
             };
+            /**
+             * Expected Answer
+             * @description What a right answer must say, in plain words.
+             */
+            expected_answer?: string | null;
             /** Id */
             id: string;
             /** Item Id */
             item_id: string | null;
+            /**
+             * Must Not Say
+             * @description Phrases only a wrong answer would assert.
+             */
+            must_not_say?: string[];
             /** Origin */
             origin: string;
             /** Proposal Id */
@@ -50046,8 +50088,25 @@ export interface components {
             };
             /** Evaluation Id */
             evaluation_id: string;
+            /**
+             * Label
+             * @description Which side of the comparison this run is, in plain words.
+             * @default
+             */
+            label: string;
+            /**
+             * Outcome
+             * @description How the run's attempts went, or what failed.
+             * @default
+             */
+            outcome: string;
             /** Passes */
             passes: number;
+            /**
+             * Problems
+             * @description What failed in the run's attempts, in plain words.
+             */
+            problems?: string[];
             /** Role */
             role: string;
             /** Verdict */

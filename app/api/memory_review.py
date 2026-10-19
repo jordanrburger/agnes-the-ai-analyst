@@ -15,6 +15,15 @@ from app.auth.dependencies import require_person_credential
 from app.auth.elevation import elevation_paused
 from app.services.admin_queue_notify import refreshes_admin_queue
 from src.audit_helpers import log_safe
+from src.corporate_memory.check_summary import (
+    ArmSummary,
+    arm_label,
+    expectation_text,
+    latest_arms,
+    outcome_text,
+    summarise_run,
+    verdict_text,
+)
 from src.corporate_memory.curation import curated_domain_ids, metric_owner_scope, sees_domains, sees_proposal
 from src.corporate_memory.retarget import retarget_to_memory
 from src.corporate_memory.source_gap_promotion import (
@@ -235,6 +244,8 @@ class MemoryCheckOut(BaseModel):
     title: str
     question: str
     expectations: dict[str, Any]
+    expected_answer: str | None = Field(None, description="What a right answer must say, in plain words.")
+    must_not_say: list[str] = Field(default_factory=list, description="Phrases only a wrong answer would assert.")
     origin: str
     proposal_id: str | None
     item_id: str | None
@@ -253,10 +264,26 @@ class MemoryCheckRunOut(BaseModel):
     cost_usd: float
     created_at: str | None
     evaluation_id: str
+    label: str = Field("", description="Which side of the comparison this run is, in plain words.")
+    outcome: str = Field("", description="How the run's attempts went, or what failed.")
+    problems: list[str] = Field(default_factory=list, description="What failed in the run's attempts, in plain words.")
+
+
+class MemoryCheckAnswerOut(BaseModel):
+    label: str
+    outcome: str
+    answer: str | None
+
+
+class MemoryCheckLatestOut(BaseModel):
+    evaluation_id: str
+    verdict: str = Field(description="One sentence on whether the change made the answers right.")
+    answers: list[MemoryCheckAnswerOut]
 
 
 class MemoryCheckDetailOut(MemoryCheckOut):
     runs: list[MemoryCheckRunOut]
+    latest: MemoryCheckLatestOut | None = None
 
 
 class MemoryCheckListResponse(BaseModel):
@@ -513,11 +540,37 @@ def _evidence_summary(rows: Sequence[dict[str, Any]], signal_kinds: Mapping[str,
 
 
 def _check(row: dict[str, Any]) -> MemoryCheckOut:
-    return MemoryCheckOut.model_validate(_fields(MemoryCheckOut, row, "created_at"))
+    expected, forbidden = expectation_text(row.get("expectations") or {})
+    fields = {**_fields(MemoryCheckOut, row, "created_at"), "expected_answer": expected, "must_not_say": forbidden}
+    return MemoryCheckOut.model_validate(fields)
 
 
 def _check_run(row: dict[str, Any]) -> MemoryCheckRunOut:
-    return MemoryCheckRunOut.model_validate(_fields(MemoryCheckRunOut, row, "created_at"))
+    summary: ArmSummary = row["summary"]
+    fields = {
+        **_fields(MemoryCheckRunOut, row, "created_at"),
+        "passes": summary.passes,
+        "attempts": summary.attempts,
+        "label": arm_label(row["role"], row["arm"]),
+        "outcome": outcome_text(summary),
+        "problems": summary.problems,
+    }
+    return MemoryCheckRunOut.model_validate(fields)
+
+
+def _latest_check_run(runs: list[dict[str, Any]]) -> MemoryCheckLatestOut | None:
+    latest = latest_arms(runs)
+    if latest is None:
+        return None
+    evaluation_id, role, with_item, without_item = latest
+    answers = [
+        MemoryCheckAnswerOut(label=arm_label(role, s.arm), outcome=outcome_text(s), answer=s.answer)
+        for s in (with_item, without_item)
+        if s is not None
+    ]
+    return MemoryCheckLatestOut(
+        evaluation_id=evaluation_id, verdict=verdict_text(role, with_item, without_item), answers=answers
+    )
 
 
 def _sees_check(reviewer: _Reviewer, row: dict[str, Any]) -> bool:
@@ -837,8 +890,14 @@ def get_memory_check(check_id: str, reviewer: _Reviewer = Depends(_reviewer)) ->
         raise HTTPException(status_code=404, detail={"error": "check_not_found"})
     if not _sees_check(reviewer, row):
         raise _forbidden()
-    runs = [_check_run(r) for r in repo.runs_for_check(check_id, limit=CHECK_RUNS_SHOWN, reader=MemoryReader.organisation())]
-    return MemoryCheckDetailOut.model_validate({**_check(row).model_dump(), "runs": runs})
+    reader = MemoryReader.organisation()
+    rows = [
+        {**r, "summary": summarise_run(r, repo.attempts_for_run(r["id"], reader=reader))}
+        for r in repo.runs_for_check(check_id, limit=CHECK_RUNS_SHOWN, reader=reader)
+    ]
+    return MemoryCheckDetailOut.model_validate(
+        {**_check(row).model_dump(), "runs": [_check_run(r) for r in rows], "latest": _latest_check_run(rows)}
+    )
 
 
 @router.post("/proposals/{proposal_id}/evaluations", response_model=MemoryEvaluationQueuedOut, status_code=202)
