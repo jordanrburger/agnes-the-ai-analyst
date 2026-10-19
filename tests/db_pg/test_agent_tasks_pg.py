@@ -473,3 +473,9 @@ def test_only_a_live_unattended_run_of_the_owner_lists_tasks_from_a_session(worl
     with pytest.raises(HTTPException) as other:
         call("other1")
     assert other.value.status_code == 403
+
+    with world.engine.begin() as conn:
+        conn.execute(sa.text("UPDATE agent_runs SET owner_user_id = 'other1' WHERE id = :i"), {"i": run_id})
+    with pytest.raises(HTTPException) as foreign_run:
+        call(OWNER_ID)
+    assert foreign_run.value.status_code == 403
