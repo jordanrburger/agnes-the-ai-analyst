@@ -50638,6 +50638,8 @@ export interface components {
             confirmed_by_user?: boolean | null;
             /** Conversation End */
             conversation_end: string | null;
+            /** Conversation Url */
+            conversation_url?: string | null;
             /** Evidence Kind */
             evidence_kind: string;
             /** Evidence Quote */

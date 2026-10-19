@@ -109,6 +109,70 @@ def test_evidence_and_a_decision_are_named_for_the_reviewer(api):
     assert after["decided_by_name"] != after["decided_by"]
 
 
+def _conversation_urls(api, proposal_id, headers):
+    detail = api["client"].get(f"/api/memory/proposals/{proposal_id}", headers=headers)
+    assert detail.status_code == 200, detail.text
+    return {e["thread_id"]: e["conversation_url"] for e in detail.json()["evidence"]}
+
+
+def test_evidence_links_to_the_conversation_only_as_far_as_the_viewer_may_open_it(api):
+    from app.chat.types import Surface
+    from src.repositories import chat_session_repo, improvement_proposals_repo, users_repo
+
+    users_repo().create(id="u1", email="dana@test.com", name="Dana Novak")
+    chats = chat_session_repo()
+    chats.create_session(user_email="dana@test.com", surface=Surface.API, session_id="chat_theirs")
+    chats.create_session(user_email="analyst@test.com", surface=Surface.API, session_id="chat_mine")
+
+    def row(source, thread_id, user_id, **extra):
+        return {
+            "evidence_kind": "signal",
+            "source": source,
+            "thread_id": thread_id,
+            "user_id": user_id,
+            "statement": f"Bench from {thread_id}.",
+            "evidence_quote": "bench",
+            **extra,
+        }
+
+    proposal = improvement_proposals_repo().create(
+        action="create",
+        subject="definition of bench",
+        target_id=None,
+        payload={
+            "title": "definition of bench",
+            "statement": "Bench means the is_bench flag.",
+            "entities": [],
+            "scope": "all",
+            "domain_ids": ["md_finance"],
+            "conflict_item_ids": [],
+        },
+        evidence=[
+            row("chat", "chat_theirs", "u1"),
+            row("chat", "chat_mine", "analyst1"),
+            row("chat", "chat_deleted", "u1"),
+            row("keboola_kai_memory", "kai/ext1", "u1"),
+            row("memory_check", "eval1", None),
+        ],
+    )
+    as_admin = _conversation_urls(api, proposal["id"], api["admin"])
+    assert as_admin == {
+        "chat_theirs": "/admin/sessions/u1/chat-chat_theirs.jsonl",
+        "chat_mine": "/admin/sessions/analyst1/chat-chat_mine.jsonl",
+        "chat_deleted": None,
+        "kai/ext1": None,
+        "eval1": None,
+    }
+    as_curator = _conversation_urls(api, proposal["id"], api["curator"])
+    assert as_curator == {
+        "chat_theirs": None,
+        "chat_mine": "/chat?session=chat_mine",
+        "chat_deleted": None,
+        "kai/ext1": None,
+        "eval1": None,
+    }
+
+
 def test_the_reviewer_sees_an_unconfirmed_explicit_capture_on_its_evidence(api):
     from src.repositories import improvement_proposals_repo
 

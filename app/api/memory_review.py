@@ -34,6 +34,7 @@ from src.corporate_memory.check_summary import (
     verdict_text,
 )
 from src.corporate_memory.curation import curated_domain_ids, metric_owner_scope, sees_domains, sees_proposal
+from src.corporate_memory.evidence_links import chat_thread_ids, conversation_url, existing_chat_ids
 from src.corporate_memory.retarget import retarget_to_memory
 from src.corporate_memory.source_gap_promotion import (
     TO_MEMORY,
@@ -45,6 +46,7 @@ from src.corporate_memory.review import ReviewError, decide, retire_item
 from src.corporate_memory.sharing import DomainSharing
 from src.corporate_memory.source_gaps import GAP_FIX, gap_kind
 from src.repositories import (
+    chat_session_repo,
     improvement_proposals_repo,
     memory_checks_repo,
     memory_item_usage_repo,
@@ -94,6 +96,7 @@ class MemoryEvidenceOut(BaseModel):
     withdrawn_at: str | None = None
     agent_id: str | None = None
     agent_name: str | None = None
+    conversation_url: str | None = None
 
 
 class SemanticEditOut(BaseModel):
@@ -559,13 +562,29 @@ def _user_names(user_ids: Collection[str | None]) -> dict[str, str | None]:
     }
 
 
-def _evidence(row: dict[str, Any], names: Mapping[str, str | None]) -> MemoryEvidenceOut:
+def _chat_exists(chat_id: str) -> bool:
+    return chat_session_repo().get_session(chat_id) is not None
+
+
+def _evidence_list(
+    rows: Sequence[dict[str, Any]], names: Mapping[str, str | None], reviewer: _Reviewer
+) -> list[MemoryEvidenceOut]:
+    existing = existing_chat_ids(chat_thread_ids(rows), _chat_exists)
+    return [_evidence(row, names, reviewer, existing) for row in rows]
+
+
+def _evidence(
+    row: dict[str, Any], names: Mapping[str, str | None], reviewer: _Reviewer, existing_chats: Collection[str]
+) -> MemoryEvidenceOut:
     return MemoryEvidenceOut.model_validate(
         {
             **_fields(MemoryEvidenceOut, row, "conversation_end"),
             "withdrawn_at": _iso(row.get("withdrawn_at")),
             "agent_name": _agent_name(row.get("agent_id")),
             "user_name": names.get(row.get("user_id") or ""),
+            "conversation_url": conversation_url(
+                row, viewer_id=reviewer.id, viewer_is_admin=reviewer.curated is None, existing_chats=existing_chats
+            ),
         }
     )
 
@@ -581,7 +600,7 @@ def _check_waits(proposal_ids: Sequence[str]) -> dict[str, dict]:
         return {}
 
 
-def _proposal(row: dict[str, Any], *, withhold_evidence: bool = False) -> MemoryProposalOut:
+def _proposal(row: dict[str, Any], reviewer: _Reviewer, *, withhold_evidence: bool = False) -> MemoryProposalOut:
     latest = memory_checks_repo().latest_evaluation(row["id"], reader=MemoryReader.organisation())
     wait = _check_waits([row["id"]]).get(row["id"])
     evidence = improvement_proposals_repo().evidence_summary([row["id"]], reader=MemoryReader.organisation()).get(row["id"])
@@ -612,7 +631,7 @@ def _proposal(row: dict[str, Any], *, withhold_evidence: bool = False) -> Memory
     return MemoryProposalOut.model_validate(
         {
             **_summary(row, latest, DomainSharing.load(), evidence, names, owners, wait),
-            "evidence": [_evidence(e, names) for e in rows],
+            "evidence": _evidence_list(rows, names, reviewer),
             "verification": _verification(latest),
         }
     )
@@ -809,7 +828,7 @@ def get_memory_proposal(proposal_id: str, reviewer: _Reviewer = Depends(_proposa
     row = _proposal_or_404(proposal_id)
     if not reviewer.sees_proposal(row):
         raise _forbidden()
-    return _proposal(row, withhold_evidence=reviewer.owns_only(row))
+    return _proposal(row, reviewer, withhold_evidence=reviewer.owns_only(row))
 
 
 @router.patch("/proposals/{proposal_id}", response_model=MemoryDecisionOut)
@@ -845,7 +864,7 @@ def decide_memory_proposal(
     item = result["item"]
     annotation = result.get("annotation")
     response = MemoryDecisionOut(
-        proposal=_proposal(result["proposal"], withhold_evidence=result.get("decided_as") == "metric_owner"),
+        proposal=_proposal(result["proposal"], reviewer, withhold_evidence=result.get("decided_as") == "metric_owner"),
         item=_item(item, frozenset(), DomainSharing.load()) if item else None,
         annotation=SemanticAnnotationAdminOut.model_validate(annotation) if annotation else None,
     )
@@ -920,7 +939,7 @@ def get_memory_item(item_id: str, reviewer: _Reviewer = Depends(_reviewer)) -> M
         {
             **_item(row, hidden, DomainSharing.load()).model_dump(),
             "revisions": [_revision(r, hidden) for r in revisions],
-            "evidence": [_evidence(e, names) for e in evidence],
+            "evidence": _evidence_list(evidence, names, reviewer),
         }
     )
 
@@ -1070,7 +1089,7 @@ def retarget_memory_proposal(
         params={"from": proposal_id, "to": created["id"], "domain_ids": list(body.domain_ids)},
         result="success",
     )
-    return _proposal(created)
+    return _proposal(created, reviewer)
 
 
 @router.post("/proposals/{proposal_id}/promotion", response_model=MemoryProposalOut)
@@ -1115,4 +1134,4 @@ def promote_source_gap(
         params={"to": body.to, "proposal_id": promoted["id"], "statement_edited": bool(body.statement)},
         result="success",
     )
-    return _proposal(promoted)
+    return _proposal(promoted, reviewer)

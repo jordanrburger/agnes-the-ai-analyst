@@ -50729,6 +50729,17 @@
             ],
             "title": "Conversation End"
           },
+          "conversation_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Conversation Url"
+          },
           "evidence_kind": {
             "title": "Evidence Kind",
             "type": "string"
