@@ -1,0 +1,6 @@
+{
+  "apply": [
+    "0356_agent_notify_outbox"
+  ],
+  "stamp": "0357_agent_pauses"
+}
