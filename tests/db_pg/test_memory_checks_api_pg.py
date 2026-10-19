@@ -394,6 +394,7 @@ def test_a_check_the_budget_stopped_gives_no_verdict_and_marks_its_answers_parti
         partial_outcome_text,
         summarise_run,
         unfinished_verdict,
+        verdict_text,
     )
 
     summary = client.get(f"/api/memory/proposals/{proposal['id']}", headers=admin_headers).json()["verification"]
@@ -402,11 +403,9 @@ def test_a_check_the_budget_stopped_gives_no_verdict_and_marks_its_answers_parti
     stored = checks.get_evaluation(evaluation["id"], reader=MemoryReader.organisation())
     assert latest["verdict"] == unfinished_verdict(stored, answers=ANSWERS_PARTIAL)
     runs = checks.runs_for_evaluation(evaluation["id"], reader=MemoryReader.organisation())
-    expected = {
-        partial_outcome_text(summarise_run(r, checks.attempts_for_run(r["id"], reader=MemoryReader.organisation())))
-        for r in runs
-    }
-    assert {a["outcome"] for a in latest["answers"]} == expected
+    arms = {r["arm"]: summarise_run(r, checks.attempts_for_run(r["id"], reader=MemoryReader.organisation())) for r in runs}
+    assert latest["verdict"] != verdict_text("proposal", arms["candidate"], arms["baseline"], margin=0.2)
+    assert {a["outcome"] for a in latest["answers"]} == {partial_outcome_text(s) for s in arms.values()}
 
 
 def test_duckdb_answers_501(client_duckdb, admin_headers):
