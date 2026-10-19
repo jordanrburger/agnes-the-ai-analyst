@@ -748,6 +748,7 @@ export function useLibraryPage({
         entries={allEntries}
         brand={brand}
         logo={logo}
+        ctx={columnContext}
         q={search.q}
         searchRef={homeSearch}
         cardActions={

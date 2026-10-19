@@ -9,11 +9,10 @@ import {
   type ReactNode,
   type RefObject,
 } from 'react'
-import { Avatar, Button, ButtonInline, Card, HoverCard, Popover } from '@keboola/design'
+import { Button, ButtonInline, HoverCard, Popover } from '@keboola/design'
 import {
   AppLink,
   DebouncedSearchInput,
-  IndexCardLink,
   KindTile,
   ListRow,
   relativeAgo,
@@ -22,12 +21,14 @@ import {
 import { ResourceChip, type ResourceKind } from '../../patterns/ResourceChip'
 import { agentsState } from './AgentsUseIt'
 import {
+  card,
   cardAttention,
   connectionLogo,
   connectionMark,
   EntryMark,
   glyphOf,
   toneOf,
+  type ColumnContext,
 } from './columns'
 import { displayName, isOrganizationOwner } from './display'
 import { LibraryOrbit, orbitItems, prefersReducedMotion, type BrandLogo } from './LibraryOrbit'
@@ -41,6 +42,7 @@ export interface LibraryHomeProps {
   entries: readonly Entry[]
   brand: string
   logo?: BrandLogo
+  ctx: ColumnContext
   q: string | undefined
   searchRef: RefObject<HTMLInputElement | null>
   cardActions: QuietRowActions<Entry>
@@ -245,12 +247,6 @@ function kindName(entry: Entry): string {
   if (entry.section.key === 'plugin') return 'Bundle of skills'
   if (isFolder(entry)) return 'Folder'
   return KIND_NAME[tabOfSection(entry.section.key) ?? 'all'] ?? 'Item'
-}
-
-function authorOf(entry: Entry): string | null {
-  const owner = entry.page.owner_label
-  if (!owner || owner === 'You' || isOrganizationOwner(owner)) return null
-  return owner
 }
 
 function SummaryCard({
@@ -484,6 +480,7 @@ export function LibraryHome({
   entries,
   brand,
   logo,
+  ctx,
   q,
   searchRef,
   cardActions,
@@ -647,52 +644,34 @@ export function LibraryHome({
                 }
               />
               <ul className="library-home__picks">
-                {popular.map(({ entry, leaving }) => {
-                  const used = people(entry)
-                  const author = authorOf(entry)
-                  const by = author ?? (entry.page.marketplace_builtin ? 'Built in' : '')
-                  const usage =
-                    used > 0
-                      ? `${used} ${used === 1 ? 'person uses' : 'people use'} it`
-                      : 'New to your team'
-                  return (
-                    <li
-                      key={entry.key}
-                      data-pick-key={entry.key}
-                      className={
-                        leaving
-                          ? 'library-home__pick library-home__pick--leaving'
-                          : 'library-home__pick'
-                      }
-                      inert={leaving || undefined}
+                {popular.map(({ entry, leaving }) => (
+                  <li
+                    key={entry.key}
+                    data-pick-key={entry.key}
+                    className={
+                      leaving
+                        ? 'library-home__pick library-home__pick--leaving'
+                        : 'library-home__pick'
+                    }
+                    inert={leaving || undefined}
+                  >
+                    <article
+                      className="index-card index-card--activatable"
+                      onClick={(event) => {
+                        if ((event.target as HTMLElement).closest('a, button')) return
+                        onDetails(entry)
+                      }}
                     >
-                      <Card bordered padding="medium" className="library-home__pick-card">
-                        <IndexCardLink
-                          href={`/library?view=skills&sel=${encodeURIComponent(entry.key)}`}
-                          onActivate={() => onDetails(entry)}
-                          title={
-                            <span className="library-home__pick-top">
-                              <EntryMark entry={entry} size={32} />
-                              <span>{displayName(entry)}</span>
-                            </span>
-                          }
-                          description={whatItDoes(entry)}
-                          detail={
-                            <span className="library-home__row-meta">
-                              {author ? (
-                                <Avatar user={{ name: author, email: undefined }} size={16} />
-                              ) : null}
-                              <span>
-                                {[kindName(entry), by, usage].filter(Boolean).join(' · ')}
-                              </span>
-                            </span>
-                          }
-                          actions={cardActions.quick?.(entry, 'cards')}
-                        />
-                      </Card>
-                    </li>
-                  )
-                })}
+                      <div className="index-card__body">
+                        {card(ctx)(entry, {
+                          actions: cardActions.quick?.(entry, 'cards') ?? null,
+                          select: null,
+                          anySelected: false,
+                        })}
+                      </div>
+                    </article>
+                  </li>
+                ))}
               </ul>
             </section>
           )}
@@ -701,20 +680,15 @@ export function LibraryHome({
               className="library-home__block library-home__block--side"
               aria-label="Recently added by your team"
             >
-              <SectionHead title="Recently added by your team" hint="In the last 30 days." />
+              <SectionHead title="Recently added" hint="By your team, last 30 days." />
               <ul className="library-home__rows">
                 {recent.map((entry) => (
                   <li key={entry.key}>
                     <ListRow
                       href={`/library?view=${tabOfSection(entry.section.key) ?? 'all'}&sel=${encodeURIComponent(entry.key)}`}
                       mark={<EntryMark entry={entry} size={32} />}
-                      title={
-                        <span className="library-home__row-title">
-                          {displayName(entry)}
-                          <span className="library-home__kind">{kindName(entry)}</span>
-                        </span>
-                      }
-                      sub={`Added by ${entry.page.owner_label} · ${relativeAgo(entry.page.added_iso!)}`}
+                      title={displayName(entry)}
+                      sub={`${kindName(entry)} · ${entry.page.owner_label} · ${relativeAgo(entry.page.added_iso!)}`}
                     />
                   </li>
                 ))}

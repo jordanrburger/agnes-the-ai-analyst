@@ -7419,10 +7419,10 @@ button[data-state='open'] > .pattern-access-face .pattern-access-caret {
 
 .library-home__hero {
   display: grid;
-  grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr);
   align-items: center;
   gap: 24px;
-  padding: 20px 20px 20px 32px;
+  padding: 20px 24px 20px 32px;
   border-radius: var(--ds-radius-card);
   background:
     radial-gradient(
@@ -7432,6 +7432,10 @@ button[data-state='open'] > .pattern-access-face .pattern-access-caret {
     ),
     var(--ds-surface-dim);
   overflow-x: clip;
+}
+
+.library-home__needs + .library-home__hero {
+  margin-top: -12px;
 }
 
 .library-home__needs {
@@ -7455,13 +7459,13 @@ button[data-state='open'] > .pattern-access-face .pattern-access-caret {
 
 .library-home__sentence {
   margin: 0;
-  max-width: 30em;
-  font-size: clamp(19px, 1.85vw, 24px);
-  font-weight: 500;
+  max-width: 34em;
+  font-size: clamp(18px, 1.5vw, 20px);
+  font-weight: 400;
   line-height: 1.4;
-  letter-spacing: -0.015em;
+  letter-spacing: -0.01em;
   text-wrap: pretty;
-  color: var(--ds-text-secondary);
+  color: var(--ds-text-primary);
 }
 
 .library-home__scope {
@@ -7478,6 +7482,7 @@ button[data-state='open'] > .pattern-access-face .pattern-access-caret {
 }
 
 .library-home__sentence .library-home__link {
+  font-weight: 600;
   white-space: nowrap;
   background-image: linear-gradient(currentColor, currentColor);
   background-position: 0 100%;
@@ -7529,14 +7534,14 @@ button[data-state='open'] > .pattern-access-face .pattern-access-caret {
 .library-home__visual {
   justify-self: end;
   width: 100%;
-  max-width: 400px;
+  max-width: 420px;
   min-width: 0;
 }
 
 .library-orbit {
   position: relative;
   width: 100%;
-  aspect-ratio: 1.55;
+  aspect-ratio: 2.2;
 }
 
 .library-orbit__rings {
@@ -7576,7 +7581,7 @@ button[data-state='open'] > .pattern-access-face .pattern-access-caret {
   left: 50%;
   top: 50%;
   z-index: 10;
-  width: 30%;
+  width: 24%;
   aspect-ratio: 1;
   translate: -50% -50%;
   filter: drop-shadow(0 14px 22px color-mix(in srgb, var(--library-home-glow) 30%, transparent));
@@ -7592,7 +7597,7 @@ button[data-state='open'] > .pattern-access-face .pattern-access-caret {
   top: 50%;
   z-index: 10;
   display: grid;
-  width: 29%;
+  width: 24%;
   aspect-ratio: 1;
   place-items: center;
   border-radius: 50%;
@@ -7660,9 +7665,9 @@ button[data-state='open'] > .pattern-access-face .pattern-access-caret {
   position: absolute;
   left: 0;
   top: 0;
-  width: 40px;
-  height: 40px;
-  margin: -20px 0 0 -20px;
+  width: 32px;
+  height: 32px;
+  margin: -16px 0 0 -16px;
   z-index: var(--orbit-z, 2);
 }
 
@@ -7671,7 +7676,7 @@ button[data-state='open'] > .pattern-access-face .pattern-access-caret {
   display: block;
   width: 100%;
   height: 100%;
-  border-radius: var(--ds-radius-lg);
+  border-radius: var(--ds-radius-md, 8px);
   box-shadow: var(--ds-shadow-md);
   transform: scale(var(--depth-scale, 1));
   transition: transform 200ms var(--library-home-ease);
@@ -7892,9 +7897,8 @@ button[data-state='open'] > .pattern-access-face .pattern-access-caret {
 
 .library-home__lower {
   display: flex;
-  flex-wrap: wrap;
-  align-items: flex-start;
-  gap: 36px 40px;
+  flex-direction: column;
+  gap: 40px;
 }
 
 .library-home__block {
@@ -7904,23 +7908,25 @@ button[data-state='open'] > .pattern-access-face .pattern-access-caret {
   min-width: 0;
 }
 
-.library-home__block--wide {
-  flex: 2 1 520px;
-}
-
-.library-home__block--side {
-  flex: 1 1 280px;
-}
-
 .library-home__block--side .library-home__rows {
-  padding: 8px;
-  border-radius: var(--ds-radius-card);
-  background: var(--ds-surface-dim);
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 2px 24px;
+}
+
+@media (max-width: 640px) {
+  .library-home__block--side .library-home__rows {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.library-home__block--side .library-home__head h2 {
+  font-size: 15px;
 }
 
 .library-home__head {
   display: flex;
-  align-items: flex-end;
+  align-items: flex-start;
   justify-content: space-between;
   gap: 16px;
 }
@@ -7940,48 +7946,47 @@ button[data-state='open'] > .pattern-access-face .pattern-access-caret {
 
 .library-home__head a {
   flex-shrink: 0;
+  margin-top: 3px;
   font-size: 13px;
 }
 
 .library-home__picks {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
-  gap: 12px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
   margin: 0;
   padding: 0;
   list-style: none;
 }
 
+@container library-picks (min-width: 1240px) {
+  .library-home__picks {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+
+@container library-picks (max-width: 520px) {
+  .library-home__picks {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.library-home__block--wide {
+  container: library-picks / inline-size;
+}
+
 .library-home__pick {
-  position: relative;
   display: grid;
   min-width: 0;
-  border-radius: var(--ds-radius-card);
-  transition:
-    transform 350ms var(--library-home-ease),
-    box-shadow 350ms var(--library-home-ease);
 }
 
-.library-home__pick > * {
+.library-home__pick > .index-card {
   height: 100%;
-}
-
-.library-home__pick:hover {
-  box-shadow: var(--ds-shadow-md);
-  transform: translateY(-2px);
 }
 
 .library-home__pick--leaving {
   pointer-events: none;
   animation: library-home-leave 450ms var(--library-home-ease) 250ms forwards;
-}
-
-.library-home__pick-top {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  min-width: 0;
-  padding-right: 64px;
 }
 
 .library-home__rows {
@@ -8077,6 +8082,16 @@ button[data-state='open'] > .pattern-access-face .pattern-access-caret {
     grid-template-columns: minmax(0, 1fr);
     padding: 24px;
   }
+}
+
+@media (max-width: 640px) {
+  .library-home__hero {
+    padding: 20px;
+  }
+  .library-home__sentence {
+    font-size: 17px;
+    line-height: 1.45;
+  }
   .library-home__visual {
     display: none;
   }
@@ -8086,7 +8101,6 @@ button[data-state='open'] > .pattern-access-face .pattern-access-caret {
   .library-home__lead,
   .library-home__visual,
   .library-home__lower,
-  .library-home__pick,
   .library-home__sentence .library-home__link,
   .library-home__count--roll,
   .library-orbit__halo,

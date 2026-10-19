@@ -9,12 +9,12 @@ import { isChild, IN_STACK, type Entry, type ViewId } from './types'
 
 const MAX_ITEMS = 11
 const TURN_SECONDS = 90
-const TILT = (-8 * Math.PI) / 180
+const TILT = (-6 * Math.PI) / 180
 const RINGS = [
-  { rx: 31, ry: 11, speed: 1.35 },
-  { rx: 46, ry: 17, speed: 1 },
+  { rx: 32, ry: 13, speed: 1.35 },
+  { rx: 46, ry: 19, speed: 1 },
 ] as const
-const ASPECT = 1.55
+const ASPECT = 2.2
 const ORDER: ViewId[] = ['skills', 'data', 'connections', 'files', 'apps']
 
 export interface BrandLogo {
@@ -95,11 +95,11 @@ function OrbitMark({ entry }: { entry: Entry }) {
         <McpIcon
           slug={entry.connection?.catalog_slug}
           name={entry.connection?.catalog_name || entry.name}
-          size={22}
+          size={18}
         />
       </span>
     )
-  return <KindTile kind={glyphOf(entry)} tone={toneOf(entry)} size={40} />
+  return <KindTile kind={glyphOf(entry)} tone={toneOf(entry)} size={32} />
 }
 
 interface Node {
@@ -284,7 +284,7 @@ export function LibraryOrbit({
     >
       <svg
         className="library-orbit__rings"
-        viewBox="0 0 100 64.5"
+        viewBox="0 0 100 45.45"
         preserveAspectRatio="none"
         aria-hidden
       >
@@ -292,10 +292,10 @@ export function LibraryOrbit({
           <ellipse
             key={ring.rx}
             cx="50"
-            cy="32.25"
+            cy="22.73"
             rx={ring.rx}
             ry={ring.ry}
-            transform="rotate(-8 50 32.25)"
+            transform="rotate(-6 50 22.73)"
           />
         ))}
       </svg>
