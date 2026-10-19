@@ -4,6 +4,7 @@ import { DomainCell } from './DomainCell'
 import {
   ACTION_LABELS,
   CheckBadge,
+  checkState,
   domainLabel,
   label,
   NextStepCell,
@@ -47,6 +48,11 @@ export function proposalFacets(domains: Domain[], showTarget: boolean): Facet<Pr
       key: 'action',
       label: 'Action',
       values: (row) => [label(ACTION_LABELS, row.action)],
+    },
+    {
+      key: 'check',
+      label: 'Check',
+      values: (row) => [checkState(row).label],
     },
     {
       key: 'domain',
