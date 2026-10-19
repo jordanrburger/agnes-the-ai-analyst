@@ -77,7 +77,8 @@ def test_a_laptop_token_saves_an_active_note_with_its_session_and_takes_it_back(
 
 
 def test_remember_over_a_personal_token_writes_the_same_notebook_and_an_agent_token_cannot(laptop):
-    from src.repositories import agent_memories_repo, agents_repo
+    from src.repositories import agents_repo
+    from tests._notebook import note
 
     um = laptop["um"]
     assert um.caller_may_remember(f"Bearer {laptop['pat']}") is True
@@ -86,7 +87,7 @@ def test_remember_over_a_personal_token_writes_the_same_notebook_and_an_agent_to
     )
     assert result["ok"] is True and result["status"] == "active"
     assert "agnes memory notes remove" in result["message"]
-    row = agent_memories_repo().get(result["id"])
+    row = note(agents_repo().get_or_create_default("admin1"), result["id"])
     assert (row["client"], row["client_session_id"], row["source_session_id"]) == ("codex", "thread-7", None)
     assert row["agent_id"] == agents_repo().get_or_create_default("admin1")["id"]
 
@@ -105,7 +106,7 @@ def test_remember_over_a_personal_token_writes_the_same_notebook_and_an_agent_to
     )
     assert scoped.status_code in (401, 403), scoped.text
 
-    agents_repo().update(row["agent_id"], memory_write_mode="off")
+    um.set_personal_mode("admin1", "off")
     refused = laptop["client"].post("/api/me/memory/notes", json={"content": "x"}, headers=laptop["headers"])
     assert (refused.status_code, refused.json()["detail"]["code"]) == (403, "memory_writes_disabled")
 

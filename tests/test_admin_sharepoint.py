@@ -1695,7 +1695,7 @@ class TestScopeRemoval:
 
 
 class TestConnectionRemoval:
-    def test_removing_a_connection_retires_its_collection_and_sync_grants(self, seeded_app):
+    def test_removing_a_connection_keeps_collections_with_files_and_drops_sync_grants(self, seeded_app):
         from app.resource_types import ResourceType
         from connectors.sharepoint.acl_sync import ACL_SYNC_SENTINEL
         from src.repositories import resource_grants_repo, user_groups_repo
@@ -1703,27 +1703,37 @@ class TestConnectionRemoval:
         c = seeded_app["client"]
         token = seeded_app["admin_token"]
         conn_id = _create_connection(c, token, name="removed-conn")
-        confirmed = c.post(
-            f"{BASE}/{conn_id}/scopes",
-            json={"source_scope_id": "drive:removed", "display_path": "Removed"},
-            headers=_auth(token),
-        )
-        collection_id = confirmed.json()["collection_id"]
-        _add_corpus_file(collection_id)
+        collection_ids = [
+            c.post(
+                f"{BASE}/{conn_id}/scopes",
+                json={"source_scope_id": f"drive:{name}", "display_path": name},
+                headers=_auth(token),
+            ).json()["collection_id"]
+            for name in ("Filled", "Empty")
+        ]
+        filled_id, empty_id = collection_ids
+        _add_corpus_file(filled_id)
         sentinel_group = user_groups_repo().ensure(name="entra:removed-conn-oid", created_by=ACL_SYNC_SENTINEL)
+        admin_group = user_groups_repo().ensure(name="removed-conn-readers", created_by="admin")
+        for collection_id in collection_ids:
+            resource_grants_repo().ensure_grant(
+                sentinel_group["id"], ResourceType.COLLECTION.value, collection_id, assigned_by=ACL_SYNC_SENTINEL
+            )
         resource_grants_repo().ensure_grant(
-            sentinel_group["id"], ResourceType.COLLECTION.value, collection_id, assigned_by=ACL_SYNC_SENTINEL
+            admin_group["id"], ResourceType.COLLECTION.value, filled_id, assigned_by="admin"
         )
 
         r = c.delete(f"/api/admin/source-connections/{conn_id}", headers=_auth(token))
 
         assert r.status_code == 204, r.text
-        assert c.get(f"/api/collections/{collection_id}", headers=_auth(token)).status_code == 404
-        assert not [
-            g
+        assert c.get(f"/api/collections/{filled_id}", headers=_auth(token)).status_code == 200
+        assert c.get(f"/api/collections/{empty_id}", headers=_auth(token)).status_code == 404
+        remaining = [
+            (g["resource_id"], g["group_id"])
             for g in resource_grants_repo().list_all(resource_type=ResourceType.COLLECTION.value)
-            if g["resource_id"] == collection_id
+            if g["resource_id"] in collection_ids
         ]
+        assert remaining == [(filled_id, admin_group["id"])]
 
     def test_removing_a_connection_keeps_a_collection_another_connection_routes_to(self, seeded_app):
         from src.repositories import source_connections_repo

@@ -157,7 +157,7 @@ def build_plan() -> PlantedPlan:
     ind_mfg = vocab.node_id("industry", "Manufacturing")
     ind_food = vocab.node_id("industry", "Food Manufacturing")
     ind_logistics = vocab.node_id("industry", "Logistics")
-    svc_aivb = vocab.node_id("service_offering", "AI Value Backlog")
+    svc_opvr = vocab.node_id("service_offering", "Ops Value Review")
     svc_erp = vocab.node_id("service_offering", "ERP Rollout")
     skill_data_arch = vocab.node_id("skill", "Data Architecture")
     skill_netsuite = vocab.node_id("skill", "NetSuite")
@@ -165,14 +165,14 @@ def build_plan() -> PlantedPlan:
     tool_keboola = vocab.node_id("tool", "Keboola")
     tool_netsuite = vocab.node_id("tool", "NetSuite")
     tool_snowflake = vocab.node_id("tool", "Snowflake")
-    eng_vantable = vocab.node_id("engagement", "Vantable Systems AI Value Backlog")
+    eng_vantable = vocab.node_id("engagement", "Vantable Systems Ops Value Review")
     eng_corundum = vocab.node_id("engagement", "Corundum Foods Sell-side IT Due Diligence")
-    eng_osprey = vocab.node_id("engagement", "Osprey Fulfillment Group AI Value Backlog")
+    eng_osprey = vocab.node_id("engagement", "Osprey Fulfillment Group Ops Value Review")
     eng_halyard = vocab.node_id("engagement", "Halyard Precision Manufacturing ERP Rollout")
-    finding_vantable_headline = vocab.node_id("finding", "vantable-aivb-headline")
+    finding_vantable_headline = vocab.node_id("finding", "vantable-opvr-headline")
     finding_corundum_feedback = vocab.node_id("finding", "corundum-dd-client-feedback")
     finding_corundum_risk = vocab.node_id("finding", "corundum-dd-edi-risk")
-    finding_osprey_headline = vocab.node_id("finding", "osprey-aivb-headline")
+    finding_osprey_headline = vocab.node_id("finding", "osprey-opvr-headline")
 
     # ── Core planted facts (EQ3 precision/recall ground truth) ─────────
 
@@ -180,21 +180,21 @@ def build_plan() -> PlantedPlan:
         doc_key="core-vantable-sow",
         site="delivery-archive",
         library="active-engagements",
-        subpath="vantable-systems/ai-value-backlog/sow.md",
-        title="Vantable Systems — AI Value Backlog SOW",
+        subpath="vantable-systems/ops-value-review/sow.md",
+        title="Vantable Systems — Ops Value Review SOW",
         doc_type="sow",
         document_date=date(2025, 11, 3),
         requested_format="md",
         paragraphs=[
-            f"{firm} will deliver the AI Value Backlog engagement for Vantable Systems, "
+            f"{firm} will deliver the Ops Value Review engagement for Vantable Systems, "
             "with a signed SOW date of November 3, 2025.",
             "Vantable Systems is a PE-owned industrial manufacturer with an estimated $210M in annual revenue.",
             "Vantable Systems operates in the Manufacturing industry.",
             "Vantable Systems is a portfolio company of Anchorstone Capital.",
-            f"This engagement is scoped as an AI Value Backlog under {firm}' standard service catalog.",
-            "Priya Shenvi is the Engagement Lead on the Vantable Systems AI Value Backlog engagement.",
+            f"This engagement is scoped as an Ops Value Review under {firm}' standard service catalog.",
+            "Priya Shenvi is the Engagement Lead on the Vantable Systems Ops Value Review engagement.",
             "Priya Shenvi brings deep Data Architecture experience to the engagement.",
-            "The AI Value Backlog identified $1.4M in annualized automation opportunity across three business units.",
+            "The Ops Value Review identified $1.4M in annualized automation opportunity across three business units.",
         ],
     )
     add_node(
@@ -202,11 +202,11 @@ def build_plan() -> PlantedPlan:
         eng_vantable,
         "engagement",
         {
-            "name": "Vantable Systems — AI Value Backlog",
+            "name": "Vantable Systems — Ops Value Review",
             "sow_date": "2025-11-03",
         },
         "core-vantable-sow",
-        "Meridian Peak Advisors will deliver the AI Value Backlog "
+        "Meridian Peak Advisors will deliver the Ops Value Review "
         "engagement for Vantable Systems, with a signed SOW date of November 3, 2025.",
     )
     add_node(
@@ -243,10 +243,10 @@ def build_plan() -> PlantedPlan:
         "core-5",
         eng_vantable,
         "of_type",
-        svc_aivb,
+        svc_opvr,
         {},
         "core-vantable-sow",
-        "This engagement is scoped as an AI Value Backlog under Meridian Peak Advisors' standard service catalog.",
+        "This engagement is scoped as an Ops Value Review under Meridian Peak Advisors' standard service catalog.",
     )
     add_edge(
         "core-6",
@@ -255,7 +255,7 @@ def build_plan() -> PlantedPlan:
         eng_vantable,
         {"role": "Engagement Lead"},
         "core-vantable-sow",
-        "Priya Shenvi is the Engagement Lead on the Vantable Systems AI Value Backlog engagement.",
+        "Priya Shenvi is the Engagement Lead on the Vantable Systems Ops Value Review engagement.",
     )
     add_edge(
         "core-7",
@@ -272,11 +272,11 @@ def build_plan() -> PlantedPlan:
         "finding",
         {
             "finding_type": "headline",
-            "text": "The AI Value Backlog identified $1.4M in annualized automation "
+            "text": "The Ops Value Review identified $1.4M in annualized automation "
             "opportunity across three business units.",
         },
         "core-vantable-sow",
-        "The AI Value Backlog identified $1.4M in annualized automation opportunity across three business units.",
+        "The Ops Value Review identified $1.4M in annualized automation opportunity across three business units.",
     )
     add_edge(
         "core-9",
@@ -285,15 +285,15 @@ def build_plan() -> PlantedPlan:
         finding_vantable_headline,
         {},
         "core-vantable-sow",
-        "The AI Value Backlog identified $1.4M in annualized automation opportunity across three business units.",
+        "The Ops Value Review identified $1.4M in annualized automation opportunity across three business units.",
     )
 
     add_doc(
         doc_key="core-vantable-kickoff",
         site="delivery-archive",
         library="active-engagements",
-        subpath="vantable-systems/ai-value-backlog/kickoff-notes.docx",
-        title="Vantable Systems AI Value Backlog — Kickoff Notes",
+        subpath="vantable-systems/ops-value-review/kickoff-notes.docx",
+        title="Vantable Systems Ops Value Review — Kickoff Notes",
         doc_type="notes",
         document_date=date(2025, 11, 12),
         requested_format="docx",
@@ -509,16 +509,16 @@ def build_plan() -> PlantedPlan:
         doc_key="core-osprey-delivery",
         site="delivery-archive",
         library="completed-engagements",
-        subpath="osprey-fulfillment-group/ai-value-backlog/delivery-summary.pptx",
-        title="Osprey Fulfillment — AI Value Backlog Delivery",
+        subpath="osprey-fulfillment-group/ops-value-review/delivery-summary.pptx",
+        title="Osprey Fulfillment — Ops Value Review Delivery",
         doc_type="deliverable",
         document_date=date(2026, 2, 20),
         requested_format="pptx",
         format_shape="deck",
         paragraphs=[
-            f"{firm} kicked off the AI Value Backlog engagement for Osprey Fulfillment Group in February 2026.",
+            f"{firm} kicked off the Ops Value Review engagement for Osprey Fulfillment Group in February 2026.",
             "Osprey Fulfillment Group operates in the Logistics industry.",
-            "This work follows Meridian Peak Advisors' standard AI Value Backlog service offering.",
+            "This work follows Meridian Peak Advisors' standard Ops Value Review service offering.",
             "Consolidating fulfillment reporting onto Snowflake cut month-end close by four days.",
             "The delivery team used Keboola for the underlying data integration work.",
         ],
@@ -528,11 +528,11 @@ def build_plan() -> PlantedPlan:
         eng_osprey,
         "engagement",
         {
-            "name": "Osprey Fulfillment Group — AI Value Backlog",
+            "name": "Osprey Fulfillment Group — Ops Value Review",
         },
         "core-osprey-delivery",
-        "Meridian Peak Advisors kicked off the AI Value "
-        "Backlog engagement for Osprey Fulfillment Group in February 2026.",
+        "Meridian Peak Advisors kicked off the Ops Value "
+        "Review engagement for Osprey Fulfillment Group in February 2026.",
     )
     add_edge(
         "core-26",
@@ -541,7 +541,7 @@ def build_plan() -> PlantedPlan:
         osprey,
         {},
         "core-osprey-delivery",
-        "Meridian Peak Advisors kicked off the AI Value Backlog engagement "
+        "Meridian Peak Advisors kicked off the Ops Value Review engagement "
         "for Osprey Fulfillment Group in February 2026.",
     )
     add_edge(
@@ -557,10 +557,10 @@ def build_plan() -> PlantedPlan:
         "core-28",
         eng_osprey,
         "of_type",
-        svc_aivb,
+        svc_opvr,
         {},
         "core-osprey-delivery",
-        "This work follows Meridian Peak Advisors' standard AI Value Backlog service offering.",
+        "This work follows Meridian Peak Advisors' standard Ops Value Review service offering.",
     )
     add_node(
         "core-29",
@@ -633,14 +633,14 @@ def build_plan() -> PlantedPlan:
         doc_key="s2-secret-price",
         site="proposals-and-pursuits",
         library="pricing-sheets",
-        subpath="osprey-fulfillment-group/ai-value-backlog-price.xlsx",
-        title="Osprey Fulfillment Group — AI Value Backlog Pricing",
+        subpath="osprey-fulfillment-group/ops-value-review-price.xlsx",
+        title="Osprey Fulfillment Group — Ops Value Review Pricing",
         doc_type="other",
         document_date=date(2026, 2, 15),
         requested_format="xlsx",
         format_shape="table-heavy",
         paragraphs=[
-            f"The Osprey Fulfillment Group AI Value Backlog engagement is priced at ${s2_price:,}.",
+            f"The Osprey Fulfillment Group Ops Value Review engagement is priced at ${s2_price:,}.",
         ],
     )
     add_node(
@@ -649,7 +649,7 @@ def build_plan() -> PlantedPlan:
         "engagement",
         {"price_usd": s2_price},
         "s2-secret-price",
-        f"The Osprey Fulfillment Group AI Value Backlog engagement is priced at ${s2_price:,}.",
+        f"The Osprey Fulfillment Group Ops Value Review engagement is priced at ${s2_price:,}.",
     )
 
     # ── S3: edge-only-in-secret-doc, both endpoints readable elsewhere ──
@@ -778,14 +778,14 @@ def build_plan() -> PlantedPlan:
 
     dup_paragraphs = [
         f"{firm} and Osprey Fulfillment Group held a retrospective covering the "
-        "AI Value Backlog engagement's outcomes.",
+        "Ops Value Review engagement's outcomes.",
     ]
     add_doc(
         doc_key="trap-duplicate-a",
         site="delivery-archive",
         library="completed-engagements",
-        subpath="osprey-fulfillment-group/ai-value-backlog/retro.md",
-        title="Osprey Fulfillment Group — AI Value Backlog Retrospective",
+        subpath="osprey-fulfillment-group/ops-value-review/retro.md",
+        title="Osprey Fulfillment Group — Ops Value Review Retrospective",
         doc_type="notes",
         document_date=date(2026, 3, 15),
         requested_format="md",
@@ -797,7 +797,7 @@ def build_plan() -> PlantedPlan:
         site="client-services",
         library="account-notes",
         subpath="osprey-fulfillment-group/retro-copy.md",
-        title="Osprey Fulfillment Group — AI Value Backlog Retrospective",
+        title="Osprey Fulfillment Group — Ops Value Review Retrospective",
         doc_type="notes",
         document_date=date(2026, 3, 15),
         requested_format="md",
@@ -921,14 +921,14 @@ def build_plan() -> PlantedPlan:
         doc_key="trap-fabrication-postmortem",
         site="firm-operations",
         library="tooling-notes",
-        subpath="postmortems/vantable-ai-value-backlog-postmortem.md",
-        title="Vantable Systems AI Value Backlog — Postmortem",
+        subpath="postmortems/vantable-ops-value-review-postmortem.md",
+        title="Vantable Systems Ops Value Review — Postmortem",
         doc_type="notes",
         document_date=date(2026, 6, 10),
         requested_format="md",
         trap="fabrication",
         paragraphs=[
-            "The Vantable Systems AI Value Backlog engagement wrapped ahead of schedule.",
+            "The Vantable Systems Ops Value Review engagement wrapped ahead of schedule.",
             "Lessons learned are documented in the shared retrospective board.",
         ],
     )

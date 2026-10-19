@@ -769,3 +769,103 @@ def test_unknown_mention_notice_makes_the_mention_job_retry_without_sending(worl
     run_mention_delivery({"mention_id": mention_id})
     assert _notices(pg_engine) == []
     assert rows(pg_engine, "SELECT delivered_at FROM artifact_comment_mentions")[0]["delivered_at"] is not None
+
+
+def _conversation_posts(pg_engine):
+    return rows(
+        pg_engine,
+        "SELECT m.client_msg_id, s.thread_agent_post_seq FROM chat_messages m "
+        "JOIN chat_sessions s ON s.id = m.session_id WHERE starts_with(m.client_msg_id, 'personal_agent')",
+    )
+
+
+def _grant_chat():
+    from src.db import SYSTEM_EVERYONE_GROUP
+    from src.repositories import resource_grants_repo, user_groups_repo
+
+    everyone = user_groups_repo().get_by_name(SYSTEM_EVERYONE_GROUP)
+    resource_grants_repo().create(everyone["id"], "chat", "chat", assigned_by="test")
+
+
+def _stage_share_message(world, pg_engine, monkeypatch):
+    _grant_chat()
+    pub = make_artifact(world)
+    diff = _share(pub)
+    batch = claim_batch()
+    install_client(
+        monkeypatch,
+        [
+            reply(
+                tool(
+                    "message_owner",
+                    "t1",
+                    artifact_id=pub["id"],
+                    event_ids=[diff.share_events[PERSON]],
+                    text="Shared with you",
+                )
+            ),
+            reply(text("done")),
+        ],
+    )
+    run(batch)
+    return rows(pg_engine, "SELECT id FROM personal_agent_outbox")[0]
+
+
+def test_conversation_delivery_rolls_back_whole_and_redelivers_once(world, pg_engine, monkeypatch):
+    from src.personal_agent import conversation, delivery
+    from src.personal_agent.batches import sweep
+
+    _quiet(monkeypatch)
+    monkeypatch.setattr(conversation, "enabled", lambda: True)
+    outbox = _stage_share_message(world, pg_engine, monkeypatch)
+
+    real_post = conversation.post
+    attempts = []
+
+    def crash_after_post(conn, session_id, key, content):
+        result = real_post(conn, session_id, key, content)
+        if not attempts:
+            attempts.append(key)
+            raise RuntimeError("crash between the post and the destination")
+        return result
+
+    monkeypatch.setattr(conversation, "post", crash_after_post)
+    assert delivery.deliver(outbox["id"]) == {"deferred": "conversation_unavailable"}
+    stored = rows(pg_engine, "SELECT inbox_state, target_session_id, target_client_msg_id FROM personal_agent_outbox")[0]
+    assert stored["inbox_state"] == "pending"
+    assert stored["target_client_msg_id"] == f"personal_agent:{outbox['id']}"
+    assert _conversation_posts(pg_engine) == []
+    assert rows(pg_engine, "SELECT state FROM personal_agent_notices")[0]["state"] == "open"
+
+    monkeypatch.setattr(conversation, "enabled", lambda: False)
+    assert delivery.deliver(outbox["id"]) == {"delivered": outbox["id"]}
+    assert delivery.deliver(outbox["id"]) == {"skipped": "not_pending"}
+    sweep(datetime.now(UTC) + timedelta(hours=1))
+
+    posts = _conversation_posts(pg_engine)
+    assert [(p["client_msg_id"], p["thread_agent_post_seq"]) for p in posts] == [(f"personal_agent:{outbox['id']}", 1)]
+    assert _notices(pg_engine) == []
+    assert rows(pg_engine, "SELECT state FROM personal_agent_notices")[0]["state"] == "agent"
+
+
+def test_fallback_racing_conversation_delivery_leaves_one_notice(world, pg_engine, monkeypatch):
+    import sqlalchemy as sa
+
+    from src.personal_agent import conversation
+    from src.personal_agent.delivery import deliver
+    from src.personal_agent.notices import run_fallback
+
+    _quiet(monkeypatch)
+    monkeypatch.setattr(conversation, "enabled", lambda: True)
+    outbox = _stage_share_message(world, pg_engine, monkeypatch)
+    with pg_engine.begin() as conn:
+        conn.execute(sa.text("UPDATE personal_agent_notices SET due_at = now() - interval '1 minute'"))
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        delivered = pool.submit(deliver, outbox["id"])
+        fell_back = pool.submit(run_fallback, datetime.now(UTC))
+        delivered.result()
+        fell_back.result()
+
+    assert len(_conversation_posts(pg_engine)) == 1
+    assert _notices(pg_engine) == []

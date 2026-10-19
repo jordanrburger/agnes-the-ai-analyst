@@ -74,6 +74,12 @@ MigrationTask = GenericCopyTask
 _PK_COLUMNS: dict[str, list[str]] = {
     "admin_queue_notification_state": ["queue_key"],
     "personal_agents": ["user_id"],
+    "agent_notify_outbox": ["key"],
+    "agent_thread_post_receipts": ["producer_key"],
+    "user_memory_settings": ["user_id"],
+    "chat_channel_members": ["channel_id", "user_id"],
+    "chat_channel_scope_items": ["channel_id", "resource_type", "resource_id"],
+    "chat_channel_read_marks": ["thread_id", "user_id"],
     "personal_agent_spend": ["attempt_id"],
     "admin_queue_backlog": ["queue_key", "item_id"],
     "notification_inbox_seen": ["user_id"],
@@ -97,6 +103,9 @@ _PK_COLUMNS: dict[str, list[str]] = {
     "ui_preview_feedback": ["preview_key", "user_id"],
     # 2026-09-23 autonomous coding agents (PG-only; keep the map honest)
     "agent_execution_profiles": ["agent_id"],
+    "agent_pauses": ["agent_id"],
+    "agent_contacts": ["agent_id", "user_id"],
+    "agent_task_runs": ["run_id"],
     "agent_tool_approvals": ["agent_id", "grant_key"],
     "mcp_source_member_access": ["source_id"],
     "chat_upload_conversions": ["upload_id"],
@@ -109,6 +118,9 @@ _PK_COLUMNS: dict[str, list[str]] = {
     "agent_trigger_deliveries": ["trigger_id", "delivery_id"],
     "facts_llm_cache": ["cache_key"],  # 0097: content-hash LLM response cache (PG-only, but keep the map honest)
     "user_group_members": ["user_id", "group_id"],
+    "data_app_files": ["app_id", "path"],
+    "data_app_collaborators": ["app_id", "principal_type", "principal_id"],
+    "data_app_usage_days": ["app_id", "day", "user_id"],
     "sync_state": ["table_id"],
     "instance_templates": ["key"],
     "view_ownership": ["view_name"],
@@ -241,6 +253,8 @@ _PK_COLUMNS: dict[str, list[str]] = {
     "memory_item_domains": ["item_id", "domain_id"],
     "memory_item_dismissals": ["user_id", "item_id"],
     "memory_item_usage": ["source", "thread_id", "item_id", "revision", "kind"],
+    "company_decision_usage": ["source", "thread_id", "decision_id", "kind", "user_id"],
+    "decision_request_votes": ["request_id", "user_id"],
     "memory_check_attempts": ["session_id"],
     "memory_open_questions": ["question_key"],
     "agent_job_bindings": ["job_id"],
@@ -511,6 +525,16 @@ def run_all(
                 halted = True
         else:
             reports.append({"table": task.target_table, "ok": True})
+    notes_report = next((r for r in reports if r.get("table") == "agent_memories"), None)
+    if not halted and not dry_run and notes_report is not None:
+        from scripts.migrate_duckdb_to_pg.notes import move_notes
+
+        try:
+            notes_report["notes_moved"] = move_notes(pg_engine)
+        except Exception as exc:
+            log.exception("moving agent_memories into memory_items failed: %s", exc)
+            notes_report.clear()
+            notes_report.update({"table": "agent_memories", "error": str(exc)})
     # Final ping so callers see done==total at the end of the loop.
     if progress_callback is not None and selected:
         try:

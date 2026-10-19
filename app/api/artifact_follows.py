@@ -13,7 +13,7 @@ from src.artifacts import feed, follows
 from src.artifacts.errors import ArtifactError
 from src.artifacts.identity import is_agent_credential
 from src.audit_helpers import log_safe
-from src.personal_agent.settings import valid_digest_time, valid_timezone
+from src.personal_agent.settings import suggest_timezones, valid_digest_time, valid_timezone
 
 router = APIRouter(tags=["artifacts"], dependencies=[Depends(require_artifacts_enabled)])
 
@@ -241,9 +241,13 @@ def update_settings(body: PersonalAgentSettingsUpdate, user: dict = Depends(_per
             detail={"error": "invalid_digest_time", "message": "digest_local_time must be HH:MM, 00:00 to 23:59"},
         )
     if fields.get("timezone") is not None and not valid_timezone(fields["timezone"]):
+        suggestions = suggest_timezones(fields["timezone"])
+        message = "timezone must be an IANA name, e.g. Europe/Prague"
+        if suggestions:
+            message += f". Did you mean: {', '.join(suggestions)}?"
         raise HTTPException(
             status_code=400,
-            detail={"error": "invalid_timezone", "message": "timezone must be an IANA name, e.g. Europe/Prague"},
+            detail={"error": "invalid_timezone", "message": message, "suggestions": suggestions},
         )
     if pause is not None:
         _set_pause(human_id(user), bool(pause))
@@ -470,9 +474,35 @@ def report_missed(body: MissedCreate, user: dict = Depends(_person)) -> dict:
     return {"event_id": row["event_id"], "reported_at": row["created_at"], "already_reported": not row["created"]}
 
 
+def _listed_standing_instructions(user_id: str) -> list[dict]:
+    from src.repositories import personal_agents_repo
+    from src.standing_instructions import service
+
+    binding = personal_agents_repo().get(user_id)
+    if binding is None:
+        return []
+    agent_id = str(binding["agent_id"])
+    return [
+        {
+            "id": item["id"],
+            "version": 1,
+            "text": item["text"],
+            "source_message_id": None,
+            "created_at": item["created_at"],
+            "state": "active",
+            "action": "set",
+            "replaces_id": None,
+        }
+        for item in service.list_for(agent_id, user_id)
+    ]
+
+
 def _listed_rules(user_id: str) -> list[dict]:
     from src.repositories import personal_agent_rules_repo
+    from src.standing_instructions import settings as standing_settings
 
+    if standing_settings.enabled():
+        return [_rule_out(row) for row in _listed_standing_instructions(user_id)]
     repo = personal_agent_rules_repo()
     return [_rule_out(row) for row in [*repo.live(user_id), *repo.proposed(user_id)]]
 

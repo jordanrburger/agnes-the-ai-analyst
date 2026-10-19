@@ -911,8 +911,8 @@
       } else if (fi) focusNote = '<p class="ag-hint aa-appr-focusnote">A scheduled run was refused <strong>' + esc(fi.label) +
         '</strong> because nobody was there to approve it. Switch it to <em>Without asking</em> below, then save.</p>';
     } else if (p.focusMissing) {
-      focusNote = '<p class="ag-hint aa-appr-focusnote">A scheduled run was refused <strong>' + esc(p.focusMissing) +
-        '</strong>, which isn’t in this list: this agent may no longer reach it, or it may need an admin’s grant first.</p>';
+      focusNote = '<p class="ag-hint aa-appr-focusnote">This agent can’t use <strong>' + esc(p.focusMissing) +
+        '</strong>: none of its connections offers it, or an admin hasn’t allowed it yet, so it isn’t in this list. Ask an admin to add or allow it.</p>';
     }
     var body = (!mcpGroups.length && (!agnesGroup || !agnesGroup.items.length))
       ? '<p class="ag-emptyrows">Nothing this agent can reach asks for approval.</p>'
@@ -1127,9 +1127,9 @@
        its typist, or a Run now someone watched, is not news — and a mark the
        badge does not count sends the reader hunting for a number that is not
        there. The same rule gives the Dismiss below. */
-    var attn = r.asks_owner
+    var attn = r.asks_owner && runLabel(r.status) !== 'Needs you'
       ? ' ' + statusChip('needs you', 'warn', r.attention_reason || 'Needs your attention') : '';
-    var stop = r.cancel_status === 'stopped' ? ' ' + statusChip('stopped', 'muted', 'A stop was requested and confirmed.')
+    var stop = r.cancel_status === 'stopped' && r.status !== 'cancelled' ? ' ' + statusChip('stopped', 'muted', 'A stop was requested and confirmed.')
       : r.cancel_status === 'requested' ? ' ' + statusChip('stop requested', 'warn', CANCEL_PENDING_NOTE) : '';
     var cancel = S.runs.cancel[r.id] || {};
     var cleared = !r.asks_owner && r.cleared_by === 'later_success'
@@ -1137,8 +1137,6 @@
     return '<div class="ag-row aa-row-col">' +
       '<div class="aa-row-top">' +
         '<div class="ag-row-body">' +
-          // The status in the words every run surface uses ("Needs input",
-          // not "needs_input") — components/run_status.js, when loaded.
           '<div class="ag-row-name">' + statusChip(runLabel(r.status), RUN_TONE[r.status] || 'muted') + attn + stop + '</div>' +
           (r.summary ? '<div class="ag-row-desc" title="' + esc(r.summary) + '">' + esc(r.summary) + '</div>' : '') +
           (r.error_message ? '<div class="ag-row-desc aa-err-text">' + esc(r.error_code ? r.error_code + ': ' : '') + esc(r.error_message) + '</div>' : '') +
@@ -1634,12 +1632,21 @@
     addChip(field);
   });
 
+  function customized() {
+    if (!S) return false;
+    return !!((S.trig.rows && S.trig.rows.length) ||
+      (S.appr.working && S.appr.working.length) ||
+      (S.cred.rows && S.cred.rows.length) ||
+      (S.exec.data && S.exec.data.profile));
+  }
+
   window.AgentAutonomy = {
     KEYS: KEYS.slice(),
     open: open,
     close: close,
     appliesTo: appliesTo,
     sectionsHtml: sectionsHtml,
+    customized: customized,
     // Exposed for the node-level render test only — not part of the host contract.
     _test: {
       state: function () { return S; },

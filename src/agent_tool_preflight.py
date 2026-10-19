@@ -7,6 +7,8 @@ from typing import Any, Callable, Literal
 
 from pydantic import BaseModel
 
+from src.request_memo import memoized
+
 logger = logging.getLogger(__name__)
 
 REASON_TEXT = {
@@ -54,7 +56,7 @@ def _diff_owner_and_caller_views(agent: dict[str, Any], owner_id: str, caller_us
     from app.auth.access import is_user_admin
 
     caller_is_admin = is_user_admin(caller_user_id)
-    sources = {s["id"]: s for s in mcp_sources_repo().list_all()}
+    sources = memoized(("mcp_sources_by_id",), lambda: {s["id"]: s for s in mcp_sources_repo().list_all()})
     out = []
     for tool in withheld:
         source = sources.get(tool.get("source_id")) or {}

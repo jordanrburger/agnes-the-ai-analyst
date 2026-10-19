@@ -38,8 +38,13 @@ function ServerConfigAreaRoute() {
   const { client, settings, overview, save, importValues, restart } = useServerConfig(api)
   const models = useQuery({
     queryKey: ['server-config', 'ai-models'],
-    queryFn: client.aiModels,
+    queryFn: () => client.aiModels('ai'),
     enabled: area === 'ai',
+  })
+  const chatModels = useQuery({
+    queryKey: ['server-config', 'chat-models'],
+    queryFn: () => client.aiModels('chat'),
+    enabled: area === 'server',
   })
   const items = useMemo(() => (settings.data ? toItems(settings.data) : []), [settings.data])
   const saved = (key: string) => items.find((i) => i.key === key)?.value ?? null
@@ -70,7 +75,12 @@ function ServerConfigAreaRoute() {
                     models.data.models.map((m) => modelOption(m.id)),
                     i.value,
                   )
-                : i.options,
+                : i.key === 'personal_agent.model' && chatModels.data
+                  ? withCurrent(
+                      chatModels.data.models.map((m) => modelOption(m.id)),
+                      i.value,
+                    )
+                  : i.options,
             implicitValue:
               i.key === 'auth.providers' ? (overview.data?.signin_methods ?? null) : undefined,
           }))

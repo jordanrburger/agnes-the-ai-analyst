@@ -150,7 +150,7 @@ def test_proposals_show_strips_control_characters_and_handles_missing_evidence_o
     result = CliRunner().invoke(memory_admin.memory_admin_app, ["proposals", "show", "prop_1"])
     assert result.exit_code == 0, result.output
     assert "\x1b" not in result.output and "\r" not in result.output
-    assert "Audience: group:[2JFinance" in result.output
+    assert "Scope: group:[2JFinance" in result.output
     assert "md_[31mfinance" in result.output
     assert "chat[1A/c1:" in result.output
     assert "None" not in result.output
@@ -164,6 +164,6 @@ def test_proposals_show_prints_the_audience_hint_when_there_is_one(monkeypatch):
     monkeypatch.setattr(memory_admin, "api_get", lambda path, params=None: _Resp(200, next(rows)))
     hinted = CliRunner().invoke(memory_admin.memory_admin_app, ["proposals", "show", "prop_1"])
     assert hinted.exit_code == 0, hinted.output
-    assert "Audience: all (hint: team[2J)" in hinted.output
+    assert "Scope: all (hint: team[2J)" in hinted.output
     plain = CliRunner().invoke(memory_admin.memory_admin_app, ["proposals", "show", "prop_1"])
-    assert "Audience: all\n" in plain.output and "hint" not in plain.output
+    assert "Scope: all\n" in plain.output and "hint" not in plain.output

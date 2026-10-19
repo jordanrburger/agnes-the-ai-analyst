@@ -537,6 +537,7 @@ const _promptHistory = [];
 const serverReadyPromise = Promise.resolve();
 let _ids = 0;
 function _newSubmitId() { return 's-' + (++_ids); }
+const _runCards = { currentReply: () => null, clearReply() {}, decorateEcho() {} };
 function _lastPersistedMessageId() { return null; }
 function _readComposerDraft() { return ''; }
 async function onboardingOnUserMessage() { return false; }

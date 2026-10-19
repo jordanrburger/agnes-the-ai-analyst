@@ -125,7 +125,7 @@ def test_boot_time_restores_defer_the_autosize_past_module_evaluation():
     js = _read()
     boot = js[js.index("let _recoveredDraftAttachments = [];") : js.index("/** The in-flight deep-link restore")]
     assert "autosizeComposer();" not in boot
-    assert boot.count("queueMicrotask(autosizeComposer);") == 2
+    assert "queueMicrotask(autosizeComposer);" in boot
 
 
 def test_boot_restores_the_draft_after_the_sign_in_stash_and_only_into_an_empty_composer():

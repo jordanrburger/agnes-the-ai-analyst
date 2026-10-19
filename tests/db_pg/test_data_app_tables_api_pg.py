@@ -835,29 +835,31 @@ class TestLifecycleTablesOnPostgres:
         assert not (source_dir / "data").exists()
         assert not (source_dir / "extract.duckdb").exists()
 
-    def test_delete_leaves_tables_and_records_them_in_the_audit_row(self, env, fake_runner):
+    def test_delete_removes_the_tables_so_the_slug_can_be_reused(self, env, fake_runner):
         client = env["client"]
-        declare = client.put(
-            f"/api/data-apps/{env['slug']}/tables/answers",
-            json={"columns": [{"name": "q1", "type": "VARCHAR"}]},
-            headers=_auth(env["owner_token"]),
-        )
+        declare_url = f"/api/data-apps/{env['slug']}/tables/answers"
+        columns = {"columns": [{"name": "q1", "type": "VARCHAR"}]}
+        declare = client.put(declare_url, json=columns, headers=_auth(env["owner_token"]))
         assert declare.status_code == 201, declare.text
         view = declare.json()["view"]
 
         resp = client.delete(f"/api/data-apps/{env['slug']}", headers=_auth(env["owner_token"]))
         assert resp.status_code == 204, resp.text
 
-        from src.repositories import data_app_tables_repo
+        from src.repositories import data_app_tables_repo, data_apps_repo, table_registry_repo
 
-        # Tables survive the app delete — an admin purges them separately.
-        assert data_app_tables_repo().get_by_app_table(env["app_id"], "answers") is not None
+        assert data_app_tables_repo().get_by_app_table(env["app_id"], "answers") is None
+        assert table_registry_repo().get(view) is None
+
+        data_apps_repo().create(slug=env["slug"], name="Survey", owner_user_id="owner1")
+        again = client.put(declare_url, json=columns, headers=_auth(env["owner_token"]))
+        assert again.status_code == 201, again.text
 
         from src.repositories import audit_repo
 
         rows, _ = audit_repo().query(action="data_app.delete", resource=f"data_app:{env['slug']}")
-        assert rows, "data_app.delete audit row missing"
-        assert rows[0]["params"]["tables_left_in_catalog"] == [view]
+        assert rows[0]["params"]["tables_deleted"] == [view]
+        assert rows[0]["params"]["tables_left_in_catalog"] == []
 
 
 class TestDeclareRobustness:
@@ -1762,6 +1764,28 @@ class TestAppendRetrySafety:
 
         rows, _ = audit_repo().query(action="data_app.table_rows_append", resource=f"data_app:{env['slug']}")
         assert sorted(r["params"]["replayed"] for r in rows) == [False, False, True]
+
+    def test_the_same_idempotency_key_with_another_payload_conflicts(self, env):
+        client = env["client"]
+        url = f"/api/data-apps/{env['slug']}/tables/answers/rows"
+        client.put(
+            f"/api/data-apps/{env['slug']}/tables/answers",
+            json={"columns": [{"name": "q1", "type": "VARCHAR"}]},
+            headers=_auth(env["owner_token"]),
+        )
+        first = client.post(
+            url, json={"rows": [{"q1": "alice"}], "idempotency_key": "form-1"}, headers=_auth(env["owner_token"])
+        )
+        assert first.status_code == 200, first.text
+        conflict = client.post(
+            url, json={"rows": [{"q1": "bob"}], "idempotency_key": "form-1"}, headers=_auth(env["owner_token"])
+        )
+        assert conflict.status_code == 409
+        assert conflict.json()["detail"] == {"error": "idempotency_key_conflict"}
+        replay = client.post(
+            url, json={"rows": [{"q1": "alice"}], "idempotency_key": "form-1"}, headers=_auth(env["owner_token"])
+        )
+        assert replay.status_code == 200 and replay.json()["replayed"] is True
 
     def test_an_invalid_idempotency_key_is_the_typed_422(self, env):
         self._declared(env)

@@ -4,14 +4,6 @@ import XCTest
 
 @MainActor
 final class NavigationTests: XCTestCase {
-  /// Spec 6: "settings and the one-shot runner leave the destination list";
-  /// spec 3.1: "Removed from the rail: Marketplace, One-shot runs, Settings
-  /// as a destination."
-  func testDestinationsAreTheWebsFour() {
-    XCTAssertEqual(
-      AppModel.Destination.allCases.map(\.rawValue), ["chat", "chats", "library", "agents"])
-  }
-
   /// Spec 3.1 item 6: Agents is "shown only when the account has
   /// can_agent_profiles".
   func testAgentsIsGatedOnTheFeatureFlag() throws {

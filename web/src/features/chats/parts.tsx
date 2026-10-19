@@ -1,5 +1,6 @@
 import { Badge, Tooltip } from '@keboola/design'
 import { AppLink, Timestamp, type Column, type OverflowMenuItem } from '../../patterns'
+import { AgentAvatar } from '../../patterns/AgentAvatar'
 import type { ChatRow } from './types'
 
 export function ChatPills({ row }: { row: ChatRow }) {
@@ -29,9 +30,7 @@ export function AgentCell({ row }: { row: ChatRow }) {
   return (
     <span className="tw:inline-flex tw:items-center tw:gap-2">
       {row.agent_kind !== 'none' ? (
-        <Badge color={row.agent_kind === 'gone' ? 'gray-inverse' : 'blue-inverse'} aria-hidden>
-          {row.agent_initials || '✦'}
-        </Badge>
+        <AgentAvatar seed={row.agent_id ?? ''} kind={row.agent_kind} size={20} />
       ) : null}
       <span>{row.agent_label}</span>
     </span>

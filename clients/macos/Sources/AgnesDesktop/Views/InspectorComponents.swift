@@ -93,7 +93,7 @@ struct CodeBlock: View {
   var body: some View {
     ScrollView([.horizontal, .vertical]) {
       Text(text)
-        .font(AgnesTheme.monoFont(size: 11, relativeTo: .caption))
+        .font(AgnesTheme.monoFont(size: 11))
         .foregroundStyle(Color(red: 203 / 255, green: 213 / 255, blue: 225 / 255))
         .textSelection(.enabled)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -142,7 +142,7 @@ struct InspectorEmpty: View {
   var body: some View {
     VStack(spacing: 9) {
       Image(systemName: icon)
-        .font(AgnesTheme.font(size: 25, weight: .regular, relativeTo: .title))
+        .font(AgnesTheme.font(size: 25, weight: .regular))
         .foregroundStyle(AgnesTheme.textMuted)
       Text(title)
         .font(.headline)

@@ -12,7 +12,7 @@ struct SearchPopoverView: View {
       if app.searchError != nil {
         Text(Vocabulary.searchFailed)
           .font(.callout)
-          .foregroundStyle(.orange)
+          .foregroundStyle(AgnesTheme.warnInk)
           .padding(AgnesTheme.spacing)
       } else if let results = app.searchResults {
         if results.isEmpty {
@@ -73,7 +73,7 @@ struct SearchPopoverView: View {
       HStack(alignment: .top, spacing: AgnesTheme.compactSpacing) {
         VStack(alignment: .leading, spacing: 2) {
           Text(result.displayTitle)
-            .font(AgnesTheme.font(size: 13, weight: .medium, relativeTo: .body))
+            .font(AgnesTheme.font(size: 13, weight: .medium))
             .foregroundStyle(AgnesTheme.text)
             .lineLimit(1)
           if let subtitle = result.displaySubtitle {

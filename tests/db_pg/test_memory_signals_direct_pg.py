@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from src.corporate_memory.scope import MemoryReader
+
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -89,7 +91,7 @@ def test_a_conversations_signals_exclude_its_captures(repo, pg_engine_with_schem
     repo.replace_for_conversation(
         source="chat", thread_id="s1", conversation_end=T0, prompt_version=SIGNALS_PROMPT_VERSION, rows=[_analysed()]
     )
-    rows = repo.signals_for_conversation(source="chat", thread_id="s1", prompt_version=SIGNALS_PROMPT_VERSION)
+    rows = repo.signals_for_conversation(source="chat", thread_id="s1", prompt_version=SIGNALS_PROMPT_VERSION, reader=MemoryReader.organisation())
     assert [r["origin"] for r in rows] == ["session_analysis"]
 
 
@@ -99,14 +101,30 @@ def test_purging_a_conversation_deletes_its_captures(repo, pg_engine_with_schema
 
 
 def _note(engine, note_id="n1", status="pending", owner="u1", session="s1", turn="t1"):
-    with engine.begin() as conn:
-        conn.execute(
-            sa.text(
-                "INSERT INTO agent_memories (id, agent_id, owner_user_id, content, source_session_id, status, "
-                "source_turn_id) VALUES (:id, 'a1', :owner, 'Our fiscal year starts in July.', :session, :status, :turn)"
-            ),
-            {"id": note_id, "owner": owner, "session": session, "status": status, "turn": turn},
-        )
+    from src.corporate_memory.scope import MemoryReader
+    from src.repositories import memory_notes_repo
+
+    notes = memory_notes_repo()
+    reader = MemoryReader.notebook_of_user(owner)
+    notes.create(
+        id=note_id,
+        scope=f"user:{owner}",
+        content="Our fiscal year starts in July.",
+        status="active" if status == "archived" else status,
+        created_by=owner,
+        reader=reader,
+        source_session_id=session,
+        source_turn_id=turn,
+    )
+    if status == "archived":
+        notes.archive(note_id, reader=reader)
+
+
+def _stored(note_id="n1", owner="u1"):
+    from src.corporate_memory.scope import MemoryReader
+    from src.repositories import memory_notes_repo
+
+    return memory_notes_repo().get(note_id, reader=MemoryReader.notebook_of_user(owner))
 
 
 def _suggest(repo, note_id="n1", owner="u1", content=None):
@@ -127,8 +145,7 @@ def test_suggest_note_writes_a_confirmed_signal_from_the_notes_provenance(repo, 
     assert (signal["turn_id"], signal["capture_id"], signal["user_id"]) == ("t1", "n1", "u1")
     assert signal["confirmed_by_user"] is True
     assert (signal["prompt_version"], signal["signal_kind"]) == (0, "user_taught")
-    with pg_engine_with_schema.connect() as conn:
-        assert conn.execute(sa.text("SELECT status FROM agent_memories WHERE id = 'n1'")).scalar() == "suggested"
+    assert _stored()["status"] == "suggested"
 
 
 def test_suggest_note_only_once(repo, pg_engine_with_schema):
@@ -151,9 +168,7 @@ def test_suggest_note_stores_the_edited_text_on_both(repo, pg_engine_with_schema
     _note(pg_engine_with_schema)
     signal = _suggest(repo, content="Our fiscal year starts on 1 July.")
     assert signal["statement"] == "Our fiscal year starts on 1 July."
-    with pg_engine_with_schema.connect() as conn:
-        content = conn.execute(sa.text("SELECT content FROM agent_memories WHERE id = 'n1'")).scalar()
-    assert content == "Our fiscal year starts on 1 July."
+    assert _stored()["content"] == "Our fiscal year starts on 1 July."
 
 
 def test_record_direct_is_idempotent_on_the_capture_key(repo):
@@ -188,5 +203,5 @@ def test_count_direct_since_counts_one_users_recent_captures(repo):
             capture_id=call,
         )
     since = datetime.now(UTC) - timedelta(hours=1)
-    assert repo.count_direct_since(origin="explicit_capture", user_id="u1", since=since) == 2
-    assert repo.count_direct_since(origin="explicit_capture", user_id="u2", since=since) == 0
+    assert repo.count_direct_since(origin="explicit_capture", user_id="u1", since=since, reader=MemoryReader.organisation()) == 2
+    assert repo.count_direct_since(origin="explicit_capture", user_id="u2", since=since, reader=MemoryReader.organisation()) == 0

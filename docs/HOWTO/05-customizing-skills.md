@@ -69,8 +69,8 @@ my-plugin/
 ### Step 2: Submit via the upload form
 
 1. Navigate to `/store/new` on your Agnes instance.
-2. Fill in the name, description, and upload the plugin archive (`.zip` or a git repo URL).
-3. Submit. Your submission enters the approval queue.
+2. Pick the type and drop the plugin archive (`.zip`). The form fills the name, title and description from the archive, and the preview beside it shows the published name and the package checks as you edit.
+3. Click **Upload**. Your submission enters the approval queue.
 
 ### Step 3: Guardrails review
 

@@ -268,17 +268,26 @@ def _record_memory_manifest(user: dict, transcript: Path, memory_manifest: str) 
 
 def _purge_own_analyst_usage(report: PurgeReport, user_id: str, filename: str) -> None:
     from src.corporate_memory.usage import ANALYST_SOURCE
-    from src.repositories import RequiresPostgresBackend, memory_item_usage_repo
+    from src.repositories import RequiresPostgresBackend, company_decision_usage_repo, memory_item_usage_repo
 
     session_id = filename.removesuffix(".jsonl")
+    keys = [(ANALYST_SOURCE, session_id)]
     try:
-        report.memory_usage += memory_item_usage_repo().delete_threads([(ANALYST_SOURCE, session_id)], user_id=user_id)
+        report.memory_usage += memory_item_usage_repo().delete_threads(keys, user_id=user_id)
     except RequiresPostgresBackend:
-        return
+        pass
     except Exception:
         logger.exception("session retract: could not purge memory usage for %s", filename)
         if "memory_item_usage" not in report.failed:
             report.failed.append("memory_item_usage")
+    try:
+        report.decision_usage += company_decision_usage_repo().delete_threads(keys, user_id=user_id)
+    except RequiresPostgresBackend:
+        pass
+    except Exception:
+        logger.exception("session retract: could not purge decision usage for %s", filename)
+        if "company_decision_usage" not in report.failed:
+            report.failed.append("company_decision_usage")
 
 
 class SessionRetractResponse(BaseModel):

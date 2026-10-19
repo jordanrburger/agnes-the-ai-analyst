@@ -46,9 +46,6 @@
     "src/features/admin-users/dialogs.tsx": {
       "a": 1
     },
-    "src/features/agent-schedules/columns.tsx": {
-      "a": 3
-    },
     "src/features/agent-sharing/Members.tsx": {
       "a": 1
     },
@@ -108,9 +105,6 @@
     },
     "src/features/connection-detail/sections.tsx": {
       "a": 2
-    },
-    "src/features/data-app-detail/sections.tsx": {
-      "a": 1
     },
     "src/features/data-apps-index/columns.tsx": {
       "a": 2
@@ -395,9 +389,6 @@
     "src/routes/admin/users.tsx": {
       "a": 3
     },
-    "src/routes/agents/schedules.tsx": {
-      "a": 1
-    },
     "src/routes/chats/index.tsx": {
       "a": 1
     },
@@ -408,12 +399,6 @@
       "a": 3
     },
     "src/routes/documentation/index.tsx": {
-      "a": 2
-    },
-    "src/routes/features/$slug.tsx": {
-      "a": 3
-    },
-    "src/routes/features/index.tsx": {
       "a": 2
     },
     "src/routes/features/whats-new.tsx": {

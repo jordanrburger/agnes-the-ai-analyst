@@ -1,0 +1,860 @@
+.aura {
+  --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --line: max(1.5px, calc(var(--s) * 0.045px));
+  position: relative;
+  display: inline-block;
+  flex: none;
+  vertical-align: middle;
+  isolation: isolate;
+  transition: transform 0.35s var(--ease);
+}
+
+.aura::before {
+  position: absolute;
+  inset: 62% 14% -10%;
+  z-index: -1;
+  border-radius: 50%;
+  background: #101828;
+  filter: blur(calc(var(--s) * 0.09px));
+  opacity: 0.18;
+  content: '';
+  transition: opacity 0.4s var(--ease);
+}
+
+[data-theme='dark'] .aura::before {
+  background: #000;
+  opacity: 0.5;
+}
+
+.aura.is-tiny::before {
+  opacity: 0;
+}
+
+.aura-svg {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+
+.aura-body {
+  transition:
+    filter 0.4s var(--ease),
+    opacity 0.4s var(--ease);
+}
+
+.aura-ring {
+  fill: none;
+  stroke: var(--a-main);
+  stroke-width: max(3, calc(150 / var(--s)));
+  opacity: 0;
+  transition: opacity 0.3s var(--ease);
+}
+
+.aura-eyes {
+  transform-box: view-box;
+  transform-origin: 72px 59px;
+  scale: 1.12;
+  transition:
+    transform 0.4s var(--ease),
+    opacity 0.3s var(--ease);
+}
+
+.aura-eye,
+.aura-eye-glow {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: aura-blink var(--a-blink) infinite var(--a-delay);
+}
+
+.aura-eye-line {
+  fill: none;
+  stroke: #fff;
+  stroke-width: 2.4;
+  stroke-linecap: round;
+  opacity: 0;
+  filter: drop-shadow(0 0 0.75px #fff);
+  transition: opacity 0.25s var(--ease);
+}
+
+.aura.is-tiny .aura-eye-line {
+  stroke-width: 3.2;
+}
+
+.aura :is(.aura-eye, .aura-eye-glow) {
+  transition: opacity 0.25s var(--ease);
+}
+
+.aura--agnes .aura-eyes {
+  transform-origin: 50px 52px;
+}
+
+.aura-eye-glow {
+  opacity: 0.15;
+}
+
+.aura.is-tiny .aura-eyes {
+  scale: 1.45;
+}
+
+.aura.is-tiny .aura-eye-glow {
+  opacity: 0.1;
+}
+
+.aura-sweep,
+.aura-badge {
+  opacity: 0;
+}
+
+:is(
+    a,
+    button,
+    [role='button'],
+    [role='link'],
+    [role='row'],
+    tr,
+    .index-card,
+    .index-row,
+    [data-agent-avatar-hover]
+  ):hover
+  .aura,
+.aura.is-hover {
+  transform: translateY(calc(var(--s) * -0.04px));
+}
+
+:is(
+    a,
+    button,
+    [role='button'],
+    [role='link'],
+    [role='row'],
+    tr,
+    .index-card,
+    .index-row,
+    [data-agent-avatar-hover]
+  ):hover
+  .aura-eyes,
+.aura.is-hover .aura-eyes {
+  transform: translate(1px, -2.5px);
+}
+
+:is(
+    [aria-current='page'],
+    [aria-current='true'],
+    [aria-selected='true'],
+    li.is-active,
+    .is-selected
+  )
+  .aura
+  .aura-ring,
+.aura.is-selected .aura-ring {
+  opacity: 0.9;
+}
+
+.aura.is-thinking::before {
+  inset: -24%;
+  border-radius: 50%;
+  background: radial-gradient(
+    closest-side,
+    #fff 0%,
+    var(--a-light) 35%,
+    var(--a-main) 60%,
+    transparent 100%
+  );
+  filter: blur(calc(var(--s) * 0.05px));
+  animation: aura-halo 1.8s ease-in-out infinite;
+}
+
+.aura.is-thinking .aura-eyes {
+  animation: aura-ponder 2.6s ease-in-out infinite;
+}
+
+.aura.is-thinking :is(.aura-eye, .aura-eye-glow) {
+  transform: scaleY(0.62);
+  transform-origin: 50% 85%;
+  animation: none;
+}
+
+.aura.is-working .aura-ring {
+  opacity: 1;
+  stroke-dasharray: 0.28 0.72;
+  stroke-linecap: round;
+  animation: aura-run 1.1s linear infinite;
+}
+
+.aura.is-working :is(.aura-eye, .aura-eye-glow) {
+  transform: scaleY(0.5);
+  animation: none;
+}
+
+.aura.is-working .aura-eyes {
+  animation: aura-scan 1.6s ease-in-out infinite;
+}
+
+.aura.is-responding .aura-sweep {
+  opacity: 1;
+  animation: aura-sweep 1.6s var(--ease) infinite;
+}
+
+.aura.is-responding .aura-eye,
+.aura.is-responding .aura-eye-glow {
+  animation: aura-core 1.6s ease-in-out infinite;
+}
+
+.aura-badge-dot {
+  stroke: var(--ds-surface, #fff);
+  stroke-width: 2px;
+  vector-effect: non-scaling-stroke;
+}
+
+.aura-badge-glyph {
+  fill: none;
+  stroke: #fff;
+  stroke-width: 2.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.aura.is-tiny .aura-badge {
+  scale: 1.35;
+  transform-origin: 85px 85px;
+  transform-box: view-box;
+}
+
+.aura.is-tiny .aura-badge-glyph {
+  display: none;
+}
+
+.aura:is(.is-attention, .is-error, .is-success) .aura-badge {
+  opacity: 1;
+}
+
+.aura.is-attention .aura-badge-dot {
+  fill: #e28a0c;
+}
+
+.aura.is-error .aura-badge-dot {
+  fill: #dc2626;
+}
+
+.aura.is-success .aura-badge-dot {
+  fill: #16a34a;
+}
+
+.aura.is-success .aura-badge {
+  animation: aura-done 3.2s var(--ease) forwards;
+}
+
+.aura.is-attention .aura-eyes {
+  animation: aura-call 2.2s var(--ease) infinite;
+}
+
+.aura.is-attention :is(.aura-eye, .aura-eye-glow) {
+  transform: scale(1.25);
+  animation: none;
+}
+
+.aura.is-error .aura-eyes {
+  transform: translate(-1px, 3px);
+}
+
+.aura.is-error :is(.aura-eye, .aura-eye-glow) {
+  transform: scale(0.75);
+  animation: none;
+}
+
+.aura.is-success :is(.aura-eye, .aura-eye-glow) {
+  animation: aura-dots-away 3.2s var(--ease) forwards;
+}
+
+.aura.is-success .aura-eye-happy {
+  animation: aura-happy 3.2s var(--ease) forwards;
+}
+
+.aura.is-offline .aura-body {
+  opacity: 0.65;
+  filter: grayscale(1) brightness(1.05);
+}
+
+.aura.is-offline::before {
+  opacity: 0.05;
+}
+
+.aura.is-offline :is(.aura-eye, .aura-eye-glow) {
+  opacity: 0;
+}
+
+.aura.is-offline .aura-eyes {
+  filter: none;
+}
+
+.aura--flat::before {
+  content: none;
+}
+
+.aura--outline::before,
+.aura--outline .aura-eye-glow {
+  display: none;
+}
+
+.aura--outline .aura-body circle {
+  stroke-width: 1.5px;
+  vector-effect: non-scaling-stroke;
+}
+
+.aura--outline.aura--hero .aura-body circle {
+  stroke-width: 2px;
+}
+
+.aura.is-offline .aura-eye-shut {
+  opacity: 0.85;
+}
+
+.aura.is-offline,
+.aura.is-offline * {
+  animation: none !important;
+}
+
+.aura--awake.is-idle .aura-eyes {
+  animation: aura-look 12s ease-in-out infinite var(--a-delay);
+}
+
+.aura--awake.is-beaming :is(.aura-eye, .aura-eye-glow) {
+  opacity: 0;
+}
+
+.aura--awake.is-beaming .aura-eye-happy {
+  opacity: 1;
+}
+
+.aura--awake.is-beaming::before {
+  inset: 16% 10% 0;
+  border-radius: 40%;
+  background: var(--a-main);
+  filter: blur(calc(var(--s) * 0.12px));
+  opacity: 0.5;
+}
+
+.aura--glow::before,
+.actor-header__face .aura::before {
+  inset: 62% 14% -10%;
+  border-radius: 50%;
+  background: #101828;
+  filter: blur(calc(var(--s) * 0.09px));
+  opacity: 0.2;
+  animation: none;
+}
+
+[data-theme='dark'] :is(.aura--glow, .actor-header__face .aura)::before {
+  background: #000;
+  opacity: 0.55;
+}
+
+.aura--hero .aura-eyes {
+  translate: calc(var(--gx, 0) * 1px) calc(var(--gy, 0) * 1px);
+  filter: drop-shadow(0 0 1px var(--a-light));
+  transition:
+    translate 0.35s var(--ease),
+    transform 0.4s var(--ease);
+}
+
+.aura--hero.is-tracking .aura-eyes {
+  animation: none;
+}
+
+.aura--hero .aura-eye,
+.aura--hero .aura-eye-glow {
+  scale: calc(1 + var(--near, 0) * 0.2);
+  transition: scale 0.3s var(--ease);
+  animation-name: aura-blink-twice;
+}
+
+.aura--hero .aura-eye-glow {
+  opacity: 0.2;
+}
+
+@keyframes aura-blink-twice {
+  0%,
+  88%,
+  91.5%,
+  94%,
+  100% {
+    transform: scaleY(1);
+  }
+
+  89.75%,
+  95.75% {
+    transform: scaleY(0.1);
+  }
+}
+
+@keyframes aura-blink {
+  0%,
+  94%,
+  100% {
+    transform: scaleY(1);
+  }
+
+  96% {
+    transform: scaleY(0.12);
+  }
+}
+
+@keyframes aura-halo {
+  0%,
+  100% {
+    opacity: 0.35;
+    scale: 0.88;
+  }
+
+  50% {
+    opacity: 1;
+    scale: 1.1;
+  }
+}
+
+@keyframes aura-ponder {
+  0%,
+  100% {
+    transform: translate(-4px, -4px);
+  }
+
+  50% {
+    transform: translate(2px, -5px);
+  }
+}
+
+@keyframes aura-scan {
+  0%,
+  100% {
+    transform: translate(-2.5px, 1px);
+  }
+
+  50% {
+    transform: translate(2.5px, 1px);
+  }
+}
+
+@keyframes aura-call {
+  0%,
+  60%,
+  100% {
+    transform: translate(0, -3px);
+  }
+
+  70% {
+    transform: translate(0, -6px);
+  }
+
+  80% {
+    transform: translate(0, -3px);
+  }
+}
+
+@keyframes aura-dots-away {
+  0%,
+  6% {
+    opacity: 1;
+  }
+
+  14%,
+  80% {
+    opacity: 0;
+  }
+
+  100% {
+    opacity: 1;
+  }
+}
+
+@keyframes aura-happy {
+  0%,
+  6% {
+    opacity: 0;
+  }
+
+  14%,
+  80% {
+    opacity: 1;
+  }
+
+  100% {
+    opacity: 0;
+  }
+}
+
+@keyframes aura-run {
+  from {
+    stroke-dashoffset: 1;
+  }
+
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+@keyframes aura-look {
+  0%,
+  20%,
+  100% {
+    transform: translate(0, 0);
+  }
+
+  26%,
+  42% {
+    transform: translate(-3px, -1px);
+  }
+
+  50%,
+  66% {
+    transform: translate(2px, -3px);
+  }
+
+  74% {
+    transform: translate(0, 0);
+  }
+}
+
+@keyframes aura-sweep {
+  from {
+    transform: translateX(0) skewX(-18deg);
+  }
+
+  to {
+    transform: translateX(200px) skewX(-18deg);
+  }
+}
+
+@keyframes aura-core {
+  0%,
+  100% {
+    transform: scale(1);
+  }
+
+  50% {
+    transform: scale(1.25);
+  }
+}
+
+@keyframes aura-done {
+  0% {
+    opacity: 0;
+    scale: 0.6;
+  }
+
+  12% {
+    opacity: 1;
+    scale: 1.15;
+  }
+
+  20%,
+  80% {
+    opacity: 1;
+    scale: 1;
+  }
+
+  100% {
+    opacity: 0;
+    scale: 1;
+  }
+}
+
+.aura-orb-liquid {
+  transform-box: view-box;
+  transform-origin: 50px 50px;
+  transition: filter 0.6s var(--ease);
+}
+
+.aura-orb-wave {
+  transform-box: view-box;
+  transform-origin: 50px 50px;
+  animation: aura-orb-breathe 3.6s cubic-bezier(0.45, 0, 0.55, 1) infinite;
+}
+
+.aura--agnes:is(.is-thinking, .is-responding) .aura-orb-wave {
+  animation-duration: 2.4s;
+}
+
+.aura--agnes.is-working .aura-orb-wave {
+  animation-duration: 1.8s;
+}
+
+.aura--agnes.is-attention .aura-orb-wave {
+  animation-duration: 6s;
+}
+
+.aura--agnes.is-error .aura-orb-wave,
+.aura:is(.is-tiny, .is-offline) .aura-orb-wave {
+  animation: none;
+}
+
+.aura-orb-bob {
+  transform-box: view-box;
+}
+
+.aura-orb-bob {
+  animation: aura-orb-bob 6.5s cubic-bezier(0.45, 0, 0.55, 1) infinite alternate;
+}
+
+.aura-orb-glare,
+.aura-orb-glint {
+  transform-box: view-box;
+  transform-origin: 50px 50px;
+}
+
+.aura-orb-glare {
+  mix-blend-mode: screen;
+  opacity: 0;
+  transform: skewX(-20deg);
+  animation: aura-orb-glare 11s cubic-bezier(0.45, 0, 0.55, 1) infinite;
+  animation-delay: var(--a-delay, 0s);
+}
+
+.aura-orb-glint {
+  mix-blend-mode: screen;
+  animation: aura-orb-glint 16s linear infinite;
+}
+
+.aura--agnes.is-thinking .aura-orb-glint {
+  animation-duration: 6s;
+}
+
+.aura--agnes:is(.is-working, .is-responding, .is-error, .is-offline)
+  :is(.aura-orb-glare, .aura-orb-glint),
+.aura.is-tiny :is(.aura-orb-glare, .aura-orb-glint) {
+  display: none;
+}
+
+.aura--agnes.is-success .aura-orb-glare {
+  animation: aura-orb-glare-once 1.1s cubic-bezier(0.3, 0, 0.2, 1) 1;
+}
+
+.aura--agnes.is-thinking .aura-orb-liquid {
+  animation: aura-orb-tilt 4.2s cubic-bezier(0.45, 0, 0.55, 1) infinite alternate;
+}
+
+.aura--agnes.is-responding .aura-orb-liquid {
+  animation: aura-orb-speak 1.6s cubic-bezier(0.45, 0, 0.55, 1) infinite;
+}
+
+.aura--agnes.is-working .aura-orb-liquid {
+  animation: aura-orb-slosh 2.6s cubic-bezier(0.37, 0, 0.63, 1) infinite;
+}
+
+.aura--agnes.is-attention .aura-orb-liquid {
+  animation: aura-orb-nudge 3.2s var(--ease) infinite;
+}
+
+.aura--agnes.is-thinking::before {
+  inset: -14%;
+  background: radial-gradient(
+    closest-side,
+    color-mix(in srgb, var(--a-light) 70%, #fff) 0%,
+    color-mix(in srgb, var(--a-light) 55%, transparent) 45%,
+    color-mix(in srgb, var(--a-main) 45%, transparent) 72%,
+    transparent 100%
+  );
+  animation-duration: 2.4s;
+}
+
+.aura--agnes.is-error .aura-orb-liquid {
+  filter: saturate(0.5) brightness(0.9);
+}
+
+.aura--agnes.is-success .aura-orb-liquid {
+  animation:
+    aura-orb-settle 1.8s var(--ease) 1,
+    aura-orb-done 1.4s var(--ease) 1;
+}
+
+.aura--agnes:is(.is-error, .is-offline) .aura-orb-bob {
+  animation: none;
+}
+
+.aura:is(.is-tiny, .is-offline) :is(.aura-orb-liquid, .aura-orb-bob) {
+  animation: none;
+}
+
+@keyframes aura-orb-glare {
+  0% {
+    opacity: 0;
+    transform: translateX(0) skewX(-20deg);
+  }
+
+  4% {
+    opacity: 0.6;
+  }
+
+  18% {
+    opacity: 0.6;
+  }
+
+  24%,
+  100% {
+    opacity: 0;
+    transform: translateX(150px) skewX(-20deg);
+  }
+}
+
+@keyframes aura-orb-glare-once {
+  from {
+    opacity: 1;
+    transform: translateX(0) skewX(-20deg);
+  }
+
+  to {
+    opacity: 0;
+    transform: translateX(150px) skewX(-20deg);
+  }
+}
+
+@keyframes aura-orb-glint {
+  from {
+    transform: rotate(-120deg);
+  }
+
+  to {
+    transform: rotate(240deg);
+  }
+}
+
+@keyframes aura-orb-breathe {
+  0%,
+  100% {
+    transform: rotate(-2.5deg) scale(1, 1);
+  }
+
+  50% {
+    transform: rotate(2.5deg) scale(1.03, 0.975);
+  }
+}
+
+@keyframes aura-orb-bob {
+  from {
+    transform: translateY(-1.4px);
+  }
+
+  to {
+    transform: translateY(1.4px);
+  }
+}
+
+@keyframes aura-orb-tilt {
+  from {
+    transform: rotate(-5deg);
+  }
+
+  to {
+    transform: rotate(5deg);
+  }
+}
+
+@keyframes aura-orb-speak {
+  0%,
+  100% {
+    transform: rotate(0deg);
+  }
+
+  40% {
+    transform: rotate(-4deg);
+  }
+}
+
+@keyframes aura-orb-slosh {
+  0%,
+  100% {
+    transform: rotate(-9deg);
+  }
+
+  50% {
+    transform: rotate(9deg);
+  }
+}
+
+@keyframes aura-orb-settle {
+  0% {
+    transform: rotate(0deg);
+  }
+
+  15% {
+    transform: rotate(-11deg);
+  }
+
+  35% {
+    transform: rotate(7deg);
+  }
+
+  55% {
+    transform: rotate(-4deg);
+  }
+
+  75% {
+    transform: rotate(1.5deg);
+  }
+
+  100% {
+    transform: rotate(0deg);
+  }
+}
+
+@keyframes aura-orb-nudge {
+  0%,
+  30%,
+  100% {
+    transform: rotate(0deg);
+  }
+
+  8% {
+    transform: rotate(-8deg);
+  }
+
+  16% {
+    transform: rotate(6deg);
+  }
+
+  23% {
+    transform: rotate(-3deg);
+  }
+}
+
+@keyframes aura-orb-done {
+  0% {
+    filter: brightness(1) saturate(1);
+  }
+
+  25% {
+    filter: brightness(1.3) saturate(1.15);
+  }
+
+  100% {
+    filter: brightness(1) saturate(1);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .aura,
+  .aura *,
+  .aura::before {
+    animation: none !important;
+    transition: none !important;
+  }
+
+  .aura.is-success .aura-badge,
+  .aura.is-success .aura-eye-happy {
+    opacity: 1;
+  }
+
+  .aura.is-success :is(.aura-eye, .aura-eye-glow) {
+    opacity: 0;
+  }
+
+  .aura.is-thinking::before {
+    opacity: 0.8;
+  }
+
+  .aura-orb-glare {
+    display: none;
+  }
+}

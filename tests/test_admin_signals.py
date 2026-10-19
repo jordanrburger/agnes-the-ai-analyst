@@ -48,7 +48,7 @@ def _declared_hrefs() -> list[str]:
     exactly when the guard matters most.
     """
     src = Path("app/web/admin_signals.py").read_text(encoding="utf-8")
-    return re.findall(r'"(/admin[^"]*)"', src)
+    return re.findall(r'"(/(?:admin|metric-catalog)[^"]*)"', src)
 
 
 def _handler_source(path: str, span: int = 40) -> str:
@@ -86,7 +86,7 @@ def _known_admin_paths() -> set[str]:
     paths |= {
         r["path"].split("{")[0].rstrip("/")
         for r in spa_routes["routes"]
-        if r.get("spa") and r["path"].startswith("/admin")
+        if r.get("spa") and (r["path"].startswith("/admin") or r.get("admin"))
     }
     # A section is either a DESTINATION (`href` + `tabs`) or a legacy
     # disclosure GROUP (`items`) — never both. Reading only `items` skipped
