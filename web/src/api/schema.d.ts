@@ -1426,6 +1426,38 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/agents/build": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Agents Page
+         * @description Agents — build a focused assistant out of the caller's own stack.
+         *
+         *     Two panes: a conversation that fills the configuration in
+         *     (``POST /api/agents/{id}/builder/turn``) and the configuration itself,
+         *     hand-editable throughout. Agents persist server-side in the ``agents``
+         *     registry behind ``/api/agents``.
+         *
+         *     The builder's ingredient lists are REAL and RBAC-scoped:
+         *     ``knowledge_sources_for`` resolves the caller's own data packages, memory
+         *     domains and artifact collections — the same list the builder assistant is
+         *     given as its candidate set, so it can never offer access the picker does
+         *     not — and capabilities hydrate client-side from
+         *     ``/api/marketplace/items?tab=my`` (the caller's subscribed plugins).
+         */
+        get: operations["agents_page_agents_build_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/access-overview": {
         parameters: {
             query?: never;
@@ -18682,8 +18714,10 @@ export interface paths {
         };
         /**
          * Macos Latest
-         * @description Describe the macOS app this server ships: version, size, architectures,
-         *     minimum macOS, SHA-256 and the digest-qualified download path.
+         * @description Describe the macOS app this server ships: version, minimum macOS and
+         *     its packages (`variants`: Apple Silicon, Intel and light, each with size,
+         *     SHA-256 and digest-qualified download path). The top-level size, SHA-256
+         *     and path are the light package's, for CLIs that predate `variants`.
          *
          *     404 `desktop_app_download_disabled` while the `desktop_app_download` switch
          *     is off; `available: false` with a reason when this image carries no app.
@@ -25983,9 +26017,29 @@ export interface paths {
         put?: never;
         /**
          * Create Agent Post
-         * @description Post a message from the running agent into the conversation of the person it runs for: their main conversation, a topic by id or a new topic. The person and agent come from the session, never from the body. `key` makes a retry safe; `409 topic_closed` for a closed topic and `409 post_own_thread` for the thread the turn is answering.
+         * @description Post a message from the running agent into the conversation of the person it runs for: their main conversation, a topic by id or a new topic. The person and agent come from the session, never from the body. `sources` are rendered as a Sources list under the text. `key` makes a retry safe; `409 topic_closed` for a closed topic and `409 post_own_thread` for the thread the turn is answering. A run that holds a task (`task_continue`) posts only its result, with `final: true`: it goes to the task's topic, needs at least one source, ends the task, and a repeat from the same run returns the same message with `replayed: true` (`409 task_run_posts_result_only` for anything else, `409 post_final_requires_task` for `final` from a run without a task, `422 post_final_requires_sources`).
          */
         post: operations["create_agent_post_api_v1_agent_posts_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/agent-questions/{question_id}/answer": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Answer Agent Question
+         * @description Answer a question an agent asked you. Only the person the question was addressed to can answer, with their own sign-in or personal access token; an agent's or sandbox's credential is refused and any other person gets `404 question_not_found`. The question's state decides: an open question takes the answer (`accepted`) and its task continues; an expired one keeps the answer and shows it to the owner without reopening the task (`late`); an answered one ignores a second answer (`ignored`, `reason: already_answered`). The answer is shared with the agent's owner.
+         */
+        post: operations["answer_agent_question_api_v1_agent_questions__question_id__answer_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -26109,6 +26163,106 @@ export interface paths {
         get: operations["list_owner_schedules_api_v1_agent_schedules_get"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/agent-tasks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Session Agent Tasks
+         * @description The tasks of the agent the calling session belongs to, newest first, for the agent itself to see what is open. Only a live unattended run of the agent's owner may read them (`403 task_run_owner_mismatch`, `403 task_requires_unattended_run`, `409 task_requires_run`).
+         */
+        get: operations["list_session_agent_tasks_api_v1_agent_tasks_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/agent-tasks/ask": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Ask Agent Contact
+         * @description Ask one of the agent's contacts a question about the task this run holds, from inside a running unattended agent session. `tried` says what the agent already tried and is required. The task then waits for the answer and this run yields: every further tool and model call of the run is refused. One open question per task (`409 question_limit_reached` past the per-task cap), the contact must be on the agent's contact list and still able to run the agent (`403 contact_not_allowed`), `409 ask_requires_task` without a held task, `409 task_not_running`, `403 agent_paused`, `422 question_required|tried_required|question_too_long|tried_too_long`. A repeat from the same run returns the same question with `replayed: true`. The contact sees the question and what was tried, and nothing else from the owner's data.
+         */
+        post: operations["ask_agent_contact_api_v1_agent_tasks_ask_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/agent-tasks/continue": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Continue Agent Task
+         * @description Open or continue the task for one subject, from inside a running unattended agent session. `subject_id` is the stable identifier of the subject in the data, `label` is only its display name. The run that gets the task (`bound: true`) works on it and delivers its result with `post_to_conversation(final=true)`; a run that gets `bound: false` leaves it alone (another run holds it, or it is queued for its own run). A run is bound to at most one task; another subject is queued unbound (`409 run_holds_task` only after the run delivered). `409 autonomous_agent_disabled`, `403 agent_paused`, `409 topic_limit_reached`. The person and agent come from the session.
+         */
+        post: operations["continue_agent_task_api_v1_agent_tasks_continue_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/agent-tasks/{task_id}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Cancel Agent Task
+         * @description Cancel a task that is not finished. In one transaction the task is marked cancelled and the run working on it is flagged for cancellation; the run is then signalled and stopped, and the task is never retried. Cancelling a finished task is harmless and returns it. The agent's owner or an admin only; anyone else gets `404 task_not_found`.
+         */
+        post: operations["cancel_agent_task_api_v1_agent_tasks__task_id__cancel_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/agent-tasks/{task_id}/retry": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Retry Agent Task
+         * @description Queue a failed task again with its failures reset; the task sweep starts it in a new run. `409 task_not_failed` for any other state, `409 subject_has_open_task` when a newer task for the subject is open, `409 autonomous_agent_disabled` while the switch is off. The agent's owner only (an admin only for the system agents an admin may manage); anyone else gets `404 task_not_found`.
+         */
+        post: operations["retry_agent_task_api_v1_agent_tasks__task_id__retry_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -26401,6 +26555,50 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/agents/{agent_id}/contacts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Agent Contacts
+         * @description The people this agent may ask questions: `{data}`. The agent's owner or an admin; anyone else gets `404 agent_not_found`.
+         */
+        get: operations["list_agent_contacts_api_v1_agents__agent_id__contacts_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/agents/{agent_id}/contacts/{email}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Add Agent Contact
+         * @description Let the agent ask a person questions. Send `{"consent": true}` to record that you agree the agent may share what it worked on with this person: the contact sees each question and what the agent already tried. The person must be able to run the agent (`409 contact_cannot_run_agent`), cannot be you (`422 contact_is_owner`) and must be an active user (`404 contact_user_not_found`). Adding a contact twice is harmless (`created: false`). The agent's owner only; anyone else gets `404 agent_not_found`.
+         */
+        put: operations["add_agent_contact_api_v1_agents__agent_id__contacts__email__put"];
+        post?: never;
+        /**
+         * Remove Agent Contact
+         * @description Stop letting the agent ask this person. Questions already open stay open and can still be answered. `404 contact_not_found` when the person is not a contact. The agent's owner only.
+         */
+        delete: operations["remove_agent_contact_api_v1_agents__agent_id__contacts__email__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/agents/{agent_id}/conversation": {
         parameters: {
             query?: never;
@@ -26624,6 +26822,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/agents/{agent_id}/pause": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Agent Pause
+         * @description Whether the agent is paused, who paused it and since when. The agent's owner or an admin; anyone else gets `404 agent_not_found`.
+         */
+        get: operations["get_agent_pause_api_v1_agents__agent_id__pause_get"];
+        put?: never;
+        /**
+         * Pause Agent
+         * @description Pause an agent: it then starts no schedule, run, chat turn, delegation or voice call, its queued runs never start and its running runs are stopped. Pausing twice is harmless. The agent's owner only (an admin only for the system agents an admin may manage); anyone else gets `404 agent_not_found` or `403`. `409 autonomous_agent_disabled` while the autonomous agent switch is off, `409 default_agent_not_pausable` for a person's default agent.
+         */
+        post: operations["pause_agent_api_v1_agents__agent_id__pause_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/agents/{agent_id}/reach": {
         parameters: {
             query?: never;
@@ -26641,6 +26863,26 @@ export interface paths {
         get: operations["get_agent_reach_api_v1_agents__agent_id__reach_get"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/agents/{agent_id}/resume": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Resume Agent
+         * @description Resume a paused agent. Schedules that came due while it was paused fire once, runs stopped by the pause stay stopped. Resuming an agent that is not paused is harmless. Works while the autonomous agent switch is off. The agent's owner or an admin only.
+         */
+        post: operations["resume_agent_api_v1_agents__agent_id__resume_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -26751,6 +26993,26 @@ export interface paths {
          * @description Stop sharing one of the agent owner's instructions.
          */
         delete: operations["unshare_standing_instruction_api_v1_agents__agent_id__standing_instructions__instruction_id__sharing_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/agents/{agent_id}/tasks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Agent Tasks
+         * @description The tasks of one agent, newest first: `{data, has_more}`. Filter with `state` (repeatable: queued, running, waiting_for_answer, done, failed, cancelled); page with `limit` and `offset`. The agent's owner or an admin only; anyone else gets `404 agent_not_found`.
+         */
+        get: operations["list_agent_tasks_api_v1_agents__agent_id__tasks_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -31034,7 +31296,10 @@ export interface paths {
          * @description Trade a single-use code for a real Personal Access Token.
          *
          *     No session required — the code itself is the bearer of authority, and it
-         *     was minted only after an authenticated browser confirmation.
+         *     was minted only after an authenticated browser confirmation. A browser
+         *     login code is redeemable only together with the PKCE ``code_verifier``
+         *     whose S256 challenge it was minted for; a setup code is redeemable only
+         *     without one.
          */
         post: operations["exchange_cli_auth_exchange_post"];
         delete?: never;
@@ -31094,7 +31359,7 @@ export interface paths {
         put?: never;
         /**
          * Confirm
-         * @description Mint a single-use code and return the CLI loopback URL that carries it.
+         * @description Mint a single-use code bound to a PKCE challenge and return the CLI loopback URL that carries it.
          */
         post: operations["confirm_cli_auth_start_post"];
         delete?: never;
@@ -31283,11 +31548,12 @@ export interface paths {
         };
         /**
          * Macos Download
-         * @description Download the macOS app zip named by `/api/desktop/macos/latest`.
+         * @description Download one macOS app zip named by `/api/desktop/macos/latest`.
          *
-         *     Only the digest and file name of the build this server carries are served;
-         *     any other digest answers 404 `desktop_app_build_not_found`, never a
-         *     different build.
+         *     Only a digest and file name pair of the build this server carries is
+         *     served (the legacy `Agnes-<version>-macOS.zip` name serves the light
+         *     package); any other pair answers 404 `desktop_app_build_not_found`, never
+         *     a different build.
          */
         get: operations["macos_download_desktop_macos__sha256___filename__get"];
         put?: never;
@@ -31334,11 +31600,7 @@ export interface paths {
         };
         /**
          * Setup Wizard
-         * @description First-time setup wizard. Redirects to login if users already exist.
-         *
-         *     Counts users through the repo factory, not a raw ``_get_db`` connection:
-         *     on a Postgres instance the users live in PG, so a raw DuckDB count returned
-         *     0 and the wizard stayed open forever even on a fully-provisioned instance.
+         * @description First-time setup wizard. Redirects to login once the instance is initialized.
          */
         get: operations["setup_wizard_first_time_setup_get"];
         put?: never;
@@ -31482,26 +31744,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * Library Facet Search
-         * @description "Search facets" typeahead for one entity facet (client / industry /
-         *     offering / document type) — the way to reach a value past the index's
-         *     own top-`_LIBRARY_ENTITY_FACET_LIMIT` menu (round 3 of the 2026-09-03
-         *     incident) without ever inlining the full vocabulary. Bounded, ranked by
-         *     document count exactly like the menu itself, through the SAME
-         *     `facet_top_values_for_collections` query.
-         *
-         *     RBAC: the same boundary `/library` itself uses — every value returned is
-         *     scoped to collections `accessible_collection_ids` says this caller can
-         *     see (`None` for an admin, meaning no filter), never the whole graph.
-         *     An unknown `facet` name is a 404: the four legal keys come from
-         *     `_entity_facet_spec()`, the same source the index's own menu columns do,
-         *     so this route can never offer a category the page does not have.
-         *
-         *     Plain ``def``, not ``async def`` — purely blocking `graph_pg` /
-         *     `accessible_collection_ids` DB work, zero ``await``s (Tier-1
-         *     convention, `tests/test_event_loop_offload_guard.py`).
-         */
+        /** Library Facet Search */
         get: operations["library_facet_search_library_facets__facet__get"];
         put?: never;
         post?: never;
@@ -34572,12 +34815,30 @@ export interface components {
             /** Tabs */
             tabs: ("about" | "schedules" | "instructions")[];
         };
+        /** AgentPauseState */
+        AgentPauseState: {
+            /** Agent Id */
+            agent_id: string;
+            /** Paused */
+            paused: boolean;
+            /** Paused At */
+            paused_at?: string | null;
+            /** Paused By User Id */
+            paused_by_user_id?: string | null;
+        };
         /** AgentPostBody */
         AgentPostBody: {
+            /**
+             * Final
+             * @default false
+             */
+            final: boolean;
             /** Key */
             key?: string | null;
             /** New Topic Title */
             new_topic_title?: string | null;
+            /** Sources */
+            sources?: string[];
             /** Text */
             text: string;
             /** Topic Id */
@@ -35401,6 +35662,21 @@ export interface components {
             detector?: string | null;
             /** Text */
             text: string;
+        };
+        /** AnswerBody */
+        AnswerBody: {
+            /** Text */
+            text: string;
+        };
+        /** AnswerOut */
+        AnswerOut: {
+            /** Reason */
+            reason?: string | null;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "accepted" | "late" | "ignored";
         };
         /** AppliedPurchaseFilters */
         AppliedPurchaseFilters: {
@@ -37316,6 +37592,32 @@ export interface components {
              */
             status: string;
         };
+        /** AskBody */
+        AskBody: {
+            /** Contact Email */
+            contact_email: string;
+            /** Question */
+            question: string;
+            /** Tried */
+            tried: string;
+        };
+        /** AskOut */
+        AskOut: {
+            /** Asked Of */
+            asked_of: string;
+            /** Expires At */
+            expires_at: string;
+            /** Message */
+            message: string;
+            /** Question Id */
+            question_id: string;
+            /** Replayed */
+            replayed: boolean;
+            /** State */
+            state: string;
+            /** Task State */
+            task_state: string;
+        };
         /** AssignIdentityRequest */
         AssignIdentityRequest: {
             /** User */
@@ -37518,6 +37820,10 @@ export interface components {
         };
         /** AuthorizeLoopbackRequest */
         AuthorizeLoopbackRequest: {
+            /** Code Challenge */
+            code_challenge?: string | null;
+            /** Code Challenge Method */
+            code_challenge_method?: string | null;
             /** Port */
             port: number;
             /** State */
@@ -39381,6 +39687,8 @@ export interface components {
         };
         /** ChatRow */
         ChatRow: {
+            /** Agent Id */
+            agent_id?: string | null;
             /** Agent Initials */
             agent_initials: string;
             /** Agent Key */
@@ -40401,6 +40709,57 @@ export interface components {
             /** Name */
             name: string;
         };
+        /** ContactAddedOut */
+        ContactAddedOut: {
+            /**
+             * Added At
+             * Format: date-time
+             */
+            added_at: string;
+            /** Added By User Id */
+            added_by_user_id: string;
+            /** Agent Id */
+            agent_id: string;
+            /** Created */
+            created: boolean;
+            /** Email */
+            email: string;
+            /** Name */
+            name?: string | null;
+            /** User Id */
+            user_id: string;
+        };
+        /** ContactBody */
+        ContactBody: {
+            /**
+             * Consent
+             * @default false
+             */
+            consent: boolean;
+        };
+        /** ContactListOut */
+        ContactListOut: {
+            /** Data */
+            data: components["schemas"]["ContactOut"][];
+        };
+        /** ContactOut */
+        ContactOut: {
+            /**
+             * Added At
+             * Format: date-time
+             */
+            added_at: string;
+            /** Added By User Id */
+            added_by_user_id: string;
+            /** Agent Id */
+            agent_id: string;
+            /** Email */
+            email: string;
+            /** Name */
+            name?: string | null;
+            /** User Id */
+            user_id: string;
+        };
         /** ContentExportSummary */
         ContentExportSummary: {
             /** Approved At */
@@ -40575,6 +40934,46 @@ export interface components {
             payload: {
                 [key: string]: unknown;
             };
+        };
+        /** ContinueTaskBody */
+        ContinueTaskBody: {
+            /**
+             * Label
+             * @default
+             */
+            label: string;
+            /** Subject Id */
+            subject_id: string;
+        };
+        /** ContinueTaskOut */
+        ContinueTaskOut: {
+            /** Attempt */
+            attempt: number;
+            /** Bound */
+            bound: boolean;
+            /** Contacts */
+            contacts?: components["schemas"]["TaskContact"][];
+            /** Earlier Questions */
+            earlier_questions?: components["schemas"]["TaskQuestion"][];
+            /** Failures */
+            failures: number;
+            /** History */
+            history: components["schemas"]["TaskHistoryItem"][];
+            /** Label */
+            label: string;
+            /** Message */
+            message: string;
+            question?: components["schemas"]["TaskQuestion"] | null;
+            /** State */
+            state: string;
+            /** Subject Id */
+            subject_id: string;
+            /** Task Id */
+            task_id: string;
+            /** Topic Id */
+            topic_id: string;
+            /** Yielded */
+            yielded: boolean;
         };
         /** ContributedSkillResponse */
         ContributedSkillResponse: {
@@ -48577,6 +48976,10 @@ export interface components {
         /**
          * MacosAppRelease
          * @description The macOS app this server can hand out, or why it cannot.
+         *
+         *     The top-level `sha256`, `size`, `architectures`, `filename` and
+         *     `download_path` describe the light package, which is what a CLI that
+         *     predates `variants` downloads.
          */
         MacosAppRelease: {
             /** Architectures */
@@ -48587,7 +48990,7 @@ export interface components {
             build_id?: string | null;
             /**
              * Download Path
-             * @description Same-origin path of this exact build; it answers 404 once the server runs another.
+             * @description Same-origin path of the light package; it answers 404 once the server runs another build.
              */
             download_path?: string | null;
             /** Filename */
@@ -48603,13 +49006,51 @@ export interface components {
             sha256?: string | null;
             /**
              * Size
-             * @description Size of the zip in bytes.
+             * @description Size of the light zip in bytes.
              */
             size?: number | null;
             /** Source Sha */
             source_sha?: string | null;
+            /**
+             * Variants
+             * @description Every package of this build: Apple Silicon, Intel and light.
+             */
+            variants?: components["schemas"]["MacosAppVariant"][];
             /** Version */
             version?: string | null;
+        };
+        /**
+         * MacosAppVariant
+         * @description One downloadable package of the macOS app.
+         */
+        MacosAppVariant: {
+            /**
+             * Architectures
+             * @description The Macs this package is meant to run on.
+             */
+            architectures: string[];
+            /** Bundled Cli */
+            bundled_cli: boolean;
+            /**
+             * Download Path
+             * @description Same-origin path of this exact package.
+             */
+            download_path: string;
+            /** Filename */
+            filename: string;
+            /**
+             * Id
+             * @description `arm64` and `x86_64` carry the CLI for that Mac; `lite` carries none and uses the CLI the person installed.
+             * @enum {string}
+             */
+            id: "arm64" | "x86_64" | "lite";
+            /** Sha256 */
+            sha256: string;
+            /**
+             * Size
+             * @description Size of the zip in bytes.
+             */
+            size: number;
         };
         /** MagicLinkRequest */
         MagicLinkRequest: {
@@ -51618,6 +52059,21 @@ export interface components {
             /** Usage Tracking */
             usage_tracking?: boolean | null;
         };
+        /** PauseAgentResponse */
+        PauseAgentResponse: {
+            /** Agent Id */
+            agent_id: string;
+            /** Paused */
+            paused: boolean;
+            /** Paused At */
+            paused_at?: string | null;
+            /** Paused By User Id */
+            paused_by_user_id?: string | null;
+            /** Stopped Runs */
+            stopped_runs: number;
+            /** Stopped Turns */
+            stopped_turns: number;
+        };
         /** PendingRestart */
         PendingRestart: {
             /** Area */
@@ -53814,6 +54270,19 @@ export interface components {
             /** Reason */
             reason?: string | null;
         };
+        /** ResumeAgentResponse */
+        ResumeAgentResponse: {
+            /** Agent Id */
+            agent_id: string;
+            /** Paused */
+            paused: boolean;
+            /** Paused At */
+            paused_at?: string | null;
+            /** Paused By User Id */
+            paused_by_user_id?: string | null;
+            /** Was Paused */
+            was_paused: boolean;
+        };
         /** ResumeScanBody */
         ResumeScanBody: {
             /** Reason */
@@ -53916,6 +54385,7 @@ export interface components {
             summary?: string | null;
             /** Superseded By Run Id */
             superseded_by_run_id?: string | null;
+            task?: components["schemas"]["RunCardTask"] | null;
         };
         /** RunCardError */
         RunCardError: {
@@ -53951,6 +54421,21 @@ export interface components {
             items: components["schemas"]["RunCard"][];
             /** Live */
             live: boolean;
+        };
+        /** RunCardTask */
+        RunCardTask: {
+            /** Outcome */
+            outcome?: string | null;
+            /** State */
+            state: string;
+            /** Subject Label */
+            subject_label: string;
+            /** Task Id */
+            task_id: string;
+            /** Topic Id */
+            topic_id: string;
+            /** Topic Title */
+            topic_title?: string | null;
         };
         /** RunConversationResponse */
         RunConversationResponse: {
@@ -57044,6 +57529,58 @@ export interface components {
              */
             title: string;
         };
+        /** SourceConnection */
+        SourceConnection: {
+            /** Chat Tools Source Id */
+            chat_tools_source_id?: string | null;
+            /** Config */
+            config: {
+                [key: string]: unknown;
+            } | string;
+            /** Created At */
+            created_at?: string | null;
+            /** Created By */
+            created_by?: string | null;
+            /** Enforcement Mode */
+            enforcement_mode?: string | null;
+            /**
+             * Has Chat Tools
+             * @default false
+             */
+            has_chat_tools: boolean;
+            /**
+             * Has Master Secret
+             * @default false
+             */
+            has_master_secret: boolean;
+            /**
+             * Has Passphrase Secret
+             * @default false
+             */
+            has_passphrase_secret: boolean;
+            /**
+             * Has Secret
+             * @default false
+             */
+            has_secret: boolean;
+            /** Id */
+            id: string;
+            /**
+             * Is Default
+             * @default false
+             */
+            is_default: boolean;
+            /** Name */
+            name: string;
+            /** Passphrase State */
+            passphrase_state?: string | null;
+            /** Source Type */
+            source_type: string;
+            /** Token Env */
+            token_env?: string | null;
+        } & {
+            [key: string]: unknown;
+        };
         /**
          * SourceCostCell
          * @description BigQuery / Snowflake / Databricks query caps, as the operator wrote them.
@@ -58475,6 +59012,89 @@ export interface components {
             remove?: string[];
             /** Tags */
             tags?: string[] | null;
+        };
+        /** TaskContact */
+        TaskContact: {
+            /** Email */
+            email: string;
+            /** Name */
+            name?: string | null;
+        };
+        /** TaskHistoryItem */
+        TaskHistoryItem: {
+            /** End Code */
+            end_code?: string | null;
+            /** Finished At */
+            finished_at?: string | null;
+            /** Result */
+            result?: string | null;
+            /** State */
+            state: string;
+            /** Task Id */
+            task_id: string;
+        };
+        /** TaskListOut */
+        TaskListOut: {
+            /** Data */
+            data: components["schemas"]["TaskOut"][];
+            /** Has More */
+            has_more: boolean;
+        };
+        /** TaskOut */
+        TaskOut: {
+            /** Agent Id */
+            agent_id: string;
+            /** Attempt */
+            attempt: number;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** End Code */
+            end_code?: string | null;
+            /** Failures */
+            failures: number;
+            /** Finished At */
+            finished_at?: string | null;
+            /** Id */
+            id: string;
+            /** Label */
+            label: string;
+            /**
+             * Next Attempt At
+             * Format: date-time
+             */
+            next_attempt_at: string;
+            /** Result Message Id */
+            result_message_id?: string | null;
+            /** State */
+            state: string;
+            /** Subject Id */
+            subject_id: string;
+            /** Topic Id */
+            topic_id: string;
+        };
+        /** TaskQuestion */
+        TaskQuestion: {
+            /** Answer */
+            answer?: string | null;
+            /** Asked At */
+            asked_at: string;
+            /** Asked Of */
+            asked_of?: string | null;
+            /** Expires At */
+            expires_at: string;
+            /** Note */
+            note?: string | null;
+            /** Question */
+            question: string;
+            /** Question Id */
+            question_id: string;
+            /** State */
+            state: string;
+            /** Tried */
+            tried: string;
         };
         /** TelegramStatusResponse */
         TelegramStatusResponse: {
@@ -61428,6 +62048,8 @@ export interface components {
         app__api__cli_auth__ExchangeRequest: {
             /** Code */
             code: string;
+            /** Code Verifier */
+            code_verifier?: string | null;
             /** Name */
             name?: string | null;
         };
@@ -63096,6 +63718,37 @@ export interface operations {
         };
     };
     agents_page_agents_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/html": string;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    agents_page_agents_build_get: {
         parameters: {
             query?: never;
             header?: {
@@ -82309,7 +82962,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["SourceConnection"];
                 };
             };
             /** @description Not authenticated */
@@ -113289,6 +113942,57 @@ export interface operations {
             };
         };
     };
+    answer_agent_question_api_v1_agent_questions__question_id__answer_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                question_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AnswerBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AnswerOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     list_agent_run_attention_api_v1_agent_runs_attention_get: {
         parameters: {
             query?: {
@@ -113461,6 +114165,246 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["OwnerSchedulesOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_session_agent_tasks_api_v1_agent_tasks_get: {
+        parameters: {
+            query?: {
+                state?: string[] | null;
+                limit?: number;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TaskListOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    ask_agent_contact_api_v1_agent_tasks_ask_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AskBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AskOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    continue_agent_task_api_v1_agent_tasks_continue_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ContinueTaskBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContinueTaskOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    cancel_agent_task_api_v1_agent_tasks__task_id__cancel_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                task_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TaskOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    retry_agent_task_api_v1_agent_tasks__task_id__retry_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                task_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TaskOut"];
                 };
             };
             /** @description Not authenticated */
@@ -113881,6 +114825,8 @@ export interface operations {
             query?: {
                 /** @description When true, the response is scoped to exactly the agents the caller may start a session against (owned, or shared via a ResourceType.AGENT grant) — the data source for a runtime agent picker (e.g. `agnes chat`). */
                 runnable?: boolean;
+                /** @description `picker` returns only what an agent picker shows (id, slug, name, role, greeting, status, monogram, ownership) for the same owned-or-granted agents, without the card, counts, toolset or sharing detail. It always lists runnable agents. */
+                view?: "full" | "picker";
             };
             header?: {
                 authorization?: string | null;
@@ -114227,6 +115173,151 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["ActionToolsResponse"];
                 };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_agent_contacts_api_v1_agents__agent_id__contacts_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                agent_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContactListOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    add_agent_contact_api_v1_agents__agent_id__contacts__email__put: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                agent_id: string;
+                email: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ContactBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContactAddedOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    remove_agent_contact_api_v1_agents__agent_id__contacts__email__delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                agent_id: string;
+                email: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Not authenticated */
             401: {
@@ -115085,6 +116176,100 @@ export interface operations {
             };
         };
     };
+    get_agent_pause_api_v1_agents__agent_id__pause_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                agent_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentPauseState"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    pause_agent_api_v1_agents__agent_id__pause_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                agent_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PauseAgentResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     get_agent_reach_api_v1_agents__agent_id__reach_get: {
         parameters: {
             query?: never;
@@ -115105,6 +116290,53 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AgentReachResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    resume_agent_api_v1_agents__agent_id__resume_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                agent_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ResumeAgentResponse"];
                 };
             };
             /** @description Not authenticated */
@@ -115497,6 +116729,57 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_agent_tasks_api_v1_agents__agent_id__tasks_get: {
+        parameters: {
+            query?: {
+                state?: string[] | null;
+                limit?: number;
+                offset?: number;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                agent_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TaskListOut"];
+                };
             };
             /** @description Not authenticated */
             401: {

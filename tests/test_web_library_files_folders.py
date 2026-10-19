@@ -78,7 +78,7 @@ def test_group_headers_are_sticky_and_replace_one_another(seeded_app):
     tok = seeded_app["admin_token"]
     _folder(seeded_app, "Sticky Deck", tok)
 
-    text = seeded_app["client"].get("/library", headers=_auth(tok)).text
+    text = seeded_app["client"].get("/_legacy/library", headers=_auth(tok)).text
     # `top` is the page's top-chrome height: 0px under the column rail (what
     # this test renders), the bar's height under `nav_style: topbar` — one
     # variable, so the band never pins under a bar (Devin Review on #2524).
@@ -108,7 +108,7 @@ def test_grid_view_drops_the_frame_and_the_filled_band(seeded_app):
     tok = seeded_app["admin_token"]
     _folder(seeded_app, "Grid Chrome Deck", tok)
 
-    text = seeded_app["client"].get("/library", headers=_auth(tok)).text
+    text = seeded_app["client"].get("/_legacy/library", headers=_auth(tok)).text
     grid_on = ":has(> .fbar-grid:not([hidden]))"
     # The frame goes.
     assert ".lib-list:has(> .lib-group > .fbar-grid:not([hidden]))" in text
@@ -150,7 +150,7 @@ def test_grid_view_keeps_the_sticky_header_and_veils_it(seeded_app):
     tok = seeded_app["admin_token"]
     _folder(seeded_app, "Grid Sticky Deck", tok)
 
-    text = seeded_app["client"].get("/library", headers=_auth(tok)).text
+    text = seeded_app["client"].get("/_legacy/library", headers=_auth(tok)).text
     css = text.split("</style>")[0]
     grid_on = ":has(> .fbar-grid:not([hidden]))"
     # ONE sticky rule, both views — grid never unpins the band.
@@ -200,7 +200,7 @@ def test_loose_file_is_draggable_and_folder_is_not(seeded_app):
     solo = _collection(seeded_app, "Draggable One", tok)
     _upload(seeded_app, solo["id"], "one.md", tok)
     _folder(seeded_app, "Target Folder", tok)
-    text = seeded_app["client"].get("/library", headers=_auth(tok)).text
+    text = seeded_app["client"].get("/_legacy/library", headers=_auth(tok)).text
     assert 'draggable="true"' in text
     assert 'draggable="false"' in text
 
@@ -215,7 +215,7 @@ def test_section_count_reflects_the_hierarchy(seeded_app):
     _upload(seeded_app, solo["id"], "s.md", tok)
     _folder(seeded_app, "Count Folder", tok, names=("x.md", "y.md", "z.md"))
 
-    text = seeded_app["client"].get("/library", headers=_auth(tok)).text
+    text = seeded_app["client"].get("/_legacy/library", headers=_auth(tok)).text
     m = re.search(r'data-lib-sec="files".*?data-sec-count>(\d+)<', text, re.S)
     assert m, "files section badge not found"
     # 2 top-level entries (one loose file + one folder), not 4 files.
@@ -233,7 +233,7 @@ def test_collections_are_listed_before_loose_files(seeded_app):
     _upload(seeded_app, solo["id"], "solo.md", tok)
     _folder(seeded_app, "Order Folder", tok)
 
-    text = seeded_app["client"].get("/library", headers=_auth(tok)).text
+    text = seeded_app["client"].get("/_legacy/library", headers=_auth(tok)).text
     # Scoped to the group's own <tbody> — every group shares one table now, so
     # reading to `</table>` would sweep in the groups below it.
     body = re.search(r'data-lib-sec="files".*?</tbody>', text, re.S)
@@ -256,7 +256,7 @@ def test_collection_rows_wear_a_folder_glyph_and_files_do_not(seeded_app):
     _upload(seeded_app, solo["id"], "g.md", tok)
     _folder(seeded_app, "Glyph Folder", tok)
 
-    text = seeded_app["client"].get("/library", headers=_auth(tok)).text
+    text = seeded_app["client"].get("/_legacy/library", headers=_auth(tok)).text
     folder_row = re.search(r'<tr class="lib-row lib-row--folder".*?</tr>', text, re.S)
     file_row = re.search(r'<tr class="lib-row lib-row--file".*?</tr>', text, re.S)
     assert folder_row and file_row
@@ -271,7 +271,7 @@ def test_every_row_is_the_link_and_carries_no_open_button(seeded_app):
     tok = seeded_app["admin_token"]
     col = _folder(seeded_app, "Clickable Folder", tok)
 
-    text = seeded_app["client"].get("/library", headers=_auth(tok)).text
+    text = seeded_app["client"].get("/_legacy/library", headers=_auth(tok)).text
     row = re.search(r'<tr class="lib-row lib-row--folder".*?</tr>', text, re.S)
     assert row
     assert f'data-href="/library/{col["slug"]}"' in row.group(0)
@@ -288,7 +288,7 @@ def test_every_section_shares_one_fixed_column_grid(seeded_app):
     tok = seeded_app["admin_token"]
     _folder(seeded_app, "Grid Folder", tok)
 
-    text = seeded_app["client"].get("/library", headers=_auth(tok)).text
+    text = seeded_app["client"].get("/_legacy/library", headers=_auth(tok)).text
     assert "table-layout: fixed" in text
     tables = re.findall(r"<table class=\"data-table lib-table\">(.*?)</table>", text, re.S)
     assert tables, "no library tables rendered"
@@ -362,7 +362,7 @@ def test_sections_carry_their_detail_page_accent(seeded_app):
     tok = seeded_app["admin_token"]
     _folder(seeded_app, "Accent Folder", tok)
 
-    text = seeded_app["client"].get("/library", headers=_auth(tok)).text
+    text = seeded_app["client"].get("/_legacy/library", headers=_auth(tok)).text
     assert "--lib-kind: var(--ds-kind-library)" in text
     assert "--lib-kind-soft: var(--ds-kind-library-soft)" in text
 
@@ -478,7 +478,7 @@ def test_move_puts_a_loose_file_into_a_folder_and_tidies_the_husk(seeded_app):
     assert r.json()["source_emptied"] is True
     assert len(_files(seeded_app, folder["id"], tok)) == 3
     # The emptied source is gone from the Library.
-    assert "Lonely File" not in c.get("/library", headers=_auth(tok)).text
+    assert "Lonely File" not in c.get("/_legacy/library", headers=_auth(tok)).text
 
 
 def test_move_between_folders_keeps_both(seeded_app):
@@ -547,7 +547,7 @@ def test_a_file_inside_a_collection_is_not_a_pair_target(seeded_app):
     tok = seeded_app["admin_token"]
     _folder(seeded_app, "Children Folder", tok)
 
-    text = seeded_app["client"].get("/library", headers=_auth(tok)).text
+    text = seeded_app["client"].get("/_legacy/library", headers=_auth(tok)).text
     for child in re.findall(r"<tr[^>]*lib-row--child.*?</tr>", text, re.S):
         assert "data-pair-target" not in child
 
@@ -579,7 +579,7 @@ def test_a_file_shared_with_you_is_not_a_pair_target(seeded_app):
         assigned_by="admin",
     )
 
-    text = seeded_app["client"].get("/library", headers=_auth(analyst)).text
+    text = seeded_app["client"].get("/_legacy/library", headers=_auth(analyst)).text
     row = re.search(r'<tr[^>]*data-item-id="' + theirs["id"] + r'".*?</tr>', text, re.S).group(0)
     assert 'data-ownership="shared_with_me"' in row
     assert "data-pair-target" not in row
@@ -602,7 +602,7 @@ def test_grid_cards_mirror_the_pair_hooks_and_name_files_off_the_row(seeded_app)
     solo = _collection(seeded_app, "Grid Pair File", tok)
     _upload(seeded_app, solo["id"], "grid.md", tok)
 
-    text = seeded_app["client"].get("/library", headers=_auth(tok)).text
+    text = seeded_app["client"].get("/_legacy/library", headers=_auth(tok)).text
     # The card projection carries the hook and the hint.
     assert "if (row.dataset.pairTarget) card.dataset.pairTarget = '1';" in text
     assert "'New collection'" in text
@@ -637,7 +637,7 @@ def test_pairing_two_loose_files_leaves_one_collection_and_no_husks(seeded_app):
         assert r.json()["source_emptied"] is True
 
     assert len(_files(seeded_app, new["id"], tok)) == 2
-    text = c.get("/library", headers=_auth(tok)).text
+    text = c.get("/_legacy/library", headers=_auth(tok)).text
     assert "Paired Up" in text
     # Both husks are gone — the two files are now children of the new collection.
     assert "Pair Left" not in text

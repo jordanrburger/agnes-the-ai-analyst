@@ -173,6 +173,15 @@ def test_create_get_roundtrip(repo):
     assert row["memory_write_mode"] == "propose"
 
 
+def test_get_by_ids_returns_present_rows_only(repo):
+    repo.create(id="a1", owner_user_id="u1", name="A", slug="a")
+    repo.create(id="a2", owner_user_id="u1", name="B", slug="b")
+    found = repo.get_by_ids(["a1", "a2", "missing", "a1"])
+    assert sorted(found) == ["a1", "a2"]
+    assert found["a2"]["slug"] == "b"
+    assert repo.get_by_ids([]) == {}
+
+
 def test_slug_unique_per_owner(repo):
     repo.create(id="a1", owner_user_id="u1", name="A", slug="x")
     with pytest.raises(Exception):

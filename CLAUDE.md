@@ -116,7 +116,7 @@ Read the linked file before changing the area.
 | `app/api/**`, `app/auth/**`, a new `ResourceType` | [`agnes-rbac`](.claude/skills/agnes-rbac/SKILL.md), [`endpoint-rbac.md`](.claude/skills/agnes-conventions/references/endpoint-rbac.md), [`audit.md`](.claude/skills/agnes-conventions/references/audit.md), [`docs/RBAC.md`](docs/RBAC.md) |
 | Row-level table policies | [`docs/table-access-policies.md`](docs/table-access-policies.md) |
 | A setting, secret or feature switch | [`docs/CONFIGURATION.md`](docs/CONFIGURATION.md#adding-a-configuration-value-or-secret), [`docs/feature-flags.md`](docs/feature-flags.md) |
-| Any page or UI (`app/web/templates/**` is for pages still on Jinja) | first the pattern catalogue [`web/src/patterns/README.md`](web/src/patterns/README.md), then [`web-page.md`](.claude/skills/agnes-conventions/references/web-page.md), [`design-system.md`](.claude/skills/agnes-conventions/references/design-system.md), and the UX principles indexed in [`ux-principles.md`](.claude/rules/ux-principles.md) (change one with [`agnes-ux-principles`](.claude/skills/agnes-ux-principles/SKILL.md)) |
+| Any page or UI (`app/web/templates/**` is for pages still on Jinja) | first the pattern catalogue [`web/src/patterns/README.md`](web/src/patterns/README.md), then [`web-page.md`](.claude/skills/agnes-conventions/references/web-page.md), [`ui.md`](.claude/skills/agnes-conventions/references/ui.md) (edits are gated on reading it), and the UX principles indexed in [`ux-principles.md`](.claude/rules/ux-principles.md) (change one with [`agnes-ux-principles`](.claude/skills/agnes-ux-principles/SKILL.md)) |
 | `web/**` (React pages; a page's two heads are the `mirror` and `staged` records in `web/pages/`) | [`web/src/patterns/README.md`](web/src/patterns/README.md), [`frontend-patterns.md`](.claude/rules/frontend-patterns.md), [`frontend-decisions.md`](.claude/rules/frontend-decisions.md), [`docs/frontend-spa.md`](docs/frontend-spa.md) |
 | A change users can see (page, label, CLI command, default), `app/user_docs/**` | the matching page in `app/user_docs/`, same PR — [`docs/user-documentation.md`](docs/user-documentation.md) |
 | A CLI command, MCP tool or search box | [`command-ux.md`](.claude/skills/agnes-conventions/references/command-ux.md) |
@@ -143,7 +143,7 @@ Read the linked file before changing the area.
 |---|---|
 | Verify a change before calling it done; prove it in the running app | [`verify-agnes-change`](.claude/skills/verify-agnes-change/SKILL.md), [`verify-agnes-app`](.claude/skills/verify-agnes-app/SKILL.md) |
 | Decide whether a change needs a test; delete one with evidence; cut an area's tests down (explicit only) | [`agnes-test-writing`](.claude/skills/agnes-test-writing/SKILL.md), [`agnes-test-pruning`](.claude/skills/agnes-test-pruning/SKILL.md), [`agnes-test-review`](.claude/skills/agnes-test-review/SKILL.md) |
-| Review a diff | `/agnes-review` — scope-gated reviewers (including `agnes-reviewer-parity`) merged by `agnes-review-consolidator` |
+| Review a diff | `/agnes-review` — scope-gated reviewers (incl. `agnes-reviewer-parity`, `agnes-reviewer-ui`) merged by `agnes-review-consolidator` |
 | Build a plan in parallel worktrees | `/agnes-build`, which runs `agnes-builder` per task |
 | Implement one feature | `agnes-builder` with the [`agnes-conventions`](.claude/skills/agnes-conventions/SKILL.md) playbooks |
 | Chart an effort too open to plan | [`agnes-wayfinder`](.claude/skills/agnes-wayfinder/SKILL.md) |

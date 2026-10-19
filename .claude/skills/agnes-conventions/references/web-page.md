@@ -6,7 +6,8 @@ catalogue), then `.claude/rules/frontend-patterns.md` and
 `.claude/rules/frontend-decisions.md`: those rules load on their own only once a
 file under `web/` is edited, which is after the layout is decided. They win
 over generic Keboola UI skills that suggest importing `@keboola/design`
-components straight into a page.
+components straight into a page. For any UI change also follow `ui.md` (the UI
+work procedure).
 
 ## New page (React, web/)
 
@@ -21,8 +22,9 @@ components straight into a page.
   `web/src/patterns/archetype-guard.test.ts`).
 - **Fill the slots from the catalogue.** Filters, tables, facts, menus,
   dialogs, notices and empty states each have a pattern; a list's filters are
-  only the shared filter patterns. A missing element is added to the patterns
-  in its own PR with a story, never as a one-off component next to the route.
+  only the shared filter patterns. A missing element follows the ladder in
+  `.claude/rules/frontend-patterns.md` → *When nothing fits* (use, compose,
+  extend, then ask), never a one-off component next to the route.
 - **A new list page is one `IndexPage` in single-list mode** with `viewsModel`
   (tabs, places, saved views), a structured `display` (layout, grouping,
   ordering, fields), quiet `rowActions` `{ quick, menu }`, and an `aside` for

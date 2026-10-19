@@ -107,6 +107,7 @@ from src.chat_cost import build_payload as build_chat_cost_payload
 from src.chat_cost import window_since
 from src.next_actions import TEXT_MAX_CHARS, extract_next_actions, normalize_suggestion
 from src.observability import otel as _otel
+from src.request_memo import request_memo_scope
 from src.repositories import (
     RequiresPostgresBackend,
     agents_repo,
@@ -378,10 +379,11 @@ def _resolve_agent_id(agent_slug: str | None, user: dict) -> str:
     row = agents_repo().get_runnable_by_slug(user["id"], agent_slug)
     if not row:
         raise HTTPException(status_code=404, detail={"kind": "agent_not_found", "hint": agent_slug})
-    from app.auth.run_identity import agent_owner_paused
+    from app.auth.run_identity import agent_run_block
 
-    if agent_owner_paused(row, user["id"]):
-        raise HTTPException(status_code=403, detail={"kind": "agent_owner_deactivated", "hint": agent_slug})
+    block = agent_run_block(row, user["id"])
+    if block:
+        raise HTTPException(status_code=403, detail={"kind": block, "hint": agent_slug})
     return str(row["id"])
 
 
@@ -723,6 +725,15 @@ class RunCardError(BaseModel):
     fix: RunCardFix | None = None
 
 
+class RunCardTask(BaseModel):
+    task_id: str
+    state: str
+    subject_label: str
+    topic_id: str
+    topic_title: str | None = None
+    outcome: str | None = None
+
+
 class RunCard(BaseModel):
     run_id: str
     schedule_id: str | None = None
@@ -742,6 +753,7 @@ class RunCard(BaseModel):
     files: list[RunCardFile]
     session_id: str | None = None
     can_cancel: bool = False
+    task: RunCardTask | None = None
 
 
 class RunCardListResponse(BaseModel):
@@ -804,6 +816,18 @@ def _owned_schedule_run(agent: dict, run_id: str, user: dict) -> dict:
     return run
 
 
+def _run_task_links(run_ids: list[str]) -> dict[str, dict]:
+    from src.repositories import agent_tasks_repo, use_pg
+
+    if not use_pg():
+        return {}
+    try:
+        return agent_tasks_repo().links_for_runs(run_ids)
+    except Exception:
+        logger.exception("run cards: reading task links failed")
+        return {}
+
+
 def _agent_run_cards(
     agent: dict, rows: list[dict], user: dict, *, detail_limit: int = RUN_CARD_DETAIL_LIMIT
 ) -> list[dict]:
@@ -843,6 +867,7 @@ def _agent_run_cards(
     from app.switches import switch_value
 
     cancel_enabled = bool(switch_value(AGENT_RUN_CANCEL_SWITCH))
+    task_links = _run_task_links([row["id"] for row in rows])
     items: list[dict] = []
     for row in rows:
         ref = row.get("trigger_ref")
@@ -866,6 +891,7 @@ def _agent_run_cards(
                 superseded_by=superseded,
                 body=body,
                 connection_issue=connection_issue,
+                task=task_links.get(row["id"]),
             )
         )
         items[-1]["can_cancel"] = cancel_enabled and items[-1]["live"] and row.get("cancel_requested_at") is None
@@ -1344,7 +1370,7 @@ async def get_chats_overview(
     return await asyncio.to_thread(build_chats_list, request.app, user)
 
 
-@router.get("/sessions")
+@router.get("/sessions", dependencies=[Depends(request_memo_scope)])
 def list_sessions(
     request: Request,
     archived: bool = Query(False, description="Only archived conversations"),
@@ -3258,6 +3284,39 @@ def _standing_instruction_events(rows: list[Any]) -> dict[str, list[dict]]:
         return {}
 
 
+def _agent_question_cards(rows: list[Any], user: dict) -> dict[str, dict]:
+    from src.agent_tasks.questions import CARD_KEY
+    from src.repositories import agent_questions_repo, use_pg
+    from src.repositories.agent_conversations_pg import AGENT_POST_KEY_PREFIX
+
+    if not use_pg():
+        return {}
+    prefix = f"{AGENT_POST_KEY_PREFIX}{CARD_KEY}:"
+    ids = [
+        m.id
+        for m in rows
+        if getattr(m, "role", None) == "assistant" and str(getattr(m, "client_msg_id", None) or "").startswith(prefix)
+    ]
+    if not ids:
+        return {}
+    try:
+        found = agent_questions_repo().for_messages(ids, addressee_user_id=str(user["id"]))
+    except Exception:
+        logger.warning("agent question cards could not be read", exc_info=True)
+        return {}
+    return {
+        message_id: {
+            "question_id": q["id"],
+            "state": q["state"],
+            "paused": bool(q["paused"]),
+            "expires_at": q["expires_at"],
+            "answered": q["answered_at"] is not None,
+            "answered_late": q["late_answer_at"] is not None,
+        }
+        for message_id, q in found.items()
+    }
+
+
 def _message_rows(
     rows: list[Any],
     user: dict,
@@ -3309,6 +3368,7 @@ def _message_rows(
     prior_uses: list[Any] = list(seed_artifact_uses or [])
     user_text: str | None = None
     instruction_events = _standing_instruction_events(rows)
+    question_cards = _agent_question_cards(rows, user)
     for m in rows:
         out.append(
             _message_row(
@@ -3326,6 +3386,8 @@ def _message_rows(
         )
         if m.role == "user" and m.id in instruction_events:
             out[-1]["standing_instruction_events"] = instruction_events[m.id]
+        if m.id in question_cards:
+            out[-1]["agent_question"] = question_cards[m.id]
         extend_tool_history(m, prior_tool_calls, prior_tool_results)
         if m.role == "user":
             user_text = m.content
@@ -3962,22 +4024,23 @@ async def _compose_user_msg(
     return composed
 
 
-def _session_agent_paused(repo: Any, chat_id: str, sender_email: str) -> bool:
-    from app.auth.run_identity import agent_owner_paused
+def _session_agent_block(repo: Any, chat_id: str, sender_email: str) -> tuple[str | None, str | None]:
+    from app.auth.run_identity import agent_run_block
     from src.repositories import users_repo
 
     if repo is None:
-        return False
+        return None, None
     try:
         session = repo.get_session(chat_id)
         agent_id = getattr(session, "agent_id", None) if session is not None else None
         if not agent_id:
-            return False
+            return None, None
         sender = users_repo().get_by_email_ci(sender_email) if sender_email else None
-        return agent_owner_paused(agents_repo().get_by_id(str(agent_id)), (sender or {}).get("id"))
+        block = agent_run_block(agents_repo().get_by_id(str(agent_id)), (sender or {}).get("id"))
+        return block, str(agent_id)
     except Exception:
         logger.warning("chat: could not check whether the agent of %s is paused", chat_id, exc_info=True)
-        return False
+        return None, None
 
 
 _PAUSE_RECHECK_S = 30.0
@@ -3987,23 +4050,40 @@ class _PausedAgentCheck:
     def __init__(self, repo: Any, chat_id: str, sender_email: str) -> None:
         self._args = (repo, chat_id, sender_email)
         self._checked_at: float | None = None
-        self._paused = False
+        self._owner_block: str | None = None
+        self._agent_id: str | None = None
 
-    async def paused(self) -> bool:
+    async def paused(self) -> str | None:
+        from app.auth.run_identity import AGENT_PAUSED, agent_is_paused
+
         now = time.monotonic()
         if self._checked_at is None or now - self._checked_at >= _PAUSE_RECHECK_S:
-            self._paused = await asyncio.to_thread(_session_agent_paused, *self._args)
+            block, self._agent_id = await asyncio.to_thread(_session_agent_block, *self._args)
+            self._owner_block = None if block == AGENT_PAUSED else block
             self._checked_at = now
-        return self._paused
+        if self._agent_id is not None:
+            try:
+                if await asyncio.to_thread(agent_is_paused, self._agent_id):
+                    return AGENT_PAUSED
+            except Exception:
+                logger.warning("chat: could not read the pause of agent %s", self._agent_id, exc_info=True)
+                return AGENT_PAUSED
+        return self._owner_block
 
 
-async def _refuse_paused_agent_turn(ws: WebSocket, chat_id: str, client_msg_id: str | None) -> None:
-    kind = "agent_owner_deactivated"
+async def _refuse_paused_agent_turn(
+    ws: WebSocket, chat_id: str, client_msg_id: str | None, kind: str = "agent_owner_deactivated"
+) -> None:
+    message = (
+        "This agent is paused."
+        if kind == "agent_paused"
+        else "This agent is paused: its owner's account is deactivated."
+    )
     err: dict[str, Any] = {
         "type": "error",
         "kind": kind,
         "persisted": False,
-        "message": "This agent is paused: its owner's account is deactivated.",
+        "message": message,
     }
     nack: dict[str, Any] = {"type": "user_message_nack", "reason": kind}
     if client_msg_id:
@@ -4346,8 +4426,9 @@ async def ws_stream(ws: WebSocket, chat_id: str, ticket: str, last_seq: int = 0)
                     # an older client — the manager treats that as today.
                     raw_cmid = frame.get("client_msg_id")
                     client_msg_id = raw_cmid[:128] if isinstance(raw_cmid, str) and raw_cmid else None
-                    if await pause_check.paused():
-                        await _refuse_paused_agent_turn(ws, chat_id_v, client_msg_id)
+                    blocked = await pause_check.paused()
+                    if blocked:
+                        await _refuse_paused_agent_turn(ws, chat_id_v, client_msg_id, blocked)
                         continue
                     if frame.get("reply_to_run_id") and isinstance(text, str):
                         text = await asyncio.to_thread(
@@ -4532,8 +4613,9 @@ async def ws_join(ws: WebSocket, session_id: str, ticket: str, last_seq: int = 0
                     # owner's does.
                     raw_cmid = frame.get("client_msg_id")
                     client_msg_id = raw_cmid[:128] if isinstance(raw_cmid, str) and raw_cmid else None
-                    if await pause_check.paused():
-                        await _refuse_paused_agent_turn(ws, session_id, client_msg_id)
+                    blocked = await pause_check.paused()
+                    if blocked:
+                        await _refuse_paused_agent_turn(ws, session_id, client_msg_id, blocked)
                         continue
                     if frame.get("selection") is not None:
                         # A companion is never co-driven, so a co-driver's

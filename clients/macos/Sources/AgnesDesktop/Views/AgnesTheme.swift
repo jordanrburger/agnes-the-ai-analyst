@@ -164,12 +164,26 @@ enum AgnesTheme {
 
   static var mark: Image {
     guard
-      let url = Bundle.module.url(forResource: "AgnesOrb", withExtension: "png"),
+      let url = resourceURL(named: "AgnesOrb", withExtension: "png"),
       let image = NSImage(contentsOf: url)
     else {
       return Image(systemName: "sparkles")
     }
     return Image(nsImage: image)
+  }
+
+  static func resourceURL(
+    named name: String, withExtension ext: String, in main: Bundle = .main
+  ) -> URL? {
+    let bundleName = "AgnesDesktop_AgnesDesktop.bundle"
+    for base in [main.resourceURL, main.bundleURL] {
+      guard let bundleURL = base?.appendingPathComponent(bundleName),
+        let bundle = Bundle(url: bundleURL),
+        let url = bundle.url(forResource: name, withExtension: ext)
+      else { continue }
+      return url
+    }
+    return nil
   }
 }
 

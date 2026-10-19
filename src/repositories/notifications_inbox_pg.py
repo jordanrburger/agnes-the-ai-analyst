@@ -413,6 +413,21 @@ class NotificationsInboxPgRepository:
                 {"uid": user_id},
             )
 
+    def resolve_targets_on(
+        self, conn: Connection, kind: str, target_type: str, target_ids: list[str], resolution: str | None = None
+    ) -> int:
+        if not target_ids:
+            return 0
+        result = conn.execute(
+            sa.text(
+                "UPDATE notifications SET resolved_at = now(), resolution = CAST(:res AS text) "
+                "WHERE kind = :kind AND target_type = :tt AND target_id = ANY(CAST(:tids AS text[])) "
+                "AND resolved_at IS NULL"
+            ),
+            {"kind": kind, "tt": target_type, "tids": list(target_ids), "res": resolution},
+        )
+        return int(result.rowcount or 0)
+
     def resolve_target(
         self,
         kind: str,

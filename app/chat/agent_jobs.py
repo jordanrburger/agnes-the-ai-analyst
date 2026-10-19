@@ -109,6 +109,15 @@ def after_terminal(job_id: str) -> None:
     except Exception:
         logger.warning("agent job %s: attention notify failed (non-fatal)", job_id, exc_info=True)
     try:
+        from src.repositories import use_pg
+
+        if use_pg():
+            from src.agent_tasks.commands import settle_for_job
+
+            settle_for_job(job_id)
+    except Exception:
+        logger.warning("agent job %s: settling its task failed (non-fatal)", job_id, exc_info=True)
+    try:
         from app.coordination.factory import coordination
 
         coordination().publish(job_channel(job_id), "terminal")
@@ -307,6 +316,16 @@ def sweep(payload: dict | None = None) -> dict[str, Any]:
         except Exception:
             logger.warning("agent-job-sweep: reconciling %s failed", row.get("job_id"), exc_info=True)
             counts["errors"] += 1
+    try:
+        from src.repositories import agent_pauses_repo
+
+        counts["paused_flagged"] = int(agent_pauses_repo().flag_runs_of_paused_agents())
+        from app.chat.agent_run_cancel import stop_turns_of_paused_agents
+
+        counts["paused_turns_stopped"] = stop_turns_of_paused_agents()
+    except Exception:
+        logger.warning("agent-job-sweep: flagging runs of paused agents failed", exc_info=True)
+        counts["errors"] += 1
     try:
         from app.chat.agent_run_cancel import retry_unconfirmed
 

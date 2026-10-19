@@ -12,7 +12,6 @@
     "agents_new": "/agents?new=1",
     "build_skill": "/skills?type=skill",
     "build_plugin": "/skills?type=plugin",
-    "build_agent_template": "/skills?type=agent",
     "inbox": "/inbox",
     "artifacts": "/artifacts",
     "artifacts_new": "/artifacts?new=1",
@@ -394,14 +393,6 @@
       "web": {
         "file": "app/web/templates/library.html",
         "selector": "#lib-new-menu a[href='/skills?type=plugin']"
-      }
-    },
-    "library.build_agent_template": {
-      "text": "Build an agent template",
-      "vars": [],
-      "web": {
-        "file": "app/web/templates/library.html",
-        "selector": "#lib-new-menu a[href='/skills?type=agent']"
       }
     },
     "library.column_name": {
@@ -2061,9 +2052,9 @@
       "rationale": "The CLI-path card's label on Desktop settings; no web counterpart."
     },
     "desktop.cli_path_hint": {
-      "text": "Leave the path empty to search the standard shell locations automatically.",
+      "text": "Leave the path empty to use the Agnes CLI that comes with the app, or the one found in the standard shell locations.",
       "vars": [],
-      "rationale": "Explains the executable-path field's auto-detect behavior; no web counterpart."
+      "rationale": "Explains the executable-path field's default: the CLI bundled in the app, and for builds without one the standard shell locations; no web counterpart."
     },
     "desktop.cli_path_placeholder": {
       "text": "Auto-detect Agnes CLI",
@@ -2663,6 +2654,48 @@
       "text": "Couldn't confirm your account \u2014 showing your last known sign-in.",
       "vars": [],
       "rationale": "A whoami body that decodes (the tolerant init(from:)) but is missing account_id/instance (not the labelled cached_token fallback, just a degenerate or truncated 200 body) must not be announced as a workspace (the phantom-key failure mode) or rendered as a blank-named signed-in identity. No web equivalent \u2014 the web trusts /api/me unconditionally."
+    },
+    "desktop.account_checking": {
+      "text": "Checking your sign-in\u2026",
+      "vars": [],
+      "rationale": "The user menu's label while the first `agnes whoami` probe has not answered yet. The web is never in this state: its pages load behind a session cookie."
+    },
+    "desktop.account_cant_reach_host": {
+      "text": "Can't reach {host}",
+      "vars": [
+        "host"
+      ],
+      "rationale": "The account state when `agnes whoami` could not get an answer from the server (a 5xx, a timeout, a DNS or connection failure, or the cached-token fallback). The credential is kept and the desktop keeps retrying; the web shows its own browser error page instead."
+    },
+    "desktop.account_cant_reach_server": {
+      "text": "Can't reach the Agnes server",
+      "vars": [],
+      "rationale": "desktop.account_cant_reach_host when no host is known yet (the CLI never answered with a server URL)."
+    },
+    "desktop.account_offline_short": {
+      "text": "Offline",
+      "vars": [],
+      "rationale": "The user card's one-word label while the server cannot be reached, in place of the account name."
+    },
+    "desktop.account_unavailable_lede": {
+      "text": "You are still signed in. Agnes keeps trying and keeps what it already loaded on screen.",
+      "vars": [],
+      "rationale": "The banner under desktop.account_cant_reach_host: says the outage did not sign the user out, which the incident that motivated it got wrong."
+    },
+    "desktop.account_rejected_title": {
+      "text": "Access rejected",
+      "vars": [],
+      "rationale": "The account state for the CLI's typed `credential_rejected` (cli/auth_errors.py): the server refused the credential for a reason signing in again may not fix. The web shows its own error page."
+    },
+    "desktop.account_rejected_lede": {
+      "text": "Signing in again may not help if your account was deactivated or this kind of credential is not accepted. Ask your administrator if it keeps happening.",
+      "vars": [],
+      "rationale": "Explains desktop.account_rejected_title next to the server's own reason."
+    },
+    "desktop.account_cli_unavailable": {
+      "text": "Agnes CLI unavailable",
+      "vars": [],
+      "rationale": "The account state when the CLI itself failed (missing executable, a crash, invalid JSON, an untyped error): never read as a sign-out."
     },
     "chat.ask_anything": {
       "text": "Ask {brand} anything",
@@ -4072,6 +4105,101 @@
       "text": "Discard draft",
       "vars": [],
       "rationale": "The desktop cannot tell whether a lost CLI answer stored the message; the web learns it from its own request, so it never needs this."
+    },
+    "desktop.cli_damaged": {
+      "text": "The Agnes CLI inside this app is missing or damaged. Download the Agnes app again from your Agnes instance.",
+      "vars": [],
+      "rationale": "The bundled CLI is part of the app bundle; the web has no counterpart."
+    },
+    "desktop.cli_for_intel": {
+      "text": "This copy of the app is for Intel Macs. Download the Apple Silicon version of the Agnes app from your Agnes instance.",
+      "vars": [],
+      "rationale": "Each download carries the CLI for one kind of Mac; the web has no counterpart."
+    },
+    "desktop.cli_for_apple_silicon": {
+      "text": "This copy of the app is for Apple Silicon Macs. Download the Intel version of the Agnes app from your Agnes instance.",
+      "vars": [],
+      "rationale": "Each download carries the CLI for one kind of Mac; the web has no counterpart."
+    },
+    "desktop.cli_open_without_rosetta": {
+      "text": "Open this app without Rosetta. It is the Apple Silicon version, and its CLI cannot run under Rosetta. In Finder, select the app, choose File, then Get Info, and clear Open using Rosetta.",
+      "vars": [],
+      "rationale": "An Apple Silicon download started under Rosetta; the web has no counterpart."
+    },
+    "desktop.instance_address_label": {
+      "text": "Agnes address",
+      "vars": [],
+      "rationale": "Signing in from the desktop app; the web signs in through its own pages."
+    },
+    "desktop.instance_address_placeholder": {
+      "text": "agnes.example.com",
+      "vars": [],
+      "rationale": "Signing in from the desktop app; the web signs in through its own pages."
+    },
+    "desktop.instance_address_lede": {
+      "text": "Enter the address of your Agnes instance. Signing in opens your browser there.",
+      "vars": [],
+      "rationale": "Signing in from the desktop app; the web signs in through its own pages."
+    },
+    "desktop.instance_address_invalid": {
+      "text": "That is not an address the app can sign in to. Use the https address of your Agnes instance, for example agnes.example.com.",
+      "vars": [],
+      "rationale": "Signing in from the desktop app; the web signs in through its own pages."
+    },
+    "desktop.connect_new_title": {
+      "text": "Connect to {instance}?",
+      "vars": ["instance"],
+      "rationale": "Opening the app from the Open in the Agnes app link on the web; the web has no counterpart."
+    },
+    "desktop.connect_new_body": {
+      "text": "The app will open your browser so you can sign in to {instance}. Continue only if you started this from your own Agnes instance.",
+      "vars": ["instance"],
+      "rationale": "Opening the app from the Open in the Agnes app link on the web; the web has no counterpart."
+    },
+    "desktop.connect_signed_out_title": {
+      "text": "Sign in to {instance}?",
+      "vars": ["instance"],
+      "rationale": "Opening the app from the Open in the Agnes app link on the web; the web has no counterpart."
+    },
+    "desktop.connect_signed_out_body": {
+      "text": "You are signed out. The app will open your browser so you can sign in to {instance}.",
+      "vars": ["instance"],
+      "rationale": "Opening the app from the Open in the Agnes app link on the web; the web has no counterpart."
+    },
+    "desktop.connect_switch_title": {
+      "text": "Switch to {instance}?",
+      "vars": ["instance"],
+      "rationale": "Opening the app from the Open in the Agnes app link on the web; the web has no counterpart."
+    },
+    "desktop.connect_switch_body": {
+      "text": "The Agnes CLI profile {profile} is signed in as {account} on {current}. Signing in to {instance} switches the whole profile, so terminal commands that use it switch to {instance} too. If you cancel or the sign-in fails, nothing changes.",
+      "vars": ["profile", "account", "current", "instance"],
+      "rationale": "Opening the app from the Open in the Agnes app link on the web; the web has no counterpart."
+    },
+    "desktop.connect_switch_button": {
+      "text": "Sign in to {instance}",
+      "vars": ["instance"],
+      "rationale": "Opening the app from the Open in the Agnes app link on the web; the web has no counterpart."
+    },
+    "desktop.connect_changed": {
+      "text": "Your sign-in changed while this window was open. Check the details again.",
+      "vars": [],
+      "rationale": "Opening the app from the Open in the Agnes app link on the web; the web has no counterpart."
+    },
+    "desktop.connect_invalid": {
+      "text": "The app ignored a link it could not trust. An Agnes link must carry the https address of your instance.",
+      "vars": [],
+      "rationale": "Opening the app from the Open in the Agnes app link on the web; the web has no counterpart."
+    },
+    "desktop.connect_cli_too_old": {
+      "text": "This Agnes CLI cannot tell which instance it is signed in to. Update the Agnes CLI, then open the link again.",
+      "vars": [],
+      "rationale": "Opening the app from the Open in the Agnes app link on the web; the web has no counterpart."
+    },
+    "desktop.connect_waiting": {
+      "text": "Waiting for you to finish signing in in your browser.",
+      "vars": [],
+      "rationale": "Opening the app from the Open in the Agnes app link on the web; the web has no counterpart."
     }
   }
 }

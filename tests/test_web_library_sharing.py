@@ -563,7 +563,7 @@ def test_data_app_owner_share_roundtrip_writes_the_slug_keyed_grant(seeded_app, 
 
     # The owner's own Library badge reflects the grant instead of claiming
     # "Private" right next to the control that just shared it.
-    lib = c.get("/library", headers=_auth(tok)).text
+    lib = c.get("/_legacy/library", headers=_auth(tok)).text
     row_at = lib.index('data-item-id="shared-dash"')
     assert "Specific groups" in lib[row_at : lib.index("</tr>", row_at)]
 
@@ -580,7 +580,7 @@ def test_a_shared_data_app_appears_in_the_grantees_library_read_only(seeded_app,
     )
     assert r.status_code == 200, r.text
 
-    lib = c.get("/library", headers=_auth(seeded_app["viewer_token"])).text
+    lib = c.get("/_legacy/library", headers=_auth(seeded_app["viewer_token"])).text
     assert "Granted Dash" in lib, "the grantee must see the shared app in their Library"
     row_at = lib.index('data-item-id="granted-dash"')
     row = lib[row_at : lib.index("</tr>", row_at)]
@@ -729,7 +729,7 @@ def test_agent_shared_with_me_is_not_in_my_library(seeded_app):
     other = _auth(seeded_app["analyst_token"])
     listed = seeded_app["client"].get("/api/v1/agents", headers=other).json()["data"]
     assert any(x["id"] == a["id"] for x in listed)
-    assert "Borrowed Bot" not in seeded_app["client"].get("/library", headers=other).text
+    assert "Borrowed Bot" not in seeded_app["client"].get("/_legacy/library", headers=other).text
 
 
 def test_the_cross_tab_note_is_a_sibling_of_the_count_not_a_child(seeded_app):
@@ -743,7 +743,7 @@ def test_the_cross_tab_note_is_a_sibling_of_the_count_not_a_child(seeded_app):
     filter, and the failure is invisible server-side: the page ships correct
     HTML and loses the note only once the user interacts.
     """
-    text = seeded_app["client"].get("/library", headers=_auth(seeded_app["admin_token"])).text
+    text = seeded_app["client"].get("/_legacy/library", headers=_auth(seeded_app["admin_token"])).text
 
     count_at = text.index('id="lib-item-count"')
     note_at = text.index('id="lib-crosstab"')
@@ -814,7 +814,7 @@ def test_library_lists_granted_resources_of_every_kind(seeded_app):
     _grant(gid, "memory_domain", dom, requirement="required")
     _grant(gid, "recipe", rec)
 
-    text = seeded_app["client"].get("/library", headers=_auth(seeded_app["analyst_token"])).text
+    text = seeded_app["client"].get("/_legacy/library", headers=_auth(seeded_app["analyst_token"])).text
     assert "Sales Data" in text
     assert "Pricing Memory" in text
     assert "Churn Recipe" in text
@@ -853,7 +853,7 @@ def test_granted_rows_link_to_the_individual_item(seeded_app):
     _grant(gid, "data_package", pkg)
     _grant(gid, "memory_domain", dom, requirement="required")
 
-    text = seeded_app["client"].get("/library", headers=_auth(seeded_app["analyst_token"])).text
+    text = seeded_app["client"].get("/_legacy/library", headers=_auth(seeded_app["analyst_token"])).text
     assert "/catalog/p/lib-drill-data" in text
     assert "/memory/d/lib-drill-memory?source=library" in text
 
@@ -874,7 +874,7 @@ def test_granted_resources_are_not_reshareable_by_the_caller(seeded_app):
     )
     _grant(gid, "data_package", pkg)
 
-    text = seeded_app["client"].get("/library", headers=_auth(seeded_app["analyst_token"])).text
+    text = seeded_app["client"].get("/_legacy/library", headers=_auth(seeded_app["analyst_token"])).text
     assert "Locked Package" in text
     # The data-package row is not owner-shareable.
     assert 'data-share-type="data_package"' not in text
@@ -898,5 +898,5 @@ def test_library_excludes_resources_not_granted_to_me(seeded_app):
         color=None,
         created_by="admin",
     )
-    text = seeded_app["client"].get("/library", headers=_auth(seeded_app["analyst_token"])).text
+    text = seeded_app["client"].get("/_legacy/library", headers=_auth(seeded_app["analyst_token"])).text
     assert "Ungranted Package" not in text

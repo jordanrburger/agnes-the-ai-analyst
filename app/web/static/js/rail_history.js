@@ -1189,7 +1189,7 @@
     // vanish when the server's empty-session sweep caught up. Same rule as
     // chat.js's `_showsInRail`; `undefined` (a server that does not project
     // the count) keeps the row.
-    const shown = sessions.filter((s) => s.message_count !== 0);
+    const shown = sessions.filter((s) => s.message_count !== 0 && s.agent_is_default !== false);
     const pinned = pinnedList ? shown.filter((s) => s.pinned) : [];
     const dated = (pinnedList ? shown.filter((s) => !s.pinned) : shown).filter(
       // Conversations the caller never started — a scheduled run, or one agent

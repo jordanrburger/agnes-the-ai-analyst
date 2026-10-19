@@ -5104,8 +5104,54 @@
         "title": "AgentPanelOut",
         "type": "object"
       },
+      "AgentPauseState": {
+        "properties": {
+          "agent_id": {
+            "title": "Agent Id",
+            "type": "string"
+          },
+          "paused": {
+            "title": "Paused",
+            "type": "boolean"
+          },
+          "paused_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Paused At"
+          },
+          "paused_by_user_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Paused By User Id"
+          }
+        },
+        "required": [
+          "agent_id",
+          "paused"
+        ],
+        "title": "AgentPauseState",
+        "type": "object"
+      },
       "AgentPostBody": {
         "properties": {
+          "final": {
+            "default": false,
+            "title": "Final",
+            "type": "boolean"
+          },
           "key": {
             "anyOf": [
               {
@@ -5127,6 +5173,13 @@
               }
             ],
             "title": "New Topic Title"
+          },
+          "sources": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Sources",
+            "type": "array"
           },
           "text": {
             "minLength": 1,
@@ -7617,6 +7670,50 @@
           "text"
         ],
         "title": "AnonymizationPreviewRequest",
+        "type": "object"
+      },
+      "AnswerBody": {
+        "properties": {
+          "text": {
+            "maxLength": 8000,
+            "minLength": 1,
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "text"
+        ],
+        "title": "AnswerBody",
+        "type": "object"
+      },
+      "AnswerOut": {
+        "properties": {
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "status": {
+            "enum": [
+              "accepted",
+              "late",
+              "ignored"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status"
+        ],
+        "title": "AnswerOut",
         "type": "object"
       },
       "AppliedPurchaseFilters": {
@@ -15207,6 +15304,78 @@
         "title": "ArtifactsGcResponse",
         "type": "object"
       },
+      "AskBody": {
+        "properties": {
+          "contact_email": {
+            "maxLength": 320,
+            "minLength": 3,
+            "title": "Contact Email",
+            "type": "string"
+          },
+          "question": {
+            "maxLength": 4000,
+            "minLength": 1,
+            "title": "Question",
+            "type": "string"
+          },
+          "tried": {
+            "maxLength": 4000,
+            "minLength": 1,
+            "title": "Tried",
+            "type": "string"
+          }
+        },
+        "required": [
+          "contact_email",
+          "question",
+          "tried"
+        ],
+        "title": "AskBody",
+        "type": "object"
+      },
+      "AskOut": {
+        "properties": {
+          "asked_of": {
+            "title": "Asked Of",
+            "type": "string"
+          },
+          "expires_at": {
+            "title": "Expires At",
+            "type": "string"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          },
+          "question_id": {
+            "title": "Question Id",
+            "type": "string"
+          },
+          "replayed": {
+            "title": "Replayed",
+            "type": "boolean"
+          },
+          "state": {
+            "title": "State",
+            "type": "string"
+          },
+          "task_state": {
+            "title": "Task State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "question_id",
+          "state",
+          "asked_of",
+          "expires_at",
+          "task_state",
+          "replayed",
+          "message"
+        ],
+        "title": "AskOut",
+        "type": "object"
+      },
       "AssignIdentityRequest": {
         "properties": {
           "user": {
@@ -15803,6 +15972,28 @@
       },
       "AuthorizeLoopbackRequest": {
         "properties": {
+          "code_challenge": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Code Challenge"
+          },
+          "code_challenge_method": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Code Challenge Method"
+          },
           "port": {
             "title": "Port",
             "type": "integer"
@@ -20930,6 +21121,17 @@
       },
       "ChatRow": {
         "properties": {
+          "agent_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Agent Id"
+          },
           "agent_initials": {
             "title": "Agent Initials",
             "type": "string"
@@ -23905,6 +24107,128 @@
         "title": "ConsolidateTargetSpec",
         "type": "object"
       },
+      "ContactAddedOut": {
+        "properties": {
+          "added_at": {
+            "format": "date-time",
+            "title": "Added At",
+            "type": "string"
+          },
+          "added_by_user_id": {
+            "title": "Added By User Id",
+            "type": "string"
+          },
+          "agent_id": {
+            "title": "Agent Id",
+            "type": "string"
+          },
+          "created": {
+            "title": "Created",
+            "type": "boolean"
+          },
+          "email": {
+            "title": "Email",
+            "type": "string"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "user_id": {
+            "title": "User Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "agent_id",
+          "user_id",
+          "email",
+          "added_by_user_id",
+          "added_at",
+          "created"
+        ],
+        "title": "ContactAddedOut",
+        "type": "object"
+      },
+      "ContactBody": {
+        "properties": {
+          "consent": {
+            "default": false,
+            "title": "Consent",
+            "type": "boolean"
+          }
+        },
+        "title": "ContactBody",
+        "type": "object"
+      },
+      "ContactListOut": {
+        "properties": {
+          "data": {
+            "items": {
+              "$ref": "#/components/schemas/ContactOut"
+            },
+            "title": "Data",
+            "type": "array"
+          }
+        },
+        "required": [
+          "data"
+        ],
+        "title": "ContactListOut",
+        "type": "object"
+      },
+      "ContactOut": {
+        "properties": {
+          "added_at": {
+            "format": "date-time",
+            "title": "Added At",
+            "type": "string"
+          },
+          "added_by_user_id": {
+            "title": "Added By User Id",
+            "type": "string"
+          },
+          "agent_id": {
+            "title": "Agent Id",
+            "type": "string"
+          },
+          "email": {
+            "title": "Email",
+            "type": "string"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "user_id": {
+            "title": "User Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "agent_id",
+          "user_id",
+          "email",
+          "added_by_user_id",
+          "added_at"
+        ],
+        "title": "ContactOut",
+        "type": "object"
+      },
       "ContentExportSummary": {
         "properties": {
           "approved_at": {
@@ -24314,6 +24638,117 @@
           "payload"
         ],
         "title": "ContentSystemUpdateBody",
+        "type": "object"
+      },
+      "ContinueTaskBody": {
+        "properties": {
+          "label": {
+            "default": "",
+            "maxLength": 400,
+            "title": "Label",
+            "type": "string"
+          },
+          "subject_id": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Subject Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "subject_id"
+        ],
+        "title": "ContinueTaskBody",
+        "type": "object"
+      },
+      "ContinueTaskOut": {
+        "properties": {
+          "attempt": {
+            "title": "Attempt",
+            "type": "integer"
+          },
+          "bound": {
+            "title": "Bound",
+            "type": "boolean"
+          },
+          "contacts": {
+            "items": {
+              "$ref": "#/components/schemas/TaskContact"
+            },
+            "title": "Contacts",
+            "type": "array"
+          },
+          "earlier_questions": {
+            "items": {
+              "$ref": "#/components/schemas/TaskQuestion"
+            },
+            "title": "Earlier Questions",
+            "type": "array"
+          },
+          "failures": {
+            "title": "Failures",
+            "type": "integer"
+          },
+          "history": {
+            "items": {
+              "$ref": "#/components/schemas/TaskHistoryItem"
+            },
+            "title": "History",
+            "type": "array"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          },
+          "question": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TaskQuestion"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "state": {
+            "title": "State",
+            "type": "string"
+          },
+          "subject_id": {
+            "title": "Subject Id",
+            "type": "string"
+          },
+          "task_id": {
+            "title": "Task Id",
+            "type": "string"
+          },
+          "topic_id": {
+            "title": "Topic Id",
+            "type": "string"
+          },
+          "yielded": {
+            "title": "Yielded",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "task_id",
+          "state",
+          "bound",
+          "yielded",
+          "subject_id",
+          "label",
+          "topic_id",
+          "attempt",
+          "failures",
+          "history",
+          "message"
+        ],
+        "title": "ContinueTaskOut",
         "type": "object"
       },
       "ContributedSkillResponse": {
@@ -46981,7 +47416,7 @@
         "type": "object"
       },
       "MacosAppRelease": {
-        "description": "The macOS app this server can hand out, or why it cannot.",
+        "description": "The macOS app this server can hand out, or why it cannot.\n\nThe top-level `sha256`, `size`, `architectures`, `filename` and\n`download_path` describe the light package, which is what a CLI that\npredates `variants` downloads.",
         "properties": {
           "architectures": {
             "items": {
@@ -47014,7 +47449,7 @@
                 "type": "null"
               }
             ],
-            "description": "Same-origin path of this exact build; it answers 404 once the server runs another.",
+            "description": "Same-origin path of the light package; it answers 404 once the server runs another build.",
             "title": "Download Path"
           },
           "filename": {
@@ -47075,7 +47510,7 @@
                 "type": "null"
               }
             ],
-            "description": "Size of the zip in bytes.",
+            "description": "Size of the light zip in bytes.",
             "title": "Size"
           },
           "source_sha": {
@@ -47088,6 +47523,14 @@
               }
             ],
             "title": "Source Sha"
+          },
+          "variants": {
+            "description": "Every package of this build: Apple Silicon, Intel and light.",
+            "items": {
+              "$ref": "#/components/schemas/MacosAppVariant"
+            },
+            "title": "Variants",
+            "type": "array"
           },
           "version": {
             "anyOf": [
@@ -47105,6 +47548,62 @@
           "available"
         ],
         "title": "MacosAppRelease",
+        "type": "object"
+      },
+      "MacosAppVariant": {
+        "description": "One downloadable package of the macOS app.",
+        "properties": {
+          "architectures": {
+            "description": "The Macs this package is meant to run on.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Architectures",
+            "type": "array"
+          },
+          "bundled_cli": {
+            "title": "Bundled Cli",
+            "type": "boolean"
+          },
+          "download_path": {
+            "description": "Same-origin path of this exact package.",
+            "title": "Download Path",
+            "type": "string"
+          },
+          "filename": {
+            "title": "Filename",
+            "type": "string"
+          },
+          "id": {
+            "description": "`arm64` and `x86_64` carry the CLI for that Mac; `lite` carries none and uses the CLI the person installed.",
+            "enum": [
+              "arm64",
+              "x86_64",
+              "lite"
+            ],
+            "title": "Id",
+            "type": "string"
+          },
+          "sha256": {
+            "title": "Sha256",
+            "type": "string"
+          },
+          "size": {
+            "description": "Size of the zip in bytes.",
+            "title": "Size",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "architectures",
+          "bundled_cli",
+          "size",
+          "sha256",
+          "filename",
+          "download_path"
+        ],
+        "title": "MacosAppVariant",
         "type": "object"
       },
       "MagicLinkRequest": {
@@ -56627,6 +57126,57 @@
         "title": "PatchDataAppRequest",
         "type": "object"
       },
+      "PauseAgentResponse": {
+        "properties": {
+          "agent_id": {
+            "title": "Agent Id",
+            "type": "string"
+          },
+          "paused": {
+            "title": "Paused",
+            "type": "boolean"
+          },
+          "paused_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Paused At"
+          },
+          "paused_by_user_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Paused By User Id"
+          },
+          "stopped_runs": {
+            "title": "Stopped Runs",
+            "type": "integer"
+          },
+          "stopped_turns": {
+            "title": "Stopped Turns",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "agent_id",
+          "paused",
+          "stopped_runs",
+          "stopped_turns"
+        ],
+        "title": "PauseAgentResponse",
+        "type": "object"
+      },
       "PendingRestart": {
         "properties": {
           "area": {
@@ -62658,6 +63208,52 @@
         "title": "RestartState",
         "type": "object"
       },
+      "ResumeAgentResponse": {
+        "properties": {
+          "agent_id": {
+            "title": "Agent Id",
+            "type": "string"
+          },
+          "paused": {
+            "title": "Paused",
+            "type": "boolean"
+          },
+          "paused_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Paused At"
+          },
+          "paused_by_user_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Paused By User Id"
+          },
+          "was_paused": {
+            "title": "Was Paused",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "agent_id",
+          "paused",
+          "was_paused"
+        ],
+        "title": "ResumeAgentResponse",
+        "type": "object"
+      },
       "ResumeScanBody": {
         "properties": {
           "reason": {
@@ -62969,6 +63565,16 @@
               }
             ],
             "title": "Superseded By Run Id"
+          },
+          "task": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RunCardTask"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -63107,6 +63713,56 @@
           "live"
         ],
         "title": "RunCardListResponse",
+        "type": "object"
+      },
+      "RunCardTask": {
+        "properties": {
+          "outcome": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Outcome"
+          },
+          "state": {
+            "title": "State",
+            "type": "string"
+          },
+          "subject_label": {
+            "title": "Subject Label",
+            "type": "string"
+          },
+          "task_id": {
+            "title": "Task Id",
+            "type": "string"
+          },
+          "topic_id": {
+            "title": "Topic Id",
+            "type": "string"
+          },
+          "topic_title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Topic Title"
+          }
+        },
+        "required": [
+          "task_id",
+          "state",
+          "subject_label",
+          "topic_id"
+        ],
+        "title": "RunCardTask",
         "type": "object"
       },
       "RunConversationResponse": {
@@ -72575,6 +73231,135 @@
         "title": "SlidePreview",
         "type": "object"
       },
+      "SourceConnection": {
+        "additionalProperties": true,
+        "properties": {
+          "chat_tools_source_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Chat Tools Source Id"
+          },
+          "config": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "title": "Config"
+          },
+          "created_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created At"
+          },
+          "created_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created By"
+          },
+          "enforcement_mode": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Enforcement Mode"
+          },
+          "has_chat_tools": {
+            "default": false,
+            "title": "Has Chat Tools",
+            "type": "boolean"
+          },
+          "has_master_secret": {
+            "default": false,
+            "title": "Has Master Secret",
+            "type": "boolean"
+          },
+          "has_passphrase_secret": {
+            "default": false,
+            "title": "Has Passphrase Secret",
+            "type": "boolean"
+          },
+          "has_secret": {
+            "default": false,
+            "title": "Has Secret",
+            "type": "boolean"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "is_default": {
+            "default": false,
+            "title": "Is Default",
+            "type": "boolean"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "passphrase_state": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Passphrase State"
+          },
+          "source_type": {
+            "title": "Source Type",
+            "type": "string"
+          },
+          "token_env": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Token Env"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "source_type",
+          "config"
+        ],
+        "title": "SourceConnection",
+        "type": "object"
+      },
       "SourceCostCell": {
         "description": "BigQuery / Snowflake / Databricks query caps, as the operator wrote them.",
         "properties": {
@@ -76869,6 +77654,267 @@
           }
         },
         "title": "TagsUpdate",
+        "type": "object"
+      },
+      "TaskContact": {
+        "properties": {
+          "email": {
+            "title": "Email",
+            "type": "string"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          }
+        },
+        "required": [
+          "email"
+        ],
+        "title": "TaskContact",
+        "type": "object"
+      },
+      "TaskHistoryItem": {
+        "properties": {
+          "end_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "End Code"
+          },
+          "finished_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finished At"
+          },
+          "result": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Result"
+          },
+          "state": {
+            "title": "State",
+            "type": "string"
+          },
+          "task_id": {
+            "title": "Task Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "task_id",
+          "state"
+        ],
+        "title": "TaskHistoryItem",
+        "type": "object"
+      },
+      "TaskListOut": {
+        "properties": {
+          "data": {
+            "items": {
+              "$ref": "#/components/schemas/TaskOut"
+            },
+            "title": "Data",
+            "type": "array"
+          },
+          "has_more": {
+            "title": "Has More",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "data",
+          "has_more"
+        ],
+        "title": "TaskListOut",
+        "type": "object"
+      },
+      "TaskOut": {
+        "properties": {
+          "agent_id": {
+            "title": "Agent Id",
+            "type": "string"
+          },
+          "attempt": {
+            "title": "Attempt",
+            "type": "integer"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "end_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "End Code"
+          },
+          "failures": {
+            "title": "Failures",
+            "type": "integer"
+          },
+          "finished_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finished At"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "next_attempt_at": {
+            "format": "date-time",
+            "title": "Next Attempt At",
+            "type": "string"
+          },
+          "result_message_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Result Message Id"
+          },
+          "state": {
+            "title": "State",
+            "type": "string"
+          },
+          "subject_id": {
+            "title": "Subject Id",
+            "type": "string"
+          },
+          "topic_id": {
+            "title": "Topic Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "agent_id",
+          "subject_id",
+          "label",
+          "state",
+          "topic_id",
+          "failures",
+          "attempt",
+          "next_attempt_at",
+          "created_at"
+        ],
+        "title": "TaskOut",
+        "type": "object"
+      },
+      "TaskQuestion": {
+        "properties": {
+          "answer": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Answer"
+          },
+          "asked_at": {
+            "title": "Asked At",
+            "type": "string"
+          },
+          "asked_of": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Asked Of"
+          },
+          "expires_at": {
+            "title": "Expires At",
+            "type": "string"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          },
+          "question": {
+            "title": "Question",
+            "type": "string"
+          },
+          "question_id": {
+            "title": "Question Id",
+            "type": "string"
+          },
+          "state": {
+            "title": "State",
+            "type": "string"
+          },
+          "tried": {
+            "title": "Tried",
+            "type": "string"
+          }
+        },
+        "required": [
+          "question_id",
+          "state",
+          "question",
+          "tried",
+          "asked_at",
+          "expires_at"
+        ],
+        "title": "TaskQuestion",
         "type": "object"
       },
       "TelegramStatusResponse": {
@@ -86471,6 +87517,17 @@
             "title": "Code",
             "type": "string"
           },
+          "code_verifier": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Code Verifier"
+          },
           "name": {
             "anyOf": [
               {
@@ -86795,7 +87852,7 @@
   "info": {
     "description": "Self-hosted AI harness: governed data access, skills marketplace, corporate memory, and agent workspaces",
     "title": "AI Harness",
-    "version": "1.3.0"
+    "version": "1.6.0"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -89445,6 +90502,56 @@
       "get": {
         "description": "Agents \u2014 build a focused assistant out of the caller's own stack.\n\nTwo panes: a conversation that fills the configuration in\n(``POST /api/agents/{id}/builder/turn``) and the configuration itself,\nhand-editable throughout. Agents persist server-side in the ``agents``\nregistry behind ``/api/agents``.\n\nThe builder's ingredient lists are REAL and RBAC-scoped:\n``knowledge_sources_for`` resolves the caller's own data packages, memory\ndomains and artifact collections \u2014 the same list the builder assistant is\ngiven as its candidate set, so it can never offer access the picker does\nnot \u2014 and capabilities hydrate client-side from\n``/api/marketplace/items?tab=my`` (the caller's subscribed plugins).",
         "operationId": "agents_page_agents_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "text/html": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Agents Page",
+        "tags": [
+          "web"
+        ]
+      }
+    },
+    "/agents/build": {
+      "get": {
+        "description": "Agents \u2014 build a focused assistant out of the caller's own stack.\n\nTwo panes: a conversation that fills the configuration in\n(``POST /api/agents/{id}/builder/turn``) and the configuration itself,\nhand-editable throughout. Agents persist server-side in the ``agents``\nregistry behind ``/api/agents``.\n\nThe builder's ingredient lists are REAL and RBAC-scoped:\n``knowledge_sources_for`` resolves the caller's own data packages, memory\ndomains and artifact collections \u2014 the same list the builder assistant is\ngiven as its candidate set, so it can never offer access the picker does\nnot \u2014 and capabilities hydrate client-side from\n``/api/marketplace/items?tab=my`` (the caller's subscribed plugins).",
+        "operationId": "agents_page_agents_build_get",
         "parameters": [
           {
             "in": "header",
@@ -117592,7 +118699,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/SourceConnection"
+                }
               }
             },
             "description": "Successful Response"
@@ -141442,7 +142551,7 @@
     },
     "/api/desktop/macos/latest": {
       "get": {
-        "description": "Describe the macOS app this server ships: version, size, architectures,\nminimum macOS, SHA-256 and the digest-qualified download path.\n\n404 `desktop_app_download_disabled` while the `desktop_app_download` switch\nis off; `available: false` with a reason when this image carries no app.",
+        "description": "Describe the macOS app this server ships: version, minimum macOS and\nits packages (`variants`: Apple Silicon, Intel and light, each with size,\nSHA-256 and digest-qualified download path). The top-level size, SHA-256\nand path are the light package's, for CLIs that predate `variants`.\n\n404 `desktop_app_download_disabled` while the `desktop_app_download` switch\nis off; `available: false` with a reason when this image carries no app.",
         "operationId": "macos_latest_api_desktop_macos_latest_get",
         "parameters": [
           {
@@ -162775,7 +163884,7 @@
     },
     "/api/v1/agent-posts": {
       "post": {
-        "description": "Post a message from the running agent into the conversation of the person it runs for: their main conversation, a topic by id or a new topic. The person and agent come from the session, never from the body. `key` makes a retry safe; `409 topic_closed` for a closed topic and `409 post_own_thread` for the thread the turn is answering.",
+        "description": "Post a message from the running agent into the conversation of the person it runs for: their main conversation, a topic by id or a new topic. The person and agent come from the session, never from the body. `sources` are rendered as a Sources list under the text. `key` makes a retry safe; `409 topic_closed` for a closed topic and `409 post_own_thread` for the thread the turn is answering. A run that holds a task (`task_continue`) posts only its result, with `final: true`: it goes to the task's topic, needs at least one source, ends the task, and a repeat from the same run returns the same message with `replayed: true` (`409 task_run_posts_result_only` for anything else, `409 post_final_requires_task` for `final` from a run without a task, `422 post_final_requires_sources`).",
         "operationId": "create_agent_post_api_v1_agent_posts_post",
         "parameters": [
           {
@@ -162836,6 +163945,81 @@
         "summary": "Create Agent Post",
         "tags": [
           "agent-topics"
+        ]
+      }
+    },
+    "/api/v1/agent-questions/{question_id}/answer": {
+      "post": {
+        "description": "Answer a question an agent asked you. Only the person the question was addressed to can answer, with their own sign-in or personal access token; an agent's or sandbox's credential is refused and any other person gets `404 question_not_found`. The question's state decides: an open question takes the answer (`accepted`) and its task continues; an expired one keeps the answer and shows it to the owner without reopening the task (`late`); an answered one ignores a second answer (`ignored`, `reason: already_answered`). The answer is shared with the agent's owner.",
+        "operationId": "answer_agent_question_api_v1_agent_questions__question_id__answer_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "question_id",
+            "required": true,
+            "schema": {
+              "title": "Question Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AnswerBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AnswerOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Answer Agent Question",
+        "tags": [
+          "agent-questions"
         ]
       }
     },
@@ -163108,6 +164292,355 @@
         "summary": "List Owner Schedules",
         "tags": [
           "agent-runtime"
+        ]
+      }
+    },
+    "/api/v1/agent-tasks": {
+      "get": {
+        "description": "The tasks of the agent the calling session belongs to, newest first, for the agent itself to see what is open. Only a live unattended run of the agent's owner may read them (`403 task_run_owner_mismatch`, `403 task_requires_unattended_run`, `409 task_requires_run`).",
+        "operationId": "list_session_agent_tasks_api_v1_agent_tasks_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "state",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "State"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TaskListOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Session Agent Tasks",
+        "tags": [
+          "agent-tasks"
+        ]
+      }
+    },
+    "/api/v1/agent-tasks/ask": {
+      "post": {
+        "description": "Ask one of the agent's contacts a question about the task this run holds, from inside a running unattended agent session. `tried` says what the agent already tried and is required. The task then waits for the answer and this run yields: every further tool and model call of the run is refused. One open question per task (`409 question_limit_reached` past the per-task cap), the contact must be on the agent's contact list and still able to run the agent (`403 contact_not_allowed`), `409 ask_requires_task` without a held task, `409 task_not_running`, `403 agent_paused`, `422 question_required|tried_required|question_too_long|tried_too_long`. A repeat from the same run returns the same question with `replayed: true`. The contact sees the question and what was tried, and nothing else from the owner's data.",
+        "operationId": "ask_agent_contact_api_v1_agent_tasks_ask_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AskBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AskOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Ask Agent Contact",
+        "tags": [
+          "agent-questions"
+        ]
+      }
+    },
+    "/api/v1/agent-tasks/continue": {
+      "post": {
+        "description": "Open or continue the task for one subject, from inside a running unattended agent session. `subject_id` is the stable identifier of the subject in the data, `label` is only its display name. The run that gets the task (`bound: true`) works on it and delivers its result with `post_to_conversation(final=true)`; a run that gets `bound: false` leaves it alone (another run holds it, or it is queued for its own run). A run is bound to at most one task; another subject is queued unbound (`409 run_holds_task` only after the run delivered). `409 autonomous_agent_disabled`, `403 agent_paused`, `409 topic_limit_reached`. The person and agent come from the session.",
+        "operationId": "continue_agent_task_api_v1_agent_tasks_continue_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ContinueTaskBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ContinueTaskOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Continue Agent Task",
+        "tags": [
+          "agent-tasks"
+        ]
+      }
+    },
+    "/api/v1/agent-tasks/{task_id}/cancel": {
+      "post": {
+        "description": "Cancel a task that is not finished. In one transaction the task is marked cancelled and the run working on it is flagged for cancellation; the run is then signalled and stopped, and the task is never retried. Cancelling a finished task is harmless and returns it. The agent's owner or an admin only; anyone else gets `404 task_not_found`.",
+        "operationId": "cancel_agent_task_api_v1_agent_tasks__task_id__cancel_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "task_id",
+            "required": true,
+            "schema": {
+              "title": "Task Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TaskOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Cancel Agent Task",
+        "tags": [
+          "agent-tasks"
+        ]
+      }
+    },
+    "/api/v1/agent-tasks/{task_id}/retry": {
+      "post": {
+        "description": "Queue a failed task again with its failures reset; the task sweep starts it in a new run. `409 task_not_failed` for any other state, `409 subject_has_open_task` when a newer task for the subject is open, `409 autonomous_agent_disabled` while the switch is off. The agent's owner only (an admin only for the system agents an admin may manage); anyone else gets `404 task_not_found`.",
+        "operationId": "retry_agent_task_api_v1_agent_tasks__task_id__retry_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "task_id",
+            "required": true,
+            "schema": {
+              "title": "Task Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TaskOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Retry Agent Task",
+        "tags": [
+          "agent-tasks"
         ]
       }
     },
@@ -163674,6 +165207,22 @@
             }
           },
           {
+            "description": "`picker` returns only what an agent picker shows (id, slug, name, role, greeting, status, monogram, ownership) for the same owned-or-granted agents, without the card, counts, toolset or sharing detail. It always lists runnable agents.",
+            "in": "query",
+            "name": "view",
+            "required": false,
+            "schema": {
+              "default": "full",
+              "description": "`picker` returns only what an agent picker shows (id, slug, name, role, greeting, status, monogram, ownership) for the same owned-or-granted agents, without the card, counts, toolset or sharing detail. It always lists runnable agents.",
+              "enum": [
+                "full",
+                "picker"
+              ],
+              "title": "View",
+              "type": "string"
+            }
+          },
+          {
             "in": "header",
             "name": "authorization",
             "required": false,
@@ -164142,6 +165691,220 @@
         "summary": "List Agent Action Tools",
         "tags": [
           "agents"
+        ]
+      }
+    },
+    "/api/v1/agents/{agent_id}/contacts": {
+      "get": {
+        "description": "The people this agent may ask questions: `{data}`. The agent's owner or an admin; anyone else gets `404 agent_not_found`.",
+        "operationId": "list_agent_contacts_api_v1_agents__agent_id__contacts_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "agent_id",
+            "required": true,
+            "schema": {
+              "title": "Agent Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ContactListOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Agent Contacts",
+        "tags": [
+          "agent-questions"
+        ]
+      }
+    },
+    "/api/v1/agents/{agent_id}/contacts/{email}": {
+      "delete": {
+        "description": "Stop letting the agent ask this person. Questions already open stay open and can still be answered. `404 contact_not_found` when the person is not a contact. The agent's owner only.",
+        "operationId": "remove_agent_contact_api_v1_agents__agent_id__contacts__email__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "agent_id",
+            "required": true,
+            "schema": {
+              "title": "Agent Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "email",
+            "required": true,
+            "schema": {
+              "title": "Email",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Remove Agent Contact",
+        "tags": [
+          "agent-questions"
+        ]
+      },
+      "put": {
+        "description": "Let the agent ask a person questions. Send `{\"consent\": true}` to record that you agree the agent may share what it worked on with this person: the contact sees each question and what the agent already tried. The person must be able to run the agent (`409 contact_cannot_run_agent`), cannot be you (`422 contact_is_owner`) and must be an active user (`404 contact_user_not_found`). Adding a contact twice is harmless (`created: false`). The agent's owner only; anyone else gets `404 agent_not_found`.",
+        "operationId": "add_agent_contact_api_v1_agents__agent_id__contacts__email__put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "agent_id",
+            "required": true,
+            "schema": {
+              "title": "Agent Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "email",
+            "required": true,
+            "schema": {
+              "title": "Email",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ContactBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ContactAddedOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Add Agent Contact",
+        "tags": [
+          "agent-questions"
         ]
       }
     },
@@ -165343,6 +167106,134 @@
         ]
       }
     },
+    "/api/v1/agents/{agent_id}/pause": {
+      "get": {
+        "description": "Whether the agent is paused, who paused it and since when. The agent's owner or an admin; anyone else gets `404 agent_not_found`.",
+        "operationId": "get_agent_pause_api_v1_agents__agent_id__pause_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "agent_id",
+            "required": true,
+            "schema": {
+              "title": "Agent Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentPauseState"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Agent Pause",
+        "tags": [
+          "agents"
+        ]
+      },
+      "post": {
+        "description": "Pause an agent: it then starts no schedule, run, chat turn, delegation or voice call, its queued runs never start and its running runs are stopped. Pausing twice is harmless. The agent's owner only (an admin only for the system agents an admin may manage); anyone else gets `404 agent_not_found` or `403`. `409 autonomous_agent_disabled` while the autonomous agent switch is off, `409 default_agent_not_pausable` for a person's default agent.",
+        "operationId": "pause_agent_api_v1_agents__agent_id__pause_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "agent_id",
+            "required": true,
+            "schema": {
+              "title": "Agent Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PauseAgentResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Pause Agent",
+        "tags": [
+          "agents"
+        ]
+      }
+    },
     "/api/v1/agents/{agent_id}/reach": {
       "get": {
         "description": "What this agent can reach, as the caller sees it: named items the caller\ncould see themselves, a count (never names) for the rest, and the\nconnections that run with the owner's login. Owner, grantee or admin;\nanyone else gets the same 404 as every other agent read.",
@@ -165403,6 +167294,71 @@
           }
         },
         "summary": "Get Agent Reach",
+        "tags": [
+          "agents"
+        ]
+      }
+    },
+    "/api/v1/agents/{agent_id}/resume": {
+      "post": {
+        "description": "Resume a paused agent. Schedules that came due while it was paused fire once, runs stopped by the pause stay stopped. Resuming an agent that is not paused is harmless. Works while the autonomous agent switch is off. The agent's owner or an admin only.",
+        "operationId": "resume_agent_api_v1_agents__agent_id__resume_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "agent_id",
+            "required": true,
+            "schema": {
+              "title": "Agent Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResumeAgentResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Resume Agent",
         "tags": [
           "agents"
         ]
@@ -165984,6 +167940,113 @@
         "summary": "Share Standing Instruction",
         "tags": [
           "standing-instructions"
+        ]
+      }
+    },
+    "/api/v1/agents/{agent_id}/tasks": {
+      "get": {
+        "description": "The tasks of one agent, newest first: `{data, has_more}`. Filter with `state` (repeatable: queued, running, waiting_for_answer, done, failed, cancelled); page with `limit` and `offset`. The agent's owner or an admin only; anyone else gets `404 agent_not_found`.",
+        "operationId": "list_agent_tasks_api_v1_agents__agent_id__tasks_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "agent_id",
+            "required": true,
+            "schema": {
+              "title": "Agent Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "state",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "State"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TaskListOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Agent Tasks",
+        "tags": [
+          "agent-tasks"
         ]
       }
     },
@@ -179687,7 +181750,7 @@
     },
     "/cli/auth/exchange": {
       "post": {
-        "description": "Trade a single-use code for a real Personal Access Token.\n\nNo session required \u2014 the code itself is the bearer of authority, and it\nwas minted only after an authenticated browser confirmation.",
+        "description": "Trade a single-use code for a real Personal Access Token.\n\nNo session required \u2014 the code itself is the bearer of authority, and it\nwas minted only after an authenticated browser confirmation. A browser\nlogin code is redeemable only together with the PKCE ``code_verifier``\nwhose S256 challenge it was minted for; a setup code is redeemable only\nwithout one.",
         "operationId": "exchange_cli_auth_exchange_post",
         "requestBody": {
           "content": {
@@ -179779,7 +181842,7 @@
     },
     "/cli/auth/start": {
       "post": {
-        "description": "Mint a single-use code and return the CLI loopback URL that carries it.",
+        "description": "Mint a single-use code bound to a PKCE challenge and return the CLI loopback URL that carries it.",
         "operationId": "confirm_cli_auth_start_post",
         "parameters": [
           {
@@ -180180,7 +182243,7 @@
     },
     "/desktop/macos/{sha256}/{filename}": {
       "get": {
-        "description": "Download the macOS app zip named by `/api/desktop/macos/latest`.\n\nOnly the digest and file name of the build this server carries are served;\nany other digest answers 404 `desktop_app_build_not_found`, never a\ndifferent build.",
+        "description": "Download one macOS app zip named by `/api/desktop/macos/latest`.\n\nOnly a digest and file name pair of the build this server carries is\nserved (the legacy `Agnes-<version>-macOS.zip` name serves the light\npackage); any other pair answers 404 `desktop_app_build_not_found`, never\na different build.",
         "operationId": "macos_download_desktop_macos__sha256___filename__get",
         "parameters": [
           {
@@ -180291,7 +182354,7 @@
     },
     "/first-time-setup": {
       "get": {
-        "description": "First-time setup wizard. Redirects to login if users already exist.\n\nCounts users through the repo factory, not a raw ``_get_db`` connection:\non a Postgres instance the users live in PG, so a raw DuckDB count returned\n0 and the wizard stayed open forever even on a fully-provisioned instance.",
+        "description": "First-time setup wizard. Redirects to login once the instance is initialized.",
         "operationId": "setup_wizard_first_time_setup_get",
         "responses": {
           "200": {
@@ -180508,7 +182571,6 @@
     },
     "/library/facets/{facet}": {
       "get": {
-        "description": "\"Search facets\" typeahead for one entity facet (client / industry /\noffering / document type) \u2014 the way to reach a value past the index's\nown top-`_LIBRARY_ENTITY_FACET_LIMIT` menu (round 3 of the 2026-09-03\nincident) without ever inlining the full vocabulary. Bounded, ranked by\ndocument count exactly like the menu itself, through the SAME\n`facet_top_values_for_collections` query.\n\nRBAC: the same boundary `/library` itself uses \u2014 every value returned is\nscoped to collections `accessible_collection_ids` says this caller can\nsee (`None` for an admin, meaning no filter), never the whole graph.\nAn unknown `facet` name is a 404: the four legal keys come from\n`_entity_facet_spec()`, the same source the index's own menu columns do,\nso this route can never offer a category the page does not have.\n\nPlain ``def``, not ``async def`` \u2014 purely blocking `graph_pg` /\n`accessible_collection_ids` DB work, zero ``await``s (Tier-1\nconvention, `tests/test_event_loop_offload_guard.py`).",
         "operationId": "library_facet_search_library_facets__facet__get",
         "parameters": [
           {

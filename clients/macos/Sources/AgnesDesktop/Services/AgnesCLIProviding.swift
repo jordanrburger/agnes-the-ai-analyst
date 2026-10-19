@@ -34,7 +34,7 @@ public protocol AgnesCLIProviding: Sendable {
   func whoami(executable: URL) async throws -> AccountIdentity
   func status(executable: URL) async throws -> CLIStatusReport
   func authStatus(executable: URL) async throws -> AuthStatus
-  func authLogin(executable: URL) async throws
+  func authLogin(executable: URL, target: SignInTarget?) async throws
   func authLogout(executable: URL) async throws -> AuthLogoutResult
 
   // Library (spec 5.1, 5.2, 5.10)
@@ -128,7 +128,23 @@ public protocol AgnesCLIProviding: Sendable {
   func channelTurn(executable: URL, turnID: String, stop: Bool) async throws -> ChannelTurn
 }
 
+public struct SignInTarget: Equatable, Sendable {
+  public let server: InstanceOrigin
+  public let profile: String?
+  public let replace: Bool
+
+  public init(server: InstanceOrigin, profile: String?, replace: Bool) {
+    self.server = server
+    self.profile = profile
+    self.replace = replace
+  }
+}
+
 extension AgnesCLIProviding {
+  public func authLogin(executable: URL) async throws {
+    try await authLogin(executable: executable, target: nil)
+  }
+
   /// The one place `version(executable:)`'s raw text crosses into
   /// `AgnesCLIVersion`/`CLIRequirements`, so a change to the CLI's
   /// `--version` banner is exercised by a test that runs the real string
@@ -172,6 +188,11 @@ public enum AgnesCLIError: Error, LocalizedError, Equatable, Sendable {
     return code == AgnesCLIError.notSignedInCode || code == AgnesCLIError.credentialExpiredCode
   }
 
+  public var isCredentialRejected: Bool {
+    guard case .typed(let code, _) = self else { return false }
+    return code == AgnesCLIError.credentialRejectedCode
+  }
+
   /// Spec 8: a missing command renders the "Update the Agnes CLI" state for
   /// that surface only.
   public var isCommandUnavailable: Bool {
@@ -181,6 +202,7 @@ public enum AgnesCLIError: Error, LocalizedError, Equatable, Sendable {
 
   static let notSignedInCode = "not_signed_in"
   static let credentialExpiredCode = "credential_expired"
+  static let credentialRejectedCode = "credential_rejected"
   /// Synthesised locally (the CLI has no such code): an argument parser that
   /// rejects the subcommand means this CLI predates the command.
   static let commandUnavailableCode = "command_unavailable"
@@ -351,8 +373,17 @@ public final class AgnesCLIClient: AgnesCLIProviding, @unchecked Sendable {
 
   /// Browser-based; the CLI owns the whole flow and the desktop never sees a
   /// token. It returns when the CLI process exits.
-  public func authLogin(executable: URL) async throws {
-    _ = try await run(executable: executable, arguments: ["auth", "login"])
+  public func authLogin(executable: URL, target: SignInTarget?) async throws {
+    _ = try await run(executable: executable, arguments: Self.authLoginArguments(target))
+  }
+
+  static func authLoginArguments(_ target: SignInTarget?) -> [String] {
+    var arguments = ["auth", "login"]
+    guard let target else { return arguments }
+    if let profile = target.profile { arguments += ["--profile", profile] }
+    arguments += ["--server", target.server.canonical]
+    if target.replace { arguments.append("--replace") }
+    return arguments
   }
 
   public func authLogout(executable: URL) async throws -> AuthLogoutResult {

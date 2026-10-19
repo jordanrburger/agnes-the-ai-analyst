@@ -316,7 +316,11 @@ function LastFailure({ row, viewerId }: { row: AdminAgentRow; viewerId?: string 
           </>
         )}
         {own ? (
-          <AppLink href={`/agents?open=${encodeURIComponent(row.id)}`}>Open the run</AppLink>
+          <AppLink
+            href={`/agents?open=${encodeURIComponent(row.id)}&run=${encodeURIComponent(failure.run_id)}`}
+          >
+            Open the run
+          </AppLink>
         ) : (
           `Only ${firstName(row.owner_name)} can open its runs.`
         )}

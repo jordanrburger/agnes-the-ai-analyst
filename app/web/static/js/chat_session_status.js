@@ -68,6 +68,8 @@
    *  to `seenAt` (the `at` of the last status this reader looked at): an
    *  answer you already read leaves no tick behind. `cancelled` is never
    *  news — the reader is the one who cancelled it. */
+  const AVATAR_STATE = { running: "working", attention: "attention", done: "success", error: "error" };
+
   function deriveIndicator(status, seenAt) {
     if (!status || !status.state) return null;
     if (status.state === "running") return "running";
@@ -256,6 +258,11 @@
     if (session && session.status) record(chatId, session.status);
     const status = statusByChat.get(chatId) || null;
     const indicator = deriveIndicator(status, seen[chatId] || null);
+    const mark = li.querySelector(".agent-mark[data-agent-avatar-kind]");
+    if (mark) {
+      const face = AVATAR_STATE[indicator] || "idle";
+      if (mark.dataset.agentAvatarState !== face) mark.dataset.agentAvatarState = face;
+    }
     let dot = li.querySelector(".cloud-chat-list-status");
     if (!indicator) {
       if (dot) dot.remove();
@@ -273,6 +280,7 @@
       else li.appendChild(dot);
     }
     dot.dataset.state = indicator;
+    dot.classList.toggle("is-on-avatar", !!mark);
     dot.setAttribute("aria-label", INDICATOR_LABEL[indicator] || "");
     dot.title = INDICATOR_LABEL[indicator] || "";
     syncChatsBadge();

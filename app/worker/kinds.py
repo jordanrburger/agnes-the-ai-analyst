@@ -1497,6 +1497,18 @@ def _run_personal_agent_sweep(payload: dict) -> dict:
     return run_sweep_job(payload)
 
 
+def _run_agent_notify_sweep(payload: dict) -> dict:
+    from app.chat.agent_notify import run_sweep_job
+
+    return run_sweep_job(payload)
+
+
+def _run_agent_task_sweep(payload: dict) -> dict:
+    from src.agent_tasks.commands import run_sweep_job
+
+    return run_sweep_job(payload)
+
+
 def _run_personal_agent_digest(payload: dict, claim: ClaimContext) -> dict:
     from src.personal_agent.digest import run_digest_job
 
@@ -2695,6 +2707,24 @@ def register_all_kinds() -> None:
         JobKind(
             name="personal-agent-sweep",
             handler=_run_personal_agent_sweep,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            retry_in_seconds=None,
+        )
+    )
+    register_kind(
+        JobKind(
+            name="agent-notify-sweep",
+            handler=_run_agent_notify_sweep,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            retry_in_seconds=None,
+        )
+    )
+    register_kind(
+        JobKind(
+            name="agent-task-sweep",
+            handler=_run_agent_task_sweep,
             lane=LIGHT_LANE,
             lease_seconds=_DEFAULT_LIGHT_LEASE_S,
             retry_in_seconds=None,
