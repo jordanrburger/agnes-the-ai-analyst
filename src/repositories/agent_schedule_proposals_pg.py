@@ -31,6 +31,15 @@ def _decode(row: Any, now: datetime) -> dict[str, Any] | None:
     return out
 
 
+def agent_owned_on(conn: Any, agent_id: str, owner_user_id: str) -> bool:
+    row = (
+        conn.execute(sa.text("SELECT owner_user_id, deleted_at FROM agents WHERE id = :a"), {"a": agent_id})
+        .mappings()
+        .first()
+    )
+    return row is not None and row["deleted_at"] is None and str(row["owner_user_id"]) == str(owner_user_id)
+
+
 def agent_block_reason_on(conn: Any, agent_id: str, owner_user_id: str) -> str | None:
     row = (
         conn.execute(
@@ -121,6 +130,38 @@ class AgentScheduleProposalsPgRepository:
         assert decoded is not None
         return decoded
 
+    def purge_for_user(self, user_id: str) -> int:
+        if not user_id:
+            return 0
+        with self._engine.begin() as conn:
+            return (
+                conn.execute(
+                    sa.text("DELETE FROM agent_schedule_proposals WHERE owner_user_id = :u"), {"u": user_id}
+                ).rowcount
+                or 0
+            )
+
+    def delete_for_agent(self, agent_id: str) -> int:
+        with self._engine.begin() as conn:
+            return (
+                conn.execute(
+                    sa.text("DELETE FROM agent_schedule_proposals WHERE agent_id = :a"), {"a": agent_id}
+                ).rowcount
+                or 0
+            )
+
+    def purge_for_sessions(self, session_ids: list[str]) -> int:
+        if not session_ids:
+            return 0
+        with self._engine.begin() as conn:
+            return (
+                conn.execute(
+                    sa.text("DELETE FROM agent_schedule_proposals WHERE session_id = ANY(:ids)"),
+                    {"ids": list(session_ids)},
+                ).rowcount
+                or 0
+            )
+
     def get(self, id: str) -> dict[str, Any] | None:
         with self._engine.connect() as conn:
             row = (
@@ -177,6 +218,8 @@ class AgentScheduleProposalsPgRepository:
         with self._engine.begin() as conn:
             proposal = self._lock_owned(conn, id, owner_user_id, now)
             if proposal["status"] == "created":
+                if not agent_owned_on(conn, proposal["agent_id"], owner_user_id):
+                    raise ProposalRefusal("agent_not_found", 404)
                 return proposal, False
             if proposal["status"] == "declined":
                 raise ProposalRefusal("proposal_declined")

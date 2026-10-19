@@ -259,3 +259,24 @@ def test_a_draft_agent_and_a_taken_name_are_refused(world):
     assert agents_repo().get_by_id(world.agent_id)["status"] == "draft"
     draft = _propose(world, session, name="Another")
     assert draft.status_code == 409 and draft.json()["detail"]["code"] == "agent_is_draft"
+
+
+def test_a_former_owner_cannot_reread_a_created_schedule_and_erasure_removes_proposals(world):
+    import sqlalchemy as sa
+
+    from src.db_pg import get_engine
+    from src.repositories import agent_schedule_proposals_repo
+    from src.session_purge import purge_user
+
+    session = _live_turn(world)
+    proposal_id = _propose(world, session).json()["id"]
+    url = f"/api/v1/schedule-proposals/{proposal_id}/confirm"
+    assert world.client.post(url, headers=_auth(world.owner)).status_code == 200
+
+    with get_engine().begin() as conn:
+        conn.execute(sa.text("UPDATE agents SET owner_user_id = 'grantee1' WHERE id = :a"), {"a": world.agent_id})
+    former = world.client.post(url, headers=_auth(world.owner))
+    assert former.status_code == 404 and "schedule" not in former.json()
+
+    purge_user("owner1", OWNER, [])
+    assert agent_schedule_proposals_repo().get(proposal_id) is None

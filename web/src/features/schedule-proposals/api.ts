@@ -35,8 +35,8 @@ export function agentSchedulesPath(proposal: Pick<ScheduleProposal, 'agent_id' |
 
 const STATUS: Record<string, { label: string; color: 'green' | 'amber-inverse' | 'gray-inverse' }> =
   {
-    pending: { label: 'Waiting for you', color: 'amber-inverse' },
-    created: { label: 'Scheduled', color: 'green' },
+    pending: { label: 'Needs you', color: 'amber-inverse' },
+    created: { label: 'Created', color: 'green' },
     declined: { label: 'Declined', color: 'gray-inverse' },
     expired: { label: 'Expired', color: 'gray-inverse' },
   }

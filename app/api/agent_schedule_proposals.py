@@ -3,7 +3,6 @@ from __future__ import annotations
 import uuid
 from datetime import UTC, datetime, timedelta
 from typing import Any
-from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
@@ -97,7 +96,6 @@ class ScheduleProposalOut(BaseModel):
     expires_at: str
     decided_at: str | None = None
     next_runs: list[str] = []
-    next_runs_local: list[str] = []
     confirm_url: str | None = None
 
 
@@ -129,11 +127,6 @@ def _next_runs(row: dict[str, Any]) -> list[datetime]:
     return runs
 
 
-def _local_label(moment: datetime, timezone: str) -> str:
-    local = moment.astimezone(ZoneInfo(timezone))
-    return f"{local:%a} {local.day} {local:%b %Y}, {local:%H:%M}"
-
-
 def _view(row: dict[str, Any]) -> dict[str, Any]:
     upcoming = _next_runs(row)
     agent = agents_repo().get_by_id(row["agent_id"]) or {}
@@ -153,7 +146,6 @@ def _view(row: dict[str, Any]) -> dict[str, Any]:
         "expires_at": row["expires_at"].isoformat(),
         "decided_at": row["decided_at"].isoformat() if row["decided_at"] else None,
         "next_runs": [moment.isoformat() for moment in upcoming],
-        "next_runs_local": [_local_label(moment, row["timezone"]) for moment in upcoming],
         "confirm_url": confirm_link(row["id"]) if row["status"] == "pending" else None,
     }
 

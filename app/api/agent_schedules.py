@@ -10,9 +10,7 @@ Two surfaces, one router (``prefix="/api/v1/agents"``):
   ``app/api/agent_webhooks.py``): ``require_session_token`` rejects every
   PAT flavor (plain and agent PATs alike) — a schedule is a standing config
   an owner sets up once, not something an agent tool call should be able to
-  grant itself unattended runs through. An agent may only PROPOSE one
-  (``app/api/agent_schedule_proposals.py``); the schedule exists once its
-  owner confirms the proposal in a browser.
+  grant itself unattended runs through.
 - ``POST /run-due`` — the admin/scheduler-driven sweep. Modeled on
   ``POST /api/scripts/run-due`` (``app/api/scripts.py``): walk every
   enabled row (any owner), evaluate due-ness with

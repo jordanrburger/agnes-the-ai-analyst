@@ -303,13 +303,6 @@ class AgentSchedule(Base):
 
 
 class AgentScheduleProposal(Base):
-    """A recurring run an agent proposed in a live owner chat (``agent_schedule_proposals``).
-
-    Inert until the owner presses Create on the confirmation page: the row
-    records the exact terms (cadence, frozen time zone, prompt) and nothing
-    else. PG-only under the A3 ratchet
-    (``migrations/versions/0366_agent_schedule_proposals.py``)."""
-
     __tablename__ = "agent_schedule_proposals"
 
     id: Mapped[str] = mapped_column(String, primary_key=True)

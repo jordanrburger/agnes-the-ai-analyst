@@ -1,4 +1,4 @@
-import { AppLink, FactList, Note, Timestamp, type Fact } from '../../patterns'
+import { AppLink, dateTime, FactList, Note, Timestamp, type Fact } from '../../patterns'
 import { agentSchedulesPath, type ScheduleProposal } from './api'
 
 export function ProposalNotes({ row }: { row: ScheduleProposal }) {
@@ -21,21 +21,11 @@ export function ProposalNotes({ row }: { row: ScheduleProposal }) {
 }
 
 export function TermsSection({ row }: { row: ScheduleProposal }) {
-  return (
-    <>
-      <p>{row.schedule_label ?? row.schedule}</p>
-      {row.next_runs_local.length > 0 && (
-        <>
-          <p>Next runs</p>
-          <ul>
-            {row.next_runs_local.map((moment) => (
-              <li key={moment}>{moment}</li>
-            ))}
-          </ul>
-        </>
-      )}
-    </>
-  )
+  const facts: Fact[] = [{ label: 'Cadence', value: row.schedule_label ?? row.schedule }]
+  if (row.next_runs.length > 0) {
+    facts.push({ label: 'Next runs', value: row.next_runs.map((at) => dateTime(at)).join(' · ') })
+  }
+  return <FactList facts={facts} />
 }
 
 export function PromptSection({ row }: { row: ScheduleProposal }) {

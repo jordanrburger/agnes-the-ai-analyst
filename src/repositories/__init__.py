@@ -1760,7 +1760,6 @@ def agent_schedules_repo() -> Any:
 
 
 def agent_schedule_proposals_repo() -> Any:
-    """Recurring runs an agent proposed, inert until the owner confirms (PG-only)."""
     return _build("agent_schedule_proposals")
 
 
