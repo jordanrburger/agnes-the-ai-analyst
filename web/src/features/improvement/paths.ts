@@ -16,6 +16,10 @@ export function proposalPath(id: string): string {
   return `${IMPROVEMENT_PATH}/proposals/${encodeURIComponent(id)}`
 }
 
+export function userPath(id: string): string {
+  return `/admin/users/${encodeURIComponent(id)}`
+}
+
 export function itemPath(id: string): string {
   return `${ITEMS_PATH}/${encodeURIComponent(id)}`
 }
