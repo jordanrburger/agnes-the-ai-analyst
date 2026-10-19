@@ -3,7 +3,14 @@ import { Avatar, Button } from '@keboola/design'
 import { AppLink, DebouncedSearchInput, KindTile, type QuietRowActions } from '../../patterns'
 import { ResourceChip, type ResourceKind } from '../../patterns/ResourceChip'
 import { agentsState } from './AgentsUseIt'
-import { cardAttention, glyphOf, toneOf, type ColumnContext } from './columns'
+import {
+  cardAttention,
+  connectionLogo,
+  EntryMark,
+  glyphOf,
+  toneOf,
+  type ColumnContext,
+} from './columns'
 import { displayName, isOrganizationOwner } from './display'
 import { tabOfSection } from './state'
 import { isChild, isFolder, IN_STACK, type Entry, type ViewId } from './types'
@@ -362,11 +369,16 @@ export function LibraryHome({
                         <ResourceChip
                           kind={CHIP_KIND[c.view] ?? 'data'}
                           glyph={item.entry ? glyphOf(item.entry) : undefined}
+                          logo={item.entry ? connectionLogo(item.entry) : undefined}
                           name={item.name}
                           size="sm"
                           neutral
                           state={item.ready === false ? 'warning' : 'ok'}
-                          stateLabel={item.ready === false ? 'Sign in needed' : undefined}
+                          stateLabel={
+                            item.ready === false && item.entry
+                              ? cardAttention(item.entry) || undefined
+                              : undefined
+                          }
                           href={
                             item.entry
                               ? `/library?sel=${encodeURIComponent(item.entry.key)}`
@@ -428,7 +440,7 @@ export function LibraryHome({
                       : 'New to your team'
                   return (
                     <li key={entry.key} className="library-home__row">
-                      <KindTile kind={glyphOf(entry)} tone={toneOf(entry)} size={40} />
+                      <EntryMark entry={entry} size={40} />
                       <span className="library-home__row-main">
                         <span className="library-home__row-title">
                           <AppLink
@@ -468,7 +480,7 @@ export function LibraryHome({
               <ul className="library-home__rows">
                 {recent.map((entry) => (
                   <li key={entry.key} className="library-home__row">
-                    <KindTile kind={glyphOf(entry)} tone={toneOf(entry)} size={32} />
+                    <EntryMark entry={entry} size={32} />
                     <span className="library-home__row-main">
                       <span className="library-home__row-title">
                         <AppLink
