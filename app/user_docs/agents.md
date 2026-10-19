@@ -312,6 +312,9 @@ save, and the line next to **Save** says what saving will do.
   approval step, a group you add gets the agent when you save. Otherwise it
   waits for an admin to approve it, and the card shows it as waiting. Groups
   that already had the agent keep it meanwhile.
+- **Everyone already covers it.** Once an agent or template is shared with
+  everyone, a group request on it has nothing left to approve: it closes on its
+  own, without a decline, and the group no longer shows as waiting.
 - **You are told.** An approval lands in your Inbox under Updates. A decline
   waits in **Needs you**, one item per agent with the admin's reason, until you
   ask again or dismiss it. Email or chat follow where your instance has those

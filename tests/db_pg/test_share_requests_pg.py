@@ -251,6 +251,8 @@ def test_list_latest_per_group_returns_newest_request_and_scoped_dismissal(pg_en
 def test_close_covered_by_everyone_withdraws_only_group_requests_everyone_already_reaches(pg_engine_at_head):
     import sqlalchemy as sa
 
+    from src.repositories.share_requests_pg import COVERED_NOTE
+
     repo = _repo(pg_engine_at_head)
     _seed_group(pg_engine_at_head, "carrier", "Everyone")
     _seed_group(pg_engine_at_head, "fin", "Finance")
@@ -269,7 +271,7 @@ def test_close_covered_by_everyone_withdraws_only_group_requests_everyone_alread
 
     assert [r["id"] for r in closed] == [covered["id"]]
     assert repo.get(covered["id"])["status"] == "withdrawn"
-    assert repo.get(covered["id"])["note"] == "Closed automatically: already shared with everyone"
+    assert repo.get(covered["id"])["note"] == COVERED_NOTE
     assert repo.get(covered["id"])["decided_by"] is None
     assert repo.get(everyone["id"])["status"] == "pending"
     assert repo.get(elsewhere["id"])["status"] == "pending"

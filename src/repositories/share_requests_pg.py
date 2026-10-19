@@ -278,7 +278,6 @@ class ShareRequestsPgRepository:
         resource_type: str | None = None,
         resource_id: str | None = None,
     ) -> list[dict[str, Any]]:
-        """Withdraw pending group requests on resources that already reach everyone."""
         clauses = [
             "sr.status = 'pending'",
             "sr.resource_type IN ('agent', 'store_entity')",
