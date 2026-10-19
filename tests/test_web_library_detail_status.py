@@ -299,7 +299,7 @@ def test_a_source_managed_collection_names_its_source_on_the_page_and_the_index(
     assert plain.status_code == 200
     assert "SharePoint ·" not in plain.text
 
-    index = seeded_app["client"].get("/library", headers=_auth(seeded_app["admin_token"]))
+    index = seeded_app["client"].get("/_legacy/library", headers=_auth(seeded_app["admin_token"]))
     assert index.status_code == 200
     assert label in index.text
 

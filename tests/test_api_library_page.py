@@ -276,9 +276,31 @@ def test_facets_alias(seeded, monkeypatch):
 
 
 def test_legacy_mirror_serves_the_jinja_page(seeded):
-    r = seeded["client"].get("/library", headers=_auth(seeded["analyst_token"]))
+    r = seeded["client"].get("/_legacy/library", headers=_auth(seeded["analyst_token"]))
     assert r.status_code == 200
     assert "<html" in r.text.lower()
+
+
+@pytest.mark.parametrize(
+    ("switch", "query", "expected"),
+    [
+        (True, "section=skill", "/marketplace?section=skill"),
+        (True, "section=memory_domain", "/memory"),
+        (True, "scope=available", "/marketplace"),
+        (True, "section=files", None),
+        (False, "section=skill", None),
+    ],
+)
+def test_spa_request_redirect_reuses_the_named_destination_table(switch, query, expected, monkeypatch):
+    from starlette.requests import Request
+
+    from app.web.spa import REDIRECTS
+
+    monkeypatch.setattr("app.instance_config.get_named_browse_destinations_enabled", lambda: switch)
+    request = Request(
+        {"type": "http", "method": "GET", "path": "/library", "query_string": query.encode(), "headers": []}
+    )
+    assert REDIRECTS["library_named"](request, None) == expected
 
 
 def _agent(owner: str, name: str, scope: list[tuple[str, str]], **modes) -> str:

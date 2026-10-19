@@ -29,10 +29,10 @@ plugins on a separate Marketplace page instead, reached from the navigation.)
 Agent templates now live on the [Agents](/agents?from_template=1) page, in the New agent window.
 
 - Search by name or topic, or filter by kind.
-- Open **Filter** and choose **Not added yet** to see what you could add;
-  the **Agents use it** toggle shows only what you already use.
+- Open **Filter** and choose **Agents use it**: **Not added** shows what you
+  could add, **Added** and **Always on** what you already use.
 - Open a row to read what it does, its use cases and what it contains.
-- Use the row's **Add to my agents** button to put it in your stack. Removing
+- Use the row's **Add** button to put it in your stack. Removing
   it works the same way.
 
 Some plugins are marked required by your admins. Those are always in your

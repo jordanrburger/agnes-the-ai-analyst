@@ -15972,6 +15972,28 @@
       },
       "AuthorizeLoopbackRequest": {
         "properties": {
+          "code_challenge": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Code Challenge"
+          },
+          "code_challenge_method": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Code Challenge Method"
+          },
           "port": {
             "title": "Port",
             "type": "integer"
@@ -47394,7 +47416,7 @@
         "type": "object"
       },
       "MacosAppRelease": {
-        "description": "The macOS app this server can hand out, or why it cannot.",
+        "description": "The macOS app this server can hand out, or why it cannot.\n\nThe top-level `sha256`, `size`, `architectures`, `filename` and\n`download_path` describe the light package, which is what a CLI that\npredates `variants` downloads.",
         "properties": {
           "architectures": {
             "items": {
@@ -47427,7 +47449,7 @@
                 "type": "null"
               }
             ],
-            "description": "Same-origin path of this exact build; it answers 404 once the server runs another.",
+            "description": "Same-origin path of the light package; it answers 404 once the server runs another build.",
             "title": "Download Path"
           },
           "filename": {
@@ -47488,7 +47510,7 @@
                 "type": "null"
               }
             ],
-            "description": "Size of the zip in bytes.",
+            "description": "Size of the light zip in bytes.",
             "title": "Size"
           },
           "source_sha": {
@@ -47501,6 +47523,14 @@
               }
             ],
             "title": "Source Sha"
+          },
+          "variants": {
+            "description": "Every package of this build: Apple Silicon, Intel and light.",
+            "items": {
+              "$ref": "#/components/schemas/MacosAppVariant"
+            },
+            "title": "Variants",
+            "type": "array"
           },
           "version": {
             "anyOf": [
@@ -47518,6 +47548,62 @@
           "available"
         ],
         "title": "MacosAppRelease",
+        "type": "object"
+      },
+      "MacosAppVariant": {
+        "description": "One downloadable package of the macOS app.",
+        "properties": {
+          "architectures": {
+            "description": "The Macs this package is meant to run on.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Architectures",
+            "type": "array"
+          },
+          "bundled_cli": {
+            "title": "Bundled Cli",
+            "type": "boolean"
+          },
+          "download_path": {
+            "description": "Same-origin path of this exact package.",
+            "title": "Download Path",
+            "type": "string"
+          },
+          "filename": {
+            "title": "Filename",
+            "type": "string"
+          },
+          "id": {
+            "description": "`arm64` and `x86_64` carry the CLI for that Mac; `lite` carries none and uses the CLI the person installed.",
+            "enum": [
+              "arm64",
+              "x86_64",
+              "lite"
+            ],
+            "title": "Id",
+            "type": "string"
+          },
+          "sha256": {
+            "title": "Sha256",
+            "type": "string"
+          },
+          "size": {
+            "description": "Size of the zip in bytes.",
+            "title": "Size",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "architectures",
+          "bundled_cli",
+          "size",
+          "sha256",
+          "filename",
+          "download_path"
+        ],
+        "title": "MacosAppVariant",
         "type": "object"
       },
       "MagicLinkRequest": {
@@ -87301,6 +87387,17 @@
           "code": {
             "title": "Code",
             "type": "string"
+          },
+          "code_verifier": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Code Verifier"
           },
           "name": {
             "anyOf": [
@@ -142323,7 +142420,7 @@
     },
     "/api/desktop/macos/latest": {
       "get": {
-        "description": "Describe the macOS app this server ships: version, size, architectures,\nminimum macOS, SHA-256 and the digest-qualified download path.\n\n404 `desktop_app_download_disabled` while the `desktop_app_download` switch\nis off; `available: false` with a reason when this image carries no app.",
+        "description": "Describe the macOS app this server ships: version, minimum macOS and\nits packages (`variants`: Apple Silicon, Intel and light, each with size,\nSHA-256 and digest-qualified download path). The top-level size, SHA-256\nand path are the light package's, for CLIs that predate `variants`.\n\n404 `desktop_app_download_disabled` while the `desktop_app_download` switch\nis off; `available: false` with a reason when this image carries no app.",
         "operationId": "macos_latest_api_desktop_macos_latest_get",
         "parameters": [
           {
@@ -164979,6 +165076,22 @@
             }
           },
           {
+            "description": "`picker` returns only what an agent picker shows (id, slug, name, role, greeting, status, monogram, ownership) for the same owned-or-granted agents, without the card, counts, toolset or sharing detail. It always lists runnable agents.",
+            "in": "query",
+            "name": "view",
+            "required": false,
+            "schema": {
+              "default": "full",
+              "description": "`picker` returns only what an agent picker shows (id, slug, name, role, greeting, status, monogram, ownership) for the same owned-or-granted agents, without the card, counts, toolset or sharing detail. It always lists runnable agents.",
+              "enum": [
+                "full",
+                "picker"
+              ],
+              "title": "View",
+              "type": "string"
+            }
+          },
+          {
             "in": "header",
             "name": "authorization",
             "required": false,
@@ -181506,7 +181619,7 @@
     },
     "/cli/auth/exchange": {
       "post": {
-        "description": "Trade a single-use code for a real Personal Access Token.\n\nNo session required \u2014 the code itself is the bearer of authority, and it\nwas minted only after an authenticated browser confirmation.",
+        "description": "Trade a single-use code for a real Personal Access Token.\n\nNo session required \u2014 the code itself is the bearer of authority, and it\nwas minted only after an authenticated browser confirmation. A browser\nlogin code is redeemable only together with the PKCE ``code_verifier``\nwhose S256 challenge it was minted for; a setup code is redeemable only\nwithout one.",
         "operationId": "exchange_cli_auth_exchange_post",
         "requestBody": {
           "content": {
@@ -181598,7 +181711,7 @@
     },
     "/cli/auth/start": {
       "post": {
-        "description": "Mint a single-use code and return the CLI loopback URL that carries it.",
+        "description": "Mint a single-use code bound to a PKCE challenge and return the CLI loopback URL that carries it.",
         "operationId": "confirm_cli_auth_start_post",
         "parameters": [
           {
@@ -181999,7 +182112,7 @@
     },
     "/desktop/macos/{sha256}/{filename}": {
       "get": {
-        "description": "Download the macOS app zip named by `/api/desktop/macos/latest`.\n\nOnly the digest and file name of the build this server carries are served;\nany other digest answers 404 `desktop_app_build_not_found`, never a\ndifferent build.",
+        "description": "Download one macOS app zip named by `/api/desktop/macos/latest`.\n\nOnly a digest and file name pair of the build this server carries is\nserved (the legacy `Agnes-<version>-macOS.zip` name serves the light\npackage); any other pair answers 404 `desktop_app_build_not_found`, never\na different build.",
         "operationId": "macos_download_desktop_macos__sha256___filename__get",
         "parameters": [
           {

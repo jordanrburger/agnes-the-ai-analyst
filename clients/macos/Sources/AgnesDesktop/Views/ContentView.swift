@@ -92,7 +92,8 @@ struct ContentView: View {
       channel.onAuthenticationFailure = { error in account.handle(error) }
       coordinator.attach()
       await model.bootstrap()
-      await account.bootstrap(executable: model.executableURL)
+      await account.bootstrap(
+        executable: model.executableURL, unavailableMessage: model.cliUnavailableReason)
       // Spec 3.9: "the desktop refreshes … when the app becomes active
       // again (foreground)" — this first pass covers the app's own launch,
       // which is not itself a `didBecomeActiveNotification`.

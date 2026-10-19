@@ -192,12 +192,13 @@ _KNOWLEDGE_SCOPE_TYPES = {"data_package", "memory_domain", "collection"}
 def _missing_count(agent: dict[str, Any]) -> int:
     from app.api.agents_builder_shared import _classify_knowledge, _decode
     from src.repositories import agents_repo
+    from src.request_memo import memoized
 
     try:
         ids = [str(k) for k in (_decode(agent.get("knowledge"), []) or []) if str(k or "").strip()]
         ids += [
             str(r["item_id"])
-            for r in agents_repo().get_scope(str(agent["id"]))
+            for r in memoized(("agent_scope", str(agent["id"])), lambda: agents_repo().get_scope(str(agent["id"])))
             if r["item_type"] in _KNOWLEDGE_SCOPE_TYPES
         ]
         ids = list(dict.fromkeys(ids))
