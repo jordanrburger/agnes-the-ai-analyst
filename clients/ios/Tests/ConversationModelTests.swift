@@ -206,8 +206,11 @@ final class ConversationModelTests: XCTestCase {
     let cancelled = ChatHistoryMessage(
       id: "t4", role: "assistant", content: "", toolCalls: .array([.object(["cancelled": .bool(true)])]),
       createdAt: nil, contentTruncated: false)
-    var history = HistoryPage(messages: [timedOut, partial, early, cancelled], nextCursor: nil, agentPostSeq: nil)
-    history.parts = ["t1": [streamedText], "t2": [streamedText], "t3": [tool]]
+    let paused = row("t5", content: "Half an answer", reason: "turn_paused")
+    let pausedWithoutParts = row("t6", content: "Earlier half", reason: "turn_paused")
+    var history = HistoryPage(
+      messages: [timedOut, partial, early, cancelled, paused, pausedWithoutParts], nextCursor: nil, agentPostSeq: nil)
+    history.parts = ["t1": [streamedText], "t2": [streamedText], "t3": [tool], "t5": [streamedText]]
     let items = ConversationModel.items(from: history)
     XCTAssertEqual(
       items.map(\.text),
@@ -216,7 +219,10 @@ final class ConversationModelTests: XCTestCase {
         "Half an answer", PhoneText.interrupted,
         "Bash", PhoneText.interruptedBeforeWriting,
         PhoneText.stopped,
+        "Half an answer", PhoneText.turnPaused,
+        "Earlier half", PhoneText.turnPaused,
       ])
-    XCTAssertEqual(items.filter { $0.id.hasSuffix("-interrupted") }.map(\.kind), [.activity, .activity, .activity, .activity])
+    XCTAssertEqual(
+      items.filter { $0.id.hasSuffix("-interrupted") }.map(\.kind), Array(repeating: .activity, count: 6))
   }
 }

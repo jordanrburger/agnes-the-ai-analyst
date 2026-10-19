@@ -191,6 +191,8 @@ final class ConversationModel {
   enum Interruption: Equatable {
     case cancelled
     case interrupted(reason: String?)
+
+    static let paused = Interruption.interrupted(reason: "turn_paused")
   }
 
   static func items(from page: HistoryPage) -> [TranscriptItem] {
@@ -202,7 +204,7 @@ final class ConversationModel {
       }
       let interruption = interruption(of: message)
       if let parts = page.parts[message.id],
-        let turn = turnItems(message, parts: parts, interrupted: interruption != nil)
+        let turn = turnItems(message, parts: parts, contentIsAnswer: interruption == nil || interruption == .paused)
       {
         result += turn.items
         if let interruption {
@@ -235,6 +237,11 @@ final class ConversationModel {
   static func notice(for message: ChatHistoryMessage, interruption: Interruption, streamed: String)
     -> TranscriptItem
   {
+    if interruption == .paused {
+      return TranscriptItem(
+        id: "\(message.id)-interrupted", kind: .activity, role: "system", text: PhoneText.turnPaused,
+        isPersisted: true, createdAt: message.createdAt)
+    }
     let stored = message.content.trimmingCharacters(in: .whitespacesAndNewlines)
     let written = streamed.trimmingCharacters(in: .whitespacesAndNewlines)
     let text: String
@@ -251,7 +258,7 @@ final class ConversationModel {
       createdAt: message.createdAt)
   }
 
-  static func turnItems(_ message: ChatHistoryMessage, parts: [JSONValue], interrupted: Bool)
+  static func turnItems(_ message: ChatHistoryMessage, parts: [JSONValue], contentIsAnswer: Bool)
     -> (items: [TranscriptItem], streamed: String)?
   {
     let kinds = parts.compactMap { $0["type"]?.stringValue }
@@ -285,7 +292,7 @@ final class ConversationModel {
         continue
       }
     }
-    if streamed.isEmpty, !interrupted {
+    if streamed.isEmpty, contentIsAnswer {
       let item = TranscriptItem(historyMessage: message)
       if !item.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { result.append(item) }
     }

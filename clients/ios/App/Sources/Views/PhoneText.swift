@@ -36,6 +36,8 @@ enum PhoneText {
   static let working = "Working…"
   static let stopped = "Stopped"
   static let interrupted = "This answer was interrupted before it finished."
+  static let turnPaused =
+    "This answer was paused to prevent runaway spend: it was using an unusually large amount of AI in one go. Any background tasks it had started were stopped. Send \"continue\" to pick up where it left off."
   static let interruptedBeforeWriting = "This answer was interrupted before \(brand) wrote anything. Ask again to retry."
   static let messageNotConfirmed =
     "Your last message may not have been sent. Check the conversation, then send it again if it is missing."
