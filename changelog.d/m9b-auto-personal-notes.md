@@ -7,5 +7,5 @@
   other answer, an error or a timeout leaves it waiting. The next chat shows
   each saved note as **Remembered:** with **Undo** and **Edit**, one rolling
   Inbox item counts what was remembered and what waits, and
-  `/me/memories` marks the note **Added automatically**. Agent lessons still
+  `/me/memories` marks the note **Saved automatically**. Agent lessons still
   wait for their owner. See `/documentation/chat-memory`.

@@ -69,9 +69,9 @@ With **Save automatically** chosen, a note is saved on its own only when a separ
 
 You see what was saved for you in three places:
 
-- **At the start of your next chat**, above the message box, each note reads **Remembered:** followed by the note, with **Undo** to take it out of use and **Edit** to change the wording. The notes stay there until you send a message in a chat; starting a chat without memory hides them.
-- **In your [Inbox](/inbox)**, one item says how many things {{ brand }} remembered about you in the last week and how many notes are waiting for you, and opens your notes.
-- **On [What Agnes remembers about you](/me/memories)**, a note that was saved this way is marked **Added automatically**. A note you saved yourself from **Waiting for you** carries no mark.
+- **When you start your next chat**, the new chat lists each note as **Remembered:** followed by the note, with **Undo** to take it out of use and **Edit** to change the wording. The notes stay there until you send a message in a chat; starting a chat without memory hides them.
+- **In your [Inbox](/inbox)**, one item says how many notes {{ brand }} remembered about you in the last week and how many notes are waiting for you, and opens your notes.
+- **On [What Agnes remembers about you](/me/memories)**, a note that was saved this way is marked **Saved automatically**. A note you saved yourself from **Waiting for you** carries no mark.
 
 ## Start a conversation without memory
 

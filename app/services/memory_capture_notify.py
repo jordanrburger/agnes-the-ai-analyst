@@ -17,10 +17,6 @@ def memory_capture_event_key(user_id: str) -> str:
     return f"{MEMORY_CAPTURE_KIND}:{user_id}"
 
 
-def _things(count: int) -> str:
-    return f"{count} thing" if count == 1 else f"{count} things"
-
-
 def _notes(count: int) -> str:
     return f"{count} note" if count == 1 else f"{count} notes"
 
@@ -45,7 +41,7 @@ def _payload(user_id: str, remembered: int, waiting: int) -> dict[str, Any] | No
     if remembered:
         from app.instance_config import get_instance_brand_short
 
-        title = f"{get_instance_brand_short()} remembered {_things(remembered)} about you"
+        title = f"{get_instance_brand_short()} remembered {_notes(remembered)} about you"
         body = row_body("Undo or edit any of them", f"{waiting} more waiting for you" if waiting else None)
     elif waiting:
         title = f"{_notes(waiting)} about you {'is' if waiting == 1 else 'are'} waiting for you"

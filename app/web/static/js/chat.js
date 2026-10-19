@@ -4244,7 +4244,7 @@ function _showAutoNoted() {
     _userNoteLine(
       "cloud-chat-memory-hint",
       notes.length === 1
-        ? "Saved automatically from your recent conversations:"
+        ? "1 note saved automatically from your recent conversations:"
         : `${notes.length} notes saved automatically from your recent conversations:`,
     ),
   );

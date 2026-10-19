@@ -131,7 +131,7 @@ def test_routing_writes_each_personal_signal_once_defers_on_a_full_notebook_and_
         assert by_content[waiting]["auto_applied_at"] is None
     inbox = notifications_inbox_repo().list_for_user("u1")
     assert [(item["kind"], item["read_at"]) for item in inbox] == [("memory_capture", None)]
-    assert "remembered 1 thing about you" in inbox[0]["title"]
+    assert "remembered 1 note about you" in inbox[0]["title"]
 
     set_personal_mode("u1", "off")
     _store("t4", "The user prefers figures in thousands of euros.")
