@@ -1,5 +1,7 @@
 import json
 
+import pytest
+
 from scripts.ci.postmerge_bisect import (
     bisect_first_bad,
     failing_twice,
@@ -10,7 +12,9 @@ from scripts.ci.postmerge_bisect import (
     read_quarantine,
     recorded_pass,
     run_covers_full_suite,
+    should_report_bisect,
     split_flaky,
+    transition,
 )
 
 HISTORY = [f"c{i}" for i in range(8)]
@@ -141,3 +145,24 @@ def test_a_sibling_with_a_longer_id_is_not_evidence_that_a_skipped_test_passed()
     output = "tests/test_a.py::test_one SKIPPED (no browser)\ntests/test_a.py::test_one_more PASSED [ 50%]\n"
     assert not recorded_pass(output, "tests/test_a.py::test_one")
     assert recorded_pass(output, "tests/test_a.py::test_one_more")
+
+
+@pytest.mark.parametrize(
+    ("previous", "current", "expected"),
+    [
+        ("green", "red", "turned_red"),
+        ("unknown", "red", "turned_red"),
+        ("red", "red", None),
+        ("red", "green", "recovered"),
+        ("green", "green", None),
+        ("unknown", "green", None),
+    ],
+)
+def test_slack_is_told_only_when_the_state_of_main_changes(previous, current, expected):
+    assert transition(previous, current) == expected
+
+
+def test_a_still_red_main_reports_the_bisect_again_only_for_a_new_culprit():
+    assert not should_report_bisect({"reported": ["abc12345"]}, ["abc12345"])
+    assert should_report_bisect({"reported": ["abc12345"]}, ["def67890"])
+    assert should_report_bisect({"reported": []}, ["none"])

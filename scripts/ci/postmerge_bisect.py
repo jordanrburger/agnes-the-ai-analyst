@@ -8,6 +8,7 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
 import time
 import uuid
 from collections.abc import Callable, Iterable, Sequence
@@ -15,15 +16,22 @@ from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 
+from scripts.rc.slack_message import escape, link, message
+from scripts.rc.slack_message import field as slack_field
+
 DESCRIPTION = (
     "Post-merge safety net: skip a head the full suite already passed on, find the commit that broke "
-    "main by bisecting only the failing tests, and open a revert PR and an issue for it."
+    "main by bisecting only the failing tests, open a revert PR for it and tell Slack when the state of main changes."
 )
 REPO_ROOT = Path(__file__).resolve().parents[2]
 CI_WORKFLOW = "ci.yml"
 DEFAULT_OWNER = "jhvlk-keb"
 QUARANTINE_FILE = "tests/quarantine.json"
-ISSUE_TITLE = "[post-merge] main red"
+STATE_ARTIFACT = "postmerge-state"
+STATE_RED = "red"
+STATE_GREEN = "green"
+STATE_UNKNOWN = "unknown"
+NO_CULPRIT_KEY = "none"
 REVERT_BRANCH_PREFIX = "revert/"
 LOOKBACK_COMMITS = 120
 MAX_BISECT_TESTS = 40
@@ -220,11 +228,171 @@ class Github:
         return None
 
 
+def read_previous_state(repo: str) -> dict:
+    unknown = {"state": STATE_UNKNOWN, "reported": []}
+    try:
+        listing = _gh_json("api", f"repos/{repo}/actions/artifacts?name={STATE_ARTIFACT}&per_page=10") or {}
+        live = [a for a in listing.get("artifacts", []) if not a.get("expired")]
+        if not live:
+            return unknown
+        with tempfile.TemporaryDirectory() as target:
+            _sh(
+                "gh",
+                "run",
+                "download",
+                str(live[0]["workflow_run"]["id"]),
+                "--repo",
+                repo,
+                "-n",
+                STATE_ARTIFACT,
+                "-D",
+                target,
+            )
+            loaded = json.loads((Path(target) / "state.json").read_text(encoding="utf-8"))
+    except (subprocess.CalledProcessError, RuntimeError, OSError, KeyError, ValueError):
+        return unknown
+    state = loaded.get("state")
+    return {
+        "state": state if state in (STATE_RED, STATE_GREEN) else STATE_UNKNOWN,
+        "reported": loaded.get("reported", []),
+    }
+
+
+def transition(previous: str, current: str) -> str | None:
+    if current == STATE_RED and previous != STATE_RED:
+        return "turned_red"
+    if current == STATE_GREEN and previous == STATE_RED:
+        return "recovered"
+    return None
+
+
+def reported_keys(result: dict) -> list[str]:
+    return sorted({c["short"] for c in result["culprits"]}) or [NO_CULPRIT_KEY]
+
+
+def should_report_bisect(previous: dict, current_keys: list[str]) -> bool:
+    return sorted(previous.get("reported", [])) != sorted(current_keys)
+
+
+def write_state(path: str, state: str, head: str, run_id: str, reported: list[str]) -> None:
+    Path(path).write_text(
+        json.dumps({"state": state, "head": head, "run": run_id, "reported": reported}), encoding="utf-8"
+    )
+
+
+def _title(text: str, dry_run: bool) -> str:
+    return f"[dry-run] {text}" if dry_run else text
+
+
+def _mode_field(dry_run: bool) -> list[str]:
+    return [slack_field("Mode", "dry-run: nothing was opened, this is what live mode would do")] if dry_run else []
+
+
+def _head_fields(repo: str, sha: str, run_url: str, state: str, dry_run: bool) -> list[str]:
+    commit = link(f"https://github.com/{repo}/commit/{sha}", sha[:10])
+    return [
+        slack_field("Main", state),
+        slack_field("Commit", commit),
+        slack_field("Run", link(run_url, "full suite run")),
+        *_mode_field(dry_run),
+    ]
+
+
+def red_payload(repo: str, result: dict, *, colour: str, max_tests: int, dry_run: bool) -> dict:
+    sha = result["bad_sha"]
+    sections = []
+    confirmed = result["confirmed"]
+    if confirmed:
+        listed = "\n".join(f"• `{escape(t)}`" for t in confirmed[:max_tests])
+        if len(confirmed) > max_tests:
+            listed += f"\n• and {len(confirmed) - max_tests} more"
+        sections.append(slack_field(f"Failing tests, red again on a re-run ({len(confirmed)})", listed))
+    if result["flaky"]:
+        listed = "\n".join(f"• `{escape(t)}`" for t in result["flaky"][:max_tests])
+        if len(result["flaky"]) > max_tests:
+            listed += f"\n• and {len(result['flaky']) - max_tests} more"
+        sections.append(slack_field(f"Flaky, passed on the re-run ({len(result['flaky'])})", listed))
+    if result["unattributed_jobs"]:
+        sections.append(
+            slack_field("Jobs that failed without a failing test", escape(", ".join(result["unattributed_jobs"])))
+        )
+    if not sections:
+        sections.append(slack_field("Failing tests", "none could be read from the logs. Read the run."))
+    return message(
+        _title(f"main turned red ({sha[:10]})", dry_run),
+        sections,
+        colour=colour,
+        fields=_head_fields(repo, sha, result["run_url"], "red", dry_run),
+    )
+
+
+def bisect_payload(repo: str, result: dict, outcomes: dict[str, str], *, colour: str, dry_run: bool) -> dict:
+    sha = result["bad_sha"]
+    sections = []
+    for culprit in result["culprits"]:
+        commit = link(f"https://github.com/{repo}/commit/{culprit['sha']}", culprit["short"])
+        pull = (
+            f" {link(f'https://github.com/{repo}/pull/{culprit["pr"]}', '#' + str(culprit['pr']))}"
+            if culprit["pr"]
+            else ""
+        )
+        outcome = outcomes.get(culprit["short"], "")
+        outcome_text = link(outcome, "revert PR") if outcome.startswith("https://") else escape(outcome)
+        tests = "\n".join(f"• `{escape(t)}`" for t in culprit["tests"][:10])
+        sections.append(
+            slack_field(
+                "Culprit",
+                f"{commit}{pull}: {escape(culprit['subject'])}\nBisected over {culprit['range']} commits\n"
+                f"Revert: {outcome_text}\n{tests}",
+            )
+        )
+    reasons = [escape(item["test"]) + ": " + escape(item["reason"]) for item in result["unresolved"]]
+    if result["note"]:
+        reasons.insert(0, escape(result["note"]))
+    if not result["culprits"] and not reasons:
+        reasons.append("no failing test stayed red on the re-run, so there is nothing to bisect")
+    if reasons and not result["culprits"]:
+        sections.append(slack_field("No revert PR opened", "\n".join(f"• {r}" for r in reasons)))
+    elif reasons:
+        sections.append(slack_field("Also", "\n".join(f"• {r}" for r in reasons)))
+    return message(
+        _title(f"main bisect result ({sha[:10]})", dry_run),
+        sections,
+        colour=colour,
+        fields=_head_fields(repo, sha, result["run_url"], "red", dry_run),
+    )
+
+
+def green_payload(repo: str, sha: str, run_url: str, *, colour: str, dry_run: bool) -> dict:
+    return message(
+        _title(f"main is green again ({sha[:10]})", dry_run),
+        [],
+        colour=colour,
+        fields=_head_fields(repo, sha, run_url, "green again", dry_run),
+    )
+
+
+def write_payloads(directory: str, payloads: list[dict]) -> None:
+    target = Path(directory)
+    target.mkdir(parents=True, exist_ok=True)
+    for index, payload in enumerate(payloads, start=1):
+        (target / f"slack-{index}.json").write_text(json.dumps(payload), encoding="utf-8")
+
+
 def cmd_resolve(args: argparse.Namespace) -> int:
     sizes = expected_matrix_sizes((REPO_ROOT / ".github/workflows" / CI_WORKFLOW).read_text(encoding="utf-8"))
     sha = _sh("git", "rev-parse", "HEAD").stdout.strip()
     green_run = Github(args.repo).full_suiterecorded_pass(sha, sizes)
-    _output({"sha": sha, "already_green": "true" if green_run else "false", "green_run": green_run or ""})
+    previous = read_previous_state(args.repo)
+    _output(
+        {
+            "sha": sha,
+            "already_green": "true" if green_run else "false",
+            "green_run": green_run or "",
+            "previous_state": previous["state"],
+            "previous_reported": json.dumps(previous["reported"]),
+        }
+    )
     return 0
 
 
@@ -500,7 +668,7 @@ def open_revert(repo: str, owner: str, culprit: dict, result: dict, dry_run: boo
         "🤖 Generated with [Claude Code](https://claude.com/claude-code)"
     )
     if dry_run:
-        return f"dry run: would open {branch} reverting {culprit['short']} for {owner}"
+        return f"dry-run: would open revert PR {branch} reverting {culprit['short']}, assigned to {owner}"
     _sh("git", "config", "user.name", "github-actions[bot]")
     _sh("git", "config", "user.email", "41898282+github-actions[bot]@users.noreply.github.com")
     _sh("git", "checkout", "-B", branch, "origin/main")
@@ -532,28 +700,6 @@ def open_revert(repo: str, owner: str, culprit: dict, result: dict, dry_run: boo
     return created
 
 
-def find_open_issue(repo: str) -> int | None:
-    issues = (
-        _gh_json(
-            "issue",
-            "list",
-            "--repo",
-            repo,
-            "--state",
-            "open",
-            "--search",
-            f'"{ISSUE_TITLE}" in:title',
-            "--json",
-            "number,title",
-        )
-        or []
-    )
-    for issue in issues:
-        if issue["title"] == ISSUE_TITLE:
-            return issue["number"]
-    return None
-
-
 def cmd_act(args: argparse.Namespace) -> int:
     args.owner = args.owner or quarantine_owner(REPO_ROOT / QUARANTINE_FILE)
     result_path = Path(args.result)
@@ -568,60 +714,40 @@ def cmd_act(args: argparse.Namespace) -> int:
     if summary_file:
         with open(summary_file, "a", encoding="utf-8") as handle:
             handle.write(summary + "\n")
-    outcomes = []
+    outcomes: dict[str, str] = {}
     for culprit in result["culprits"]:
         try:
             outcome = open_revert(args.repo, args.owner, culprit, result, args.dry_run)
         except (subprocess.CalledProcessError, RuntimeError, OSError) as error:
             outcome = f"failed: {error}"
-        outcomes.append(f"{culprit['short']}: {outcome}")
+        outcomes[culprit["short"]] = outcome
     if outcomes:
-        summary += "\n\nRevert PRs:\n" + "\n".join(f"- {o}" for o in outcomes)
-        print("\n".join(outcomes))
-    if args.dry_run:
-        return 0
-    number = find_open_issue(args.repo)
-    if number is None:
-        _sh(
-            "gh",
-            "issue",
-            "create",
-            "--repo",
-            args.repo,
-            "--title",
-            ISSUE_TITLE,
-            "--body",
-            summary,
-            "--assignee",
-            args.owner,
-        )
-    else:
-        _sh("gh", "issue", "comment", str(number), "--repo", args.repo, "--body", summary)
+        print("\n".join(f"{short}: {outcome}" for short, outcome in outcomes.items()))
+    previous = {"state": args.previous_state, "reported": json.loads(args.previous_reported)}
+    keys = reported_keys(result)
+    payloads = []
+    if transition(previous["state"], STATE_RED):
+        payloads.append(red_payload(args.repo, result, colour=args.red, max_tests=args.max_tests, dry_run=args.dry_run))
+    if transition(previous["state"], STATE_RED) or should_report_bisect(previous, keys):
+        payloads.append(bisect_payload(args.repo, result, outcomes, colour=args.red, dry_run=args.dry_run))
+    write_payloads(args.slack_dir, payloads)
+    write_state(args.state_out, STATE_RED, args.bad, args.run_id, keys)
     return 0
 
 
 def cmd_green(args: argparse.Namespace) -> int:
-    if args.dry_run:
-        print(f"dry run: would close the '{ISSUE_TITLE}' issue if one is open; main is green at {args.sha[:8]}")
-        return 0
     head = _gh_json("api", f"repos/{args.repo}/commits/main")["sha"]
     if head != args.sha:
         sizes = expected_matrix_sizes((REPO_ROOT / ".github/workflows" / CI_WORKFLOW).read_text(encoding="utf-8"))
         if not Github(args.repo).full_suiterecorded_pass(head, sizes):
             print(f"main moved to {head[:8]} after {args.sha[:8]} was tested; the next run decides")
+            write_payloads(args.slack_dir, [])
             return 0
-    number = find_open_issue(args.repo)
-    if number is not None:
-        _sh(
-            "gh",
-            "issue",
-            "close",
-            str(number),
-            "--repo",
-            args.repo,
-            "--comment",
-            f"The full suite is green on main at {args.sha[:8]} ({args.run_url}).",
-        )
+    payloads = []
+    if transition(args.previous_state, STATE_GREEN):
+        payloads.append(green_payload(args.repo, args.sha, args.run_url, colour=args.green, dry_run=args.dry_run))
+    write_payloads(args.slack_dir, payloads)
+    write_state(args.state_out, STATE_GREEN, args.sha, args.run_id, [])
     return 0
 
 
@@ -690,12 +816,24 @@ def build_parser() -> argparse.ArgumentParser:
     act.add_argument("--owner", default="")
     act.add_argument("--bad", required=True)
     act.add_argument("--run-url", default="")
+    act.add_argument("--run-id", required=True)
+    act.add_argument("--previous-state", choices=[STATE_RED, STATE_GREEN, STATE_UNKNOWN], required=True)
+    act.add_argument("--previous-reported", default="[]")
+    act.add_argument("--slack-dir", required=True)
+    act.add_argument("--state-out", required=True)
+    act.add_argument("--red", required=True, help="attachment colour of a red main, #RRGGBB")
+    act.add_argument("--max-tests", type=int, required=True)
     act.add_argument("--dry-run", action="store_true")
     act.set_defaults(func=cmd_act)
     green = sub.add_parser("green")
     green.add_argument("--repo", required=True)
     green.add_argument("--sha", required=True)
     green.add_argument("--run-url", default="")
+    green.add_argument("--run-id", required=True)
+    green.add_argument("--previous-state", choices=[STATE_RED, STATE_GREEN, STATE_UNKNOWN], required=True)
+    green.add_argument("--slack-dir", required=True)
+    green.add_argument("--state-out", required=True)
+    green.add_argument("--green", required=True, help="attachment colour of a recovered main, #RRGGBB")
     green.add_argument("--dry-run", action="store_true")
     green.set_defaults(func=cmd_green)
     return parser

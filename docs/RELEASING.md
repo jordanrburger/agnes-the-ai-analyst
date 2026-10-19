@@ -405,14 +405,31 @@ on a red result a triage job (`scripts/ci/postmerge_bisect.py`):
    good commit has no culprit in range and is reported as such.
 
 The last job then opens a revert PR (`revert/<pr>-<short sha>`, `git revert -m 1`)
-reviewed by and assigned to the owner, mentioning the culprit PR's author, and
-opens or updates the single issue `[post-merge] main red`; a later green run
-closes it. Nothing is merged automatically, at most 4 revert PRs open per day,
-and a release-cut PR is never reverted by the bot.
+reviewed by and assigned to the owner, mentioning the culprit PR's author.
+Nothing is merged automatically, at most 4 revert PRs open per day, and a
+release-cut PR is never reverted by the bot.
+
+Slack, not an issue, carries the news, through the `CI_NIGHTLY_SLACK_WEBHOOK`
+secret (the nightly run's webhook), and only when the state of `main` changes:
+a message when `main` turned red (failing tests, the ones that passed on the
+re-run named as flaky, link to the run); a bisect result (culprit merge and PR
+with the revert PR link, or why none was opened: cap reached, release cut,
+revert does not apply, no culprit in range, more than 40 failures meaning an
+infrastructure break), repeated on a red `main` only when the culprit differs;
+a message when `main` is green again. A green head after a green head, and a
+skip because the head already has a full green run, post nothing unless they
+turn a red state green. A dry run sends the same messages prefixed `[dry-run]`
+and open nothing.
+
+The previous state is the artifact `postmerge-state` (`state.json`: state, head,
+run, reported culprits; 7 days retention) that every run uploads; the next run
+reads the newest unexpired one. No artifact counts as unknown: treated as not
+red, so a red head still posts the first message.
 
 Configuration is repository variables, not code: `POSTMERGE_OWNER` (default:
-`default_owner` of `tests/quarantine.json`, else `jhvlk-keb`) is the one owner value; `POSTMERGE_LIVE=true` turns scheduled runs
-from dry run (print only, in the job summary) to live. A manual dispatch has its
+`default_owner` of `tests/quarantine.json`, else `jhvlk-keb`) is the revert PR's
+assignee and reviewer; `POSTMERGE_LIVE=true` turns scheduled runs
+from dry run to live. A manual dispatch has its
 own `dry_run` input, true by default. A PR opened with `GITHUB_TOKEN` does not
 start `pull_request` CI; set the secret `POSTMERGE_BOT_TOKEN` (a fine-grained
 token or app token with contents and pull-requests write) and the job uses it

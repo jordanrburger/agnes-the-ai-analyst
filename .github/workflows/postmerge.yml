@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       dry_run:
-        description: "Print what would be opened instead of opening revert PRs and issues"
+        description: "Send the Slack messages marked as dry-run and open no revert PR"
         type: boolean
         default: true
       force:
@@ -23,6 +23,10 @@ concurrency:
 
 env:
   OWNER: ${{ vars.POSTMERGE_OWNER }}
+  POSTMERGE_SLACK_GREEN: "#2EB67D"
+  POSTMERGE_SLACK_RED: "#E01E5A"
+  POSTMERGE_SLACK_MAX_TESTS: "40"
+  POSTMERGE_SLACK_TIMEOUT_S: "30"
   DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && format('{0}', inputs.dry_run) || (vars.POSTMERGE_LIVE == 'true' && 'false' || 'true') }}
 
 jobs:
@@ -36,6 +40,8 @@ jobs:
       sha: ${{ steps.head.outputs.sha }}
       already_green: ${{ steps.head.outputs.already_green }}
       green_run: ${{ steps.head.outputs.green_run }}
+      previous_state: ${{ steps.head.outputs.previous_state }}
+      previous_reported: ${{ steps.head.outputs.previous_reported }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -123,14 +129,13 @@ jobs:
           retention-days: 14
 
   act:
-    needs: [suite, triage]
+    needs: [resolve, suite, triage]
     if: always() && needs.suite.result == 'success' && needs.suite.outputs.conclusion != 'success' && needs.suite.outputs.conclusion != 'cancelled'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
       contents: write
       pull-requests: write
-      issues: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -144,15 +149,41 @@ jobs:
           name: postmerge-result
           path: ${{ runner.temp }}/result
 
-      - name: Open the revert PR and the issue, or print them in a dry run
+      - name: Open the revert PR and write the Slack messages, or print them in a dry run
         env:
           GH_TOKEN: ${{ secrets.POSTMERGE_BOT_TOKEN || github.token }}
           BAD: ${{ needs.suite.outputs.run_sha }}
           RUN_URL: ${{ needs.suite.outputs.run_url }}
+          RUN_ID: ${{ needs.suite.outputs.run_id }}
+          PREVIOUS_STATE: ${{ needs.resolve.outputs.previous_state }}
+          PREVIOUS_REPORTED: ${{ needs.resolve.outputs.previous_reported }}
         run: |
           dry=()
           if [ "$DRY_RUN" = true ]; then dry=(--dry-run); fi
-          python3 -m scripts.ci.postmerge_bisect act --repo "$GITHUB_REPOSITORY" --owner "$OWNER" --result "$RUNNER_TEMP/result/result.json" --bad "$BAD" --run-url "$RUN_URL" "${dry[@]}"
+          python3 -m scripts.ci.postmerge_bisect act --repo "$GITHUB_REPOSITORY" --owner "$OWNER" --result "$RUNNER_TEMP/result/result.json" --bad "$BAD" --run-url "$RUN_URL" --run-id "$RUN_ID" --previous-state "$PREVIOUS_STATE" --previous-reported "$PREVIOUS_REPORTED" --slack-dir "$RUNNER_TEMP/slack" --state-out "$RUNNER_TEMP/state/state.json" --red "$POSTMERGE_SLACK_RED" --max-tests "$POSTMERGE_SLACK_MAX_TESTS" "${dry[@]}"
+
+      - name: Check the messages for secrets
+        run: |
+          shopt -s nullglob
+          for payload in "$RUNNER_TEMP"/slack/slack-*.json; do python3 scripts/rc/scan_secrets.py "$payload"; done
+
+      - name: Send the messages to Slack
+        env:
+          CI_NIGHTLY_SLACK_WEBHOOK: ${{ secrets.CI_NIGHTLY_SLACK_WEBHOOK }}
+        run: |
+          shopt -s nullglob
+          for payload in "$RUNNER_TEMP"/slack/slack-*.json; do
+            python3 scripts/rc/slack_message.py --payload "$payload" --webhook-env CI_NIGHTLY_SLACK_WEBHOOK --timeout-s "$POSTMERGE_SLACK_TIMEOUT_S"
+          done
+
+      - name: Keep the state for the next run
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: postmerge-state
+          path: ${{ runner.temp }}/state/state.json
+          if-no-files-found: ignore
+          retention-days: 7
 
   recovered:
     needs: [resolve, suite]
@@ -161,19 +192,43 @@ jobs:
     timeout-minutes: 10
     permissions:
       contents: read
-      issues: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: main
           persist-credentials: false
 
-      - name: Close the post-merge issue when main is green
+      - name: Write the Slack message when main recovered
         env:
-          GH_TOKEN: ${{ secrets.POSTMERGE_BOT_TOKEN || github.token }}
+          GH_TOKEN: ${{ github.token }}
           SHA: ${{ needs.suite.outputs.run_sha || needs.resolve.outputs.sha }}
           RUN_URL: ${{ needs.suite.outputs.run_url || needs.resolve.outputs.green_run }}
+          RUN_ID: ${{ needs.suite.outputs.run_id || github.run_id }}
+          PREVIOUS_STATE: ${{ needs.resolve.outputs.previous_state }}
         run: |
           dry=()
           if [ "$DRY_RUN" = true ]; then dry=(--dry-run); fi
-          python3 -m scripts.ci.postmerge_bisect green --repo "$GITHUB_REPOSITORY" --sha "$SHA" --run-url "$RUN_URL" "${dry[@]}"
+          python3 -m scripts.ci.postmerge_bisect green --repo "$GITHUB_REPOSITORY" --sha "$SHA" --run-url "$RUN_URL" --run-id "$RUN_ID" --previous-state "$PREVIOUS_STATE" --slack-dir "$RUNNER_TEMP/slack" --state-out "$RUNNER_TEMP/state/state.json" --green "$POSTMERGE_SLACK_GREEN" "${dry[@]}"
+
+      - name: Check the messages for secrets
+        run: |
+          shopt -s nullglob
+          for payload in "$RUNNER_TEMP"/slack/slack-*.json; do python3 scripts/rc/scan_secrets.py "$payload"; done
+
+      - name: Send the messages to Slack
+        env:
+          CI_NIGHTLY_SLACK_WEBHOOK: ${{ secrets.CI_NIGHTLY_SLACK_WEBHOOK }}
+        run: |
+          shopt -s nullglob
+          for payload in "$RUNNER_TEMP"/slack/slack-*.json; do
+            python3 scripts/rc/slack_message.py --payload "$payload" --webhook-env CI_NIGHTLY_SLACK_WEBHOOK --timeout-s "$POSTMERGE_SLACK_TIMEOUT_S"
+          done
+
+      - name: Keep the state for the next run
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: postmerge-state
+          path: ${{ runner.temp }}/state/state.json
+          if-no-files-found: ignore
+          retention-days: 7
