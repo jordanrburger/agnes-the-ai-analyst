@@ -59,14 +59,6 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.agent-conv-switch__count {
-  color: var(--ds-text-muted);
-  white-space: nowrap;
-}
-.agent-conv-switch__count::before {
-  content: '·';
-  margin-right: 4px;
-}
 .agent-conv-menu__unread {
   font-weight: 600;
 }
@@ -92,5 +84,11 @@
 @media (max-width: 640px) {
   .agent-conv-header__earlier {
     display: none;
+  }
+  .agent-conv-header__sub .agent-conv-header__line {
+    display: none;
+  }
+  .agent-conv-switch {
+    max-width: 100%;
   }
 }

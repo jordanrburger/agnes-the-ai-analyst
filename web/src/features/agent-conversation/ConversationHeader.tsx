@@ -38,8 +38,8 @@ function topicLimitWords(err: unknown): string {
       : undefined
   if (detail?.code === 'topic_limit_reached')
     return detail.limit
-      ? `You already have ${detail.limit} open topics with this agent. Mark one done to start another.`
-      : 'You already have the most open topics allowed with this agent. Mark one done to start another.'
+      ? `You already have ${detail.limit} open topics with this agent. Mark one done to open another.`
+      : 'You already have the most open topics allowed with this agent. Mark one done to open another.'
   return 'The topic could not be started. Try again.'
 }
 
@@ -74,24 +74,25 @@ function Switcher({
   onTopicsChanged,
 }: {
   detail: ConversationDetail
-  topics: TopicItem[] | null
+  topics: TopicItem[] | null | undefined
   history: ConversationListItem[]
   onTopicsChanged: () => void
 }) {
   const topic = detail.topic
   const open = (topics ?? []).filter((t) => !t.closed_at)
   const earlier = history.filter((item) => !item.live)
-  const label = topic ? topic.title : detail.readOnly ? 'Earlier chat' : 'Main conversation'
+  const label = topic
+    ? topic.closed
+      ? `${topic.title} · Done`
+      : topic.title
+    : detail.readOnly
+      ? 'Earlier chat'
+      : 'Main conversation'
   return (
     <DropdownMenu>
       <DropdownMenu.Trigger asChild>
         <Button type="button" variant="invisible" size="small" className="agent-conv-switch">
           <span className="agent-conv-switch__label">{label}</span>
-          {topics && open.length > 0 && !topic ? (
-            <span className="agent-conv-switch__count">
-              {open.length === 1 ? '1 topic' : `${open.length} topics`}
-            </span>
-          ) : null}
           <ChevronDownIcon aria-hidden size={14} />
         </Button>
       </DropdownMenu.Trigger>
@@ -112,6 +113,14 @@ function Switcher({
             </span>
           </DropdownMenu.Item>
         ))}
+        {topic?.closed ? (
+          <DropdownMenu.Item onSelect={() => undefined}>
+            <span className="agent-conv-menu__row">
+              {`${topic.title} · Done`}
+              <CheckIcon aria-hidden size={14} />
+            </span>
+          </DropdownMenu.Item>
+        ) : null}
         {topics ? (
           <DropdownMenu.Item onSelect={() => void startTopic(detail.agentId, onTopicsChanged)}>
             New topic…
@@ -210,12 +219,24 @@ export function ConversationHeader({
   const withTopics = topicsEnabled()
   const queryClient = useQueryClient()
   const topicsQuery = useQuery({
-    queryKey: [TOPICS_KEY, detail.agentId, detail.sessionId, detail.topic?.closed ?? null],
+    queryKey: [
+      TOPICS_KEY,
+      detail.agentId,
+      detail.sessionId,
+      detail.topic?.title ?? null,
+      detail.topic?.closed ?? null,
+    ],
     queryFn: () => conversationApi.topics(detail.agentId),
     enabled: withTopics,
     retry: false,
   })
-  const topics = withTopics ? (topicsQuery.data ?? []) : null
+  const topics = !withTopics
+    ? null
+    : topicsQuery.isSuccess
+      ? topicsQuery.data
+      : topicsQuery.isPending
+        ? undefined
+        : null
   const hasHistory = conversations.length > 1
   const showSwitcher = withTopics || hasHistory
 
@@ -263,7 +284,7 @@ export function ConversationHeader({
                 void queryClient.invalidateQueries({ queryKey: [TOPICS_KEY, detail.agentId] })
               }
             />
-            {line ? <p className="agent-conv-header__line">{line}</p> : null}
+            {line && !detail.topic ? <p className="agent-conv-header__line">{line}</p> : null}
           </div>
         ) : line ? (
           <p className="agent-conv-header__line">{line}</p>
@@ -275,6 +296,16 @@ export function ConversationHeader({
       <div className="agent-conv-header__actions">
         {hasHistory && !phone && !showSwitcher ? (
           <History detail={detail} items={conversations} />
+        ) : null}
+        {detail.topic?.closed ? (
+          <Button
+            type="button"
+            variant="secondary"
+            size="small"
+            onClick={() => topicAction('reopen')}
+          >
+            Reopen topic
+          </Button>
         ) : null}
         {owner && named ? (
           <Button type="button" variant="secondary" size="small" onClick={onShare}>

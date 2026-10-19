@@ -4667,7 +4667,8 @@ html[data-ui-layout="rail"] .rail-agent-topic-count {
     font-variant-numeric: tabular-nums;
 }
 
-html[data-ui-layout="rail"] .rail-agent-topic-count svg {
-    width: 13px;
-    height: 13px;
+@media (hover: none) {
+    html[data-ui-layout="rail"] .rail-agentsec li.has-topics > .rail-agent-toggle {
+        opacity: 1;
+    }
 }

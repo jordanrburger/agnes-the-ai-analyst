@@ -6412,7 +6412,8 @@ function _composerPlaceholder(ta) {
 }
 
 function _setComposerPlaceholder(ta, text) {
-  if ("decisionPlaceholderSaved" in ta.dataset) ta.dataset.decisionPlaceholderSaved = text;
+  if ("topicPlaceholderSaved" in ta.dataset) ta.dataset.topicPlaceholderSaved = text;
+  else if ("decisionPlaceholderSaved" in ta.dataset) ta.dataset.decisionPlaceholderSaved = text;
   else ta.placeholder = text;
 }
 
@@ -7075,6 +7076,21 @@ function _onAgentListKey(e) {
  * Hidden unless the caller has at least one agent they BUILT — a control whose
  * only entry is the agent the composer already talks to cannot change
  * anything, which is most instances on day one. */
+function _paintTopicDescription(desc, agent) {
+  if (!desc) return;
+  const topic = _agentConvDetail && _agentConvDetail.topic;
+  if (!topic) {
+    if (desc.dataset.topic === "1") {
+      delete desc.dataset.topic;
+      desc.textContent = (agent && agent.role) || desc.dataset.fallback || "";
+    }
+    return;
+  }
+  const who = agent ? _agentLabel(agent) : "this agent";
+  desc.dataset.topic = "1";
+  desc.textContent = `A topic with ${who}. It keeps its own history; your main conversation stays as it is.`;
+}
+
 function _syncAgentSelect() {
   const wrap = $("chat-agent-select");
   const label = $("chat-agent-select-label");
@@ -7093,7 +7109,7 @@ function _syncAgentSelect() {
   // it never offers a menu of one.
   wrap.hidden = false;
   const rows = _agentSelectRows();
-  const canChoose = rows.length > 1;
+  const canChoose = rows.length > 1 && !_agentConvDetail;
   wrap.classList.toggle("is-static", !canChoose);
   const btn = $("chat-agent-select-btn");
   if (btn) {
@@ -7104,7 +7120,8 @@ function _syncAgentSelect() {
   if (!canChoose) _closeAgentSelect();
   const brand = wrap.dataset.brand || "Agnes";
   const current = _selectedAgent();
-  label.textContent = current ? _agentLabel(current) : brand;
+  const topic = _agentConvDetail && _agentConvDetail.topic;
+  label.textContent = topic ? topic.title : current ? _agentLabel(current) : brand;
   if (btn) {
     btn.title = canChoose ? "Choose which agent to chat with" : "";
   }
@@ -7808,6 +7825,7 @@ function _renderAgentHero({ animate = false } = {}) {
       // product's own description and there is no `role` behind it.
       if (agent) desc.textContent = agent.role || desc.dataset.fallback || "";
       else if (desc.dataset.fallback) desc.textContent = desc.dataset.fallback;
+      _paintTopicDescription(desc, agent);
     }
     if (reach) {
       // `source`, not `reachData`: an unscoped agent reaches whatever its
@@ -8861,6 +8879,8 @@ function _publishAgentConversation(detail) {
   const readonlyBar = document.getElementById("chat-readonly-bar");
   if (readonlyBar) readonlyBar.hidden = !(detail && detail.readOnly);
   _syncAgentUrl(detail);
+  _syncAgentSelect();
+  _paintTopicDescription($("chat-agent-desc"), _selectedAgent());
   window.dispatchEvent(new CustomEvent("agnes:agent-conversation", { detail }));
   if (detail) _endAgentLoad();
 }
@@ -8921,11 +8941,11 @@ async function _syncAgentConversation(chatId) {
     _publishAgentConversation({ ...prev, sessionId: chatId, readOnly: false, liveSessionId: chatId, topic: null });
   } else if (prev && prev.sessionId !== chatId) {
     const cached = _sessionsCache.find(s => s.id === chatId);
-    const topic = _isTopicMeta(cached) ? { title: cached.title || "Untitled topic", closed: false } : null;
+    const topic = _isTopicMeta(cached) ? { title: cached.title || "Untitled topic", closed: !!cached.closed_at } : null;
     _publishAgentConversation({
       ...prev,
       sessionId: chatId,
-      readOnly: !topic && (!!(cached && cached.archived) || chatId !== prev.liveSessionId),
+      readOnly: !topic && (!!(cached && cached.archived) || (!!prev.liveSessionId && chatId !== prev.liveSessionId)),
       topic,
     });
   }
@@ -8994,6 +9014,21 @@ async function _syncAgentConversation(chatId) {
   if (stale()) return;
   const row = ((data && data.items) || []).find(i => i.id === chatId);
   if (!row) {
+    const view = _agentTopicsOn() ? await _fetchThread(chatId) : null;
+    if (stale()) return;
+    if (view && view.kind === "topic" && view.agent_id === agent.id) {
+      const meta = _sessionsCache.find(s => s.id === chatId);
+      if (meta) meta.agent_thread = "topic";
+      _publishAgentConversation({
+        ...base,
+        sessionId: chatId,
+        readOnly: false,
+        liveSessionId: data.live_session_id || null,
+        topic: { title: view.title || "Untitled topic", closed: !!view.closed_at },
+      });
+      _syncTopicChrome(chatId);
+      return;
+    }
     _publishAgentConversation(null);
     _endAgentLoad();
     return;
@@ -9151,11 +9186,20 @@ window.addEventListener("agnes:open-topic", (e) => {
     agent_id: d.agentId,
     title: d.title || null,
     message_count: typeof d.messageCount === "number" ? d.messageCount : null,
-  }).catch((err) => console.error("chat: could not open the topic", err));
+  })
+    .then(() => {
+      const rail = _hostRail();
+      if (rail) rail.reload();
+    })
+    .catch((err) => {
+      console.error("chat: could not open the topic", err);
+      if (window.appToast) window.appToast({ kind: requestErrorTone(err.status, err.code || err.message), msg: "The topic could not be opened. Try again." });
+    });
 });
 
-window.addEventListener("agnes:topic-action", (e) => {
+window.addEventListener("agnes:topic-action", async (e) => {
   const action = e.detail && e.detail.action;
+  if (!_openTopicIsCurrent() && currentChatId) await _syncTopicChrome(currentChatId);
   if (action === "close") closeOpenTopic();
   else if (action === "reopen") reopenOpenTopic();
   else if (action === "rename") renameOpenTopic();
@@ -9187,7 +9231,8 @@ function _applyMainConversationTitles() {
 function _currentMainConversation() {
   const meta = currentChatId ? _sessionsCache.find(s => s.id === currentChatId) : null;
   if (!meta || meta.agent_thread !== "main") return null;
-  const row = window.railAgents ? window.railAgents.rowForSession(meta.id) : null;
+  const rail = _hostRail();
+  const row = rail ? rail.rowForSession(meta.id) : null;
   return { meta, row };
 }
 
@@ -9238,6 +9283,7 @@ async function _syncTopicChrome(chatId) {
     return;
   }
   _openTopic = view;
+  if (meta) meta.closed_at = view.closed_at || null;
   if (!meta) {
     _sessionsCache.unshift({
       id: view.session_id,
@@ -9271,15 +9317,18 @@ async function _fetchThread(sessionId) {
   }
 }
 
-function _markTopicRead(view) {
-  const rail = _hostRail();
+async function _markTopicRead(view) {
+  const rail = await _hostRailReady();
   if (!rail || document.visibilityState !== "visible" || !view.unread) return;
   rail.markThreadRead(view.session_id, view.agent_post_seq);
 }
 
 function _applyTopicState(view) {
   const meta = _sessionsCache.find(s => s.id === view.session_id);
-  if (meta) meta.title = view.title;
+  if (meta) {
+    meta.title = view.title;
+    meta.closed_at = view.closed_at || null;
+  }
   if (view.session_id === currentChatId) {
     _openTopic = view;
     setThreadTitle(view.title || "Untitled topic");
@@ -9470,7 +9519,7 @@ async function openMainConversation(agentRef, { create = false } = {}) {
 
 
 async function _reconcileOpenTopicWithRail(meta) {
-  const rail = window.railAgents;
+  const rail = _hostRail();
   if (!rail || !_agentTopicsOn()) return;
   const chatId = meta.id;
   const listed = rail.topicForSession(chatId);
@@ -9486,7 +9535,7 @@ async function _reconcileOpenTopicWithRail(meta) {
   }
 }
 
-document.addEventListener("agnes:agent-conversations-updated", async () => {
+async function _onAgentConversationsUpdated() {
   _applyMainConversationTitles();
   const openTopicMeta = _currentTopicMeta();
   if (openTopicMeta) {
@@ -9501,7 +9550,18 @@ document.addEventListener("agnes:agent-conversations-updated", async () => {
   const chatId = current.meta.id;
   const reconciled = await reconcileHistory(chatId).catch(() => null);
   if (reconciled && reconciled.ok && !reconciled.superseded) _markMainConversationRead(chatId);
-});
+}
+
+document.addEventListener("agnes:agent-conversations-updated", _onAgentConversationsUpdated);
+if (document.documentElement.dataset.embedded === "pane" && window.parent !== window) {
+  try {
+    const hostDocument = window.parent.document;
+    hostDocument.addEventListener("agnes:agent-conversations-updated", _onAgentConversationsUpdated);
+    window.addEventListener("pagehide", () => {
+      hostDocument.removeEventListener("agnes:agent-conversations-updated", _onAgentConversationsUpdated);
+    });
+  } catch (_) {}
+}
 
 async function newChat(agentSlug, artifactId, { ask = false, dockVersion = null, attachUploadIds = [], onAttached = null } = {}) {
   _flushUserNoteDismissals();

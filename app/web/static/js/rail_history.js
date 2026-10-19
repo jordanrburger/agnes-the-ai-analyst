@@ -605,8 +605,7 @@
         const count = document.createElement("span");
         count.className = "rail-agent-topic-count";
         count.title = openTopics === 1 ? "1 open topic" : `${openTopics} open topics`;
-        count.innerHTML = TOPIC_SVG;
-        count.appendChild(document.createTextNode(String(openTopics)));
+        count.textContent = String(openTopics);
         link.appendChild(count);
       }
 

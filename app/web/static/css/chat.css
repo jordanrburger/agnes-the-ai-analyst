@@ -7562,3 +7562,7 @@ html[data-ui-layout="rail"] .cloud-chat-shell.has-thread.is-read-only .cloud-cha
   cursor: pointer;
   text-decoration: underline;
 }
+
+html[data-embedded="pane"] body[data-agent-conversation] .cloud-chat-topic-banner {
+  display: none;
+}
