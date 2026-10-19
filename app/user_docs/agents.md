@@ -190,8 +190,9 @@ can also call an agent. See [Calling an agent](/documentation/voice-calls).
   09:00 there before and after a daylight-saving change; the builder uses
   your browser's time zone for a new schedule, and `agnes agent schedule add
   --timezone Europe/Prague` sets it from the CLI. A schedule created before
-  time zones existed has none and keeps running in UTC until you recreate
-  it. Time zones need the Postgres app-state backend. You can
+  time zones existed has none and keeps running in UTC until you give it one
+  with `agnes agent schedule edit <agent> <schedule> --timezone <zone>`
+  (write its times in that zone). Time zones need the Postgres app-state backend. You can
   pick a skill to draft the prompt for you. A new schedule does not fire
   immediately; its first run is the next tick. Each run executes on your
   identity with the agent's usual scope. An agent can have up to 20
