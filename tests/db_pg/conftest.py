@@ -23,6 +23,7 @@ import hashlib
 import os
 import re
 import shutil
+from pathlib import Path
 from typing import Iterator
 
 import pytest
@@ -142,14 +143,18 @@ def _test_max_connections() -> int:
     return max(_DEFAULT_MAX_CONNECTIONS, _TEST_CONNECTIONS_PER_WORKER * workers)
 
 
-def _test_server_settings() -> str:
-    return (
-        f"max_locks_per_transaction = {_TEST_MAX_LOCKS_PER_TRANSACTION}\n"
-        f"max_connections = {_test_max_connections()}\n"
-        "fsync = off\n"
-        "synchronous_commit = off\n"
-        "full_page_writes = off\n"
+_DURABILITY_OFF_SETTINGS = "fsync = off\nsynchronous_commit = off\nfull_page_writes = off\n"
+
+_DURABILITY_OFF_PGDATA: set[Path] = set()
+
+
+def _test_server_settings(pgdata) -> str:
+    settings = (
+        f"max_locks_per_transaction = {_TEST_MAX_LOCKS_PER_TRANSACTION}\nmax_connections = {_test_max_connections()}\n"
     )
+    if Path(pgdata).resolve() in _DURABILITY_OFF_PGDATA:
+        settings += _DURABILITY_OFF_SETTINGS
+    return settings
 
 
 def _configure_new_pgdata() -> None:
@@ -172,7 +177,7 @@ def _configure_new_pgdata() -> None:
         original(self)
         if fresh:
             with open(self.pgdata / "postgresql.conf", "a", encoding="utf-8") as conf:
-                conf.write("\n" + _test_server_settings())
+                conf.write("\n" + _test_server_settings(self.pgdata))
 
     ensure_pgdata_inited._agnes_configured = True
     PostgresServer.ensure_pgdata_inited = ensure_pgdata_inited
@@ -249,6 +254,7 @@ def _start_pgserver(testrun_uid: str, worker_id: str) -> Iterator[str]:
     checkout_token = hashlib.sha256(str(Path(__file__).resolve().parents[2]).encode()).hexdigest()[:8]
     pgdata = pgdata_root() / f"agnes-pgserver-{checkout_token}-{testrun_uid}"
     pgdata.mkdir(parents=True, exist_ok=True)
+    _DURABILITY_OFF_PGDATA.add(pgdata.resolve())
 
     server = None
     _configure_new_pgdata()

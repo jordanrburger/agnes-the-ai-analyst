@@ -666,8 +666,9 @@ The `pgserver` cluster is disposable, so `tests/db_pg/conftest.py` turns its
 durability off (`fsync`, `synchronous_commit` and `full_page_writes` are
 `off`) and sizes `max_connections` to 32 per xdist worker, never below the
 Postgres default of 100. At 32 workers the default 100 produced about 2,300
-`too many clients` errors in one full run. A test that needs crash-safe
-writes has to start its own server with real settings.
+`too many clients` errors in one full run. Only the shared run server
+loses durability: a server from `_start_dedicated_pgserver` keeps the Postgres
+defaults, so a test that needs crash-safe writes starts one of those.
 
 `AGNES_TEST_PGDATA_ROOT=/dev/shm` puts only the Postgres data directory on a
 RAM disk (Linux). Pytest's own temp directory stays on disk because some tests
