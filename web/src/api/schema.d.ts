@@ -43107,6 +43107,11 @@ export interface components {
          * @description Every source on this instance, connection rows first, derived ones last.
          */
         DataSourcesOverview: {
+            /**
+             * Admin Uploads Shared
+             * @default false
+             */
+            admin_uploads_shared: boolean;
             /** Can Store Secrets */
             can_store_secrets: boolean;
             /** Sources */
@@ -58354,6 +58359,21 @@ export interface components {
             token_env?: string | null;
         } & {
             [key: string]: unknown;
+        };
+        /** SourceConnectionTestResult */
+        SourceConnectionTestResult: {
+            /** Detail */
+            detail?: string | null;
+            /** Error */
+            error?: string | null;
+            /** Ok */
+            ok: boolean;
+            /** Project Name */
+            project_name?: string | null;
+            /** Status */
+            status?: string | null;
+            /** Wait */
+            wait?: boolean | null;
         };
         /**
          * SourceCostCell
@@ -84359,7 +84379,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["SourceConnection"][];
                 };
             };
             /** @description Not authenticated */
@@ -84408,7 +84428,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["SourceConnection"];
                 };
             };
             /** @description Not authenticated */
@@ -84506,7 +84526,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["SourceConnection"];
                 };
             };
             /** @description Not authenticated */
@@ -84836,7 +84856,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["SourceConnectionTestResult"];
                 };
             };
             /** @description Not authenticated */
