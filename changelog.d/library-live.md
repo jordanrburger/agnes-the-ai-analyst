@@ -10,5 +10,8 @@
   previous page stays at `/_legacy/library`.
 - **"Connect …" links go to the Library.** A run that failed on a missing or
   expired sign-in, the chat's Connect action and the builder's sign-in hint now
-  open the connection in Library › Connections instead of My connections.
+  open the connection in Library › Connections instead of My connections
+  (My connections still, on an instance with the named Marketplace, Data
+  Packages and Memory pages turned on). Hosted apps' tables are listed under
+  Data.
 - The Library help pages describe the new tabs, row states and filter.
