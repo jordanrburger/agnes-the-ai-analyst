@@ -268,7 +268,7 @@ function AdminTablesRoute() {
     toast(
       tables.length === 1
         ? `Could not register “${first?.table?.table ?? ''}”: ${errorText(first?.reason)} Check the table still exists in Keboola, then try again.`
-        : `${failed.length} of ${tables.length} tables could not be registered: ${errorText(first?.reason)} ${done > 0 ? 'The rest were registered. ' : ''}Untick the ones already listed and try again.`,
+        : `${failed.length} of ${tables.length} tables could not be registered: ${errorText(first?.reason)} ${done > 0 ? (syncError ? `The rest were registered, but their first sync could not start: ${errorText(syncError)} Select them and choose Sync now. ` : 'The rest were registered and their first sync has started. ') : ''}Untick the ones already listed and try again.`,
       'error',
     )
   }
