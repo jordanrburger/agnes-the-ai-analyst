@@ -1,0 +1,594 @@
+group-sections agnes admin
+group-sections agnes admin mcp source
+group-sections agnes admin semantic
+group-sections agnes admin sharepoint
+group-sections agnes admin telemetry
+group-sections agnes admin wallet
+group-sections agnes app
+group-sections agnes channel
+summary-capital agnes admin set-role
+summary-capital agnes admin sharepoint breakdown
+summary-capital agnes admin sharepoint completeness
+summary-internal agnes admin ai-key clear
+summary-internal agnes admin ai-key set
+summary-internal agnes admin ai-key status
+summary-internal agnes admin artifacts audience
+summary-internal agnes admin artifacts code-review
+summary-internal agnes admin artifacts store-credentials
+summary-internal agnes admin artifacts store-probe
+summary-internal agnes admin artifacts telemetry-headers
+summary-internal agnes admin artifacts telemetry-status
+summary-internal agnes admin artifacts telemetry-test
+summary-internal agnes admin config apply
+summary-internal agnes admin connection add
+summary-internal agnes admin connection rename
+summary-internal agnes admin connection secret
+summary-internal agnes admin connection specs
+summary-internal agnes admin conversations
+summary-internal agnes admin db
+summary-internal agnes admin db migrate
+summary-internal agnes admin db repair
+summary-internal agnes admin doctor
+summary-internal agnes admin grant reconcile-everyone
+summary-internal agnes admin graph stats rebuild
+summary-internal agnes admin group-source entra clear-secret
+summary-internal agnes admin issue reply
+summary-internal agnes admin jobs enqueue
+summary-internal agnes admin kai e2b-domain set
+summary-internal agnes admin kai e2b-key clear
+summary-internal agnes admin kai e2b-key set
+summary-internal agnes admin kai e2b-key status
+summary-internal agnes admin mcp source clear-secret
+summary-internal agnes admin mcp source introspect
+summary-internal agnes admin mcp source oauth-client
+summary-internal agnes admin mcp source oauth-register
+summary-internal agnes admin mcp source set-secret
+summary-internal agnes admin mcp tool delete
+summary-internal agnes admin mcp tool list
+summary-internal agnes admin product-events auth-header
+summary-internal agnes admin product-events send-test
+summary-internal agnes admin semantic coverage show
+summary-internal agnes admin semantic detach
+summary-internal agnes admin service-account create
+summary-internal agnes admin service-account deactivate
+summary-internal agnes admin service-account revoke-token
+summary-internal agnes admin service-account token
+summary-internal agnes admin sharepoint acl-snapshot
+summary-internal agnes admin sharepoint breakdown
+summary-internal agnes admin sharepoint collections consolidate
+summary-internal agnes admin sharepoint completeness
+summary-internal agnes admin sharepoint connection clone
+summary-internal agnes admin sharepoint crawl-config
+summary-internal agnes admin sharepoint facts reset
+summary-internal agnes admin sharepoint facts-config
+summary-internal agnes admin sharepoint retry-empty
+summary-internal agnes admin sharepoint runs cancel
+summary-internal agnes admin sharepoint scope bulk-add
+summary-internal agnes admin sharepoint scope list
+summary-internal agnes admin sharepoint scope set-mode
+summary-internal agnes admin sharepoint shard-plan
+summary-internal agnes admin sharepoint split
+summary-internal agnes admin sharepoint split-merge
+summary-internal agnes admin sharepoint split-plan
+summary-internal agnes admin sync
+summary-internal agnes admin table-policy
+summary-internal agnes admin table-policy preview
+summary-internal agnes admin table-policy show
+summary-internal agnes admin telemetry otlp-headers
+summary-internal agnes admin telemetry otlp-status
+summary-internal agnes admin telemetry otlp-test
+summary-internal agnes admin wallet access revoke
+summary-internal agnes admin wallet agents
+summary-internal agnes admin wallet allowance freeze
+summary-internal agnes admin wallet allowance list
+summary-internal agnes admin wallet allowance set
+summary-internal agnes admin wallet catalog
+summary-internal agnes admin wallet exposure
+summary-internal agnes admin wallet freeze
+summary-internal agnes admin wallet funding-users
+summary-internal agnes admin wallet ledger
+summary-internal agnes admin wallet mandate revoke
+summary-internal agnes admin wallet mandate show
+summary-internal agnes admin wallet mandates
+summary-internal agnes admin wallet merchant block
+summary-internal agnes admin wallet merchants
+summary-internal agnes admin wallet notice ack
+summary-internal agnes admin wallet notice resolve
+summary-internal agnes admin wallet notice show
+summary-internal agnes admin wallet overview
+summary-internal agnes admin wallet people
+summary-internal agnes admin wallet purchase
+summary-internal agnes admin wallet purchases
+summary-internal agnes admin wallet reconciliation
+summary-internal agnes admin wallet resume-scan
+summary-internal agnes admin wallet top
+summary-internal agnes admin wallet trend
+summary-internal agnes app deploy
+summary-internal agnes app link
+summary-internal agnes auth whoami
+summary-internal agnes catalog
+summary-internal agnes changelog
+summary-internal agnes channel
+summary-internal agnes channel allow-agent
+summary-internal agnes channel post
+summary-internal agnes channel show
+summary-internal agnes channel thread create
+summary-internal agnes chat conversation
+summary-internal agnes chat conversation read
+summary-internal agnes chat conversations
+summary-internal agnes chat sessions
+summary-internal agnes chat sessions files download
+summary-internal agnes chat suggestions
+summary-internal agnes chat topic
+summary-internal agnes chat topic new
+summary-internal agnes chat topic read
+summary-internal agnes chat topics
+summary-internal agnes chat upload
+summary-internal agnes config set-server
+summary-internal agnes design-system register
+summary-internal agnes diagnose system
+summary-internal agnes docs api
+summary-internal agnes global disable
+summary-internal agnes global status
+summary-internal agnes graph edges
+summary-internal agnes library
+summary-internal agnes mark-private
+summary-internal agnes marketplace
+summary-internal agnes mcp my-secret
+summary-internal agnes my-stack
+summary-internal agnes personal-agent digests
+summary-internal agnes personal-agent missed
+summary-internal agnes personal-agent runs
+summary-internal agnes profile list
+summary-internal agnes push-devices list
+summary-internal agnes sample
+summary-internal agnes semantic-model feedback
+summary-internal agnes snapshot refresh
+summary-internal agnes stack
+summary-internal agnes statusline
+summary-internal agnes wallet access buy
+summary-internal agnes wallet access share
+summary-internal agnes wallet mandate create
+summary-internal agnes wallet mandate revoke
+summary-internal agnes wallet mandate update
+summary-internal agnes wallet status
+summary-internal agnes whoami
+summary-multiline agnes admin analytics migrate
+summary-multiline agnes admin artifacts audience
+summary-multiline agnes admin artifacts code-review
+summary-multiline agnes admin artifacts store-credentials
+summary-multiline agnes admin artifacts store-probe
+summary-multiline agnes admin artifacts telemetry-headers
+summary-multiline agnes admin artifacts telemetry-status
+summary-multiline agnes admin artifacts telemetry-test
+summary-multiline agnes admin config apply
+summary-multiline agnes admin connection rename
+summary-multiline agnes admin connection secret
+summary-multiline agnes admin connection specs
+summary-multiline agnes admin conversations export
+summary-multiline agnes admin knowledge packaging run
+summary-multiline agnes admin knowledge packaging status
+summary-multiline agnes admin mcp source oauth-client
+summary-multiline agnes admin mcp source oauth-register
+summary-multiline agnes admin semantic detach
+summary-multiline agnes admin semantic link-package
+summary-multiline agnes admin semantic reattach
+summary-multiline agnes admin semantic source list
+summary-multiline agnes admin semantic source sync
+summary-multiline agnes admin semantic unlink-package
+summary-multiline agnes admin service-account create
+summary-multiline agnes admin service-account deactivate
+summary-multiline agnes admin service-account revoke-token
+summary-multiline agnes admin service-account token
+summary-multiline agnes admin sharepoint access membership-refresh
+summary-multiline agnes admin sharepoint access status
+summary-multiline agnes admin sharepoint acl map-site-group
+summary-multiline agnes admin sharepoint acl-snapshot
+summary-multiline agnes admin sharepoint breakdown
+summary-multiline agnes admin sharepoint collections consolidate
+summary-multiline agnes admin sharepoint completeness
+summary-multiline agnes admin sharepoint connection clone
+summary-multiline agnes admin sharepoint crawl-config
+summary-multiline agnes admin sharepoint facts reset
+summary-multiline agnes admin sharepoint facts-config
+summary-multiline agnes admin sharepoint facts-extract
+summary-multiline agnes admin sharepoint retry-empty
+summary-multiline agnes admin sharepoint runs cancel
+summary-multiline agnes admin sharepoint scope bulk-add
+summary-multiline agnes admin sharepoint scope list
+summary-multiline agnes admin sharepoint scope set-mode
+summary-multiline agnes admin sharepoint shard-plan
+summary-multiline agnes admin sharepoint split
+summary-multiline agnes admin sharepoint split-merge
+summary-multiline agnes admin sharepoint split-plan
+summary-multiline agnes admin sso test
+summary-multiline agnes admin sso unlink
+summary-multiline agnes admin table-policy preview
+summary-multiline agnes admin telemetry feedback
+summary-multiline agnes admin telemetry otlp-headers
+summary-multiline agnes admin telemetry otlp-status
+summary-multiline agnes admin telemetry otlp-test
+summary-multiline agnes admin telemetry web-journeys
+summary-multiline agnes channel post
+summary-multiline agnes chat sessions files download
+summary-multiline agnes config set-server
+summary-multiline agnes global disable
+summary-multiline agnes global enable
+summary-multiline agnes global status
+summary-multiline agnes graph edges
+summary-multiline agnes graph type-map
+summary-multiline agnes mcp my-secret clear
+summary-multiline agnes onboarded off
+summary-multiline agnes sample
+summary-multiline agnes semantic-model cache-status
+summary-multiline agnes semantic-model validate-query
+summary-multiline agnes stack browse
+summary-multiline agnes stack collections list
+summary-multiline agnes stack collections remove
+summary-multiline agnes wallet mandate revoke
+summary-period agnes admin
+summary-period agnes admin activity
+summary-period agnes admin agents
+summary-period agnes admin ai-key
+summary-period agnes admin analytics
+summary-period agnes admin artifacts
+summary-period agnes admin ask
+summary-period agnes admin break-glass
+summary-period agnes admin channel
+summary-period agnes admin config
+summary-period agnes admin connection
+summary-period agnes admin conversations
+summary-period agnes admin data-app-files-secret
+summary-period agnes admin data-package
+summary-period agnes admin db
+summary-period agnes admin digest
+summary-period agnes admin doctor
+summary-period agnes admin grant
+summary-period agnes admin graph
+summary-period agnes admin graph alias-provenance
+summary-period agnes admin graph stats
+summary-period agnes admin group
+summary-period agnes admin group-source
+summary-period agnes admin group-source entra
+summary-period agnes admin group-source okta
+summary-period agnes admin issue
+summary-period agnes admin jira-secret
+summary-period agnes admin jobs
+summary-period agnes admin kai
+summary-period agnes admin kai e2b-domain
+summary-period agnes admin kai e2b-key
+summary-period agnes admin knowledge
+summary-period agnes admin knowledge packaging
+summary-period agnes admin marketplace
+summary-period agnes admin mcp
+summary-period agnes admin mcp source
+summary-period agnes admin mcp source member-access
+summary-period agnes admin mcp tool
+summary-period agnes admin memory
+summary-period agnes admin memory checks
+summary-period agnes admin memory items
+summary-period agnes admin memory proposals
+summary-period agnes admin memory questions
+summary-period agnes admin memory signals
+summary-period agnes admin memory-domain
+summary-period agnes admin metrics
+summary-period agnes admin news
+summary-period agnes admin process
+summary-period agnes admin product-events
+summary-period agnes admin push-secret
+summary-period agnes admin semantic
+summary-period agnes admin semantic annotations
+summary-period agnes admin semantic feedback
+summary-period agnes admin semantic findings
+summary-period agnes admin semantic health
+summary-period agnes admin semantic source
+summary-period agnes admin service-account
+summary-period agnes admin sessions
+summary-period agnes admin sharepoint
+summary-period agnes admin sharepoint access
+summary-period agnes admin sharepoint acl
+summary-period agnes admin sharepoint collections
+summary-period agnes admin sharepoint connection
+summary-period agnes admin sharepoint facts
+summary-period agnes admin sharepoint runs
+summary-period agnes admin sharepoint scope
+summary-period agnes admin sharepoint webhook-secret
+summary-period agnes admin skill
+summary-period agnes admin sso
+summary-period agnes admin store
+summary-period agnes admin store submissions
+summary-period agnes admin support-secret
+summary-period agnes admin table-policy
+summary-period agnes admin telemetry
+summary-period agnes admin ui-preview
+summary-period agnes admin user
+summary-period agnes admin user memory
+summary-period agnes admin voice-secret
+summary-period agnes admin wallet
+summary-period agnes admin wallet access
+summary-period agnes admin wallet allowance
+summary-period agnes admin wallet catalog
+summary-period agnes admin wallet key
+summary-period agnes admin wallet mandate
+summary-period agnes admin wallet merchant
+summary-period agnes admin wallet notice
+summary-period agnes admin wallet rpc
+summary-period agnes app
+summary-period agnes app collaborators
+summary-period agnes app deployments
+summary-period agnes app draft
+summary-period agnes app files
+summary-period agnes app secrets
+summary-period agnes app tables
+summary-period agnes attachment
+summary-period agnes auth
+summary-period agnes auth token
+summary-period agnes catalog
+summary-period agnes certification-request
+summary-period agnes certified-query
+summary-period agnes channel member
+summary-period agnes channel thread
+summary-period agnes collections
+summary-period agnes content-system
+summary-period agnes decision
+summary-period agnes decision-request
+summary-period agnes design-system
+summary-period agnes diagnose
+summary-period agnes disk-info
+summary-period agnes doctor
+summary-period agnes explore
+summary-period agnes global
+summary-period agnes glossary
+summary-period agnes graph
+summary-period agnes init
+summary-period agnes issue
+summary-period agnes library
+summary-period agnes marketplace
+summary-period agnes mcp my-secret
+summary-period agnes memory
+summary-period agnes memory items
+summary-period agnes memory notes
+summary-period agnes metrics
+summary-period agnes metrics reports
+summary-period agnes my-stack
+summary-period agnes personal-agent
+summary-period agnes personal-agent rules
+summary-period agnes pull
+summary-period agnes push
+summary-period agnes schema
+summary-period agnes semantic-model
+summary-period agnes semantic-model feedback
+summary-period agnes setup
+summary-period agnes skills
+summary-period agnes snapshot
+summary-period agnes stack
+summary-period agnes stack collections
+summary-period agnes status
+summary-period agnes store
+summary-period agnes update-workspace
+summary-period agnes wallet
+summary-period agnes wallet access
+summary-period agnes wallet mandate
+summary-too-long agnes admin ai-key clear
+summary-too-long agnes admin ai-key set
+summary-too-long agnes admin ai-key status
+summary-too-long agnes admin analytics migrate
+summary-too-long agnes admin artifacts audience
+summary-too-long agnes admin artifacts code-review
+summary-too-long agnes admin artifacts gc
+summary-too-long agnes admin artifacts store-credentials
+summary-too-long agnes admin artifacts store-probe
+summary-too-long agnes admin artifacts telemetry-headers
+summary-too-long agnes admin artifacts telemetry-status
+summary-too-long agnes admin artifacts telemetry-test
+summary-too-long agnes admin config apply
+summary-too-long agnes admin connection rename
+summary-too-long agnes admin connection secret
+summary-too-long agnes admin connection specs
+summary-too-long agnes admin conversations export
+summary-too-long agnes admin data-app-files-secret status
+summary-too-long agnes admin group-source entra clear-secret
+summary-too-long agnes admin group-source entra disable
+summary-too-long agnes admin group-source entra request
+summary-too-long agnes admin group-source entra set
+summary-too-long agnes admin group-source entra unlink
+summary-too-long agnes admin group-source okta disable
+summary-too-long agnes admin group-source okta new-key
+summary-too-long agnes admin group-source okta set
+summary-too-long agnes admin group-source okta unlink
+summary-too-long agnes admin issue reply
+summary-too-long agnes admin jira-secret status
+summary-too-long agnes admin kai e2b-key set
+summary-too-long agnes admin kai e2b-key status
+summary-too-long agnes admin knowledge packaging run
+summary-too-long agnes admin knowledge packaging status
+summary-too-long agnes admin mcp source clear-secret
+summary-too-long agnes admin mcp source member-access
+summary-too-long agnes admin mcp source member-access clear
+summary-too-long agnes admin mcp source member-access set
+summary-too-long agnes admin mcp source oauth-client
+summary-too-long agnes admin mcp source oauth-register
+summary-too-long agnes admin memory impact
+summary-too-long agnes admin memory items usage
+summary-too-long agnes admin memory pipeline
+summary-too-long agnes admin memory proposals promote
+summary-too-long agnes admin memory questions answer
+summary-too-long agnes admin memory questions list
+summary-too-long agnes admin memory questions show
+summary-too-long agnes admin memory questions split
+summary-too-long agnes admin metrics import
+summary-too-long agnes admin metrics owner
+summary-too-long agnes admin metrics policy
+summary-too-long agnes admin relink-identity
+summary-too-long agnes admin semantic annotations
+summary-too-long agnes admin semantic annotations show
+summary-too-long agnes admin semantic detach
+summary-too-long agnes admin semantic findings submit
+summary-too-long agnes admin semantic link-package
+summary-too-long agnes admin semantic reattach
+summary-too-long agnes admin semantic source
+summary-too-long agnes admin semantic source list
+summary-too-long agnes admin semantic source sync
+summary-too-long agnes admin semantic unlink-package
+summary-too-long agnes admin service-account create
+summary-too-long agnes admin service-account deactivate
+summary-too-long agnes admin service-account revoke-token
+summary-too-long agnes admin service-account token
+summary-too-long agnes admin sharepoint access consent-check
+summary-too-long agnes admin sharepoint access membership-refresh
+summary-too-long agnes admin sharepoint access status
+summary-too-long agnes admin sharepoint acl map-site-group
+summary-too-long agnes admin sharepoint acl-snapshot
+summary-too-long agnes admin sharepoint breakdown
+summary-too-long agnes admin sharepoint collections consolidate
+summary-too-long agnes admin sharepoint completeness
+summary-too-long agnes admin sharepoint connection clone
+summary-too-long agnes admin sharepoint crawl-config
+summary-too-long agnes admin sharepoint facts reset
+summary-too-long agnes admin sharepoint facts-config
+summary-too-long agnes admin sharepoint facts-extract
+summary-too-long agnes admin sharepoint retry-empty
+summary-too-long agnes admin sharepoint runs cancel
+summary-too-long agnes admin sharepoint scope bulk-add
+summary-too-long agnes admin sharepoint scope list
+summary-too-long agnes admin sharepoint scope set-mode
+summary-too-long agnes admin sharepoint shard-plan
+summary-too-long agnes admin sharepoint split
+summary-too-long agnes admin sharepoint split-merge
+summary-too-long agnes admin sharepoint split-plan
+summary-too-long agnes admin sharepoint webhook-secret rotate
+summary-too-long agnes admin sso test
+summary-too-long agnes admin sso unlink
+summary-too-long agnes admin table-policy preview
+summary-too-long agnes admin telemetry feedback
+summary-too-long agnes admin telemetry ingest-status
+summary-too-long agnes admin telemetry otlp-headers
+summary-too-long agnes admin telemetry otlp-status
+summary-too-long agnes admin telemetry otlp-test
+summary-too-long agnes admin telemetry required
+summary-too-long agnes admin telemetry web-journeys
+summary-too-long agnes admin user memory erase
+summary-too-long agnes admin user memory summary
+summary-too-long agnes admin voice-secret
+summary-too-long agnes admin wallet access list
+summary-too-long agnes admin wallet access reprovision
+summary-too-long agnes admin wallet access revoke
+summary-too-long agnes admin wallet access test
+summary-too-long agnes admin wallet agents
+summary-too-long agnes admin wallet allowance freeze
+summary-too-long agnes admin wallet allowance list
+summary-too-long agnes admin wallet allowance set
+summary-too-long agnes admin wallet freeze
+summary-too-long agnes admin wallet funding-users
+summary-too-long agnes admin wallet mandate revoke
+summary-too-long agnes admin wallet mandate show
+summary-too-long agnes admin wallet merchant block
+summary-too-long agnes admin wallet notice ack
+summary-too-long agnes admin wallet notice resolve
+summary-too-long agnes admin wallet notice show
+summary-too-long agnes admin wallet notice-settings
+summary-too-long agnes admin wallet overview
+summary-too-long agnes admin wallet purchases
+summary-too-long agnes admin wallet reconciliation
+summary-too-long agnes admin wallet resume-scan
+summary-too-long agnes admin wallet rpc set
+summary-too-long agnes admin wallet secrets
+summary-too-long agnes admin wallet top
+summary-too-long agnes admin wallet trend
+summary-too-long agnes app collaborators ls
+summary-too-long agnes app deploy
+summary-too-long agnes app deployments approve
+summary-too-long agnes app deployments note
+summary-too-long agnes app deployments show
+summary-too-long agnes app deployments unapprove
+summary-too-long agnes app set-data-packages
+summary-too-long agnes app set-identity
+summary-too-long agnes app tables delete
+summary-too-long agnes catalog
+summary-too-long agnes certification-request file
+summary-too-long agnes certification-request suggest
+summary-too-long agnes certified-query update
+summary-too-long agnes changelog
+summary-too-long agnes channel
+summary-too-long agnes channel agents
+summary-too-long agnes channel allow-agent
+summary-too-long agnes channel archive
+summary-too-long agnes channel delete
+summary-too-long agnes channel member add
+summary-too-long agnes channel messages
+summary-too-long agnes channel post
+summary-too-long agnes channel rail
+summary-too-long agnes channel scope-options
+summary-too-long agnes channel show
+summary-too-long agnes channel turn
+summary-too-long agnes chat conversation
+summary-too-long agnes chat conversation read
+summary-too-long agnes chat conversations
+summary-too-long agnes chat sessions
+summary-too-long agnes chat sessions files download
+summary-too-long agnes chat topic
+summary-too-long agnes chat topic close
+summary-too-long agnes chat topic read
+summary-too-long agnes chat topics
+summary-too-long agnes collections cat
+summary-too-long agnes collections reindex-folder
+summary-too-long agnes collections reingest
+summary-too-long agnes config set-server
+summary-too-long agnes content-system
+summary-too-long agnes content-system check
+summary-too-long agnes content-system import-examples
+summary-too-long agnes content-system publish
+summary-too-long agnes decision-request confirm
+summary-too-long agnes decision-request decide
+summary-too-long agnes decision-request file
+summary-too-long agnes design-system register
+summary-too-long agnes desktop download
+summary-too-long agnes global disable
+summary-too-long agnes global enable
+summary-too-long agnes global status
+summary-too-long agnes graph edges
+summary-too-long agnes graph type-map
+summary-too-long agnes issue report
+summary-too-long agnes library
+summary-too-long agnes library upload
+summary-too-long agnes mark-private
+summary-too-long agnes marketplace
+summary-too-long agnes mcp headers
+summary-too-long agnes mcp my-secret clear
+summary-too-long agnes memory notes add
+summary-too-long agnes memory notes suggest
+summary-too-long agnes my-stack
+summary-too-long agnes notifications count
+summary-too-long agnes onboarded off
+summary-too-long agnes personal-agent digests
+summary-too-long agnes personal-agent missed
+summary-too-long agnes personal-agent rules confirm
+summary-too-long agnes personal-agent rules reject
+summary-too-long agnes personal-agent runs
+summary-too-long agnes profile remove
+summary-too-long agnes push-devices list
+summary-too-long agnes sample
+summary-too-long agnes semantic-model
+summary-too-long agnes semantic-model cache-status
+summary-too-long agnes semantic-model feedback
+summary-too-long agnes semantic-model validate-query
+summary-too-long agnes sources connect
+summary-too-long agnes sources disconnect
+summary-too-long agnes sources status
+summary-too-long agnes stack
+summary-too-long agnes stack browse
+summary-too-long agnes stack collections list
+summary-too-long agnes stack collections remove
+summary-too-long agnes statusline
+summary-too-long agnes wallet access
+summary-too-long agnes wallet access buy
+summary-too-long agnes wallet access call
+summary-too-long agnes wallet access list
+summary-too-long agnes wallet access share
+summary-too-long agnes wallet buy
+summary-too-long agnes wallet funding
+summary-too-long agnes wallet mandate create
+summary-too-long agnes wallet mandate revoke
+summary-too-long agnes wallet mandate update
+summary-too-long agnes wallet purchases
+summary-too-long agnes wallet status

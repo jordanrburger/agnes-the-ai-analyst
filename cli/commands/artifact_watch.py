@@ -62,9 +62,7 @@ def _events(raw: str | None) -> list[str] | None:
 # channels
 # ---------------------------------------------------------------------------
 
-channel_app = typer.Typer(
-    help="Your watch channels: where changes to the artifacts you watch are delivered", no_args_is_help=True
-)
+channel_app = typer.Typer(help="Manage where changes to the artifacts you watch are delivered.", no_args_is_help=True)
 
 
 def _channel_line(c: dict) -> str:
@@ -109,7 +107,10 @@ def channel_add(
     digest_minutes: int = typer.Option(15, "--digest-minutes", help="Coalesce changes this long; 0 = immediately"),
     as_json: bool = typer.Option(False, "--json"),
 ):
-    """Create a channel: --url URL, or --agent SLUG with --instruction/--instruction-file."""
+    """Create a watch channel that posts to a URL or runs an agent.
+
+    Create a channel: --url URL, or --agent SLUG with --instruction/--instruction-file.
+    """
     if (url is None) == (agent is None):
         typer.echo("Error: give exactly one of --url or --agent", err=True)
         raise typer.Exit(2)
@@ -144,7 +145,10 @@ def channel_update(
     active: bool | None = typer.Option(None, "--active/--inactive", help="Switch the channel on or off"),
     as_json: bool = typer.Option(False, "--json"),
 ):
-    """Rename, retune or switch a channel on/off (switching on clears its failure streak)."""
+    """Rename, retune, or switch a channel on or off.
+
+    Rename, retune or switch a channel on/off (switching on clears its failure streak).
+    """
     if instruction_file is not None:
         instruction = instruction_file.read_text(encoding="utf-8")
     body = {
@@ -224,7 +228,7 @@ def webhook_test_url(
 # watches
 # ---------------------------------------------------------------------------
 
-watch_app = typer.Typer(help="Watch artifacts through one of your channels", no_args_is_help=True)
+watch_app = typer.Typer(help="Watch artifacts through one of your channels.", no_args_is_help=True)
 
 
 def _watch_line(wt: dict) -> str:
@@ -285,7 +289,10 @@ def watch_list(
 
 @watch_app.command("remove")
 def watch_remove(artifact_id: str = _ARTIFACT, watch_id: str = typer.Argument(...)):
-    """Stop one watch (its id is in `agnes artifact watch list`)."""
+    """Stop one watch.
+
+    Stop one watch (its id is in `agnes artifact watch list`).
+    """
     resp = api_delete(f"/api/artifacts/{artifact_id}/watches/{watch_id}")
     if resp.status_code != 204:
         _fail(resp, ref=artifact_id)
