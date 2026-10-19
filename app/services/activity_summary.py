@@ -346,10 +346,6 @@ def _display_name(info: dict | None, fallback_id: str) -> str:
 
 
 def _ranked(rows: list[dict]) -> list[dict]:
-    """Competition ranking (1224-style) over rows already sorted descending
-    by ``prompts``: equal prompts share one rank, and the next distinct
-    value's rank is its 1-based position in the sequence — so a 3-way tie
-    for 1st is followed by rank 4, never rank 2."""
     ranked = []
     rank = 0
     prev: Any = object()
@@ -397,10 +393,7 @@ def _team_stats(name: str, member_ids: list[str], activity_by_user: dict[str, di
 
 
 def build_activity_leaderboard(current_user_id: str, period_days: int) -> dict | None:
-    """The "A little friendly competition" section: a top-10 leaderboard by
-    prompts plus a per-team participation roll-up.
-
-    Returns ``None`` when the ``activity_leaderboard`` switch is off — the
+    """Returns ``None`` when the ``activity_leaderboard`` switch is off — the
     caller must not render the section at all in that case, not even a
     placeholder. Otherwise returns one of three states:
 
