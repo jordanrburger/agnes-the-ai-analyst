@@ -141,9 +141,9 @@ This kind of reporting isn't available on every instance. If it's missing on you
 
 When an admin has turned on metric governance, what concerns a metric with an owner goes to that owner instead of the admins: proposed changes to its definition that apply to the whole organization, reports that it gave a wrong answer, and source gaps that describe a fix someone must make to the data or documents behind it. You get one notification per metric in your [Inbox](/documentation/notifications), and it opens the metric.
 
-- **See what waits on you** with `agnes metrics waiting <metric_id>`.
+- **See what waits on you** in the **Waiting on you** section at the top of the metric's page in the [metric catalog](/metric-catalog), shown only to you and to admins while something waits, or with `agnes metrics waiting <metric_id>`.
 - **Decide a proposed change** by opening it from that list: you can approve it, editing the new text if needed, or reject it, the same way an admin does. You see how much evidence there is, from how many people and when, and which kinds of signal it came from, but not the conversations themselves, which belong to other people. Admins see the full evidence.
-- **Resolve a report** once you have dealt with it: `agnes metrics reports resolve <id> --note "<what you did>"`. Your note is kept on the report.
+- **Resolve a report** once you have dealt with it: choose **Resolve** beside it and say what you did, or run `agnes metrics reports resolve <id> --note "<what you did>"`. Your note is kept on the report.
 
 A proposed change that applies only to one agent or group stays with the admins, and so does anything about a metric without an owner. Every decision is yours to make; nothing is approved automatically on your behalf.
 
