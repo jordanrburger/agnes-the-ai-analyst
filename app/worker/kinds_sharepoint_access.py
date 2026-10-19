@@ -180,7 +180,7 @@ def run_sp_membership_part(payload: dict) -> dict:
 
 def membership_part_key(connection_id: str, part: dict) -> str:
     target = part.get("site_id") or "users"
-    cursor = part.get("after_group") if part["kind"] == "site" else part.get("pass_started_at")
+    cursor = part.get("after_group") if part["kind"] == "site" else part.get("slice")
     return f"{MEMBERSHIP_PART_KIND}:{connection_id}:{part['kind']}:{target}:{cursor if cursor is not None else 'start'}"
 
 

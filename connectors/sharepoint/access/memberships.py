@@ -253,5 +253,9 @@ async def _refresh_part(
         counts_u, more = await refresh_due_users(
             http, repo, tenant_id, pass_started_at=pass_started_at, deadline=deadline
         )
-        follow = {"kind": "users", "pass_started_at": pass_started_at.isoformat()} if more else None
+        follow = (
+            {"kind": "users", "pass_started_at": pass_started_at.isoformat(), "slice": int(part.get("slice") or 0) + 1}
+            if more
+            else None
+        )
         return counts_u, follow

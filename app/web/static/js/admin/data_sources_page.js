@@ -1381,7 +1381,7 @@ function spAclRefresh(connId) {
 }
 
 function spMembershipRefresh(connId) {
-  return _spSimplePost(connId, "/access/membership-refresh", "Membership refresh queued: every linked user is refreshed now.");
+  return _spSimplePost(connId, "/access/membership-refresh", "Membership refresh queued.");
 }
 
 const _num = (v) => _esc(String(v ?? 0));

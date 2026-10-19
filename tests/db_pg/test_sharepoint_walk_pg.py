@@ -438,10 +438,25 @@ def test_walk_logs_each_entry_of_a_hidden_membership_group(graph, pg_env, caplog
 
 
 def test_a_membership_part_past_its_deadline_continues_where_it_stopped(graph, pg_env, monkeypatch):  # noqa: F811
+    from app.worker.kinds_sharepoint_access import membership_part_key
+
     _run_walk("conn1", DRIVE)
+    for user_id, oid in (("u_full", "full-oid"), ("u_off", "off-oid")):
+        _link(pg_env, user_id, oid)
+    graph.users["third-oid"] = {"accountEnabled": True, "userType": "Member", "groups": [], "owned": []}
+    _link(pg_env, "u_third", "third-oid")
     monkeypatch.setattr(memberships, "PART_DEADLINE_S", 0.0)
+    keys: list[str] = []
+    original = memberships.refresh_part
+
+    async def keyed(connection_id: str, part: dict):
+        keys.append(membership_part_key(connection_id, part))
+        return await original(connection_id, part)
+
+    monkeypatch.setattr(memberships, "refresh_part", keyed)
     summary, runs = _refresh_memberships("conn1")
-    assert summary["groups"] == 2 and runs == 3
+    assert summary["groups"] == 2 and summary["users_ok"] == 3 and runs == 6
+    assert len(set(keys)) == len(keys)
     assert _rows(pg_env, "SELECT group_id, status FROM sp_site_group_snapshots ORDER BY 1") == [
         ("5", "ok"),
         ("9", "forbidden"),
