@@ -80,8 +80,9 @@ def _enable(monkeypatch, mod, memory=False, **cfg_overrides):
             self.rows = {}
             self.cache = {}
 
-        def get_cache_keys(self, source):
-            return dict(self.cache)
+        def get_cache_keys(self, source, thread_ids):
+            wanted = set(thread_ids)
+            return {tid: key for tid, key in self.cache.items() if tid in wanted}
 
         def upsert(self, row):
             self.rows[row["thread_id"]] = row

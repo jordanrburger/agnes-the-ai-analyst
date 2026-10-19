@@ -292,7 +292,7 @@ class SessionFacetsPgRepository:
         The late-feedback sweep's read. It needs the WHOLE row (the stored
         verdict, its provenance, and the freshness pair to compare-and-set
         on), for a handful of ids the feedback table named — so neither
-        :meth:`get_cache_keys` (keys only, whole corpus) nor
+        :meth:`get_cache_keys` (keys only) nor
         :meth:`list_facets` (no thread filter) answers it.
 
         Scoped by ``source`` because ``thread_id`` alone is not the key: the
@@ -308,12 +308,10 @@ class SessionFacetsPgRepository:
         with self._engine.connect() as conn:
             return {r.thread_id: dict(r._mapping) for r in conn.execute(stmt)}
 
-    def get_cache_keys(self, source: str) -> dict[str, tuple[datetime | None, int | None]]:
-        """``{thread_id: (conversation_end, prompt_version)}`` for one corpus.
-
-        Read once per driver tick rather than once per conversation — a
-        per-conversation existence check is one round trip per candidate and
-        was the obvious source of a slow tick.
+    def get_cache_keys(
+        self, source: str, thread_ids: list[str]
+    ) -> dict[str, tuple[datetime | None, int | None]]:
+        """``{thread_id: (conversation_end, prompt_version)}`` for the given threads of one corpus.
 
         ``prompt_version`` is part of the key, not decoration. Bumping the
         processor's ``version`` makes the session-pipeline framework re-offer
@@ -323,9 +321,11 @@ class SessionFacetsPgRepository:
         change would silently rewrite nothing. Comparing the version too is
         what makes a bump actually reprocess the backlog.
         """
+        if not thread_ids:
+            return {}
         table = SessionFacet.__table__
         stmt = sa.select(table.c.thread_id, table.c.conversation_end, table.c.prompt_version).where(
-            table.c.source == source
+            sa.and_(table.c.source == source, table.c.thread_id.in_(list(thread_ids)))
         )
         with self._engine.connect() as conn:
             return {r.thread_id: (r.conversation_end, r.prompt_version) for r in conn.execute(stmt)}
@@ -334,13 +334,9 @@ class SessionFacetsPgRepository:
         """The cache key for ONE conversation, or ``None`` if it has none.
 
         The analyst driver is handed one session at a time by the runner, so
-        it must not call :meth:`get_cache_keys` — that selects every stored
-        key for the corpus, and doing it per candidate makes a tick read the
-        whole corpus once per session (20k rows x a 500-session cap is 10M
-        rows transferred to answer 500 one-row questions). The chat driver
-        walks a page itself and correctly loads the map once; this is the
-        per-session equivalent, served by the (source, conversation_end)
-        index.
+        it must not call :meth:`get_cache_keys` once per candidate — that is
+        one round trip per session. This is the per-session equivalent,
+        served by the (source, conversation_end) index.
         """
         table = SessionFacet.__table__
         stmt = sa.select(table.c.conversation_end, table.c.prompt_version).where(
