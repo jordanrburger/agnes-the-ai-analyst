@@ -132,6 +132,11 @@ def test_routing_writes_each_personal_signal_once_defers_on_a_full_notebook_and_
     inbox = notifications_inbox_repo().list_for_user("u1")
     assert [(item["kind"], item["read_at"]) for item in inbox] == [("memory_capture", None)]
     assert "remembered 1 note about you" in inbox[0]["title"]
+    from app.services.memory_capture_notify import refresh_memory_capture_notice
+
+    memory_notes_repo().archive(applied["id"], reader=reader_of(world))
+    refresh_memory_capture_notice("u1")
+    assert notifications_inbox_repo().list_for_user("u1")[0]["title"] == "3 notes about you are waiting for you"
 
     set_personal_mode("u1", "off")
     _store("t4", "The user prefers figures in thousands of euros.")

@@ -2564,6 +2564,14 @@ def _serialize_memory(row: dict[str, Any], in_budget_ids: set) -> dict[str, Any]
     return out
 
 
+def _refresh_capture_notice(agent: dict[str, Any], note: dict[str, Any]) -> None:
+    if not agent.get("is_default") or not (note.get("captured_signal_id") or note.get("auto_applied_at")):
+        return
+    from app.services.memory_capture_notify import refresh_memory_capture_notice
+
+    refresh_memory_capture_notice(str(agent["owner_user_id"]))
+
+
 def _erase_agent_lessons(agent_id: str) -> None:
     from src.corporate_memory.agent_capture import erase_lessons_of_agent
 
@@ -2749,6 +2757,7 @@ async def update_agent_memory(
         repo.archive(memory_id, reader=reader)
         _record_personal_decline(agent_id, target)
     _audit(user["id"], f"agent.memory.{payload.action}", memory_id, audit_params)
+    _refresh_capture_notice(agent, target)
     if payload.action == "approve" and target["status"] == "pending":
         product_events.record(
             "agent.proposal_decided",
@@ -2778,6 +2787,7 @@ async def delete_agent_memory(
     _record_personal_decline(agent_id, note)
     memory_notes_repo().erase(memory_id, reader=reader)
     _audit(user["id"], "agent.memory.delete", memory_id, {"agent_id": agent_id})
+    _refresh_capture_notice(agent, note)
     if note["status"] == "pending":
         product_events.record(
             "agent.proposal_decided",

@@ -47,6 +47,7 @@ from __future__ import annotations
 from src.corporate_memory.scope import MemoryReader
 
 import logging
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import uuid4
@@ -263,6 +264,7 @@ def write_memory(
     surface: str | None = None,
     always_pending: bool = False,
     captured_signal_id: str | None = None,
+    apply_check: Callable[[], bool] | None = None,
 ) -> dict[str, Any]:
     audit_session_id = session_id or ""
     provenance: dict[str, Any] = {"client": client, "client_session_id": client_session_id} if client else {}
@@ -351,6 +353,8 @@ def write_memory(
         raise refuse(429, "memory_pending_full")
 
     status = "pending" if always_pending or scope == ORGANIZATION_SCOPE or mode != "auto" else "active"
+    if status == "active" and apply_check is not None and not apply_check():
+        status = "pending"
     memory_id = str(uuid4())
     write_started_at = datetime.now(UTC)
     turn = read_turn(session_id) if session_id else None

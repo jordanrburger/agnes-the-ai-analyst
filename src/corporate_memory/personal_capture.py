@@ -154,10 +154,6 @@ def route_pending_personal(*, extractor: StructuredExtractor | None = None) -> d
 
 def _route_batch(signals, pending, agent, cfg, owner_user_id, counts, gate: _Gate) -> bool:
     from app.api.agent_memory import MemoryWriteRefused, write_memory
-    from app.chat.user_memory import write_mode_of
-
-    auto = write_mode_of(agent) == "auto"
-
     for row in pending:
         statement = str(row.get("statement") or "")
         if _duplicate(statement, owner_user_id):
@@ -173,7 +169,6 @@ def _route_batch(signals, pending, agent, cfg, owner_user_id, counts, gate: _Gat
             signals.mark_personal_routed(row["id"], note_id=None)
             continue
         when = (row.get("conversation_end") or row["created_at"]).astimezone(UTC).date().isoformat()
-        checked = auto and gate.passes(statement, row["id"])
         try:
             note = write_memory(
                 user_id=owner_user_id,
@@ -184,8 +179,8 @@ def _route_batch(signals, pending, agent, cfg, owner_user_id, counts, gate: _Gat
                 cfg=cfg,
                 origin="observed",
                 reason=f"From your conversation on {when}",
-                always_pending=not checked,
                 captured_signal_id=row["id"],
+                apply_check=lambda statement=statement, signal_id=row["id"]: gate.passes(statement, signal_id),
             )
         except MemoryWriteRefused as refusal:
             if refusal.code in TEMPORARY_REFUSALS:
@@ -205,7 +200,6 @@ def _route_batch(signals, pending, agent, cfg, owner_user_id, counts, gate: _Gat
                 "signal_id": row["id"],
                 "note_id": note["id"],
                 "status": note.get("status"),
-                "checked": checked,
                 "turn_ids": list(row.get("evidence_turn_ids") or []),
             },
             result="success",

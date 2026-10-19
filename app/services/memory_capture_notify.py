@@ -59,6 +59,22 @@ def _payload(user_id: str, remembered: int, waiting: int) -> dict[str, Any] | No
     }
 
 
+def refresh_memory_capture_notice(user_id: str) -> None:
+    try:
+        from src.repositories import notifications_inbox_repo
+
+        inbox = notifications_inbox_repo()
+        payload = _payload(user_id, *capture_counts(user_id))
+        if payload is None:
+            inbox.resolve(memory_capture_event_key(user_id), "Nothing left to review")
+            return
+        inbox.update_open_text(
+            MEMORY_CAPTURE_KIND, "user", user_id, title=payload["title"], body=payload["body"], url=payload["url"]
+        )
+    except Exception:
+        logger.warning("memory capture: refreshing the Inbox notice failed for %s", user_id, exc_info=True)
+
+
 def notify_memory_capture(user_id: str) -> None:
     try:
         from app.notifications import inbox_envelope, publish_notification
