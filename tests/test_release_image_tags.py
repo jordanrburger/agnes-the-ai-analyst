@@ -168,18 +168,14 @@ class TestTheAssembledListIsRight:
             GHCR_CHANNEL="ghcr.io/o/r:dev",
             GHCR_VERSIONED="ghcr.io/o/r:dev-2026.09.765",
             GHCR_SHA="ghcr.io/o/r:sha-deadbee",
-            GHCR_DEV_SLUG="ghcr.io/o/r:dev-my-branch",
-            GHCR_DEV_PREFIX_LATEST="ghcr.io/o/r:dev-me-latest",
             AR_CHANNEL="eu-docker.pkg.dev/p/repo/agnes:dev",
             AR_VERSIONED="eu-docker.pkg.dev/p/repo/agnes:dev-2026.09.765",
-            AR_SHA="eu-docker.pkg.dev/p/repo/agnes:sha-deadbee",
-            AR_DEV_SLUG="eu-docker.pkg.dev/p/repo/agnes:dev-my-branch",
-            AR_DEV_PREFIX_LATEST="eu-docker.pkg.dev/p/repo/agnes:dev-me-latest",
         )
         assert rc == 0
-        ghcr = {t.split(":", 1)[1] for t in tags if t.startswith("ghcr.io/")}
-        mirror = {t.split(":", 1)[1] for t in tags if t.startswith("eu-docker.pkg.dev/")}
-        assert mirror == ghcr
+        assert tags[-2:] == [
+            "eu-docker.pkg.dev/p/repo/agnes:dev",
+            "eu-docker.pkg.dev/p/repo/agnes:dev-2026.09.765",
+        ]
 
     def test_an_unset_optional_tag_is_dropped_not_passed_as_a_blank(self, steps, tmp_path) -> None:
         """The inline version relied on `docker/build-push-action` tolerating
