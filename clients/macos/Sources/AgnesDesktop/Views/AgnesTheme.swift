@@ -85,10 +85,6 @@ enum AgnesTheme {
     Color(hex: AgnesPalette.kindColorHex(for: kind))
   }
 
-  /// SF Symbol per Library kind — the sibling switch to
-  /// `AgnesPalette.kindColorHex(for:)`, sharing `AgnesPalette.kindKeys` so the two cannot drift onto
-  /// different kind vocabularies again. Moved here from `LibraryView` so
-  /// there is exactly one place that knows what a `LibraryRow.kind` is.
   static func systemImage(forKind kind: String) -> String {
     switch kind {
     case "data_package": "cylinder.split.1x2"
