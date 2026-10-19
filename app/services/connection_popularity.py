@@ -4,7 +4,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
 
-from src.mcp_catalog import catalog_entry_by_slug, catalog_family, match_catalog_entry
+from src.mcp_catalog import catalog_entry_by_slug, catalog_family, load_catalog, match_catalog_entry
 
 POPULARITY_MIN_USERS = 3
 POPULAR_TOP_N = 3
@@ -16,7 +16,11 @@ def source_catalog_entry(source: dict[str, Any]) -> dict[str, Any] | None:
         entry = catalog_entry_by_slug(str(slug))
         if entry is not None:
             return entry
-    return match_catalog_entry(source.get("url"))
+    entry = match_catalog_entry(source.get("url"))
+    if entry is not None:
+        return entry
+    name = str(source.get("name") or "").strip().lower()
+    return next((e for e in load_catalog() if name and e["name"].lower() == name), None)
 
 
 def source_key(source: dict[str, Any]) -> str:
