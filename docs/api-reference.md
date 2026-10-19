@@ -8323,8 +8323,7 @@ keeps its decision, so an open question merged into it closes unless it was
 asked after the decision. `PUT /api/memory/open-questions/{question_id}/split`
 takes that question out of its group for good (it is never grouped by Topic
 and wording again, and a question split out of a closed group is open on its
-own) and returns it; `DELETE` on the same path lets it group again and returns
-its group. `PUT /api/memory/open-questions/{question_id}/domain`
+own) and returns it; `DELETE` on the same path lets it group again (`204`). `PUT /api/memory/open-questions/{question_id}/domain`
 (`{"domain_id"}`, `null` clears it) sets the owning domain of the question's
 group and returns the group; `422 unknown_domain` for a domain that does not
 exist. All of these need an admin's own credential and are audited as

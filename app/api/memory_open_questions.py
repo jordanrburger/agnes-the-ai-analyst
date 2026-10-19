@@ -411,20 +411,20 @@ def split_memory_open_question(
     return _out(question)
 
 
-@router.delete("/{question_id}/split", response_model=OpenQuestionOut)
+@router.delete("/{question_id}/split", status_code=204)
 @refreshes_admin_queue
 def unsplit_memory_open_question(
     question_id: str,
     user: dict = Depends(require_admin),
     _person: dict = Depends(require_person_credential),
-) -> OpenQuestionOut:
-    """Undo a split: the question may be grouped with its paraphrases again. Admin only. Returns its group."""
+) -> Response:
+    """Undo a split: the question may be grouped with its paraphrases again. Admin only."""
     try:
-        question = unsplit_open_question(question_id, actor_id=user["id"])
+        unsplit_open_question(question_id, actor_id=user["id"])
     except OpenQuestionError as exc:
         raise _error(exc) from exc
     _audit(user, "memory.open_question_unsplit", question_id, {})
-    return _out(question)
+    return Response(status_code=204)
 
 
 @router.put("/{question_id}/domain", response_model=OpenQuestionOut)

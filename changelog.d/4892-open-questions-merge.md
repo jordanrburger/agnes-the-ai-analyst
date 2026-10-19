@@ -3,7 +3,7 @@
   list on Improvement shows one row for each group of paraphrased questions, with the people and
   conversations behind all of them counted together. Opening a row shows every wording in full, the
   group's owning domain and who has decision rights on it. Answering, dismissing or deciding a group closes
-  every wording in it, and a later rewording joins the closed question instead of opening a new row,
+  every wording in it, and a later wording joins the closed question instead of opening a new row,
   unless someone asks it after the answer. Admins can split a wrongly grouped wording out, select several
   rows and merge them into one question, and set the group's domain, which a decision request filed from
   it starts with. New endpoints `POST /api/memory/open-questions/merge`,

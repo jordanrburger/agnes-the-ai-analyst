@@ -87,7 +87,8 @@ describe('/admin/improvement/questions grouping', () => {
       ),
     ).toBeTruthy()
     const splits = await screen.findAllByRole('button', { name: 'Split out' })
-    await user.click(splits[1])
+    expect(splits).toHaveLength(2)
+    await user.click(splits[1] as HTMLElement)
     await waitFor(async () =>
       expect(await bodyOf('PUT', '/api/memory/open-questions/q2/split')).toBeNull(),
     )

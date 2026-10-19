@@ -230,18 +230,23 @@ function QuestionsRoute() {
           failed: questions.error ? 'Failed to load: ' + questions.error.message : undefined,
         },
       }}
-      aside={questionAside(opened, domains.data ?? [], decisionsOn.data === true, {
-        answer: setAnswering,
-        dismiss: (q) => {
-          setNote('')
-          setDismissing(q)
+      aside={questionAside(
+        opened,
+        domains.isError ? 'failed' : (domains.data ?? 'loading'),
+        decisionsOn.data === true,
+        {
+          answer: setAnswering,
+          dismiss: (q) => {
+            setNote('')
+            setDismissing(q)
+          },
+          reopen: (q) => reopen.mutate(q.question_id),
+          split: (variant) => split.mutate(variant),
+          unsplit: (variant) => unsplit.mutate(variant),
+          setDomain: (q, domainId) => setDomain.mutate({ id: q.question_id, domainId }),
+          close: () => openQuestion(undefined),
         },
-        reopen: (q) => reopen.mutate(q.question_id),
-        split: (variant) => split.mutate(variant),
-        unsplit: (variant) => unsplit.mutate(variant),
-        setDomain: (q, domainId) => setDomain.mutate({ id: q.question_id, domainId }),
-        close: () => openQuestion(undefined),
-      })}
+      )}
     >
       {chosen.length > 0 ? (
         <BulkBar

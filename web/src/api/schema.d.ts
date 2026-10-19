@@ -22781,7 +22781,7 @@ export interface paths {
         post?: never;
         /**
          * Unsplit Memory Open Question
-         * @description Undo a split: the question may be grouped with its paraphrases again. Admin only. Returns its group.
+         * @description Undo a split: the question may be grouped with its paraphrases again. Admin only.
          */
         delete: operations["unsplit_memory_open_question_api_memory_open_questions__question_id__split_delete"];
         options?: never;
@@ -108026,13 +108026,11 @@ export interface operations {
         requestBody?: never;
         responses: {
             /** @description Successful Response */
-            200: {
+            204: {
                 headers: {
                     [name: string]: unknown;
                 };
-                content: {
-                    "application/json": components["schemas"]["OpenQuestionOut"];
-                };
+                content?: never;
             };
             /** @description Not authenticated */
             401: {

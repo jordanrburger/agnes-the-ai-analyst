@@ -7,12 +7,15 @@ import {
   Timestamp,
   type Fact,
   type IndexAside,
+  type SidePanelBar,
 } from '../../patterns'
 import { newRequestPath } from '../decisions/requests'
 import { decisionPath } from '../decisions/types'
 import type { Domain, OpenQuestion, OpenQuestionVariant } from './types'
 
 const NO_DOMAIN = ''
+
+export type DomainChoices = Domain[] | 'loading' | 'failed'
 
 export interface QuestionPanelHandlers {
   answer: (question: OpenQuestion) => void
@@ -38,21 +41,42 @@ function owners(question: OpenQuestion): string {
     : 'Admins: nobody has decision rights on this domain yet'
 }
 
-function facts(question: OpenQuestion, domains: Domain[], handlers: QuestionPanelHandlers): Fact[] {
-  const rows: Fact[] = [
-    {
+function domainFact(
+  question: OpenQuestion,
+  domains: DomainChoices,
+  handlers: QuestionPanelHandlers,
+): Fact {
+  const value = question.domain?.name ?? 'None'
+  if (domains === 'loading') return { label: 'Domain', value }
+  if (domains === 'failed') {
+    return {
       label: 'Domain',
-      value: question.domain?.name ?? 'None',
-      edit: {
-        kind: 'menu',
-        current: question.domain?.domain_id ?? NO_DOMAIN,
-        options: [
-          { value: NO_DOMAIN, label: 'None' },
-          ...domains.map((domain) => ({ value: domain.id, label: domain.name })),
-        ],
-        onChange: (value) => handlers.setDomain(question, value === NO_DOMAIN ? null : value),
-      },
+      value: `${value}. Couldn't load the domains to change it; reload the page to try again.`,
+      tone: 'warn',
+    }
+  }
+  return {
+    label: 'Domain',
+    value,
+    edit: {
+      kind: 'menu',
+      current: question.domain?.domain_id ?? NO_DOMAIN,
+      options: [
+        { value: NO_DOMAIN, label: 'None' },
+        ...domains.map((domain) => ({ value: domain.id, label: domain.name })),
+      ],
+      onChange: (next) => handlers.setDomain(question, next === NO_DOMAIN ? null : next),
     },
+  }
+}
+
+function facts(
+  question: OpenQuestion,
+  domains: DomainChoices,
+  handlers: QuestionPanelHandlers,
+): Fact[] {
+  const rows: Fact[] = [
+    domainFact(question, domains, handlers),
     { label: 'Who decides', value: owners(question) },
     { label: 'Asked by', value: counts(question.distinct_users, question.conversations) },
     { label: 'Last asked', value: <Timestamp value={question.last_seen_at} /> },
@@ -105,45 +129,46 @@ function VariantRow({
   )
 }
 
-function actions(question: OpenQuestion, decisionsOn: boolean, handlers: QuestionPanelHandlers) {
+function bar(
+  question: OpenQuestion,
+  decisionsOn: boolean,
+  handlers: QuestionPanelHandlers,
+): SidePanelBar | undefined {
   if (question.status === 'decided') return undefined
   if (question.status !== 'open') {
-    return (
-      <Button
-        type="button"
-        variant="secondary"
-        size="small"
-        onClick={() => handlers.reopen(question)}
-      >
-        Reopen
-      </Button>
-    )
-  }
-  return (
-    <>
-      <Button type="button" size="small" onClick={() => handlers.answer(question)}>
-        Answer
-      </Button>
-      {decisionsOn && (
-        <Button asChild variant="secondary" size="small">
-          <AppLink href={newRequestPath(question.question_id)}>Request a decision</AppLink>
+    return {
+      buttons: (
+        <Button
+          type="button"
+          variant="secondary"
+          size="small"
+          onClick={() => handlers.reopen(question)}
+        >
+          Reopen
         </Button>
-      )}
-      <Button
-        type="button"
-        variant="secondary"
-        size="small"
-        onClick={() => handlers.dismiss(question)}
-      >
-        Dismiss
-      </Button>
-    </>
-  )
+      ),
+    }
+  }
+  return {
+    buttons: (
+      <>
+        {decisionsOn && (
+          <Button asChild variant="secondary" size="small">
+            <AppLink href={newRequestPath(question.question_id)}>Request a decision</AppLink>
+          </Button>
+        )}
+        <Button type="button" size="small" onClick={() => handlers.answer(question)}>
+          Answer
+        </Button>
+      </>
+    ),
+    menu: [{ label: 'Dismiss', onSelect: () => handlers.dismiss(question) }],
+  }
 }
 
 export function questionAside(
   question: OpenQuestion | undefined,
-  domains: Domain[],
+  domains: DomainChoices,
   decisionsOn: boolean,
   handlers: QuestionPanelHandlers,
 ): IndexAside {
@@ -156,7 +181,7 @@ export function questionAside(
     subtitle:
       question && grouped ? `${question.variants.length} wordings of one question` : undefined,
     focusKey: question?.question_id,
-    bar: question ? { buttons: actions(question, decisionsOn, handlers) } : undefined,
+    bar: question ? bar(question, decisionsOn, handlers) : undefined,
     content: question ? (
       <>
         <FactList layout="properties" facts={facts(question, domains, handlers)} />

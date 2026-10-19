@@ -155520,7 +155520,7 @@
     },
     "/api/memory/open-questions/{question_id}/split": {
       "delete": {
-        "description": "Undo a split: the question may be grouped with its paraphrases again. Admin only. Returns its group.",
+        "description": "Undo a split: the question may be grouped with its paraphrases again. Admin only.",
         "operationId": "unsplit_memory_open_question_api_memory_open_questions__question_id__split_delete",
         "parameters": [
           {
@@ -155550,14 +155550,7 @@
           }
         ],
         "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/OpenQuestionOut"
-                }
-              }
-            },
+          "204": {
             "description": "Successful Response"
           },
           "401": {

@@ -539,7 +539,13 @@ def questions_merge(question_ids: list[str] = typer.Argument(..., help="Two or m
 def questions_split(question_id: str, undo: bool = typer.Option(False, "--undo", help="Let it group again")):
     """Split an open knowledge question out of its group, or with --undo let it group with its paraphrases again."""
     path = f"/api/memory/open-questions/{question_id}/split"
-    resp = api_delete(path) if undo else api_put(path, json={})
+    if undo:
+        resp = api_delete(path)
+        if resp.status_code != 204:
+            _fail_not_found(resp, "undo the split of open knowledge question", open_question_not_found_hint())
+        typer.echo(f"{question_id}: may group with its paraphrases again")
+        return
+    resp = api_put(path, json={})
     if resp.status_code != 200:
         _fail_not_found(resp, "split open knowledge question", open_question_not_found_hint())
     _echo_question(resp.json())

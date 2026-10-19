@@ -946,7 +946,7 @@ and `/api/admin/telemetry/identities`.
   the people and conversations behind all of them together. Open a row to read
   every wording in full, see who owns its domain and set the domain. Answer,
   Dismiss and Request a decision act on the whole group: one answer closes
-  every wording, and a later rewording joins the closed question instead of
+  every wording, and a later wording joins the closed question instead of
   opening a new row, unless someone asks it again after the answer. A wording
   that does not belong there can be split out from the row's panel; to put
   questions together that were not grouped, select them and choose **Merge

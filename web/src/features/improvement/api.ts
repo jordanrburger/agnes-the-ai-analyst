@@ -143,12 +143,13 @@ export function improvementApi(api: ApiClient) {
           params: { path: { question_id: id } },
         }),
       ),
-    unsplitQuestion: (id: string): Promise<OpenQuestion> =>
-      unwrap(
+    unsplitQuestion: async (id: string): Promise<void> => {
+      await unwrap(
         api.DELETE('/api/memory/open-questions/{question_id}/split', {
           params: { path: { question_id: id } },
         }),
-      ),
+      )
+    },
     setQuestionDomain: (id: string, domainId: string | null): Promise<OpenQuestion> =>
       unwrap(
         api.PUT('/api/memory/open-questions/{question_id}/domain', {
