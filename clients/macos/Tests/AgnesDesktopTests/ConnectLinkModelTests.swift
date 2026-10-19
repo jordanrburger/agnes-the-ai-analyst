@@ -128,6 +128,40 @@ final class ConnectLinkModelTests: XCTestCase {
     await waitUntil({ connect.proposal == nil }, "the sheet closes after the sign-in ran")
   }
 
+  func testASwitchConfirmedDuringARefreshRechecksTheServerBeforeReplacingIt() async throws {
+    let executable = URL(fileURLWithPath: "/tmp/agnes")
+    let cli = ChatTestCLI()
+    cli.authStatusResult = .success(
+      try status(#"{"signed_in": true, "server": "https://a.example.com", "profile": "work"}"#))
+    let account = AccountModel(cli: cli)
+    let connect = ConnectLinkModel(account: account)
+    await connect.receive(
+      try XCTUnwrap(URL(string: "agnes://connect?server=https%3A%2F%2Fb.example.com")),
+      executable: executable)
+    guard case .switchServer = connect.proposal else {
+      return XCTFail("expected a switch proposal, got \(String(describing: connect.proposal))")
+    }
+
+    cli.blockNext("whoami")
+    let refresh = Task { await account.refresh(executable: executable) }
+    await cli.waitUntilBlocked("whoami")
+    XCTAssertTrue(account.isBusy)
+
+    connect.confirm(executable: executable)
+    for _ in 0..<50 { await Task.yield() }
+    cli.authStatusResult = .success(
+      try status(#"{"signed_in": true, "server": "https://c.example.com", "profile": "work"}"#))
+    cli.resume("whoami")
+    await refresh.value
+
+    await waitUntil({ connect.proposalChanged }, "the changed server is shown again instead of acted on")
+    XCTAssertEqual(cli.authLoginCallCount, 0)
+    guard case .switchServer(let details) = connect.proposal else {
+      return XCTFail("expected a switch proposal naming the new server")
+    }
+    XCTAssertEqual(details.currentServer, "https://c.example.com")
+  }
+
   func testADismissedLinkIsNotReopenedByAnEvaluationThatWasStillRunning() async throws {
     let executable = URL(fileURLWithPath: "/tmp/agnes")
     let cli = ChatTestCLI()

@@ -126,19 +126,20 @@ public final class ConnectLinkModel: ObservableObject {
         self.isWaiting = false
         self.signInTask = nil
       }
-      let fresh = await self.evaluate(origin, executable: executable)
-      guard !Task.isCancelled else { return }
-      guard fresh == current else {
-        self.proposal = fresh
-        self.proposalChanged = fresh != nil
-        return
-      }
-      let target = SignInTarget(
-        server: origin, profile: self.profile, replace: current.replacesServer)
       var ran = false
       while !ran {
         await self.waitUntilAccountIdle()
         guard !Task.isCancelled else { return }
+        let fresh = await self.evaluate(origin, executable: executable)
+        guard !Task.isCancelled else { return }
+        guard fresh == current else {
+          self.proposal = fresh
+          self.proposalChanged = fresh != nil
+          return
+        }
+        guard !self.account.isBusy else { continue }
+        let target = SignInTarget(
+          server: origin, profile: self.profile, replace: current.replacesServer)
         ran = await self.account.signIn(executable: executable, target: target)
       }
       guard !Task.isCancelled else { return }
