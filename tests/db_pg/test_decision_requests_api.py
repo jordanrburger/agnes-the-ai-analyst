@@ -48,11 +48,9 @@ def _knowledge_missing(subject: str, user: str, thread: str) -> None:
 
 
 def _open_count() -> int:
-    from src.corporate_memory.scope import MemoryReader
-    from src.repositories import memory_open_questions_repo
-    from src.session_analysis.record import SIGNALS_PROMPT_VERSION
+    from src.corporate_memory.open_questions import count_open_questions
 
-    return memory_open_questions_repo().count_open(SIGNALS_PROMPT_VERSION, reader=MemoryReader.organisation())
+    return count_open_questions()
 
 
 def _inbox_kinds(user_id: str) -> list[str]:
@@ -64,8 +62,17 @@ def _inbox_kinds(user_id: str) -> list[str]:
 def test_an_open_question_becomes_a_request_its_owner_decides(env):
     client, tokens, finance = env
     _knowledge_missing("Which class do we book for short flights?", "reader1", "t1")
+    _knowledge_missing("Which class do we book for short flights?", "owner1", "t3")
+    _knowledge_missing("Is business class allowed on a short hop?", "reader1", "t2")
     questions = client.get("/api/memory/open-questions", headers=_h(tokens["admin"])).json()["questions"]
-    question_id = questions[0]["question_id"]
+    merged = client.post(
+        "/api/memory/open-questions/merge",
+        json={"question_ids": [q["question_id"] for q in questions]},
+        headers=_h(tokens["admin"]),
+    )
+    assert merged.status_code == 200, merged.text
+    assert len(merged.json()["variants"]) == 2
+    question_id = merged.json()["question_id"]
     before = _open_count()
 
     filed = client.post(BASE, json={"open_question_id": question_id, "domain_id": finance}, headers=_h(tokens["admin"]))
@@ -100,6 +107,7 @@ def test_an_open_question_becomes_a_request_its_owner_decides(env):
     assert [(q["status"], q["decision_id"], q["decision_title"]) for q in listed] == [
         ("decided", body["decision_id"], "Travel class")
     ]
+    assert [v["status"] for v in listed[0]["variants"]] == ["decided", "decided"]
     assert _open_count() == before - 1
     assert "decision_request_resolved" in _inbox_kinds("reader1")
 

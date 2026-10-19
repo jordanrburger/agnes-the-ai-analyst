@@ -2327,6 +2327,26 @@ CATALOG: dict[str, AuditEvent] = {
         "mutation",
         "An admin reopened an answered or dismissed open knowledge question.",
     ),
+    "memory.open_questions_merged": AuditEvent(
+        "memory.open_questions_merged",
+        "mutation",
+        "An admin merged open knowledge questions into one group.",
+    ),
+    "memory.open_question_split": AuditEvent(
+        "memory.open_question_split",
+        "mutation",
+        "An admin split an open knowledge question out of its group.",
+    ),
+    "memory.open_question_unsplit": AuditEvent(
+        "memory.open_question_unsplit",
+        "mutation",
+        "An admin let a split-out open knowledge question group with its paraphrases again.",
+    ),
+    "memory.open_question_domain_set": AuditEvent(
+        "memory.open_question_domain_set",
+        "mutation",
+        "An admin set or cleared the owning domain of an open knowledge question's group.",
+    ),
     "memory.item_retire": AuditEvent(
         "memory.item_retire",
         "mutation",

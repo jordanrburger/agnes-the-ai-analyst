@@ -260,6 +260,7 @@ _PK_COLUMNS: dict[str, list[str]] = {
     "rolling_notification_counts": ["user_id", "event_key"],
     "memory_check_attempts": ["session_id"],
     "memory_open_questions": ["question_key"],
+    "memory_open_question_groups": ["question_key"],
     "agent_job_bindings": ["job_id"],
     "agent_turn_outcomes": ["chat_id", "turn_id"],
     "sp_drives": ["connection_id", "drive_id"],
