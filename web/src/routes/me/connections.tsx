@@ -38,13 +38,13 @@ const KEY = ['my-connections'] as const
 const VIEWS: { id: ToolView; label: string }[] = [
   { id: 'all', label: 'All' },
   { id: 'connected', label: 'Connected' },
-  { id: 'attention', label: 'Needs attention' },
+  { id: 'attention', label: 'Needs you' },
 ]
 
 const EMPTY: Record<ToolView, string> = {
   all: 'No tools are offered to you yet. When your administrator makes one available, it appears here.',
   connected: 'You have not connected any tools yet. Pick one under All to get started.',
-  attention: 'Nothing needs your attention.',
+  attention: 'Nothing needs you.',
 }
 
 const ORDERINGS = [
@@ -209,6 +209,7 @@ function MyConnectionsRoute() {
         columns: TOOL_COLUMNS,
         rowKey: (item) => item.key,
         selectedKey: selected?.key,
+        onRowActivate: (item) => open(item.key),
         footer: <NotOffered items={notOffered} />,
         messages: {
           loading: 'Loading your tools…',

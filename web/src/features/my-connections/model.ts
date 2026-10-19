@@ -1,6 +1,6 @@
+import type { SignInState } from '../../patterns'
 import type { ConnectionSource, MyConnections, SourceCredential } from './api'
 
-export type ToolState = 'connected' | 'not_connected' | 'api_key' | 'needs_you'
 export type ToolAccess = 'view' | 'change' | null
 export type ToolView = 'all' | 'connected' | 'attention'
 
@@ -15,15 +15,14 @@ export type ToolItem = {
   userCount: number | null
   popular: boolean
   access: ToolAccess
-  state: ToolState
+  signIn: SignInState
   reason: string | null
   members: ConnectionSource[]
   credential?: SourceCredential
   offered: boolean
 }
 
-export const REASONS = {
-  sign_in_again: 'Sign in again',
+const REASONS = {
   setup_incomplete: 'Setup incomplete',
   no_longer_available: 'No longer available to you',
 } as const
@@ -34,10 +33,16 @@ export const sourceKey = (id: string) => `source:${id}`
 const familyKey = (family: string) => `family:${family}`
 const credentialKey = (connection: string) => `credential:${connection}`
 
-export function sourceState(source: ConnectionSource): { state: ToolState; reason: string | null } {
-  if (source.attention) return { state: 'needs_you', reason: REASONS[source.attention] }
-  if (source.has_secret) return { state: 'connected', reason: null }
-  return { state: source.auth_kind === 'secret' ? 'api_key' : 'not_connected', reason: null }
+export function sourceSignIn(source: ConnectionSource): SignInState {
+  if (source.attention === 'sign_in_again') return 'expired'
+  if (source.has_secret) return 'connected'
+  return source.stored ? 'expired' : 'needed'
+}
+
+export function sourceReason(source: ConnectionSource): string | null {
+  if (source.attention === 'setup_incomplete' || source.attention === 'no_longer_available')
+    return REASONS[source.attention]
+  return null
 }
 
 export const sourceName = (source: ConnectionSource) => source.display_name || source.name
@@ -54,7 +59,8 @@ function fromSource(source: ConnectionSource): ToolItem {
     userCount: source.user_count ?? null,
     popular: source.popular ?? false,
     access: source.access_level ?? null,
-    ...sourceState(source),
+    signIn: sourceSignIn(source),
+    reason: sourceReason(source),
     members: [source],
     offered: source.offered !== false,
   }
@@ -66,19 +72,22 @@ function familyAccess(members: ConnectionSource[]): ToolAccess {
   return null
 }
 
+function familySignIn(members: ConnectionSource[]): SignInState {
+  const states = members.map(sourceSignIn)
+  if (states.includes('expired')) return 'expired'
+  return states.includes('connected') ? 'connected' : 'needed'
+}
+
 function fromFamily(family: string, members: ConnectionSource[]): ToolItem {
   const first = fromSource(members[0] as ConnectionSource)
-  const states = members.map(sourceState)
-  const trouble = states.find((s) => s.state === 'needs_you')
-  const connected = states.some((s) => s.state === 'connected')
   return {
     ...first,
     key: familyKey(family),
     kind: 'family',
     name: FAMILY_NAMES[family] ?? first.name,
     access: familyAccess(members),
-    state: trouble ? 'needs_you' : connected ? 'connected' : first.state,
-    reason: trouble ? trouble.reason : null,
+    signIn: familySignIn(members),
+    reason: members.map(sourceReason).find((reason) => reason !== null) ?? null,
     members,
     offered: true,
   }
@@ -96,8 +105,8 @@ function fromCredential(credential: SourceCredential): ToolItem {
     userCount: credential.user_count ?? null,
     popular: credential.popular ?? false,
     access: null,
-    state: credential.connected ? 'connected' : credential.stored ? 'needs_you' : 'not_connected',
-    reason: !credential.connected && credential.stored ? REASONS.sign_in_again : null,
+    signIn: credential.connected ? 'connected' : credential.stored ? 'expired' : 'needed',
+    reason: null,
     members: [],
     credential,
     offered: true,
@@ -127,11 +136,13 @@ export function toToolItems(data: MyConnections): ToolItem[] {
 }
 
 export const connectedMembers = (item: ToolItem) =>
-  item.members.filter((m) => sourceState(m).state === 'connected').length
+  item.members.filter((m) => sourceSignIn(m) === 'connected').length
+
+export const needsYou = (item: ToolItem) => item.signIn === 'expired' || item.reason !== null
 
 export function inView(item: ToolItem, view: ToolView): boolean {
-  if (view === 'connected') return item.state === 'connected'
-  if (view === 'attention') return item.state === 'needs_you'
+  if (view === 'connected') return item.signIn === 'connected' && !needsYou(item)
+  if (view === 'attention') return needsYou(item)
   return true
 }
 

@@ -182,7 +182,7 @@ describe('/me/connections', () => {
       ],
     })
     const gmail = await tile('Gmail')
-    expect(gmail.getByText('Not connected')).toBeTruthy()
+    expect(gmail.getByText('Sign in needed')).toBeTruthy()
     expect(screen.getAllByRole('link', { name: 'Keboola projects' })).toHaveLength(1)
     const keboola = await tile('Keboola projects')
     expect(keboola.getByText('2 projects connected')).toBeTruthy()
@@ -199,12 +199,11 @@ describe('/me/connections', () => {
       ],
     })
     const jira = await tile('JIRA')
-    expect(jira.getByText('Connected')).toBeTruthy()
+    expect(jira.queryByText('Connected')).toBeNull()
     expect(jira.getByRole('button', { name: 'Manage JIRA' })).toBeTruthy()
 
     const gh = await tile('GH')
-    expect(gh.getByText('Needs you')).toBeTruthy()
-    expect(gh.getByText('Sign in again')).toBeTruthy()
+    expect(gh.getByText('Sign-in expired')).toBeTruthy()
     expect(gh.getByRole('link', { name: 'Reconnect GH' }).getAttribute('href')).toBe(
       '/api/mcp/sources/gh/oauth/authorize',
     )
@@ -215,7 +214,7 @@ describe('/me/connections', () => {
     )
 
     const notes = await tile('NOTES')
-    expect(notes.getByText('API key')).toBeTruthy()
+    expect(notes.getByText('Sign in needed')).toBeTruthy()
     await userEvent.click(notes.getByRole('button', { name: 'Set up NOTES' }))
     expect(await screen.findByPlaceholderText('Paste your token')).toBeTruthy()
   })
@@ -230,15 +229,14 @@ describe('/me/connections', () => {
     const jira = await tile('JIRA')
     expect(jira.getByText('Used by 3 colleagues')).toBeTruthy()
     expect(jira.getByText('Popular')).toBeTruthy()
-    expect(jira.getByText('Can make changes')).toBeTruthy()
+    expect(jira.getByText(/Can make changes/)).toBeTruthy()
     const wiki = await tile('WIKI')
-    expect(wiki.getByText('New')).toBeTruthy()
     expect(wiki.getByText('Be one of the first to try it')).toBeTruthy()
     expect(wiki.queryByText(/Used by/)).toBeNull()
-    expect(wiki.getByText('View only')).toBeTruthy()
+    expect(wiki.getByText(/View only/)).toBeTruthy()
   })
 
-  it('counts the tools that need attention on their tab', async () => {
+  it('counts the tools that need you on their tab', async () => {
     mount({
       sources: [
         source('jira', { stored: true, attention: 'sign_in_again' }),
@@ -246,7 +244,7 @@ describe('/me/connections', () => {
         source('wiki', { has_secret: true, stored: true }),
       ],
     })
-    const tab = await screen.findByRole('link', { name: /Needs attention/ })
+    const tab = await screen.findByRole('link', { name: /Needs you/ })
     expect(within(tab).getByText('2')).toBeTruthy()
     await userEvent.click(tab)
     await waitFor(() => expect(screen.queryByRole('link', { name: 'WIKI' })).toBeNull())

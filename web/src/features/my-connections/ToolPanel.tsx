@@ -6,13 +6,13 @@ import {
   CollapsibleList,
   FactList,
   SidePanelSection,
+  SignInStatus,
   type Fact,
 } from '../../patterns'
 import type { ConnectionSource, MyConnectionsApi } from './api'
 import { ConnectionSignIn } from './ConnectionCard'
-import { accessText, describedMember, sourceName, sourceState, type ToolItem } from './model'
+import { accessText, describedMember, sourceName, sourceSignIn, type ToolItem } from './model'
 import { SourceCredentialSignIn } from './SourceCredentialCard'
-import { StateLabel } from './toolCard'
 
 export interface ToolPanelProps {
   item: ToolItem
@@ -26,7 +26,7 @@ export interface ToolPanelProps {
 type SignInProps = Omit<ToolPanelProps, 'item' | 'focusSource'> & { source: ConnectionSource }
 
 export function chatQuestion(item: ToolItem, canChat: boolean): string | null {
-  if (!canChat || item.state !== 'connected') return null
+  if (!canChat || item.signIn !== 'connected' || item.reason) return null
   return describedMember(item)?.example_question || null
 }
 
@@ -95,20 +95,17 @@ function SourceSections({ item, ...rest }: Omit<ToolPanelProps, 'focusSource'>) 
         <p className="tw:text-sm tw:text-muted-foreground">{signInNote(described, rest.brand)}</p>
       )}
       {item.kind === 'family' ? (
-        item.members.map((member) => {
-          const { state, reason } = sourceState(member)
-          return (
-            <SidePanelSection
-              key={member.id}
-              title={member.family_label || sourceName(member)}
-              end={<StateLabel state={state} reason={reason} />}
-            >
-              <SignIn source={member} {...rest} />
-            </SidePanelSection>
-          )
-        })
+        item.members.map((member) => (
+          <SidePanelSection
+            key={member.id}
+            title={member.family_label || sourceName(member)}
+            end={<SignInStatus state={sourceSignIn(member)} />}
+          >
+            <SignIn source={member} {...rest} />
+          </SidePanelSection>
+        ))
       ) : (
-        <SidePanelSection title="Your connection">
+        <SidePanelSection title="Your connection" end={<SignInStatus state={item.signIn} />}>
           <SignIn source={described} {...rest} />
         </SidePanelSection>
       )}
@@ -123,7 +120,7 @@ function technicalFacts(item: ToolItem): Fact[] {
   return [
     {
       label: 'Sign-in method',
-      value: first.auth_kind === 'oauth' ? 'Your own account (OAuth)' : 'Personal token',
+      value: first.auth_kind === 'oauth' ? 'Your own account (OAuth)' : 'Token',
     },
     { label: 'Name on the server', value: item.members.map((m) => m.name).join(', ') },
     { label: 'Access', value: accessText(item.access) ?? 'No actions enabled yet' },
@@ -146,7 +143,7 @@ export function ToolPanel({ focusSource, ...props }: ToolPanelProps) {
     <div className="tw:flex tw:flex-col tw:gap-6">
       {item.summary && <p className="tw:text-sm">{item.summary}</p>}
       {item.kind === 'credential' && item.credential ? (
-        <SidePanelSection title="Your connection">
+        <SidePanelSection title="Your connection" end={<SignInStatus state={item.signIn} />}>
           <SourceCredentialSignIn
             credential={item.credential}
             brand={props.brand}
