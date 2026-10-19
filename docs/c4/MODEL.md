@@ -398,6 +398,7 @@ Google OIDC, Microsoft Entra (single tenant enforced), runtime SSO presets (Entr
   - → `coordination` Coordination backend — Auth rate-limit buckets [Redis]
   - → `apiPatResolver` Caller resolution — Mints the session JWT and signs connect state [in-process]
   - → `apiProductEvents` Product events — Records product events [in-process]
+  - → `wkRuntime` Job runtime — An Entra sign-in with a missing or stale Membership Snapshot marks it due now and queues the users part [job queue]
 - Used by:
   - ← `apiIdentityApi` Users, groups and tokens API — Sends invite setup and password-reset mail [in-process]
   - ← `apiMcp` MCP server — OAuth 2.1 access tokens [in-process]
@@ -1468,13 +1469,14 @@ Write-only PUT and DELETE plus presence-only GET for datasource credentials, the
 - Uses:
   - → `apiWorkspaceTemplates` Workspace templates and prompts — Initial workspace template and CLAUDE.md rendering [in-process]
   - → `apiNotify` Notifications and operator mirrors — Notification inbox [in-process]
-  - → `coordination` Coordination backend — CLI login state [Redis]
+  - → `coordination` Coordination backend — CLI login state; the once-a-minute Refresh my access lease [Redis]
   - → `stateDisk` Instance data disk — Initial workspace settings in the overlay [File]
   - → `appState` App state — Onboarding state, prompts, notifications and setup tokens [SQL]
   - → `apiVoice` Voice calls — Phone-number enrolment call and verification [in-process]
+  - → `wkRuntime` Job runtime — Refresh my access marks the caller's Membership Snapshot due now and queues the users part [job queue]
 - Used by:
   - ← `apiChatClient` Chat browser client — Telegram link during onboarding [HTTPS]
-  - ← `cliAuth` Sign-in and tokens — Loopback login: /cli/auth/start and /cli/auth/exchange; /api/me [HTTPS]
+  - ← `cliAuth` Sign-in and tokens — Loopback login: /cli/auth/start and /cli/auth/exchange; /api/me; refresh my SharePoint access [HTTPS]
   - ← `cliKnowledge` Knowledge, semantics and sources commands — Documentation and the connector manifest [HTTPS]
   - ← `cliConverge` Init, update and hooks — Server-rendered CLAUDE.md, the initial workspace template, connector params, the CLI wheel, the macOS app [HTTPS]
   - ← `cliAdminContent` Admin commands for content and observability — News and UI preview feedback [HTTPS]
@@ -2162,11 +2164,13 @@ Durable jobs: lane slots claim with claim_next (FOR UPDATE SKIP LOCKED, a fresh 
   - → `wkSpFreshness` SharePoint freshness — sp-delta, sp-content-delta, sp-acl-refresh, sp-reconcile, sp-freshness-dispatch [in-process]
 - Used by:
   - ← `apiAppFactory` App factory and process roles — Starts the worker loop when the worker role is enabled [in-process]
+  - ← `apiAuthProviders` Sign-in providers — An Entra sign-in with a missing or stale Membership Snapshot marks it due now and queues the users part [job queue]
   - ← `apiManifest` Distribution and sync API — Queues data-refresh [job queue]
   - ← `apiJiraConnector` Jira connector — Queues a deduplicated jira-refresh [job queue]
   - ← `apiCollectionsApi` Collections and fact graph API — Queues collections-purge, corpus-extraction, facts and, for a walked drive, sp-delta and sp-content-delta jobs; an admin membership refresh marks Membership Snapshots due now and queues the users part [job queue]
   - ← `apiArtifactsLiveData` Artifacts live data — Queues artifacts-refresh [job queue]
   - ← `apiInstanceAdmin` Instance admin and operations — Queues analytics-rebuild, knowledge-packaging and other registered kinds [job queue]
+  - ← `apiOnboarding` Onboarding and self-service API — Refresh my access marks the caller's Membership Snapshot due now and queues the users part [job queue]
   - ← `gwAgentSessions` Agent sessions API — Queues an asynchronous response as an agent_response job [job queue]
   - ← `wkOrchestrator` SyncOrchestrator — Queues analytics-rebuild when the BigQuery attach URL drifts [job queue]
 
@@ -2881,7 +2885,7 @@ Leases, pub/sub, streams, TTL keys and counters behind one contract with Redis a
   - ← `apiStore` Store guardrails — Review-in-flight marker [Redis]
   - ← `apiDataApps` Hosted data apps — Wake lease and last-request touch [Redis]
   - ← `apiVaultSecrets` Vault secret endpoints — Publishes slack-secrets-changed [Redis]
-  - ← `apiOnboarding` Onboarding and self-service API — CLI login state [Redis]
+  - ← `apiOnboarding` Onboarding and self-service API — CLI login state; the once-a-minute Refresh my access lease [Redis]
   - ← `apiUsage` Usage and sessions admin API — One-shot chat tail tickets [Redis]
   - ← `apiPushDevices` Push devices and notification queue — Pending-card markers and the registration rate limit [Redis]
   - ← `apiNotify` Notifications and operator mirrors — Publishes notify:{user} [Redis]
@@ -3167,7 +3171,7 @@ The Typer entry point that registers every command group, resolves the active pr
 Browser loopback sign-in with a state-bound callback on 127.0.0.1, PAT listing and revocation, and identity commands. The loopback verifies its own state, so a forged callback cannot inject a foreign code.
 
 - Uses:
-  - → `apiOnboarding` Onboarding and self-service API — Loopback login: /cli/auth/start and /cli/auth/exchange; /api/me [HTTPS]
+  - → `apiOnboarding` Onboarding and self-service API — Loopback login: /cli/auth/start and /cli/auth/exchange; /api/me; refresh my SharePoint access [HTTPS]
   - → `apiIdentityApi` Users, groups and tokens API — Personal access tokens under /auth/tokens [HTTPS]
   - → `apiAuthProviders` Sign-in providers — Password login and group refresh [HTTPS]
 
