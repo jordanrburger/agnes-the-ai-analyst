@@ -120,10 +120,16 @@ class MembershipTrackingResource(BaseModel):
     consent_denied_until: datetime | None
 
 
+class MembershipTrackingSubscription(BaseModel):
+    resource: Literal["groups", "users"]
+    expires_at: datetime | None
+
+
 class MembershipChangeTracking(BaseModel):
     state: Literal["live", "off"]
     last_ok_at: datetime | None
     resources: list[MembershipTrackingResource]
+    subscriptions: list[MembershipTrackingSubscription]
 
 
 class ConnectionAccessStatus(BaseModel):

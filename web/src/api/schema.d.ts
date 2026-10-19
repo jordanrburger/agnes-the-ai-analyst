@@ -30502,9 +30502,10 @@ export interface paths {
         /**
          * Receive Sharepoint Webhook
          * @description Graph validation handshake + change-notification delivery — see the
-         *     module docstring for the full contract. Always ``200``/``202``/``413``;
-         *     never a status that reveals whether ``connection_id`` names a real
-         *     SharePoint connection or a configured secret.
+         *     module docstring for the full contract. ``200``/``202``/``413``, or ``503``
+         *     when a notification that passed the ``clientState`` check could not be
+         *     recorded (Graph retries it); never a status that reveals whether
+         *     ``connection_id`` names a real SharePoint connection or a configured secret.
          */
         post: operations["receive_sharepoint_webhook_api_webhooks_sharepoint__connection_id__post"];
         delete?: never;
@@ -50291,6 +50292,8 @@ export interface components {
              * @enum {string}
              */
             state: "live" | "off";
+            /** Subscriptions */
+            subscriptions: components["schemas"]["MembershipTrackingSubscription"][];
         };
         /** MembershipRefreshStarted */
         MembershipRefreshStarted: {
@@ -50317,6 +50320,16 @@ export interface components {
              * @enum {string}
              */
             state: "live" | "off";
+        };
+        /** MembershipTrackingSubscription */
+        MembershipTrackingSubscription: {
+            /** Expires At */
+            expires_at: string | null;
+            /**
+             * Resource
+             * @enum {string}
+             */
+            resource: "groups" | "users";
         };
         /** MemoryActionRequest */
         MemoryActionRequest: {

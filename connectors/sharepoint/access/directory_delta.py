@@ -134,9 +134,10 @@ async def run_directory_delta(connection_id: str) -> dict[str, Any]:
     settings = resolve_sharepoint_settings(load_connection(connection_id))
     tenant_id = settings.tenant_id.lower()
     stats: dict[str, Any] = {"pages": 0, "rows": 0, "marked": 0, "restarted": [], "consent_denied": []}
-    deadline = time.monotonic() + DIRECTORY_BUDGET_S
     failures: list[SharePointGraphError] = []
     async with access_http(settings) as http:
+        await _ensure_subscriptions(http, connection_id, stats)
+        deadline = time.monotonic() + DIRECTORY_BUDGET_S
         resolver = _Resolver(http, sharepoint_memberships_repo(), tenant_id, entra_provider_type())
         reader = _Reader(http, repo, resolver, connection_id, tenant_id, deadline, stats)
         try:
@@ -152,11 +153,25 @@ async def run_directory_delta(connection_id: str) -> dict[str, Any]:
                 try:
                     enqueue_users_refresh(connection_id, run_after=due_at)
                 except Exception:
-                    logger.exception("sharepoint users refresh after a directory delta was not queued; the next tick queues it")
+                    logger.exception(
+                        "sharepoint users refresh after a directory delta was not queued; the next tick queues it"
+                    )
                 stats["due_at"] = due_at.isoformat()
     if failures:
         raise failures[0]
     return stats
+
+
+async def _ensure_subscriptions(http: AccessHttp, connection_id: str, stats: dict[str, Any]) -> None:
+    from connectors.sharepoint.directory_subscriptions import ensure_directory_subscriptions
+    from src.sharepoint_access.membership_refresh import document_access_on
+
+    if not document_access_on():
+        return
+    try:
+        stats["subscriptions"] = await ensure_directory_subscriptions(http, connection_id, datetime.now(UTC))
+    except Exception:
+        logger.exception("sharepoint directory subscriptions of connection %s were not ensured", connection_id)
 
 
 class _Reader:
@@ -179,29 +194,29 @@ class _Reader:
         self._stats = stats
 
     async def read_round(self, resource: str) -> SharePointGraphError | None:
-        now = datetime.now(UTC)
-        row = self._repo.rows(self._connection_id).get(resource)
-        if row is None or consent_denied(row, now):
-            return None
-        target = next_round(int(row["requested_gen"]), int(row["completed_gen"]))
-        if target is None:
-            return None
-        try:
-            await self._read(resource, row)
-        except SharePointGraphError as exc:
-            if exc.status_code == 403:
-                self._repo.record_failure(
-                    self._connection_id, resource, str(exc), consent_denied_until=now + CONSENT_BACKOFF
-                )
-                self._stats["consent_denied"].append(resource)
+        while True:
+            now = datetime.now(UTC)
+            row = self._repo.rows(self._connection_id).get(resource)
+            if row is None or consent_denied(row, now):
                 return None
-            self._repo.record_failure(self._connection_id, resource, str(exc))
-            logger.warning(
-                "sharepoint directory delta of %s failed for connection %s: %s", resource, self._connection_id, exc
-            )
-            return exc
-        self._repo.commit_round(self._connection_id, resource, target)
-        return None
+            target = next_round(int(row["requested_gen"]), int(row["completed_gen"]))
+            if target is None:
+                return None
+            try:
+                await self._read(resource, row)
+            except SharePointGraphError as exc:
+                if exc.status_code == 403:
+                    self._repo.record_failure(
+                        self._connection_id, resource, str(exc), consent_denied_until=now + CONSENT_BACKOFF
+                    )
+                    self._stats["consent_denied"].append(resource)
+                    return None
+                self._repo.record_failure(self._connection_id, resource, str(exc))
+                logger.warning(
+                    "sharepoint directory delta of %s failed for connection %s: %s", resource, self._connection_id, exc
+                )
+                return exc
+            self._repo.commit_round(self._connection_id, resource, target)
 
     async def _read(self, resource: str, row: dict[str, Any]) -> None:
         if row.get("next_link"):
