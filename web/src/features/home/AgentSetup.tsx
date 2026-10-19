@@ -71,6 +71,7 @@ export function AgentSetup({
   const [generation, setGeneration] = useState(0)
   const gridRef = useRef<HTMLDivElement>(null)
   const agent = agents.find((item) => item.id === agentId) ?? agents[0]
+  const shownAgents = agents.filter((item) => matchesAllTerms(item.label, agentFilter))
 
   const select = (id: string) => {
     setAgentId(id)
@@ -190,21 +191,26 @@ export function AgentSetup({
             onValueChange={(value: string) => select(value)}
             className="tw:grid tw:grid-cols-2 tw:gap-2 tw:lg:grid-cols-4"
           >
-            {agents
-              .filter((item) => item.id === agentId || matchesAllTerms(item.label, agentFilter))
-              .map((item) => (
-                <RadioGroup.Item key={item.id} value={item.id}>
-                  <span className="tw:flex tw:items-center tw:gap-2">
-                    {item.icon_url ? (
-                      <img src={item.icon_url} alt="" className="tw:size-5" />
-                    ) : (
-                      <KindTile kind="app" size={20} />
-                    )}
-                    {item.label}
-                  </span>
-                </RadioGroup.Item>
-              ))}
+            {shownAgents.map((item) => (
+              <RadioGroup.Item key={item.id} value={item.id}>
+                <span className="tw:flex tw:items-center tw:gap-2">
+                  {item.icon_url ? (
+                    <img src={item.icon_url} alt="" className="tw:size-5" />
+                  ) : (
+                    <KindTile kind="app" size={20} />
+                  )}
+                  {item.label}
+                </span>
+              </RadioGroup.Item>
+            ))}
           </RadioGroup>
+          {shownAgents.length === 0 ? (
+            <StateView
+              state="nothing_found"
+              message={`No agent matches “${agentFilter}”. Pick Other if yours isn't listed.`}
+              action={<ButtonInline onClick={() => setAgentFilter('')}>Clear search</ButtonInline>}
+            />
+          ) : null}
         </div>
 
         {agent?.capability === 'connector' ? (
