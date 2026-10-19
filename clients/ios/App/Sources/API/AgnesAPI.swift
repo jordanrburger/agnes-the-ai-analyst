@@ -29,11 +29,15 @@ struct HistoryPage: Equatable, Sendable {
   let messages: [ChatHistoryMessage]
   let nextCursor: String?
   let agentPostSeq: Int?
+  var parts: [String: [JSONValue]] = [:]
 
   static func decode(_ value: JSONValue) -> HistoryPage {
+    var parts: [String: [JSONValue]] = [:]
     let messages = (value["messages"]?.arrayValue ?? []).enumerated().map { index, message in
-      ChatHistoryMessage(
-        id: message["id"]?.stringValue ?? "history-\(index)",
+      let id = message["id"]?.stringValue ?? "history-\(index)"
+      if let list = message["parts"]?.arrayValue { parts[id] = list }
+      return ChatHistoryMessage(
+        id: id,
         role: message["role"]?.stringValue ?? "",
         content: message["content"]?.stringValue ?? "",
         toolCalls: message["tool_calls"].flatMap { $0.isNull ? nil : $0 },
@@ -43,7 +47,8 @@ struct HistoryPage: Equatable, Sendable {
     return HistoryPage(
       messages: messages,
       nextCursor: value["next_cursor"]?.stringValue,
-      agentPostSeq: value["agent_post_seq"]?.intValue)
+      agentPostSeq: value["agent_post_seq"]?.intValue,
+      parts: parts)
   }
 }
 
@@ -63,6 +68,7 @@ protocol ConversationBackend: Sendable {
   func history(sessionID: String, cursor: String?, limit: Int) async throws -> HistoryPage
   func ticket(sessionID: String) async throws -> ChatTicket
   func markRead(_ target: AgentThreadTarget, seq: Int) async throws
+  func openSocket(url: URL) -> ChatSocket
 }
 
 struct AgnesAPI: ConversationBackend {
@@ -133,8 +139,12 @@ struct AgnesAPI: ConversationBackend {
       URLQueryItem(name: "limit", value: String(limit)),
     ]
     if let cursor { query.append(URLQueryItem(name: "cursor", value: cursor)) }
-    let value = try await send("GET", "/api/v1/sessions/\(Self.segment(sessionID))", query: query)
+    let value = try await send("GET", "/api/chat/sessions/\(Self.segment(sessionID))/messages", query: query)
     return HistoryPage.decode(value)
+  }
+
+  func openSocket(url: URL) -> ChatSocket {
+    ChatSocket(url: url)
   }
 
   func ticket(sessionID: String) async throws -> ChatTicket {
@@ -164,19 +174,34 @@ struct AgnesAPI: ConversationBackend {
   }
 
   static func socketURL(_ raw: String, origin: URL) -> URL? {
-    guard let resolved = URL(string: raw, relativeTo: origin)?.absoluteURL,
+    guard origin.scheme?.lowercased() == "https",
+      let resolved = URL(string: raw, relativeTo: origin)?.absoluteURL,
       var components = URLComponents(url: resolved, resolvingAgainstBaseURL: false),
+      components.percentEncodedUser == nil, components.percentEncodedPassword == nil,
+      components.fragment == nil,
       components.host?.lowercased() == origin.host?.lowercased(),
-      components.port == origin.port
+      effectivePort(components.port, scheme: components.scheme) == effectivePort(origin.port, scheme: "https"),
+      components.percentEncodedPath.hasPrefix("/api/chat/sessions/"),
+      let items = components.queryItems, items.count == 1, items[0].name == "ticket",
+      let ticket = items[0].value, !ticket.isEmpty
     else { return nil }
     switch components.scheme?.lowercased() {
     case "https", "wss": components.scheme = "wss"
     default: return nil
     }
-    var items = (components.queryItems ?? []).filter { $0.name != "last_seq" }
-    items.append(URLQueryItem(name: "last_seq", value: "0"))
-    components.queryItems = items
+    if components.port == 443 { components.port = nil }
+    components.queryItems = [
+      URLQueryItem(name: "ticket", value: ticket), URLQueryItem(name: "last_seq", value: "0"),
+    ]
     return components.url
+  }
+
+  private static func effectivePort(_ port: Int?, scheme: String?) -> Int? {
+    if let port { return port == 443 ? nil : port }
+    switch scheme?.lowercased() {
+    case "https", "wss": return nil
+    default: return -1
+    }
   }
 
   static func segment(_ value: String) -> String {

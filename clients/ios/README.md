@@ -128,7 +128,9 @@ the first idle `ready`. A message stays pending until its `user_message_ack`;
 if the socket drops first, the text goes back into the composer with a notice
 and is never resent automatically. Each history request carries a revision and
 only the response to the latest one is applied, so a slow, older answer cannot
-overwrite a newer one. A card answer stays *sending* until its
+overwrite a newer one; a *Load earlier* page is dropped when history was
+reloaded or the socket recovered while it was on its way. A receive failure on
+the socket counts as a close and starts the reconnect. A card answer stays *sending* until its
 resolution frame or an error arrives; an uncertain answer is never retried.
 
 ## Server contract
@@ -145,8 +147,8 @@ REST (bearer personal access token, JSON):
 | `POST /api/v1/agents/{slug}/conversation` | get or create the main conversation (`session_id`) |
 | `GET /api/v1/agents/{slug}/threads?limit=200&cursor=…` | the topic picker (`data[]`, decoded by `AgentThreadRow`), following `next_cursor` for up to 10 pages |
 | `POST /api/v1/agents/{slug}/topics {title}` | a new topic (`409 topic_limit_reached`) |
-| `POST /api/v1/agents/{slug}/conversation/read {seq}`, `POST /api/v1/agent-threads/{id}/read {seq}` | read marks, with the newest page's `agent_post_seq`, after it is shown |
-| `GET /api/v1/sessions/{id}?direction=backward&limit=50&cursor=…` | history (`messages[]`, `next_cursor`, `agent_post_seq`) |
+| `POST /api/v1/agents/{slug}/conversation/read {seq}`, `POST /api/v1/agent-threads/{id}/read {seq}` | read marks, with the newest page's `agent_post_seq`, sent only while the conversation is on screen, the app is active and the newest message has been rendered |
+| `GET /api/chat/sessions/{id}/messages?direction=backward&limit=50&cursor=…` | history (`messages[]` with `parts`, `next_cursor`, `agent_post_seq`); tool parts restore each step's call and result |
 | `POST /api/chat/sessions/{id}/ticket` | a single-use, 60-second WebSocket ticket (`ws_url`, `turn_in_flight`) for every connection attempt |
 | `POST /cli/auth/exchange`, `DELETE /auth/tokens/{id}` | sign-in and sign-out |
 
@@ -164,8 +166,10 @@ or a string `detail`:
 | `503 chat_disabled` | chat unavailable |
 | `429` | shown, with `Retry-After` when present |
 
-WebSocket (`wss`, the `ws_url` from the ticket resolved against the origin,
-which must stay on the same host):
+WebSocket (`wss`): the `ws_url` from the ticket is resolved against the origin
+and refused unless it keeps the origin's host and port, has no user or
+password, a path under `/api/chat/sessions/` and exactly one query parameter,
+`ticket`:
 
 | Client frame | Meaning |
 |---|---|
@@ -200,6 +204,8 @@ gone.
 ## Tests
 
 `AgnesPhoneTests` covers the sign-in callback validation, the frame adapter,
-the error normalization, and three conversation behaviours that were bugs: a
-saved-but-undelivered message, a turn error surviving history reconciliation,
-and a superseded history response. Everything else is verified by running the app.
+the error normalization, the WebSocket URL check, tool results restored from
+history, and the conversation behaviours that were bugs: a saved-but-undelivered
+message, a turn error surviving history reconciliation, a superseded history
+response, a late earlier page, a failed socket receive, and read marks sent
+before the conversation was on screen. Everything else is verified by running the app.

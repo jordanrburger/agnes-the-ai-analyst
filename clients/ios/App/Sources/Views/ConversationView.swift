@@ -50,6 +50,8 @@ struct ConversationView: View {
             Color.clear
               .frame(height: 1)
               .id(Self.bottomID)
+              .onAppear { model.setNewestVisible(true) }
+              .onDisappear { model.setNewestVisible(false) }
           }
           .padding(.horizontal, 16)
           .padding(.vertical, 12)
@@ -69,9 +71,16 @@ struct ConversationView: View {
     .background(Paper.canvas)
     .sensoryFeedback(.impact(weight: .light), trigger: model.sendCount)
     .sensoryFeedback(.success, trigger: model.finishCount)
-    .onAppear { model.activate() }
-    .onDisappear { model.suspend() }
+    .onAppear {
+      model.activate()
+      model.setVisible(scenePhase == .active)
+    }
+    .onDisappear {
+      model.setVisible(false)
+      model.suspend()
+    }
     .onChange(of: scenePhase) { _, phase in
+      model.setVisible(phase == .active)
       switch phase {
       case .active: model.activate()
       case .background: model.suspend()

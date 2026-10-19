@@ -58,6 +58,9 @@ final class ConversationModel {
   @ObservationIgnored private var turnOpID: String?
   @ObservationIgnored private var acknowledgedSeq = 0
   @ObservationIgnored private var historyRevision = 0
+  @ObservationIgnored private var visible = false
+  @ObservationIgnored private var newestVisible = false
+  @ObservationIgnored private var snapshotSeq: Int?
 
   init(
     sessionID: String, readTarget: AgentThreadTarget, api: any ConversationBackend,
@@ -171,33 +174,59 @@ final class ConversationModel {
     guard let cursor = nextCursor, !loadingEarlier else { return }
     loadingEarlier = true
     defer { loadingEarlier = false }
+    let startGeneration = generation
+    let startRevision = historyRevision
     do {
       let page = try await api.history(sessionID: sessionID, cursor: cursor, limit: Self.historyPageSize)
+      guard startGeneration == generation, startRevision == historyRevision else { return }
       let known = Set(items.map(\.id))
-      items.insert(contentsOf: Self.items(from: page.messages).filter { !known.contains($0.id) }, at: 0)
+      items.insert(contentsOf: Self.items(from: page).filter { !known.contains($0.id) }, at: 0)
       nextCursor = page.nextCursor
     } catch {
+      guard startGeneration == generation, startRevision == historyRevision else { return }
       handleFailure(error)
     }
   }
 
-  static func items(from messages: [ChatHistoryMessage]) -> [TranscriptItem] {
+  static func items(from page: HistoryPage) -> [TranscriptItem] {
     var result: [TranscriptItem] = []
-    for message in messages {
+    for message in page.messages {
       if message.role == "assistant" {
-        for (index, call) in (message.toolCalls?.arrayValue ?? []).enumerated() {
-          guard let tool = call["tool"]?.stringValue, !tool.isEmpty else { continue }
-          result.append(
-            TranscriptItem(
-              id: "\(message.id)-step-\(index)", kind: .activity, role: ToolSteps.callRole,
-              text: tool, isPersisted: true, raw: call["args"]))
-        }
+        result += steps(for: message, parts: page.parts[message.id])
       }
       let item = TranscriptItem(historyMessage: message)
       if item.kind == .agent, item.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
         continue
       }
       result.append(item)
+    }
+    return result
+  }
+
+  static func steps(for message: ChatHistoryMessage, parts: [JSONValue]?) -> [TranscriptItem] {
+    var result: [TranscriptItem] = []
+    let toolParts = (parts ?? []).filter { $0["type"]?.stringValue == "tool" }
+    if !toolParts.isEmpty {
+      for (index, part) in toolParts.enumerated() {
+        guard let tool = part["tool"]?.stringValue, !tool.isEmpty else { continue }
+        let id = "\(message.id)-step-\(index)"
+        result.append(
+          TranscriptItem(id: id, kind: .activity, role: ToolSteps.callRole, text: tool, isPersisted: true, raw: part["args"]))
+        if let output = part["result"], !output.isNull {
+          result.append(
+            TranscriptItem(
+              id: id + "-result", kind: .activity, role: ToolSteps.resultRole, text: "Tool result", isPersisted: true,
+              raw: output))
+        }
+      }
+      return result
+    }
+    for (index, call) in (message.toolCalls?.arrayValue ?? []).enumerated() {
+      guard let tool = call["tool"]?.stringValue, !tool.isEmpty else { continue }
+      result.append(
+        TranscriptItem(
+          id: "\(message.id)-step-\(index)", kind: .activity, role: ToolSteps.callRole,
+          text: tool, isPersisted: true, raw: call["args"]))
     }
     return result
   }
@@ -225,7 +254,7 @@ final class ConversationModel {
     let revision = historyRevision
     let page = try await api.history(sessionID: sessionID, cursor: nil, limit: Self.historyPageSize)
     guard revision == historyRevision, current == generation, replacingAll || !turnRunning else { return }
-    let fresh = Self.items(from: page.messages)
+    let fresh = Self.items(from: page)
     if replacingAll {
       reducer.reset()
       adapter.reset()
@@ -246,7 +275,25 @@ final class ConversationModel {
     }
     loaded = true
     loadError = nil
-    acknowledgeRead(page.agentPostSeq)
+    if let seq = page.agentPostSeq { snapshotSeq = seq }
+    acknowledgeIfShown()
+  }
+
+  func setVisible(_ value: Bool) {
+    visible = value
+    acknowledgeIfShown()
+  }
+
+  func setNewestVisible(_ value: Bool) {
+    newestVisible = value
+    acknowledgeIfShown()
+  }
+
+  static func seqToAcknowledge(
+    snapshotSeq: Int?, newestVisible: Bool, screenVisible: Bool, alreadyAcknowledged: Int
+  ) -> Int? {
+    guard let snapshotSeq, snapshotSeq > 0, newestVisible, screenVisible else { return nil }
+    return snapshotSeq > alreadyAcknowledged ? snapshotSeq : nil
   }
 
   private func reconcileIfIdle() async {
@@ -265,8 +312,12 @@ final class ConversationModel {
     }
   }
 
-  private func acknowledgeRead(_ seq: Int?) {
-    guard let seq, seq > acknowledgedSeq else { return }
+  private func acknowledgeIfShown() {
+    guard
+      let seq = Self.seqToAcknowledge(
+        snapshotSeq: snapshotSeq, newestVisible: newestVisible, screenVisible: visible,
+        alreadyAcknowledged: acknowledgedSeq)
+    else { return }
     acknowledgedSeq = seq
     let api = api
     let target = readTarget
@@ -287,7 +338,7 @@ final class ConversationModel {
         let ticket = try await api.ticket(sessionID: sessionID)
         guard current == generation, active else { return }
         if ticket.turnInFlight { turnRunning = true }
-        let socket = ChatSocket(url: ticket.socketURL)
+        let socket = api.openSocket(url: ticket.socketURL)
         self.socket = socket
         socket.start()
         startPing(socket, generation: current)
@@ -428,7 +479,7 @@ final class ConversationModel {
     default:
       break
     }
-    if case .runError(let message, _) = event, raw["card_state"] == nil {
+    if case .runError(let message, _) = event, raw["request_id"] == nil {
       turnNotice = message
       finishTurn(announce: false)
       return

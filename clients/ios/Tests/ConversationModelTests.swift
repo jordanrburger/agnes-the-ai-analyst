@@ -3,9 +3,20 @@ import XCTest
 
 @testable import AgnesPhone
 
+final class FailingTransport: WebSocketTransport, @unchecked Sendable {
+  var closeCode: Int { 0 }
+  var httpStatus: Int? { nil }
+  func setCloseHandler(_ handler: @escaping @Sendable (Int, String?, Int?) -> Void) {}
+  func resume() {}
+  func receive() async throws -> URLSessionWebSocketTask.Message { throw URLError(.networkConnectionLost) }
+  func send(_ message: URLSessionWebSocketTask.Message) async throws {}
+  func cancel() {}
+}
+
 actor FakeServer: ConversationBackend {
   private var waiting: [CheckedContinuation<HistoryPage, Error>] = []
   private var immediate: HistoryPage?
+  private(set) var readSeqs: [Int] = []
 
   init(immediate: HistoryPage? = nil) {
     self.immediate = immediate
@@ -17,10 +28,17 @@ actor FakeServer: ConversationBackend {
   }
 
   func ticket(sessionID: String) async throws -> ChatTicket {
-    throw URLError(.notConnectedToInternet)
+    ChatTicket(
+      socketURL: URL(string: "wss://agnes.example.com/api/chat/sessions/s1/stream?ticket=t")!, turnInFlight: false)
   }
 
-  func markRead(_ target: AgentThreadTarget, seq: Int) async throws {}
+  func markRead(_ target: AgentThreadTarget, seq: Int) async throws {
+    readSeqs.append(seq)
+  }
+
+  nonisolated func openSocket(url: URL) -> ChatSocket {
+    ChatSocket(transport: FailingTransport())
+  }
 
   func waitingCount() -> Int { waiting.count }
 
@@ -31,14 +49,14 @@ actor FakeServer: ConversationBackend {
 
 @MainActor
 final class ConversationModelTests: XCTestCase {
-  private func page(_ texts: [String]) -> HistoryPage {
+  private func page(_ texts: [String], nextCursor: String? = nil, agentPostSeq: Int? = nil) -> HistoryPage {
     HistoryPage(
       messages: texts.enumerated().map { index, text in
         ChatHistoryMessage(
           id: "m\(index)-\(text)", role: "assistant", content: text, toolCalls: nil, createdAt: nil,
           contentTruncated: false)
       },
-      nextCursor: nil, agentPostSeq: nil)
+      nextCursor: nextCursor, agentPostSeq: agentPostSeq)
   }
 
   private func model(_ server: FakeServer) -> ConversationModel {
@@ -49,6 +67,14 @@ final class ConversationModelTests: XCTestCase {
 
   private func frame(_ json: String) -> JSONValue {
     try! JSONDecoder().decode(JSONValue.self, from: Data(json.utf8))
+  }
+
+  private func eventually(_ condition: () async -> Bool) async -> Bool {
+    for _ in 0..<10_000 {
+      if await condition() { return true }
+      await Task.yield()
+    }
+    return await condition()
   }
 
   func testAMessageSavedButNotDeliveredStaysAndIsNotOfferedForResend() {
@@ -101,5 +127,61 @@ final class ConversationModelTests: XCTestCase {
     await server.answer(0, with: page(["older"]))
     await older.value
     XCTAssertEqual(model.items.map(\.text), ["newer"])
+  }
+
+  func testALateEarlierPageDoesNotOverwriteRecoveredHistory() async {
+    let server = FakeServer()
+    let model = model(server)
+    let first = Task { await model.reconcile() }
+    while await server.waitingCount() < 1 { await Task.yield() }
+    await server.answer(0, with: page(["a"], nextCursor: "c1"))
+    await first.value
+    let earlier = Task { await model.loadEarlier() }
+    while await server.waitingCount() < 2 { await Task.yield() }
+    let again = Task { await model.reconcile() }
+    while await server.waitingCount() < 3 { await Task.yield() }
+    await server.answer(2, with: page(["b"]))
+    await again.value
+    await server.answer(1, with: page(["old"]))
+    await earlier.value
+    XCTAssertEqual(model.items.map(\.text), ["b"])
+  }
+
+  func testASocketWhoseReceiveFailsReconnects() async {
+    let model = model(FakeServer(immediate: page(["hello"])))
+    model.activate()
+    let reconnecting = await eventually { model.connection == .reconnecting }
+    model.suspend()
+    XCTAssertTrue(reconnecting)
+  }
+
+  func testReadIsAcknowledgedOnlyOnceTheNewestMessageIsOnScreen() async {
+    let server = FakeServer(immediate: page(["new post"], agentPostSeq: 7))
+    let model = model(server)
+    await model.reconcile()
+    model.setNewestVisible(true)
+    for _ in 0..<100 { await Task.yield() }
+    let hiddenReads = await server.readSeqs
+    XCTAssertEqual(hiddenReads, [])
+    model.setVisible(true)
+    let acknowledged = await eventually { await server.readSeqs == [7] }
+    XCTAssertTrue(acknowledged)
+  }
+
+  func testReopenedHistoryKeepsToolResults() {
+    var history = page(["Done."])
+    history.parts = [
+      history.messages[0].id: [
+        .object(["type": .string("text"), "text": .string("Done.")]),
+        .object([
+          "type": .string("tool"), "tool": .string("mcp__agnes__query"), "args": .object([:]),
+          "state": .string("output-available"), "result": .string("1 row"),
+        ]),
+      ]
+    ]
+    let blocks = ToolSteps.blocks(from: ConversationModel.items(from: history))
+    guard case .steps(_, let steps) = blocks.first else { return XCTFail("expected a steps block") }
+    XCTAssertEqual(steps.map(\.title), ["Query"])
+    XCTAssertEqual(steps.first?.result, .string("1 row"))
   }
 }

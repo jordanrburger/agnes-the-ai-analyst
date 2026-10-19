@@ -71,6 +71,28 @@ final class TranscriptReducerTests: XCTestCase {
     XCTAssertEqual(items.card(requestID: "r1")?.phase, .retired)
   }
 
+  func testACardDeliveryFailureClosesOnlyThatCard() throws {
+    var reducer = TranscriptReducer()
+    var items: [TranscriptItem] = []
+    _ = try apply(
+      #"{"type":"APPROVAL_REQUEST","request_id":"r1","tool":"bash"}"#, reducer: &reducer, items: &items)
+    _ = try apply(
+      #"{"type":"APPROVAL_REQUEST","request_id":"r2","tool":"bash"}"#, reducer: &reducer, items: &items)
+
+    let failed = try apply(
+      #"{"type":"RUN_ERROR","message":"not delivered","code":"engine_approval_failed","request_id":"r1","card_state":"delivery_failed"}"#,
+      reducer: &reducer, items: &items)
+    XCTAssertEqual(failed.settledCardRequestIDs, ["r1"])
+    XCTAssertEqual(failed.retiredCardRequestIDs, [])
+    XCTAssertEqual(items.card(requestID: "r1")?.phase, .deliveryFailed)
+    XCTAssertEqual(items.card(requestID: "r2")?.phase, .awaiting)
+
+    let ended = try apply(
+      #"{"type":"RUN_ERROR","message":"engine failed"}"#, reducer: &reducer, items: &items)
+    XCTAssertEqual(ended.retiredCardRequestIDs, ["r2"])
+    XCTAssertEqual(items.card(requestID: "r2")?.phase, .retired)
+  }
+
   func testAnOversizedPayloadPlaceholderAndAnUnknownEventAreKeptAsActivity() throws {
     var reducer = TranscriptReducer()
     var items: [TranscriptItem] = []
