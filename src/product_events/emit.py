@@ -262,7 +262,7 @@ def _short(value: Any) -> str | None:
 
 def _identifier(value: Any) -> str | None:
     text = _short(value)
-    return None if text is None or "@" in text or any(ch.isspace() for ch in text) else text
+    return None if text is None or "@" in text else text
 
 
 def _error_label(value: Any) -> str | None:

@@ -343,7 +343,7 @@ def artifact_shares_builder(conn: Connection, start: datetime, end: datetime) ->
     rows = _rows(
         conn,
         """
-        SELECT e.artifact_id, date_trunc('second', e.created_at) AS shared_at,
+        SELECT e.artifact_id, date_trunc('second', e.created_at) AS shared_at, e.actor_user_id,
                e.actor_agent_id, ag.slug, count(DISTINCT e.target_user_id) AS people, u.email, u.kind
         FROM artifact_events e
         LEFT JOIN users u ON u.id = e.actor_user_id
@@ -361,12 +361,14 @@ def artifact_shares_builder(conn: Connection, start: datetime, end: datetime) ->
             actor = _agent(row["actor_agent_id"], row["slug"])
         else:
             actor = _person(row["email"], row["kind"])
+        actor_key = row["actor_user_id"] or row["actor_agent_id"] or "anon"
+        share_key = f"{row['artifact_id']}:{actor_key}:{int(row['shared_at'].timestamp())}"
         yield {
             "event": "artifact.shared",
             "occurred_at": row["shared_at"],
             "object_id": row["artifact_id"],
             "client_kind": "web",
-            "source_ref": ("artifact_share", f"{row['artifact_id']}:{int(row['shared_at'].timestamp())}"),
+            "source_ref": ("artifact_share", share_key),
             "attrs": _attrs(share_kind="people", people_count=row["people"]),
             **actor,
         }
