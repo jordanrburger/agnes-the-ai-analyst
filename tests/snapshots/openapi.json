@@ -59373,6 +59373,11 @@
           "kai": {
             "$ref": "#/components/schemas/KaiOut"
           },
+          "proposals_open": {
+            "description": "Distinct memory proposals created in the window that are still open, each counted once.",
+            "title": "Proposals Open",
+            "type": "integer"
+          },
           "signals": {
             "$ref": "#/components/schemas/SignalVolumeOut"
           },
@@ -59399,6 +59404,7 @@
           "check_budget_resets_at",
           "checks_waiting",
           "signals",
+          "proposals_open",
           "judgement",
           "embeddings",
           "kai",

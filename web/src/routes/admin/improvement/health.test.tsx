@@ -22,6 +22,7 @@ const PIPELINE = {
     },
   ],
   cost: [{ purpose: 'memory_check_run', calls: 4, cost_usd: 0.4 }],
+  proposals_open: 3,
   check_budget_usd: 5,
   check_spent_today_usd: 0.4,
   signals: { by_kind: { user_taught: 3 }, by_origin: { session_analysis: 3 } },
@@ -49,6 +50,11 @@ function render(overrides: Record<string, unknown> = {}, path = '/admin/improvem
 }
 
 describe('/admin/improvement/health', () => {
+  it('shows each open proposal once, from the distinct count and not the per-kind rows', async () => {
+    render({ proposals_open: 9 })
+    expect(await screen.findByText('9')).toBeTruthy()
+  })
+
   it('shows the approval share with the decisions behind it', async () => {
     render()
     expect(await screen.findByText('3 of 4 approved')).toBeTruthy()

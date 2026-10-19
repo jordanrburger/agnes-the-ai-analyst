@@ -46,7 +46,6 @@ function HealthRoute() {
   const signalsTotal = data
     ? Object.values(data.signals.by_kind).reduce((sum, n) => sum + n, 0)
     : undefined
-  const openTotal = data?.judgement.reduce((sum, row) => sum + row.open, 0)
   const failed = pipeline.error ? 'Failed to load: ' + pipeline.error.message : undefined
 
   return (
@@ -82,7 +81,7 @@ function HealthRoute() {
               },
               {
                 label: 'Proposals made, still open',
-                value: openTotal ?? 0,
+                value: data.proposals_open,
                 hint: `Memory proposals created in the last ${days} days that nobody has decided yet.`,
               },
               {

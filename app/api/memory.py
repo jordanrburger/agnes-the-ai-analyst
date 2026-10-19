@@ -255,6 +255,9 @@ class PipelineOut(BaseModel):
         description="Memory proposals waiting for their checks, including those stopped by a spent budget."
     )
     signals: SignalVolumeOut
+    proposals_open: int = Field(
+        description="Distinct memory proposals created in the window that are still open, each counted once."
+    )
     judgement: list[JudgementRowOut]
     embeddings: EmbeddingsOut
     kai: KaiOut
