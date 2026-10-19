@@ -1,5 +1,5 @@
 import { cardAttention, cardDescription, cardKind, cardTopics, cardWhen, cardWho } from './columns'
-import { addMenu, newFolderAction } from './addMenu'
+import { addMenu, newFolderAction, offersUpload } from './addMenu'
 import { displayName, humanize } from './display'
 import { accessLabel, inReview, ownerLine } from './sharing'
 import { describe, expect, it } from 'vitest'
@@ -151,6 +151,14 @@ describe('library display names and owners', () => {
     expect(labels('apps')).toEqual(['Add an app from a tool'])
     expect(labels('connections')).toEqual(['Connect a tool'])
     expect(labels('memory')).toEqual([])
+  })
+
+  it('knows when the header already offers Upload files', () => {
+    const page = (build: boolean) =>
+      ({ add_menu: { upload: true, build } }) as unknown as LibraryPage
+    expect(offersUpload(addMenu(page(true), () => {}, 'all'))).toBe(true)
+    expect(offersUpload(addMenu(page(false), () => {}, 'all'))).toBe(true)
+    expect(offersUpload(addMenu(page(true), () => {}, 'data'))).toBe(false)
   })
 
   it('offers New folder only on the Files tab', () => {

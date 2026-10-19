@@ -7,4 +7,5 @@
 
 - **Link items in header New/Add menus no longer show a focus ring on hover.** They now highlight the same way button items do.
 - **List page headers with two buttons no longer crush the title on phones.** The buttons move under the title when they would leave it too little room (Data packages showed one letter per line).
+- **Help pages and the web guide describe the new Add menu.** They no longer send people to "+ Add → Upload a file", and the Builder link opens the skill builder instead of bouncing back to the Library.
 - **The Publish apps page's empty state links to the tool catalog** ("Connect a tool") instead of "+ Connect another server" when no tool is connected yet.

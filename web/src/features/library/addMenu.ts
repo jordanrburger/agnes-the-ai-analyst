@@ -105,6 +105,12 @@ export function addMenu(
   }
 }
 
+export function offersUpload(action: PrimaryAction | undefined): boolean {
+  if (!action) return false
+  const items = 'menu' in action ? action.menu : [action]
+  return items.some((item) => item.label === UPLOAD_LABEL)
+}
+
 export function newFolderAction(
   data: LibraryPage | undefined,
   open: (dialog: Dialog) => void,

@@ -79,8 +79,9 @@ connection before you do.
 
 ## Building your own
 
-Open the [Builder](/skills) and pick what you are making — a skill, a plugin
-or an agent template. You can also reach it from the Library's *+ Add* menu.
+Open the [Builder](/skills?type=skill) from the [Library](/library): **Add**,
+then **Build a skill** (on the Skills tab it is a button of its own). To make a
+plugin instead, switch the type from the menu next to the Builder's title.
 
 1. **Describe it.** The builder has a conversation: tell it what the skill
    should do ("how to pull last quarter's revenue by region") or attach a
