@@ -142,10 +142,10 @@ describe('draftAnswerPrompt', () => {
   })
 
   it('drops owner names before it drops other wordings', () => {
-    const subject = '🚀'.repeat(100)
+    const subject = '🚀'.repeat(200)
     const owners = Array.from({ length: 5 }, (_, index) => ({
       user_id: `u${index}`,
-      name: '🚀'.repeat(60),
+      name: '🔥'.repeat(60),
     }))
     const wordings = [
       wording('q1', subject),
@@ -156,7 +156,7 @@ describe('draftAnswerPrompt', () => {
       LINK,
     )
     expect(prompt).toContain('- "Other c?"')
-    expect(prompt.split('🚀'.repeat(60)).length - 1).toBeLessThan(5)
+    expect(prompt.split('🔥'.repeat(60)).length - 1).toBeLessThan(5)
     expect(encodeURIComponent(prompt).length).toBeLessThanOrEqual(6000)
   })
 
