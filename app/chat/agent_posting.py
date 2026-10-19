@@ -32,6 +32,11 @@ logger = logging.getLogger(__name__)
 
 POST_MAX_CHARS = 8000
 OPERATION_KEY_MAX_CHARS = 128
+SOURCES_MAX = 20
+SOURCE_MAX_CHARS = 300
+SOURCES_HEADING = "**Sources**"
+NOTIFY_TITLE_MAX_CHARS = 150
+NOTIFY_FALLBACK_TITLE = "New message from your agent"
 
 
 @dataclass(frozen=True)
@@ -69,6 +74,37 @@ def execution_identity(session_id: str) -> str:
     raise _error(409, "post_requires_active_turn")
 
 
+def render_with_sources(text: str, sources: list[str] | None) -> str:
+    content = text.strip()
+    entries = [" ".join(str(item).split()) for item in (sources or [])]
+    entries = [item for item in entries if item]
+    if not entries:
+        return content
+    if len(entries) > SOURCES_MAX or any(len(item) > SOURCE_MAX_CHARS for item in entries):
+        raise _error(422, "post_sources_invalid")
+    listing = "\n".join(f"- {item}" for item in entries)
+    return f"{content}\n\n{SOURCES_HEADING}\n{listing}"
+
+
+def unattended_run_id(producer_id: str) -> str | None:
+    from src.agent_runs import UNATTENDED_TRIGGER_KINDS
+    from src.repositories import agent_runs_repo
+
+    if not producer_id.startswith("run:"):
+        return None
+    run_id = producer_id[len("run:") :]
+    run = agent_runs_repo().get(run_id)
+    if run is None or run.get("trigger_kind") not in UNATTENDED_TRIGGER_KINDS:
+        return None
+    return run_id
+
+
+def notify_enabled() -> bool:
+    from app.switches import switch_value
+
+    return topics_enabled() and bool(switch_value("autonomous_agent"))
+
+
 def _operation_key(key: str | None) -> str:
     if key:
         return hashlib.sha256(key.encode("utf-8")).hexdigest()
@@ -88,6 +124,7 @@ def post_to_agent_thread(
     text: str,
     key: str | None,
     conn,
+    sources: list[str] | None = None,
 ) -> ThreadPostResult:
     from app.auth.access import can_access
     from app.resource_types import ResourceType
@@ -95,9 +132,9 @@ def post_to_agent_thread(
 
     if not topics_enabled():
         raise _error(409, "agent_topics_disabled")
-    content = text.strip()
-    if not content:
+    if not text.strip():
         raise _error(422, "post_text_required")
+    content = render_with_sources(text, sources)
     if len(content) > POST_MAX_CHARS:
         raise _error(422, "post_text_too_long")
     if key is not None and len(key) > OPERATION_KEY_MAX_CHARS:
@@ -124,22 +161,28 @@ def post_to_agent_thread(
         raise _error(403, "chat_access_denied")
 
     producer_id = execution_identity(session_id)
+    repo = agent_conversation_repo()
+    notify_run = unattended_run_id(producer_id) if notify_enabled() else None
     try:
-        result = agent_conversation_repo().post_to_thread(
-            producer_id=producer_id,
-            operation_key=_operation_key(key),
-            fingerprint=_fingerprint(target, content),
-            from_session_id=session_id,
-            user_email=session.user_email,
-            agent_id=session.agent_id,
-            content=content,
-            topic_id=target.topic_id,
-            new_topic_title=new_title,
-            new_session_id=new_thread_session_id() if target.topic_id is None else "",
-            new_main_session_id=new_thread_session_id() if new_title is not None else "",
-            topic_limit=max_open_topics(),
-            max_posts_per_run=max_posts_per_run(),
-        )
+        with repo.engine.begin() as tx:
+            result = repo.post_to_thread_on(
+                tx,
+                producer_id=producer_id,
+                operation_key=_operation_key(key),
+                fingerprint=_fingerprint(target, content),
+                from_session_id=session_id,
+                user_email=session.user_email,
+                agent_id=session.agent_id,
+                content=content,
+                topic_id=target.topic_id,
+                new_topic_title=new_title,
+                new_session_id=new_thread_session_id() if target.topic_id is None else "",
+                new_main_session_id=new_thread_session_id() if new_title is not None else "",
+                topic_limit=max_open_topics(),
+                max_posts_per_run=max_posts_per_run(),
+            )
+            if notify_run is not None and not result.replayed:
+                _enqueue_slack_link(tx, caller_user_id, notify_run, result)
     except OperationKeyConflict as exc:
         raise _error(409, "operation_key_conflict") from exc
     except TopicNotFound as exc:
@@ -158,7 +201,33 @@ def post_to_agent_thread(
         raise _error(503, "chat_disabled") from exc
     if not result.replayed:
         announce_post(caller_user_id, result)
+        if notify_run is not None:
+            kick_notify_sweep()
     return result
+
+
+def _enqueue_slack_link(tx, user_id: str, run_id: str, result: ThreadPostResult) -> None:
+    from app.chat.agent_notify import link_for
+    from src.repositories import agent_notify_outbox_repo
+
+    title = " ".join((result.title or "").split())[:NOTIFY_TITLE_MAX_CHARS] or NOTIFY_FALLBACK_TITLE
+    agent_notify_outbox_repo().enqueue_on(
+        tx,
+        key=f"post:{run_id}:{result.session_id}",
+        user_id=user_id,
+        title=title,
+        url=link_for(result.session_id),
+        thread_session_id=result.session_id,
+    )
+
+
+def kick_notify_sweep() -> None:
+    from app.chat.agent_notify import enqueue_sweep
+
+    try:
+        enqueue_sweep()
+    except Exception:
+        logger.warning("agent post: could not queue the notification sweep", exc_info=True)
 
 
 def announce_post(user_id: str, result: ThreadPostResult) -> None:
