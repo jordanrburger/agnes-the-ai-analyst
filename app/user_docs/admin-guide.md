@@ -1031,6 +1031,10 @@ and `/api/admin/telemetry/identities`.
   conversations fail the same way. When your instance sends reports to a
   support team, these go to that team too.
 
+### Memory search without embeddings
+
+Loop health shows **Memory search: Keywords only** when embeddings are unavailable: either the embeddings add-on is missing from this server, or its model failed to load. Memory still works, but search matches words rather than meaning, and Impact compares with all chat conversations instead of conversations in the same topic. The standard {{ brand }} image includes the add-on, so if you run it, look in the server log for the model failing to load (for example an unavailable model cache). A custom build without the add-on needs the standard image. Also check that **Group conversations into topics** is on under [Instance settings](/admin/server-config); Impact needs a finished topic grouping run as well.
+
 ## Best practices
 
 - **Finish the chain before inviting people.** A person who signs in to an
