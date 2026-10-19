@@ -12,6 +12,7 @@ from starlette.concurrency import run_in_threadpool
 from app.api.admin_sharepoint import _require_sharepoint_enabled, _sharepoint_connection_or_404
 from app.auth.access import require_admin
 from src.audit_helpers import log_safe
+from src.sharepoint_access.membership_refresh import connection_tenant
 
 logger = logging.getLogger(__name__)
 
@@ -223,7 +224,7 @@ def connection_access_status(connection_id: str, _user: dict = Depends(require_a
         for drive_id in scope_drives
         if drive_id not in {d["drive_id"] for d in drives}
     ] + [{"kind": "site", "id": site_id} for site_id in scope_sites if site_id not in {d["site_id"] for d in drives}]
-    tenant_id = _connection_tenant(row)
+    tenant_id = connection_tenant(row)
     collections = connection_collection_ids(config)
     files = acl.unbound_sharepoint_files(collections)
     not_ready = acl.files_not_ready(collections, datetime.now(UTC) - max_age)
@@ -282,7 +283,7 @@ def refresh_memberships_now(connection_id: str, user: dict = Depends(require_adm
     from src.repositories import sharepoint_memberships_repo
 
     row = _sharepoint_connection_or_404(connection_id)
-    tenant_id = _connection_tenant(row)
+    tenant_id = connection_tenant(row)
     marked = sharepoint_memberships_repo().mark_due(tenant_id) if tenant_id else 0
     job = enqueue_membership_refresh(connection_id, once=True)
     log_safe(
@@ -299,37 +300,21 @@ def refresh_user_membership_now(user_id: str, user: dict = Depends(require_admin
     """Refresh one user's membership snapshot now: mark it due and start the users refresh of every SharePoint
     connection in the tenant of the user's linked Entra identity. `409 no_linked_entra_identity` when the user
     has none, `409 no_sharepoint_connection_for_tenant` when no SharePoint connection reads that tenant."""
-    from app.worker.kinds_sharepoint_access import enqueue_users_refresh
-    from connectors.sharepoint.access.memberships import entra_provider_type
-    from src.repositories import (
-        sharepoint_memberships_repo,
-        source_connections_repo,
-        user_external_identities_repo,
-        users_repo,
+    from src.repositories import users_repo
+    from src.sharepoint_access.membership_refresh import (
+        NoLinkedEntraIdentity,
+        NoSharePointConnection,
+        refresh_user_now,
     )
 
     if users_repo().get_by_id(user_id) is None:
         raise HTTPException(status_code=404, detail="user_not_found")
-    identity = user_external_identities_repo().get_by_user_id(user_id)
-    if identity is None or identity.get("provider_type") != entra_provider_type():
-        raise HTTPException(status_code=409, detail={"error": "no_linked_entra_identity"})
-    tenant_id = str(identity["tenant_id"]).lower()
-    connections = sorted(
-        str(c["id"]) for c in source_connections_repo().list("sharepoint") if _connection_tenant(c) == tenant_id
-    )
-    if not connections:
-        raise HTTPException(status_code=409, detail={"error": "no_sharepoint_connection_for_tenant"})
-    sharepoint_memberships_repo().mark_due(tenant_id, [user_id])
-    jobs = []
-    for connection_id in connections:
-        job = enqueue_users_refresh(connection_id)
-        jobs.append(
-            {
-                "connection_id": connection_id,
-                "job_id": job["id"] if job else None,
-                "deduped": bool(job and job.get("deduped")),
-            }
-        )
+    try:
+        connections, jobs = refresh_user_now(user_id)
+    except NoLinkedEntraIdentity:
+        raise HTTPException(status_code=409, detail={"error": "no_linked_entra_identity"}) from None
+    except NoSharePointConnection:
+        raise HTTPException(status_code=409, detail={"error": "no_sharepoint_connection_for_tenant"}) from None
     log_safe(
         user_id=user["id"],
         action="sharepoint.membership_refresh_requested",
@@ -337,15 +322,6 @@ def refresh_user_membership_now(user_id: str, user: dict = Depends(require_admin
         params={"scope": "user", "connections": connections},
     )
     return {"user_id": user_id, "jobs": jobs}
-
-
-def _connection_tenant(row: dict[str, Any]) -> str:
-    from connectors.sharepoint.settings import SharePointSettingsError, resolve_sharepoint_settings
-
-    try:
-        return resolve_sharepoint_settings(row).tenant_id.lower()
-    except SharePointSettingsError:
-        return str((row.get("config") or {}).get("tenant_id") or "").lower()
 
 
 @router.post(

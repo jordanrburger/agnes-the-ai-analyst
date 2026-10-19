@@ -160,6 +160,18 @@ If the reindex answers that the folder does not exist although you can see a
 file in it, you can open that file but not the folder: ask someone who can
 open the folder in SharePoint to reindex it.
 
+## I was just added to a group but still can't see its SharePoint files
+
+When your instance uses the Document read model, the SharePoint files you can
+find follow your groups in Microsoft Entra ID, and {{ brand }} reads those
+groups again on a schedule. After you are added to or removed from a group,
+open your [profile](/me/profile) and click **Refresh my access** in the
+**SharePoint documents** section, or run `agnes auth sharepoint-refresh`.
+Your files follow your groups within a minute. You can refresh once a minute.
+The section is there only when you sign in with your Microsoft account. If the
+files are still missing after a refresh, check in SharePoint that the group
+really gives access to them, then tell an admin.
+
 ## The CLI says the server is upgrading
 
 {{ brand }} is restarting, usually for an upgrade, and is back within a minute

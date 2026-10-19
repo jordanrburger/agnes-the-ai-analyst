@@ -8132,9 +8132,23 @@ which instance it is talking to.
 its `origin` and shortened `display_name`), `is_admin`, `elevation_paused`,
 `voice_enabled` + `preferred_language`, `telegram` (`linked`, `bot_username`),
 `external_identity` (`null` when none or on a DuckDB-backed instance),
-`google_group_prefix`, `debug_auth_enabled`, and the browser-session diagnostics
-`session_claims` + `token_fingerprint` (`null` for a personal access token) and
-`group_sync` (`google_sync_count`, `last_added_at`).
+`google_group_prefix`, `sharepoint_access_refresh` (whether *Refresh my access*
+is offered: SharePoint on, the `document` read model, a linked Entra identity
+whose tenant a SharePoint connection reads), `debug_auth_enabled`, and the
+browser-session diagnostics `session_claims` + `token_fingerprint` (`null` for a
+personal access token) and `group_sync` (`google_sync_count`, `last_added_at`).
+
+`POST /api/me/sharepoint-access/membership-refresh` → `202 {jobs: [{connection_id, job_id,
+deduped}]}`: marks the caller's own SharePoint Membership Snapshot due now and
+starts the users refresh of every SharePoint connection in the tenant of their
+linked Entra identity (the self-service twin of `POST
+/api/admin/sharepoint/users/{user_id}/membership-refresh`). Once a minute per
+person: `429 {"detail": {"error": "rate_limited", "retry_after_seconds": N}}`
+with a `Retry-After` header. `409` with `feature_disabled` (SharePoint off),
+`document_read_model_off`, `no_linked_entra_identity` or
+`no_sharepoint_connection_for_tenant`; `403` for a co-session token or in
+view-as. Audit `sharepoint.membership_refresh_self`. CLI: `agnes auth
+sharepoint-refresh`.
 
 - /api/me
 - /api/me/connections
@@ -8147,6 +8161,7 @@ its `origin` and shortened `display_name`), `is_admin`, `elevation_paused`,
 - /api/me/onboarded
 - /api/me/profile
 - /api/me/setup-code
+- /api/me/sharepoint-access/membership-refresh
 - /api/me/stats/queries
 - /api/me/stats/sessions
 - /api/me/stats/summary
@@ -8428,7 +8443,15 @@ loop's health, admin only: `stages` (one per job kind — `session-facets`,
 `corporate-memory-recheck` — with queued/running `counts` and the last ten
 runs' `status`, `created_at`, `finished_at`, `error` and a `summary` of their
 counters), `cost` (corporate-memory LLM spend per purpose in the window),
-`check_budget_usd` and `check_spent_today_usd`, `signals` (`by_kind`,
+`check_budget_usd` and `check_spent_today_usd`, `check_budget_state`
+(`off` when the budget is 0, `ok`, `near` from 80% spent, `spent` when no
+further check can start today, `over` when today's spend passed the budget, `too_small` when one check costs
+more than the whole budget), `check_budget_too_small` (one check costs more than the whole budget, also
+while the state is `over`), `check_estimate_usd` (what one check attempt is
+expected to cost),
+`check_budget_resets_at` (the next UTC midnight), `checks_waiting` (memory
+proposals waiting for their checks, including those stopped by a spent
+budget), `signals` (`by_kind`,
 `by_origin`), `judgement` (per signal kind, the memory proposals approved as
 they were, approved with edits and rejected in the window, plus those still
 open), `embeddings` (`available`, and `fallback: "lexical"` when they are
@@ -8464,7 +8487,14 @@ Each proposal carries `audience_hint`, the scope the improvement agent's
 signal suggested (`org-wide`, `team` or `engagement`; `null` when the proposal
 did not come from the agent): a `team` or `engagement` proposal arrives with
 scope `all` and is never auto-applied, so the reviewer sets the
-`group:<id>` scope when approving it. Every proposal, item and revision carries `scope`, the
+`group:<id>` scope when approving it. A memory proposal waiting for its checks
+carries `check_wait` (`null` otherwise, and always while the check budget is 0):
+`position` (its place in the instance's check queue, oldest first, from 1),
+`budget_spent` (today's check budget has no room for another check),
+`budget_too_small` (one check costs more than the whole budget, so no reset
+helps until an admin raises it) and
+`runs_at` (the UTC midnight its checks resume when the budget is spent, `null`
+when they run on the next check run). Every proposal, item and revision carries `scope`, the
 Memory Scope: `all` or `group:<group id>` (a group by its id). `audience` is its deprecated
 name: it is returned with the same value and still accepted on input for one more release.
 A scope that does not parse, names an unknown group, or names a person or an agent is

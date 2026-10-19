@@ -22273,6 +22273,31 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/me/sharepoint-access/membership-refresh": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Refresh My Sharepoint Access
+         * @description Refresh the calling user's SharePoint membership snapshot now, so a group change in Microsoft Entra ID
+         *     reaches the documents they can read in seconds. Once a minute per person: `429` with
+         *     `retry_after_seconds` otherwise. `409 feature_disabled` when SharePoint is off,
+         *     `409 document_read_model_off` when SharePoint documents are not filtered per person,
+         *     `409 no_linked_entra_identity` without a linked Entra identity, and
+         *     `409 no_sharepoint_connection_for_tenant` when no SharePoint connection reads that tenant.
+         */
+        post: operations["refresh_my_sharepoint_access_api_me_sharepoint_access_membership_refresh_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/me/stats/queries": {
         parameters: {
             query?: never;
@@ -50411,6 +50436,29 @@ export interface components {
             /** Verdict */
             verdict: string | null;
         };
+        /** MemoryCheckWaitOut */
+        MemoryCheckWaitOut: {
+            /**
+             * Budget Spent
+             * @description Today's memory check budget has no room for another check.
+             */
+            budget_spent: boolean;
+            /**
+             * Budget Too Small
+             * @description One check costs more than the whole daily budget, so the checks cannot run until it is raised.
+             */
+            budget_too_small: boolean;
+            /**
+             * Position
+             * @description The proposal's place among the memory proposals waiting for checks, from 1.
+             */
+            position: number;
+            /**
+             * Runs At
+             * @description When the checks can run again because the daily budget resets; null when they run on the next check run.
+             */
+            runs_at: string | null;
+        };
         /** MemoryCreateRequest */
         MemoryCreateRequest: {
             /** Content */
@@ -50766,6 +50814,7 @@ export interface components {
             audience: string;
             /** Audience Hint */
             audience_hint?: string | null;
+            check_wait?: components["schemas"]["MemoryCheckWaitOut"] | null;
             /** Conflict Item Ids */
             conflict_item_ids: string[];
             /** Created At */
@@ -50852,6 +50901,7 @@ export interface components {
             audience: string;
             /** Audience Hint */
             audience_hint?: string | null;
+            check_wait?: components["schemas"]["MemoryCheckWaitOut"] | null;
             /** Conflict Item Ids */
             conflict_item_ids: string[];
             /** Created At */
@@ -53220,10 +53270,37 @@ export interface components {
         /** PipelineOut */
         PipelineOut: {
             captures: components["schemas"]["CaptureHealthOut"];
+            /**
+             * Check Budget Resets At
+             * Format: date-time
+             * @description When the daily memory check budget starts again (UTC midnight).
+             */
+            check_budget_resets_at: string;
+            /**
+             * Check Budget State
+             * @description off: the budget is 0; near: 80% of it is spent; spent: no further memory check can start today; over: today's spend passed the budget; too_small: one check costs more than the whole budget.
+             * @enum {string}
+             */
+            check_budget_state: "off" | "ok" | "near" | "spent" | "over" | "too_small";
+            /**
+             * Check Budget Too Small
+             * @description One check costs more than the whole daily budget, so no reset lets checks run until it is raised.
+             */
+            check_budget_too_small: boolean;
             /** Check Budget Usd */
             check_budget_usd: number;
+            /**
+             * Check Estimate Usd
+             * @description What one memory check attempt is expected to cost: the dearest recent attempt with its grading.
+             */
+            check_estimate_usd: number;
             /** Check Spent Today Usd */
             check_spent_today_usd: number;
+            /**
+             * Checks Waiting
+             * @description Memory proposals waiting for their checks, including those stopped by a spent budget.
+             */
+            checks_waiting: number;
             /** Cost */
             cost: components["schemas"]["CostRowOut"][];
             /** Days */
@@ -53963,6 +54040,11 @@ export interface components {
             /** Preferred Language */
             preferred_language?: string | null;
             session_claims?: components["schemas"]["ProfileSessionClaims"] | null;
+            /**
+             * Sharepoint Access Refresh
+             * @default false
+             */
+            sharepoint_access_refresh: boolean;
             telegram: components["schemas"]["ProfileTelegram"];
             /** Token Fingerprint */
             token_fingerprint?: string | null;
@@ -58226,6 +58308,20 @@ export interface components {
             expires_at: string;
             /** Id */
             id: string;
+        };
+        /** SharePointAccessRefreshJob */
+        SharePointAccessRefreshJob: {
+            /** Connection Id */
+            connection_id: string;
+            /** Deduped */
+            deduped: boolean;
+            /** Job Id */
+            job_id: string | null;
+        };
+        /** SharePointAccessRefreshStarted */
+        SharePointAccessRefreshStarted: {
+            /** Jobs */
+            jobs: components["schemas"]["SharePointAccessRefreshJob"][];
         };
         /** SharePreview */
         SharePreview: {
@@ -107474,6 +107570,51 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SetupCodeResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    refresh_my_sharepoint_access_api_me_sharepoint_access_membership_refresh_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SharePointAccessRefreshStarted"];
                 };
             };
             /** @description Not authenticated */
