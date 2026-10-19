@@ -1,0 +1,75 @@
+import { describe, expect, it } from 'vitest'
+import { compileBody, parseTiers, previewTable } from './policyModel'
+
+describe('policy model', () => {
+  it('turns rules and masks into the compile body, dropping half-filled rows', () => {
+    const body = compileBody(
+      [
+        { column: 'cost_center', op: 'in_caller_groups', value: '' },
+        { column: 'region', op: 'in', value: 'EU, US ,' },
+        { column: 'owner', op: 'eq', value: '  ' },
+      ],
+      'or',
+      [
+        { column: 'email', mask: 'email_partial', groups: 'Finance', tiers: '', fallback: '' },
+        {
+          column: 'ssn',
+          mask: 'tiered',
+          tiers: 'HR=Show; Support=last 4',
+          groups: '',
+          fallback: 'nullify',
+        },
+        { column: 'note', mask: 'hide', groups: 'ignored', tiers: '', fallback: '' },
+      ],
+    )
+    expect(body).toEqual({
+      row_combine: 'or',
+      row_rules: [
+        { column: 'cost_center', op: 'in_caller_groups' },
+        { column: 'region', op: 'in', value: ['EU', 'US'] },
+      ],
+      column_masks: {
+        email: { choice: 'email_partial', groups: ['Finance'] },
+        ssn: {
+          choice: 'tiered',
+          tiers: [
+            { groups: ['HR'], reveal: 'show' },
+            { groups: ['Support'], reveal: 'last4' },
+          ],
+          default: 'nullify',
+        },
+        note: 'hide',
+      },
+    })
+  })
+
+  it('refuses a tier without a group or with an unknown reveal', () => {
+    expect(parseTiers('=Show')).toMatch(/at least one group/)
+    expect(parseTiers('HR=everything')).toMatch(/not something a tier can reveal/)
+  })
+
+  it('marks changed cells and counts sample rows the persona loses', () => {
+    const table = previewTable({
+      columns: [
+        { name: 'id', hidden: false },
+        { name: 'email', hidden: false },
+        { name: 'ssn', hidden: true },
+      ],
+      base_sample_rows: [
+        { id: 1, email: 'a@x.io', ssn: '1' },
+        { id: 2, email: 'b@x.io', ssn: '2' },
+        { id: 3, email: 'c@x.io', ssn: '3' },
+      ],
+      sample_rows: [
+        { id: 1, email: 'a*@x.io' },
+        { id: 3, email: 'c@x.io' },
+      ],
+      base_sample_comparable: true,
+      rows_visible: 2,
+      rows_total: 3,
+    })
+    expect(table.columns).toEqual(['id', 'email'])
+    expect(table.dropped).toBe(1)
+    expect([...table.changed]).toEqual(['0:1'])
+  })
+})

@@ -4190,6 +4190,17 @@ button.resource-chip:active {
   color: var(--ds-text-primary);
 }
 
+.pattern-code__line[data-diff='added'] {
+  display: block;
+  background: var(--ds-accent-success-bg);
+}
+
+.pattern-code__line[data-diff='removed'] {
+  display: block;
+  background: var(--ds-accent-danger-bg);
+  text-decoration: line-through;
+}
+
 .pattern-code__pre code {
   padding: 0;
   border: 0;
