@@ -1,7 +1,7 @@
 """agent pauses: one row while an agent is paused by its owner or an admin
 
-Revision ID: 0356_agent_pauses
-Revises: 0355_agent_runs_stuck_dismissed
+Revision ID: 0357_agent_pauses
+Revises: 0356_agent_notify_outbox
 Create Date: 2026-10-19
 """
 
@@ -12,8 +12,8 @@ from collections.abc import Sequence
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = "0356_agent_pauses"
-down_revision: str | Sequence[str] | None = "0355_agent_runs_stuck_dismissed"
+revision: str = "0357_agent_pauses"
+down_revision: str | Sequence[str] | None = "0356_agent_notify_outbox"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
