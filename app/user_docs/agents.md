@@ -82,14 +82,20 @@ it.
 The builder pairs a conversation with the configuration. Describe what you
 need ("an agent that answers revenue questions from our sales data") and it
 fills in the configuration for you, grounded in things you can actually
-access. The configuration panel is always editable by hand.
+access. The configuration panel is always editable by hand. The builder also
+sees the **Tools for you** check shown in the panel, so you can ask it why a
+tool is marked *Not available* and what to do about it; the reason comes from
+grants and connection settings, which the builder cannot change for you.
 
 Already written it down? Attach your notes instead of retyping them: use the
 paperclip in the conversation, drop the file on it, or paste it in. The builder
 reads Markdown, plain text, CSV, JSON, YAML, SQL and log files up to 512 KB
 (the first 20,000 characters of a longer file) and drafts the configuration
 from them. Pasting a long text works the same way: anything longer than a
-message can be (20,000 characters) is attached as notes instead.
+message can be (20,000 characters) is attached as notes instead. When the
+builder runs as a chat it also takes a screenshot (PNG, JPEG, GIF or WebP up
+to 640 KB): paste or drop it in, and the builder opens the picture and answers
+about what it shows, such as the tool check in the panel or an error.
 
 The builder reads the file with that one message; when the builder
 runs as a chat, the message stays in this conversation's history, which only
