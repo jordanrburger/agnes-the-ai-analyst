@@ -53,9 +53,11 @@ Resolvers are also individually isolated at call time (see
 
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Callable, Optional
+from urllib.parse import quote
 
 ZONE_NEEDS_YOU = "needs_you"
 ZONE_NEEDS_FIXING = "needs_fixing"
@@ -89,6 +91,9 @@ ERROR_RATE_MIN_INVOCATIONS = 20
 # this tuple, so the number on the dashboard always equals the row count on
 # the page it opens. `blocked_inline` (the Rescan-flow state) MUST stay in —
 # dropping it silently undercounts.
+CONFLICT_ACTION = "resolve_conflict"
+COULDNT_CHECK_HREF = "/admin/improvement?f=" + quote(json.dumps({"check": ["Couldn't check"]}, separators=(",", ":")))
+
 _SUBMISSION_REVIEW_STATUSES: tuple[str, ...] = (
     "blocked_inline",
     "blocked_llm",
@@ -284,6 +289,89 @@ def _resolve_certification_requests() -> Optional[Signal]:
     )
 
 
+def _memory_queue(queue_key: str) -> Optional[int]:
+    from app.services.admin_queue_notify import ROLLED_UP_QUEUES
+    from app.services.memory_queue_counts import cached_count
+
+    return cached_count(queue_key, ROLLED_UP_QUEUES[queue_key].count) or None
+
+
+def _memory_conflict_count() -> Optional[int]:
+    from app.services.admin_queue_notify import memory_enabled
+    from app.services.memory_queue_counts import cached_count
+
+    def count() -> Optional[int]:
+        if not memory_enabled():
+            return None
+        from src.corporate_memory.scope import MemoryReader
+        from src.repositories import improvement_proposals_repo
+
+        return improvement_proposals_repo().count_open(
+            "memory", reader=MemoryReader.organisation(), action=CONFLICT_ACTION
+        )
+
+    return cached_count("memory_conflicts", count) or None
+
+
+def _memory_couldnt_check_count() -> Optional[int]:
+    from app.services.admin_queue_notify import memory_enabled
+    from app.services.memory_queue_counts import cached_count
+
+    def count() -> Optional[int]:
+        if not memory_enabled():
+            return None
+        from src.corporate_memory.scope import MemoryReader
+        from src.repositories import improvement_proposals_repo
+
+        return improvement_proposals_repo().count_couldnt_check(reader=MemoryReader.organisation())
+
+    return cached_count("memory_checks_failed", count) or None
+
+
+def _resolve_memory_review() -> Optional[Signal]:
+    total = _memory_queue("memory_review")
+    if not total:
+        return None
+    return Signal(
+        count=total,
+        href="/admin/improvement",
+        blurb="Changes to corporate memory that wait for your decision.",
+    )
+
+
+def _resolve_memory_conflicts() -> Optional[Signal]:
+    total = _memory_conflict_count()
+    if not total:
+        return None
+    return Signal(
+        count=total,
+        href="/admin/improvement/conflicts",
+        blurb="Memory items that contradict each other. Also counted under proposals to review.",
+    )
+
+
+def _resolve_open_questions() -> Optional[Signal]:
+    total = _memory_queue("open_questions")
+    if not total:
+        return None
+    return Signal(
+        count=total,
+        href="/admin/improvement/questions",
+        blurb="Questions people asked that nobody has answered yet.",
+    )
+
+
+def _resolve_source_gaps() -> Optional[Signal]:
+    total = _memory_queue("source_gaps")
+    if not total:
+        return None
+    return Signal(
+        count=total,
+        href="/admin/improvement/source-gaps",
+        blurb="Places where a source was wrong or silent in a conversation.",
+    )
+
+
 def _resolve_ungranted_plugins() -> Optional[Signal]:
     """Plugins ingested but granted to no group — "indexed but invisible".
 
@@ -455,6 +543,17 @@ def _resolve_marketplace_sync() -> Optional[Signal]:
 # opening. Add this the day the queue has a surface.
 
 
+def _resolve_memory_checks_failed() -> Optional[Signal]:
+    total = _memory_couldnt_check_count()
+    if not total:
+        return None
+    return Signal(
+        count=total,
+        href=COULDNT_CHECK_HREF,
+        blurb="Proposals whose memory checks errored. Run them again, or decide without them.",
+    )
+
+
 def _resolve_dangling_grants() -> Optional[Signal]:
     """Grants whose data package no longer exists.
 
@@ -574,6 +673,34 @@ def _resolve_memory_check_budget() -> Optional[Signal]:
 
 ADMIN_SIGNALS: list[SignalSpec] = [
     # --- Needs you ---------------------------------------------------------
+    SignalSpec(
+        key="memory_review",
+        title="Proposals to review",
+        zone=ZONE_NEEDS_YOU,
+        severity="action",
+        resolve=_resolve_memory_review,
+    ),
+    SignalSpec(
+        key="memory_conflicts",
+        title="Conflicts to settle",
+        zone=ZONE_NEEDS_YOU,
+        severity="warn",
+        resolve=_resolve_memory_conflicts,
+    ),
+    SignalSpec(
+        key="open_questions",
+        title="Open questions",
+        zone=ZONE_NEEDS_YOU,
+        severity="action",
+        resolve=_resolve_open_questions,
+    ),
+    SignalSpec(
+        key="source_gaps",
+        title="Source gaps",
+        zone=ZONE_NEEDS_YOU,
+        severity="action",
+        resolve=_resolve_source_gaps,
+    ),
     SignalSpec(
         key="store_verification",
         title="Verification requests",
@@ -697,6 +824,13 @@ ADMIN_SIGNALS: list[SignalSpec] = [
     # dangling grant: the group lens grew a "Points at nothing" section in
     # the same change. A row counting grants and landing on a page that
     # cannot show them would be the strand this file exists to prevent.
+    SignalSpec(
+        key="memory_checks_failed",
+        title="Checks that couldn't run",
+        zone=ZONE_NEEDS_FIXING,
+        severity="warn",
+        resolve=_resolve_memory_checks_failed,
+    ),
     SignalSpec(
         key="dangling_grants",
         title="Grants pointing at nothing",

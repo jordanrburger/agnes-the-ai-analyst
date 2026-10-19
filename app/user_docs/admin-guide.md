@@ -14,7 +14,10 @@ access](/documentation/admin-access).
 ## Start at the admin overview
 
 Open the [admin overview](/admin). It shows what needs your attention now,
-such as failing syncs and items waiting for review. It also has a setup
+such as failing syncs, items waiting for review, and the corporate memory
+queues: proposals to review, conflicts, open questions and source gaps. Each
+count opens the queue it counts, and **Checks that couldn't run** opens Review
+filtered to the proposals whose checks errored. It also has a setup
 checklist that tracks the steps below and marks each one done as you go.
 The checklist's last step, **Check what they'll see**, is a good way to
 confirm the whole chain works. It is done once every earlier step is done and
