@@ -271,6 +271,10 @@ _Avoid_: ACL sync, permission sync, re-walk (a Permission Walk lists the whole l
 The last complete copy of what a person is a member of for SharePoint access: their Entra groups, the Microsoft 365 groups they own and whether their account is enabled, kept per person, plus the members of each SharePoint site group, kept per group. A failed refresh keeps the last complete copy.
 _Avoid_: Group sync (that is the sign-in group sync), membership cache
 
+**Membership Change Tracking**:
+Agnes following changes to people's groups and accounts in the directory as they happen, and refreshing the Membership Snapshot of each person affected right away. Without the directory consent it needs, it is off and Membership Snapshots are refreshed only on their schedule. An admin sees whether it is live, delayed or off.
+_Avoid_: Group sync, directory sync, change feed
+
 ## Store
 
 **Store**:
