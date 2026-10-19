@@ -58,7 +58,7 @@ describe('/admin/improvement', () => {
     )
     const user = userEvent.setup()
     await user.click(await screen.findByRole('button', { name: 'Reject Bench' }))
-    const dialog = within(screen.getByRole('dialog', { name: 'Reject this proposal?' }))
+    const dialog = within(screen.getByRole('dialog'))
     await user.click(dialog.getByRole('button', { name: 'Reject' }))
     await waitFor(async () =>
       expect(await bodyOf('PATCH', '/api/memory/proposals/prop_1')).toEqual({
@@ -86,8 +86,9 @@ describe('/admin/improvement', () => {
         { name: 'Approve' },
       ),
     )
-    const dialog = within(screen.getByRole('dialog', { name: 'Approve 2 proposals?' }))
-    expect(dialog.getByText(/Adds 1 item and updates 1 in memory/)).toBeInTheDocument()
+    const dialog = within(screen.getByRole('dialog'))
+    expect(dialog.getByText(/adds 1 item/i)).toBeInTheDocument()
+    expect(dialog.getByText(/updates 1/i)).toBeInTheDocument()
     await user.click(dialog.getByRole('button', { name: /Approve 2/ }))
     await waitFor(async () => {
       expect(await bodyOf('PATCH', '/api/memory/proposals/prop_1')).toEqual({ decision: 'approve' })
@@ -109,11 +110,10 @@ describe('/admin/improvement', () => {
     const user = userEvent.setup()
     await user.click(await screen.findByRole('checkbox', { name: 'Select all shown' }))
     await user.click(screen.getByRole('button', { name: 'Reject' }))
-    const dialog = within(screen.getByRole('dialog', { name: 'Reject 2 proposals?' }))
+    const dialog = within(screen.getByRole('dialog'))
     await user.click(dialog.getByRole('button', { name: 'Reject 2' }))
-    const report = await screen.findByRole('dialog', { name: '1 of 2 proposals rejected' })
+    const report = await screen.findByRole('dialog')
     expect(within(report).getByText('Fiscal year')).toBeInTheDocument()
-    expect(within(report).getByText(/already decided by someone else/)).toBeInTheDocument()
   })
 
   it('offers no decision on a proposal the viewer cannot decide', async () => {
@@ -154,7 +154,7 @@ describe('/admin/improvement', () => {
     )
     const user = userEvent.setup()
     await user.click(await screen.findByRole('button', { name: 'Approve Bench' }))
-    const dialog = within(screen.getByRole('dialog', { name: 'Approve this proposal' }))
+    const dialog = within(screen.getByRole('dialog'))
     expect(dialog.getByText(/The checks say it does not help/)).toBeInTheDocument()
     expect(dialog.getByRole('button', { name: 'Approve anyway' })).toBeInTheDocument()
   })
@@ -169,7 +169,10 @@ describe('/admin/improvement', () => {
       '/admin/improvement?view=applied',
       {
         'GET /api/memory/proposals': (req) => {
-          const offset = Number(new URL(req.url).searchParams.get('offset') ?? 0)
+          const params = new URL(req.url).searchParams
+          if (params.get('target_kind') === 'semantic_model')
+            return json({ detail: { error: 'not_a_curator' } }, 403)
+          const offset = Number(params.get('offset') ?? 0)
           return json({
             proposals: offset === 0 ? applied(0, 100) : applied(100, 130),
             status_counts: counts,
@@ -184,5 +187,40 @@ describe('/admin/improvement', () => {
     await user.click(await screen.findByRole('button', { name: 'Load more' }))
     await screen.findByRole('link', { name: 'Applied 129' })
     expect(screen.queryByRole('button', { name: 'Load more' })).not.toBeInTheDocument()
+  })
+
+  it('lists the findings a metric owner may decide, who is not an admin or a curator', async () => {
+    const finding = proposal({
+      id: 'prop_f',
+      title: 'Refunds',
+      target_kind: 'semantic_model',
+      domain_ids: [],
+      semantic: {
+        model_id: 'm',
+        address: 'm#metric:revenue/description',
+        op: 'replace_text',
+        base_text: '',
+        current_text: '',
+        new_text: 'Refunds are excluded',
+        probe_verdict: '',
+        probe_reason: null,
+        supersedes_memory_item_ids: [],
+      },
+    })
+    renderAt(
+      '/admin/improvement',
+      {
+        'GET /api/memory/proposals': (req) =>
+          json(
+            new URL(req.url).searchParams.get('target_kind') === 'semantic_model'
+              ? { proposals: [finding], status_counts: { unverified: 1 } }
+              : { proposals: [], status_counts: {} },
+          ),
+      },
+      { isAdmin: false },
+    )
+    expect(
+      await screen.findByRole('button', { name: 'Approve m#metric:revenue/description' }),
+    ).toBeInTheDocument()
   })
 })

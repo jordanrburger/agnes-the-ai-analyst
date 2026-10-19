@@ -401,6 +401,8 @@ class _Reviewer:
         return not sees_proposal(self.curated, row) and owner_may_see(self.owned, row)
 
     def may_decide(self, row: dict[str, Any]) -> bool:
+        if row["status"] not in OPEN_STATUSES:
+            return False
         if self.curated is None or owner_may_see(self.owned, row):
             return True
         payload = row.get("payload") or {}

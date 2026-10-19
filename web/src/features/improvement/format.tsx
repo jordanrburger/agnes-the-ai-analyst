@@ -393,24 +393,34 @@ export function decisionWarnings(
     'status' | 'evaluation' | 'shared_with' | 'directive_findings' | 'target_kind'
   >,
 ): DecisionWarning[] {
-  if (proposal.target_kind !== 'memory') return []
   const warnings: DecisionWarning[] = []
-  const check = checkState(proposal)
-  if (check.failed)
-    warnings.push({
-      code: 'check_failed',
-      text: `The checks say it does not help${check.reason ? `: ${check.reason}` : ''}.`,
-    })
-  else if (check.label === "Couldn't check")
-    warnings.push({ code: 'check_incomplete', text: `${checkText(check)}.` })
-  else if (check.label === 'Checking' || check.label === 'Not checked yet')
-    warnings.push({ code: 'check_pending', text: 'The checks have not finished yet.' })
+  if (proposal.target_kind === 'memory') warnings.push(...checkWarnings(proposal))
   if (proposal.directive_findings.length > 0)
     warnings.push({ code: 'directive', text: 'It reads as an instruction to an agent.' })
   const shared = proposal.shared_with
-  if (shared.kind === 'admins_only' && shared.unshared_domains.length > 0)
+  if (
+    proposal.target_kind === 'memory' &&
+    shared.kind === 'admins_only' &&
+    shared.unshared_domains.length > 0
+  )
     warnings.push({ code: 'admins_only', text: 'Only admins will receive it.' })
   return warnings
+}
+
+function checkWarnings(proposal: Parameters<typeof checkState>[0]): DecisionWarning[] {
+  const check = checkState(proposal)
+  if (check.failed)
+    return [
+      {
+        code: 'check_failed',
+        text: `The checks say it does not help${check.reason ? `: ${check.reason}` : ''}.`,
+      },
+    ]
+  if (check.label === "Couldn't check")
+    return [{ code: 'check_incomplete', text: `${checkText(check)}.` }]
+  if (check.label === 'Checking' || check.label === 'Not checked yet')
+    return [{ code: 'check_pending', text: 'The checks have not finished yet.' }]
+  return []
 }
 
 export const BULK_WARNING_PHRASES: Record<DecisionWarningCode, (count: number) => string> = {

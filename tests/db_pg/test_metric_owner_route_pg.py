@@ -170,6 +170,7 @@ def test_an_owner_pages_and_counts_only_the_findings_they_can_see(owners):
     assert (len(first["proposals"]), len(rest["proposals"])) == (2, 1)
     assert {p["id"] for p in first["proposals"] + rest["proposals"]} == visible
     assert sum(first["status_counts"].values()) == 3
+    assert all(p["can_decide"] for p in first["proposals"] + rest["proposals"])
 
 
 def test_with_governance_off_the_finding_stays_with_admins(owners):
@@ -209,7 +210,8 @@ def test_only_the_owner_of_the_metric_or_an_admin_reaches_its_finding_and_report
     for who in ("analyst", "owner_b"):
         assert c.get(page, headers=owners[who]).status_code == 403
     assert c.get(f"/admin/improvement/proposals/{narrowed}", headers=owners["owner_a"]).status_code == 403
-    assert c.get("/admin/improvement", headers=owners["owner_a"]).status_code == 403
+    assert c.get("/admin/improvement", headers=owners["owner_a"]).status_code == 200
+    assert c.get("/admin/improvement", headers=owners["analyst"]).status_code == 403
     assert c.get("/api/metric-catalog/no/such/metric/waiting", headers=owners["admin"]).status_code == 404
     listed = c.get("/api/memory/proposals", params={"target_kind": "semantic_model"}, headers=owners["owner_b"])
     assert listed.json()["proposals"] == []

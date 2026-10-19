@@ -92,7 +92,7 @@ function ReviewRoute() {
   const proposals = useInfiniteQuery({
     queryKey: ['improvement', 'proposals', 'review', isAdmin, view],
     queryFn: ({ pageParam }) => fetchProposalsPage(client, VIEW_STATUS[view], pageParam),
-    initialPageParam: FIRST_OFFSETS(isAdmin),
+    initialPageParam: FIRST_OFFSETS,
     getNextPageParam: (last) => last.next ?? undefined,
   })
   const domains = useQuery({ queryKey: ['improvement', 'domains'], queryFn: client.domains })
@@ -109,6 +109,10 @@ function ReviewRoute() {
   const open = (row: ProposalSummary) => void navigate({ to: proposalPath(row.id) })
   const waiting = view === 'waiting'
   const chosen = useMemo(() => rows?.filter((row) => selected.has(row.id)) ?? [], [rows, selected])
+
+  const cancelDialog = () => {
+    if (!decisions.busy) setDialog(null)
+  }
 
   const decide = async (
     proposals: ProposalSummary[],
@@ -241,7 +245,7 @@ function ReviewRoute() {
           domains={domains.data ?? []}
           audiences={audiences.data ?? []}
           busy={decisions.busy}
-          onCancel={() => setDialog(null)}
+          onCancel={cancelDialog}
           onApprove={(body) => void decide([dialog.proposal], body, true)}
         />
       )}
@@ -251,7 +255,7 @@ function ReviewRoute() {
           proposals={dialog.proposals}
           busy={decisions.busy}
           progress={decisions.progress}
-          onCancel={() => setDialog(null)}
+          onCancel={cancelDialog}
           onConfirm={() => void decide(dialog.proposals, { decision: 'approve' }, false)}
         />
       )}
@@ -261,7 +265,7 @@ function ReviewRoute() {
           count={dialog.kind === 'reject-many' ? dialog.proposals.length : 1}
           busy={decisions.busy}
           progress={decisions.progress}
-          onCancel={() => setDialog(null)}
+          onCancel={cancelDialog}
           onConfirm={(note) =>
             void decide(
               dialog.kind === 'reject-many' ? dialog.proposals : [dialog.proposal],

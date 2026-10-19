@@ -908,6 +908,7 @@ def test_every_decided_proposal_is_reachable_by_offset_past_the_limit_with_true_
         assert (len(first["proposals"]), len(rest["proposals"])) == (200, 1)
         assert {p["id"] for p in first["proposals"]}.isdisjoint(p["id"] for p in rest["proposals"])
         assert first["status_counts"]["applied"] == 201 and first["status_counts"]["rejected"] == 201
+        assert not any(p["can_decide"] for p in first["proposals"])
     assert page("open", 0)["status_counts"]["drafted"] == 1
 
 

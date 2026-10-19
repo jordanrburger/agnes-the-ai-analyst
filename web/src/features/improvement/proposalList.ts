@@ -1,6 +1,7 @@
+import { ApiError } from '../../api/errors'
 import type { ImprovementApi } from './api'
 import { WAITING_STATUSES } from './format'
-import type { ProposalListParams, ProposalSummary } from './types'
+import type { ProposalListParams, ProposalPage, ProposalSummary } from './types'
 
 export const PROPOSAL_PAGE_SIZE = 100
 
@@ -16,8 +17,7 @@ export interface ProposalsPage {
   next: KindOffsets | null
 }
 
-export const FIRST_OFFSETS = (isAdmin: boolean): KindOffsets =>
-  isAdmin ? { memory: 0, semantic_model: 0 } : { memory: 0 }
+export const FIRST_OFFSETS: KindOffsets = { memory: 0, semantic_model: 0 }
 
 function sumCounts(all: readonly StatusCounts[]): StatusCounts {
   const total: StatusCounts = {}
@@ -35,13 +35,22 @@ function newestFirst(a: ProposalSummary, b: ProposalSummary): number {
   return (b.created_at ?? '').localeCompare(a.created_at ?? '')
 }
 
+async function pageOrEmpty(
+  client: ImprovementApi,
+  kind: Kind,
+  params: ProposalListParams,
+): Promise<ProposalPage> {
+  try {
+    return await client.proposalPage({ ...params, target_kind: kind })
+  } catch (error) {
+    if (kind === 'semantic_model' && error instanceof ApiError && error.status === 403)
+      return { proposals: [], status_counts: {} }
+    throw error
+  }
+}
+
 async function fetchKind(client: ImprovementApi, kind: Kind, status: Status, offset: number) {
-  const page = await client.proposalPage({
-    target_kind: kind,
-    status,
-    limit: PROPOSAL_PAGE_SIZE,
-    offset,
-  })
+  const page = await pageOrEmpty(client, kind, { status, limit: PROPOSAL_PAGE_SIZE, offset })
   const reached = offset + page.proposals.length
   const more = reached < statusTotal(page.status_counts ?? {}, status)
   return { kind, rows: page.proposals, counts: page.status_counts ?? {}, reached, more }
