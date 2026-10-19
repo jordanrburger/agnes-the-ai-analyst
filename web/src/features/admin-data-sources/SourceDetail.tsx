@@ -35,10 +35,19 @@ function feedFacts(s: DataSource): Fact[] {
   ]
 }
 
+function configEnv(c: SourceConnection): string | undefined {
+  if (typeof c.config !== 'object') return undefined
+  const named = Object.entries(c.config).find(
+    ([key, value]) => key.endsWith('_env') && typeof value === 'string' && value,
+  )
+  return named ? String(named[1]) : undefined
+}
+
 function credential(c: SourceConnection): string {
   if (c.has_secret) return 'Stored in the vault'
-  if (c.token_env) return `Environment variable ${c.token_env}`
-  return 'Not set'
+  const env = c.token_env || configEnv(c)
+  if (env) return `Environment variable ${env}`
+  return "The connector's default"
 }
 
 function connectionFacts(c: SourceConnection): Fact[] {
@@ -46,7 +55,6 @@ function connectionFacts(c: SourceConnection): Fact[] {
     {
       label: 'Credential',
       value: credential(c),
-      tone: c.has_secret || c.token_env ? undefined : 'warn',
     },
     { label: 'Default connection', value: c.is_default ? 'Yes' : 'No' },
     { label: 'Chat tools', value: c.has_chat_tools ? 'On' : 'Off' },
@@ -65,7 +73,6 @@ export function SourceDetail({
   const connection = useQuery({
     queryKey: ['admin-source-connection', source.id],
     queryFn: () => loadConnection(source.id),
-    enabled: !source.derived,
   })
   const next = source.feeds?.next
   const pipeline = sourcePipeline(source).map((f) => ({
@@ -93,26 +100,24 @@ export function SourceDetail({
           <FactList facts={feedFacts(source)} layout="properties" label="Who it reaches" />
         </SidePanelSection>
       )}
-      {!source.derived && (
-        <SidePanelSection title="Connection">
-          {connection.data ? (
-            <FactList
-              facts={connectionFacts(connection.data)}
-              layout="properties"
-              label="Connection"
-            />
-          ) : (
-            <StateView
-              state={connection.isError ? 'failed' : 'loading'}
-              message={
-                connection.isError
-                  ? `Failed to load the connection: ${connection.error.message}`
-                  : 'Loading the connection…'
-              }
-            />
-          )}
-        </SidePanelSection>
-      )}
+      <SidePanelSection title="Connection">
+        {connection.data ? (
+          <FactList
+            facts={connectionFacts(connection.data)}
+            layout="properties"
+            label="Connection"
+          />
+        ) : (
+          <StateView
+            state={connection.isError ? 'failed' : 'loading'}
+            message={
+              connection.isError
+                ? `Failed to load the connection: ${connection.error.message}`
+                : 'Loading the connection…'
+            }
+          />
+        )}
+      </SidePanelSection>
     </>
   )
 }
