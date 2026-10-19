@@ -213,6 +213,8 @@ def test_only_the_owner_of_the_metric_or_an_admin_reaches_its_finding_and_report
     shell = c.get("/admin/improvement", headers=owners["owner_a"])
     assert shell.status_code == 200
     assert '"memory_review":{"curator":false,"metric_owner":true}' in shell.text.replace(" ", "")
+    detail_shell = c.get(page, headers=owners["owner_a"])
+    assert '"metric_owner":true' in detail_shell.text.replace(" ", "")
     admin_shell = c.get("/admin/improvement", headers=owners["admin"])
     assert '"curator":true' in admin_shell.text.replace(" ", "")
     assert c.get("/admin/improvement", headers=owners["analyst"]).status_code == 403
