@@ -29,6 +29,7 @@ class ArmSummary:
     passes: int
     attempts: int
     answer: str | None
+    answer_right: bool | None
     problems: list[str]
 
 
@@ -45,16 +46,28 @@ def problem_text(reason: object) -> str:
     return PROBLEM_WORDS.get(code, UNKNOWN_PROBLEM)
 
 
+def _example(counted: Sequence[Mapping], passes: int) -> tuple[str | None, bool | None]:
+    right = passes * 2 >= len(counted)
+    wanted = "passed" if right else "failed"
+    for attempt in reversed(counted):
+        text = (attempt.get("detail") or {}).get("answer")
+        if text and attempt["status"] == wanted:
+            return text, right
+    return None, None
+
+
 def summarise_run(run: Mapping, attempts: Sequence[Mapping]) -> ArmSummary:
     counted = sorted((a for a in attempts if a.get("status") in COUNTED), key=lambda a: a.get("ordinal") or 0)
     errors = [a for a in attempts if a.get("status") not in COUNTED and a.get("status") != "running"]
-    answers = [(a.get("detail") or {}).get("answer") for a in counted]
     closed = run.get("verdict") is not None
+    graded_passes = sum(1 for a in counted if a["status"] == "passed")
+    answer, answer_right = _example(counted, graded_passes)
     return ArmSummary(
         arm=str(run["arm"]),
-        passes=int(run.get("passes") or 0) if closed else sum(1 for a in counted if a["status"] == "passed"),
+        passes=int(run.get("passes") or 0) if closed else graded_passes,
         attempts=int(run.get("attempts") or 0) if closed else len(counted),
-        answer=next((text for text in reversed(answers) if text), None),
+        answer=answer,
+        answer_right=answer_right,
         problems=sorted({problem_text((a.get("detail") or {}).get("reason") or a.get("status")) for a in errors}),
     )
 
@@ -78,7 +91,9 @@ def _rate(summary: ArmSummary) -> float:
     return summary.passes / summary.attempts
 
 
-def verdict_text(role: str, with_item: ArmSummary | None, without_item: ArmSummary | None) -> str:
+def verdict_text(
+    role: str, with_item: ArmSummary | None, without_item: ArmSummary | None, *, margin: float
+) -> str:
     if with_item is None or with_item.attempts == 0:
         reasons = ", ".join(with_item.problems) if with_item and with_item.problems else "it has not run yet"
         return f"No verdict yet: {reasons}."
@@ -88,11 +103,12 @@ def verdict_text(role: str, with_item: ArmSummary | None, without_item: ArmSumma
         reasons = ", ".join(without_item.problems) or "it has not run yet"
         return f"No verdict yet: the run without the change has no answer ({reasons})."
     counts = f"{_ratio(with_item)} answers were right with it and {_ratio(without_item)} without it"
-    if _rate(with_item) > _rate(without_item):
+    lift = _rate(with_item) - _rate(without_item)
+    if lift >= margin:
         return f"The change helps: {counts}."
-    if _rate(with_item) < _rate(without_item):
+    if lift <= -margin:
         return f"The change makes answers worse: {counts}."
-    return f"The change makes no difference: {counts}."
+    return f"The change makes no clear difference: {counts}."
 
 
 def arm_label(role: str, arm: str) -> str:

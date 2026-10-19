@@ -49662,6 +49662,18 @@
             ],
             "title": "Answer"
           },
+          "answer_right": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Whether the answer shown was graded right.",
+            "title": "Answer Right"
+          },
           "label": {
             "title": "Label",
             "type": "string"

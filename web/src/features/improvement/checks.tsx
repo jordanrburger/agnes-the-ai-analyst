@@ -14,12 +14,21 @@ import type { ImprovementApi } from './api'
 import { checkState, checkText, percent } from './format'
 import type { Check, CheckDetail, CheckListParams } from './types'
 
-function AnswerText({ answer }: { answer: string | null | undefined }) {
+function AnswerText({
+  answer,
+  right,
+}: {
+  answer: string | null | undefined
+  right?: boolean | null
+}) {
   if (!answer) return null
   return (
-    <ReadMore>
-      <ProseBlock source={answer} />
-    </ReadMore>
+    <>
+      <p>{right ? 'An answer graded right:' : 'An answer graded wrong:'}</p>
+      <ReadMore>
+        <ProseBlock source={answer} />
+      </ReadMore>
+    </>
   )
 }
 
@@ -39,7 +48,7 @@ function checkFacts(check: CheckDetail): Fact[] {
       value: (
         <>
           <p>{answer.outcome}</p>
-          <AnswerText answer={answer.answer} />
+          <AnswerText answer={answer.answer} right={answer.answer_right} />
         </>
       ),
     })),

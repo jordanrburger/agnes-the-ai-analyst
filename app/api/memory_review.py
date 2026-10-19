@@ -15,6 +15,7 @@ from app.auth.dependencies import require_person_credential
 from app.auth.elevation import elevation_paused
 from app.services.admin_queue_notify import refreshes_admin_queue
 from src.audit_helpers import log_safe
+from src.corporate_memory.check_scoring import ROLE_PROPOSAL, ROLE_RECHECK
 from src.corporate_memory.check_summary import (
     ArmSummary,
     arm_label,
@@ -54,6 +55,8 @@ ItemStatus = Literal["active", "retired"]
 CheckStatus = Literal["active", "superseded", "retired"]
 REEVALUABLE_STATUSES = (STATUS_UNVERIFIED, STATUS_VERIFIED)
 CHECK_RUNS_SHOWN = 20
+LATEST_COMPARED_RUNS = 4
+COMPARED_ROLES = (ROLE_PROPOSAL, ROLE_RECHECK)
 TargetKind = Literal["memory", "semantic_model", "source_gap"]
 ProposalAction = Literal["create", "update", "retire", "resolve_conflict"]
 ITEM_EVIDENCE_SHOWN = 50
@@ -273,6 +276,7 @@ class MemoryCheckAnswerOut(BaseModel):
     label: str
     outcome: str
     answer: str | None
+    answer_right: bool | None = Field(None, description="Whether the answer shown was graded right.")
 
 
 class MemoryCheckLatestOut(BaseModel):
@@ -558,19 +562,21 @@ def _check_run(row: dict[str, Any]) -> MemoryCheckRunOut:
     return MemoryCheckRunOut.model_validate(fields)
 
 
-def _latest_check_run(runs: list[dict[str, Any]]) -> MemoryCheckLatestOut | None:
+def _latest_check_run(runs: list[dict[str, Any]], reader: MemoryReader) -> MemoryCheckLatestOut | None:
     latest = latest_arms(runs)
     if latest is None:
         return None
     evaluation_id, role, with_item, without_item = latest
+    evaluation = memory_checks_repo().get_evaluation(evaluation_id, reader=reader) or {}
     answers = [
-        MemoryCheckAnswerOut(label=arm_label(role, s.arm), outcome=outcome_text(s), answer=s.answer)
+        MemoryCheckAnswerOut(
+            label=arm_label(role, s.arm), outcome=outcome_text(s), answer=s.answer, answer_right=s.answer_right
+        )
         for s in (with_item, without_item)
         if s is not None
     ]
-    return MemoryCheckLatestOut(
-        evaluation_id=evaluation_id, verdict=verdict_text(role, with_item, without_item), answers=answers
-    )
+    verdict = verdict_text(role, with_item, without_item, margin=float(evaluation.get("margin") or 0.0))
+    return MemoryCheckLatestOut(evaluation_id=evaluation_id, verdict=verdict, answers=answers)
 
 
 def _sees_check(reviewer: _Reviewer, row: dict[str, Any]) -> bool:
@@ -891,12 +897,20 @@ def get_memory_check(check_id: str, reviewer: _Reviewer = Depends(_reviewer)) ->
     if not _sees_check(reviewer, row):
         raise _forbidden()
     reader = MemoryReader.organisation()
-    rows = [
-        {**r, "summary": summarise_run(r, repo.attempts_for_run(r["id"], reader=reader))}
-        for r in repo.runs_for_check(check_id, limit=CHECK_RUNS_SHOWN, reader=reader)
-    ]
+
+    def summarised(runs: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        return [{**r, "summary": summarise_run(r, repo.attempts_for_run(r["id"], reader=reader))} for r in runs]
+
+    rows = summarised(repo.runs_for_check(check_id, limit=CHECK_RUNS_SHOWN, reader=reader))
+    compared = summarised(
+        repo.runs_for_check(check_id, limit=LATEST_COMPARED_RUNS, roles=COMPARED_ROLES, reader=reader)
+    )
     return MemoryCheckDetailOut.model_validate(
-        {**_check(row).model_dump(), "runs": [_check_run(r) for r in rows], "latest": _latest_check_run(rows)}
+        {
+            **_check(row).model_dump(),
+            "runs": [_check_run(r) for r in rows],
+            "latest": _latest_check_run(compared, reader),
+        }
     )
 
 

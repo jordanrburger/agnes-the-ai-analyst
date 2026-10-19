@@ -8395,8 +8395,10 @@ newest first (`arm`, `role`, `verdict`, `passes`, `attempts`, `detail`,
 `cost_usd`, `created_at`, `evaluation_id`, and `label` and `outcome`, the run's
 side of the comparison and how its attempts went or what failed, in plain
 words), and `latest`, the check's most recent proposal or re-check evaluation
-as `{evaluation_id, verdict, answers: [{label, outcome, answer}]}`: a
-one-sentence verdict and the answer with and without the change; an unknown check answers
+as `{evaluation_id, verdict, answers: [{label, outcome, answer, answer_right}]}`:
+a one-sentence verdict ("helps" only when the lift reaches the evaluation's
+margin) and, for each side, one answer whose grade matches most of that side's
+answers, with that grade; regression runs never crowd it out; an unknown check answers
 `404 check_not_found` and one outside a curator's domains `403 not_a_curator`.
 No MCP tool exposes these three routes: an agent never runs or reads the
 checks that decide what goes into its own memory.

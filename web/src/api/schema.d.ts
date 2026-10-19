@@ -49977,6 +49977,11 @@ export interface components {
         MemoryCheckAnswerOut: {
             /** Answer */
             answer: string | null;
+            /**
+             * Answer Right
+             * @description Whether the answer shown was graded right.
+             */
+            answer_right?: boolean | null;
             /** Label */
             label: string;
             /** Outcome */
