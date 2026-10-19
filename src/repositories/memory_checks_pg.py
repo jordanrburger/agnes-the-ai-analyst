@@ -731,6 +731,37 @@ class MemoryChecksPgRepository:
                 )
             )
 
+    def settle_costs_from_ledger(self, *, finished_since: datetime, finished_before: datetime) -> int:
+        statement = sa.text(
+            "WITH ledger AS ("
+            " SELECT a.session_id, a.run_id, a.evaluation_id, a.cost_usd AS stored,"
+            " CAST(COALESCE((SELECT SUM(c.cost_usd) FROM llm_calls c WHERE c.session_id = a.session_id), 0)"
+            " AS DOUBLE PRECISION) AS cost"
+            " FROM memory_check_attempts a"
+            " WHERE a.status <> :running AND a.finished_at >= :since AND a.finished_at < :before"
+            "), changed AS ("
+            " UPDATE memory_check_attempts a SET cost_usd = l.cost FROM ledger l"
+            " WHERE a.session_id = l.session_id AND ABS(l.cost - l.stored) > 1e-9"
+            " RETURNING l.run_id, l.evaluation_id, l.cost - l.stored AS delta"
+            "), runs AS ("
+            " UPDATE memory_check_runs r SET cost_usd = r.cost_usd + d.delta"
+            " FROM (SELECT run_id, SUM(delta) AS delta FROM changed GROUP BY run_id) d"
+            " WHERE r.id = d.run_id AND r.closed_at IS NOT NULL RETURNING r.id"
+            "), evaluations AS ("
+            " UPDATE memory_check_evaluations e SET cost_usd = e.cost_usd + d.delta"
+            " FROM (SELECT evaluation_id, SUM(delta) AS delta FROM changed GROUP BY evaluation_id) d"
+            " WHERE e.id = d.evaluation_id AND e.status <> :evaluating RETURNING e.id"
+            ") SELECT COUNT(*) FROM changed"
+        )
+        params = {
+            "running": ATTEMPT_RUNNING,
+            "evaluating": EVALUATION_RUNNING,
+            "since": finished_since,
+            "before": finished_before,
+        }
+        with self._engine.begin() as conn:
+            return int(conn.execute(statement, params).scalar_one())
+
     def attempts_for_run(self, run_id: str, *, reader: MemoryReader) -> list[dict]:
         reader.require_organisation()
         attempts = self._attempts

@@ -17,7 +17,7 @@ from sqlalchemy.exc import IntegrityError
 
 from app.instance_config import get_memory_config
 from connectors.llm.exceptions import LLMRateLimitError, LLMTimeoutError, LLMUnsupportedError
-from src.corporate_memory.check_budget import CHECK_DRAFT_PURPOSE, CHECK_WORKLOAD, CheckBudget
+from src.corporate_memory.check_budget import CHECK_DRAFT_PURPOSE, CHECK_WORKLOAD, LEDGER_LAG, CheckBudget
 from src.corporate_memory.check_drafting import draft_checks
 from src.corporate_memory.check_expect import ExpectError, parse_expect
 from src.corporate_memory.check_grading import grade_attempt, shown_answer
@@ -55,6 +55,7 @@ LEASE_SECONDS = 2 * ATTEMPT_TIMEOUT_S + 60
 MAX_REGRESSION_CHECKS = 2
 MAX_PROPOSALS_PER_TICK = 3
 STALE_AFTER = timedelta(hours=2)
+COST_SETTLE_WINDOW = timedelta(days=7)
 MAX_EVALUATIONS_PER_PROPOSAL = 2
 CHECK_RUNNER_ACTOR = "memory-check-runner"
 CHECK_RUN_LOCK = "corporate-memory-check"
@@ -135,6 +136,16 @@ def _session_cost(session_id: str) -> float:
     except Exception:
         logger.exception("memory checks: reading the cost of session %s failed", session_id)
         return 0.0
+
+
+def _settle_costs(now: datetime) -> int:
+    try:
+        return memory_checks_repo().settle_costs_from_ledger(
+            finished_since=now - COST_SETTLE_WINDOW, finished_before=now - LEDGER_LAG
+        )
+    except Exception:
+        logger.exception("memory checks: settling check costs against the ledger failed")
+        return 0
 
 
 def _settle(
@@ -759,6 +770,7 @@ def _tick(
     proposal_ids: Sequence[str] | None,
 ) -> dict:
     stats = {"stale": 0, "orphaned": 0, "resumed": 0, "claimed": 0, "finished": 0, "paused": 0, "failed": 0}
+    stats["costs_settled"] = _settle_costs(moment)
     stats["stale"] = _sweep_stale(moment, owner)
     stats["orphaned"] = _requeue_orphans(moment)
     if not _room_for_an_attempt(deadline):

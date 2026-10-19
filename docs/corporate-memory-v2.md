@@ -795,7 +795,11 @@ an item shows, for each check, the question, what a right answer says, what a
 wrong answer says, a one-sentence verdict, and the latest answers with and
 without the change; an arm whose attempts all failed says what failed (the
 assistant timed out, the chat engine failed, the budget ran out) instead of a
-count of zero.
+count of zero. When the proposal's latest evaluation did not finish (still
+running, stopped by a decision, or `unverified` for any reason other than
+`no_lift` or `regression`), the verdict says so and why, the same reason the
+summary gives, and never says whether the change helps; answers from that
+evaluation are marked partial, and answers from an earlier evaluation say so.
 
 ### The lifecycle
 
@@ -854,7 +858,12 @@ workload `corporate_memory` with purpose `memory_check_draft`,
 corporate-memory model (`corporate_memory_v2.model`), once per attempt of a
 check with a `must_state` or `must_contain`, and once more for each
 `must_not_contain` phrase that appears word for word in the answer; its calls are booked to the attempt's session,
-so an attempt's and an evaluation's cost include them. The judge reads the
+so an attempt's and an evaluation's cost include them. The broker writes
+ledger rows in batches (up to 30 seconds late), so the cost an attempt stores
+when it finishes can be short; every check tick re-reads the ledger for
+attempts that finished between 90 seconds and 7 days ago, stores each one's
+ledger total, and moves its closed run's and finished evaluation's cost by
+the same difference. A tick that finds nothing changed writes nothing. The judge reads the
 whole answer; an answer over 60,000 characters is not judged and makes the
 attempt an error. The day's budget counts those rows and also any `llm_calls`
 row whose session is a check attempt's session, so a missing label can only

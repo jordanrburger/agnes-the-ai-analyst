@@ -352,6 +352,55 @@ def test_the_proposal_shows_its_latest_verification(client, admin_headers, evalu
     assert unchecked.json()["verification"] is None
 
 
+@pytest.mark.pg_only
+def test_a_check_the_budget_stopped_gives_no_verdict_and_marks_its_answers_partial(client, admin_headers):
+    from src.repositories import improvement_proposals_repo, memory_checks_repo
+
+    proposal = _propose()
+    check = _check(proposal_id=proposal["id"])
+    _to_status(proposal["id"], "evaluating")
+    checks = memory_checks_repo()
+    evaluation = checks.open_evaluation(
+        proposal_id=proposal["id"], trigger="proposal", runs_per_arm=3, margin=0.2, leased_by="w", lease_seconds=600
+    )
+    for arm, statuses in (("candidate", ["passed"]), ("baseline", ["failed", "failed"])):
+        run = checks.ensure_run(
+            evaluation_id=evaluation["id"], check_id=check["id"], arm=arm, role="proposal", overlay=None
+        )
+        for ordinal, status in enumerate(statuses):
+            session_id = f"{evaluation['id']}-{arm}-{ordinal}"
+            checks.add_attempt(
+                session_id=session_id,
+                run_id=run["id"],
+                evaluation_id=evaluation["id"],
+                check_id=check["id"],
+                arm=arm,
+                ordinal=ordinal,
+                proposal_ids=[],
+            )
+            checks.finish_attempt(session_id, status=status, detail={"answer": f"{arm} answer"}, cost_usd=0.01)
+    checks.close_evaluation(
+        evaluation["id"],
+        status="unverified",
+        reason="budget_exhausted",
+        baseline_rate=None,
+        candidate_rate=None,
+        cost_usd=0.03,
+    )
+    improvement_proposals_repo().finish_evaluation(proposal["id"], status="unverified")
+
+    summary = client.get(f"/api/memory/proposals/{proposal['id']}", headers=admin_headers).json()["verification"]
+    assert (summary["status"], summary["reason"]) == ("unverified", "budget_exhausted")
+    latest = client.get(f"/api/memory/checks/{check['id']}", headers=admin_headers).json()["latest"]
+    assert latest["verdict"] == (
+        "The check didn't finish: the daily check budget was spent. The answers below are partial."
+    )
+    assert {a["outcome"] for a in latest["answers"]} == {
+        "Partial: 1 of 1 answers were right.",
+        "Partial: 0 of 2 answers were right.",
+    }
+
+
 def test_duckdb_answers_501(client_duckdb, admin_headers):
     responses = [
         client_duckdb.get("/api/memory/checks", headers=admin_headers),

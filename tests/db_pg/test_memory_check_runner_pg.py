@@ -1166,6 +1166,27 @@ def test_check_runs_record_cost_and_fingerprints(world):
     assert baseline["retrieval_set"] == [item_id]
 
 
+def test_a_cost_the_ledger_records_late_is_settled_on_a_later_tick(world):
+    from src.repositories import memory_checks_repo
+
+    proposal, _ = _update_proposal(world)
+    executor = _executor()
+    _run(executor)
+    latest = _latest(proposal["id"])
+    assert latest["status"] == "verified"
+    assert [a["cost_usd"] for a in _attempts(latest["id"])] == [0.0] * PLANNED_ONE_CHECK
+    for session_id in executor.sessions:
+        _seed_llm_call(cost_usd=0.25, created_at=datetime.now(UTC), session_id=session_id)
+    later = datetime.now(UTC) + timedelta(minutes=5)
+    _run(executor, now=later)
+    _run(executor, now=later)
+    settled = _latest(proposal["id"])
+    assert [a["cost_usd"] for a in _attempts(settled["id"])] == pytest.approx([0.25] * PLANNED_ONE_CHECK)
+    runs = memory_checks_repo().runs_for_evaluation(settled["id"], reader=MemoryReader.organisation())
+    assert [r["cost_usd"] for r in runs] == pytest.approx([0.25 * r["attempts"] for r in runs])
+    assert settled["cost_usd"] == pytest.approx(latest["cost_usd"] + 0.25 * PLANNED_ONE_CHECK)
+
+
 def _eligible(ids):
     from src.corporate_memory import checks as requests
 
