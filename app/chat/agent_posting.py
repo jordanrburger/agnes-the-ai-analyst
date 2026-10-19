@@ -75,11 +75,17 @@ def execution_identity(session_id: str) -> str:
     raise _error(409, "post_requires_active_turn")
 
 
-_SOURCE_MARKUP = re.compile(r"([\\\[\]()<>*_`#|~!])")
+_SOURCE_MARKUP = re.compile(r"([\\\[\]()<>*_`#|~!@])")
+_SOURCE_SCHEME = re.compile(r"(?i)\b(https?|ftp|mailto|tel|data|javascript):")
+_SOURCE_LEADING = re.compile(r"^(?:([-+])|(\d+)([.)]))")
+_SOURCE_WWW = re.compile(r"(?i)\bwww\.")
 
 
 def _plain_source(item: object) -> str:
-    return _SOURCE_MARKUP.sub(r"\\\1", " ".join(str(item).split()))
+    text = _SOURCE_MARKUP.sub(r"\\\1", " ".join(str(item).split()))
+    text = _SOURCE_SCHEME.sub(lambda m: f"{m.group(1)}\\:", text)
+    text = _SOURCE_LEADING.sub(lambda m: f"\\{m.group(1)}" if m.group(1) else f"{m.group(2)}\\{m.group(3)}", text)
+    return _SOURCE_WWW.sub(lambda m: m.group(0)[:3] + "\\.", text)
 
 
 def render_with_sources(text: str, sources: list[str] | None) -> str:
