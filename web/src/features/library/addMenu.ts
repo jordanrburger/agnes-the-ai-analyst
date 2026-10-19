@@ -85,7 +85,7 @@ export function addMenu(
         label: 'Connect a tool',
         icon: menuTile('connection', 'plugin'),
         hint: 'Notion, Linear, Slack and more',
-        href: '/admin/mcp-sources/new',
+        href: '/admin/mcp-sources?add=1',
       },
       'connections',
       true,
