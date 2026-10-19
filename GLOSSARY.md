@@ -481,6 +481,10 @@ _Avoid_: Curator (a person), memory bot, extractor
 How Agnes learns from use: conversations yield memory signals, the improvement agent turns them into improvement proposals, memory checks test them, a person or an explicit policy decides, and what is approved is delivered to agents. Reviewers, including memory curators, work the whole loop on one page, Improvement, whose Corporate memory tab is the approved knowledge itself; the loop also carries proposed semantic-layer edits, so the page is named for the loop, not for memory.
 _Avoid_: Learning pipeline, memory pipeline, feedback loop (alone)
 
+**Source Gap**:
+Something a conversation showed to be wrong or missing in the data or in what is written down about it. It is either a fix to make, something someone must correct in the data or the documents, which goes to the owner of what it names when there is one and to the admins otherwise and never becomes memory; or knowledge, a rule a later answer must follow, which an admin may promote into a memory proposal.
+_Avoid_: Data gap, documentation bug, knowledge gap
+
 **Open Knowledge Question**:
 Something people needed the organisation to have decided or written down, and it had not, gathered from every conversation that ran into it in the same words. An admin answers it, and the answer goes to review as an improvement proposal like any taught fact, or dismisses it. An answered or dismissed question comes back when a conversation the decision did not consider asks it again, so answered is a state, not an end.
 _Avoid_: Knowledge gap (reads as a gap in a written-down source), open question (alone), missing knowledge
@@ -786,6 +790,14 @@ _Avoid_: Resolved notification, dismissed notification, closed notification
 **Admin queue notification**:
 The Notification each admin gets for one item waiting in an admin queue, such as a blocked store submission or an open issue report; an admin queue is one of the decisions waiting on the admin overview. It opens that one item, counts once on the bell, and becomes a Handled notification for every admin as soon as any admin handles the item, saying how it ended. It comes back as unread if the item re-enters the queue. Items already waiting when a queue first switched to this behaviour are not announced one by one but summarised in a single backlog Notification per queue, which shrinks as the backlog is worked through and is Handled once none remain.
 _Avoid_: Admin alert, digest, admin task, queue notification
+
+**Push notification**:
+A short message Agnes sends to a person's registered iPhone when an answer is ready or an approval or question is waiting for them. It names the agent and one fixed line, never quotes the content, and is not sent while the person has that chat open on a screen that can answer it. It is not a Notification: nothing is kept in the Inbox.
+_Avoid_: Alert, push alert, push message
+
+**Push device**:
+An iPhone registered to receive its owner's Push notifications. It is tied to the personal access token that registered it, so revoking that token ends it, and registering a phone that already belongs to another account moves it to the new account.
+_Avoid_: Registration, device token (alone), endpoint
 
 **Metric owner notification**:
 The one Notification a Metric Owner has per metric they own while something about it waits on them: proposed corrections to decide and reports of a wrong answer to resolve. It says how many, counts that many on the bell, comes back as unread only when the number grows, and becomes a Handled notification once nothing is left or the person no longer owns the metric.

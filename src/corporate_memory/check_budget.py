@@ -100,6 +100,9 @@ class CheckBudget:
                 self._running += 1
         try:
             yield granted
+        except BaseException:
+            granted = False
+            raise
         finally:
             if granted:
                 with self._lock:
@@ -116,10 +119,10 @@ def budget_status(config: Mapping, now: datetime) -> dict:
     resets_at = next_reset(now)
     if budget <= 0:
         state = STATE_OFF
-    elif not fits_a_check(config, now):
-        state = STATE_TOO_SMALL
     elif spent > budget:
         state = STATE_OVER
+    elif not fits_a_check(config, now):
+        state = STATE_TOO_SMALL
     elif not CheckBudget(config, clock=lambda: now).has_room():
         state = STATE_SPENT
     elif spent >= NEAR_SHARE * budget:

@@ -22,10 +22,12 @@ def _plural(count: int, one: str, many: str) -> str:
 
 
 def _payload(metric_id: str, waiting: dict[str, Any]) -> dict[str, Any]:
-    total = waiting["findings"] + waiting["reports"]
+    total = waiting["findings"] + waiting.get("fixes", 0) + waiting["reports"]
     parts = []
     if waiting["findings"]:
         parts.append(_plural(waiting["findings"], "proposed change", "proposed changes"))
+    if waiting.get("fixes"):
+        parts.append(_plural(waiting["fixes"], "fix to make", "fixes to make"))
     if waiting["reports"]:
         parts.append(_plural(waiting["reports"], "report of a wrong answer", "reports of a wrong answer"))
     verb = "waits" if total == 1 else "wait"
@@ -82,8 +84,8 @@ def run_metric_owner_notifications() -> dict[str, Any]:
     waiting = admin_queue_items_repo().owner_waiting_counts(list(owners))
     announced = 0
     for metric_id, owner_id in owners.items():
-        counts = waiting.get(metric_id) or {"name": metric_id, "findings": 0, "reports": 0}
-        total = counts["findings"] + counts["reports"]
+        counts = waiting.get(metric_id) or {"name": metric_id, "findings": 0, "fixes": 0, "reports": 0}
+        total = counts["findings"] + counts["fixes"] + counts["reports"]
         if total == 0 and (owner_id, metric_id) not in open_items:
             continue
         if announce_count(owner_id, _payload(metric_id, counts), total, resolution=NOTHING_LEFT):

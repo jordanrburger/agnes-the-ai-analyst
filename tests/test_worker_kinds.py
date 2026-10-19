@@ -124,6 +124,8 @@ class TestRegisterAllKinds:
         "product-events-prune",
         "product-events-backfill",
         "wallet-reconcile",
+        "push-deliver",
+        "push-maintenance",
         "admin-queue-notifications",
         "sharepoint-crawl-watch",
         "sharepoint-origin-classify",

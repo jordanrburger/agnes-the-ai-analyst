@@ -217,3 +217,53 @@ def test_the_owner_item_comes_back_as_new_only_when_the_count_grows(owners):
     assert read_state() == (False, False)
     announce_count("owner_a", payload, 0, resolution="Nothing left")
     assert read_state()[1] is True
+
+
+def _gap(kind="fix", metric_id=METRIC_A, **payload):
+    from src.repositories import improvement_proposals_repo
+
+    return improvement_proposals_repo().create(
+        action="create",
+        subject="Client deck uses a placeholder logo",
+        payload={"statement": "The client deck still uses a placeholder logo.", "gap_kind": kind, "metric_id": metric_id, **payload},
+        target_kind="source_gap",
+        created_by="improvement-agent",
+        evidence=[
+            {
+                "evidence_kind": "signal",
+                "source": "chat",
+                "thread_id": "t2",
+                "user_id": "analyst1",
+                "signal_kind": "source_gap",
+                "statement": "The client deck still uses a placeholder logo.",
+                "evidence_quote": "the logo is still the placeholder",
+            }
+        ],
+    )["id"]
+
+
+def test_a_fix_gap_on_an_owned_metric_goes_to_its_owner_and_never_into_memory(owners):
+    from app.services.metric_owner_notify import run_metric_owner_notifications
+    from src.repositories import admin_queue_items_repo
+
+    c = owners["client"]
+    fix = _gap()
+    knowledge = _gap(kind="knowledge")
+    run_metric_owner_notifications()
+    [item] = _owner_items("owner_a")
+    assert item["resolved_at"] is None
+    assert admin_queue_items_repo().routed_fix_gap_count([METRIC_A]) == 1
+
+    waiting = c.get(f"/api/metric-catalog/{METRIC_A}/waiting", headers=owners["owner_a"]).json()
+    assert [(f["id"], f["target_kind"]) for f in waiting["findings"]] == [(fix, "source_gap")]
+    listed = c.get("/api/memory/proposals", params={"target_kind": "source_gap"}, headers=owners["admin"]).json()
+    routes = {p["id"]: (p["gap_kind"], p["routed_to"]["to"]) for p in listed["proposals"]}
+    assert routes == {fix: ("fix", "metric_owner"), knowledge: ("knowledge", "admins")}
+
+    assert c.get(f"/api/memory/proposals/{knowledge}", headers=owners["owner_a"]).status_code == 403
+    assert c.get(f"/api/memory/proposals/{fix}", headers=owners["owner_b"]).status_code == 403
+    promoted = c.post(f"/api/memory/proposals/{fix}/promotion", json={"to": "memory"}, headers=owners["admin"])
+    assert (promoted.status_code, promoted.json()["detail"]["error"]) == (422, "fix_gap_not_knowledge")
+    dismissed = c.patch(f"/api/memory/proposals/{fix}", json={"decision": "reject", "note": "logo replaced"}, headers=owners["owner_a"])
+    assert dismissed.status_code == 200, dismissed.text
+    assert dismissed.json()["proposal"]["status"] == "rejected"

@@ -28,6 +28,7 @@ from src.corporate_memory.source_gap_promotion import (
 )
 from src.corporate_memory.review import ReviewError, decide, retire_item
 from src.corporate_memory.sharing import DomainSharing
+from src.corporate_memory.source_gaps import GAP_FIX, gap_kind
 from src.repositories import (
     improvement_proposals_repo,
     memory_checks_repo,
@@ -35,11 +36,16 @@ from src.repositories import (
     memory_items_repo,
     users_repo,
 )
-from src.repositories.improvement_proposals_pg import STATUS_UNVERIFIED, STATUS_VERIFIED
+from src.repositories.improvement_proposals_pg import (
+    OPEN_STATUSES,
+    STATUS_UNVERIFIED,
+    STATUS_VERIFIED,
+    TARGET_KIND_SOURCE_GAP,
+)
 from src.semantic.annotation_review import TARGET_KIND as SEMANTIC_TARGET_KIND
 from src.semantic.annotation_review import AnnotationReviewError
 from src.semantic.annotation_review import volatile_counts_for
-from src.semantic.metric_owner_routes import owner_may_see
+from src.semantic.metric_owner_routes import live_owners, owner_may_see
 
 logger = logging.getLogger(__name__)
 
@@ -107,6 +113,18 @@ class MemoryCheckWaitOut(BaseModel):
         "check run."
     )
     budget_spent: bool = Field(description="Today's memory check budget has no room for another check.")
+    budget_too_small: bool = Field(
+        description="One check costs more than the whole daily budget, so the checks cannot run until it is raised."
+    )
+
+
+class SourceGapRouteOut(BaseModel):
+    to: Literal["metric_owner", "admins"] = Field(
+        description="metric_owner when a fix the gap describes went to the owner of the metric it names; admins otherwise."
+    )
+    metric_id: str | None = None
+    owner_user_id: str | None = None
+    owner_name: str | None = None
 
 
 class MemoryProposalSummaryOut(BaseModel):
@@ -139,6 +157,14 @@ class MemoryProposalSummaryOut(BaseModel):
     check_wait: MemoryCheckWaitOut | None = None
     retargeted_from: str | None = None
     promoted_from_source_gap: bool = False
+    gap_kind: Literal["fix", "knowledge"] | None = Field(
+        None,
+        description="For a source gap: fix when it describes something someone must correct in the data or documents, "
+        "knowledge when it states lasting knowledge that may be promoted to memory.",
+    )
+    routed_to: SourceGapRouteOut | None = Field(
+        None, description="For an open source gap: where it went. Absent once the gap is decided."
+    )
 
 
 class MemoryVerificationOut(BaseModel):
@@ -390,18 +416,36 @@ def _evaluation(row: dict[str, Any] | None) -> dict[str, Any] | None:
     }
 
 
+def _gap_owners(rows: Sequence[dict[str, Any]]) -> dict[str, str]:
+    if not any(r.get("target_kind") == TARGET_KIND_SOURCE_GAP for r in rows):
+        return {}
+    return live_owners()
+
+
+def _gap_route(payload: Mapping[str, Any], owners: Mapping[str, str], names: Mapping[str, str | None]) -> dict:
+    metric_id = payload.get("metric_id") if gap_kind(payload) == GAP_FIX else None
+    owner = owners.get(str(metric_id)) if metric_id else None
+    if owner and str(payload.get("scope") or "all") == "all" and payload.get("admin_only") is not True:
+        return {"to": "metric_owner", "metric_id": metric_id, "owner_user_id": owner, "owner_name": names.get(owner)}
+    return {"to": "admins", "metric_id": metric_id, "owner_user_id": None, "owner_name": None}
+
+
 def _summary(
     row: dict[str, Any],
     evaluation: dict[str, Any] | None,
     sharing: DomainSharing,
     evidence: Mapping[str, Any] | None = None,
     names: Mapping[str, str | None] | None = None,
+    owners: Mapping[str, str] | None = None,
     wait: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     payload = row.get("payload") or {}
     scope = str(payload.get("scope") or payload.get("audience") or "all")
     domain_ids = list(payload.get("domain_ids") or [])
+    gap = row["target_kind"] == TARGET_KIND_SOURCE_GAP
     return {
+        "gap_kind": gap_kind(payload) if gap else None,
+        "routed_to": _gap_route(payload, owners or {}, names or {}) if gap and row["status"] in OPEN_STATUSES else None,
         "id": row["id"],
         "target_kind": row["target_kind"],
         "action": row["action"],
@@ -506,8 +550,17 @@ def _proposal(row: dict[str, Any], *, withhold_evidence: bool = False) -> Memory
     wait = _check_waits([row["id"]]).get(row["id"])
     evidence = improvement_proposals_repo().evidence_summary([row["id"]], reader=MemoryReader.organisation()).get(row["id"])
     rows = row.get("evidence") or []
+    owners = _gap_owners([row])
     if withhold_evidence:
-        summary = _summary(row, latest, DomainSharing.load(), evidence, _user_names([row.get("decided_by")]), wait)
+        summary = _summary(
+            row,
+            latest,
+            DomainSharing.load(),
+            evidence,
+            _user_names([row.get("decided_by"), *owners.values()]),
+            owners,
+            wait,
+        )
         if summary["semantic"] is not None:
             summary["semantic"]["probe_reason"] = None
         return MemoryProposalOut.model_validate(
@@ -519,10 +572,10 @@ def _proposal(row: dict[str, Any], *, withhold_evidence: bool = False) -> Memory
                 "verification": _verification(latest),
             }
         )
-    names = _user_names([*(e.get("user_id") for e in rows), row.get("decided_by")])
+    names = _user_names([*(e.get("user_id") for e in rows), row.get("decided_by"), *owners.values()])
     return MemoryProposalOut.model_validate(
         {
-            **_summary(row, latest, DomainSharing.load(), evidence, names, wait),
+            **_summary(row, latest, DomainSharing.load(), evidence, names, owners, wait),
             "evidence": [_evidence(e, names) for e in rows],
             "verification": _verification(latest),
         }
@@ -653,12 +706,13 @@ def list_memory_proposals(
     evaluations = memory_checks_repo().latest_evaluations(ids, reader=MemoryReader.organisation())
     evidence = improvement_proposals_repo().evidence_summary(ids, reader=MemoryReader.organisation())
     sharing = DomainSharing.load()
-    names = _user_names([r.get("decided_by") for r in rows])
+    owners = _gap_owners(rows)
+    names = _user_names([*(r.get("decided_by") for r in rows), *owners.values()])
     waits = _check_waits(ids) if target_kind == "memory" else {}
     return MemoryProposalListResponse(
         proposals=[
             MemoryProposalSummaryOut.model_validate(
-                _summary(r, evaluations.get(r["id"]), sharing, evidence.get(r["id"]), names, waits.get(r["id"]))
+                _summary(r, evaluations.get(r["id"]), sharing, evidence.get(r["id"]), names, owners, waits.get(r["id"]))
             )
             for r in rows
         ]

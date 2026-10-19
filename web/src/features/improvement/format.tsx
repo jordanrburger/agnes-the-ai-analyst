@@ -34,6 +34,19 @@ export const TARGET_LABELS: Record<string, string> = {
   source_gap: 'Source gap',
 }
 
+export const GAP_KIND_LABELS: Record<string, string> = {
+  fix: 'Fix to make',
+  knowledge: 'Knowledge',
+}
+
+export function gapDestination(
+  route: { to: string; owner_name?: string | null } | null | undefined,
+): string {
+  if (!route) return ''
+  if (route.to === 'metric_owner') return `Metric owner · ${route.owner_name || 'unnamed'}`
+  return 'Admins'
+}
+
 export const SIGNAL_LABELS: Record<string, string> = {
   user_taught: 'Taught',
   user_corrected: 'Corrected',
@@ -206,6 +219,8 @@ type CheckWait = NonNullable<ProposalSummary['check_wait']>
 
 export function checkWaitText(wait: CheckWait): string {
   const place = `this proposal is number ${wait.position} in the queue`
+  if (wait.budget_too_small)
+    return `The daily check budget is smaller than one check, so no check can run until an admin raises it; ${place}.`
   if (wait.runs_at)
     return `Today's check budget is spent. The checks run after it resets (${dayAndClock(wait.runs_at)}); ${place}.`
   return `The checks run again on the next check run; ${place}.`

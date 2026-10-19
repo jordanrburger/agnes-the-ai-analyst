@@ -349,3 +349,15 @@ def publish_notification(user: str, payload: dict, *, inbox: bool = True, reopen
             "notification dropped for %s: coordination backend unavailable",
             user,
         )
+
+
+def enqueue_push(user_id: str, intent: Any) -> int:
+    from src.push.service import enqueue
+
+    return enqueue(user_id, intent)
+
+
+def enqueue_push_for_email(email: str | None, intent: Any) -> int:
+    from src.push.service import enqueue_for_email
+
+    return enqueue_for_email(email, intent)

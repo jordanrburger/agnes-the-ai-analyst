@@ -6103,6 +6103,50 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/push-secrets": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Push Secrets
+         * @description Presence of the APNs signing keys, one per environment. Never a value.
+         */
+        get: operations["list_push_secrets_api_admin_push_secrets_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/push-secrets/{environment}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Set Push Secret
+         * @description Store or rotate the APNs signing key (.p8 PEM) of one environment in the vault. Write-only; the next send uses it.
+         */
+        put: operations["set_push_secret_api_admin_push_secrets__environment__put"];
+        post?: never;
+        /**
+         * Delete Push Secret
+         * @description Clear the APNs signing key of one environment from the vault. Devices registered for it stop receiving push notifications.
+         */
+        delete: operations["delete_push_secret_api_admin_push_secrets__environment__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/recipes": {
         parameters: {
             query?: never;
@@ -28384,6 +28428,53 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/me/push-devices": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Push Devices
+         * @description The caller's active push devices.
+         */
+        get: operations["list_push_devices_api_v1_me_push_devices_get"];
+        /**
+         * Register Push Device
+         * @description Register the caller's iPhone for push notifications.
+         *
+         *     Binds the device token to the caller and to the personal access token that registered it. A token already
+         *     bound to another account is rebound to the caller, so the earlier account stops receiving its push notifications.
+         */
+        put: operations["register_push_device_api_v1_me_push_devices_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/me/push-devices/{device_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Remove Push Device
+         * @description Remove one of the caller's push devices. Another account's device answers 404.
+         */
+        delete: operations["remove_push_device_api_v1_me_push_devices__device_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/sessions/{session_id}": {
         parameters: {
             query?: never;
@@ -50061,6 +50152,11 @@ export interface components {
              */
             budget_spent: boolean;
             /**
+             * Budget Too Small
+             * @description One check costs more than the whole daily budget, so the checks cannot run until it is raised.
+             */
+            budget_too_small: boolean;
+            /**
              * Position
              * @description The proposal's place among the memory proposals waiting for checks, from 1.
              */
@@ -50460,6 +50556,11 @@ export interface components {
              * @default false
              */
             evidence_withheld: boolean;
+            /**
+             * Gap Kind
+             * @description For a source gap: fix when it describes something someone must correct in the data or documents, knowledge when it states lasting knowledge that may be promoted to memory.
+             */
+            gap_kind?: ("fix" | "knowledge") | null;
             /** Id */
             id: string;
             /** Policy Decision */
@@ -50471,6 +50572,8 @@ export interface components {
             promoted_from_source_gap: boolean;
             /** Retargeted From */
             retargeted_from?: string | null;
+            /** @description For an open source gap: where it went. Absent once the gap is decided. */
+            routed_to?: components["schemas"]["SourceGapRouteOut"] | null;
             /** Scope */
             scope: string;
             semantic?: components["schemas"]["SemanticEditOut"] | null;
@@ -50531,6 +50634,11 @@ export interface components {
              * @default 0
              */
             evidence_count: number;
+            /**
+             * Gap Kind
+             * @description For a source gap: fix when it describes something someone must correct in the data or documents, knowledge when it states lasting knowledge that may be promoted to memory.
+             */
+            gap_kind?: ("fix" | "knowledge") | null;
             /** Id */
             id: string;
             /** Policy Decision */
@@ -50542,6 +50650,8 @@ export interface components {
             promoted_from_source_gap: boolean;
             /** Retargeted From */
             retargeted_from?: string | null;
+            /** @description For an open source gap: where it went. Absent once the gap is decided. */
+            routed_to?: components["schemas"]["SourceGapRouteOut"] | null;
             /** Scope */
             scope: string;
             semantic?: components["schemas"]["SemanticEditOut"] | null;
@@ -53789,6 +53899,74 @@ export interface components {
             turn_id: string | null;
             /** Valid Before */
             valid_before: string | null;
+        };
+        /** PushDeviceItem */
+        PushDeviceItem: {
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Environment */
+            environment: string;
+            /** Id */
+            id: string;
+            /**
+             * Last Seen At
+             * Format: date-time
+             */
+            last_seen_at: string;
+            /** Topic */
+            topic: string;
+        };
+        /**
+         * PushDeviceList
+         * @description The caller's active push devices. Never a device token.
+         */
+        PushDeviceList: {
+            /** Devices */
+            devices: components["schemas"]["PushDeviceItem"][];
+        };
+        /**
+         * PushDeviceRegistered
+         * @description A push device registered to the caller. Registering the same token again returns the same id.
+         */
+        PushDeviceRegistered: {
+            /** Id */
+            id: string;
+        };
+        /** PushDeviceRegistration */
+        PushDeviceRegistration: {
+            /** Device Token */
+            device_token: string;
+            /**
+             * Environment
+             * @enum {string}
+             */
+            environment: "sandbox" | "production";
+        };
+        /** PushSecretBody */
+        PushSecretBody: {
+            /** Value */
+            value: string;
+        };
+        /**
+         * PushSecretStatus
+         * @description One APNs signing key's presence for an environment. Never its value.
+         */
+        PushSecretStatus: {
+            /** Environment */
+            environment: string;
+            /** Has Value */
+            has_value: boolean;
+        };
+        /**
+         * PushSecretsStatus
+         * @description What `GET /api/admin/push-secrets` answers.
+         */
+        PushSecretsStatus: {
+            /** Secrets */
+            secrets: components["schemas"]["PushSecretStatus"][];
         };
         /**
          * QueryDryRunResponse
@@ -58169,6 +58347,21 @@ export interface components {
             /** Crawl Status */
             crawl_status: string | null;
         };
+        /** SourceGapRouteOut */
+        SourceGapRouteOut: {
+            /** Metric Id */
+            metric_id?: string | null;
+            /** Owner Name */
+            owner_name?: string | null;
+            /** Owner User Id */
+            owner_user_id?: string | null;
+            /**
+             * To
+             * @description metric_owner when a fix the gap describes went to the owner of the metric it names; admins otherwise.
+             * @enum {string}
+             */
+            to: "metric_owner" | "admins";
+        };
         /**
          * SourceNextStep
          * @description The one move that gets a source's data to a person.
@@ -61768,6 +61961,11 @@ export interface components {
             created_at: string | null;
             /** Id */
             id: string;
+            /**
+             * Target Kind
+             * @description semantic_model for a proposed change to the metric's definition, source_gap for a fix someone must make to the data or documents behind it.
+             */
+            target_kind: string;
             /** Title */
             title: string;
         };
@@ -76170,6 +76368,147 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["SourceResponse"];
                 };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_push_secrets_api_admin_push_secrets_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PushSecretsStatus"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    set_push_secret_api_admin_push_secrets__environment__put: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                environment: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PushSecretBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PushSecretStatus"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_push_secret_api_admin_push_secrets__environment__delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                environment: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Not authenticated */
             401: {
@@ -121046,6 +121385,173 @@ export interface operations {
             };
             /** @description Insufficient permissions */
             403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_push_devices_api_v1_me_push_devices_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PushDeviceList"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    register_push_device_api_v1_me_push_devices_put: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PushDeviceRegistration"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PushDeviceRegistered"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description user_pat_required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description push_device_limit */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description push_registration_rate_limited */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description push_not_enabled */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    remove_push_device_api_v1_me_push_devices__device_id__delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                device_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description push_device_not_found */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };

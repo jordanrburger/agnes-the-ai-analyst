@@ -49908,6 +49908,11 @@
             "title": "Budget Spent",
             "type": "boolean"
           },
+          "budget_too_small": {
+            "description": "One check costs more than the whole daily budget, so the checks cannot run until it is raised.",
+            "title": "Budget Too Small",
+            "type": "boolean"
+          },
           "position": {
             "description": "The proposal's place among the memory proposals waiting for checks, from 1.",
             "title": "Position",
@@ -49929,7 +49934,8 @@
         "required": [
           "position",
           "runs_at",
-          "budget_spent"
+          "budget_spent",
+          "budget_too_small"
         ],
         "title": "MemoryCheckWaitOut",
         "type": "object"
@@ -51312,6 +51318,22 @@
             "title": "Evidence Withheld",
             "type": "boolean"
           },
+          "gap_kind": {
+            "anyOf": [
+              {
+                "enum": [
+                  "fix",
+                  "knowledge"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "For a source gap: fix when it describes something someone must correct in the data or documents, knowledge when it states lasting knowledge that may be promoted to memory.",
+            "title": "Gap Kind"
+          },
           "id": {
             "title": "Id",
             "type": "string"
@@ -51342,6 +51364,17 @@
               }
             ],
             "title": "Retargeted From"
+          },
+          "routed_to": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SourceGapRouteOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "For an open source gap: where it went. Absent once the gap is decided."
           },
           "scope": {
             "title": "Scope",
@@ -51563,6 +51596,22 @@
             "title": "Evidence Count",
             "type": "integer"
           },
+          "gap_kind": {
+            "anyOf": [
+              {
+                "enum": [
+                  "fix",
+                  "knowledge"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "For a source gap: fix when it describes something someone must correct in the data or documents, knowledge when it states lasting knowledge that may be promoted to memory.",
+            "title": "Gap Kind"
+          },
           "id": {
             "title": "Id",
             "type": "string"
@@ -51593,6 +51642,17 @@
               }
             ],
             "title": "Retargeted From"
+          },
+          "routed_to": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SourceGapRouteOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "For an open source gap: where it went. Absent once the gap is decided."
           },
           "scope": {
             "title": "Scope",
@@ -61259,6 +61319,144 @@
           "send_attempts"
         ],
         "title": "PurchaseTechnicalView",
+        "type": "object"
+      },
+      "PushDeviceItem": {
+        "properties": {
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "environment": {
+            "title": "Environment",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "last_seen_at": {
+            "format": "date-time",
+            "title": "Last Seen At",
+            "type": "string"
+          },
+          "topic": {
+            "title": "Topic",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "environment",
+          "topic",
+          "created_at",
+          "last_seen_at"
+        ],
+        "title": "PushDeviceItem",
+        "type": "object"
+      },
+      "PushDeviceList": {
+        "description": "The caller's active push devices. Never a device token.",
+        "properties": {
+          "devices": {
+            "items": {
+              "$ref": "#/components/schemas/PushDeviceItem"
+            },
+            "title": "Devices",
+            "type": "array"
+          }
+        },
+        "required": [
+          "devices"
+        ],
+        "title": "PushDeviceList",
+        "type": "object"
+      },
+      "PushDeviceRegistered": {
+        "description": "A push device registered to the caller. Registering the same token again returns the same id.",
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "title": "PushDeviceRegistered",
+        "type": "object"
+      },
+      "PushDeviceRegistration": {
+        "properties": {
+          "device_token": {
+            "pattern": "^[0-9a-fA-F]{64,200}$",
+            "title": "Device Token",
+            "type": "string"
+          },
+          "environment": {
+            "enum": [
+              "sandbox",
+              "production"
+            ],
+            "title": "Environment",
+            "type": "string"
+          }
+        },
+        "required": [
+          "device_token",
+          "environment"
+        ],
+        "title": "PushDeviceRegistration",
+        "type": "object"
+      },
+      "PushSecretBody": {
+        "properties": {
+          "value": {
+            "title": "Value",
+            "type": "string"
+          }
+        },
+        "required": [
+          "value"
+        ],
+        "title": "PushSecretBody",
+        "type": "object"
+      },
+      "PushSecretStatus": {
+        "description": "One APNs signing key's presence for an environment. Never its value.",
+        "properties": {
+          "environment": {
+            "title": "Environment",
+            "type": "string"
+          },
+          "has_value": {
+            "title": "Has Value",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "environment",
+          "has_value"
+        ],
+        "title": "PushSecretStatus",
+        "type": "object"
+      },
+      "PushSecretsStatus": {
+        "description": "What `GET /api/admin/push-secrets` answers.",
+        "properties": {
+          "secrets": {
+            "items": {
+              "$ref": "#/components/schemas/PushSecretStatus"
+            },
+            "title": "Secrets",
+            "type": "array"
+          }
+        },
+        "required": [
+          "secrets"
+        ],
+        "title": "PushSecretsStatus",
         "type": "object"
       },
       "QueryDryRunResponse": {
@@ -74485,6 +74683,57 @@
         "title": "SourceFileCell",
         "type": "object"
       },
+      "SourceGapRouteOut": {
+        "properties": {
+          "metric_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Metric Id"
+          },
+          "owner_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Owner Name"
+          },
+          "owner_user_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Owner User Id"
+          },
+          "to": {
+            "description": "metric_owner when a fix the gap describes went to the owner of the metric it names; admins otherwise.",
+            "enum": [
+              "metric_owner",
+              "admins"
+            ],
+            "title": "To",
+            "type": "string"
+          }
+        },
+        "required": [
+          "to"
+        ],
+        "title": "SourceGapRouteOut",
+        "type": "object"
+      },
       "SourceNextStep": {
         "description": "The one move that gets a source's data to a person.",
         "properties": {
@@ -85999,6 +86248,11 @@
             "title": "Id",
             "type": "string"
           },
+          "target_kind": {
+            "description": "semantic_model for a proposed change to the metric's definition, source_gap for a fix someone must make to the data or documents behind it.",
+            "title": "Target Kind",
+            "type": "string"
+          },
           "title": {
             "title": "Title",
             "type": "string"
@@ -86006,6 +86260,7 @@
         },
         "required": [
           "id",
+          "target_kind",
           "title",
           "address",
           "created_at"
@@ -108432,6 +108687,193 @@
         "summary": "Set Source",
         "tags": [
           "prompts"
+        ]
+      }
+    },
+    "/api/admin/push-secrets": {
+      "get": {
+        "description": "Presence of the APNs signing keys, one per environment. Never a value.",
+        "operationId": "list_push_secrets_api_admin_push_secrets_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PushSecretsStatus"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Push Secrets",
+        "tags": [
+          "admin-push-secrets"
+        ]
+      }
+    },
+    "/api/admin/push-secrets/{environment}": {
+      "delete": {
+        "description": "Clear the APNs signing key of one environment from the vault. Devices registered for it stop receiving push notifications.",
+        "operationId": "delete_push_secret_api_admin_push_secrets__environment__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "environment",
+            "required": true,
+            "schema": {
+              "title": "Environment",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Delete Push Secret",
+        "tags": [
+          "admin-push-secrets"
+        ]
+      },
+      "put": {
+        "description": "Store or rotate the APNs signing key (.p8 PEM) of one environment in the vault. Write-only; the next send uses it.",
+        "operationId": "set_push_secret_api_admin_push_secrets__environment__put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "environment",
+            "required": true,
+            "schema": {
+              "title": "Environment",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PushSecretBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PushSecretStatus"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Set Push Secret",
+        "tags": [
+          "admin-push-secrets"
         ]
       }
     },
@@ -174491,6 +174933,196 @@
         "summary": "Download Agent Job File",
         "tags": [
           "agent-runtime"
+        ]
+      }
+    },
+    "/api/v1/me/push-devices": {
+      "get": {
+        "description": "The caller's active push devices.",
+        "operationId": "list_push_devices_api_v1_me_push_devices_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PushDeviceList"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Push Devices",
+        "tags": [
+          "push-devices"
+        ]
+      },
+      "put": {
+        "description": "Register the caller's iPhone for push notifications.\n\nBinds the device token to the caller and to the personal access token that registered it. A token already\nbound to another account is rebound to the caller, so the earlier account stops receiving its push notifications.",
+        "operationId": "register_push_device_api_v1_me_push_devices_put",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PushDeviceRegistration"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PushDeviceRegistered"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "user_pat_required"
+          },
+          "409": {
+            "description": "push_device_limit"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "429": {
+            "description": "push_registration_rate_limited"
+          },
+          "503": {
+            "description": "push_not_enabled"
+          }
+        },
+        "summary": "Register Push Device",
+        "tags": [
+          "push-devices"
+        ]
+      }
+    },
+    "/api/v1/me/push-devices/{device_id}": {
+      "delete": {
+        "description": "Remove one of the caller's push devices. Another account's device answers 404.",
+        "operationId": "remove_push_device_api_v1_me_push_devices__device_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "device_id",
+            "required": true,
+            "schema": {
+              "title": "Device Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "404": {
+            "description": "push_device_not_found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Remove Push Device",
+        "tags": [
+          "push-devices"
         ]
       }
     },

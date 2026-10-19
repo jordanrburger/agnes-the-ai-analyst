@@ -1223,6 +1223,21 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="push_notifications",
+        config_keys=("push", "apns", "enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Push notifications to the Agnes iPhone app: a push notification when an answer is ready or an approval "
+            "or question is waiting. Needs the Apple team ID, the key IDs and the APNs signing keys, and an "
+            "iPhone build signed with the configured bundle ID. Postgres-only. Off by default."
+        ),
+    ),
+    Switch(
         name="graph",
         config_keys=("graph", "enabled"),
         env_var="AGNES_GRAPH_ENABLED",

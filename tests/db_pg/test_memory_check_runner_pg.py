@@ -371,7 +371,12 @@ def test_a_proposal_waiting_on_a_spent_budget_knows_its_place_and_the_reset(worl
     _seed_llm_call(cost_usd=5.01, created_at=now)
     waits = check_waits([first["id"], second["id"]], world.config, now)
     assert [waits[p["id"]]["position"] for p in (first, second)] == [1, 2]
-    assert waits[second["id"]] == {"position": 2, "runs_at": next_reset(now), "budget_spent": True}
+    assert waits[second["id"]] == {
+        "position": 2,
+        "runs_at": next_reset(now),
+        "budget_spent": True,
+        "budget_too_small": False,
+    }
 
 
 def test_a_chat_budget_error_ends_the_evaluation_without_a_retry(world):
