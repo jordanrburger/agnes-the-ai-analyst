@@ -316,14 +316,14 @@ def _forget_snapshots_keyed_on_database_state() -> None:
 def is_at_head(engine: sa.Engine) -> bool:
     if _baseline is None:
         return False
-    with engine.connect() as conn:
+    with engine.connect() as conn, _waiting_at_most_the_reset_lock_timeout(conn):
         return _fingerprint(conn) == _baseline["fingerprint"]
 
 
 def reset_to_head(engine: sa.Engine) -> bool:
     global _baseline
     if _baseline is not None:
-        with engine.begin() as conn:
+        with engine.begin() as conn, _waiting_at_most_the_reset_lock_timeout(conn):
             if _fingerprint(conn) == _baseline["fingerprint"]:
                 _restore_data(conn, _baseline)
                 _forget_snapshots_keyed_on_database_state()
