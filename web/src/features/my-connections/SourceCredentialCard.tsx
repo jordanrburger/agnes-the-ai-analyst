@@ -2,6 +2,7 @@ import { Badge, Button } from '@keboola/design'
 import { useState } from 'react'
 import { ConfirmAction, Timestamp } from '../../patterns'
 import { SectionCard } from '../../patterns/SectionCard'
+import { McpIcon } from '../mcp-sources/McpIcon'
 import type { MyConnectionsApi, SourceCredential } from './api'
 
 type Status = { text: string; error?: boolean }
@@ -63,6 +64,7 @@ export function SourceCredentialCard({
     <SectionCard
       id={`source-cred-${credential.connection}`}
       title={credential.label}
+      leading={<McpIcon slug="bigquery" name={credential.label} size={32} />}
       badges={<Pill credential={credential} />}
       meta={`Sign in with your own Google account — ${brand} reads BigQuery as you, with your own permissions`}
     >

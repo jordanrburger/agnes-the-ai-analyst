@@ -21,13 +21,24 @@ from __future__ import annotations
 from typing import Any
 
 
+def _catalog_slug(src: dict[str, Any]) -> str | None:
+    from src import mcp_catalog
+
+    entry = mcp_catalog.match_catalog_entry(src.get("url"))
+    if entry is None:
+        name = (src.get("name") or "").strip().lower()
+        entry = next((e for e in mcp_catalog.load_catalog() if e["name"].lower() == name), None)
+    return entry["slug"] if entry else None
+
+
 def connection_statuses(user: dict[str, Any], *, is_admin: bool = False) -> list[dict[str, Any]]:
     """The caller's per-user MCP sources with their connection state.
 
     Each entry: ``id``, ``name``, ``transport``, ``hint_html``, ``auth_kind``
     (``oauth`` | ``secret``), ``has_secret`` (usable right now), ``stored``
     (a credential exists), ``has_tools``, ``source_has_tools``, ``can_act``,
-    ``updated_at``, ``expires_at``.
+    ``updated_at``, ``expires_at``, ``catalog_slug`` (the matching catalog
+    entry, which names its logo; ``None`` for a source the catalog lacks).
     """
     from app.api.mcp_passthrough import _visible_passthrough_tools
     from app.markdown_render import render_safe
@@ -81,6 +92,7 @@ def connection_statuses(user: dict[str, Any], *, is_admin: bool = False) -> list
             {
                 "id": src["id"],
                 "name": src["name"],
+                "catalog_slug": _catalog_slug(src),
                 "transport": src.get("transport"),
                 "hint_html": render_safe(src.get("connect_hint")),
                 "connect_hint": src.get("connect_hint") or "",

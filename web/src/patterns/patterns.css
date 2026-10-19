@@ -339,6 +339,12 @@ tr.is-checked:hover,
   gap: 14px;
 }
 
+.pattern-section__leading {
+  display: flex;
+  flex: none;
+  align-items: center;
+}
+
 .pattern-section__heading {
   flex: 1;
   min-width: 0;

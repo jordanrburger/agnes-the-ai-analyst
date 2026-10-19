@@ -53477,6 +53477,17 @@
             "title": "Can Act",
             "type": "boolean"
           },
+          "catalog_slug": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Catalog Slug"
+          },
           "connect_hint": {
             "default": "",
             "title": "Connect Hint",

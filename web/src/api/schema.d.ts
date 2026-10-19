@@ -50842,6 +50842,8 @@ export interface components {
             auth_kind: "oauth" | "secret";
             /** Can Act */
             can_act: boolean;
+            /** Catalog Slug */
+            catalog_slug?: string | null;
             /**
              * Connect Hint
              * @default

@@ -5,6 +5,9 @@
   agent), Connections, Memory, Access (groups, resources, table rules, admin mode)
   and API & CLI (personal access tokens, troubleshooting). Each area is a short page
   with one job instead of one long Profile.
+- Each card on Settings › Connections shows the service's logo, matched to the MCP
+  catalog by URL and then by name; `GET /api/me/connections` returns
+  `catalog_slug` for it. `SectionCard` takes a `leading` slot for the logo.
 - `DetailPage` and `IndexPage` take a `nav` slot that renders the page beside a
   `SideNav`; `IndexSection` takes `headless` for a list inside a card that already
   titles it.

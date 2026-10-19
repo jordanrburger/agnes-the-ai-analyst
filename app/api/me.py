@@ -531,6 +531,7 @@ async def get_external_identity(user: dict = Depends(get_current_user)):
 class MyConnectionSource(BaseModel):
     id: str
     name: str
+    catalog_slug: str | None = None
     transport: str | None = None
     connect_hint: str = ""
     auth_kind: Literal["oauth", "secret"]

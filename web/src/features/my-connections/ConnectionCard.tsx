@@ -2,6 +2,7 @@ import { Badge, Button, Markdown, PasswordInput } from '@keboola/design'
 import { useState } from 'react'
 import { ConfirmAction } from '../../patterns'
 import { SectionCard } from '../../patterns/SectionCard'
+import { McpIcon } from '../mcp-sources/McpIcon'
 import type { ConnectionSource, MyConnectionsApi } from './api'
 import { formatAbsolute } from '../../patterns/timeFormat'
 
@@ -93,6 +94,7 @@ export function ConnectionCard(props: ConnectionSignInProps) {
     <SectionCard
       id={`source-${source.id}`}
       title={source.name}
+      leading={<McpIcon slug={source.catalog_slug} name={source.name} size={32} />}
       badges={<Pill source={source} />}
       meta={
         source.auth_kind === 'oauth'
