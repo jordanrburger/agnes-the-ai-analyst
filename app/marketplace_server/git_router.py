@@ -218,11 +218,24 @@ def _start(env: dict) -> subprocess.Popen[bytes]:
 async def _spawn(env: dict) -> _Child:
     loop = asyncio.get_running_loop()
     proc = _start(env)
-    assert proc.stdout is not None and proc.stderr is not None
+    assert proc.stdin is not None and proc.stdout is not None and proc.stderr is not None
     stdout, stderr = asyncio.StreamReader(), asyncio.StreamReader()
-    out_transport, _ = await loop.connect_read_pipe(lambda: asyncio.StreamReaderProtocol(stdout), proc.stdout)
-    err_transport, _ = await loop.connect_read_pipe(lambda: asyncio.StreamReaderProtocol(stderr), proc.stderr)
-    return _Child(proc, stdout, stderr, (out_transport, err_transport))
+    transports: list[asyncio.BaseTransport] = []
+    try:
+        out_transport, _ = await loop.connect_read_pipe(lambda: asyncio.StreamReaderProtocol(stdout), proc.stdout)
+        transports.append(out_transport)
+        err_transport, _ = await loop.connect_read_pipe(lambda: asyncio.StreamReaderProtocol(stderr), proc.stderr)
+        transports.append(err_transport)
+    except BaseException:
+        proc.kill()
+        proc.stdin.close()
+        for transport in transports:
+            transport.close()
+        for pipe in (proc.stdout, proc.stderr)[len(transports) :]:
+            pipe.close()
+        proc.wait()
+        raise
+    return _Child(proc, stdout, stderr, tuple(transports))
 
 
 def _feed_stdin(proc: subprocess.Popen[bytes], body: bytes) -> None:
@@ -251,11 +264,6 @@ async def _reap(child: _Child) -> None:
 
 
 async def _run_git_http_backend(env: dict, body: bytes) -> tuple[int, list[tuple[str, str]], AsyncIterator[bytes]]:
-    """Run `git http-backend` as a subprocess, feed it *body* on stdin, and
-    return (status_code, headers, body_stream). The child is started with
-    posix_spawn (or vfork) through `subprocess.Popen`, never with the event
-    loop's own fork, so the parent's page tables are not copied; the GIL is
-    not held during pack generation, which happens in the child."""
     child = await _spawn(env)
     proc = child.proc
 
