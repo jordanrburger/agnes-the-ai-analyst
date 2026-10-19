@@ -32,7 +32,6 @@ _QUERY_MODE_WORDS: dict[str, tuple[str, str]] = {
 
 
 def _mode_words(query_mode: str | None, server_only: bool = False) -> dict[str, str]:
-    """``{'label', 'word'}`` for a table's ``query_mode``; a server-only table keeps its system word and reads "Server only"."""
     key = (query_mode or "").strip()
     label, word = _QUERY_MODE_WORDS.get(key, (key or "—", key or "—"))
     if server_only:
