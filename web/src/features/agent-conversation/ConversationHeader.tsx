@@ -258,12 +258,7 @@ export function ConversationHeader({
     retry: false,
   })
   const doneQuery = useQuery({
-    queryKey: [
-      DONE_TOPICS_KEY,
-      detail.agentId,
-      detail.sessionId,
-      detail.topic?.closed ?? null,
-    ],
+    queryKey: [DONE_TOPICS_KEY, detail.agentId, detail.sessionId, detail.topic?.closed ?? null],
     queryFn: () => conversationApi.doneTopics(detail.agentId),
     enabled: withTopics,
     retry: false,

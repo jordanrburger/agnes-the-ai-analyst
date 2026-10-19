@@ -96,12 +96,12 @@ export function TopicTree({
   const allOpen = topics.filter((t) => !t.closed_at)
   const allDone = done.data ?? []
   const needle = term.trim().toLowerCase()
-  const hit = (t: TopicItem) => !needle || (t.title || 'Untitled topic').toLowerCase().includes(needle)
+  const hit = (t: TopicItem) =>
+    !needle || (t.title || 'Untitled topic').toLowerCase().includes(needle)
   const open = allOpen.filter(hit)
   const doneTopics = allDone.filter(hit)
   const viewingDone = !!sessionId && allDone.some((t) => t.session_id === sessionId)
-  const searchable =
-    !!needle || allOpen.length + (showDone ? allDone.length : 0) > SEARCH_FROM
+  const searchable = !!needle || allOpen.length + (showDone ? allDone.length : 0) > SEARCH_FROM
   const expanded = showDone || (!!needle && doneTopics.length > 0)
   useEffect(() => {
     if (viewingDone) setShowDone(true)
