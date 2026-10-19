@@ -2182,6 +2182,13 @@ def _cascade_delete_agent_resources(agent_id: str) -> None:
             agent_id,
         )
 
+    from src.repositories import agent_schedule_proposals_repo
+
+    try:
+        agent_schedule_proposals_repo().delete_for_agent(agent_id)
+    except RequiresPostgresBackend:
+        pass
+
     # Unattended tool approvals die with the agent (§B, 2026-09-23 autonomous
     # coding agents). The FK cascade never fires — the agent row is soft-
     # deleted — so this is explicit. Same one-condition tolerance as
