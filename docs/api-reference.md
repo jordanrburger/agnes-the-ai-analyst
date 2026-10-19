@@ -8688,8 +8688,10 @@ check run is requested. Answers `200 {proposal, retired_checks, checks}` where
 `409 proposal_evaluating` while its checks run, `409 statement_changed` when
 the current statement is not `expected_statement` (someone edited it first),
 `422 empty_statement` and `422 nothing_to_edit` when neither statement nor
-title differs. Audited as `memory.proposal_statement_edited`; the text itself is
-not logged.
+title differs. Evaluations from before the edit no longer count: `verification` and
+`evaluation` are `null` until the new run starts, and an approval before then
+is recorded `unverified`. Audited as `memory.proposal_statement_edited`; the
+text itself is not logged.
 
 ### `/api/metrics` — Metric catalog (user-facing)
 

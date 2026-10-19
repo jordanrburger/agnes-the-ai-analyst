@@ -1357,3 +1357,53 @@ def test_checks_that_cannot_be_queued_now_are_picked_up_by_the_next_tick(api, mo
     response = api["client"].put(_edit_url(proposal["id"]), json=_edit_body(), headers=api["admin"])
     assert response.status_code == 200
     assert response.json()["checks"] == "waiting"
+
+
+def _verified_evaluation(proposal_id):
+    from src.repositories import memory_checks_repo
+
+    checks = memory_checks_repo()
+    evaluation = checks.open_evaluation(
+        proposal_id=proposal_id, trigger="proposal", runs_per_arm=3, margin=0.2, leased_by="w", lease_seconds=600
+    )
+    assert checks.close_evaluation(
+        evaluation["id"], status="verified", reason="lift", baseline_rate=0.0, candidate_rate=1.0, cost_usd=0.0
+    )
+    _set_status(proposal_id, "verified")
+
+
+def test_an_evaluation_from_before_an_edit_no_longer_counts(api, requested_checks):
+    from src.repositories import memory_checks_repo
+
+    proposal = api["propose"]()
+    _verified_evaluation(proposal["id"])
+    reader = MemoryReader.organisation()
+    assert memory_checks_repo().latest_evaluation(proposal["id"], reader=reader)["status"] == "verified"
+    assert api["client"].get(f"/api/memory/proposals/{proposal['id']}", headers=api["admin"]).json()["verification"]
+    assert api["client"].put(_edit_url(proposal["id"]), json=_edit_body(), headers=api["admin"]).status_code == 200
+    assert memory_checks_repo().latest_evaluation(proposal["id"], reader=reader) is None
+    assert memory_checks_repo().latest_evaluations([proposal["id"]], reader=reader) == {}
+    shown = api["client"].get(f"/api/memory/proposals/{proposal['id']}", headers=api["admin"]).json()
+    assert shown["verification"] is None
+    assert shown["evaluation"] is None
+
+
+def test_approving_after_an_edit_cannot_borrow_the_old_verdict(api, requested_checks):
+    proposal = api["propose"]()
+    _verified_evaluation(proposal["id"])
+    c = api["client"]
+    assert c.put(_edit_url(proposal["id"]), json=_edit_body(), headers=api["admin"]).status_code == 200
+    approved = c.patch(f"/api/memory/proposals/{proposal['id']}", json={"decision": "approve"}, headers=api["admin"])
+    assert approved.status_code == 200, approved.text
+    assert approved.json()["item"]["verification"] == "unverified"
+
+
+def test_a_later_evaluation_counts_again_after_an_edit(api, requested_checks):
+    from src.repositories import memory_checks_repo
+
+    proposal = api["propose"]()
+    _verified_evaluation(proposal["id"])
+    assert api["client"].put(_edit_url(proposal["id"]), json=_edit_body(), headers=api["admin"]).status_code == 200
+    _verified_evaluation(proposal["id"])
+    latest = memory_checks_repo().latest_evaluation(proposal["id"], reader=MemoryReader.organisation())
+    assert latest["status"] == "verified"

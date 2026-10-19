@@ -109,7 +109,9 @@ describe('/admin/improvement/proposals/$proposal_id', () => {
     )
     const user = userEvent.setup()
     await screen.findByText('Next step: Run the checks again')
-    expect(screen.queryByRole('button', { name: /More actions/ })).not.toBeInTheDocument()
+    await user.click((await inHeader()).getByRole('button', { name: /More actions/ }))
+    expect(screen.queryByRole('menuitem', { name: 'Re-run checks' })).not.toBeInTheDocument()
+    await user.keyboard('{Escape}')
     await user.click(screen.getByRole('button', { name: 'Re-run checks' }))
     await waitFor(() => expect(bodyOf('POST', `${PATH}/evaluations`)).resolves.toBeNull())
   })
@@ -153,5 +155,100 @@ describe('/admin/improvement/proposals/$proposal_id', () => {
     const dialog = within(screen.getByRole('dialog', { name: 'Reject this proposal?' }))
     await user.click(dialog.getByRole('button', { name: 'Reject' }))
     expect(await screen.findByText(/Someone decided this proposal already/)).toBeInTheDocument()
+  })
+  const editResult = (checks: string) =>
+    json({ proposal: detail({ status: 'drafted' }), retired_checks: 1, checks })
+
+  const openEditDialog = async () => {
+    const user = userEvent.setup()
+    const heading = await screen.findByText('Next step: Reject, or edit and re-check')
+    const noteBox = heading.closest<HTMLElement>('.note')
+    if (!noteBox) throw new Error('no note')
+    await user.click(within(noteBox).getByRole('button', { name: 'Edit statement' }))
+    return { user, dialog: within(screen.getByRole('dialog', { name: 'Edit the statement' })) }
+  }
+
+  it('edits the statement from the failed-checks note and sends the one it started from', async () => {
+    open(
+      { status: 'unverified', evaluation: failedChecks },
+      { [`PUT ${PATH}/statement`]: () => editResult('queued') },
+    )
+    const { user, dialog } = await openEditDialog()
+    const save = dialog.getByRole('button', { name: 'Save and re-check' })
+    expect(save).toBeDisabled()
+    const statement = dialog.getByLabelText('Statement')
+    await user.clear(statement)
+    await user.type(statement, 'Bench means a start date in the past')
+    await user.click(save)
+    await waitFor(async () =>
+      expect(await bodyOf('PUT', `${PATH}/statement`)).toMatchObject({
+        statement: 'Bench means a start date in the past',
+        expected_statement: proposal().statement,
+      }),
+    )
+    expect(await screen.findByText(/The checks run again on the new statement/)).toBeInTheDocument()
+  })
+
+  it('blocks saving an empty or whitespace statement', async () => {
+    open({ status: 'unverified', evaluation: failedChecks })
+    const { user, dialog } = await openEditDialog()
+    await user.clear(dialog.getByLabelText('Statement'))
+    await user.type(dialog.getByLabelText('Statement'), '   ')
+    expect(dialog.getByRole('button', { name: 'Save and re-check' })).toBeDisabled()
+  })
+
+  it('says the checks wait when the budget is spent', async () => {
+    open(
+      { status: 'unverified', evaluation: failedChecks },
+      { [`PUT ${PATH}/statement`]: () => editResult('budget_spent') },
+    )
+    const { user, dialog } = await openEditDialog()
+    await user.type(dialog.getByLabelText('Statement'), ' again')
+    await user.click(dialog.getByRole('button', { name: 'Save and re-check' }))
+    expect(await screen.findByText(/check budget is spent/)).toBeInTheDocument()
+  })
+
+  it('explains an edit someone else made first and closes the dialog', async () => {
+    open(
+      { status: 'unverified', evaluation: failedChecks },
+      { [`PUT ${PATH}/statement`]: () => json({ detail: { error: 'statement_changed' } }, 409) },
+    )
+    const { user, dialog } = await openEditDialog()
+    await user.type(dialog.getByLabelText('Statement'), ' again')
+    await user.click(dialog.getByRole('button', { name: 'Save and re-check' }))
+    expect(await screen.findByText(/Someone edited this statement meanwhile/)).toBeInTheDocument()
+    await waitFor(() =>
+      expect(screen.queryByRole('dialog', { name: 'Edit the statement' })).not.toBeInTheDocument(),
+    )
+  })
+
+  it('offers Edit statement in the menu of a ready proposal, not of a decided or running one', async () => {
+    open({ status: 'verified', evaluation: passedChecks })
+    const user = userEvent.setup()
+    await user.click((await inHeader()).getByRole('button', { name: /More actions/ }))
+    expect(screen.getByRole('menuitem', { name: 'Edit statement' })).toBeInTheDocument()
+  })
+
+  it('offers no edit to a viewer who cannot decide or once decided', async () => {
+    open({ evaluation: failedChecks, status: 'unverified', can_decide: false })
+    await screen.findByText('Next step: Reject, or edit and re-check')
+    expect(screen.queryByRole('button', { name: 'Edit statement' })).not.toBeInTheDocument()
+  })
+
+  it('shows no edit while the checks are running', async () => {
+    open({ status: 'evaluating' })
+    await screen.findByText('Next step: Wait for the checks')
+    expect(screen.queryByRole('button', { name: /More actions/ })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Edit statement' })).not.toBeInTheDocument()
+  })
+
+  it('shows the statement as plain text, markdown and all', async () => {
+    open({
+      statement: '**bold** <img src=x onerror=alert(1)>',
+      status: 'unverified',
+      evaluation: failedChecks,
+    })
+    expect(await screen.findByText('**bold** <img src=x onerror=alert(1)>')).toBeInTheDocument()
+    expect(document.querySelector('img[src="x"]')).toBeNull()
   })
 })

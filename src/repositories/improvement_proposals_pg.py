@@ -8,6 +8,7 @@ from datetime import datetime
 from typing import Any
 
 import sqlalchemy as sa
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.engine import Connection, Engine
@@ -34,6 +35,7 @@ STATUS_APPLIED = "applied"
 STATUS_OPEN = "open"
 OPEN_STATUSES = (STATUS_DRAFTED, STATUS_EVALUATING, STATUS_UNVERIFIED, STATUS_VERIFIED)
 REOPENS_PROPOSAL_KEY = "reopens_proposal_id"
+STATEMENT_EDITED_AT_KEY = "statement_edited_at"
 EVALUATION_VERDICTS = frozenset({STATUS_VERIFIED, STATUS_UNVERIFIED})
 CHECKED_TARGET_KINDS = frozenset({TARGET_KIND_MEMORY})
 _CHUNK = 500
@@ -787,7 +789,9 @@ class ImprovementProposalsPgRepository:
             .where(self._proposals.c.id == proposal_id)
             .values(
                 status=STATUS_DRAFTED,
-                payload=payload,
+                payload=sa.cast(payload, JSONB).op("||")(
+                    sa.func.jsonb_build_object(STATEMENT_EDITED_AT_KEY, sa.func.now())
+                ),
                 directive_findings=directive_findings,
                 updated_at=sa.func.now(),
             )

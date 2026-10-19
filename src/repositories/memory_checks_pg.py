@@ -67,6 +67,16 @@ def _visible_source(reader: MemoryReader, table: Any) -> sa.ColumnElement:
     return sa.and_(has_source, sa.not_(sa.or_(hidden_item, hidden_proposal)))
 
 
+def _after_statement_edit(evaluations: Any) -> sa.ColumnElement:
+    proposals = ImprovementProposal.__table__
+    edited_at = (
+        sa.select(sa.cast(proposals.c.payload["statement_edited_at"].astext, evaluations.c.started_at.type))
+        .where(proposals.c.id == evaluations.c.proposal_id)
+        .scalar_subquery()
+    )
+    return sa.or_(edited_at.is_(None), evaluations.c.started_at > edited_at)
+
+
 class MemoryChecksPgRepository:
     def __init__(self, engine: Engine) -> None:
         self._engine = engine
@@ -532,6 +542,7 @@ class MemoryChecksPgRepository:
                 .where(
                     evaluations.c.proposal_id == proposal_id,
                     _not_recheck(evaluations),
+                    _after_statement_edit(evaluations),
                     _visible_source(reader, evaluations),
                 )
                 .order_by(evaluations.c.started_at.desc(), evaluations.c.id.desc())
@@ -548,7 +559,11 @@ class MemoryChecksPgRepository:
         stmt = (
             sa.select(evaluations)
             .distinct(evaluations.c.proposal_id)
-            .where(evaluations.c.proposal_id.in_(wanted), _visible_source(reader, evaluations))
+            .where(
+                evaluations.c.proposal_id.in_(wanted),
+                _after_statement_edit(evaluations),
+                _visible_source(reader, evaluations),
+            )
             .order_by(evaluations.c.proposal_id, evaluations.c.started_at.desc(), evaluations.c.id.desc())
         )
         with self._engine.connect() as conn:

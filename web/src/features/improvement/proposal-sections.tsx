@@ -12,7 +12,8 @@ import type { ImprovementApi } from './api'
 import { ChecksList, evaluationFacts } from './checks'
 import { DomainCell } from './DomainCell'
 import { EvidenceTable } from './evidence'
-import { nextStepNoteAction } from './next-step-action'
+import { canEditStatement } from './edit-statement'
+import { nextStepNoteActions } from './next-step-action'
 import {
   label,
   nextStep,
@@ -34,6 +35,7 @@ export interface ProposalHandlers {
   approve: () => void
   reject: () => void
   requeue: () => void
+  edit: () => void
   retarget: () => void
   promote: () => void
 }
@@ -67,8 +69,12 @@ export function proposalHeader(
   const open = isOpen(proposal)
   const semantic = proposal.target_kind === 'semantic_model'
   const gap = proposal.target_kind === 'source_gap'
-  const requeueIsRecommended = !gap && nextStep(proposal, domains)?.action?.kind === 'requeue'
+  const step = gap ? null : nextStep(proposal, domains)
+  const requeueIsRecommended = step?.action?.kind === 'requeue'
+  const editIsRecommended = step?.secondaryAction?.kind === 'edit'
   const menu: OverflowMenuItem[] = []
+  if (canEditStatement(proposal) && !editIsRecommended)
+    menu.push({ label: 'Edit statement', onSelect: handlers.edit })
   if (!semantic && !gap && REEVALUABLE.includes(proposal.status) && !requeueIsRecommended)
     menu.push({ label: 'Re-run checks', onSelect: handlers.requeue })
   if (semantic && open && handlers.isAdmin)
@@ -98,22 +104,24 @@ export function proposalHeader(
 
 export function proposalNotes(proposal: Proposal, domains: Domain[], handlers: ProposalHandlers) {
   const step = proposal.target_kind === 'source_gap' ? null : nextStep(proposal, domains)
-  const action = step
-    ? nextStepNoteAction(step, {
+  const actions = step
+    ? nextStepNoteActions(step, {
         isAdmin: handlers.isAdmin,
         canDecide: proposal.can_decide,
+        canEdit: canEditStatement(proposal),
         approve: handlers.approve,
         reject: handlers.reject,
+        edit: handlers.edit,
         requeue: handlers.requeue,
       })
-    : undefined
+    : []
   return (
     <>
       {step && (
         <Note
           tone={step.href ? 'warn' : 'neutral'}
           heading={`Next step: ${step.label}`}
-          actions={action ? [action] : undefined}
+          actions={actions.length > 0 ? actions : undefined}
         >
           {step.detail}
         </Note>
