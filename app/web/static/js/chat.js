@@ -9072,7 +9072,7 @@ function _startMainConversationFromLanding() {
 
 function _agentFromRef(ref) {
   if (!ref) return null;
-  const pool = [..._agentsCache, ..._runnableAgents];
+  const pool = [..._agentsCache, ..._runnableAgents, ..._knownAgents];
   return pool.find(a => a.id === ref) || pool.find(a => a.slug === ref) || null;
 }
 
