@@ -4,6 +4,7 @@ import json
 import sys
 
 import click
+import httpx
 import pytest
 from click.testing import CliRunner
 from typer.main import get_command
@@ -111,3 +112,136 @@ def test_a_missing_excluded_module_ends_in_a_typed_error_through_the_real_entry_
     code, out, _ = _run_main(monkeypatch, capsys, "status", "--json")
     assert code == 1
     assert json.loads(out)["error"] == "app_bundle_incomplete"
+
+
+def _route_cli_through(monkeypatch, target):
+    real_send = httpx.Client.send
+    monkeypatch.setattr(httpx.Client, "send", lambda self, request, **kwargs: real_send(target, request, **kwargs))
+
+
+def _run_desktop_form(monkeypatch, capsys, *argv):
+    with app_edition_exclusions_blocked(only_current_thread=True) as attempts:
+        code, out, err = _run_main(monkeypatch, capsys, *argv)
+    assert not attempts, "\n".join(f"{package} imported via {chain}" for chain, package in attempts)
+    assert code == 0, f"agnes {' '.join(argv)} exited {code}: {out}{err}"
+    return out
+
+
+def test_the_desktops_server_workflows_complete_against_the_real_app_without_the_excluded_packages(
+    app_bundle, seeded_app, tmp_path, monkeypatch, capsys
+):
+    client = seeded_app["client"]
+    admin = {"Authorization": f"Bearer {seeded_app['admin_token']}"}
+    _route_cli_through(monkeypatch, client)
+    monkeypatch.setenv("AGNES_SERVER", "http://testserver")
+    monkeypatch.setenv("AGNES_TOKEN", seeded_app["admin_token"])
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    monkeypatch.setenv("AGNES_LOCAL_DIR", str(workspace))
+    created = client.post("/api/v1/agents", json={"name": "Support Bot", "slug": "support-bot"}, headers=admin)
+    assert created.status_code == 201, created.text
+    notes = tmp_path / "pricing-notes.txt"
+    notes.write_text("quarterly pricing notes\n", encoding="utf-8")
+    roadmap = tmp_path / "roadmap.txt"
+    roadmap.write_text("next quarter roadmap\n", encoding="utf-8")
+
+    def desktop(*argv):
+        return json.loads(_run_desktop_form(monkeypatch, capsys, *argv))
+
+    me = desktop("whoami", "--json")
+    assert me["source"] == "server"
+    assert me["email"] == "admin@test.com"
+    assert desktop("auth", "status", "--json")["verified"] is True
+
+    empty = desktop("status", "--json")
+    assert empty["initialized"] is False
+    assert empty["parquet_tables"] == 0
+    assert empty["signed_in"] is True
+
+    assert "support-bot" in [row["slug"] for row in desktop("agent", "list", "--json")]
+
+    uploaded = desktop("library", "upload", str(notes), "--json")
+    assert uploaded["row"]["kind"] == "files"
+    assert uploaded["row"]["name"] == "pricing-notes"
+    desktop("library", "upload", str(roadmap), "--json")
+
+    first_page = desktop("library", "list", "--limit", "1", "--json")
+    first_rows = [row for tab in first_page["tabs"] for section in tab["sections"] for row in section["rows"]]
+    assert len(first_rows) == 1
+    assert first_page["next_cursor"]
+    second_page = desktop("library", "list", "--limit", "1", "--cursor", first_page["next_cursor"], "--json")
+    second_rows = [row for tab in second_page["tabs"] for section in tab["sections"] for row in section["rows"]]
+    assert second_rows
+    assert second_rows[0]["key"] != first_rows[0]["key"]
+
+    shown = desktop("library", "show", "files", uploaded["row"]["id"], "--json")
+    assert shown["row"]["id"] == uploaded["row"]["id"]
+
+    assert desktop("search", "--limit", "5", "--json", "--", "pricing")["source"] == "server"
+
+    (workspace / "server" / "parquet").mkdir(parents=True)
+    (workspace / "server" / "parquet" / "orders.parquet").write_bytes(b"PAR1")
+    (workspace / "user" / "duckdb").mkdir(parents=True)
+    (workspace / "user" / "duckdb" / "analytics.duckdb").write_bytes(b"duckdb")
+    (workspace / ".claude").mkdir()
+    (workspace / ".claude" / "init-complete").write_text("", encoding="utf-8")
+    synced = desktop("status", "--json")
+    assert synced["initialized"] is True
+    assert synced["parquet_tables"] == 1
+    assert synced["duckdb_exists"] is True
+    assert synced["last_synced"]
+
+
+def test_the_desktops_file_and_inbox_workflows_complete_without_the_excluded_packages(
+    app_bundle, tmp_path, monkeypatch, capsys
+):
+    report = b"region,total\nnorth,10\n" * 20000
+    posted = []
+
+    def server(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/api/notifications/unread-count":
+            return httpx.Response(200, json={"count": 3, "needs_you": 1, "needs_you_new": 1, "updates_unread": 2})
+        if request.url.path == "/api/chat/suggestions":
+            return httpx.Response(200, json={"items": [{"label": "Show revenue", "description": "Last quarter"}]})
+        if request.url.path == "/api/chat/sessions/chat-1/files/download":
+            assert request.url.params["path"] == "reports/q3.csv"
+            return httpx.Response(200, content=report, headers={"content-type": "text/csv"})
+        if request.url.path == "/api/v1/chat-channel-threads/thread-1/messages" and request.method == "POST":
+            posted.append(json.loads(request.content))
+            return httpx.Response(201, json={"message": {"id": "msg-1", "seq": 4}, "turn": None})
+        return httpx.Response(404, json={"detail": f"unexpected {request.method} {request.url.path}"})
+
+    _route_cli_through(monkeypatch, httpx.Client(transport=httpx.MockTransport(server), base_url="http://testserver"))
+    monkeypatch.setenv("AGNES_SERVER", "http://testserver")
+    monkeypatch.setenv("AGNES_TOKEN", "token-for-tests")
+
+    counts = json.loads(_run_desktop_form(monkeypatch, capsys, "notifications", "count", "--json"))
+    assert counts["count"] == 3
+    assert counts["source"] == "server"
+
+    suggestions = json.loads(_run_desktop_form(monkeypatch, capsys, "chat", "suggestions", "--json"))
+    assert suggestions["items"][0]["label"] == "Show revenue"
+
+    destination = tmp_path / "q3.csv"
+    _run_desktop_form(
+        monkeypatch,
+        capsys,
+        "chat",
+        "sessions",
+        "files",
+        "download",
+        "chat-1",
+        "reports/q3.csv",
+        "--to",
+        str(destination),
+        "--force",
+    )
+    assert destination.read_bytes() == report
+
+    message = tmp_path / "message.txt"
+    message.write_text("Please summarise the Q3 report.", encoding="utf-8")
+    sent = json.loads(
+        _run_desktop_form(monkeypatch, capsys, "channel", "post", "--file", str(message), "--json", "--", "thread-1")
+    )
+    assert sent["message"]["id"] == "msg-1"
+    assert posted == [{"text": "Please summarise the Q3 report.", "mention_agent": False}]

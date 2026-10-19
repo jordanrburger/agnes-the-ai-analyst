@@ -20,14 +20,12 @@ APP_EDITION_COMMANDS = frozenset(
         "auth",
         "channel",
         "chat",
-        "desktop",
         "library",
         "notifications",
         "search",
         "self-update",
         "self-upgrade",
         "status",
-        "update",
         "whoami",
     }
 )
