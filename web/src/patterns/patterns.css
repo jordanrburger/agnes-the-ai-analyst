@@ -4677,6 +4677,19 @@ button.resource-chip:active {
   margin: 4px 0 8px;
 }
 
+.choice-list__filtered {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.choice-list__empty {
+  margin: 0;
+  padding: 10px 12px;
+  color: var(--ds-text-secondary);
+  font-size: 13px;
+}
+
 .page-skeleton:not([data-in-pane]),
 .index-page:not([data-in-pane]):has(.index-row-skeleton, .index-card--skeleton) {
   min-height: 100vh;

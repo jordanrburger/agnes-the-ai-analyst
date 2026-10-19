@@ -187,7 +187,7 @@ class TestTheAssembledListIsRight:
         assert rc == 0
         assert all(t.strip() for t in tags), f"a blank tag reached the list: {tags!r}"
 
-    def test_a_version_tag_build_publishes_only_its_own_tag(self, steps, tmp_path) -> None:
+    def test_a_version_tag_build_publishes_only_its_own_tag_in_each_registry(self, steps, tmp_path) -> None:
         rc, tags = _run_assembly(
             steps,
             tmp_path,
@@ -200,7 +200,7 @@ class TestTheAssembledListIsRight:
             AR_VERSIONED="eu-docker.pkg.dev/p/repo/agnes:v2026.42.0",
         )
         assert rc == 0
-        assert tags == ["ghcr.io/o/r:v2026.42.0"]
+        assert tags == ["ghcr.io/o/r:v2026.42.0", "eu-docker.pkg.dev/p/repo/agnes:v2026.42.0"]
 
     @pytest.mark.parametrize("missing", REQUIRED)
     def test_an_empty_required_tag_stops_the_push(self, steps, tmp_path, missing) -> None:
@@ -224,9 +224,9 @@ class TestTheRetryCannotLaunderARealFailure:
         assert first.get("continue-on-error") is True, (
             "without continue-on-error the job dies on the first attempt and the retry never runs"
         )
-        assert retry["if"].strip() == "steps.push.outcome == 'failure'", (
-            "the retry must fire ONLY after a failure — an unconditional second push "
-            "doubles every build's registry traffic"
+        assert retry["if"].strip() == ("steps.push.outcome == 'failure' && !startsWith(github.ref, 'refs/tags/v')"), (
+            "the retry must fire ONLY after a failure, and never for a version image: the "
+            "first push may have landed, and a second one could re-point the immutable tag"
         )
         assert "continue-on-error" not in retry, "a failing retry must fail the job"
 
@@ -290,7 +290,7 @@ def test_a_version_tag_run_is_smoke_tested_never_cancelled_and_never_rolls_back(
     assert jobs["e2e-bind-mount"]["if"] == "github.ref == 'refs/heads/main'"
     steps = jobs["build-and-push"]["steps"]
     mirror = next(s for s in steps if s.get("id") == "armirror")
-    assert mirror["if"] == "${{ !startsWith(github.ref, 'refs/tags/v') }}"
+    assert "if" not in mirror
     ids = [s.get("id") for s in steps]
     assert steps[ids.index("immutable")]["if"] == "${{ startsWith(github.ref, 'refs/tags/v') }}"
-    assert ids.index("immutable") < ids.index("push")
+    assert ids.index("armirror") < ids.index("immutable") < ids.index("push")

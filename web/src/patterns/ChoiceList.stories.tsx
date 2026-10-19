@@ -34,3 +34,25 @@ export default meta
 type Story = StoryObj<typeof meta>
 
 export const Default: Story = {}
+
+const CONNECTIONS: ChoiceListItem<string>[] = [
+  'Production',
+  'Staging',
+  'Marketing',
+  'Finance',
+  'Sales Ops',
+  'Customer Success',
+  'Data Science',
+  'Zürich office',
+].map((name) => ({ value: name.toLowerCase(), title: name }))
+
+function LongPicker() {
+  const [value, setValue] = useState('production')
+  return (
+    <div style={{ maxWidth: 320 }}>
+      <ChoiceList label="Connections" items={CONNECTIONS} value={value} onChange={setValue} />
+    </div>
+  )
+}
+
+export const WithQuickFilter: Story = { render: () => <LongPicker /> }

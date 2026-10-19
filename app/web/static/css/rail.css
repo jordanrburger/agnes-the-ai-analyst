@@ -4652,3 +4652,29 @@ html[data-ui-layout="rail"] .rail-collapse-toggle.has-agent-unread:not(.has-unre
 html[data-ui-layout="rail"] .rail-collapse-toggle.has-agent-unread[aria-expanded="true"]::after {
     display: none;
 }
+
+html[data-ui-layout="rail"] .rail-skel {
+    list-style: none;
+    display: flex;
+    align-items: center;
+    min-height: var(--rail-row-h);
+    padding: 0 var(--rail-row-pad-x) 0 calc(var(--rail-content-x) + 4px);
+}
+
+html[data-ui-layout="rail"] .rail-skel-bar {
+    display: block;
+    height: 10px;
+    width: 62%;
+    border-radius: 5px;
+    background: var(--ds-border);
+    opacity: 0.6;
+    animation: rail-skel-pulse 1.2s ease-in-out infinite;
+}
+
+@keyframes rail-skel-pulse {
+    50% { opacity: 0.25; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    html[data-ui-layout="rail"] .rail-skel-bar { animation: none; }
+}

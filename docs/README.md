@@ -27,8 +27,9 @@ Using the platform to analyze data.
 - [`issue-reporting.md`](issue-reporting.md) — "Report a problem": what the
   web dialog attaches automatically, privacy, `agnes issue …` /
   `agnes admin issue …` CLI, MCP tools, and the operator webhook mirror
-- [`../clients/macos/README.md`](../clients/macos/README.md) — Marketplace-first
-  macOS desktop MVP with local CLI-path/version health
+- [`../clients/macos/README.md`](../clients/macos/README.md) — the native,
+  CLI-backed macOS client for end users: the web's rail, chat, Library,
+  Agents, capabilities, theme and Expert mode
 - [`cli-chat-jsonl.md`](cli-chat-jsonl.md) — `agnes chat --jsonl`: the
   machine-readable session protocol for desktop/editor clients
 
@@ -97,6 +98,8 @@ Deploying, configuring, and running an Agnes instance.
   surfaces with the full Agnes harness.
 - [`chat-keyless-auth.md`](chat-keyless-auth.md) — keyless LLM auth for chat via
   Workload Identity Federation (no static `ANTHROPIC_API_KEY`); opt-in.
+- [`native-runtime-workspace-transfer.md`](native-runtime-workspace-transfer.md) —
+  preparing existing Kai conversations for native mode, validation and recovery.
 - [`kai-agent-local-dev.md`](kai-agent-local-dev.md) — exercising
   `chat.provider: kai-agent` on a laptop against the scripted stub engine (the
   real engine lives outside this repo); scenarios, compose profile, limits.

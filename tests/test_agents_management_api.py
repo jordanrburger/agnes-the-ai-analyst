@@ -940,7 +940,9 @@ def test_create_rejects_invalid_status(mgmt_client, status):
 
 @pytest.mark.parametrize("status", ["draft", "ready"])
 def test_create_and_update_accept_valid_status(mgmt_client, status):
-    response = mgmt_client.post("/api/v1/agents", json={"name": "Valid", "status": status})
+    response = mgmt_client.post(
+        "/api/v1/agents", json={"name": "Valid", "role": "Answers questions", "status": status}
+    )
     assert response.status_code == 201, response.text
     assert response.json()["status"] == status
     agent_id = response.json()["id"]

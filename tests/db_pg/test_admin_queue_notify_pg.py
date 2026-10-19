@@ -414,7 +414,7 @@ def test_outcomes_of_the_other_queues_name_who_decided(env):
     assert env.item_row(admin, "semantic_reports", rep)["resolution"] == "Resolved by Admin"
     assert env.item_row(admin, "certification_requests", cer)["resolution"] == "Marked duplicate by Admin"
     assert env.item_row(admin, "store_verification", ver)["resolution"] == "Verified by Admin"
-    assert env.item_row(admin, "agent_share_requests", shr)["resolution"] == "Rejected by Admin"
+    assert env.item_row(admin, "agent_share_requests", shr)["resolution"] == "Declined by Admin"
     assert env.item_row(admin, "studio_suggestions", sug)["resolution"] == "Approved by Admin"
     assert env.item_row(admin, "issue_reports", iss)["resolution"] == "Resolved by Admin"
 

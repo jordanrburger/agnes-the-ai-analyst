@@ -134,6 +134,14 @@ class AgentsPgRepository:
             row = conn.execute(sa.text("SELECT * FROM agents WHERE id = :id"), {"id": agent_id}).mappings().first()
         return dict(row) if row else None
 
+    def get_by_ids(self, agent_ids: List[str]) -> Dict[str, Dict[str, Any]]:
+        ids = sorted(set(agent_ids))
+        if not ids:
+            return {}
+        with self._engine.connect() as conn:
+            rows = conn.execute(sa.text("SELECT * FROM agents WHERE id = ANY(:ids)"), {"ids": ids}).mappings().all()
+        return {r["id"]: dict(r) for r in rows}
+
     def get_by_slug(self, owner_user_id: str, slug: str, *, include_deleted: bool = False) -> Optional[Dict[str, Any]]:
         # include_deleted spans soft-deleted rows because the (owner_user_id,
         # slug) UNIQUE constraint does too — the builder's slug picker must see
@@ -259,6 +267,39 @@ class AgentsPgRepository:
                 sa.text(f"UPDATE agents SET {', '.join(set_clauses)} WHERE id = :agent_id"),
                 params,
             )
+
+    def transfer_owner(self, agent_id: str, *, from_user_id: str, to_user_id: str, slug: str) -> bool:
+        with self._engine.begin() as conn:
+            moved = conn.execute(
+                sa.text(
+                    "UPDATE agents SET owner_user_id = :to_user, slug = :slug, updated_at = :now "
+                    "WHERE id = :agent_id AND owner_user_id = :from_user AND deleted_at IS NULL RETURNING id"
+                ),
+                {
+                    "to_user": to_user_id,
+                    "slug": slug,
+                    "now": datetime.now(timezone.utc),
+                    "agent_id": agent_id,
+                    "from_user": from_user_id,
+                },
+            ).first()
+            if moved is None:
+                return False
+            conn.execute(
+                sa.text(
+                    "UPDATE agent_scope SET granted_by = :to_user "
+                    "WHERE agent_id = :agent_id AND (granted_by = :from_user OR granted_by IS NULL)"
+                ),
+                {"to_user": to_user_id, "agent_id": agent_id, "from_user": from_user_id},
+            )
+            conn.execute(
+                sa.text(
+                    "UPDATE agent_runs SET owner_user_id = :to_user "
+                    "WHERE agent_id = :agent_id AND owner_user_id = :from_user"
+                ),
+                {"to_user": to_user_id, "agent_id": agent_id, "from_user": from_user_id},
+            )
+        return True
 
     def soft_delete(self, agent_id: str) -> None:
         with self._engine.begin() as conn:

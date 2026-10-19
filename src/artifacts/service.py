@@ -2169,17 +2169,21 @@ class ArtifactsService:
         report_actions.check_against_manifest(actions, manifest.names if manifest else [])
         return report_actions.seal(actions, self._user_id(actor, required=False))
 
-    def set_visibility(self, *, actor: Any, artifact_id: str, visibility: str) -> dict:
+    def set_visibility(self, *, actor: Any, artifact_id: str, visibility: str, password: str | None = None) -> dict:
         """Switch between an instance-only and a public link."""
         artifact = self._require(artifact_id)
         self._refuse_if_trashed(artifact)
         self._check_visibility(visibility)
+        patch: dict[str, Any] = {"visibility": visibility}
+        if password is not None:
+            self._require_public_for_password(visibility)
+            patch["password_hash"] = self._password_hash(password)
         with self.repo.reach_lock(artifact_id):
             artifact = self._require(artifact_id)
             self._reauthorize(actor, artifact, "owner")
             self._require_reach_covered(artifact, actor=actor, visibility=visibility)
             changed = visibility != artifact.get("visibility")
-            written = self._write_settings(artifact_id, {"visibility": visibility}, bump=changed, actor=actor)
+            written = self._write_settings(artifact_id, patch, bump=changed, actor=actor)
         return self._decorated(written)
 
     def set_password(self, *, actor: Any, artifact_id: str, password: str | None) -> dict:

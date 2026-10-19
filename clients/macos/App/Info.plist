@@ -8,6 +8,8 @@
     <string>Agnes</string>
     <key>CFBundleExecutable</key>
     <string>AgnesDesktop</string>
+    <key>CFBundleIconFile</key>
+    <string>AppIcon</string>
     <key>CFBundleIdentifier</key>
     <string>com.agnes.desktop</string>
     <key>CFBundleInfoDictionaryVersion</key>
@@ -16,6 +18,19 @@
     <string>Agnes</string>
     <key>CFBundlePackageType</key>
     <string>APPL</string>
+    <key>CFBundleURLTypes</key>
+    <array>
+        <dict>
+            <key>CFBundleTypeRole</key>
+            <string>Viewer</string>
+            <key>CFBundleURLName</key>
+            <string>com.agnes.desktop.connect</string>
+            <key>CFBundleURLSchemes</key>
+            <array>
+                <string>agnes</string>
+            </array>
+        </dict>
+    </array>
     <key>CFBundleShortVersionString</key>
     <string>0.1.0</string>
     <key>CFBundleVersion</key>

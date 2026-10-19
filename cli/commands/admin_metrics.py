@@ -12,16 +12,29 @@ import typer
 from cli.client import api_delete, api_get, api_post, api_put, error_detail, error_detail_object
 from cli.config import get_token, resolve_server_url
 from src.metric_yaml import SINGLE_FILE_PRUNE_REFUSAL, discover_metric_files
-from src.repositories import (
-    metric_repo,
-    table_registry_repo,
-    use_pg,
-)
 
 admin_metrics_app = typer.Typer(help="Admin: metric definition management")
 
 
 IMPORT_SCOPES = ("auto", "local", "server")
+
+
+def use_pg() -> bool:
+    from src.repositories import use_pg as _use_pg
+
+    return _use_pg()
+
+
+def metric_repo():
+    from src.repositories import metric_repo as _metric_repo
+
+    return _metric_repo()
+
+
+def table_registry_repo():
+    from src.repositories import table_registry_repo as _table_registry_repo
+
+    return _table_registry_repo()
 
 
 @admin_metrics_app.command("import")

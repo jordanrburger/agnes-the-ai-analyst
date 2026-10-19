@@ -5,7 +5,10 @@
 	# line per request; Caddy redacts the Authorization header itself.
 	log {
 		output stdout
-		format json
+		format filter {
+			wrap json
+			request>uri regexp `(/api/(?:issue-(?:file|screenshot)-links/[^?]*/|v1/files/shared/))[^/?]+` ${1}REDACTED
+		}
 	}
 
 	# Gateway-role paths (chat HA — see docs/DEPLOYMENT.md -> "Multi-replica

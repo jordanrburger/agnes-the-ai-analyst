@@ -31,6 +31,8 @@ export const STATUS_WORDS: Record<StatusTone, string> = {
 
 export const NEEDS_OWNER_WORD = 'Needs owner'
 
+export const FINISHED_WORD = 'Finished'
+
 export function needsYouWords(count: number): string {
   return count > 1 ? `${count} need you` : STATUS_WORDS['needs-you']
 }
@@ -79,6 +81,7 @@ export function runStatus(
   if (FAILED.has(status) || reportKind === 'problem') return outcome('failed')
   if (ASKING.has(status) || reportKind === 'question') return outcome('needs-you')
   if (reportKind === 'none') return outcome('nothing-new')
+  if (FINISHED.has(status) && reportKind === null) return outcome('found', FINISHED_WORD)
   if (FINISHED.has(status) || reportKind === 'findings') return outcome('found')
   return outcome('stopped', status.replace(/_/g, ' '))
 }

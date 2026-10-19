@@ -47,6 +47,15 @@ export function useSharePreview(
   })
 }
 
+export function useAgentInstructions(client: Client, agentId: string | null) {
+  return useQuery({
+    queryKey: [...SHARE_QUERY_KEY, 'instructions', agentId],
+    queryFn: () => client.instructions(agentId ?? ''),
+    enabled: agentId !== null,
+    retry: false,
+  })
+}
+
 /** The people in the requested group; idle until the strip is opened. */
 export function useGroupMembers(
   client: Client,

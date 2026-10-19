@@ -9,6 +9,7 @@ from sqlalchemy.engine import Engine
 
 from src.repositories.certification_requests_pg import OPEN_PREDICATE as OPEN_CERTIFICATION_REQUEST
 from src.repositories.improvement_proposals_pg import OPEN_STATUSES
+from src.repositories.share_requests_pg import COVERED_NOTE
 
 
 def _actor(column: str) -> str:
@@ -51,11 +52,13 @@ def _submission_statuses() -> list[str]:
 
 _QUEUES: dict[str, _Queue] = {
     "store_submissions": _Queue(
-        source="store_submissions s LEFT JOIN users su ON su.id = s.submitter_id",
+        source="store_submissions s LEFT JOIN users su ON su.id = s.submitter_id "
+        "LEFT JOIN store_entities se ON se.id = s.entity_id",
         item_id="s.id",
         since="COALESCE(s.created_at, 'epoch'::timestamptz)",
         waiting="s.status = ANY(CAST(:statuses AS text[]))",
-        display="s.name AS name, s.version AS version, s.type AS type, s.status AS status, "
+        display="s.name AS name, NULLIF(se.title, '') AS title, s.version AS version, s.type AS type, "
+        "s.status AS status, "
         "COALESCE(NULLIF(su.name, ''), s.submitter_email, su.email) AS submitter",
         state=f"s.status AS state, {_actor('s.override_by')} AS actor, {_actor_id('s.override_by')} AS actor_id, s.reviewed_by_model AS model",
     ),
@@ -71,15 +74,21 @@ _QUEUES: dict[str, _Queue] = {
     "agent_share_requests": _Queue(
         source="share_requests r "
         "LEFT JOIN agents ag ON r.resource_type = 'agent' AND ag.id = r.resource_id "
+        "LEFT JOIN store_entities se ON r.resource_type = 'store_entity' AND se.id = r.resource_id "
         "LEFT JOIN user_groups ug ON ug.id = r.requested_group_id "
         "LEFT JOIN users ru ON ru.id = r.requested_by",
         item_id="r.id",
         since="COALESCE(r.created_at, 'epoch'::timestamptz)",
-        waiting="r.status = 'pending' AND r.resource_type = 'agent' "
-        "AND EXISTS (SELECT 1 FROM agents wa WHERE wa.id = r.resource_id AND wa.deleted_at IS NULL)",
-        display="COALESCE(ag.name, r.resource_id) AS resource_name, ug.name AS group_name, "
+        waiting="r.status = 'pending' AND ("
+        "(r.resource_type = 'agent' "
+        "AND EXISTS (SELECT 1 FROM agents wa WHERE wa.id = r.resource_id AND wa.deleted_at IS NULL)) "
+        "OR (r.resource_type = 'store_entity' AND EXISTS (SELECT 1 FROM store_entities ws "
+        "WHERE ws.id = r.resource_id AND ws.type = 'agent' AND ws.visibility_status <> 'archived')))",
+        display="COALESCE(ag.name, NULLIF(se.title, ''), se.name, r.resource_id) AS resource_name, "
+        "r.resource_type AS resource_type, ug.name AS group_name, "
         "COALESCE(NULLIF(ru.name, ''), ru.email, r.requested_by) AS requester",
-        state=f"r.status AS state, {_actor('r.decided_by')} AS actor, {_actor_id('r.decided_by')} AS actor_id",
+        state=f"CASE WHEN r.status = 'withdrawn' AND r.note = '{COVERED_NOTE}' THEN 'covered' ELSE r.status END AS state, "
+        f"{_actor('r.decided_by')} AS actor, {_actor_id('r.decided_by')} AS actor_id",
     ),
     "studio_suggestions": _Queue(
         source="authoring_suggestions a",

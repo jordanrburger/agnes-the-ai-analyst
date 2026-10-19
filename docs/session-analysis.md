@@ -269,9 +269,10 @@ Facet extraction costs one LLM call per conversation, so both drivers cache
 on the pair **(source, thread_id, conversation_end)** (plus `prompt_version`,
 see below). `conversation_end`
 plays double duty: it is a reporting field on the stored row, and it is the
-cache key. A driver reads the current `(thread_id -> conversation_end)` map
-for its corpus once per tick (`SessionFacetsPgRepository.get_cache_keys`,
-one query rather than one existence check per candidate) and skips any
+cache key. The chat driver reads the stored `(conversation_end, prompt_version)`
+only for the threads of the page it is about to process
+(`SessionFacetsPgRepository.get_cache_keys(source, thread_ids)`, one query
+whose cost follows the page size, never the corpus size) and skips any
 conversation whose live `conversation_end` still matches the stored one.
 When a conversation gains a new turn, its `conversation_end` moves forward,
 the cached row no longer matches, and it is re-extracted — a genuine

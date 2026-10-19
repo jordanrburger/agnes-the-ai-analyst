@@ -107,6 +107,7 @@ def rendered() -> dict:
             extract_function(template_src, "ownedByHtml"),
             extract_function(template_src, "sharingSummary"),
             extract_function(template_src, "sharingTip"),
+            extract_function(template_src, "isSharedOrWaiting"),
             extract_function(template_src, "sharingStatusHtml"),
             extract_function(template_src, "metaLineHtml"),
             extract_function(template_src, "trailingControlHtml"),
