@@ -24,6 +24,7 @@ export const DEFAULT_VIEW: ViewId = 'all'
 const TAB_OF_SECTION: Record<string, ViewId> = {
   data_package: 'data',
   recipe: 'data',
+  data_app_table: 'data',
   files: 'files',
   memory_domain: 'memory',
   skill: 'skills',

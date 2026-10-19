@@ -74,24 +74,6 @@ def _row_ids(resp, prefix: str) -> list[str]:
 
 
 def _timed_get(client, token: str, *, samples: int = 3):
-    """``(response, seconds)`` for ``GET /api/library/page`` — the FASTEST of
-    ``samples`` back-to-back requests, so the render-time assertions below
-    bound the page's own cost rather than one runner's momentary luck.
-
-    A single sample conflates that cost with two things the Library's query
-    shape has nothing to do with: the first request's one-off warm-up
-    (template compilation, lazy imports) and scheduling noise on a shared
-    CI runner (the PG shard runs two xdist workers, each next to its own
-    embedded Postgres, on a 2-logical-CPU box — see the ``runner:`` line at
-    the top of every CI test step). Measured 2026-09-04: the analyst request
-    below is ~50 ms steady-state locally and was clocked at 1.43 s by one
-    CI sample, on a day the pre- and post-`graph_collection_stats` query
-    implementations benchmarked within 2 ms of each other on identical
-    data. Measured 2026-09-07, the first run with two workers per shard: the
-    best of three admin samples was 1.05 s. The regressions this file guards (rounds 1-3: a per-collection
-    fetch, an unbounded candidate scan) are slow on EVERY sample, so the
-    fastest one still catches them; only the noise is discarded.
-    """
     best: float | None = None
     resp = None
     for _ in range(samples):
@@ -258,14 +240,6 @@ def test_library_index_renders_within_budget(tmp_path, monkeypatch, pg_engine):
 
 
 def test_library_index_html_is_bounded_and_names_no_seeded_file(tmp_path, monkeypatch, pg_engine):
-    """Round 4: no card cap any more — the Library payload scales with
-    collection COUNT alone, never file or facet count. The React Library
-    renders its cards from `GET /api/library/page`, so that JSON is what is
-    measured: ~2.2 KB a row for 400 realistic collections (~860 KB), against
-    a 1.5 MB ceiling. A reintroduced per-file cost (100 files x ~150-char
-    paths a collection here) would blow well past it, and the "no seeded
-    file/path identity" and "true count intact" assertions catch a
-    correctness regression a byte ceiling alone cannot."""
     client, admin_token = build_seeded_client("pg", tmp_path, monkeypatch, pg_engine)
     _seed_production_shaped_corpus(pg_engine)
 
@@ -562,9 +536,6 @@ def _seed_facet_graph(pg_engine) -> None:
 
 
 def _facet_option_counts(rows: list[dict]) -> dict:
-    """``{facet_key: n}`` — how many distinct values the Library's filter
-    menu can offer per entity facet: the union of every row's own
-    ``entity_<key>`` list, which is what the page builds its menu from."""
     return {key: len({v for row in rows for v in row["page"][f"entity_{key}"]}) for key in FACET_KEYS.values()}
 
 

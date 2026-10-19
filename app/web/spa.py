@@ -228,6 +228,15 @@ def _agents_builder_redirect(request: Request, _user: dict[str, Any] | None) -> 
     return None
 
 
+def _connections_when_named(request: Request) -> str | None:
+    if request.query_params.get("view") != "connections":
+        return None
+    selected = request.query_params.get("sel") or ""
+    if not selected.startswith("mcp_source:"):
+        return "/me/connections"
+    return "/me/connections?" + urlencode({"source": selected.removeprefix("mcp_source:")})
+
+
 def _library_named_redirect(request: Request, _user: dict[str, Any] | None) -> str | None:
     from app.instance_config import get_named_browse_destinations_enabled
     from app.web.router import _agent_template_redirect, _library_redirect_when_named
@@ -237,6 +246,9 @@ def _library_named_redirect(request: Request, _user: dict[str, Any] | None) -> s
         return template.headers["location"]
     if not get_named_browse_destinations_enabled():
         return None
+    connections = _connections_when_named(request)
+    if connections is not None:
+        return connections
     redirect = _library_redirect_when_named(request)
     return redirect.headers["location"] if redirect is not None else None
 

@@ -201,6 +201,8 @@ class TestRedirectsOn:
             "/library?section=plugin": "/marketplace?section=plugin",
             "/library?section=agent": "/agents?view=templates",
             "/library?scope=available": "/marketplace",
+            "/library?view=connections&sel=mcp_source%3Alinear": "/me/connections?source=linear",
+            "/library?view=connections": "/me/connections",
         }
         for src, dest in cases.items():
             r = _get(seeded_app, src, follow_redirects=False)
@@ -568,7 +570,7 @@ class TestFlatRailWithoutChat:
     Found on a Postgres preview where the admin had no grant yet."""
 
     def test_agents_row_renders_without_a_chat_grant(self, seeded_app):
-        text = _get(seeded_app, "/_legacy/library").text  # seeded_app has no chat grant
+        text = _get(seeded_app, "/_legacy/library").text
         assert 'id="nav-agents"' in text
         assert "data-first-zone" not in text  # Agents opened zone 1, so the divider has something above it
 

@@ -14,19 +14,19 @@ user sees there, and when to send them.
   *Filter → Archived* shows it and *Restore* brings it back. *Delete*, offered
   only on this page, removes it and every message in it for good.
 - `/library` — the browse surface for everything the user can have or
-  already has. What it holds depends on the instance's
-  `named_browse_destinations` switch. **Switch off (default):** one page for
-  uploaded files & artifacts, data packages, corporate-memory domains,
-  marketplace plugins, recipes, skills, agent templates and items shared with
-  them; the navigation's **Marketplace**, **Data Packages** and **Memory**
-  entries (when shown) open this page — Marketplace with the *Not added
-  yet* filter applied (and the heading says so), the other two scrolled to
-  their band. **Switch on:** the Library holds only the user's files,
-  generated outputs, collections and hosted data apps; the other kinds live
-  on the three named pages below, and an old `/library?section=…` link
-  forwards to the right one. Either way: the *Agents use it* filter (in the
-  Filter menu) narrows the list to *Added*, *Always on* or *Not added*, and
-  each row's *Add* button subscribes it. The *+ Add*
+  already has. It opens on **Overview** (one search across everything,
+  connections that need the user's sign-in, one card per kind) beside the
+  tabs **Skills**, **Data**, **Files**, **Apps** and **Connections**; a row
+  opens a details panel beside the list. Agent templates are not here: they
+  live in the Agents page's *Templates* view. What the Library holds depends
+  on the instance's `named_browse_destinations` switch. **Switch off
+  (default):** everything above. **Switch on:** the Library holds only the
+  user's files, generated outputs, collections and hosted data apps; the
+  other kinds live on the three named pages below, an old
+  `/library?section=…` link forwards to the right one, and a connection link
+  (`/library?view=connections…`) opens My connections. Either way: the
+  *Agents use it* filter (in the Filter menu) narrows the list to *Added*,
+  *Always on* or *Not added*, and each row's *Add* button subscribes it. The *+ Add*
   menu is for creating things — build a skill or plugin, new
   data package (admin), upload a file. Rows open detail pages:
   a collection at `/library/{slug}`, a single file at
