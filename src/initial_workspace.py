@@ -514,29 +514,31 @@ def build_zip(conn=None, *, user=None, server_url=None) -> bytes:
 
 _CLAUDE_MD = "CLAUDE.md"
 _base_zip_cache: tuple[str, bytes] | None = None
+_base_zip_lock = threading.Lock()
 
 
 def _tree_fingerprint(workspace_dir: Path, files: list[str]) -> str:
-    digest = hashlib.sha1()
+    digest = hashlib.sha1(str(workspace_dir).encode())
     for rel in files:
         stat = (workspace_dir / rel).stat()
-        digest.update(f"{rel}\0{stat.st_size}\0{stat.st_mtime_ns}\n".encode())
+        digest.update(f"\n{rel}\0{stat.st_size}\0{stat.st_mtime_ns}\0{stat.st_ctime_ns}\0{stat.st_ino}".encode())
     return digest.hexdigest()
 
 
 def _base_zip(workspace_dir: Path, files: list[str]) -> bytes:
     global _base_zip_cache
     fingerprint = _tree_fingerprint(workspace_dir, files)
-    cached = _base_zip_cache
-    if cached is not None and cached[0] == fingerprint:
-        return cached[1]
-    buf = io.BytesIO()
-    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
-        for rel in files:
-            if rel != _CLAUDE_MD:
-                zf.write(workspace_dir / rel, arcname=rel)
-    data = buf.getvalue()
-    _base_zip_cache = (fingerprint, data)
+    with _base_zip_lock:
+        cached = _base_zip_cache
+        if cached is not None and cached[0] == fingerprint:
+            return cached[1]
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
+            for rel in files:
+                if rel != _CLAUDE_MD:
+                    zf.write(workspace_dir / rel, arcname=rel)
+        data = buf.getvalue()
+        _base_zip_cache = (fingerprint, data)
     return data
 
 
