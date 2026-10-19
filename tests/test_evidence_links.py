@@ -11,7 +11,8 @@ def _url(row, *, viewer="u2@test.com", admin=False, chats=OWNED_BY_U1):
 
 
 def test_owner_gets_the_chat_and_admin_the_transcript_under_the_chat_owner():
-    assert _url(CHAT, viewer="U1@test.com") == "/chat?session=c1"
+    assert _url(CHAT, viewer="u1@test.com") == "/chat?session=c1"
+    assert _url(CHAT, viewer="U1@test.com") is None
     assert _url(CHAT, admin=True) == "/admin/sessions/u1/chat-c1.jsonl"
     assert _url(CHAT, viewer="u1@test.com", admin=True) == "/chat?session=c1"
 

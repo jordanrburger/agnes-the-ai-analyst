@@ -37,7 +37,7 @@ def admin_transcript_url(owner_id: str, chat_id: str) -> str:
 
 
 def _same_email(left: str, right: str) -> bool:
-    return left.strip().casefold() == right.strip().casefold()
+    return left == right
 
 
 def conversation_url(
