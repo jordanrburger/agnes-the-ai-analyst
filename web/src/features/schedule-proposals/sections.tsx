@@ -23,7 +23,10 @@ export function ProposalNotes({ row }: { row: ScheduleProposal }) {
 export function TermsSection({ row }: { row: ScheduleProposal }) {
   const facts: Fact[] = [{ label: 'Cadence', value: row.schedule_label ?? row.schedule }]
   if (row.next_runs.length > 0) {
-    facts.push({ label: 'Next runs (your time)', value: row.next_runs.map((at) => dateTime(at)).join(' · ') })
+    facts.push({
+      label: 'Next runs (your time)',
+      value: row.next_runs.map((at) => dateTime(at)).join(' · '),
+    })
   }
   return <FactList facts={facts} />
 }
