@@ -56,7 +56,7 @@ from src.semantic.metric_owner_routes import live_owners, owner_may_see
 
 router = APIRouter(prefix="/api/memory", tags=["memory"])
 
-ProposalStatus = Literal["drafted", "evaluating", "unverified", "verified", "rejected", "applied"]
+ProposalStatusFilter = Literal["open", "drafted", "evaluating", "unverified", "verified", "rejected", "applied"]
 ItemStatus = Literal["active", "retired"]
 CheckStatus = Literal["active", "superseded", "retired"]
 REEVALUABLE_STATUSES = (STATUS_UNVERIFIED, STATUS_VERIFIED)
@@ -158,6 +158,11 @@ class MemoryProposalSummaryOut(BaseModel):
     )
     routed_to: SourceGapRouteOut | None = Field(
         None, description="For an open source gap: where it went. Absent once the gap is decided."
+    )
+    can_decide: bool = Field(
+        False,
+        description="Whether the signed-in reviewer may reject this proposal: an admin, the owner of the metric "
+        "a semantic-layer finding is about, or a curator of every domain it names.",
     )
 
 
@@ -389,6 +394,13 @@ class _Reviewer:
     def owns_only(self, row: dict[str, Any]) -> bool:
         return not sees_proposal(self.curated, row) and owner_may_see(self.owned, row)
 
+    def may_decide(self, row: dict[str, Any]) -> bool:
+        if self.curated is None or owner_may_see(self.owned, row):
+            return True
+        payload = row.get("payload") or {}
+        domains = set(payload.get("domain_ids") or [])
+        return payload.get("admin_only") is not True and bool(domains) and domains <= self.curated
+
 
 def _forbidden() -> HTTPException:
     return HTTPException(status_code=403, detail={"error": "not_a_curator"})
@@ -450,6 +462,7 @@ def _summary(
     evidence: Mapping[str, Any] | None = None,
     names: Mapping[str, str | None] | None = None,
     owners: Mapping[str, str] | None = None,
+    can_decide: bool = False,
 ) -> dict[str, Any]:
     payload = row.get("payload") or {}
     scope = str(payload.get("scope") or payload.get("audience") or "all")
@@ -486,6 +499,7 @@ def _summary(
         "evaluation": _evaluation(evaluation),
         "retargeted_from": payload.get("retargeted_from"),
         "promoted_from_source_gap": payload.get("promoted_from_source_gap") is True,
+        "can_decide": can_decide,
     }
 
 
@@ -545,14 +559,22 @@ def _evidence(row: dict[str, Any], names: Mapping[str, str | None]) -> MemoryEvi
     )
 
 
-def _proposal(row: dict[str, Any], *, withhold_evidence: bool = False) -> MemoryProposalOut:
+def _proposal(
+    row: dict[str, Any], *, withhold_evidence: bool = False, can_decide: bool = False
+) -> MemoryProposalOut:
     latest = memory_checks_repo().latest_evaluation(row["id"], reader=MemoryReader.organisation())
     evidence = improvement_proposals_repo().evidence_summary([row["id"]], reader=MemoryReader.organisation()).get(row["id"])
     rows = row.get("evidence") or []
     owners = _gap_owners([row])
     if withhold_evidence:
         summary = _summary(
-            row, latest, DomainSharing.load(), evidence, _user_names([row.get("decided_by"), *owners.values()]), owners
+            row,
+            latest,
+            DomainSharing.load(),
+            evidence,
+            _user_names([row.get("decided_by"), *owners.values()]),
+            owners,
+            can_decide=can_decide,
         )
         if summary["semantic"] is not None:
             summary["semantic"]["probe_reason"] = None
@@ -568,7 +590,7 @@ def _proposal(row: dict[str, Any], *, withhold_evidence: bool = False) -> Memory
     names = _user_names([*(e.get("user_id") for e in rows), row.get("decided_by"), *owners.values()])
     return MemoryProposalOut.model_validate(
         {
-            **_summary(row, latest, DomainSharing.load(), evidence, names, owners),
+            **_summary(row, latest, DomainSharing.load(), evidence, names, owners, can_decide=can_decide),
             "evidence": [_evidence(e, names) for e in rows],
             "verification": _verification(latest),
         }
@@ -693,7 +715,7 @@ def _curated_items(curated: set[str], domain_id: str | None, status: str | None,
 
 @router.get("/proposals", response_model=MemoryProposalListResponse)
 def list_memory_proposals(
-    status: ProposalStatus | None = Query(None),
+    status: ProposalStatusFilter | None = Query(None),
     limit: int = Query(50, ge=1, le=200),
     reviewer: _Reviewer = Depends(_proposal_reviewer),
     target_kind: TargetKind = Query("memory"),
@@ -705,7 +727,9 @@ def list_memory_proposals(
     the semantic layer, whose evidence stays admin-only. `target_kind=semantic_model` lists semantic-layer findings
     instead, and `target_kind=source_gap` lists the source gaps found in conversations, which never enter Review;
     both are admin-only, except that a metric owner sees the organisation-wide semantic-layer findings on the metrics
-    they own. `action` narrows the list to one proposal action, e.g. `resolve_conflict`.
+    they own. `action` narrows the list to one proposal action, e.g. `resolve_conflict`. `status=open` lists every
+    proposal still waiting for review (queued, checking, or checked), however many were decided since. Each row's
+    `can_decide` says whether the signed-in reviewer may reject it.
     """
     owner_list = target_kind == SEMANTIC_TARGET_KIND and reviewer.curated is not None and bool(reviewer.owned)
     if target_kind != "memory" and reviewer.curated is not None and not owner_list:
@@ -732,7 +756,15 @@ def list_memory_proposals(
     return MemoryProposalListResponse(
         proposals=[
             MemoryProposalSummaryOut.model_validate(
-                _summary(r, evaluations.get(r["id"]), sharing, evidence.get(r["id"]), names, owners)
+                _summary(
+                    r,
+                    evaluations.get(r["id"]),
+                    sharing,
+                    evidence.get(r["id"]),
+                    names,
+                    owners,
+                    can_decide=reviewer.may_decide(r),
+                )
             )
             for r in rows
         ]
@@ -749,7 +781,7 @@ def get_memory_proposal(proposal_id: str, reviewer: _Reviewer = Depends(_proposa
     row = _proposal_or_404(proposal_id)
     if not reviewer.sees_proposal(row):
         raise _forbidden()
-    return _proposal(row, withhold_evidence=reviewer.owns_only(row))
+    return _proposal(row, withhold_evidence=reviewer.owns_only(row), can_decide=reviewer.may_decide(row))
 
 
 @router.patch("/proposals/{proposal_id}", response_model=MemoryDecisionOut)

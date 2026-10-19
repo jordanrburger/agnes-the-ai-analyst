@@ -556,6 +556,18 @@ def test_a_partial_curator_reads_but_cannot_decide_a_multi_domain_proposal_or_it
     retired = c.post(f"/api/memory/items/{item_id}/retire", json={}, headers=api["curator"])
     assert retired.status_code == 403
     assert improvement_proposals_repo().get(proposal["id"], reader=MemoryReader.organisation())["status"] == "drafted"
+
+    own = api["propose"](("md_finance",))
+    api["propose"](())
+
+    def can_decide(headers):
+        rows = c.get("/api/memory/proposals?status=open", headers=headers).json()["proposals"]
+        return {r["id"]: r["can_decide"] for r in rows}
+
+    assert can_decide(api["curator"]) == {proposal["id"]: False, own["id"]: True}
+    assert set(can_decide(api["admin"]).values()) == {True}
+    assert c.get(f"/api/memory/proposals/{own['id']}", headers=api["curator"]).json()["can_decide"] is True
+    assert c.get(f"/api/memory/proposals/{proposal['id']}", headers=api["curator"]).json()["can_decide"] is False
     assert memory_items_repo().get(item_id, reader=MemoryReader.organisation())["status"] == "active"
 
 
@@ -862,6 +874,17 @@ def test_proposals_filter_by_action(api):
     conflict = api["propose"](action="resolve_conflict", target_id="mem_x", conflicts=("mem_y",))
     rows = api["client"].get("/api/memory/proposals?action=resolve_conflict", headers=api["admin"]).json()
     assert [r["id"] for r in rows["proposals"]] == [conflict["id"]]
+
+
+def test_status_open_lists_every_waiting_proposal_past_the_limit_and_no_decided_one(api):
+    c = api["client"]
+    waiting = [api["propose"]() for _ in range(3)]
+    decided = api["propose"]()
+    c.patch(f"/api/memory/proposals/{decided['id']}", json={"decision": "reject"}, headers=api["admin"])
+    newest_first = c.get("/api/memory/proposals?limit=1", headers=api["admin"]).json()["proposals"]
+    assert newest_first[0]["id"] == decided["id"]
+    rows = c.get("/api/memory/proposals?status=open&limit=200", headers=api["admin"]).json()["proposals"]
+    assert {r["id"] for r in rows} == {p["id"] for p in waiting}
 
 
 def test_an_item_carries_the_evidence_of_the_proposals_behind_it(api):

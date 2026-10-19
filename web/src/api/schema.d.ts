@@ -22941,7 +22941,9 @@ export interface paths {
          *     the semantic layer, whose evidence stays admin-only. `target_kind=semantic_model` lists semantic-layer findings
          *     instead, and `target_kind=source_gap` lists the source gaps found in conversations, which never enter Review;
          *     both are admin-only, except that a metric owner sees the organisation-wide semantic-layer findings on the metrics
-         *     they own. `action` narrows the list to one proposal action, e.g. `resolve_conflict`.
+         *     they own. `action` narrows the list to one proposal action, e.g. `resolve_conflict`. `status=open` lists every
+         *     proposal still waiting for review (queued, checking, or checked), however many were decided since. Each row's
+         *     `can_decide` says whether the signed-in reviewer may reject it.
          */
         get: operations["list_memory_proposals_api_memory_proposals_get"];
         put?: never;
@@ -50766,6 +50768,12 @@ export interface components {
             audience: string;
             /** Audience Hint */
             audience_hint?: string | null;
+            /**
+             * Can Decide
+             * @description Whether the signed-in reviewer may reject this proposal: an admin, the owner of the metric a semantic-layer finding is about, or a curator of every domain it names.
+             * @default false
+             */
+            can_decide: boolean;
             /** Conflict Item Ids */
             conflict_item_ids: string[];
             /** Created At */
@@ -50852,6 +50860,12 @@ export interface components {
             audience: string;
             /** Audience Hint */
             audience_hint?: string | null;
+            /**
+             * Can Decide
+             * @description Whether the signed-in reviewer may reject this proposal: an admin, the owner of the metric a semantic-layer finding is about, or a curator of every domain it names.
+             * @default false
+             */
+            can_decide: boolean;
             /** Conflict Item Ids */
             conflict_item_ids: string[];
             /** Created At */
@@ -108901,7 +108915,7 @@ export interface operations {
     list_memory_proposals_api_memory_proposals_get: {
         parameters: {
             query?: {
-                status?: ("drafted" | "evaluating" | "unverified" | "verified" | "rejected" | "applied") | null;
+                status?: ("open" | "drafted" | "evaluating" | "unverified" | "verified" | "rejected" | "applied") | null;
                 limit?: number;
                 target_kind?: "memory" | "semantic_model" | "source_gap";
                 action?: ("create" | "update" | "retire" | "resolve_conflict") | null;

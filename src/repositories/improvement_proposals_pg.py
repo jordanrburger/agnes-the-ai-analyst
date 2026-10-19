@@ -31,6 +31,7 @@ STATUS_UNVERIFIED = "unverified"
 STATUS_VERIFIED = "verified"
 STATUS_REJECTED = "rejected"
 STATUS_APPLIED = "applied"
+STATUS_OPEN = "open"
 OPEN_STATUSES = (STATUS_DRAFTED, STATUS_EVALUATING, STATUS_UNVERIFIED, STATUS_VERIFIED)
 REOPENS_PROPOSAL_KEY = "reopens_proposal_id"
 EVALUATION_VERDICTS = frozenset({STATUS_VERIFIED, STATUS_UNVERIFIED})
@@ -667,7 +668,9 @@ class ImprovementProposalsPgRepository:
             .order_by(proposals.c.created_at.desc(), proposals.c.id)
             .limit(limit)
         )
-        if status is not None:
+        if status == STATUS_OPEN:
+            stmt = stmt.where(proposals.c.status.in_(OPEN_STATUSES))
+        elif status is not None:
             stmt = stmt.where(proposals.c.status == status)
         if action is not None:
             stmt = stmt.where(proposals.c.action == action)
