@@ -413,7 +413,7 @@ async def _probe(name: str, call: Any) -> dict[str, Any]:
 
 @router.post("/connections/{connection_id}/access/consent-check", response_model=ConsentCheckReport)
 async def check_consent(connection_id: str, _user: dict = Depends(require_admin)) -> dict[str, Any]:
-    """Live, read-only probes of the permissions the document model needs: Graph content read and
+    """Live probes, read-only against Graph and SharePoint, of the permissions the document model needs: Graph content read and
     `/permissions` on one drive, Graph directory read of one linked user, the Graph group and user delta
     feeds Membership Change Tracking reads, and SharePoint REST site groups. A delta feed that answers ends
     that feed's consent backoff, so Membership Change Tracking reads it at once instead of after the backoff."""
