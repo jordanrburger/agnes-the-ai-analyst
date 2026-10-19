@@ -321,6 +321,16 @@ def close_run_on(
     )
 
 
+_FENCE_ERROR_CODES = frozenset({"engine_error", "turn_failed", "no_answer", "task_yielded"})
+_FENCE_JOB_ERROR_PREFIXES = ("engine_error:", "turn_failed:", "task_yielded:")
+
+
+def _is_fence_failure(error_code: str | None, error_message: str | None) -> bool:
+    if error_code in _FENCE_ERROR_CODES:
+        return True
+    return error_code == "job_failed" and str(error_message or "").startswith(_FENCE_JOB_ERROR_PREFIXES)
+
+
 def _yield_kind_on(conn: Any, run_id: str) -> str | None:
     return conn.execute(
         sa.text(
@@ -355,7 +365,8 @@ def close_run_row_on(
 ) -> Any:
     done = datetime.now(UTC) if finished_at is None else finished_at
     terminal = _TERMINAL_SQL
-    yield_kind = _yield_kind_on(conn, id) if status == "failed" else None
+    fenced = status == "failed" and _is_fence_failure(error_code, error_message)
+    yield_kind = _yield_kind_on(conn, id) if fenced else None
     yielded_on_ask = yield_kind == "ask"
     if yield_kind is not None:
         status = "succeeded"
@@ -1543,7 +1554,7 @@ class AgentRunsPgRepository:
             return conn.execute(
                 sa.text(
                     "SELECT id FROM agent_runs WHERE trigger_kind = 'schedule' AND trigger_ref = :ref "
-                    "AND status = 'succeeded' AND started_at > :after ORDER BY started_at ASC, id ASC LIMIT 1"
+                    "AND status = 'succeeded' AND report_kind IS DISTINCT FROM 'question' AND started_at > :after ORDER BY started_at ASC, id ASC LIMIT 1"
                 ),
                 {"ref": trigger_ref, "after": after_started_at},
             ).scalar()

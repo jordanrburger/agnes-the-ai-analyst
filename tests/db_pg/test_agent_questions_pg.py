@@ -548,6 +548,37 @@ def test_a_yielded_run_closed_by_recovery_is_a_question_and_keeps_earlier_failur
     assert world.runs.get(earlier)["acknowledged_at"] is None
 
 
+def test_a_failure_unrelated_to_the_yield_stays_failed_and_a_question_is_never_the_clearing_success(world):
+    base = datetime(2026, 1, 1, tzinfo=UTC)
+    failed = f"run_{uuid.uuid4().hex[:12]}"
+    world.runs.open_run(
+        id=failed,
+        agent_id=world.agent_id,
+        owner_user_id=OWNER_ID,
+        trigger_kind="schedule",
+        trigger_ref="sched-2",
+        prompt="p",
+        started_at=base,
+    )
+    world.runs.close_run(failed, "failed", error_code="engine_error")
+    run_id, _task = _hold(world)
+    _run(world, "UPDATE agent_runs SET trigger_ref = 'sched-2' WHERE id = :r", r=run_id)
+    assert _add_contact(world).status_code == 200
+    _ask(run_id)
+
+    world.runs.close_run(run_id, "failed", error_code="schema_validation_failed", error_message="bad shape")
+    assert world.runs.get(run_id)["status"] == "failed"
+    assert world.runs.get(run_id)["error_code"] == "schema_validation_failed"
+
+    other, _ = _hold(world, "customer:2", "Beta")
+    _run(world, "UPDATE agent_runs SET trigger_ref = 'sched-2' WHERE id = :r", r=other)
+    assert _add_contact(world).status_code == 200
+    _ask(other)
+    world.runs.close_run(other, "failed", error_code="engine_error")
+    assert world.runs.get(other)["report_kind"] == "question"
+    assert world.runs.next_success_id("sched-2", base) is None
+
+
 def test_a_run_that_delivered_its_result_is_not_recorded_as_failed(world):
     from src.agent_tasks.commands import deliver_result
 
