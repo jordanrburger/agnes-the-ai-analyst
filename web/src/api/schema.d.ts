@@ -41985,6 +41985,8 @@ export interface components {
             } | null;
             /** Schedule */
             schedule: string;
+            /** Timezone */
+            timezone?: string | null;
         };
         /** CreateServiceAccountRequest */
         CreateServiceAccountRequest: {
@@ -55519,6 +55521,8 @@ export interface components {
             schedule: string;
             /** Schedule Label */
             schedule_label?: string | null;
+            /** Timezone */
+            timezone?: string | null;
             /** Updated At */
             updated_at?: string | null;
         };
@@ -55573,6 +55577,8 @@ export interface components {
             schedule: string;
             /** Schedule Label */
             schedule_label?: string | null;
+            /** Timezone */
+            timezone?: string | null;
         };
         /**
          * ScheduleRunOut
@@ -61337,6 +61343,8 @@ export interface components {
             } | null;
             /** Schedule */
             schedule?: string | null;
+            /** Timezone */
+            timezone?: string | null;
         };
         /**
          * UpdateServiceAccountRequest

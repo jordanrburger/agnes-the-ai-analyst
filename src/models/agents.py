@@ -291,6 +291,7 @@ class AgentSchedule(Base):
     #: the DuckDB sibling has no column for it (A3 ratchet, see
     #: ``src/repositories/agent_schedules.py``'s module docstring).
     response_format: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    timezone: Mapped[str | None] = mapped_column(String, nullable=True)
     created_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), server_default=text("CURRENT_TIMESTAMP"), nullable=True
     )

@@ -12,16 +12,18 @@ just read — the UPDATE only lands if that value is unchanged, so a second,
 concurrent sweep tick can't double-fire the same row (optimistic
 concurrency, no row lock needed).
 
-NOTE (A3 PG-first ratchet): ``response_format`` is a Postgres-only column
-(``migrations/versions/0164_sched_response_format.py`` — this
-DuckDB ladder is frozen at v124 and does not gain it). ``create()``/
-``update()`` take the parameter because a shared API handler
+NOTE (A3 PG-first ratchet): ``response_format`` and ``timezone`` are Postgres-only columns
+(``migrations/versions/0164_sched_response_format.py``,
+``migrations/versions/0364_agent_schedule_timezone.py`` — this
+DuckDB ladder is frozen at v124 and does not gain them). ``create()``/
+``update()`` take the parameters because a shared API handler
 (``app/api/agent_schedules.py``) calls both repos identically, but a
 NON-NULL value raises the typed ``RequiresPostgresBackend`` (the app-wide
 handler answers ``501``) rather than being accepted and dropped: a schedule
 that silently lost its requested schema would run unvalidated while still
-looking configured. An absent or explicit-``None`` value is a no-op (nothing
-to store, nothing to clear), and every read reports ``response_format:
+looking configured (a ``timezone`` would silently run the cadence in UTC).
+An absent or explicit-``None`` value is a no-op (nothing to store, nothing to
+clear), and every read reports ``response_format: None`` and ``timezone:
 None``, which is the truth on this backend. See
 ``src/repositories/agent_schedules_pg.py`` for the PG-only pair and
 ``CLAUDE.md`` -> "Dual-backend discipline".
@@ -29,7 +31,7 @@ None``, which is the truth on this backend. See
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any, Dict, List, Optional
 
 import duckdb
@@ -49,6 +51,7 @@ class AgentSchedulesRepository:
         columns = [desc[0] for desc in self.conn.description]
         d = dict(zip(columns, row))
         d["response_format"] = None  # see module docstring's A3 note
+        d["timezone"] = None
         return d
 
     def _rows_to_dicts(self, rows) -> List[Dict[str, Any]]:
@@ -58,6 +61,7 @@ class AgentSchedulesRepository:
         out = [dict(zip(columns, r)) for r in rows]
         for d in out:
             d["response_format"] = None  # see module docstring's A3 note
+            d["timezone"] = None
         return out
 
     def create(
@@ -69,18 +73,21 @@ class AgentSchedulesRepository:
         prompt: str,
         enabled: bool = True,
         response_format: Optional[Dict[str, Any]] = None,
+        timezone: Optional[str] = None,
     ) -> None:
         # `response_format` has no column on this backend (module docstring's A3
         # note): refuse BEFORE the INSERT, so nothing is created that would run
         # without the schema the caller asked for.
         if response_format is not None:
             raise RequiresPostgresBackend("agent_schedules.response_format")
+        if timezone is not None:
+            raise RequiresPostgresBackend("agent_schedules.timezone")
         # last_run_at is stamped at creation so the cadence anchors here: a
         # brand-new row is NOT immediately due (is_table_due treats "never
         # run" as always-due, and an unattended agent run spends tokens — the
         # catch-up-on-create surprise a data sync tolerates is wrong for
         # agents; Devin Review on #1404). First fire = next cadence tick.
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         self.conn.execute(
             """INSERT INTO agent_schedules
             (id, agent_id, name, schedule, prompt, enabled, last_run_at, created_at, updated_at)
@@ -168,6 +175,9 @@ class AgentSchedulesRepository:
         if fields.get("response_format") is not None:
             raise RequiresPostgresBackend("agent_schedules.response_format")
         fields.pop("response_format", None)
+        if fields.get("timezone") is not None:
+            raise RequiresPostgresBackend("agent_schedules.timezone")
+        fields.pop("timezone", None)
         bad = set(fields) - _UPDATABLE
         if bad:
             raise ValueError(f"cannot update non-whitelisted field(s): {sorted(bad)}")
@@ -183,7 +193,7 @@ class AgentSchedulesRepository:
             set_clauses.append("last_run_at = ?")
             params.append(reanchor_at)
         set_clauses.append("updated_at = ?")
-        params.append(datetime.now(timezone.utc))
+        params.append(datetime.now(UTC))
         params.append(id)
         self.conn.execute(
             f"UPDATE agent_schedules SET {', '.join(set_clauses)} WHERE id = ?",
@@ -238,5 +248,5 @@ class AgentSchedulesRepository:
         webhooks, not here."""
         self.conn.execute(
             "UPDATE agent_schedules SET last_status = ?, last_job_id = ?, updated_at = ? WHERE id = ?",
-            [status, job_id, datetime.now(timezone.utc), id],
+            [status, job_id, datetime.now(UTC), id],
         )

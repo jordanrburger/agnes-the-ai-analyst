@@ -25,10 +25,11 @@ export function cadenceWords(
   label: string | null | undefined,
   raw: string,
   nextRunIso?: string | null,
+  timezone?: string | null,
 ): string {
   const words = (label ?? '').trim()
   if (!words || words === raw.trim() || words === raw.replace(/^cron /, '').trim())
-    return 'Custom schedule'
+    return timezone ? `Custom schedule (${timezone})` : 'Custom schedule'
   const m = TIMES.exec(words)
   if (!m) return words
   const on = nextRunIso ? new Date(nextRunIso) : null

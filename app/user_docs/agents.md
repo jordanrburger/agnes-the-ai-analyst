@@ -185,7 +185,13 @@ can also call an agent. See [Calling an agent](/documentation/voice-calls).
   chat, or use **Chat** on its card at [Agents](/agents).
 - **On a schedule:** in **Schedules**, add a run with a name, a cadence and
   a prompt. Cadences are `every 30m` / `every 2h`, `daily 07:00` (several
-  times comma-separated) or `cron 0 7 * * 1-5` — all times are UTC. You can
+  times comma-separated) or `cron 0 7 * * 1-5`. Daily and cron times are in
+  the schedule's time zone, so "weekdays at 09:00" in `Europe/Prague` stays
+  09:00 there before and after a daylight-saving change; the builder uses
+  your browser's time zone for a new schedule, and `agnes agent schedule add
+  --timezone Europe/Prague` sets it from the CLI. A schedule created before
+  time zones existed has none and keeps running in UTC until you recreate
+  it. Time zones need the Postgres app-state backend. You can
   pick a skill to draft the prompt for you. A new schedule does not fire
   immediately; its first run is the next tick. Each run executes on your
   identity with the agent's usual scope. An agent can have up to 20
@@ -606,6 +612,7 @@ agnes agent memory share <slug> <memory-id>     # let everyone who runs the agen
 agnes agent memory unshare <slug> <memory-id>
 agnes agent schedule list [<slug>]        # every schedule you own when no slug is given
 agnes agent schedule edit <slug> <name> --prompt "…"
+agnes agent schedule edit <slug> <name> --timezone Europe/Prague   # or --clear-timezone for UTC
 agnes agent schedule run <slug> <name>    # Run now
 agnes agent runs <slug>                   # recent runs, their status and a link to each conversation
 agnes agent run show <slug> <run-id>      # one run: status, prompt, summary

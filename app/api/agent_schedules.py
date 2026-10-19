@@ -56,7 +56,7 @@ from src.repositories import (
     use_pg,
     users_repo,
 )
-from src.scheduler import describe_schedule, is_table_due, is_valid_schedule
+from src.scheduler import describe_schedule, is_table_due, is_valid_schedule, is_valid_timezone, parse_interval_minutes
 
 logger = logging.getLogger(__name__)
 
@@ -90,10 +90,7 @@ def _err(status_code: int, code: str, message: str) -> HTTPException:
 
 
 def _audit(actor: str | None, action: str, target: str, params: dict | None = None) -> None:
-    try:
-        audit_repo().log(user_id=actor, action=action, resource=f"agent_schedule:{target}", params=params)
-    except Exception:
-        logger.exception("audit_log write failed for %s; continuing", action)
+    log_safe(user_id=actor, action=action, resource=f"agent_schedule:{target}", params=params, result="success")
 
 
 def _load_agent_by_slug(slug: str, user: dict) -> dict[str, Any]:
@@ -117,6 +114,7 @@ class ScheduleOut(BaseModel):
     prompt: str
     enabled: bool
     response_format: dict[str, Any] | None = None
+    timezone: str | None = None
     last_run_at: str | None = None
     last_status: str | None = None
     last_job_id: str | None = None
@@ -135,9 +133,10 @@ def _serialize(row: dict[str, Any]) -> dict[str, Any]:
     # that contract visible at the API layer too, rather than depending
     # entirely on repo internals a future repo change could silently drop.
     out.setdefault("response_format", None)
+    out.setdefault("timezone", None)
     # The cadence as a person says it — the same words the Schedules tab
     # shows (`app.services.agent_activity._row`), from the same function.
-    out["schedule_label"] = describe_schedule(out.get("schedule"))
+    out["schedule_label"] = describe_schedule(out.get("schedule"), out.get("timezone"))
     return out
 
 
@@ -166,10 +165,23 @@ def _validate_schedule(schedule: str) -> str:
         raise _err(
             400,
             "invalid_schedule",
-            "schedule must be 'every Nm' / 'every Nh', 'daily HH:MM[,HH:MM,...]' (UTC), "
-            "or 'cron <5-field expr>' (UTC) — note the literal 'cron ' prefix",
+            "schedule must be 'every Nm' / 'every Nh', 'daily HH:MM[,HH:MM,...]' "
+            "or 'cron <5-field expr>' (in the schedule's time zone, UTC when none is set) "
+            "— note the literal 'cron ' prefix",
         )
+    if schedule.strip().lower() in ("on_change", "manual"):
+        raise _err(400, "invalid_schedule", "an agent schedule needs a cadence: on_change and manual are not supported")
+    if parse_interval_minutes(schedule) == 0:
+        raise _err(400, "invalid_schedule", "an interval of zero would run the agent on every sweep")
     return schedule
+
+
+def _validate_timezone(timezone: str | None) -> str | None:
+    if timezone is None:
+        return None
+    if not is_valid_timezone(timezone):
+        raise _err(400, "invalid_timezone", "timezone must be an IANA time zone name such as Europe/Prague")
+    return timezone.strip()
 
 
 def _validate_prompt(prompt: str) -> str:
@@ -202,6 +214,7 @@ class CreateScheduleRequest(BaseModel):
     #: invalid_response_format`). REST-only for now: `agnes agent schedule
     #: add` has no `--response-format`, just as `agnes agent ask` has none.
     response_format: dict[str, Any] | None = None
+    timezone: str | None = None
 
 
 class UpdateScheduleRequest(BaseModel):
@@ -210,6 +223,7 @@ class UpdateScheduleRequest(BaseModel):
     prompt: str | None = None
     enabled: bool | None = None
     response_format: dict[str, Any] | None = None
+    timezone: str | None = None
 
 
 # ---------------------------------------------------------------------------
@@ -297,6 +311,7 @@ async def create_schedule(
     schedule = _validate_schedule(payload.schedule)
     prompt = _validate_prompt(payload.prompt)
     response_format = _validate_response_format(payload.response_format)
+    timezone = _validate_timezone(payload.timezone)
 
     if repo.get_by_name(agent["id"], name) is not None:
         raise _err(409, "schedule_name_taken", f"schedule name '{name}' is already in use for this agent")
@@ -311,6 +326,7 @@ async def create_schedule(
             prompt=prompt,
             enabled=payload.enabled,
             response_format=response_format,
+            timezone=timezone,
         )
     except (duckdb.ConstraintException, sa_exc.IntegrityError):
         # Race backstop — see `tests/db_pg/test_agent_schedules_contract.py
@@ -319,7 +335,12 @@ async def create_schedule(
 
     row = repo.get(schedule_id)
     assert row is not None  # just created above, same transaction/connection
-    _audit(user["id"], "agent_schedule.create", schedule_id, {"agent_id": agent["id"], "name": name})
+    _audit(
+        user["id"],
+        "agent_schedules.create",
+        schedule_id,
+        {"agent_id": agent["id"], "name": name, "timezone": timezone},
+    )
     return _serialize(row)
 
 
@@ -359,12 +380,16 @@ async def update_schedule(
         updates["prompt"] = _validate_prompt(updates["prompt"])
     if updates.get("response_format") is not None:  # an explicit null is a "clear"
         updates["response_format"] = _validate_response_format(updates["response_format"])
+    if "timezone" in updates:
+        updates["timezone"] = _validate_timezone(updates["timezone"])
 
     # A CADENCE change re-anchors the schedule at now, so the next run is the
     # new cadence's next tick — never a catch-up run fired because the old
     # anchor makes a slot look missed (see `reanchor`). Only a real change:
     # re-sending the same cadence must not quietly delay the next run.
-    cadence_changed = "schedule" in updates and updates["schedule"] != row["schedule"]
+    cadence_changed = ("schedule" in updates and updates["schedule"] != row["schedule"]) or (
+        "timezone" in updates and updates["timezone"] != row.get("timezone")
+    )
     if updates:
         try:
             # One statement: the cadence and its new anchor together. Written
@@ -374,7 +399,10 @@ async def update_schedule(
             repo.update(schedule_id, reanchor_at=datetime.now(UTC) if cadence_changed else None, **updates)
         except (duckdb.ConstraintException, sa_exc.IntegrityError):
             raise _err(409, "schedule_name_taken", "schedule name is already in use for this agent")
-        _audit(user["id"], "agent_schedule.update", schedule_id, {"fields": sorted(updates)})
+        audit_params: dict[str, Any] = {"fields": sorted(updates)}
+        if "timezone" in updates:
+            audit_params["timezone"] = updates["timezone"]
+        _audit(user["id"], "agent_schedules.update", schedule_id, audit_params)
 
     updated = repo.get(schedule_id)
     assert updated is not None  # just updated (or no-op) above, same connection
@@ -394,7 +422,7 @@ async def delete_schedule(
     if row is None or row["agent_id"] != agent["id"]:
         raise _err(404, "schedule_not_found", "Schedule not found")
     repo.delete(schedule_id)
-    _audit(user["id"], "agent_schedule.delete", schedule_id, {"agent_id": agent["id"]})
+    _audit(user["id"], "agent_schedules.delete", schedule_id, {"agent_id": agent["id"]})
     from app.services.agent_attention_notify import resolve_schedule_attention
 
     resolve_schedule_attention(schedule_id, "Schedule deleted")
@@ -608,7 +636,7 @@ def _dispatch_if_due(row: dict[str, Any], now: datetime) -> bool:
 
     last_run_at = row.get("last_run_at")
     last_run_iso = last_run_at.isoformat() if last_run_at else None
-    if not is_table_due(row["schedule"], last_run_iso, now=now):
+    if not is_table_due(row["schedule"], last_run_iso, now=now, tz=row.get("timezone")):
         return False
 
     from app.auth.run_identity import dispatch_guard

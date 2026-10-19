@@ -535,13 +535,16 @@
   var schedRunsAvailable = true;
   var skills = null;            // /api/v2/marketplace/skills, RBAC-filtered, page-wide
   var schedForm = null;         // create-form working copy, survives re-renders
+  function newScheduleZone() {
+    return schedRunsAvailable ? localZone() : '';
+  }
   function blankSchedForm() {
     // `editing` holds the id of the schedule the form is editing (null = the
     // add form); `original` is that schedule as loaded, so Save sends only
     // what changed.
     // `cad` is the cadence picker's state, derived from `schedule` on first
     // render (see parseCadence).
-    return { name: '', schedule: '', prompt: '', enabled: true, skill: '', busy: false, editing: null, original: null, cad: null };
+    return { name: '', schedule: '', prompt: '', enabled: true, skill: '', busy: false, editing: null, original: null, cad: null, tz: newScheduleZone() };
   }
 
   /* ── Editing is explicit ──
@@ -2799,7 +2802,8 @@
      back to the server's own message text. */
   var SCHED_ERR = {
     invalid_name: 'Give the schedule a name of up to 64 characters, on one line (e.g. Morning briefing).',
-    invalid_schedule: 'Cadence not recognized. Use "every 30m" / "every 2h", "daily 07:00" (comma-separate several times), or "cron 0 7 * * 1-5" — note the literal "cron " prefix. All times are UTC.',
+    invalid_schedule: 'Cadence not recognized. Use "every 30m" / "every 2h", "daily 07:00" (comma-separate several times), or "cron 0 7 * * 1-5" — note the literal "cron " prefix. Times are in the schedule’s time zone, UTC when it has none.',
+    invalid_timezone: 'That time zone is not recognized. Pick a name such as Europe/Prague.',
     invalid_prompt: 'Prompt is required — it is what the agent is asked to do on every run.',
     invalid_enabled: 'Enabled must be on or off.',
     schedule_name_taken: 'This agent already has a schedule with that name — pick another.',
@@ -2912,6 +2916,10 @@
       shift: dayDiff([d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()], [d.getFullYear(), d.getMonth(), d.getDate()]),
     };
   }
+  function writtenClock(hhmm) {
+    var p = String(hhmm || '').split(':');
+    return { h: +p[0] || 0, m: +p[1] || 0, shift: 0 };
+  }
   function toLocalClock(h, m) {
     var now = new Date();
     var d = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate(), h, m));
@@ -2953,13 +2961,13 @@
       l = read(+m[2], +m[1]);
       out = cadWith({ kind: 'monthly', time: l.time, dom: +m[3] + l.shift });
     }
-    if (!out || (!asWritten && composeCadence(out) !== x)) return cadWith({ kind: 'custom' });
+    if (!out || (!asWritten && composeCadence(out, '') !== x)) return cadWith({ kind: 'custom' });
     return out;
   }
-  function composeCadence(c) {
+  function composeCadence(c, zone) {
     if (c.kind === 'hourly') return 'every ' + Math.max(1, Math.min(23, +c.n || 1)) + 'h';
     if (c.kind === 'custom') return null;
-    var u = toUtcClock(c.time);
+    var u = zone ? writtenClock(c.time) : toUtcClock(c.time);
     if (c.kind === 'daily') return 'daily ' + pad2(u.h) + ':' + pad2(u.m);
     if (c.kind === 'weekdays' || c.kind === 'days') {
       var local = c.kind === 'weekdays' ? [1, 2, 3, 4, 5] : cadDays(c.days);
@@ -3024,19 +3032,19 @@
     return words.replace(m[0], times) + (shift > 0 ? ' (next day your time)' : shift < 0 ? ' (previous day your time)' : '');
   }
   function scheduleCadenceText(s) {
-    var c = parseCadence(s.schedule);
-    if (c.kind !== 'custom') return cadenceWords(c);
+    var c = parseCadence(s.schedule, !!s.timezone);
+    if (c.kind !== 'custom') return s.timezone && c.kind !== 'hourly' ? cadenceWords(c) + ' ' + s.timezone : cadenceWords(c);
     if (s.schedule_label && s.schedule_label !== s.schedule) return localLabel(s.schedule_label);
     return '';
   }
   function zoneText() {
-    var zone = localZone();
+    var zone = (schedForm && schedForm.tz) || localZone();
     return zone ? ' (' + zone + ')' : ' (your time)';
   }
   function cadenceHtml() {
     if (!schedForm.cad) {
-      schedForm.cad = parseCadence(schedForm.schedule);
-      var composed = composeCadence(schedForm.cad);
+      schedForm.cad = parseCadence(schedForm.schedule, !!schedForm.tz);
+      var composed = composeCadence(schedForm.cad, schedForm.tz);
       if (composed && !schedForm.schedule) schedForm.schedule = composed;
     }
     var c = schedForm.cad;
@@ -3068,17 +3076,18 @@
     }
     if (c.kind === 'custom') {
       html += '<input type="text" data-ag-sch-field="schedule" value="' + esc(schedForm.schedule) + '" placeholder="e.g. cron 0 7 1 * *" autocomplete="off" aria-label="Cadence">' +
-        '<span class="ag-hint">Formats: <code>every 30m</code> / <code>every 2h</code> · <code>daily 07:00</code> (comma-separate several times) · <code>cron 0 7 * * 1-5</code>, with the word <code>cron</code> first. Custom times are UTC.</span>';
+        '<span class="ag-hint">Formats: <code>every 30m</code> / <code>every 2h</code> · <code>daily 07:00</code> (comma-separate several times) · <code>cron 0 7 * * 1-5</code>, with the word <code>cron</code> first. Custom times are ' + (schedForm.tz ? 'in ' + esc(schedForm.tz) : 'UTC') + '.</span>';
     } else {
       html += '<span class="ag-hint" data-ag-cad-preview>' + esc(cadencePreview(c)) + '</span>';
     }
     return html;
   }
   function cadencePreview(c) {
-    var composed = composeCadence(c);
+    var composed = composeCadence(c, schedForm.tz);
     if (!composed) return cadenceProblem(c);
     var words = cadenceWords(c);
     if (c.kind === 'hourly') return words + '.';
+    if (schedForm.tz) return words + zoneText() + '. It keeps this time after daylight-saving changes.';
     var u = toUtcClock(c.time);
     var dst = zoneHasDst() ? ' Schedules run on UTC, so after a daylight-saving change it runs an hour earlier or later on your clock. Edit it to move it back.' : '';
     return words + zoneText() + '. Saved as ' + pad2(u.h) + ':' + pad2(u.m) + ' UTC.' + dst;
@@ -3099,7 +3108,7 @@
     syncCadence(true, null, day);
   }
   function syncCadence(redraw, key, day) {
-    if (schedForm.cad.kind !== 'custom') schedForm.schedule = composeCadence(schedForm.cad) || '';
+    if (schedForm.cad.kind !== 'custom') schedForm.schedule = composeCadence(schedForm.cad, schedForm.tz) || '';
     if (redraw) {
       var block = document.querySelector('[data-ag-cad-block]');
       if (block) block.innerHTML = cadenceHtml();
@@ -5944,12 +5953,14 @@
     templateSchedule = null;
     if (!sug || !sug.cadence) return;
     var c = parseCadence(sug.cadence, true);
-    var cadence = c.kind === 'custom' ? null : composeCadence(c);
+    var zone = newScheduleZone();
+    var cadence = c.kind === 'custom' ? null : composeCadence(c, zone);
     if (!cadence) c = cadWith({ kind: 'custom' });
     templateSchedule = {
       agentId: LOCAL_DRAFT_ID,
       name: String(pre.fields.name || 'Scheduled run').slice(0, 64),
       cadence: cadence || sug.cadence,
+      timezone: cadence && zone ? zone : '',
       words: c.kind === 'custom' ? (sug.text || sug.cadence) : cadenceWords(c) + ' (your time)',
       prompt: sug.prompt || '',
       keep: true,
@@ -5977,7 +5988,7 @@
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       credentials: 'same-origin',
-      body: JSON.stringify({ name: t.name, schedule: t.cadence, prompt: t.prompt || 'Run your usual check and report what you find.', enabled: true })
+      body: JSON.stringify(Object.assign({ name: t.name, schedule: t.cadence, prompt: t.prompt || 'Run your usual check and report what you find.', enabled: true }, t.timezone ? { timezone: t.timezone } : {}))
     }).catch(function (err) {
       if (window.appToast) window.appToast({ kind: 'error', msg: 'Saved, but the suggested schedule could not be added: ' + err.message });
     });
@@ -6392,7 +6403,7 @@
     var original = { name: row.name, schedule: row.schedule, prompt: row.prompt || '', enabled: !!row.enabled };
     schedForm = {
       name: original.name, schedule: original.schedule, prompt: original.prompt, enabled: original.enabled,
-      skill: '', busy: false, editing: id, original: original, cad: null
+      skill: '', busy: false, editing: id, original: original, cad: null, tz: row.timezone || ''
     };
     return true;
   }
@@ -6570,7 +6581,7 @@
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       credentials: 'same-origin',
-      body: JSON.stringify({ name: name, schedule: cadence, prompt: prompt, enabled: !!schedForm.enabled })
+      body: JSON.stringify(Object.assign({ name: name, schedule: cadence, prompt: prompt, enabled: !!schedForm.enabled }, schedForm.tz ? { timezone: schedForm.tz } : {}))
     }).then(function (created) {
       if (gen !== schedGen) return;
       schedules.push(created);
