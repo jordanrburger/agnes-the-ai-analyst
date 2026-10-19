@@ -20,6 +20,7 @@ import logging
 import time
 from collections import Counter
 from collections.abc import Callable
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -339,6 +340,7 @@ class FacetsProcessor:
             return ProcessorResult(items_count=0, free=True)
 
         thread_id = thread_id_of(turns) or session_key
+        arrived_at = datetime.fromtimestamp(session_path.stat().st_mtime, UTC)
 
         # Chat sessions are NOT this driver's corpus, even though they share a
         # directory. `run_processor` exports recently-active chat sessions as
@@ -370,9 +372,11 @@ class FacetsProcessor:
 
         raw_user_id = kwargs.get("user_id")
         record = record_from_turns(turns, thread_id=thread_id, user_id=str(raw_user_id) if raw_user_id else None)
-        return self.analyse(record)
+        return self.analyse(record, arrived_at=arrived_at)
 
-    def analyse(self, record: ConversationRecord, *, force: bool = False) -> ProcessorResult:
+    def analyse(
+        self, record: ConversationRecord, *, force: bool = False, arrived_at: datetime | None = None
+    ) -> ProcessorResult:
         thread_id = record.thread_id
         if not record.has_conversation:
             logger.debug("facets: %s holds no conversation, skipping", thread_id)
@@ -395,6 +399,7 @@ class FacetsProcessor:
                             refs,
                             self._memory_extractor,
                             model=extractor_model(self._memory_extractor) or self._model,
+                            arrived_at=arrived_at,
                             deadline=_capture_deadline(),
                         ),
                     ),
@@ -435,6 +440,7 @@ class FacetsProcessor:
                         facets,
                         self._memory_extractor,
                         model=extractor_model(self._memory_extractor) or self._model,
+                        arrived_at=arrived_at,
                         deadline=_capture_deadline(),
                     ),
                 ),

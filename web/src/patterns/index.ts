@@ -1,4 +1,5 @@
 import './patterns.css'
+import './agents.css'
 
 export const ARCHETYPES = [
   'IndexPage',
@@ -41,7 +42,7 @@ export {
   type Period,
 } from './moment'
 export { ActorHeader, type ActorHeaderProps } from './ActorHeader'
-export { AppLink } from './AppLink'
+export { AppLink, type AppLinkProps } from './AppLink'
 export {
   BuilderLink,
   BuilderShell,
@@ -96,8 +97,10 @@ export {
   type ExclusiveFacet,
   type ExclusiveFacetOption,
   type ExclusiveFacetOptionTone,
+  relaxSuggestion,
   type Facet,
   type FacetSelection,
+  type RelaxSuggestion,
 } from './facets'
 export {
   DisplayMenu,
@@ -108,6 +111,8 @@ export {
 } from './DisplayMenu'
 export { ViewTabs, type ViewPlace, type ViewTab, type ViewTabsProps } from './ViewTabs'
 export { ToolbarButton, type ToolbarButtonProps } from './ToolbarButton'
+export { IconButton, InfoTip, type IconButtonProps } from './IconButton'
+export { DialogShell, type DialogShellProps } from './DialogShell'
 export {
   PageSkeleton,
   SkeletonBlock,
@@ -116,7 +121,56 @@ export {
   type PageSkeletonKind,
   type PageSkeletonProps,
 } from './PageSkeleton'
-export { FactList, type Fact, type FactListProps } from './FactList'
+export {
+  FactList,
+  type Fact,
+  type FactEdit,
+  type FactListProps,
+  type FactMenuOption,
+} from './FactList'
+export {
+  AccessCell,
+  type AccessCellProps,
+  type AccessLevel,
+  type AccessMenuItem,
+  type AccessSize,
+} from './AccessCell'
+export {
+  SHARING_FIELD,
+  SHARING_LABEL,
+  SHARING_LABELS,
+  SHARING_LEVELS,
+  SHARING_PENDING,
+  SHARING_PENDING_HELP,
+  levelOfReach,
+  levelOfVisibility,
+  sharingLabel,
+  sharingTooltip,
+  type SharingGroups,
+  type SharingLevel,
+} from './sharing'
+export {
+  IconFlag,
+  StatusLabel,
+  TagChip,
+  TrustBadge,
+  AuthorTrust,
+  type IconFlagProps,
+  type MarkStatus,
+  type StatusLabelProps,
+  type TagChipProps,
+  type TrustLevel,
+} from './ResourceMarks'
+export {
+  TagPicker,
+  TagsEditor,
+  isValidTag,
+  matchTags,
+  normalizeTag,
+  pickerTags,
+  type TagCount,
+  type TagPickerProps,
+} from './TagsEditor'
 export { FitGuide, type FitGuideProps } from './FitGuide'
 export { FactStrip, type FactStripProps, type StripFact } from './FactStrip'
 export {
@@ -133,15 +187,46 @@ export {
   IndexBody,
   type ActionsColumn,
   type Column,
+  type CardContext,
   type IndexBodyProps,
   type IndexGroup,
   type IndexView,
+  type QuietRowActions,
+  type RowActionsProp,
   type RowSelection,
 } from './IndexBody'
+export { type IndexDisplay, type IndexGrouping, type IndexOrdering } from './indexDisplay'
+export {
+  type IndexSavedView,
+  type IndexViewPlace,
+  type IndexViewsModel,
+  type IndexViewsSaved,
+  type IndexViewTab,
+} from './indexViews'
+export { IndexLayoutContext, type IndexLayout } from './indexLayout'
+export { LoadMoreOnScroll, type LoadMoreOnScrollProps } from './LoadMoreOnScroll'
+export { DebouncedSearchInput, type DebouncedSearchInputProps } from './DebouncedSearchInput'
+export {
+  MAX_VIEW_DESCRIPTION,
+  MAX_VIEW_NAME,
+  useSavedViews,
+  useViewDrafts,
+  type SavedView,
+  type SavedViewsConfig,
+  type ViewDraft,
+  type ViewDraftsConfig,
+} from './savedViews'
+export { ViewBar, type ViewBarActions, type ViewBarEditing, type ViewBarProps } from './ViewBar'
 export {
   IndexPage,
   PrimaryActionButton,
+  type IndexAside,
+  type IndexAsideLegacy,
+  type IndexHeader,
+  type IndexMore,
+  type IndexServerSearch,
   type IndexCards,
+  type IndexPageBase,
   type IndexPageProps,
   type IndexPageSections,
   type PageAction,
@@ -221,7 +306,8 @@ export {
   type SideNavPageProps,
   type SideNavProps,
 } from './SideNavPage'
-export { StateView, type StateViewProps, type ViewState } from './StateView'
+export { OutcomeView, type OutcomeViewProps } from './OutcomeView'
+export { StateView, type StateMessage, type StateViewProps, type ViewState } from './StateView'
 export {
   DateRangeFilter,
   dayAfter,
@@ -249,6 +335,7 @@ export {
   type FlatList,
   type FlatOrdering,
 } from './sharedFlat'
+export { ResourceName, type ResourceNameProps } from './ResourceName'
 export { Timestamp, type TimestampProps } from './Timestamp'
 export {
   formatAbsolute,

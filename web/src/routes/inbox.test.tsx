@@ -16,6 +16,7 @@ import {
 import { hasOpenDialog } from '../features/notifications/openDialog'
 import { inboxTiming } from '../features/notifications/InboxPage'
 import { InboxTestProviders } from '../features/notifications/testProviders'
+import { handoff } from './__root'
 
 const PAGE = '/inbox'
 const LIST = '/api/notifications'
@@ -151,6 +152,7 @@ function mount(
     routes: [
       { path: PAGE, spa: true },
       { path: '/me/issues', spa: true, stylesheets: ['/static/css/issues.css?v=1'] },
+      { path: '/chat', spa: true },
     ],
   }
   const router = createAppRouter(bootstrap, api, createMemoryHistory({ initialEntries: [at] }))
@@ -167,7 +169,7 @@ function mount(
 
 const posts = () => calls.filter((c) => c.method === 'POST').map((c) => c.path + c.search)
 const row = (title: string) => screen.getByText(title).closest('a') as HTMLAnchorElement
-const tab = (name: RegExp) => screen.getByRole('tab', { name })
+const tab = (name: RegExp) => screen.getByRole('radio', { name })
 const rowTitles = () =>
   Array.from(document.querySelectorAll('[data-inbox-row]:not([data-backlog-row])'), (row) =>
     row.querySelector('[title]')?.getAttribute('title'),
@@ -435,6 +437,57 @@ describe('Inbox', () => {
     expect(within(region).getByRole('link', { name: /Open full page/ })).toBeInTheDocument()
   })
 
+  it('loads the page a pane link leads to in full, so its own frame and rail come with it', async () => {
+    const go = vi.spyOn(handoff, 'go').mockImplementation(() => {})
+    const report = {
+      id: 'i1',
+      number: 42,
+      title: 'Export button does nothing',
+      status: 'open',
+      created_by: '1',
+      created_by_email: 'ada@example.com',
+      external_key: null,
+      external_category: null,
+      external_error: null,
+      last_activity_at: '2026-09-20T10:00:00Z',
+      created_at: '2026-09-20T09:00:00Z',
+    }
+    handlers.set('GET /api/issues/mine', () =>
+      json({ data: [report], count: 1, categorizes: true }),
+    )
+    handlers.set('GET /api/issues/i1', () =>
+      json({
+        ...report,
+        kind: 'bug',
+        body: 'Clicking Export shows a spinner forever.',
+        source_surface: 'web',
+        page_url: null,
+        context_json: { chat_session_id: 's-77' },
+        comment_count: 0,
+        comments: [],
+        max_upload_bytes: 50_000_000,
+      }),
+    )
+    const router = mount(
+      [],
+      [
+        [
+          item('s1', 'Support replied to your report', {
+            kind: 'issue_support_reply',
+            url: '/me/issues?report=i1',
+            read_at: '2026-10-07T08:00:00Z',
+          }),
+        ],
+      ],
+      { at: `${PAGE}?tab=updates&item=s1` },
+    )
+    const region = await screen.findByRole('region', { name: 'Support replied to your report' })
+    await userEvent.click(await within(region).findByRole('link', { name: 's-77' }))
+    await waitFor(() => expect(go).toHaveBeenCalledWith('/chat?session=s-77'))
+    expect(router.state.location.pathname).toBe(PAGE)
+    go.mockRestore()
+  })
+
   it('loads the hosted page stylesheet while it is open, and marks a linked item read', async () => {
     handlers.set('POST /api/notifications/s1/read', () => json({ id: 's1', read: true }))
     mount(
@@ -580,7 +633,7 @@ describe('Inbox', () => {
       updatesUnread: 0,
     })
     await screen.findByText('First')
-    await waitFor(() => expect(tab(/Updates/)).toHaveAttribute('aria-selected', 'true'))
+    await waitFor(() => expect(tab(/Updates/)).toHaveAttribute('aria-checked', 'true'))
     await userEvent.click(await screen.findByRole('button', { name: 'Inbox actions' }))
     expect(screen.queryByRole('menuitem', { name: 'Mark all as read' })).not.toBeInTheDocument()
     expect(await screen.findByRole('menuitem', { name: 'Delete all read' })).toBeInTheDocument()
@@ -911,15 +964,15 @@ describe('Inbox', () => {
 
     it('counts unread updates', async () => {
       mount([], [[item('m1', 'First')]], { at: `${PAGE}?tab=updates` })
-      expect(await screen.findByText('2 unread')).toBeInTheDocument()
+      expect(await screen.findByText('2 unread · pick one to read it')).toBeInTheDocument()
     })
 
-    it('says you are caught up when no update is unread', async () => {
+    it('asks for a pick when no update is unread', async () => {
       mount([], [[item('m1', 'First', { read_at: '2026-10-07T08:00:00Z' })]], {
         at: `${PAGE}?tab=updates`,
         updatesUnread: 0,
       })
-      expect(await screen.findByText('Nothing new in Updates')).toBeInTheDocument()
+      expect(await screen.findByText('Pick an update to see it here')).toBeInTheDocument()
       expect(screen.queryByRole('button', { name: /need you/ })).not.toBeInTheDocument()
     })
   })
@@ -930,7 +983,7 @@ describe('Inbox', () => {
       [[item('m1', 'Old news', { read_at: read })]],
       { at: `${PAGE}?tab=updates`, updatesUnread: 0 },
     )
-    expect(await screen.findByText('Nothing new in Updates')).toBeInTheDocument()
+    expect(await screen.findByText('Pick an update to see it here')).toBeInTheDocument()
     await userEvent.click(await screen.findByRole('button', { name: '1 needs you' }))
     await waitFor(() => expect(router.state.location.search).toEqual({}))
   })
@@ -1033,6 +1086,21 @@ describe('Inbox', () => {
     synced.length = 0
     document.dispatchEvent(new Event('visibilitychange'))
     await waitFor(() => expect(synced.length).toBeGreaterThan(0))
+  })
+
+  it('on a wide screen keeps the list beside the open item, and Back is not offered', async () => {
+    const router = mount(
+      [request('r1', 'Lucie wants access', { read_at: '2026-10-07T08:00:00Z' })],
+      [[]],
+    )
+    expect(await screen.findByText('1 needs you')).toBeInTheDocument()
+    await userEvent.click(await screenFindRow('Lucie wants access'))
+    expect(await screen.findByRole('region', { name: 'Lucie wants access' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { level: 1, name: 'Inbox' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Back' })).not.toBeInTheDocument()
+    await userEvent.keyboard('{Escape}')
+    await waitFor(() => expect(router.state.location.search).toEqual({}))
+    expect(await screen.findByText('1 needs you')).toBeInTheDocument()
   })
 
   it('on a phone shows the list, then the item full screen with Back', async () => {
@@ -1149,11 +1217,6 @@ describe('Inbox status marks', () => {
     mount(
       [
         queue('q1', 'Pack A was blocked', { read_at: null }),
-        item('s1', 'Nightly digest', {
-          kind: 'agent_schedule_attention',
-          needs_you: true,
-          read_at: read,
-        }),
         item('e1', 'Q3 plan', { kind: 'artifact_expiry', needs_you: true, read_at: read }),
       ],
       [[item('h1', 'Petr wanted access', { read_at: read, resolved_at: '2026-10-06T00:00:00Z' })]],
@@ -1162,7 +1225,6 @@ describe('Inbox status marks', () => {
     await screen.findByText('Q3 plan')
     const label = (id: string) => wrap(id).querySelector('[data-status]')?.textContent
     expect(label('q1')).toBe('Blocked')
-    expect(label('s1')).toBe('Run failed')
     expect(label('e1')).toBe('Expires soon')
     await userEvent.click(tab(/Updates/))
     await screen.findByText('Petr wanted access')
@@ -1179,16 +1241,15 @@ describe('Inbox header', () => {
   it('shows the title with the actions menu right after it', async () => {
     mountUpdates()
     await screen.findByText('First')
-    const first = document.querySelector<HTMLElement>('[data-inbox-header]')!
+    const first = document.querySelector<HTMLElement>('[data-list-header]')!
     const title = within(first).getByRole('heading', { level: 1, name: 'Inbox' })
     expect(title.style.clip).toBe('')
     const actions = within(first).getByRole('button', { name: 'Inbox actions' })
     expect(title.nextElementSibling).toBe(actions)
-    expect(actions).toHaveStyle({ width: '28px', height: '28px' })
-    expect(first).toHaveStyle({ height: '44px', paddingLeft: '18px', paddingRight: '18px' })
+    expect(first).not.toHaveAttribute('data-phone')
   })
 
-  it('keeps only Filter and Display on the right, 28px and 2px apart', async () => {
+  it('keeps only Filter and Display on the right', async () => {
     mountUpdates()
     await screen.findByText('First')
     const right = document.querySelector<HTMLElement>('[data-header-actions]')!
@@ -1197,23 +1258,24 @@ describe('Inbox header', () => {
         .getAllByRole('button')
         .map((b) => b.getAttribute('aria-label')),
     ).toEqual(['Filter', 'Display'])
-    expect(right).toHaveStyle({ gap: '2px' })
-    expect(within(right).getByRole('button', { name: 'Display' })).toHaveStyle({ width: '28px' })
     expect(screen.queryByRole('button', { name: 'Mark all as read' })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Delete all read' })).not.toBeInTheDocument()
   })
 
-  it('puts the tabs in their own row, 4px apart, with 8px under them', async () => {
+  it('puts the sections in their own row, one Tab stop with arrow keys between them', async () => {
     mountUpdates()
     await screen.findByText('First')
-    const first = document.querySelector<HTMLElement>('[data-inbox-header]')!
-    const second = document.querySelector<HTMLElement>('[data-inbox-tabs]')!
+    const first = document.querySelector<HTMLElement>('[data-list-header]')!
+    const second = document.querySelector<HTMLElement>('[data-list-tabs]')!
     expect(first).not.toContainElement(second)
     expect(first.nextElementSibling).toBe(second)
-    expect(within(second).getAllByRole('tab')).toHaveLength(2)
-    expect(second).toHaveStyle({ paddingLeft: '18px', paddingBottom: '8px' })
-    expect(screen.getByRole('tablist')).toHaveStyle({ gap: '4px', whiteSpace: 'nowrap' })
-    expect(tab(/Needs you/)).toHaveStyle({ height: '28px' })
+    expect(within(second).getByRole('radiogroup', { name: 'Inbox sections' })).toBeInTheDocument()
+    expect(within(second).getAllByRole('radio')).toHaveLength(2)
+    tab(/Updates/).focus()
+    await userEvent.keyboard('{ArrowLeft}')
+    expect(tab(/Needs you/)).toHaveFocus()
+    await userEvent.keyboard(' ')
+    expect(tab(/Needs you/)).toHaveAttribute('aria-checked', 'true')
   })
 
   it('opens the menu with the actions that apply, a separator between, and keyboard access', async () => {
@@ -1237,15 +1299,6 @@ describe('Inbox header', () => {
     await screen.findByText('First')
     await userEvent.click(screen.getByRole('button', { name: 'Inbox actions' }))
     expect((await screen.findByRole('menu')).closest('[data-agnes-spa-portal]')).toBe(portal)
-  })
-
-  it('uses the same two rows on a phone, with 44px targets', async () => {
-    phoneMedia()
-    mountUpdates()
-    await screen.findByText('First')
-    expect(document.querySelector('[data-inbox-header]')).toHaveStyle({ height: '52px' })
-    expect(screen.getByRole('button', { name: 'Inbox actions' })).toHaveStyle({ width: '44px' })
-    expect(tab(/Needs you/)).toHaveStyle({ height: '36px' })
   })
 })
 
@@ -1449,19 +1502,13 @@ describe('Inbox refreshes after changes', () => {
 describe('Inbox status tooltip', () => {
   it('explains a mark in a tooltip on hover', async () => {
     mount(
-      [
-        item('s1', 'Nightly digest', {
-          kind: 'agent_schedule_attention',
-          needs_you: true,
-          read_at: read,
-        }),
-      ],
+      [item('e1', 'Q3 plan', { kind: 'artifact_expiry', needs_you: true, read_at: read })],
       [[]],
     )
-    await screen.findByText('Nightly digest')
-    fireEvent.pointerMove(wrap('s1').querySelector('[data-status]')!, { pointerType: 'mouse' })
+    await screen.findByText('Q3 plan')
+    fireEvent.pointerMove(wrap('e1').querySelector('[data-status]')!, { pointerType: 'mouse' })
     expect(await screen.findByRole('tooltip', {}, { timeout: 3000 })).toHaveTextContent(
-      'Run failed',
+      'Expires soon',
     )
   }, 15000)
 })

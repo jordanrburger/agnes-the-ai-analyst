@@ -225,3 +225,6 @@ web/storybook-static/
 
 .bench-data/
 .bench-runs/
+.eval-cache/
+
+/desktop-dist/

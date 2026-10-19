@@ -182,10 +182,11 @@ def _resolve_agent_share_requests() -> Optional[Signal]:
     if not use_pg():
         return None
     repo = share_requests_repo()
-    total = repo.count_pending_for_live_resources("agent")
+    total = sum(repo.count_pending_for_live_resources(kind) for kind in ("agent", "store_entity"))
     if not total:
         return None
-    oldest = repo.oldest_pending_at("agent")
+    stamps = [at for at in (repo.oldest_pending_at(kind) for kind in ("agent", "store_entity")) if at is not None]
+    oldest = min(stamps) if stamps else None
     # The card title already says "Agent shares to approve"; the blurb adds the
     # one fact the title can't — how long the oldest request has been waiting.
     blurb = f"Oldest waiting since {oldest.day} {oldest.strftime('%b')}." if oldest is not None else ""
@@ -227,6 +228,59 @@ def _resolve_issue_reports() -> Optional[Signal]:
         count=total,
         href="/admin/issues",
         blurb=f"issue {_plural(total, 'report is', 'reports are')} open.",
+    )
+
+
+def _waiting_count(queue_key: str) -> int:
+    from src.repositories import admin_queue_items_repo
+
+    return len(admin_queue_items_repo().waiting_ids(queue_key))
+
+
+def _resolve_semantic_findings() -> Optional[Signal]:
+    from src.corporate_memory.delivery import delivery_enabled
+    from src.semantic.effective import annotations_enabled
+
+    if not delivery_enabled() or not annotations_enabled():
+        return None
+    total = _waiting_count("semantic_findings")
+    if not total:
+        return None
+    return Signal(
+        count=total,
+        href="/admin/improvement/source-gaps",
+        blurb=f"proposed {_plural(total, 'change waits', 'changes wait')} for a decision.",
+    )
+
+
+def _resolve_semantic_reports() -> Optional[Signal]:
+    from src.repositories import use_pg
+
+    if not use_pg():
+        return None
+    total = _waiting_count("semantic_reports")
+    if not total:
+        return None
+    return Signal(
+        count=total,
+        href="/admin/semantic-layer?tab=feedback",
+        blurb=f"{_plural(total, 'answer was', 'answers were')} reported as wrong.",
+    )
+
+
+def _resolve_certification_requests() -> Optional[Signal]:
+    from app.instance_config import get_metric_governance_enabled
+    from src.repositories import use_pg
+
+    if not use_pg() or not get_metric_governance_enabled():
+        return None
+    total = _waiting_count("certification_requests")
+    if not total:
+        return None
+    return Signal(
+        count=total,
+        href="/metric-catalog/requests",
+        blurb=f"{_plural(total, 'person wants', 'people want')} a certified number.",
     )
 
 
@@ -522,6 +576,27 @@ ADMIN_SIGNALS: list[SignalSpec] = [
         zone=ZONE_NEEDS_YOU,
         severity="action",
         resolve=_resolve_issue_reports,
+    ),
+    SignalSpec(
+        key="semantic_findings",
+        title="Semantic findings",
+        zone=ZONE_NEEDS_YOU,
+        severity="action",
+        resolve=_resolve_semantic_findings,
+    ),
+    SignalSpec(
+        key="semantic_reports",
+        title="Wrong-answer reports",
+        zone=ZONE_NEEDS_YOU,
+        severity="action",
+        resolve=_resolve_semantic_reports,
+    ),
+    SignalSpec(
+        key="certification_requests",
+        title="Certification requests",
+        zone=ZONE_NEEDS_YOU,
+        severity="action",
+        resolve=_resolve_certification_requests,
     ),
     SignalSpec(
         key="ungranted_plugins",

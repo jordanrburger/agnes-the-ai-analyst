@@ -68,7 +68,7 @@ def test_index_page_head_fits_a_phone(open_page, seeded_app):
     token = seeded_app["analyst_token"]
     _collection(seeded_app["client"], token, LONG_NAME)
 
-    page = open_page("/library", PHONE, token)
+    page = open_page("/_legacy/library", PHONE, token)
     page.wait_for_selector(".lib-table")
     page.wait_for_load_state("networkidle")
 
@@ -93,7 +93,7 @@ def test_admin_card_headers_stay_left_aligned_rows_on_a_phone(open_page, seeded_
 
 
 def test_react_page_header_breaks_an_unbroken_title_on_a_phone(open_page, seeded_app):
-    page = open_page("/library", PHONE, seeded_app["analyst_token"])
+    page = open_page("/_legacy/library", PHONE, seeded_app["analyst_token"])
     page.wait_for_load_state("networkidle")
     page.evaluate(
         """(title) => {

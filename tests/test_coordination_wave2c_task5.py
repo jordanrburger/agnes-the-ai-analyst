@@ -232,19 +232,24 @@ def test_cli_auth_http_round_trip_via_kv_redis(seeded_app, redis_coordination):
     client = seeded_app["client"]
     token = seeded_app["admin_token"]
 
+    from tests._pkce import new_pkce, start_body
+
+    verifier, challenge = new_pkce()
     r = client.post(
         "/cli/auth/start",
-        json={"port": 54322, "state": "s" * 24},
+        json=start_body(challenge, port=54322),
         headers={"Authorization": f"Bearer {token}"},
     )
     assert r.status_code == 200, r.text
     q = parse_qs(urlparse(r.json()["redirect_url"]).query)
     code = q["code"][0]
 
-    first = client.post("/cli/auth/exchange", json={"code": code})
+    assert client.post("/cli/auth/exchange", json={"code": code}).status_code == 400
+
+    first = client.post("/cli/auth/exchange", json={"code": code, "code_verifier": verifier})
     assert first.status_code == 200, first.text
 
-    second = client.post("/cli/auth/exchange", json={"code": code})
+    second = client.post("/cli/auth/exchange", json={"code": code, "code_verifier": verifier})
     assert second.status_code == 400
 
 

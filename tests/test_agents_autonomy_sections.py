@@ -52,7 +52,7 @@ def module_src() -> str:
 class TestRenderedPage:
     def test_the_page_loads_the_module_and_the_config_island(self, seeded_app, monkeypatch):
         monkeypatch.delenv("AGNES_AGENT_INBOUND_TRIGGERS_ENABLED", raising=False)
-        resp = seeded_app["client"].get("/agents", headers=_auth(seeded_app["analyst_token"]))
+        resp = seeded_app["client"].get("/agents/build", headers=_auth(seeded_app["analyst_token"]))
         assert resp.status_code == 200, resp.text
         assert "js/agents_autonomy.js" in resp.text
         island = re.search(r'<script type="application/json" id="ag-autonomy-config">(.*?)</script>', resp.text)
@@ -61,7 +61,7 @@ class TestRenderedPage:
 
     def test_the_island_follows_the_inbound_trigger_flag(self, seeded_app, monkeypatch):
         monkeypatch.setenv("AGNES_AGENT_INBOUND_TRIGGERS_ENABLED", "1")
-        resp = seeded_app["client"].get("/agents", headers=_auth(seeded_app["analyst_token"]))
+        resp = seeded_app["client"].get("/agents/build", headers=_auth(seeded_app["analyst_token"]))
         island = re.search(r'id="ag-autonomy-config">(.*?)</script>', resp.text)
         assert json.loads(island.group(1)) == {"inbound_triggers_enabled": True}
 

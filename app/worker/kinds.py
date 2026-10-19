@@ -1497,6 +1497,18 @@ def _run_personal_agent_sweep(payload: dict) -> dict:
     return run_sweep_job(payload)
 
 
+def _run_agent_notify_sweep(payload: dict) -> dict:
+    from app.chat.agent_notify import run_sweep_job
+
+    return run_sweep_job(payload)
+
+
+def _run_agent_task_sweep(payload: dict) -> dict:
+    from src.agent_tasks.commands import run_sweep_job
+
+    return run_sweep_job(payload)
+
+
 def _run_personal_agent_digest(payload: dict, claim: ClaimContext) -> dict:
     from src.personal_agent.digest import run_digest_job
 
@@ -2160,6 +2172,12 @@ def _run_session_topics_fit(payload: dict) -> dict:
     return run_fit(payload)
 
 
+def _run_session_taxonomy_name(payload: dict) -> dict:
+    from app.worker.kinds_session_taxonomy import run_name
+
+    return run_name(payload)
+
+
 def _run_session_failure_issues(payload: dict) -> dict:
     from app.worker.kinds_session_failure_issues import run
 
@@ -2689,6 +2707,24 @@ def register_all_kinds() -> None:
         JobKind(
             name="personal-agent-sweep",
             handler=_run_personal_agent_sweep,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            retry_in_seconds=None,
+        )
+    )
+    register_kind(
+        JobKind(
+            name="agent-notify-sweep",
+            handler=_run_agent_notify_sweep,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            retry_in_seconds=None,
+        )
+    )
+    register_kind(
+        JobKind(
+            name="agent-task-sweep",
+            handler=_run_agent_task_sweep,
             lane=LIGHT_LANE,
             lease_seconds=_DEFAULT_LIGHT_LEASE_S,
             retry_in_seconds=None,
@@ -3245,6 +3281,15 @@ def register_all_kinds() -> None:
             # fit anyway (there is still no valid active run), and the
             # previous active run stays intact meanwhile, for an operator to
             # look at the failure.
+            retry_in_seconds=None,
+        )
+    )
+    register_kind(
+        JobKind(
+            name="session-taxonomy-name",
+            handler=_run_session_taxonomy_name,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_HEARTBEAT_PROTECTED_LEASE_S,
             retry_in_seconds=None,
         )
     )

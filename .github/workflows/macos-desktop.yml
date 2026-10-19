@@ -5,28 +5,66 @@ on:
     branches: [main, "feature/**"]
     paths:
       - "clients/macos/**"
-      - "clients/shared/vocabulary.json"
+      - "clients/shared/**"
+      - "pyproject.toml"
+      - "uv.lock"
+      - "scripts/ci/stamp_build_version.py"
       - ".github/workflows/macos-desktop.yml"
       - "cli/commands/chat.py"
+      - "cli/commands/chat_jsonl.py"
       - "cli/client.py"
+      - "cli/commands/auth.py"
+      - "cli/commands/status.py"
+      - "cli/commands/agent.py"
+      - "cli/commands/artifact.py"
+      - "cli/commands/channel.py"
+      - "cli/commands/library.py"
+      - "cli/commands/notifications.py"
+      - "cli/commands/search.py"
       - "cli/commands/marketplace.py"
       - "cli/commands/my_stack.py"
+      - "app/api/me.py"
+      - "app/auth_context.py"
       - "app/api/agent_sessions.py"
       - "app/api/agent_sse.py"
+      - "app/api/agent_conversations.py"
+      - "app/api/agent_topics.py"
+      - "app/api/notifications_inbox.py"
+      - "app/api/chat_channels.py"
+      - "app/api/artifacts*.py"
       - "app/api/marketplace.py"
       - "app/api/my_stack.py"
   pull_request:
     branches: [main]
     paths:
       - "clients/macos/**"
-      - "clients/shared/vocabulary.json"
+      - "clients/shared/**"
+      - "pyproject.toml"
+      - "uv.lock"
+      - "scripts/ci/stamp_build_version.py"
       - ".github/workflows/macos-desktop.yml"
       - "cli/commands/chat.py"
+      - "cli/commands/chat_jsonl.py"
       - "cli/client.py"
+      - "cli/commands/auth.py"
+      - "cli/commands/status.py"
+      - "cli/commands/agent.py"
+      - "cli/commands/artifact.py"
+      - "cli/commands/channel.py"
+      - "cli/commands/library.py"
+      - "cli/commands/notifications.py"
+      - "cli/commands/search.py"
       - "cli/commands/marketplace.py"
       - "cli/commands/my_stack.py"
+      - "app/api/me.py"
+      - "app/auth_context.py"
       - "app/api/agent_sessions.py"
       - "app/api/agent_sse.py"
+      - "app/api/agent_conversations.py"
+      - "app/api/agent_topics.py"
+      - "app/api/notifications_inbox.py"
+      - "app/api/chat_channels.py"
+      - "app/api/artifacts*.py"
       - "app/api/marketplace.py"
       - "app/api/my_stack.py"
   workflow_dispatch:
@@ -47,5 +85,24 @@ jobs:
       - name: Run Swift tests
         run: swift test
 
-      - name: Build local app bundle
-        run: scripts/build-app.sh
+      - name: Install uv
+        uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7 # v10.2.0
+        with:
+          version: "0.12.19"
+
+      - name: Make sure x86_64 code can run, for the bundled CLI smoke test
+        run: |
+          if ! arch -x86_64 /usr/bin/true 2>/dev/null; then
+            sudo softwareupdate --install-rosetta --agree-to-license
+          fi
+          arch -x86_64 /usr/bin/true
+
+      - name: Package the universal app the release ships, with its bundled CLI, and smoke-test it
+        env:
+          SOURCE_SHA: ${{ github.sha }}
+        run: |
+          scripts/package-app.sh \
+            --version 0.0.0 \
+            --build-id "$(date -u +%Y.%m).$GITHUB_RUN_ID" \
+            --source-sha "$SOURCE_SHA" \
+            --out "$RUNNER_TEMP/desktop-dist"

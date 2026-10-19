@@ -1,6 +1,9 @@
 from __future__ import annotations
 
+from src.corporate_memory.scope import MemoryReader
+
 import json
+from datetime import datetime
 from types import SimpleNamespace
 
 import pytest
@@ -29,7 +32,7 @@ def _session(chat_id="chat-1", *, agent_id=None, co=False):
 def _rows(chat_id="chat-1"):
     from src.repositories import memory_item_usage_repo
 
-    return [(r["kind"], r["item_id"], r["revision"]) for r in memory_item_usage_repo().list_for_thread("chat", chat_id)]
+    return [(r["kind"], r["item_id"], r["revision"]) for r in memory_item_usage_repo().list_for_thread("chat", chat_id, reader=MemoryReader.organisation())]
 
 
 def test_a_plain_session_records_its_delivered_items_once(world):
@@ -119,7 +122,7 @@ def _push(world, user_id: str, session_id: str, manifest: list[dict] | None):
 def _analyst_rows(session_id: str):
     from src.repositories import memory_item_usage_repo
 
-    rows = memory_item_usage_repo().list_for_thread("analyst", session_id)
+    rows = memory_item_usage_repo().list_for_thread("analyst", session_id, reader=MemoryReader.organisation())
     return [(r["kind"], r["item_id"], r["revision"], r["user_id"]) for r in rows]
 
 
@@ -177,3 +180,80 @@ def test_retracting_an_analyst_session_erases_its_memory_usage(world):
     assert response.status_code == 200, response.text
     assert response.json()["removed"]["memory_usage"] == 1
     assert _analyst_rows("sess-a5") == []
+
+
+def _answer(*claims: str) -> str:
+    block = "\n".join(claims)
+    return f"The CRM ID field is detail 38, per the approved note.\n\n```sources\n{block}\n```"
+
+
+def test_a_paraphrased_answer_from_the_rules_file_cites_the_item_and_records_its_use(world):
+    from app.chat.manager import ChatManager
+    from app.chat.memory_rules import record_session_memory_delivery
+    from app.chat.sources import verdict
+
+    crm = world.approve("Support tickets carry the CRM ID in detail 38.", domains=["md_finance"], title="CRM ID field")
+    world.add_user("both1")
+    record_session_memory_delivery(_session("chat-7"))
+    sources = verdict(_answer(f"memory: {crm}"), []).to_dict()
+    manager = SimpleNamespace(_repo=SimpleNamespace(get_session=lambda chat_id: _session(chat_id)))
+    live = SimpleNamespace(user_email="both1@example.com", chat_id="chat-7")
+    ChatManager._attach_record_sources(manager, live, sources)
+    assert sources["claims"] == [{"kind": "memory", "ref": crm, "verified": True, "title": "CRM ID field"}]
+    assert sorted(_rows("chat-7")) == [("delivered", crm, 1), ("retrieved", crm, 1)]
+
+
+def test_a_cited_item_or_decision_the_reader_cannot_see_is_dropped_without_its_title(world, caplog):
+    from app.chat.memory_rules import record_session_memory_delivery
+    from app.chat.record_sources import attach_record_sources
+    from app.chat.sources import verdict
+
+    crm = world.approve("Support tickets carry the CRM ID in detail 38.", domains=["md_finance"], title="CRM ID field")
+    world.add_user("both1")
+    record_session_memory_delivery(_session("chat-8"))
+    stranger = world.add_user("sales1")
+    sources = verdict(
+        _answer(f"memory: {crm}", "memory: mem_never_delivered", "decision: dec_0123456789abcdef"), []
+    ).to_dict()
+    assert attach_record_sources(sources, stranger, "chat-8") == []
+    assert sources["claims"] == []
+    assert "CRM ID field" not in json.dumps(sources)
+    assert _rows("chat-8") == [("delivered", crm, 1)]
+    owner = world.add_user("both1")
+    earlier = verdict(_answer(f"memory: {crm}"), []).to_dict()
+    assert attach_record_sources(earlier, owner, "chat-8", as_of=datetime(2000, 1, 1)) == []
+    assert earlier["claims"] == []
+    assert "resolution failed" not in caplog.text
+
+
+def test_a_cited_decision_records_its_retrieval_and_an_unverified_one_records_nothing(world):
+    from datetime import UTC, timedelta
+
+    from app.chat.manager import ChatManager
+    from app.chat.sources import verdict
+    from src.repositories import company_decision_usage_repo, company_decisions_repo
+
+    world.add_user("both1")
+    decided = datetime.now(UTC)
+    company_decisions_repo().insert(
+        {
+            "id": "dec_00aa11bb22cc33dd",
+            "title": "Travel policy",
+            "statement": "Economy class for flights under 6 hours.",
+            "domain_id": "md_finance",
+            "status": "active",
+            "decided_by_name": "Head of Finance",
+            "decided_at": decided,
+        }
+    )
+    manager = SimpleNamespace(_repo=SimpleNamespace(get_session=lambda chat_id: _session(chat_id)))
+    live = SimpleNamespace(user_email="both1@example.com", chat_id="chat-9")
+    sources = verdict(_answer("decision: dec_00aa11bb22cc33dd", "decision: dec_ffffffffffffffff"), []).to_dict()
+    ChatManager._attach_record_sources(manager, live, sources)
+    assert sources["claims"] == [
+        {"kind": "decision", "ref": "dec_00aa11bb22cc33dd", "verified": True, "title": "Travel policy"}
+    ]
+    since = decided - timedelta(minutes=1)
+    assert company_decision_usage_repo().retrieved_counts(
+        ["dec_00aa11bb22cc33dd", "dec_ffffffffffffffff"], since=since
+    ) == {"dec_00aa11bb22cc33dd": 1}

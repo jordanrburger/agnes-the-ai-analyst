@@ -381,8 +381,9 @@ def _host() -> str:
 
 
 def _host_origin() -> str:
-    host = _host()
-    return f"https://{host}" if host else ""
+    from app.instance_config import artifacts_origin
+
+    return artifacts_origin(_host())
 
 
 def _service():
@@ -2520,10 +2521,18 @@ def review_frame(request: Request, v: int | None = None, vs: str = "", ctx: Read
     )
     stream = _open_document(ctx, int(number), source="review")
     diff_tail = _embed_diff_tail(ctx, int(number), vs) if vs else None
+    forms_tail = b""
+    if ctx.artifact.get("form_responses"):
+        forms_tail = (
+            "\n"
+            + pages.live_data_script_tag(
+                str(ctx.artifact["share_id"]), "", form_responses=True, version=int(number)
+            )
+        ).encode("utf-8")
     return _document_response(
         stream,
         request=request,
-        tail=tag.encode("utf-8") + (diff_tail or b"") + _status_tail(ctx, int(number)),
+        tail=tag.encode("utf-8") + (diff_tail or b"") + _status_tail(ctx, int(number)) + forms_tail,
         frame=True,
         head=_ai_snippet(ctx, int(number)),
     )
@@ -3596,6 +3605,30 @@ def numbers(
     )
     apply_chrome_headers(response)
     response.headers["cache-control"] = "private, no-store"
+    return response
+
+
+@router.get("/p/{share_id}/actions/{action_id}", dependencies=[Depends(_require_host_scope)])
+def open_action(request: Request, action_id: str, ctx: ReaderContext = _READ) -> Response:
+    """Sends the reader to the trusted action page on the main site; the document only ever links here."""
+    from src.artifacts import actions
+
+    if not actions.enabled() or not re.fullmatch(r"[a-z][a-z0-9_-]{0,39}", action_id) or not main_origin():
+        raise ArtifactError("not_found", 404, "no such page")
+    target = f"{main_origin()}/artifacts/{quote(str(ctx.artifact['id']), safe='')}/actions/{action_id}"
+    results = [
+        (key, value)
+        for key, value in request.query_params.multi_items()
+        if re.fullmatch(r"r\.[A-Za-z_][A-Za-z0-9_]{0,31}", key) and re.fullmatch(r"[A-Za-z0-9_-]{1,64}", value)
+    ][:16]
+    served = request.query_params.get("v", "")
+    if re.fullmatch(r"\d{1,9}", served):
+        results.append(("v", served))
+    if results:
+        target += "?" + "&".join(f"{quote(key, safe='.')}={quote(value, safe='')}" for key, value in results)
+    response = RedirectResponse(target, status_code=303)
+    response.headers["cache-control"] = "private, no-store"
+    response.headers["referrer-policy"] = "no-referrer"
     return response
 
 

@@ -37,7 +37,6 @@ _FROZEN_DUCKDB_REPO_MODULES: frozenset[str] = frozenset(
     {
         "access_tokens",
         "agent_artifacts",
-        "agent_memories",
         "agent_schedules",
         "agent_webhooks",
         "agents",

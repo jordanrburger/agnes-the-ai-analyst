@@ -4,7 +4,7 @@ import { useRouteContext } from '@tanstack/react-router'
 import { useMemo, useState } from 'react'
 import { adminAgentsApi } from '../admin-agents/api'
 import { useGroupMembers } from './api'
-import { MEMBER_PEEK, SMALL_GROUP, memberView, type Member } from './reviewModel'
+import { MEMBER_PEEK, SMALL_GROUP, memberNames, memberView, type Member } from './reviewModel'
 import type { ShareRequest } from './requests'
 import { StateView } from '../../patterns/StateView'
 
@@ -87,4 +87,19 @@ export function Members({ item }: { item: ShareRequest }) {
       )}
     </div>
   )
+}
+
+export function MemberNames({
+  client,
+  groupId,
+  ownerId,
+}: {
+  client: ReturnType<typeof adminAgentsApi>
+  groupId: string | null | undefined
+  ownerId: string | null | undefined
+}) {
+  const query = useGroupMembers(client, groupId, true)
+  if (!query.data) return null
+  const names = memberNames(memberView(query.data, ownerId ?? null))
+  return names ? <span className="rd-names">{names}</span> : null
 }

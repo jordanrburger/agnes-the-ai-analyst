@@ -45,11 +45,11 @@
   flex-shrink: 0;
 }
 .cc-icon svg { width: 20px; height: 20px; display: block; }
-.cc-icon--data    { background: var(--ds-kind-data-soft);    color: var(--ds-kind-data); }
-.cc-icon--plugins { background: var(--ds-kind-plugin-soft);  color: var(--ds-kind-plugin); }
-.cc-icon--memory  { background: var(--ds-kind-memory-soft);  color: var(--ds-kind-memory); }
-.cc-icon--recipes { background: var(--ds-kind-recipe-soft);  color: var(--ds-kind-recipe); }
-.cc-icon--library { background: var(--ds-kind-library-soft); color: var(--ds-kind-library); }
+.cc-icon--data    { background: var(--ds-kind-data-soft);    color: var(--ds-kind-data-mark, var(--ds-kind-data)); }
+.cc-icon--plugins { background: var(--ds-kind-plugin-soft);  color: var(--ds-kind-plugin-mark, var(--ds-kind-plugin)); }
+.cc-icon--memory  { background: var(--ds-kind-memory-soft);  color: var(--ds-kind-memory-mark, var(--ds-kind-memory)); }
+.cc-icon--recipes { background: var(--ds-kind-recipe-soft);  color: var(--ds-kind-recipe-mark, var(--ds-kind-recipe)); }
+.cc-icon--library { background: var(--ds-kind-library-soft); color: var(--ds-kind-library-mark, var(--ds-kind-library)); }
 
 .cc-titlewrap { min-width: 0; }
 .cc-title {

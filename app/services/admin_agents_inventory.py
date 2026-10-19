@@ -26,14 +26,21 @@ Nothing here writes. The two admin actions live in `app/api/admin_agents.py`.
 from __future__ import annotations
 
 import logging
+import re
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Literal
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 logger = logging.getLogger(__name__)
 
 _PENDING_PAGE = 500
+
+
+class AdminAgentReachItem(BaseModel):
+    type: Literal["data_package", "collection", "memory_domain", "skill", "connection"]
+    name: str
+    acts_as_owner: bool = False
 
 
 class AdminAgentReach(BaseModel):
@@ -57,11 +64,13 @@ class AdminAgentReach(BaseModel):
     memory_domains: int = 0
     skills: int = 0
     connections: int = 0
+    items: list[AdminAgentReachItem] = []
 
 
 class AdminAgentShare(BaseModel):
     group_id: str | None = None
     group: str | None = None
+    is_everyone: bool = False
     requirement: str
     granted_by: str | None = None
     granted_at: str | None = None
@@ -106,6 +115,25 @@ class AdminAgentPendingShare(BaseModel):
     created_at: str | None = None
 
 
+class AdminAgentRunHealth(BaseModel):
+    """How the agent's scheduled runs have gone over the last 7 days. Counts and times only."""
+
+    state: Literal["ok", "running", "failing", "stuck"]
+    runs_7d: int = 0
+    failed_7d: int = 0
+    last_run_at: str | None = None
+    owner_notified: bool = False
+    failed: bool = False
+
+
+class AdminAgentFailure(BaseModel):
+    """The newest scheduled run that failed and is still unhandled, in plain words."""
+
+    run_id: str
+    reason: str | None = None
+    at: str | None = None
+
+
 class AdminAgentRow(BaseModel):
     id: str
     name: str
@@ -124,6 +152,18 @@ class AdminAgentRow(BaseModel):
     live_tokens: int
     tokens_known: bool
     updated_at: str | None = None
+    run_health: AdminAgentRunHealth | None = None
+    run_health_known: bool = False
+    asking: int = Field(
+        default=0,
+        description="How many of the agent's schedules have a question or approval waiting for its owner.",
+    )
+    failed: bool = Field(default=False, description="A scheduled run failed and its owner has not marked it handled.")
+    stuck: bool = Field(default=False, description="A scheduled run is still going after the stuck threshold.")
+    running: bool = Field(default=False, description="A scheduled run is going now.")
+    last_failure: AdminAgentFailure | None = Field(
+        default=None, description="Why the newest unhandled failed run failed, while `failed` is set."
+    )
 
 
 class AdminAgentsInventory(BaseModel):
@@ -194,6 +234,79 @@ def reach_of(agent: Dict[str, Any]) -> Dict[str, Any]:
     }
 
 
+_OPEN_AREA_WORDS = (
+    ("tables_mode", "data"),
+    ("plugins_mode", "skills"),
+    ("connections_mode", "connections"),
+    ("memory_mode", "memory"),
+)
+
+REACH_FACETS = {
+    "all": "Everything the owner can reach",
+    "attached": "Only what was attached",
+    "areas": "Everything in some areas",
+    "none": "Nothing attached yet",
+}
+
+
+def _plural(n: int, one: str, many: str) -> str:
+    return f"{n} {one if n == 1 else many}"
+
+
+def _list_words(parts: List[str]) -> str:
+    if len(parts) <= 1:
+        return "".join(parts)
+    return f"{', '.join(parts[:-1])} and {parts[-1]}"
+
+
+def _reach_owner(row: Dict[str, Any]) -> str:
+    name = row.get("owner_name") or ""
+    if not name:
+        return "the owner"
+    return name if row.get("owner_state") == "system" else name.split(" ")[0]
+
+
+def _attached_parts(reach: Dict[str, Any]) -> List[str]:
+    data = (reach.get("packages") or 0) + (reach.get("collections") or 0)
+    counts = (
+        (data, "data source", "data sources"),
+        (reach.get("memory_domains") or 0, "memory domain", "memory domains"),
+        (reach.get("skills") or 0, "skill", "skills"),
+        (reach.get("connections") or 0, "connection", "connections"),
+    )
+    typed = [_plural(n, one, many) for n, one, many in counts if n]
+    if typed:
+        return typed
+    total = (reach.get("knowledge") or 0) + (reach.get("plugins") or 0)
+    return [_plural(total, "item", "items")] if total else []
+
+
+def _reach_shape(row: Dict[str, Any]) -> tuple[str, List[str], List[str]]:
+    reach = row.get("reach") or {}
+    open_areas = [word for mode, word in _OPEN_AREA_WORDS if reach.get(mode) == "all"]
+    attached = _attached_parts(reach)
+    if reach.get("kind") == "all":
+        return "all", open_areas, attached
+    if attached:
+        return "attached", open_areas, attached
+    return ("areas" if open_areas else "none"), open_areas, attached
+
+
+def reach_words(row: Dict[str, Any]) -> Dict[str, str | None]:
+    owner = _reach_owner(row)
+    branch, open_areas, attached = _reach_shape(row)
+    areas = f"{owner} can reach in {_list_words(open_areas)}" if open_areas else ""
+    facet = REACH_FACETS[branch]
+    if branch == "all":
+        return {"text": f"Everything {owner} can reach", "extra": None, "facet": facet}
+    if branch == "attached":
+        extra = f"Plus everything {areas}" if areas else None
+        return {"text": f"Only what {owner} attached: {', '.join(attached)}", "extra": extra, "facet": facet}
+    if branch == "areas":
+        return {"text": f"Everything {areas}, nothing else", "extra": None, "facet": facet}
+    return {"text": "Nothing attached yet", "extra": None, "facet": facet}
+
+
 def _attachment_name_lookup() -> Dict[str, Dict[str, str]]:
     """``{kind: {id: display name}}`` for what owners attach to agents
     (``knowledge`` is the union of ``package``, ``domain`` and ``collection``).
@@ -223,10 +336,39 @@ def _attachment_name_lookup() -> Dict[str, Dict[str, str]]:
     return out
 
 
+def _owner_sign_ins(agent_ids: List[str]) -> Dict[str, set[str]]:
+    from app.api.mcp_policy import uses_personal_login
+    from src.repositories import RequiresPostgresBackend, agent_connection_sign_ins_repo, mcp_sources_repo
+
+    try:
+        modes = agent_connection_sign_ins_repo().modes_for_agents(agent_ids)
+        personal = {str(src["id"]) for src in mcp_sources_repo().list_all() or [] if uses_personal_login(src)}
+    except RequiresPostgresBackend:
+        return {}
+    except Exception:
+        logger.warning("admin agents: connection sign-ins unreadable", exc_info=True)
+        return {}
+    return {
+        agent_id: {source for source, mode in by_source.items() if mode == "owner" and source in personal}
+        for agent_id, by_source in modes.items()
+    }
+
+
+_ACRONYMS = frozenset({"ai", "api", "bi", "crm", "csv", "kpi", "mrr", "pdf", "sql", "ui", "url"})
+_SLUG = re.compile(r"^[a-z0-9]+(?:[-_][a-z0-9]+)+$")
+
+
+def friendly_name(name: str) -> str:
+    if not _SLUG.match(name):
+        return name
+    words = re.split(r"[-_]+", name)
+    return " ".join(
+        w.upper() if w in _ACRONYMS else w[:1].upper() + w[1:] if i == 0 else w for i, w in enumerate(words)
+    )
+
+
 def _plugin_label(item_id: str) -> str:
-    """A plugin scope id is ``<marketplace>/<plugin>``; the plugin part is the
-    name a person recognises."""
-    return item_id.split("/", 1)[1] if "/" in item_id else item_id
+    return friendly_name(item_id.split("/", 1)[1] if "/" in item_id else item_id)
 
 
 def _attach_member_counts(
@@ -326,6 +468,31 @@ def _attach_share_summaries(
                 fallback(agent, req)
 
 
+def _last_failures(agent_ids: list[str]) -> dict[str, dict[str, Any]]:
+    from app.chat.agent_run_cards import plain_error
+    from src.repositories import agent_runs_repo
+
+    out: dict[str, dict[str, Any]] = {}
+    for agent_id in agent_ids:
+        try:
+            runs = agent_runs_repo().list_for_agent(agent_id, trigger_kind="schedule", limit=10)
+        except Exception:
+            logger.exception("admin agents: last failure of %s could not be read", agent_id)
+            continue
+        run = next(
+            (r for r in runs if r.get("status") in ("failed", "error") and r.get("acknowledged_at") is None), None
+        )
+        if run is None:
+            continue
+        plain = plain_error(run.get("error_message") or run.get("attention_reason"), run.get("error_code"))
+        out[agent_id] = {
+            "run_id": str(run["id"]),
+            "reason": plain["text"] if plain else None,
+            "at": _iso(run.get("finished_at") or run.get("started_at")),
+        }
+    return out
+
+
 def build_inventory() -> Dict[str, Any]:
     """Rows for `/admin/agents`, plus the aggregates its strip and facets read.
 
@@ -361,6 +528,9 @@ def build_inventory() -> Dict[str, Any]:
     grants_known = True
     try:
         groups = {g["id"]: g.get("name") or g["id"] for g in user_groups_repo().list_all() or []}
+        from src.grant_scopes import carrier_group_id
+
+        everyone_carrier = carrier_group_id()
         for g in resource_grants_repo().list_all(resource_type="agent") or []:
             # Admin writers store their id, the Access page stores their email.
             assigner = (
@@ -372,6 +542,7 @@ def build_inventory() -> Dict[str, Any]:
                 {
                     "group_id": g.get("group_id"),
                     "group": groups.get(g.get("group_id"), g.get("group_id")),
+                    "is_everyone": everyone_carrier is not None and g.get("group_id") == everyone_carrier,
                     "requirement": g.get("requirement") or "available",
                     # Same name -> email chain the history timeline uses for its
                     # actor, so one admin never reads as two different people.
@@ -439,7 +610,16 @@ def build_inventory() -> Dict[str, Any]:
         live_tokens = {}
         logger.exception("admin agents: token read failed; token counts will read as unknown")
 
+    from app.services.agent_activity import RunStates, run_health_for_agents, run_states_for_owner
+
+    found_health = run_health_for_agents([str(r["id"]) for r in raw_rows])
+    run_health = found_health or {}
+    runs = RunStates()
+    for owner_id in sorted({str(r.get("owner_user_id")) for r in raw_rows if r["id"] in run_health}):
+        run_states_for_owner(owner_id, runs)
+    failures = _last_failures(sorted(runs.failed))
     attachment_names: Dict[str, Dict[str, str]] | None = None
+    owner_sign_ins: Dict[str, set[str]] | None = None
     rows: List[Dict[str, Any]] = []
     for raw in raw_rows:
         knowledge, plugins = _hydrate_builder_axes(
@@ -458,11 +638,20 @@ def build_inventory() -> Dict[str, Any]:
         connection_ids = _connection_ids(scope_by_agent.get(raw["id"], []))
         reach = reach_of({**raw, "knowledge": knowledge, "plugins": plugins, "connections": connection_ids})
         reach.update(
-            knowledge_names=[], plugin_names=[], packages=0, collections=0, memory_domains=0, skills=0, connections=0
+            knowledge_names=[],
+            plugin_names=[],
+            packages=0,
+            collections=0,
+            memory_domains=0,
+            skills=0,
+            connections=0,
+            items=[],
         )
         if knowledge or plugins or connection_ids:
             if attachment_names is None:
                 attachment_names = _attachment_name_lookup()
+            if owner_sign_ins is None and connection_ids:
+                owner_sign_ins = _owner_sign_ins([str(r["id"]) for r in raw_rows])
             reach["packages"] = sum(1 for k in knowledge if str(k) in attachment_names["package"])
             reach["collections"] = sum(1 for k in knowledge if str(k) in attachment_names["collection"])
             reach["memory_domains"] = sum(1 for k in knowledge if str(k) in attachment_names["domain"])
@@ -472,6 +661,24 @@ def build_inventory() -> Dict[str, Any]:
             reach["plugin_names"] = [_plugin_label(str(p)) for p in plugins] + [
                 attachment_names["connection"].get(c, c) for c in connection_ids
             ]
+            knowledge_kinds = (("package", "data_package"), ("collection", "collection"), ("domain", "memory_domain"))
+            reach["items"] = (
+                [
+                    {"type": item_type, "name": attachment_names[kind][str(k)]}
+                    for k in knowledge
+                    for kind, item_type in knowledge_kinds
+                    if str(k) in attachment_names[kind]
+                ]
+                + [{"type": "skill", "name": _plugin_label(str(p))} for p in plugins]
+                + [
+                    {
+                        "type": "connection",
+                        "name": attachment_names["connection"].get(c, c),
+                        "acts_as_owner": c in (owner_sign_ins or {}).get(raw["id"], set()),
+                    }
+                    for c in connection_ids
+                ]
+            )
         rows.append(
             {
                 "id": raw["id"],
@@ -506,6 +713,13 @@ def build_inventory() -> Dict[str, Any]:
                 "live_tokens": live_tokens.get(raw["id"], 0),
                 "tokens_known": tokens_known,
                 "updated_at": str(raw["updated_at"]) if raw.get("updated_at") is not None else None,
+                "run_health": run_health.get(raw["id"]),
+                "run_health_known": found_health is not None,
+                "asking": runs.asking.get(raw["id"], 0),
+                "failed": raw["id"] in runs.failed,
+                "stuck": (run_health.get(raw["id"]) or {}).get("state") == "stuck",
+                "running": raw["id"] in runs.running,
+                "last_failure": failures.get(raw["id"]),
             }
         )
 
@@ -516,6 +730,9 @@ def build_inventory() -> Dict[str, Any]:
     leaver_rows = [
         r for r in rows if r["owner_state"] in ("deactivated", "missing") and (not r["is_default"] or r["live_tokens"])
     ]
+    leaver_ids = {r["id"] for r in leaver_rows}
+    rows = [r for r in rows if not r["is_default"] or r["id"] in leaver_ids]
+    rows.sort(key=lambda r: r["owner_state"] == "system")
     return {
         "rows": rows,
         "total": len(rows),

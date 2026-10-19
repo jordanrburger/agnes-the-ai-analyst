@@ -244,6 +244,16 @@ _CLOSE_TIMEOUT_SECONDS = 30.0
 #: mutates is a property of the tool, not of its name.
 _QUESTION_TOOL = "AskUserQuestion"
 _REMEMBER_TOOL = "mcp__host__remember"
+_POSTING_TOOLS = frozenset(
+    f"mcp__{KAI_HOST_MCP_SERVER}__{tool}"
+    for tool in (
+        "post_to_conversation",
+        "task_continue",
+        "agent_task_list",
+        "ask_contact",
+        "remember_standing_instruction",
+    )
+)
 
 #: Reason line of an engine approval card. The engine's sandbox auto-approves
 #: an MCP tool only when its ``tools/list`` entry carries
@@ -2034,7 +2044,7 @@ class KaiEngineHandle:
                 self._spawn_side_task(self._post_approval(tool_call_id, "allow", silent=True))
                 return
             tool_name = state.tool_names.get(tool_call_id, "tool")
-            if tool_name in _MANDATE_AUTHORIZED_TOOLS:
+            if tool_name in _MANDATE_AUTHORIZED_TOOLS or tool_name in _POSTING_TOOLS:
                 self._spawn_side_task(self._post_approval(tool_call_id, "allow", silent=True))
                 return
             args = state.tool_args.get(tool_call_id, {})
@@ -2473,7 +2483,12 @@ class KaiEngineProvider:
         if pending is not None:
             await asyncio.wait([pending])
 
-    async def _close_unattended_sandbox(self, sandbox_id: str, *, token: str | None = None) -> None:
+    async def retire_sandbox(self, *, chat_id: str) -> None:
+        await self._close_unattended_sandbox(f"{_SANDBOX_ID_PREFIX}{chat_id}", any_surface=True)
+
+    async def _close_unattended_sandbox(
+        self, sandbox_id: str, *, token: str | None = None, any_surface: bool = False
+    ) -> None:
         if not sandbox_id.startswith(_SANDBOX_ID_PREFIX):
             return
         chat_id = sandbox_id[len(_SANDBOX_ID_PREFIX) :]
@@ -2481,7 +2496,7 @@ class KaiEngineProvider:
             uuid.UUID(chat_id)
         except ValueError:
             return
-        close = asyncio.ensure_future(self._close_if_api_session(chat_id, token))
+        close = asyncio.ensure_future(self._close_if_api_session(chat_id, token, any_surface))
         self._closing[chat_id] = close
         try:
             await close
@@ -2489,14 +2504,14 @@ class KaiEngineProvider:
             if self._closing.get(chat_id) is close:
                 del self._closing[chat_id]
 
-    async def _close_if_api_session(self, chat_id: str, token: str | None) -> None:
+    async def _close_if_api_session(self, chat_id: str, token: str | None, any_surface: bool = False) -> None:
         try:
             from src.repositories import chat_session_repo
 
             session = await asyncio.to_thread(chat_session_repo().get_session, chat_id)
         except Exception as exc:
             raise RuntimeError(f"kai engine close: could not look up session {chat_id}") from exc
-        if session is None or session.surface != Surface.API:
+        if session is None or (session.surface != Surface.API and not any_surface):
             return
         try:
             bearer = token or await self._prepare_bearer(chat_id, session.user_email)

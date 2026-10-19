@@ -7,6 +7,9 @@ from typing import Any
 import sqlalchemy as sa
 from sqlalchemy.engine import Engine
 
+from src.repositories.certification_requests_pg import OPEN_PREDICATE as OPEN_CERTIFICATION_REQUEST
+from src.repositories.improvement_proposals_pg import OPEN_STATUSES
+
 
 def _actor(column: str) -> str:
     return (
@@ -17,6 +20,9 @@ def _actor(column: str) -> str:
 
 def _actor_id(column: str) -> str:
     return f"(SELECT u.id FROM users u WHERE u.id = {column} OR u.email = {column} LIMIT 1)"
+
+
+_OPEN_PROPOSAL_STATUSES = "(" + ", ".join(f"'{status}'" for status in OPEN_STATUSES) + ")"
 
 
 @dataclass(frozen=True)
@@ -37,11 +43,13 @@ def _submission_statuses() -> list[str]:
 
 _QUEUES: dict[str, _Queue] = {
     "store_submissions": _Queue(
-        source="store_submissions s LEFT JOIN users su ON su.id = s.submitter_id",
+        source="store_submissions s LEFT JOIN users su ON su.id = s.submitter_id "
+        "LEFT JOIN store_entities se ON se.id = s.entity_id",
         item_id="s.id",
         since="COALESCE(s.created_at, 'epoch'::timestamptz)",
         waiting="s.status = ANY(CAST(:statuses AS text[]))",
-        display="s.name AS name, s.version AS version, s.type AS type, s.status AS status, "
+        display="s.name AS name, NULLIF(se.title, '') AS title, s.version AS version, s.type AS type, "
+        "s.status AS status, "
         "COALESCE(NULLIF(su.name, ''), s.submitter_email, su.email) AS submitter",
         state=f"s.status AS state, {_actor('s.override_by')} AS actor, {_actor_id('s.override_by')} AS actor_id, s.reviewed_by_model AS model",
     ),
@@ -57,13 +65,18 @@ _QUEUES: dict[str, _Queue] = {
     "agent_share_requests": _Queue(
         source="share_requests r "
         "LEFT JOIN agents ag ON r.resource_type = 'agent' AND ag.id = r.resource_id "
+        "LEFT JOIN store_entities se ON r.resource_type = 'store_entity' AND se.id = r.resource_id "
         "LEFT JOIN user_groups ug ON ug.id = r.requested_group_id "
         "LEFT JOIN users ru ON ru.id = r.requested_by",
         item_id="r.id",
         since="COALESCE(r.created_at, 'epoch'::timestamptz)",
-        waiting="r.status = 'pending' AND r.resource_type = 'agent' "
-        "AND EXISTS (SELECT 1 FROM agents wa WHERE wa.id = r.resource_id AND wa.deleted_at IS NULL)",
-        display="COALESCE(ag.name, r.resource_id) AS resource_name, ug.name AS group_name, "
+        waiting="r.status = 'pending' AND ("
+        "(r.resource_type = 'agent' "
+        "AND EXISTS (SELECT 1 FROM agents wa WHERE wa.id = r.resource_id AND wa.deleted_at IS NULL)) "
+        "OR (r.resource_type = 'store_entity' AND EXISTS (SELECT 1 FROM store_entities ws "
+        "WHERE ws.id = r.resource_id AND ws.type = 'agent' AND ws.visibility_status <> 'archived')))",
+        display="COALESCE(ag.name, NULLIF(se.title, ''), se.name, r.resource_id) AS resource_name, "
+        "r.resource_type AS resource_type, ug.name AS group_name, "
         "COALESCE(NULLIF(ru.name, ''), ru.email, r.requested_by) AS requester",
         state=f"r.status AS state, {_actor('r.decided_by')} AS actor, {_actor_id('r.decided_by')} AS actor_id",
     ),
@@ -84,6 +97,34 @@ _QUEUES: dict[str, _Queue] = {
         display="i.number AS number, i.title AS title, i.external_key AS external_key, "
         "COALESCE(NULLIF(iu.name, ''), i.created_by_email, iu.email) AS reporter",
         state=f"i.status AS state, {_actor('i.resolved_by')} AS actor, {_actor_id('i.resolved_by')} AS actor_id",
+    ),
+    "semantic_findings": _Queue(
+        source="improvement_proposals p",
+        item_id="p.id",
+        since="COALESCE(p.created_at, 'epoch'::timestamptz)",
+        waiting=f"p.target_kind = 'semantic_model' AND p.status IN {_OPEN_PROPOSAL_STATUSES}",
+        display="p.payload ->> 'address' AS address, p.subject AS subject, "
+        f"COALESCE({_actor('p.created_by')}, p.created_by) AS finder",
+        state=f"p.status AS state, p.policy_decision AS policy, {_actor('p.decided_by')} AS actor, "
+        f"{_actor_id('p.decided_by')} AS actor_id",
+    ),
+    "semantic_reports": _Queue(
+        source="semantic_feedback f",
+        item_id="f.id",
+        since="COALESCE(f.created_at, 'epoch'::timestamptz)",
+        waiting="f.kind = 'issue' AND f.status <> 'resolved'",
+        display=f"f.question AS question, COALESCE({_actor('f.created_by')}, f.created_by) AS reporter",
+        state=f"f.status AS state, {_actor('f.resolved_by')} AS actor, {_actor_id('f.resolved_by')} AS actor_id",
+    ),
+    "certification_requests": _Queue(
+        source="semantic_feedback",
+        item_id="semantic_feedback.id",
+        since="COALESCE(semantic_feedback.created_at, 'epoch'::timestamptz)",
+        waiting=OPEN_CERTIFICATION_REQUEST,
+        display="semantic_feedback.question AS question, "
+        "(SELECT count(*) FROM semantic_feedback_votes v WHERE v.feedback_id = semantic_feedback.id) AS votes",
+        state="semantic_feedback.status AS state, semantic_feedback.resolution_kind AS resolution, "
+        f"{_actor('semantic_feedback.resolved_by')} AS actor, {_actor_id('semantic_feedback.resolved_by')} AS actor_id",
     ),
 }
 

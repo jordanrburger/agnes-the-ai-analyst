@@ -89,10 +89,7 @@ const RULE_LINES = [
     'A small neutral dot. A finished run with a report says this; unknown reports too.',
   ],
   ['Nothing new', 'No mark, and the row reads muted.'],
-  [
-    'Everything else',
-    'Grey: Ready, Paused, Stopped, Not published yet, Hasn’t run yet, Unavailable.',
-  ],
+  ['Everything else', 'Grey: Ready, Paused, Stopped, Draft, Hasn’t run yet, Unavailable.'],
   [
     'Never draw it yourself',
     'Use StatusMark and runStatus; a guard rejects status glyph imports outside the patterns.',

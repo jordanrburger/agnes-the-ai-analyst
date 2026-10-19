@@ -24,6 +24,8 @@ Design constraints:
 
 from __future__ import annotations
 
+from src.corporate_memory.scope import MemoryReader
+
 import ipaddress
 import json
 import logging
@@ -34,7 +36,7 @@ from dataclasses import dataclass
 from html.parser import HTMLParser
 from pathlib import Path
 from typing import Any, Final
-from urllib.parse import quote, urlsplit
+from urllib.parse import quote, urlencode, urlsplit
 
 from fastapi import APIRouter, Depends, FastAPI, HTTPException, Request
 from fastapi.concurrency import run_in_threadpool
@@ -52,6 +54,7 @@ from app.auth.dependencies import (
 )
 from app.auth.provider_registry import provider_allowed
 from app.branding import brand_spa_tokens_css, bundled_spa_theme, get_brand, is_operator_brand, spa_theme_tokens_css
+from app.chat.agent_conversations import conversations_enabled
 from app.instance_config import (
     get_agent_profiles_enabled,
     get_agnes_features_enabled,
@@ -134,6 +137,13 @@ def _artifacts_available() -> bool:
     return _artifacts_enabled() and use_pg()
 
 
+def _chat_channels_available() -> bool:
+    from src.chat_channels.config import channels_enabled
+    from src.repositories import use_pg
+
+    return channels_enabled() and use_pg()
+
+
 def _personal_agent_available(_request: Request, user: dict[str, Any] | None) -> bool:
     from src.personal_agent.audience import personal_agent_eligible
 
@@ -184,6 +194,7 @@ GUARDS: dict[str, Callable[[], bool]] = {
     "password_provider": _password_provider_allowed,
     "password_change": _password_provider_allowed,
     "data_apps": _data_apps_nav_enabled,
+    "chat_channels": _chat_channels_available,
 }
 REQUEST_GUARDS: dict[str, Callable[[Request, dict[str, Any] | None], bool]] = {
     "chat": _chat_page_available,
@@ -210,23 +221,42 @@ ACCESS: dict[str, Callable[[dict[str, Any]], bool]] = {
 CHROMES: Final = frozenset({"admin", "app", "bare"})
 
 
-def _data_apps_library_redirect(_request: Request, user: dict[str, Any] | None) -> str | None:
-    from app.instance_config import feature_enabled
-    from app.resource_types import ResourceType
-    from src.repositories import data_apps_repo, resource_grants_repo
+def _agents_builder_redirect(request: Request, _user: dict[str, Any] | None) -> str | None:
+    query = request.query_params
+    if (query.get("open") and query.get("section")) or query.get("new") or query.get("template"):
+        return "/agents/build?" + urlencode(list(query.items()))
+    return None
 
-    if user is None or not feature_enabled("data_apps", "enabled", env_var="AGNES_DATA_APPS_ENABLED", default=False):
+
+_CONNECT_RESULT_PARAMS: Final = ("connected", "connect_error", "retry")
+
+
+def _connections_when_named(request: Request) -> str | None:
+    query = request.query_params
+    if query.get("view") != "connections":
         return None
-    try:
-        grants = set(resource_grants_repo().list_resource_ids_for_user(user["id"], ResourceType.DATA_APP.value))
-    except Exception as e:
-        log.warning("/apps: could not resolve data-app grants: %s", e)
-        grants = set()
-    visible = any(
-        r.get("state") != "linked_hidden" and (r["owner_user_id"] == user["id"] or r["slug"] in grants)
-        for r in data_apps_repo().list(include_drafts=False, limit=100000)
-    )
-    return "/library?section=data_app" if visible else None
+    params: dict[str, str] = {}
+    selected = query.get("sel") or ""
+    if selected.startswith("mcp_source:"):
+        params["source"] = selected.removeprefix("mcp_source:")
+    params.update({key: query[key] for key in _CONNECT_RESULT_PARAMS if query.get(key)})
+    return "/me/connections" + (f"?{urlencode(params)}" if params else "")
+
+
+def _library_named_redirect(request: Request, _user: dict[str, Any] | None) -> str | None:
+    from app.instance_config import get_named_browse_destinations_enabled
+    from app.web.router import _agent_template_redirect, _library_redirect_when_named
+
+    template = _agent_template_redirect(request)
+    if template is not None:
+        return template.headers["location"]
+    if not get_named_browse_destinations_enabled():
+        return None
+    connections = _connections_when_named(request)
+    if connections is not None:
+        return connections
+    redirect = _library_redirect_when_named(request)
+    return redirect.headers["location"] if redirect is not None else None
 
 
 def _local_dev_login_redirect(_request: Request, _user: dict[str, Any] | None) -> str | None:
@@ -270,9 +300,10 @@ REDIRECTS: dict[str, Callable[[Request, dict[str, Any] | None], str | None]] = {
     "login_page": _local_dev_login_redirect,
     "email_login": _email_login_redirect,
     "signed_out_login": lambda _request, user: "/login" if user is None else None,
-    "data_apps_library": _data_apps_library_redirect,
     "password_reset": _password_reset_redirect,
     "password_setup": _password_setup_redirect,
+    "agents_builder": _agents_builder_redirect,
+    "library_named": _library_named_redirect,
 }
 _SHELL_TEMPLATES: Final = {
     "admin": "spa_shell_admin.html",
@@ -392,6 +423,14 @@ def _session_transcript_exists(params: Mapping[str, str], user: dict[str, Any]) 
     return True
 
 
+def _artifact_action_exists(params: Mapping[str, str], user: dict[str, Any]) -> bool:
+    from app.artifacts.access import effective_level
+    from src.repositories import artifacts_repo
+
+    artifact = artifacts_repo().get(params["artifact_id"])
+    return artifact is not None and effective_level(user, artifact) is not None
+
+
 def _data_package_exists(package_id: str, user: dict[str, Any]) -> bool:
     from src.repositories import data_packages_repo
 
@@ -505,6 +544,15 @@ def _data_app_denied(slug: str, user: dict[str, Any]) -> str | None:
     return f"not_shared:data app:{row.get('name') or slug}"
 
 
+def _chat_channel_member(channel_id: str, user: dict[str, Any]) -> bool:
+    from src.repositories import RequiresPostgresBackend, chat_channel_repo
+
+    try:
+        return chat_channel_repo().get_member(channel_id, str(user["id"])) is not None
+    except RequiresPostgresBackend:
+        return False
+
+
 def _wallet_purchase_exists(purchase_id: str, user: dict[str, Any]) -> bool:
     from src.repositories import RequiresPostgresBackend, wallet_repo
 
@@ -608,6 +656,18 @@ def _company_decision_readable(_: str, decision_id: str, user: dict[str, Any], q
     return True
 
 
+def _decision_request_readable(request_id: str, user: dict[str, Any]) -> bool:
+    from src.company_decisions import requests
+    from src.company_decisions.errors import DecisionError
+    from src.repositories import RequiresPostgresBackend
+
+    try:
+        requests.get_request(requests.caller_for(user, person_credential=True, via="web"), request_id)
+    except (DecisionError, RequiresPostgresBackend):
+        return False
+    return True
+
+
 def _semantic_object_exists(slug: str, object_id: str, user: dict[str, Any], query: Mapping[str, str]) -> bool:
     from contextlib import contextmanager
 
@@ -625,28 +685,28 @@ def _semantic_object_exists(slug: str, object_id: str, user: dict[str, Any], que
 def _memory_proposal_exists(proposal_id: str, user: dict[str, Any]) -> bool:
     from src.repositories import improvement_proposals_repo
 
-    return improvement_proposals_repo().get(proposal_id) is not None
+    return improvement_proposals_repo().get(proposal_id, reader=MemoryReader.organisation()) is not None
 
 
 def _memory_proposal_denied(proposal_id: str, user: dict[str, Any]) -> str | None:
     from src.corporate_memory.curation import curated_domain_ids, sees_proposal
     from src.repositories import improvement_proposals_repo
 
-    row = improvement_proposals_repo().get(proposal_id)
+    row = improvement_proposals_repo().get(proposal_id, reader=MemoryReader.organisation())
     return None if row is not None and sees_proposal(curated_domain_ids(user), row) else "not_a_curator"
 
 
 def _memory_item_exists(item_id: str, user: dict[str, Any]) -> bool:
     from src.repositories import memory_items_repo
 
-    return memory_items_repo().get(item_id) is not None
+    return memory_items_repo().get(item_id, reader=MemoryReader.organisation()) is not None
 
 
 def _memory_item_denied(item_id: str, user: dict[str, Any]) -> str | None:
     from src.corporate_memory.curation import curated_domain_ids, sees_domains
     from src.repositories import memory_items_repo
 
-    row = memory_items_repo().get(item_id)
+    row = memory_items_repo().get(item_id, reader=MemoryReader.organisation())
     return None if row is not None and sees_domains(curated_domain_ids(user), row["domain_ids"]) else "not_a_curator"
 
 
@@ -681,7 +741,9 @@ ENTITIES: dict[str, EntityLookup] = {
         not_found="decision_not_found",
         splat_exists=_company_decision_readable,
     ),
+    "decision_request": EntityLookup(exists=_decision_request_readable, not_found="request_not_found"),
     "data_app": EntityLookup(exists=_data_app_exists, not_found="data_app_not_found", denied=_data_app_denied),
+    "chat_channel": EntityLookup(exists=_chat_channel_member, not_found="channel_not_found"),
     "doc_page": EntityLookup(exists=_doc_page_exists, not_found="Documentation page not found"),
     "agnes_features_page": EntityLookup(exists=_agnes_features_page_exists, not_found="Feature page not found"),
     "recipe": EntityLookup(exists=_recipe_exists, not_found="recipe_not_found"),
@@ -690,6 +752,9 @@ ENTITIES: dict[str, EntityLookup] = {
         exists=_memory_proposal_exists, not_found="proposal_not_found", denied=_memory_proposal_denied
     ),
     "memory_item": EntityLookup(exists=_memory_item_exists, not_found="item_not_found", denied=_memory_item_denied),
+    "artifact_action": EntityLookup(
+        exists=lambda value, user: False, not_found="artifact_not_found", exists_params=_artifact_action_exists
+    ),
     "session_transcript": EntityLookup(
         exists=lambda value, user: False, not_found="session_not_found", exists_params=_session_transcript_exists
     ),
@@ -1003,10 +1068,14 @@ def asset_tags(manifest: dict[str, Any] | None, dev_server: str | None = None) -
 ISLAND_ENTRIES: Final = frozenset(
     {
         "src/islands/deck-preview/main.tsx",
+        "src/islands/agent-conversation/main.tsx",
         "src/islands/share-request-review/main.tsx",
         "src/islands/share-dialog/main.tsx",
+        "src/islands/agent-avatar/main.ts",
         "src/islands/decision-panel/main.tsx",
         "src/islands/transcript-items/main.tsx",
+        "src/islands/run-cards/main.tsx",
+        "src/islands/agent-panel/main.tsx",
     }
 )
 
@@ -1089,6 +1158,8 @@ def _route_entry(route: SpaRoute, siblings: Mapping[str, list[str]]) -> dict[str
         entry["detail_back"] = _detail_back(route.detail_back, "/library", "Library")
     if route.spa and route.stylesheets:
         entry["stylesheets"] = [_static_url(sheet) for sheet in route.stylesheets]
+    if route.app_screen:
+        entry["app_screen"] = True
     return entry
 
 
@@ -1183,9 +1254,19 @@ def build_bootstrap(
         bootstrap["chat_return"] = {"href": chat_return["href"], "label": chat_return["label"]}
     if route.guard == "artifacts":
         bootstrap["artifacts"] = _artifact_settings()
+    if route.path == "/me/personal-agent" and conversations_enabled():
+        bootstrap["agent_conversations"] = True
+    if route.path == "/me/personal-agent" and _standing_instructions_enabled():
+        bootstrap["standing_instructions"] = True
     if route.guard == "password_change" and uid is not None:
         bootstrap["password"] = {"has_password": _has_password(str(uid))}
     return bootstrap
+
+
+def _standing_instructions_enabled() -> bool:
+    from src.standing_instructions import settings
+
+    return settings.enabled()
 
 
 def _has_password(user_id: str) -> bool:
@@ -1196,13 +1277,14 @@ def _has_password(user_id: str) -> bool:
 
 
 def _artifact_settings() -> dict[str, Any]:
-    from app.instance_config import artifacts_config
+    from app.instance_config import artifacts_config, artifacts_origin
 
     cfg = artifacts_config() or {}
     return {
         "public_links": cfg.get("external_access") != "deny",
         "default_visibility": "public" if cfg.get("default_visibility") == "public" else "instance",
         "host": cfg.get("host") or None,
+        "origin": artifacts_origin(str(cfg.get("host") or "")) or None,
     }
 
 
@@ -1284,11 +1366,7 @@ def render_shell(request: Request, user: dict | None, route: SpaRoute, routes: l
 
 def _make_handler(route: SpaRoute, routes: list[SpaRoute]) -> Callable[..., Any]:
     dependency = (
-        require_admin
-        if route.admin
-        else get_optional_user
-        if route.public or route.session_only
-        else get_current_user
+        require_admin if route.admin else get_optional_user if route.public or route.session_only else get_current_user
     )
     params = _PARAM_RE.findall(route.path)
     param = params[0] if params else None

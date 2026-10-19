@@ -178,6 +178,11 @@ Notes:
   so the engine used its own default, `claude-opus-4-6`.
 - Every phase resumes: `download`, `ingest`, `answer`, `judge`, `diagnose` and `report` each skip work already on
   disk.
+- A provider refusal stops the run: a workspace usage limit, an exhausted credit balance or budget, or an
+  authentication or permission refusal, from the harness's own calls or from the instance broker. The harness keeps
+  what is on disk, writes the report, prints the resume command and exits with code 4.
+- `judge` and `all` check for `nltk` before anything else and exit with the install command when it is missing.
+- An arm with an errored answer or judge verdict reports `incomplete (k of n errored)`, never an accuracy.
 - `--tier regression` runs the milestone tier instead; its time and cost are below.
 - `--arms a1,b1` runs a subset.
 - `--pool-size` sets how many notebooks are ingested in parallel (default 2).

@@ -3,7 +3,7 @@ import { InfoIcon, OctagonAlertIcon, TriangleAlertIcon, XIcon } from '@keboola/d
 import { useLayoutEffect, useRef, type ReactNode } from 'react'
 
 export type NoteAction =
-  | { label: string; href: string; onClick?: never }
+  | { label: string; href: string; target?: string; onClick?: never }
   | { label: string; onClick: () => void; href?: never }
 
 export interface NoteItem {
@@ -52,7 +52,9 @@ function FixButton({ action }: { action: NoteAction }) {
     </Button>
   ) : (
     <Button variant="outline" size="small" className="note__fix" asChild>
-      <a href={action.href}>{action.label}</a>
+      <a href={action.href} target={action.target}>
+        {action.label}
+      </a>
     </Button>
   )
 }

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from unittest.mock import MagicMock
 
 import pytest
@@ -38,3 +39,34 @@ def test_facets_table_lists_every_group(monkeypatch):
     for needle in ("3 artifacts", "draft", "security", "Alice", "Alice Bot", "board"):
         assert needle in result.output
     assert "source: server" in result.output
+
+
+LIST_PAGE = {"data": [{"id": "a1", "title": "Plan"}], "total": 7, "limit": 1, "offset": 3, "view": "mine"}
+
+
+def _capture_list(monkeypatch) -> list[dict]:
+    seen: list[dict] = []
+
+    def fake_get(path, **kw):
+        seen.append(kw.get("params") or {})
+        return _resp(200, LIST_PAGE)
+
+    monkeypatch.setattr("cli.commands.artifact.api_get", fake_get)
+    return seen
+
+
+def test_list_envelope_carries_paging_and_drops_trashed_on_request(monkeypatch):
+    seen = _capture_list(monkeypatch)
+    args = ["artifact", "list", "--view", "mine", "--limit", "1", "--offset", "3"]
+    result = CliRunner().invoke(app, [*args, "--exclude-trashed", "--envelope", "--json"])
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.output) == {**LIST_PAGE, "source": "server"}
+    assert seen[0]["include_trashed"] is False
+
+
+def test_list_json_without_envelope_stays_the_bare_array(monkeypatch):
+    seen = _capture_list(monkeypatch)
+    result = CliRunner().invoke(app, ["artifact", "list", "--json"])
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.output) == LIST_PAGE["data"]
+    assert "include_trashed" not in seen[0]
