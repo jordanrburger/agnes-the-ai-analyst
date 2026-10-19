@@ -1042,8 +1042,13 @@
       const peopleAddBtn = $("pd-people-add");
       const peopleOptions = $("pd-people-add-options");
       const peopleErrEl = $("pd-people-err");
+      const pwBlock = $("pd-access-password");
+      const pwOnBox = $("pd-access-password-on");
+      const pwField = $("pd-access-password-field");
+      const pwInput = $("pd-access-password-input");
       const initial = {
         reach: panel.dataset.reach,
+        passwordOn: pwOnBox ? pwOnBox.checked : null,
         commentsOpen: commentsOpenBox ? commentsOpenBox.checked : null,
         commentsVisible: commentsVisibleBox ? commentsVisibleBox.checked : null,
         formResponses: formResponsesBox ? formResponsesBox.checked : null,
@@ -1203,9 +1208,16 @@
           panel.querySelectorAll("[data-reach-card]").forEach(function (card) {
             card.classList.toggle("is-selected", card.dataset.reachCard === radio.value);
           });
+          if (pwBlock) pwBlock.hidden = radio.value !== "public";
           markDirty();
         });
       });
+      if (pwOnBox) pwOnBox.addEventListener("change", function () {
+        if (pwField) pwField.hidden = !pwOnBox.checked;
+        if (pwOnBox.checked && pwInput) pwInput.focus();
+        markDirty();
+      });
+      if (pwInput) pwInput.addEventListener("input", markDirty);
       [commentsOpenBox, commentsVisibleBox, formResponsesBox].forEach(function (box) { if (box) box.addEventListener("change", markDirty); });
 
       // The refusal a reader of this page can act on, in words — the codes
@@ -1422,6 +1434,13 @@
       if (saveBtn) saveBtn.addEventListener("click", async function () {
         clearErr(errEl);
         const saved = [];
+        const pwPublic = pwOnBox && currentReach() === "public";
+        const pwNew = pwInput ? pwInput.value : "";
+        if (pwPublic && pwOnBox.checked && !initial.passwordOn && !pwNew) {
+          showErr(errEl, "Enter a password, or untick Require a password.");
+          if (pwInput) pwInput.focus();
+          return;
+        }
         function fail(what, msg) {
           showErr(errEl, "Could not save " + what + ": " + msg
             + (saved.length ? " Already saved: " + saved.join(", ") + "." : ""));
@@ -1463,6 +1482,16 @@
               if (!vis.ok) { fail("who can open the link", await refusal(vis, "Request failed")); return; }
             }
             saved.push("the link");
+          }
+          if (pwPublic && pwOnBox.checked && pwNew) {
+            const pw = await putJSON(base + "/password", { password: pwNew });
+            if (!pw.ok) { fail("the password", await refusal(pw, "Request failed")); return; }
+            pwInput.value = "";
+            saved.push("the password");
+          } else if (pwPublic && !pwOnBox.checked && initial.passwordOn) {
+            const pw = await del(base + "/password");
+            if (!pw.ok) { fail("the password", await refusal(pw, "Request failed")); return; }
+            saved.push("the password");
           }
           toast("success", saved.length ? "Access saved" : "Nothing to save");
           if (saved.length) await reload();
