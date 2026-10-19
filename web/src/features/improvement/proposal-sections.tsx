@@ -94,12 +94,18 @@ export function proposalNotes(proposal: Proposal, domains: Domain[]) {
           )}
         </Note>
       )}
-      {proposal.target_kind === 'source_gap' && (
-        <Note tone="neutral">
-          A source gap found in conversation. It enters Review only when an admin promotes it, into
-          memory or the semantic layer.
-        </Note>
-      )}
+      {proposal.target_kind === 'source_gap' &&
+        (proposal.gap_kind === 'fix' ? (
+          <Note tone="neutral">
+            A fix to make, found in conversation. It is never promoted into memory: whoever it went
+            to makes the fix and dismisses it.
+          </Note>
+        ) : (
+          <Note tone="neutral">
+            A source gap found in conversation. It enters Review only when an admin promotes it,
+            into memory or the semantic layer.
+          </Note>
+        ))}
       {proposal.retargeted_from && (
         <Note tone="neutral">
           Moved over from the semantic layer. Only admins see this proposal, because its evidence

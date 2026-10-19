@@ -51325,7 +51325,7 @@
                 "type": "null"
               }
             ],
-            "description": "For a source gap: where it went."
+            "description": "For an open source gap: where it went. Absent once the gap is decided."
           },
           "scope": {
             "title": "Scope",
@@ -51593,7 +51593,7 @@
                 "type": "null"
               }
             ],
-            "description": "For a source gap: where it went."
+            "description": "For an open source gap: where it went. Absent once the gap is decided."
           },
           "scope": {
             "title": "Scope",

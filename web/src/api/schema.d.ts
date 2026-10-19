@@ -50457,7 +50457,7 @@ export interface components {
             promoted_from_source_gap: boolean;
             /** Retargeted From */
             retargeted_from?: string | null;
-            /** @description For a source gap: where it went. */
+            /** @description For an open source gap: where it went. Absent once the gap is decided. */
             routed_to?: components["schemas"]["SourceGapRouteOut"] | null;
             /** Scope */
             scope: string;
@@ -50534,7 +50534,7 @@ export interface components {
             promoted_from_source_gap: boolean;
             /** Retargeted From */
             retargeted_from?: string | null;
-            /** @description For a source gap: where it went. */
+            /** @description For an open source gap: where it went. Absent once the gap is decided. */
             routed_to?: components["schemas"]["SourceGapRouteOut"] | null;
             /** Scope */
             scope: string;

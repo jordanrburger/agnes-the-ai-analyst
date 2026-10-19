@@ -684,3 +684,40 @@ def test_a_fix_gap_names_the_metric_its_entities_name_and_only_one(store):
         for g in proposals.list(target_kind="source_gap", reader=MemoryReader.organisation())
     }
     assert metric_ids == {"Replace the targets.": "finance/churn", "Reconcile the two figures.": None}
+
+
+def test_a_fix_naming_a_modelled_metric_is_filed_while_its_knowledge_stays_with_the_semantic_layer(store):
+    import hashlib
+    from datetime import UTC, datetime
+
+    import yaml
+
+    from src.repositories import semantic_model_repo
+    from src.semantic.document_validation import SPEC_VERSION
+    from tests.test_semantic_addresses import DOC
+
+    signals, proposals, _ = store
+    text = yaml.safe_dump(DOC, sort_keys=False)
+    semantic_model_repo().upsert(
+        id="git/repo-a/retail",
+        slug="retail",
+        name="retail",
+        description=None,
+        document=text,
+        document_json=DOC,
+        spec_version=SPEC_VERSION,
+        content_hash=hashlib.sha256(text.encode()).hexdigest(),
+        source="git",
+        source_ref="repo-a",
+        status="valid",
+        validation_errors=None,
+        validated_at=datetime.now(UTC),
+    )
+    fix = {**_signal(0, kind="source_gap", statement="The revenue deck shows last year's figure."), "entities": ["revenue"]}
+    rule = {**_signal(0, kind="source_gap", statement="Revenue excludes refunds."), "entities": ["revenue"]}
+    _capture(signals, "c1", [fix])
+    _capture(signals, "c2", [rule])
+    stats = _run(Scripted({**_create("Update the revenue deck."), "statement_kind": "finding"}, _create("Revenue excludes refunds.")))
+    assert stats["held_source_gaps"] == 1
+    [gap] = proposals.list(target_kind="source_gap", reader=MemoryReader.organisation())
+    assert proposals.get(gap["id"], reader=MemoryReader.organisation())["payload"]["gap_kind"] == "fix"

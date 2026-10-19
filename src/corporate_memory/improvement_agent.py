@@ -305,8 +305,7 @@ class _Run:
             self.stats["skipped"] += 1
             return None
         if belongs_to_semantic_layer(signal, self.semantic_coverage):
-            self.stats["held_source_gaps"] += 1
-            return None
+            return self._semantic_layer_gap(signal, handled, key)
         existing = self.proposals.open_proposal_with_statement(norm, target_kind=_target_kind(signal), reader=MemoryReader.organisation())
         if (
             existing is not None
@@ -344,6 +343,20 @@ class _Run:
                 return candidate.id
             if new_users is not None:
                 reopen = self._reopening(candidate.id, new_users, deliberate)
+        decision = self._decide(signal, ranked)
+        if decision.statement_kind == STATEMENT_FINDING:
+            self._write_unless_finding(decision, signal, reopen)
+        elif decision.action == "no_change" or (decision.action == "attach" and _target_kind(signal) != TARGET_KIND_MEMORY):
+            self.stats["no_change"] += 1
+        elif decision.action == "attach" and decision.target_id:
+            if not self._attach(decision.target_id, signal):
+                self._write_unless_finding(fallback_decision(signal, "attach target closed"), signal, reopen)
+        else:
+            self._write(decision, signal, reopen)
+        handled.add(key)
+        return self._last_touched
+
+    def _decide(self, signal: dict, ranked: list[tuple[Candidate, float]]) -> Decision:
         remaining = self.deadline - time.monotonic()
         if remaining < MIN_CALL_SECONDS:
             raise _Stop
@@ -359,15 +372,14 @@ class _Run:
         except (LLMRateLimitError, LLMTimeoutError) as exc:
             raise _Stop from exc
         self.stats["signals"] += 1
+        return decision
+
+    def _semantic_layer_gap(self, signal: dict, handled: set[tuple[str, str]], key: tuple[str, str]) -> str | None:
+        decision = self._decide(signal, [])
         if decision.statement_kind == STATEMENT_FINDING:
-            self._write_unless_finding(decision, signal, reopen)
-        elif decision.action == "no_change" or (decision.action == "attach" and _target_kind(signal) != TARGET_KIND_MEMORY):
-            self.stats["no_change"] += 1
-        elif decision.action == "attach" and decision.target_id:
-            if not self._attach(decision.target_id, signal):
-                self._write_unless_finding(fallback_decision(signal, "attach target closed"), signal, reopen)
+            self._write(_fix_gap(decision, signal), signal)
         else:
-            self._write(decision, signal, reopen)
+            self.stats["held_source_gaps"] += 1
         handled.add(key)
         return self._last_touched
 

@@ -33,7 +33,12 @@ from src.repositories import (
     memory_items_repo,
     users_repo,
 )
-from src.repositories.improvement_proposals_pg import STATUS_UNVERIFIED, STATUS_VERIFIED, TARGET_KIND_SOURCE_GAP
+from src.repositories.improvement_proposals_pg import (
+    OPEN_STATUSES,
+    STATUS_UNVERIFIED,
+    STATUS_VERIFIED,
+    TARGET_KIND_SOURCE_GAP,
+)
 from src.semantic.annotation_review import TARGET_KIND as SEMANTIC_TARGET_KIND
 from src.semantic.annotation_review import AnnotationReviewError
 from src.semantic.annotation_review import volatile_counts_for
@@ -139,7 +144,9 @@ class MemoryProposalSummaryOut(BaseModel):
         description="For a source gap: fix when it describes something someone must correct in the data or documents, "
         "knowledge when it states lasting knowledge that may be promoted to memory.",
     )
-    routed_to: SourceGapRouteOut | None = Field(None, description="For a source gap: where it went.")
+    routed_to: SourceGapRouteOut | None = Field(
+        None, description="For an open source gap: where it went. Absent once the gap is decided."
+    )
 
 
 class MemoryVerificationOut(BaseModel):
@@ -419,7 +426,7 @@ def _summary(
     gap = row["target_kind"] == TARGET_KIND_SOURCE_GAP
     return {
         "gap_kind": gap_kind(payload) if gap else None,
-        "routed_to": _gap_route(payload, owners or {}, names or {}) if gap else None,
+        "routed_to": _gap_route(payload, owners or {}, names or {}) if gap and row["status"] in OPEN_STATUSES else None,
         "id": row["id"],
         "target_kind": row["target_kind"],
         "action": row["action"],
