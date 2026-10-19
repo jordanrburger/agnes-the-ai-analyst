@@ -136,7 +136,6 @@ async def run_directory_delta(connection_id: str) -> dict[str, Any]:
     stats: dict[str, Any] = {"pages": 0, "rows": 0, "marked": 0, "restarted": [], "consent_denied": []}
     failures: list[SharePointGraphError] = []
     async with access_http(settings) as http:
-        await _ensure_subscriptions(http, connection_id, stats)
         deadline = time.monotonic() + DIRECTORY_BUDGET_S
         resolver = _Resolver(http, sharepoint_memberships_repo(), tenant_id, entra_provider_type())
         reader = _Reader(http, repo, resolver, connection_id, tenant_id, deadline, stats)
@@ -157,6 +156,7 @@ async def run_directory_delta(connection_id: str) -> dict[str, Any]:
                         "sharepoint users refresh after a directory delta was not queued; the next tick queues it"
                     )
                 stats["due_at"] = due_at.isoformat()
+        await _ensure_subscriptions(http, connection_id, stats)
     if failures:
         raise failures[0]
     return stats
