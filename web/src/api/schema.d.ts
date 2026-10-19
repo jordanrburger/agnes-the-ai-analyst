@@ -8849,7 +8849,8 @@ export interface paths {
          * Connection Access Status
          * @description Document-permission status of one SharePoint connection: per drive the permission walk, ACL Sets
          *     by status, file bindings, ignored permission entries, redeemed organization links, site groups,
-         *     membership snapshots, and readiness for the `document` read model.
+         *     membership snapshots, Membership Change Tracking (`null` unless the `document` read model is on), and
+         *     readiness for the `document` read model.
          */
         get: operations["connection_access_status_api_admin_sharepoint_connections__connection_id__access_get"];
         put?: never;
@@ -8894,8 +8895,8 @@ export interface paths {
         /**
          * Check Consent
          * @description Live, read-only probes of the permissions the document model needs: Graph content read and
-         *     `/permissions` on one drive, Graph directory read of one linked user, and SharePoint REST site groups.
-         *     Nothing is stored.
+         *     `/permissions` on one drive, Graph directory read of one linked user, the Graph group and user delta
+         *     feeds Membership Change Tracking reads, and SharePoint REST site groups. Nothing is stored.
          */
         post: operations["check_consent_api_admin_sharepoint_connections__connection_id__access_consent_check_post"];
         delete?: never;
@@ -40838,6 +40839,7 @@ export interface components {
             entries: components["schemas"]["AccessEntryCounts"];
             /** Max Age Hours */
             max_age_hours: number;
+            membership_change_tracking: components["schemas"]["MembershipChangeTracking"] | null;
             /** Membership Snapshots */
             membership_snapshots: {
                 [key: string]: number;
@@ -50196,12 +50198,43 @@ export interface components {
             /** User Id */
             user_id: string;
         };
+        /** MembershipChangeTracking */
+        MembershipChangeTracking: {
+            /** Last Ok At */
+            last_ok_at: string | null;
+            /** Resources */
+            resources: components["schemas"]["MembershipTrackingResource"][];
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "live" | "off";
+        };
         /** MembershipRefreshStarted */
         MembershipRefreshStarted: {
             /** Deduped */
             deduped: boolean;
             /** Job Id */
             job_id: string | null;
+        };
+        /** MembershipTrackingResource */
+        MembershipTrackingResource: {
+            /** Consent Denied Until */
+            consent_denied_until: string | null;
+            /** Last Error */
+            last_error: string | null;
+            /** Last Ok At */
+            last_ok_at: string | null;
+            /**
+             * Resource
+             * @enum {string}
+             */
+            resource: "groups" | "users";
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "live" | "off";
         };
         /** MemoryActionRequest */
         MemoryActionRequest: {

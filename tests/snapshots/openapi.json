@@ -23655,6 +23655,16 @@
             "title": "Max Age Hours",
             "type": "integer"
           },
+          "membership_change_tracking": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MembershipChangeTracking"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "membership_snapshots": {
             "additionalProperties": {
               "type": "integer"
@@ -23706,6 +23716,7 @@
           "site_groups",
           "sites",
           "membership_snapshots",
+          "membership_change_tracking",
           "unbound_sharepoint_files",
           "not_walked_scopes",
           "readiness"
@@ -49799,6 +49810,44 @@
         "title": "MemberResponse",
         "type": "object"
       },
+      "MembershipChangeTracking": {
+        "properties": {
+          "last_ok_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Ok At"
+          },
+          "resources": {
+            "items": {
+              "$ref": "#/components/schemas/MembershipTrackingResource"
+            },
+            "title": "Resources",
+            "type": "array"
+          },
+          "state": {
+            "enum": [
+              "live",
+              "off"
+            ],
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "state",
+          "last_ok_at",
+          "resources"
+        ],
+        "title": "MembershipChangeTracking",
+        "type": "object"
+      },
       "MembershipRefreshStarted": {
         "properties": {
           "deduped": {
@@ -49822,6 +49871,70 @@
           "deduped"
         ],
         "title": "MembershipRefreshStarted",
+        "type": "object"
+      },
+      "MembershipTrackingResource": {
+        "properties": {
+          "consent_denied_until": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Consent Denied Until"
+          },
+          "last_error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Error"
+          },
+          "last_ok_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Ok At"
+          },
+          "resource": {
+            "enum": [
+              "groups",
+              "users"
+            ],
+            "title": "Resource",
+            "type": "string"
+          },
+          "state": {
+            "enum": [
+              "live",
+              "off"
+            ],
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "resource",
+          "state",
+          "last_ok_at",
+          "last_error",
+          "consent_denied_until"
+        ],
+        "title": "MembershipTrackingResource",
         "type": "object"
       },
       "MemoryActionRequest": {
@@ -116989,7 +117102,7 @@
     },
     "/api/admin/sharepoint/connections/{connection_id}/access": {
       "get": {
-        "description": "Document-permission status of one SharePoint connection: per drive the permission walk, ACL Sets\nby status, file bindings, ignored permission entries, redeemed organization links, site groups,\nmembership snapshots, and readiness for the `document` read model.",
+        "description": "Document-permission status of one SharePoint connection: per drive the permission walk, ACL Sets\nby status, file bindings, ignored permission entries, redeemed organization links, site groups,\nmembership snapshots, Membership Change Tracking (`null` unless the `document` read model is on), and\nreadiness for the `document` read model.",
         "operationId": "connection_access_status_api_admin_sharepoint_connections__connection_id__access_get",
         "parameters": [
           {
@@ -117119,7 +117232,7 @@
     },
     "/api/admin/sharepoint/connections/{connection_id}/access/consent-check": {
       "post": {
-        "description": "Live, read-only probes of the permissions the document model needs: Graph content read and\n`/permissions` on one drive, Graph directory read of one linked user, and SharePoint REST site groups.\nNothing is stored.",
+        "description": "Live, read-only probes of the permissions the document model needs: Graph content read and\n`/permissions` on one drive, Graph directory read of one linked user, the Graph group and user delta\nfeeds Membership Change Tracking reads, and SharePoint REST site groups. Nothing is stored.",
         "operationId": "check_consent_api_admin_sharepoint_connections__connection_id__access_consent_check_post",
         "parameters": [
           {

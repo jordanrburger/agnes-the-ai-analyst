@@ -84,6 +84,12 @@ def _open_questions() -> int | None:
     return memory_open_questions_repo().count_open(SIGNALS_PROMPT_VERSION, reader=MemoryReader.organisation())
 
 
+def _membership_tracking_attention() -> int | None:
+    from src.sharepoint_access.membership_tracking import connections_needing_attention
+
+    return connections_needing_attention(datetime.now(UTC))
+
+
 def _counted(one: str, many: str) -> Callable[[int], str]:
     return lambda count: f"{count} {one if count == 1 else many}"
 
@@ -103,6 +109,13 @@ ROLLED_UP_QUEUES: dict[str, RolledUpQueue] = {
         count=_open_proposals("memory"),
         title=lambda count: f"Memory review: {count} waiting",
         url="/admin/improvement",
+    ),
+    "membership_change_tracking": RolledUpQueue(
+        count=_membership_tracking_attention,
+        title=lambda count: (
+            f"Membership Change Tracking needs attention on {count} {'connection' if count == 1 else 'connections'}"
+        ),
+        url="/admin/data-sources",
     ),
 }
 ROLLED_UP_QUEUE_KEYS = frozenset(ROLLED_UP_QUEUES)
