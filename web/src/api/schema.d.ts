@@ -15429,7 +15429,10 @@ export interface paths {
          * List Agent Conversation Runs
          * @description The owner's scheduled and Run now runs of an agent that belong to one of their
          *     conversations with it: those that finished (or started, while live) inside the
-         *     conversation's window. Anyone else the agent is shared with gets an empty list.
+         *     conversation's window. Without ``session_id``: the runs the first conversation will
+         *     hold once it starts, while the caller has no conversation with the agent yet (an
+         *     empty list once they have one). Anyone else the agent is shared with gets an
+         *     empty list.
          */
         get: operations["list_agent_conversation_runs_api_chat_agents__agent_ref__runs_get"];
         put?: never;
@@ -35324,7 +35327,7 @@ export interface components {
             category?: string | null;
             /**
              * Declined For
-             * @description Groups an admin declined.
+             * @description Groups an admin declined. Empty while everyone can use it.
              */
             declined_for?: string[];
             /** Description */
@@ -35381,7 +35384,7 @@ export interface components {
             used_count: number;
             /**
              * Waiting For
-             * @description Groups whose share waits for an admin.
+             * @description Groups whose share waits for an admin. Empty while everyone can use it.
              */
             waiting_for?: string[];
         };
@@ -35396,7 +35399,7 @@ export interface components {
             category?: string | null;
             /**
              * Declined For
-             * @description Groups an admin declined.
+             * @description Groups an admin declined. Empty while everyone can use it.
              */
             declined_for?: string[];
             /** Description */
@@ -35430,7 +35433,7 @@ export interface components {
             used_count: number;
             /**
              * Waiting For
-             * @description Groups whose share waits for an admin.
+             * @description Groups whose share waits for an admin. Empty while everyone can use it.
              */
             waiting_for?: string[];
         };
@@ -54472,6 +54475,11 @@ export interface components {
              * @default false
              */
             can_cancel: boolean;
+            /**
+             * Cancel Requested
+             * @default false
+             */
+            cancel_requested: boolean;
             error?: components["schemas"]["RunCardError"] | null;
             /** Files */
             files: components["schemas"]["RunCardFile"][];
@@ -92655,8 +92663,8 @@ export interface operations {
     };
     list_agent_conversation_runs_api_chat_agents__agent_ref__runs_get: {
         parameters: {
-            query: {
-                session_id: string;
+            query?: {
+                session_id?: string | null;
             };
             header?: {
                 authorization?: string | null;

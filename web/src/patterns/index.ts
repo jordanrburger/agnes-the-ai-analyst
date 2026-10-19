@@ -317,6 +317,7 @@ export {
 export { TimeRange, type TimeRangeOption, type TimeRangeProps } from './TimeRange'
 export { StatusMark, type StatusMarkProps } from './StatusMark'
 export {
+  FINISHED_WORD,
   isMutedTone,
   RUN_FILTER_WORDS,
   runStatus,

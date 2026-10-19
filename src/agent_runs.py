@@ -408,6 +408,8 @@ def run_report(row: Mapping[str, Any]) -> tuple[str | None, str | None]:
     if kind is not None:
         return kind, headline
     derived_kind, derived_headline = report_for(row.get("status"), row.get("summary"))
+    if derived_kind == "findings":
+        derived_kind = None
     return derived_kind, headline or derived_headline
 
 
