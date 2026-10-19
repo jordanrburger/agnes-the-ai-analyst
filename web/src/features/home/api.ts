@@ -6,6 +6,7 @@ export type HomePage = components['schemas']['HomePage']
 export type HomeAgent = components['schemas']['HomeAgent']
 export type HomeStats = components['schemas']['HomeStatsResponse']
 export type StatsWindow = HomeStats['window']
+export type SetupCode = components['schemas']['SetupCodeResponse']
 export type OnboardedSource = components['schemas']['OnboardedRequest']['source']
 
 export function homeApi(api: ApiClient) {
@@ -16,8 +17,7 @@ export function homeApi(api: ApiClient) {
     setOnboarded: (onboarded: boolean, source: OnboardedSource) =>
       unwrap(api.POST('/api/me/onboarded', { body: { onboarded, source } })),
     onboardingStatus: () => unwrap(api.GET('/api/me/onboarding-status')),
-    setupCode: (): Promise<string> =>
-      unwrap(api.POST('/api/me/setup-code')).then((res) => res.code),
+    setupCode: (): Promise<SetupCode> => unwrap(api.POST('/api/me/setup-code')),
     mintLoginToken: (name: string): Promise<string> =>
       unwrap(
         api.POST('/auth/tokens', {

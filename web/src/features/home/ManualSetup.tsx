@@ -263,7 +263,8 @@ function TokenStep({ client, automode }: { client: HomeApi; automode: boolean })
         revealHint="Paste it into your terminal, not the Claude Code chat — the chat would record the token."
       />
       <span className="tw:text-xs tw:text-muted-foreground">
-        Valid 90 days · lands in your clipboard only · we never show it on screen
+        Valid 90 days · lands in your clipboard only · shown on screen only if your browser blocks
+        the clipboard and you ask for it
       </span>
       <Callout title="Why a file and not the chat?">
         Your login token stays on your own machine. Claude reads it from the file when it needs it —

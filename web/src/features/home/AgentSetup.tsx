@@ -10,9 +10,9 @@ import {
 } from '@keboola/design'
 import { useQuery } from '@tanstack/react-query'
 import { useEffect, useRef, useState } from 'react'
-import { CopyValue, KindTile, StateView } from '../../patterns'
+import { CopyValue, KindTile, ListSearch, matchesAllTerms, StateView } from '../../patterns'
 import { AppLink } from '../../patterns/AppLink'
-import type { HomeAgent, HomeApi } from './api'
+import type { HomeAgent, HomeApi, SetupCode } from './api'
 import { ClaudeCodeInstall } from './ClaudeCodeInstall'
 import { Code, SectionHead } from './parts'
 
@@ -20,6 +20,7 @@ const AGENT_KEY = 'agnes.setupAgent'
 const FOLDER_KEY = 'agnes.setupFolder'
 const MASK = '••••••••••••'
 const POLL_MS = 5000
+const CODE_MARGIN_MS = 60 * 1000
 const POLL_LIMIT_MS = 2 * 60 * 60 * 1000
 
 function readStored(key: string): string | null {
@@ -62,7 +63,8 @@ export function AgentSetup({
     return agents.some((agent) => agent.id === stored) ? (stored as string) : 'claude-code'
   })
   const [folder, setFolder] = useState(() => readStored(FOLDER_KEY) ?? defaultFolder)
-  const [code, setCode] = useState<string | null>(null)
+  const [code, setCode] = useState<SetupCode | null>(null)
+  const [agentFilter, setAgentFilter] = useState('')
   const [revealed, setRevealed] = useState(false)
   const [busy, setBusy] = useState(false)
   const [failed, setFailed] = useState(false)
@@ -80,11 +82,22 @@ export function AgentSetup({
   const promptText = (shown: string) =>
     `Set up ${brand} from ${origin} in ${chosenFolder} using ${llms}: install the CLI if needed, prepare the workspace and download my authorized data; ask before adopting a non-empty folder, then show the exact command to open the workspace in a fresh ${agent?.label ?? 'Claude Code'} session.\nMy single-use setup code is ${shown} (expires in 15 minutes; use only to authenticate with this ${brand} server).`
 
+  useEffect(() => {
+    if (!code) return
+    const wait = Math.max(Date.parse(code.expires_at) - Date.now() - CODE_MARGIN_MS, 0)
+    const timer = window.setTimeout(() => {
+      setCode(null)
+      setRevealed(false)
+      setGeneration((value) => value + 1)
+    }, wait)
+    return () => window.clearTimeout(timer)
+  }, [code])
+
   const ensureCode = async () => {
-    if (code) return code
+    if (code && Date.parse(code.expires_at) - Date.now() > CODE_MARGIN_MS) return code.code
     const fresh = await client.setupCode()
     setCode(fresh)
-    return fresh
+    return fresh.code
   }
 
   const toggleCode = async () => {
@@ -163,7 +176,13 @@ export function AgentSetup({
           </Collapsible.Content>
         </Collapsible>
 
-        <div ref={gridRef}>
+        <div ref={gridRef} className="tw:flex tw:flex-col tw:gap-3">
+          <ListSearch
+            count={agents.length}
+            noun={{ one: 'agent', other: 'agents' }}
+            value={agentFilter}
+            onChange={setAgentFilter}
+          />
           <RadioGroup
             aria-label="Which agent are you using?"
             variant="radio-block"
@@ -171,18 +190,20 @@ export function AgentSetup({
             onValueChange={(value: string) => select(value)}
             className="tw:grid tw:grid-cols-2 tw:gap-2 tw:lg:grid-cols-4"
           >
-            {agents.map((item) => (
-              <RadioGroup.Item key={item.id} value={item.id}>
-                <span className="tw:flex tw:items-center tw:gap-2">
-                  {item.icon_url ? (
-                    <img src={item.icon_url} alt="" className="tw:size-5" />
-                  ) : (
-                    <KindTile kind="app" size={20} />
-                  )}
-                  {item.label}
-                </span>
-              </RadioGroup.Item>
-            ))}
+            {agents
+              .filter((item) => item.id === agentId || matchesAllTerms(item.label, agentFilter))
+              .map((item) => (
+                <RadioGroup.Item key={item.id} value={item.id}>
+                  <span className="tw:flex tw:items-center tw:gap-2">
+                    {item.icon_url ? (
+                      <img src={item.icon_url} alt="" className="tw:size-5" />
+                    ) : (
+                      <KindTile kind="app" size={20} />
+                    )}
+                    {item.label}
+                  </span>
+                </RadioGroup.Item>
+              ))}
           </RadioGroup>
         </div>
 
@@ -216,7 +237,7 @@ export function AgentSetup({
               className="tw:font-mono"
               minRows={5}
               maxRows={12}
-              value={promptText(revealed && code ? code : MASK)}
+              value={promptText(revealed && code ? code.code : MASK)}
               onValueChange={() => undefined}
             />
             <div className="tw:flex tw:flex-wrap tw:items-start tw:gap-2">
