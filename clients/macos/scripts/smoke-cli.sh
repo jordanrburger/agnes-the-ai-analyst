@@ -18,6 +18,7 @@ fi
 if [[ -z "$expect" ]]; then
   expect="both"
 fi
+bundle_dir="$(cd "$bundle_dir" && pwd)"
 case "$expect" in
   arm64|x86_64|both|lite) ;;
   *) echo "error: --expect must be arm64, x86_64, both or lite" >&2; exit 2 ;;
