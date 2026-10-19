@@ -154,6 +154,10 @@ clientApp = softwareSystem "Client application" "Calls a named agent profile wit
     tags "Vendor"
 }
 
+iphoneApp = softwareSystem "iPhone app" "The native Agnes app for an iPhone: signs in through the browser approval with PKCE, holds its own PAT and chats with the user's agents." {
+    tags "Vendor"
+}
+
 mcpClients = softwareSystem "MCP client" "An MCP-capable tool such as Claude Desktop or Cursor connected to Agnes's MCP server with OAuth 2.1 or a PAT." {
     tags "Vendor"
 }

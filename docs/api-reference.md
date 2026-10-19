@@ -6958,6 +6958,23 @@ the `403` as "skip the `.env`", and the connector-gws skill falls back to
 its interactive setup. `POST /cli/auth/rescope-surface` applies the same
 rule.
 
+### `POST /cli/auth/start` and `POST /cli/auth/exchange` — browser sign-in
+
+`GET /cli/auth/start` is the page that asks the signed-in person to approve a
+sign-in; `POST /cli/auth/start` (browser session required) mints a 120-second
+single-use code bound to a PKCE S256 `code_challenge` and returns
+`{"redirect_url": ...}` carrying `code`, `state` and `iss`. The request names
+its destination with exactly one of `port` (the CLI's loopback listener,
+1024-65535, answered as `http://127.0.0.1:<port>/callback`) or `redirect`
+(`"ios"`, the Agnes iPhone app, answered as
+`com.keboola.agnes.ios:/auth/callback`). Both, neither or any other `redirect`
+value is `400`; the page takes the same two query parameters.
+
+`POST /cli/auth/exchange` with `{"code", "code_verifier", "name"}` trades the
+code for a 90-day personal access token and returns `{"token", "email",
+"expires_at", "token_id"}`. `token_id` is the token's id, so a client can
+revoke its own token with `DELETE /auth/tokens/{token_id}`.
+
 ### `POST /auth/tokens/telemetry` — telemetry-only token
 
 `POST /auth/tokens/telemetry` with `{"device": "<1-60 printable ASCII characters>"}`
