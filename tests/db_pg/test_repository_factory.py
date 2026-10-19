@@ -86,7 +86,6 @@ def test_factory_picks_duckdb_when_url_unset(tmp_path, monkeypatch):
 
 
 def test_factory_picks_pg_when_url_set(pg_engine, monkeypatch):
-    """AGNES_DB_URL set → Postgres-backed repos."""
     monkeypatch.setenv("AGNES_DB_URL", url_string(pg_engine))
 
     # Run alembic so the PG side has the schema
@@ -114,10 +113,7 @@ def test_factory_picks_pg_when_url_set(pg_engine, monkeypatch):
 
 
 def test_factory_audit_repo_works_on_both_backends(pg_engine, tmp_path, monkeypatch):
-    """Same factory call site, identical observable behaviour.
-
-    ``pg_engine`` empties ``public`` first, so the PG row count is this test's own.
-    """
+    """Same factory call site, identical observable behaviour."""
     import importlib
     import src.repositories
 

@@ -680,8 +680,9 @@ it at any writable directory.
 Every test that takes `pg_engine`, `pg_engine_at_head` or the `pg` leg of
 `state_backend` gets a database of its own. Each xdist worker builds
 `<worker db>_tmpl` at alembic head with the baseline seeds once, and each test
-gets `CREATE DATABASE … TEMPLATE … STRATEGY FILE_COPY` of it (or of `template1`
-when the test asked for an empty `public`), dropped `WITH (FORCE)` at teardown
+gets `CREATE DATABASE … TEMPLATE …` of it (or of `template1` when the test asked
+for an empty `public`), with `STRATEGY FILE_COPY` on Postgres 15 and later,
+dropped `WITH (FORCE)` at teardown
 (`tests/db_pg/_clone_db.py`). Commits, locks, isolation levels and separate
 connections stay real. `pg_engine_with_schema` and fixtures that take
 `_pg_url` or `_pg_engine_session` directly still share the worker database.
