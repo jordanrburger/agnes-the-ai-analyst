@@ -122,19 +122,28 @@ def _log(row: dict[str, Any], attempt: int, status: str, reason: str | None, apn
     )
 
 
+def _settle(deliveries: Any, row: dict[str, Any], status: str, **fields: Any) -> None:
+    deliveries.settle(row["id"], status, arm_generation=row["arm_generation"], **fields)
+
+
 def _retry_or_expire(
     deliveries: Any, row: dict[str, Any], now: datetime, delay_s: int, response: apns.ApnsResponse
 ) -> Deferred | dict:
     expires_at = _aware(row.get("expires_at"))
     run_after = now + timedelta(seconds=delay_s)
     if expires_at is not None and run_after >= expires_at:
-        deliveries.settle(row["id"], ledger.EXPIRED, last_status=response.status, last_reason=response.reason)
+        _settle(deliveries, row, ledger.EXPIRED, last_status=response.status, last_reason=response.reason)
         return {"status": ledger.EXPIRED}
     if row["attempts"] >= MAX_ATTEMPTS:
-        deliveries.settle(row["id"], ledger.FAILED, last_status=response.status, last_reason=response.reason)
+        _settle(deliveries, row, ledger.FAILED, last_status=response.status, last_reason=response.reason)
         return {"status": ledger.FAILED}
-    deliveries.settle(
-        row["id"], ledger.RETRY, last_status=response.status, last_reason=response.reason, apns_id=response.apns_id
+    _settle(
+        deliveries,
+        row,
+        ledger.RETRY,
+        last_status=response.status,
+        last_reason=response.reason,
+        apns_id=response.apns_id,
     )
     return Deferred(run_after=run_after)
 
@@ -146,30 +155,28 @@ def _handle_response(
 
     status = response.status
     if status == 200:
-        deliveries.settle(
-            row["id"], ledger.SENT, last_status=status, last_reason=response.reason, apns_id=response.apns_id
-        )
+        _settle(deliveries, row, ledger.SENT, last_status=status, last_reason=response.reason, apns_id=response.apns_id)
         return {"status": ledger.SENT}
     if status == 410:
         push_devices_repo().disable_binding(
             device["id"], row["binding_generation"], "apns_unregistered", invalid_since=response.timestamp
         )
-        deliveries.settle(row["id"], ledger.FAILED, last_status=status, last_reason=response.reason)
+        _settle(deliveries, row, ledger.FAILED, last_status=status, last_reason=response.reason)
         return {"status": ledger.FAILED}
     if status == 400 and response.reason in BAD_TOKEN_REASONS:
         push_devices_repo().disable_binding(device["id"], row["binding_generation"], "apns_bad_token")
-        deliveries.settle(row["id"], ledger.FAILED, last_status=status, last_reason=response.reason)
+        _settle(deliveries, row, ledger.FAILED, last_status=status, last_reason=response.reason)
         return {"status": ledger.FAILED}
     if status == 429:
         return _retry_or_expire(deliveries, row, now, RATE_LIMIT_RETRY_S, response)
     if status == 403 and response.reason in RETRYABLE_AUTH_REASONS:
         return _retry_or_expire(deliveries, row, now, RATE_LIMIT_RETRY_S, response)
     if status == 0 and response.reason and response.reason.startswith("credentials_"):
-        deliveries.settle(row["id"], ledger.UNAVAILABLE, last_status=status, last_reason=response.reason)
+        _settle(deliveries, row, ledger.UNAVAILABLE, last_status=status, last_reason=response.reason)
         return {"status": ledger.UNAVAILABLE}
     if status == 0 or status >= 500:
         return _retry_or_expire(deliveries, row, now, SERVER_RETRY_S, response)
-    deliveries.settle(row["id"], ledger.FAILED, last_status=status, last_reason=response.reason)
+    _settle(deliveries, row, ledger.FAILED, last_status=status, last_reason=response.reason)
     return {"status": ledger.FAILED}
 
 
@@ -183,26 +190,33 @@ def run_push_deliver(payload: dict) -> Deferred | dict:
         deliveries = push_deliveries_repo()
     except RequiresPostgresBackend:
         return {"status": "skipped", "reason": "requires_postgres_backend"}
+    arm_generation = int(payload.get("arm_generation") or 0)
     row = deliveries.get(delivery_id)
-    if row is None or row["status"] not in (ledger.QUEUED, ledger.RETRY):
-        return {"status": "skipped", "reason": "not_pending"}
     now = datetime.now(UTC)
+    if row is None:
+        return {"status": "skipped", "reason": "missing"}
+    if row["arm_generation"] != arm_generation:
+        return {"status": "skipped", "reason": "superseded"}
+    if not ledger.is_claimable(row["status"], row["claimed_at"], now):
+        return {"status": "skipped", "reason": "not_pending"}
     config = apns_config()
-    verdict, device, user = _preflight(row, config, now)
+    verdict, _device, user = _preflight(row, config, now)
     if verdict is not None:
-        deliveries.settle(row["id"], verdict.status, last_reason=verdict.reason)
+        _settle(deliveries, row, verdict.status, last_reason=verdict.reason)
         _log(row, row["attempts"], verdict.status, verdict.reason, None)
         return {"status": verdict.status, "reason": verdict.reason}
-    outcome, claimed = deliveries.claim_for_send(delivery_id, coalesce_seconds=COALESCE_S)
-    if outcome != ledger.CLAIMED or claimed is None:
+    outcome, claimed, locked_device = deliveries.claim_for_send(
+        delivery_id, arm_generation=arm_generation, coalesce_seconds=COALESCE_S
+    )
+    if outcome != ledger.CLAIMED or claimed is None or locked_device is None:
         return {"status": outcome}
     try:
-        return _send_claimed(deliveries, config, claimed, device, user)
+        return _send_claimed(deliveries, config, claimed, locked_device, user)
     except Exception:
         logger.exception(
             "push delivery event=%s device=%s failed unexpectedly", claimed["event_key"], claimed["device_id"]
         )
-        deliveries.settle(claimed["id"], ledger.FAILED, last_reason="internal_error")
+        _settle(deliveries, claimed, ledger.FAILED, last_reason="internal_error")
         return {"status": ledger.FAILED}
 
 
@@ -220,6 +234,7 @@ def _send_claimed(
             session_id=claimed["session_id"],
             kind=kind,
             registration_id=device["id"],
+            registration_generation=device["binding_generation"],
         ),
         collapse_id=apns.collapse_id_for("ans" if kind == KIND_ANSWER else "card", claimed["session_id"]),
         expiration=int(_aware(claimed["expires_at"]).timestamp()) if claimed.get("expires_at") else 0,

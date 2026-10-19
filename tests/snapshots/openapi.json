@@ -61222,7 +61222,7 @@
       "PushDeviceRegistration": {
         "properties": {
           "device_token": {
-            "pattern": "^[0-9a-fA-F]{32,200}$",
+            "pattern": "^[0-9a-fA-F]{64,200}$",
             "title": "Device Token",
             "type": "string"
           },

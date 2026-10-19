@@ -19,7 +19,7 @@ from cryptography.hazmat.primitives.asymmetric import ec
 
 from app.auth.jwt import create_access_token
 from app.chat.push_notify import ChatPushNotifier
-from app.chat.types import Surface
+from app.chat.types import SessionState, Surface
 from src.push import apns, presence
 from src.push.delivery import run_push_deliver
 from src.push.service import KIND_ANSWER, KIND_APPROVAL, PushIntent, enqueue
@@ -150,10 +150,21 @@ def _device(device_id: str) -> dict:
     return push_devices_repo().get(device_id)
 
 
-def _one_delivery_id() -> str:
+def _one_delivery() -> dict:
     rows = _deliveries()
     assert len(rows) == 1, rows
-    return rows[0]["id"]
+    return rows[0]
+
+
+def _run(delivery: dict):
+    return run_push_deliver({"delivery_id": delivery["id"], "arm_generation": delivery["arm_generation"]})
+
+
+def _sql(statement: str, **params) -> None:
+    from src.db_pg import get_engine
+
+    with get_engine().begin() as conn:
+        conn.execute(sa.text(statement), params)
 
 
 def test_only_a_users_own_pat_registers_a_device_and_only_the_owner_removes_it(pg_only):
@@ -178,6 +189,9 @@ def test_only_a_users_own_pat_registers_a_device_and_only_the_owner_removes_it(p
     first = _register(client, pat)
     assert first.status_code == 200, first.text
     assert _register(client, pat).json() == first.json()
+    for malformed in ("ab" * 31, "abc" + "d" * 62, "ab" * 101):
+        assert _register(client, pat, malformed).status_code == 422
+    assert _register(client, pat, TOKEN_A.upper()).json() == first.json()
     listed = client.get("/api/v1/me/push-devices", headers=_bearer(pat)).json()["devices"]
     assert [d["id"] for d in listed] == [first.json()["id"]]
     assert TOKEN_A not in json.dumps(listed)
@@ -227,7 +241,7 @@ def test_rebinding_a_token_to_another_account_bumps_the_generation_and_strands_q
     rebound = _device(device_id)
     assert rebound["binding_generation"] == 2 and rebound["user_id"] == "admin1"
 
-    result = run_push_deliver({"delivery_id": _one_delivery_id()})
+    result = _run(_one_delivery())
     assert result["status"] == "stale"
     assert apns_calls.calls == []
     assert client.get("/api/v1/me/push-devices", headers=_bearer(pat_a)).json() == {"devices": []}
@@ -249,7 +263,7 @@ def test_a_revoked_pat_disables_its_devices_and_the_send_time_check_refuses_with
     from src.repositories import access_token_repo
 
     access_token_repo().revoke(jti2)
-    result = run_push_deliver({"delivery_id": _one_delivery_id()})
+    result = _run(_one_delivery())
     assert result == {"status": "stale", "reason": "token_invalid"}
     assert apns_calls.calls == []
     assert _device(other_device)["disabled_at"] is not None
@@ -261,7 +275,7 @@ def test_request_shape_and_payload_carry_no_message_content(pg_only, store_key, 
     device_id = _register(client, pat).json()["id"]
     session = _session_for("analyst@test.com")
     assert enqueue("analyst1", PushIntent(KIND_APPROVAL, session, "appr-1", 120)) == 1
-    assert run_push_deliver({"delivery_id": _one_delivery_id()})["status"] == "sent"
+    assert _run(_one_delivery())["status"] == "sent"
 
     request = apns_calls.calls[0]
     assert request.url.host == "api.sandbox.push.apple.com"
@@ -281,6 +295,7 @@ def test_request_shape_and_payload_carry_no_message_content(pg_only, store_key, 
     assert body["aps"]["alert"]["body"] == "Needs your approval"
     assert body["aps"]["thread-id"] == session
     assert body["session_id"] == session and body["kind"] == "approval" and body["registration_id"] == device_id
+    assert body["registration_generation"] == 1
     assert set(body["aps"]["alert"]) == {"title", "body"}
 
 
@@ -294,9 +309,9 @@ def test_a_duplicate_event_sends_once_and_answers_in_one_session_coalesce(pg_onl
     assert enqueue("analyst1", PushIntent(KIND_ANSWER, session, "turn-2")) == 1
 
     first, second = _deliveries()
-    assert run_push_deliver({"delivery_id": first["id"]})["status"] == "sent"
-    assert run_push_deliver({"delivery_id": first["id"]})["status"] == "skipped"
-    assert run_push_deliver({"delivery_id": second["id"]})["status"] == "coalesced"
+    assert _run(first)["status"] == "sent"
+    assert _run(first)["status"] == "skipped"
+    assert _run(second)["status"] == "coalesced"
     assert len(apns_calls.calls) == 1
 
 
@@ -306,9 +321,9 @@ def test_concurrent_workers_on_one_delivery_send_exactly_once(pg_only, store_key
     _register(client, pat)
     session = _session_for("analyst@test.com")
     enqueue("analyst1", PushIntent(KIND_ANSWER, session, "turn-1"))
-    delivery_id = _one_delivery_id()
+    delivery = _one_delivery()
     with ThreadPoolExecutor(max_workers=6) as pool:
-        results = list(pool.map(lambda _: run_push_deliver({"delivery_id": delivery_id}), range(6)))
+        results = list(pool.map(lambda _: _run(delivery), range(6)))
     assert len(apns_calls.calls) == 1
     assert [r["status"] for r in results].count("sent") == 1
 
@@ -321,12 +336,12 @@ def test_presence_suppresses_and_a_later_departure_re_arms_a_card(pg_only, store
     intent = PushIntent(KIND_APPROVAL, session, "appr-7", 300)
     assert enqueue("analyst1", intent) == 1
     presence.mark_present(session, "Analyst@Test.com")
-    assert run_push_deliver({"delivery_id": _one_delivery_id()})["status"] == "suppressed_present"
+    assert _run(_one_delivery())["status"] == "suppressed_present"
     assert apns_calls.calls == []
 
     presence.clear_present(session, "analyst@test.com")
     assert enqueue("analyst1", intent) == 1
-    assert run_push_deliver({"delivery_id": _one_delivery_id()})["status"] == "sent"
+    assert _run(_one_delivery())["status"] == "sent"
     assert enqueue("analyst1", intent) == 0
 
 
@@ -336,8 +351,8 @@ def test_a_resolved_card_is_not_pushed(pg_only, store_key, apns_calls):
     _register(client, pat)
     session = _session_for("analyst@test.com")
     assert enqueue("analyst1", PushIntent(KIND_APPROVAL, session, "appr-3", 300)) == 1
-    presence.clear_card_pending(session, "appr-3")
-    assert run_push_deliver({"delivery_id": _one_delivery_id()})["status"] == "suppressed_resolved"
+    presence.resolve_card(session, "appr-3")
+    assert _run(_one_delivery())["status"] == "suppressed_resolved"
     assert apns_calls.calls == []
 
 
@@ -352,7 +367,7 @@ def test_a_410_disables_the_binding_only_when_newer_than_the_registration(
     enqueue("analyst1", PushIntent(KIND_ANSWER, session, "turn-1"))
     stamp = int((datetime.now(UTC) + offset).timestamp() * 1000)
     apns_calls.responses.append(httpx.Response(410, json={"reason": "Unregistered", "timestamp": stamp}))
-    assert run_push_deliver({"delivery_id": _one_delivery_id()})["status"] == "failed"
+    assert _run(_one_delivery())["status"] == "failed"
     assert (_device(device_id)["disabled_at"] is not None) is disabled
 
 
@@ -365,14 +380,14 @@ def test_a_server_error_retries_later_but_an_expired_card_is_dropped(pg_only, st
     session = _session_for("analyst@test.com")
     enqueue("analyst1", PushIntent(KIND_ANSWER, session, "turn-1"))
     apns_calls.responses.append(httpx.Response(503, json={"reason": "ServiceUnavailable"}))
-    retry = run_push_deliver({"delivery_id": _one_delivery_id()})
+    retry = _run(_one_delivery())
     assert isinstance(retry, Deferred)
     assert retry.run_after > datetime.now(UTC) + timedelta(minutes=14)
 
     enqueue("analyst1", PushIntent(KIND_APPROVAL, session, "appr-5", 60))
     card = next(d for d in _deliveries() if d["kind"] == "approval")
     apns_calls.responses.append(httpx.Response(503, json={"reason": "ServiceUnavailable"}))
-    assert run_push_deliver({"delivery_id": card["id"]}) == {"status": "expired"}
+    assert _run(card) == {"status": "expired"}
 
 
 def test_the_answered_hook_fires_for_a_completed_turn_and_not_for_cancelled_failed_or_budget_turns(
@@ -466,3 +481,141 @@ def test_push_devices_answer_a_typed_501_on_the_duckdb_backend(push_env):
         pytest.skip("covered by the Postgres tests")
     response = push_env["client"].get("/api/v1/me/push-devices", headers=_bearer(push_env["analyst_token"]))
     assert response.status_code == 501 and response.json()["error"] == "requires_postgres_backend"
+
+
+def test_a_stale_sending_row_is_resent_but_one_held_by_a_live_worker_is_not(pg_only, store_key, apns_calls):
+    client = pg_only["client"]
+    pat, _ = _mint_pat("analyst1", "analyst@test.com")
+    _register(client, pat)
+    session = _session_for("analyst@test.com")
+    enqueue("analyst1", PushIntent(KIND_ANSWER, session, "turn-1"))
+    delivery = _one_delivery()
+
+    _sql("UPDATE push_deliveries SET status = 'sending', claimed_at = :t", t=datetime.now(UTC))
+    assert _run(delivery) == {"status": "skipped", "reason": "not_pending"}
+    assert apns_calls.calls == []
+
+    _sql("UPDATE push_deliveries SET claimed_at = :t", t=datetime.now(UTC) - timedelta(minutes=10))
+    assert _run(delivery)["status"] == "sent"
+    assert len(apns_calls.calls) == 1
+
+
+def test_reopening_a_suppressed_card_gets_its_own_job_and_the_old_job_stands_down(pg_only, store_key, apns_calls):
+    client = pg_only["client"]
+    pat, _ = _mint_pat("analyst1", "analyst@test.com")
+    _register(client, pat)
+    session = _session_for("analyst@test.com")
+    intent = PushIntent(KIND_APPROVAL, session, "appr-8", 300)
+    assert enqueue("analyst1", intent) == 1
+    first_run = _one_delivery()
+    presence.mark_present(session, "analyst@test.com")
+    assert _run(first_run)["status"] == "suppressed_present"
+    presence.clear_present(session, "analyst@test.com")
+
+    assert enqueue("analyst1", intent) == 1
+    reopened = _one_delivery()
+    assert reopened["arm_generation"] == 1
+    from src.db_pg import get_engine
+
+    with get_engine().connect() as conn:
+        keys = sorted(
+            conn.execute(sa.text("SELECT idempotency_key FROM jobs WHERE kind = 'push-deliver'")).scalars().all()
+        )
+    assert keys == [f"push-deliver:{reopened['id']}:0", f"push-deliver:{reopened['id']}:1"]
+
+    assert _run(first_run) == {"status": "skipped", "reason": "superseded"}
+    assert apns_calls.calls == []
+    assert _run(reopened)["status"] == "sent"
+
+
+def test_claiming_after_a_rebind_marks_the_delivery_stale_and_sends_nothing(pg_only, store_key, apns_calls):
+    from src.repositories import push_deliveries_repo
+
+    client = pg_only["client"]
+    pat_a, _ = _mint_pat("analyst1", "analyst@test.com")
+    pat_b, _ = _mint_pat("admin1", "admin@test.com")
+    _register(client, pat_a)
+    session = _session_for("analyst@test.com")
+    enqueue("analyst1", PushIntent(KIND_ANSWER, session, "turn-1"))
+    delivery = _one_delivery()
+    _register(client, pat_b)
+
+    outcome, row, device = push_deliveries_repo().claim_for_send(delivery["id"], arm_generation=0, coalesce_seconds=30)
+    assert outcome == "stale" and device is None
+    assert _one_delivery()["status"] == "stale"
+    assert apns_calls.calls == []
+
+
+def test_a_resolved_card_cannot_be_resurrected_by_a_late_enqueue(pg_only, store_key, apns_calls):
+    client = pg_only["client"]
+    pat, _ = _mint_pat("analyst1", "analyst@test.com")
+    _register(client, pat)
+    session = _session_for("analyst@test.com")
+    presence.resolve_card(session, "appr-4")
+    assert enqueue("analyst1", PushIntent(KIND_APPROVAL, session, "appr-4", 300)) == 0
+    assert _deliveries() == []
+    assert not presence.is_card_pending(session, "appr-4")
+
+
+def test_maintenance_prunes_old_ledger_rows_and_requeues_stranded_deliveries(pg_only, store_key, apns_calls):
+    from src.push.maintenance import run_push_maintenance
+
+    client = pg_only["client"]
+    pat, _ = _mint_pat("analyst1", "analyst@test.com")
+    _register(client, pat)
+    session = _session_for("analyst@test.com")
+    enqueue("analyst1", PushIntent(KIND_ANSWER, session, "turn-old"))
+    enqueue("analyst1", PushIntent(KIND_ANSWER, session, "turn-stranded"))
+    old, stranded = _deliveries()
+    _sql(
+        "UPDATE push_deliveries SET status = 'sent', created_at = :t WHERE id = :id",
+        t=datetime(2020, 1, 1, tzinfo=UTC),
+        id=old["id"],
+    )
+    _sql("DELETE FROM jobs WHERE kind = 'push-deliver'")
+    _sql(
+        "UPDATE push_deliveries SET updated_at = :t WHERE id = :id",
+        t=datetime.now(UTC) - timedelta(minutes=5),
+        id=stranded["id"],
+    )
+
+    result = run_push_maintenance({})
+    assert result == {"status": "ok", "pruned": 1, "requeued": 1}
+    assert [d["event_key"] for d in _deliveries()] == ["answer:turn-stranded"]
+    from src.db_pg import get_engine
+
+    with get_engine().connect() as conn:
+        keys = conn.execute(sa.text("SELECT idempotency_key FROM jobs WHERE kind = 'push-deliver'")).scalars().all()
+    assert keys == [f"push-deliver:{stranded['id']}:0"]
+    assert run_push_maintenance({})["requeued"] == 0
+
+
+def test_the_presence_loop_keeps_refreshing_after_one_failed_refresh(monkeypatch):
+    notifier = ChatPushNotifier()
+    monkeypatch.setattr(presence, "PRESENCE_REFRESH_S", 0.01)
+    monkeypatch.setattr("app.chat.push_notify.apns_enabled", lambda: True)
+    real_mark = presence.mark_present
+    state = {"calls": 0, "marks": 0}
+    attached = SimpleNamespace(participant_email="analyst@test.com", sink=SimpleNamespace(supports_approvals=True))
+    live = SimpleNamespace(chat_id="chat_presence", sinks=[attached], channel_seat=False, state=SessionState.ACTIVE)
+
+    async def refreshed_after_a_failure() -> bool:
+        loop = asyncio.get_running_loop()
+        recovered = asyncio.Event()
+
+        def flaky(chat_id: str, email: str) -> None:
+            state["calls"] += 1
+            if state["calls"] == 2:
+                raise RuntimeError("store unavailable")
+            real_mark(chat_id, email)
+            state["marks"] += 1
+            if state["marks"] >= 3:
+                loop.call_soon_threadsafe(recovered.set)
+
+        monkeypatch.setattr(presence, "mark_present", flaky)
+        await notifier.sync_presence(live)
+        await asyncio.wait_for(recovered.wait(), 10)
+        return not notifier._presence_loops["chat_presence"].done()
+
+    assert asyncio.run(refreshed_after_a_failure())
+    assert presence.is_present("chat_presence", "analyst@test.com")

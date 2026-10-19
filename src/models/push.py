@@ -69,8 +69,16 @@ class PushDelivery(Base):
         DateTime(timezone=True), server_default=text("CURRENT_TIMESTAMP"), nullable=False
     )
     sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    claimed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    arm_generation: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("0"))
 
     __table_args__ = (
+        Index(
+            "ix_push_deliveries_open",
+            "status",
+            "updated_at",
+            postgresql_where=text("status IN ('queued', 'retry', 'sending')"),
+        ),
         Index("uq_push_deliveries_event_device", "event_key", "device_id", unique=True),
         Index("ix_push_deliveries_device_session_sent", "device_id", "session_id", "kind", "sent_at"),
         Index("ix_push_deliveries_created", "created_at"),

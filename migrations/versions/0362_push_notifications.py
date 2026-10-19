@@ -77,6 +77,14 @@ def upgrade() -> None:
             sa.Column("created_at", _TS, nullable=False, server_default=_now()),
             sa.Column("updated_at", _TS, nullable=False, server_default=_now()),
             sa.Column("sent_at", _TS, nullable=True),
+            sa.Column("claimed_at", _TS, nullable=True),
+            sa.Column("arm_generation", sa.Integer(), nullable=False, server_default=sa.text("0")),
+        )
+        op.create_index(
+            "ix_push_deliveries_open",
+            "push_deliveries",
+            ["status", "updated_at"],
+            postgresql_where=sa.text("status IN ('queued', 'retry', 'sending')"),
         )
         op.create_index("uq_push_deliveries_event_device", "push_deliveries", ["event_key", "device_id"], unique=True)
         op.create_index(

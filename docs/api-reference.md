@@ -8173,8 +8173,8 @@ The iPhones that receive a person's push notifications (an answer is ready, an a
 question is waiting). Postgres-only (`501 requires_postgres_backend` on
 DuckDB); errors are `{"error": ...}`.
 
-`PUT /api/v1/me/push-devices` with `{"device_token": "<hex, 32 to 200
-characters>", "environment": "sandbox" | "production"}` → `200 {id}`. Needs the
+`PUT /api/v1/me/push-devices` with `{"device_token": "<hex, 64 to 200
+characters, an even number>", "environment": "sandbox" | "production"}` → `200 {id}`. Needs the
 signed-in person's own personal access token: a browser session, an agent PAT,
 the scheduler token and a chat-session credential answer `403 user_pat_required`.
 The caller and the registering token are taken from the credential, the bundle ID
@@ -8193,7 +8193,7 @@ created_at, last_seen_at}]}`, the caller's active devices; never a device token.
 answers `404 push_device_not_found`.
 
 An alert carries the agent's name and one of "Answered", "Needs your approval",
-"Needs your answer", plus `session_id`, `kind` and `registration_id` for the app;
+"Needs your answer", plus `session_id`, `kind`, `registration_id` and `registration_generation` for the app;
 never message content. Audit actions `push.device.register` (environment, whether
 it rebound, binding generation) and `push.device.remove`. CLI: `agnes push-devices
 list|remove`. Deliberately not MCP-exposed.

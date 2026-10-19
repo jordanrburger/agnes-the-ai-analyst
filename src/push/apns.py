@@ -57,7 +57,16 @@ class ApnsCredentialsError(Exception):
     pass
 
 
-def build_payload(*, title: str, body: str, thread_id: str, session_id: str, kind: str, registration_id: str) -> dict:
+def build_payload(
+    *,
+    title: str,
+    body: str,
+    thread_id: str,
+    session_id: str,
+    kind: str,
+    registration_id: str,
+    registration_generation: int,
+) -> dict:
     clipped = " ".join(title.split())[:TITLE_MAX] or "Agnes"
     return {
         "aps": {
@@ -68,6 +77,7 @@ def build_payload(*, title: str, body: str, thread_id: str, session_id: str, kin
         "session_id": session_id,
         "kind": kind,
         "registration_id": registration_id,
+        "registration_generation": registration_generation,
     }
 
 

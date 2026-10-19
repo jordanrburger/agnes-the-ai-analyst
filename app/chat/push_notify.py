@@ -99,7 +99,7 @@ class ChatPushNotifier:
         request_id = frame.get("request_id")
         if frame.get("type") not in RESOLVED_FRAME_TYPES or not request_id or not apns_enabled():
             return
-        self._spawn(asyncio.to_thread(presence.clear_card_pending, live.chat_id, str(request_id)))
+        self._spawn(asyncio.to_thread(presence.resolve_card, live.chat_id, str(request_id)))
 
     async def sync_presence(self, live: LiveSession) -> None:
         if getattr(live, "channel_seat", False) or not apns_enabled():
@@ -123,24 +123,30 @@ class ChatPushNotifier:
 
     async def _presence_loop(self, live: LiveSession) -> None:
         chat_id = live.chat_id
+        failures = 0
         try:
             while True:
-                await asyncio.sleep(presence.PRESENCE_REFRESH_S)
-                emails = interactive_emails(live) if live.state != SessionState.DEAD else set()
-                stale = self._presence_marked.get(chat_id, set()) - emails
-                if emails:
-                    self._presence_marked[chat_id] = emails
-                    await asyncio.to_thread(_store_presence, chat_id, emails)
-                else:
-                    self._presence_marked.pop(chat_id, None)
-                if stale:
-                    await asyncio.to_thread(_drop_presence, chat_id, stale)
+                delay = presence.PRESENCE_REFRESH_S if not failures else min(presence.PRESENCE_REFRESH_S, 2**failures)
+                await asyncio.sleep(delay)
+                try:
+                    emails = interactive_emails(live) if live.state != SessionState.DEAD else set()
+                    stale = self._presence_marked.get(chat_id, set()) - emails
+                    if emails:
+                        self._presence_marked[chat_id] = emails
+                        await asyncio.to_thread(_store_presence, chat_id, emails)
+                    else:
+                        self._presence_marked.pop(chat_id, None)
+                    if stale:
+                        await asyncio.to_thread(_drop_presence, chat_id, stale)
+                    failures = 0
+                except asyncio.CancelledError:
+                    raise
+                except Exception:
+                    failures += 1
+                    logger.warning("push presence refresh failed for %s", chat_id, exc_info=True)
+                    continue
                 if not emails:
                     break
-        except asyncio.CancelledError:
-            raise
-        except Exception:
-            logger.warning("push presence refresh failed for %s", chat_id, exc_info=True)
         finally:
             if self._presence_loops.get(chat_id) is asyncio.current_task():
                 self._presence_loops.pop(chat_id, None)

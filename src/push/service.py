@@ -3,9 +3,11 @@ from __future__ import annotations
 import logging
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from typing import Any
 
 from src.push import presence
 from src.push.config import apns_config, apns_enabled, credentials_ready
+from src.push.statuses import RECONCILE_AFTER_S
 
 logger = logging.getLogger(__name__)
 
@@ -60,6 +62,19 @@ def resolve_recipient(email: str | None) -> dict | None:
     return user
 
 
+def job_key(delivery_id: str, arm_generation: int) -> str:
+    return f"{PUSH_JOB_KIND}:{delivery_id}:{arm_generation}"
+
+
+def queue_job(jobs: Any, delivery_id: str, arm_generation: int, run_after: datetime) -> None:
+    jobs.enqueue(
+        PUSH_JOB_KIND,
+        {"delivery_id": delivery_id, "arm_generation": arm_generation},
+        run_after=run_after,
+        idempotency_key=job_key(delivery_id, arm_generation),
+    )
+
+
 def enqueue(user_id: str, intent: PushIntent) -> int:
     if intent.kind not in KINDS or not apns_enabled():
         return 0
@@ -73,13 +88,15 @@ def enqueue(user_id: str, intent: PushIntent) -> int:
             return 0
         now = datetime.now(UTC)
         expires_at = intent.expires_at(now)
-        if intent.kind in CARD_KINDS:
-            presence.mark_card_pending(intent.session_id, intent.target_id, int((expires_at - now).total_seconds()))
+        if intent.kind in CARD_KINDS and not presence.mark_card_pending(
+            intent.session_id, intent.target_id, int((expires_at - now).total_seconds())
+        ):
+            return 0
         deliveries = push_deliveries_repo()
         jobs = jobs_repo()
         queued = 0
         for device in ready:
-            delivery_id = deliveries.enqueue(
+            armed = deliveries.enqueue(
                 event_key=intent.event_key(),
                 kind=intent.kind,
                 user_id=user_id,
@@ -89,20 +106,35 @@ def enqueue(user_id: str, intent: PushIntent) -> int:
                 target_id=intent.target_id,
                 expires_at=expires_at,
             )
-            if delivery_id is None:
+            if armed is None:
                 continue
-            jobs.enqueue(
-                PUSH_JOB_KIND,
-                {"delivery_id": delivery_id},
-                run_after=now + timedelta(seconds=GRACE_S),
-                idempotency_key=f"{PUSH_JOB_KIND}:{delivery_id}",
-            )
+            queue_job(jobs, armed["id"], armed["arm_generation"], now + timedelta(seconds=GRACE_S))
             queued += 1
+        reconcile_stranded()
         return queued
     except RequiresPostgresBackend:
         return 0
     except Exception:
         logger.warning("push enqueue failed for session %s (%s)", intent.session_id, intent.kind, exc_info=True)
+        return 0
+
+
+def reconcile_stranded(limit: int = 200) -> int:
+    from src.repositories import RequiresPostgresBackend, jobs_repo, push_deliveries_repo
+
+    try:
+        stranded = push_deliveries_repo().list_stranded(limit=limit, queued_after_s=RECONCILE_AFTER_S)
+        if not stranded:
+            return 0
+        jobs = jobs_repo()
+        now = datetime.now(UTC)
+        for row in stranded:
+            queue_job(jobs, row["id"], row["arm_generation"], now)
+        return len(stranded)
+    except RequiresPostgresBackend:
+        return 0
+    except Exception:
+        logger.warning("push reconciliation failed", exc_info=True)
         return 0
 
 
@@ -120,4 +152,4 @@ def enqueue_for_email(email: str | None, intent: PushIntent) -> int:
 
 
 def card_resolved(session_id: str, request_id: str) -> None:
-    presence.clear_card_pending(session_id, request_id)
+    presence.resolve_card(session_id, request_id)

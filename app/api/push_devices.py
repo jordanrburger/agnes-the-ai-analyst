@@ -7,7 +7,7 @@ from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse, Response
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from app.auth.dependencies import require_person_credential, revocable_credential_id
 from src.audit_helpers import log_safe
@@ -17,7 +17,7 @@ logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/v1/me/push-devices", tags=["push-devices"])
 
-DEVICE_TOKEN_PATTERN = r"^[0-9a-fA-F]{32,200}$"
+DEVICE_TOKEN_PATTERN = r"^[0-9a-fA-F]{64,200}$"
 
 
 def require_user_pat(request: Request, user: dict = Depends(require_person_credential)) -> dict:
@@ -35,6 +35,14 @@ def require_user_pat(request: Request, user: dict = Depends(require_person_crede
 
 class PushDeviceRegistration(BaseModel):
     device_token: str = Field(pattern=DEVICE_TOKEN_PATTERN)
+
+    @field_validator("device_token")
+    @classmethod
+    def _even_normalized(cls, value: str) -> str:
+        if len(value) % 2:
+            raise ValueError("device_token must be whole bytes of hex")
+        return value.lower()
+
     environment: Literal["sandbox", "production"]
 
 
@@ -105,7 +113,7 @@ def register_push_device(request: Request, body: PushDeviceRegistration, user: d
             token_jti=revocable_credential_id(request),
             topic=apns_config().topic,
             environment=body.environment,
-            device_token=body.device_token.lower(),
+            device_token=body.device_token,
             max_active=max_devices_per_user(),
         )
     except DeviceCapExceeded:
