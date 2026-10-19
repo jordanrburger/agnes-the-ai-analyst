@@ -199,7 +199,6 @@ class SharePointMembershipsPgRepository:
             "older": older_than,
             "retry": retry_failed_before,
         }
-        s = self._snapshots
         with self._engine.begin() as conn:
             row = conn.execute(sql, params).mappings().one_or_none()
             if row is None:
