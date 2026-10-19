@@ -84,6 +84,7 @@ from app.web.router import (
     _issue_reporting_available,
     _set_web_csrf_cookie,
     _static_url,
+    instance_initialized,
     templates,
 )
 
@@ -295,6 +296,15 @@ def _password_setup_redirect(request: Request, _user: dict[str, Any] | None) -> 
     return None
 
 
+def _instance_initialized_redirect(_request: Request, _user: dict[str, Any] | None) -> str | None:
+    """`/login` once the instance is initialized — the setup wizard serves only an empty instance."""
+    try:
+        return "/login" if instance_initialized() else None
+    except Exception:
+        log.exception("first-time setup: user count failed, serving the wizard")
+        return None
+
+
 REDIRECTS: dict[str, Callable[[Request, dict[str, Any] | None], str | None]] = {
     "privacy_policy": lambda _request, _user: get_privacy_policy_url(),
     "login_page": _local_dev_login_redirect,
@@ -302,6 +312,7 @@ REDIRECTS: dict[str, Callable[[Request, dict[str, Any] | None], str | None]] = {
     "signed_out_login": lambda _request, user: "/login" if user is None else None,
     "password_reset": _password_reset_redirect,
     "password_setup": _password_setup_redirect,
+    "instance_initialized": _instance_initialized_redirect,
     "agents_builder": _agents_builder_redirect,
     "library_named": _library_named_redirect,
 }

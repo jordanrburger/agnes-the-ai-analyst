@@ -7,6 +7,7 @@ GET /api/admin/conversations/corpus
 GET /api/admin/data-packages
 GET /api/admin/data-packages/{pkg_id}
 GET /api/admin/data-sources/{source_type}/tables
+GET /api/admin/discover-tables
 GET /api/admin/doctor/support
 GET /api/admin/groups/member-search
 GET /api/admin/groups/reach
@@ -41,7 +42,7 @@ GET /api/admin/sharepoint/connections/{connection_id}/split-plan
 GET /api/admin/sharepoint/connections/{connection_id}/tree
 GET /api/admin/sharepoint/connections/{connection_id}/tree/search
 GET /api/admin/source-connections
-GET /api/admin/source-connections/{connection_id}
+GET /api/admin/source-connections/{connection_id}/tables
 GET /api/admin/source-pipelines
 GET /api/admin/sso/identities
 GET /api/admin/store/submissions/{submission_id}/bundle.zip
@@ -176,6 +177,7 @@ POST /api/admin/metrics/import
 POST /api/admin/observability/views
 POST /api/admin/recipes
 POST /api/admin/recipes/{recipe_id}/restore
+POST /api/admin/register-table
 POST /api/admin/register-table/precheck
 POST /api/admin/registry/rebuild
 POST /api/admin/registry/{table_id}/policy/compile

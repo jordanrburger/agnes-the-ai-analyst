@@ -1,0 +1,122 @@
+from __future__ import annotations
+
+import importlib.util
+import pathlib
+
+REPO_ROOT = pathlib.Path(__file__).resolve().parent.parent
+SCRIPT = REPO_ROOT / "scripts" / "dev" / "ui_review_gate.py"
+
+_spec = importlib.util.spec_from_file_location("ui_review_gate", SCRIPT)
+assert _spec and _spec.loader
+gate = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(gate)
+
+ROUTE = "web/src/routes/me/personal-agent.tsx"
+TEMPLATE = "app/web/templates/home.html"
+
+
+def test_a_ui_edit_is_refused_until_the_docs_for_that_surface_are_read():
+    refused = gate.reading_decision(ROUTE, [])
+    assert refused["hookSpecificOutput"]["permissionDecision"] == "deny"
+    assert gate.reading_decision(ROUTE, [gate.CATALOGUE, gate.PLAYBOOK]) is None
+    assert gate.reading_decision(TEMPLATE, [gate.CATALOGUE, gate.PLAYBOOK]) is not None
+    assert gate.reading_decision(TEMPLATE, [gate.PLAYBOOK, gate.JINJA_PLAYBOOK]) is None
+
+
+def test_only_ui_source_is_gated():
+    for rel in (ROUTE, TEMPLATE, "app/web/static/js/components/markdown_safe.js"):
+        assert gate.is_ui_path(rel)
+    for rel in (
+        "src/db.py",
+        "web/src/routes/me/personal-agent.test.tsx",
+        "web/src/routeTree.gen.ts",
+        "app/web/static/vendor/lib.min.js",
+        "app/web/static/img/logo.png",
+        "web/src/api/client.ts",
+    ):
+        assert not gate.is_ui_path(rel)
+
+
+def test_codex_patch_targets_and_shell_reads_are_recognised():
+    patch = f"*** Begin Patch\n*** Update File: {ROUTE}\n@@\n*** End Patch"
+    assert gate.patch_targets(patch) == [ROUTE]
+    command = f"sed -n 1,400p {gate.CATALOGUE} && cat {gate.PLAYBOOK}"
+    assert gate.reads_in_command(command) == [gate.CATALOGUE, gate.PLAYBOOK]
+    assert gate.reads_in_command("cat web/src/patterns/IndexPage.tsx") == []
+
+
+def test_a_new_shared_pattern_or_status_word_needs_the_persons_approval():
+    assert gate.is_new_pattern_component("web/src/patterns/ExportPanel.tsx")
+    for rel in ("web/src/patterns/fixtures/rows.tsx", "web/src/patterns/helpers.ts", "web/src/patterns/x.stories.tsx"):
+        assert not gate.is_new_pattern_component(rel)
+    asked = gate.approval_decision(["web/src/patterns/ExportPanel.tsx"], [], codex=False, what="new pattern")
+    assert asked["hookSpecificOutput"]["permissionDecision"] == "ask"
+    seen: list[str] = []
+    first = gate.approval_decision([gate.STATUS_VOCABULARY], seen, codex=True, what="status words")
+    assert first["hookSpecificOutput"]["permissionDecision"] == "deny"
+    assert gate.approval_decision([gate.STATUS_VOCABULARY], seen, codex=True, what="status words") is None
+
+
+def test_a_turn_is_held_once_for_a_real_change_it_made():
+    held = gate.stop_decision(True, [ROUTE], False, gate.SMALL_CHANGE_LINES, [])
+    assert held["decision"] == "block" and ROUTE in held["reason"]
+    assert gate.stop_decision(True, [ROUTE], True, 500, []) is None
+    assert gate.stop_decision(False, [ROUTE], False, 500, []) is None
+    assert gate.stop_decision(True, [ROUTE], False, gate.SMALL_CHANGE_LINES - 1, []) is None
+    assert gate.stop_decision(True, [ROUTE], False, 1, [ROUTE]) is not None
+
+
+def test_a_session_is_held_once_per_real_change_and_released_only_by_a_review(tmp_path, monkeypatch):
+    repo = tmp_path / "repo"
+    route = repo / ROUTE
+    route.parent.mkdir(parents=True)
+    route.write_text("export const a = 1\n")
+    monkeypatch.setattr(gate, "STATE_DIR", tmp_path / "state")
+    monkeypatch.setattr(gate, "BLOB_DIR", tmp_path / "state" / "blobs")
+    git = ("-c", "user.name=t", "-c", "user.email=t@example.com")
+    gate._git(str(repo), "init", "-q", "-b", "main")
+    gate._git(str(repo), "add", "-A")
+    gate._git(str(repo), *git, "commit", "-qm", "base")
+    gate._git(str(repo), "checkout", "-qb", "feature")
+
+    def event(name: str, **extra: object) -> dict | None:
+        return gate.handle(name, {"session_id": "s1", "cwd": str(repo), **extra})
+
+    def edit(lines: int) -> dict | None:
+        with route.open("a") as f:
+            f.write("".join(f"// line {i}\n" for i in range(lines)))
+        return event("pre-edit", tool_input={"file_path": str(route)})
+
+    assert event("pre-edit", tool_input={"file_path": str(route)})["hookSpecificOutput"]["permissionDecision"] == "deny"
+    for doc in (gate.CATALOGUE, gate.PLAYBOOK):
+        event("post-read", tool_input={"file_path": str(repo / doc)})
+    assert edit(25) is None
+    assert event("stop")["decision"] == "block"
+    assert event("stop", stop_hook_active=True) is None
+
+    reviewer = {"agent_id": "r1", "agent_type": gate.REVIEWER}
+    event("post-shell", tool_input={"command": "git diff"}, **reviewer)
+    edit(25)
+    event("subagent-stop", **reviewer)
+    assert event("stop")["decision"] == "block"
+
+    event("post-shell", tool_input={"command": "git diff"}, **reviewer)
+    event("subagent-stop", **reviewer)
+    assert event("stop") is None
+    assert edit(1) is None
+    assert event("stop") is None
+    assert gate.handle("stop", {"session_id": "other", "cwd": str(repo)}) is None
+
+
+def test_a_changed_line_counts_whatever_it_starts_with_and_a_lost_baseline_needs_review(tmp_path, monkeypatch):
+    monkeypatch.setattr(gate, "BLOB_DIR", tmp_path / "blobs")
+    (tmp_path / "old.tsx").write_text("a\n--b\n")
+    (tmp_path / "new.tsx").write_text("a\n" + "".join(f"++x{i}\n" for i in range(20)))
+    old = gate.blob_of_file(tmp_path, "old.tsx")
+    new = gate.blob_of_file(tmp_path, "new.tsx")
+    assert gate.lines_between(tmp_path, old, new) == 21
+    assert gate.cached_ref_alive(old)
+    (gate.BLOB_DIR / old.removeprefix(gate.CACHED)).unlink()
+    assert not gate.cached_ref_alive(old)
+    _, needs_review = gate.pending_change(tmp_path, ["new.tsx"], {"new.tsx": old})
+    assert needs_review == ["new.tsx"]
