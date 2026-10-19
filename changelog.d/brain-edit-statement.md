@@ -6,3 +6,5 @@
   on the new one. Also `PUT /api/memory/proposals/{proposal_id}/statement`
   and `agnes admin memory proposals edit`. Refused while the checks run, once
   the proposal is decided, and when someone else edited it first.
+  Checks from before an edit stop counting, so an approval cannot rely on the
+  old verdict.
