@@ -1,6 +1,7 @@
 import type { Bootstrap } from '../../bootstrap'
 import { sectionTabsFor } from '../../bootstrap'
-import type { SectionTab } from '../../patterns'
+import type { NoteAction, SectionTab } from '../../patterns'
+import { settingAnchor } from '../../patterns/settingsParts'
 
 export const IMPROVEMENT_PATH = '/admin/improvement'
 export const ITEMS_PATH = `${IMPROVEMENT_PATH}/items`
@@ -32,3 +33,14 @@ export function improvementTabs(bootstrap: Bootstrap, path: string): SectionTab[
 export function questionLink(origin: string, questionId: string): string {
   return `${origin}${QUESTIONS_PATH}?open=${encodeURIComponent(questionId)}`
 }
+
+export const EMBEDDINGS_ACTIONS: NoteAction[] = [
+  {
+    label: 'How to turn it on',
+    href: '/documentation/admin-guide#memory-search-without-embeddings',
+  },
+  {
+    label: 'Topic grouping setting',
+    href: `/admin/server-config/knowledge#${settingAnchor('session_analysis.clustering.enabled')}`,
+  },
+]

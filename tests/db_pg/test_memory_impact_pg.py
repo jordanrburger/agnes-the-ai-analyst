@@ -148,6 +148,17 @@ def test_shares_count_decided_proposals_and_each_proposals_latest_check(w):
     body = compute_impact(days=14, now=NOW)
     assert (body["proposals_created"], body["proposals_open"], body["share_approved"]) == (3, 1, 0.5)
     assert body["share_verified"] == 0.5
+    assert (body["proposals_decided"], body["proposals_applied"]) == (2, 1)
+    assert (body["proposals_checked"], body["proposals_verified"]) == (2, 1)
+
+
+def test_counts_behind_the_shares_are_zero_when_nothing_was_decided_or_checked(w):
+    from src.corporate_memory.impact import compute_impact
+
+    w.proposal(status="unverified")
+    body = compute_impact(days=14, now=NOW)
+    assert (body["proposals_decided"], body["proposals_checked"]) == (0, 0)
+    assert (body["share_approved"], body["share_verified"]) == (None, None)
 
 
 def test_pipeline_reports_judgement_by_signal_kind(w):
