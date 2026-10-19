@@ -555,7 +555,6 @@ def run_session_facets(payload: dict) -> dict:
 
     from src.conversation_export import encode_cursor
 
-    cached = facets_repo.get_cache_keys("chat")
     watermark = watermarks.get(walk_name)
     if watermark is None:
         since = _EPOCH
@@ -644,6 +643,7 @@ def run_session_facets(payload: dict) -> dict:
     # `already_extracted` compares the version with >= rather than ==. See
     # its docstring: exact-tuple equality made an old worker re-extract (and
     # pay for) conversations a newer one had already done, every tick.
+    cached = facets_repo.get_cache_keys("chat", [r.thread_id for r in page])
     candidates = [r for r in page if not already_extracted(cached.get(r.thread_id), r.conversation_end, version)]
 
     processed = 0
