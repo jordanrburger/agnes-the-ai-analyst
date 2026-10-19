@@ -129,8 +129,23 @@ def text_of(root: Path, ref: str | None) -> str:
 def lines_between(root: Path, old: str | None, new: str | None) -> int:
     if old == new:
         return 0
-    diff = difflib.unified_diff(text_of(root, old).splitlines(), text_of(root, new).splitlines(), lineterm="", n=0)
-    return sum(1 for line in diff if line[:1] in "+-" and not line.startswith(("+++", "---")))
+    matcher = difflib.SequenceMatcher(
+        None, text_of(root, old).splitlines(), text_of(root, new).splitlines(), autojunk=False
+    )
+    return sum((i2 - i1) + (j2 - j1) for tag, i1, i2, j1, j2 in matcher.get_opcodes() if tag != "equal")
+
+
+def cached_ref_alive(ref: str | None) -> bool:
+    if not ref or not ref.startswith(CACHED):
+        return True
+    cached = BLOB_DIR / ref[len(CACHED) :]
+    if not cached.is_file():
+        return False
+    try:
+        os.utime(cached)
+    except OSError:
+        return False
+    return True
 
 
 def patch_targets(patch: str) -> list[str]:
@@ -310,9 +325,10 @@ def pending_change(root: Path, pending: list[str], reviewed: dict) -> tuple[int,
     total = 0
     new_files = []
     for rel in pending:
-        before = reviewed.get(rel) if rel in reviewed else blob_at(root, base, rel)
+        known = rel in reviewed and cached_ref_alive(reviewed.get(rel))
+        before = reviewed.get(rel) if known else blob_at(root, base, rel)
         current = blob_of_file(root, rel)
-        if before is None and current is not None and rel not in reviewed:
+        if before is None and current is not None and not known:
             new_files.append(rel)
             continue
         total += lines_between(root, before, current)
