@@ -3395,7 +3395,7 @@ FIELDS: dict[str, _Field] = {
         "area": "server",
         "group": "AI",
         "tier": "advanced",
-        "help": "An agent's owner can pause an agent, an unattended run's message to its owner also sends one Slack direct message with a link, and an agent can keep a task per subject across runs. Needs agent conversations, agent topics and durable agent runs. Off by default.",
+        "help": "An agent's owner can pause an agent, an unattended run's message to its owner also sends one Slack direct message with a link, an agent can keep a task per subject across runs, and it can ask one of its contacts a question and wait for the answer. Needs agent conversations, agent topics and durable agent runs. Off by default.",
     },
     "features.agent_topics_enabled": {
         "label": "Let people keep several topics with an agent",
@@ -3417,6 +3417,27 @@ FIELDS: dict[str, _Field] = {
         "group": "AI",
         "tier": "advanced",
         "help": "How long a task waits before a new run starts after a run failed with a confirmed outcome.",
+    },
+    "autonomous_agent.question_reminder_working_days": {
+        "label": "Working days before an unanswered agent question is reminded",
+        "area": "server",
+        "group": "AI",
+        "tier": "advanced",
+        "help": "Monday to Friday in the addressee's time zone, no holidays. The person gets one reminder.",
+    },
+    "autonomous_agent.question_expiry_working_days": {
+        "label": "Working days before an unanswered agent question expires",
+        "area": "server",
+        "group": "AI",
+        "tier": "advanced",
+        "help": "The agent's owner is told and the task continues without the answer. A late answer is still kept and shown to the owner.",
+    },
+    "autonomous_agent.max_questions_per_task": {
+        "label": "Questions an agent may ask per task",
+        "area": "server",
+        "group": "AI",
+        "tier": "advanced",
+        "help": "How many times an agent may ask a contact about one task.",
     },
     "agent_conversations.max_open_topics_per_agent": {
         "label": "Open topics per person and agent",

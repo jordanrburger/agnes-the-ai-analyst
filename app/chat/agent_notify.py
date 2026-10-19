@@ -78,6 +78,10 @@ def _slack_state(user_id: str) -> tuple[str | None, str | None]:
     return slack_user_id, None
 
 
+def slack_reachability(user_id: str) -> str | None:
+    return _slack_state(user_id)[1]
+
+
 def _append_note(conn, row: dict[str, Any], note_key: str, text: str) -> None:
     from src.repositories import agent_conversation_repo
 

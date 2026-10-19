@@ -73,6 +73,23 @@ class TaskHistoryItem(BaseModel):
     result: str | None = None
 
 
+class TaskContact(BaseModel):
+    email: str
+    name: str | None = None
+
+
+class TaskQuestion(BaseModel):
+    question_id: str
+    state: str
+    asked_of: str | None = None
+    question: str
+    tried: str
+    asked_at: str
+    expires_at: str
+    answer: str | None = None
+    note: str | None = None
+
+
 class ContinueTaskOut(BaseModel):
     task_id: str
     state: str
@@ -84,6 +101,9 @@ class ContinueTaskOut(BaseModel):
     attempt: int
     failures: int
     history: list[TaskHistoryItem]
+    contacts: list[TaskContact] = Field(default_factory=list)
+    question: TaskQuestion | None = None
+    earlier_questions: list[TaskQuestion] = Field(default_factory=list)
     message: str
 
 

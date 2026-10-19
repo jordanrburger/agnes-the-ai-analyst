@@ -215,6 +215,45 @@ def finish_on(
         ),
         {"state": state, "code": end_code, "now": now, "f": failures, "id": task_id},
     )
+    finished = bool(res.rowcount)
+    if finished:
+        withdrawn = [
+            r[0]
+            for r in conn.execute(
+                sa.text(
+                    "UPDATE agent_questions SET state = 'cancelled' WHERE task_id = :id AND state = 'open' RETURNING id"
+                ),
+                {"id": task_id},
+            )
+        ]
+        if withdrawn:
+            from src.repositories import notifications_inbox_repo
+
+            notifications_inbox_repo().resolve_targets_on(
+                conn, "agent_question", "agent_question", withdrawn, resolution="Withdrawn"
+            )
+    return finished
+
+
+def set_waiting_on(conn: Connection, task_id: str, *, now: datetime) -> bool:
+    res = conn.execute(
+        sa.text(
+            "UPDATE agent_tasks SET state = 'waiting_for_answer', updated_at = :now "
+            "WHERE id = :id AND state = 'running'"
+        ),
+        {"now": now, "id": task_id},
+    )
+    return bool(res.rowcount)
+
+
+def resume_waiting_on(conn: Connection, task_id: str, *, now: datetime) -> bool:
+    res = conn.execute(
+        sa.text(
+            "UPDATE agent_tasks SET state = 'queued', next_attempt_at = :now, updated_at = :now "
+            "WHERE id = :id AND state = 'waiting_for_answer'"
+        ),
+        {"now": now, "id": task_id},
+    )
     return bool(res.rowcount)
 
 
@@ -235,6 +274,14 @@ def agent_id_of_run_on(conn: Connection, run_id: str) -> str | None:
 
 def topic_title_on(conn: Connection, session_id: str) -> str | None:
     return conn.execute(sa.text("SELECT title FROM chat_sessions WHERE id = :id"), {"id": session_id}).scalar()
+
+
+def user_email_on(conn: Connection, user_id: str) -> str | None:
+    return conn.execute(sa.text("SELECT email FROM users WHERE id = :id"), {"id": user_id}).scalar()
+
+
+def session_of_message_on(conn: Connection, message_id: str) -> str | None:
+    return conn.execute(sa.text("SELECT session_id FROM chat_messages WHERE id = :id"), {"id": message_id}).scalar()
 
 
 def task_run_id_for_job_on(conn: Connection, job_id: str) -> str | None:

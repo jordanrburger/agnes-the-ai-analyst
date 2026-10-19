@@ -796,6 +796,7 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     "post_to_conversation",
     "task_continue",
     "agent_task_list",
+    "ask_contact",
     "remember_standing_instruction",
     "apify_search_actors",
     "apify_fetch_actor_details",
@@ -1729,7 +1730,7 @@ def feature_hidden_tool_names() -> frozenset[str]:
     except Exception:  # noqa: BLE001
         autonomous_on = False
     if not autonomous_on:
-        hidden.update(("task_continue", "agent_task_list"))
+        hidden.update(("task_continue", "agent_task_list", "ask_contact"))
     try:
         from src.standing_instructions.settings import enabled as standing_instructions_enabled
 
@@ -3500,6 +3501,25 @@ def register_foundation_tools(
         """
         payload = {"subject_id": subject_id, "label": label}
         status, data = await _wallet_call("POST", "/api/v1/agent-tasks/continue", json_body=payload)
+        if status == 200:
+            return data
+        detail = data.get("detail") if isinstance(data, dict) else None
+        reason = detail.get("code") if isinstance(detail, dict) else data.get("error")
+        return {"status": "denied", "reason": reason or f"http_{status}"}
+
+    @tool(read_only=False, idempotent=True)
+    async def ask_contact(contact_email: str, question: str, tried: str) -> dict:
+        """Ask one of your agent's contacts a question about the task you hold, when you cannot finish it without a person's answer. Pass the contact's email (the `contacts` list of `task_continue` names them), the question, and `tried`: what you already tried or looked at. The person sees the question and `tried` in their conversation with you and in their Inbox, and nothing else from your owner's data, so put in only what they need. You can ask once per run: the task then waits for the answer and this run must stop at once, because every further tool and model call of the run is refused; a new run continues the task with the answer, or tells you none came. Works only inside a live unattended agent session of the agent's owner, for a task you hold. Runs without a prompt.
+
+        Args:
+            contact_email: Email of a person on your contact list.
+            question: What you need to know, in a few plain sentences.
+            tried: What you already tried or checked, so the person does not repeat it.
+
+        Mirrors ``POST /api/v1/agent-tasks/ask``.
+        """
+        payload = {"contact_email": contact_email, "question": question, "tried": tried}
+        status, data = await _wallet_call("POST", "/api/v1/agent-tasks/ask", json_body=payload)
         if status == 200:
             return data
         detail = data.get("detail") if isinstance(data, dict) else None
