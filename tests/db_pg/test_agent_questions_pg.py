@@ -524,6 +524,30 @@ def test_a_run_yielded_on_a_question_is_not_recorded_as_failed(world):
     assert _task_state(world, task["task_id"]) == "waiting_for_answer"
 
 
+def test_a_yielded_run_closed_by_recovery_is_a_question_and_keeps_earlier_failures(world):
+    earlier = f"run_{uuid.uuid4().hex[:12]}"
+    world.runs.open_run(
+        id=earlier,
+        agent_id=world.agent_id,
+        owner_user_id=OWNER_ID,
+        trigger_kind="schedule",
+        trigger_ref="sched-1",
+        prompt="p",
+        started_at=datetime(2026, 1, 1, tzinfo=UTC),
+    )
+    world.runs.close_run(earlier, "failed", error_code="engine_error")
+    run_id, _task = _hold(world)
+    _run(world, "UPDATE agent_runs SET trigger_ref = 'sched-1' WHERE id = :r", r=run_id)
+    assert _add_contact(world).status_code == 200
+    _ask(run_id)
+
+    world.runs.close_run(run_id, "failed", error_code="job_failed", error_message="engine_error: gone")
+
+    row = world.runs.get(run_id)
+    assert row["status"] == "succeeded" and row["report_kind"] == "question" and row["error_code"] is None
+    assert world.runs.get(earlier)["acknowledged_at"] is None
+
+
 def test_a_run_that_did_not_yield_still_fails_on_an_engine_error(world):
     run_id, _task = _hold(world)
 

@@ -321,6 +321,16 @@ def close_run_on(
     )
 
 
+def _yielded_on_ask_on(conn: Any, run_id: str) -> bool:
+    return (
+        conn.execute(
+            sa.text("SELECT 1 FROM agent_task_runs WHERE run_id = :r AND yielded_at IS NOT NULL AND yield_kind = 'ask'"),
+            {"r": run_id},
+        ).first()
+        is not None
+    )
+
+
 def close_run_row_on(
     conn: Any,
     id: str,
@@ -345,6 +355,13 @@ def close_run_row_on(
 ) -> Any:
     done = datetime.now(UTC) if finished_at is None else finished_at
     terminal = _TERMINAL_SQL
+    yielded_on_ask = status == "failed" and _yielded_on_ask_on(conn, id)
+    if yielded_on_ask:
+        status = "succeeded"
+        error_code = None
+        error_message = None
+        attention_reason = None
+        report_kind = "question"
     res = conn.execute(
         sa.text(
             f"""
@@ -422,7 +439,7 @@ def close_run_row_on(
     closed = res.first()
     if closed is not None:
         record_agent_run(closed._mapping, conn=conn)
-        if closed.status == "succeeded":
+        if closed.status == "succeeded" and not yielded_on_ask:
             _supersede_attention(conn, closed.trigger_kind, closed.trigger_ref, closed.started_at, done)
     return closed
 

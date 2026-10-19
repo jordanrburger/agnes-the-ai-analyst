@@ -216,7 +216,7 @@ can also call an agent. See [Calling an agent](/documentation/voice-calls).
   only, not in Slack or Teams. Your time zone is the one in your personal
   agent settings, else the instance default.
 
-**When a schedule needs you.** A scheduled run that failed, asked a question
+**When a schedule needs you.** A scheduled run that failed, asked you a question
 or had a tool call refused while nobody was watching adds to the count beside
 [Agents](/agents). On [Agents](/agents), **Needs you** lists the agents with
 such a run, and **Scheduled** lists every agent that has schedules by its next
@@ -231,6 +231,9 @@ with one next step:
   a restart). The card says what went wrong.
 - **Answer** opens a run that asked you something, with its question and the
   conversation it had.
+- A run that asked a contact, not you, is not counted: it finished with a
+  question, the contact answers it, and the task carries on from the answer.
+  It does not clear an earlier failure of the same schedule.
 - **Allow the tool it needed** opens the agent's Unattended approvals on the
   refused tool.
 - **Raise the run budget** / **See its monthly token cap** open the part of
