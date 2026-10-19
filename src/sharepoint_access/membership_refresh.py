@@ -108,7 +108,7 @@ def claim_self_refresh(user_id: str) -> Callable[[], None]:
             return lambda: _release_lease(name, holder)
         owner = store.lease_owner(name)
     except CoordinationUnavailable:
-        return _claim_in_process(user_id, now)
+        return _claim_in_process(user_id, time.monotonic())
     try:
         claimed_at = float(owner) if owner else now
     except ValueError:
