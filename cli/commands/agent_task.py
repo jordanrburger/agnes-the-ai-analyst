@@ -44,13 +44,14 @@ def list_tasks(
     agent: str = typer.Argument(..., help="Agent slug or id"),
     state: list[str] | None = typer.Option(None, "--state", help=_STATE_HELP),
     limit: int = typer.Option(50, "--limit", min=1, max=200),
+    offset: int = typer.Option(0, "--offset", min=0),
     as_json: bool = typer.Option(False, "--json"),
 ):
     """List an agent's tasks, newest first."""
     from cli.commands.agent import _pause_target
 
     agent_ref = _pause_target(agent)
-    params: dict = {"limit": limit}
+    params: dict = {"limit": limit, "offset": offset}
     if state:
         params["state"] = list(state)
     resp = api_get(f"/api/v1/agents/{agent_ref}/tasks", params=params)
@@ -67,7 +68,7 @@ def list_tasks(
     for row in rows:
         _print_task(row)
     if body.get("has_more"):
-        typer.echo(f"More tasks exist; raise --limit (now {limit}).")
+        typer.echo(f"More tasks exist; next page: --offset {offset + limit}.")
 
 
 @task_app.command("cancel")

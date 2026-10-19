@@ -34,12 +34,12 @@ def _task_run(row: Any) -> dict[str, Any] | None:
     return out
 
 
-def subject_lock_key(agent_id: str, subject_id: str) -> str:
-    return f"agent-task:{agent_id}:{subject_id}"
+def tasks_lock_key(agent_id: str) -> str:
+    return f"agent-tasks:{agent_id}"
 
 
-def lock_subject_on(conn: Connection, agent_id: str, subject_id: str) -> None:
-    conn.execute(sa.text("SELECT pg_advisory_xact_lock(hashtext(:k))"), {"k": subject_lock_key(agent_id, subject_id)})
+def lock_agent_tasks_on(conn: Connection, agent_id: str) -> None:
+    conn.execute(sa.text("SELECT pg_advisory_xact_lock(hashtext(:k))"), {"k": tasks_lock_key(agent_id)})
 
 
 def get_on(conn: Connection, task_id: str, *, lock: bool = False) -> dict[str, Any] | None:

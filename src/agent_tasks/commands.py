@@ -184,14 +184,16 @@ def continue_task(*, run_id: str, caller_user_id: str, subject_id: str, label: s
             lock_agent_shared_on(conn, agent_id)
             if is_paused_on(conn, agent_id):
                 raise TaskRefusal(403, "agent_paused")
-            store.lock_subject_on(conn, agent_id, subject)
+            store.lock_agent_tasks_on(conn, agent_id)
             link = store.task_run_on(conn, run_id, lock=True)
+            can_bind = link is None
             if link is not None:
                 held = store.get_on(conn, link["task_id"])
                 assert held is not None
-                if held["subject_id"] != subject:
+                if held["subject_id"] == subject:
+                    return _continue_view(conn, held, bound=True, yielded=link["yielded_at"] is not None)
+                if link["yielded_at"] is not None:
                     raise TaskRefusal(409, "run_holds_task")
-                return _continue_view(conn, held, bound=True, yielded=link["yielded_at"] is not None)
             if not autonomous_enabled():
                 raise TaskRefusal(409, "autonomous_agent_disabled")
             now = _now()
@@ -209,7 +211,7 @@ def continue_task(*, run_id: str, caller_user_id: str, subject_id: str, label: s
                     title=normalize_topic_title(title) or subject,
                     limit=max_open_topics(),
                 )
-                state = "queued" if running is not None else "running"
+                state = "queued" if running is not None or not can_bind else "running"
                 task = store.create_on(
                     conn,
                     task_id=f"task_{uuid.uuid4().hex[:16]}",
@@ -229,7 +231,7 @@ def continue_task(*, run_id: str, caller_user_id: str, subject_id: str, label: s
                     notify = True
             else:
                 task = existing
-                if task["state"] == "queued" and running is None:
+                if task["state"] == "queued" and running is None and can_bind:
                     _conversations().lock_thread_on(conn, task["topic_session_id"])
                     locked = store.get_on(conn, task["id"], lock=True)
                     assert locked is not None
@@ -430,7 +432,7 @@ def retry_task(task_id: str) -> dict[str, Any]:
     try:
         with repo.engine.begin() as conn:
             lock_agent_shared_on(conn, probe["agent_id"])
-            store.lock_subject_on(conn, probe["agent_id"], probe["subject_id"])
+            store.lock_agent_tasks_on(conn, probe["agent_id"])
             owner_email = _owner_email(str(probe["owner_user_id"]))
             conversations.acquire_topic_on(
                 conn,
@@ -669,6 +671,7 @@ def dispatch_task(task: dict[str, Any]) -> str:
     def bind(conn: Any, job: dict[str, Any]) -> None:
         if is_paused_on(conn, task["agent_id"]):
             raise _Skip("paused")
+        store.lock_agent_tasks_on(conn, task["agent_id"])
         if store.agent_has_active_task_run_on(conn, task["agent_id"], except_run_id=job["run_id"]):
             raise _Skip("busy")
         generation = store.claim_on(conn, task["id"], now=now, due_only=True)

@@ -127,9 +127,7 @@ def test_overlapping_runs_on_one_subject_make_one_task(world):
     assert {r["state"] for r in results} == {"running"}
 
 
-def test_a_second_subject_queues_while_a_task_runs_and_a_run_holds_one_task(world):
-    from src.agent_tasks.commands import TaskRefusal
-
+def test_a_second_subject_queues_while_a_task_runs_and_a_holding_run_can_queue_others(world):
     holder = _open_run(world)
     running = _continue(holder)
     assert running["bound"] is True and running["attempt"] == 1
@@ -137,10 +135,35 @@ def test_a_second_subject_queues_while_a_task_runs_and_a_run_holds_one_task(worl
     queued = _continue(_open_run(world), subject="customer:2", label="Globex")
     assert queued["state"] == "queued" and queued["bound"] is False
 
-    with pytest.raises(TaskRefusal) as refused:
-        _continue(holder, subject="customer:2")
-    assert refused.value.code == "run_holds_task"
+    third = _continue(holder, subject="customer:3", label="Initech")
+    assert third["state"] == "queued" and third["bound"] is False and third["task_id"] != running["task_id"]
     assert _continue(holder)["task_id"] == running["task_id"]
+    assert (
+        _count(
+            world,
+            "SELECT count(*) FROM agent_task_runs tr JOIN agent_tasks t ON t.id = tr.task_id WHERE t.agent_id = :a",
+            a=world.agent_id,
+        )
+        == 1
+    )
+
+
+def test_different_subjects_created_at_once_never_lose_one_and_only_one_runs(world):
+    runs = [_open_run(world) for _ in range(6)]
+
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        results = list(pool.map(lambda pair: _continue(pair[0], subject=f"customer:{pair[1]}"), zip(runs, range(6))))
+
+    assert len({r["task_id"] for r in results}) == 6
+    assert sum(1 for r in results if r["bound"]) == 1
+    assert (
+        _count(world, "SELECT count(*) FROM agent_tasks WHERE agent_id = :a AND state = 'running'", a=world.agent_id)
+        == 1
+    )
+    assert (
+        _count(world, "SELECT count(*) FROM agent_tasks WHERE agent_id = :a AND state = 'queued'", a=world.agent_id)
+        == 5
+    )
 
 
 def test_the_final_delivery_is_made_once_and_a_retry_replays_it(world):
