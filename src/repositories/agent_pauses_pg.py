@@ -121,6 +121,25 @@ class AgentPausesPgRepository:
                 flagged += int(res.rowcount or 0)
         return flagged
 
+    def active_chat_turns_of_paused_agents(self, limit: int = 50) -> list[dict[str, Any]]:
+        with self._engine.connect() as conn:
+            rows = (
+                conn.execute(
+                    sa.text(
+                        "SELECT r.session_id, r.turn_id FROM agent_runs r "
+                        "JOIN agent_pauses p ON p.agent_id = r.agent_id "
+                        "LEFT JOIN chat_turns t ON t.chat_id = r.session_id AND t.turn_id = r.turn_id "
+                        f"WHERE r.{_ACTIVE_RUNS} AND r.trigger_kind = 'chat' "
+                        "AND r.session_id IS NOT NULL AND r.turn_id IS NOT NULL AND t.stop_requested_at IS NULL "
+                        "LIMIT :limit"
+                    ),
+                    {"limit": limit},
+                )
+                .mappings()
+                .all()
+            )
+        return [dict(r) for r in rows]
+
     def resume(self, agent_id: str) -> bool:
         with self._engine.begin() as conn:
             lock_agent_exclusive_on(conn, agent_id)

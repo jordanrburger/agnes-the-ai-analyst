@@ -311,6 +311,9 @@ def sweep(payload: dict | None = None) -> dict[str, Any]:
         from src.repositories import agent_pauses_repo
 
         counts["paused_flagged"] = int(agent_pauses_repo().flag_runs_of_paused_agents())
+        from app.chat.agent_run_cancel import stop_turns_of_paused_agents
+
+        counts["paused_turns_stopped"] = stop_turns_of_paused_agents()
     except Exception:
         logger.warning("agent-job-sweep: flagging runs of paused agents failed", exc_info=True)
         counts["errors"] += 1

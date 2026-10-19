@@ -49,7 +49,6 @@ def _manageable_agent(agent_id: str, user: dict, conn: Any) -> dict:
 
 def _signal_stopped(result: dict[str, Any], actor_id: str) -> tuple[int, int]:
     from app.chat import agent_run_cancel
-    from app.chat.durable_turns import enabled as durable_turns_enabled
 
     signalled_runs = 0
     for run in result["runs"]:
@@ -63,10 +62,7 @@ def _signal_stopped(result: dict[str, Any], actor_id: str) -> tuple[int, int]:
     stopped_turns = 0
     for turn in result["chat_turns"]:
         try:
-            if durable_turns_enabled():
-                agent_run_cancel.request_turn_cancel(turn["session_id"], [turn["turn_id"]], actor_id)
-            else:
-                agent_run_cancel.signal_turn(turn["session_id"], turn["turn_id"])
+            agent_run_cancel.stop_chat_turn(turn["session_id"], turn["turn_id"], actor_id)
             stopped_turns += 1
         except Exception:
             logger.warning(

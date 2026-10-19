@@ -137,6 +137,25 @@ def test_the_sweep_flags_a_run_that_slipped_in_after_the_pause(env):
     assert env.pauses.flag_runs_of_paused_agents() == 0
 
 
+def test_the_sweep_finds_the_live_chat_turns_of_a_paused_agent(env):
+    _open(env, "run_chat", trigger_kind="chat", status="running", session_id="chat_c", turn_id="turn_c")
+    _open(
+        env,
+        "run_other_chat",
+        agent_id=OTHER_AGENT,
+        trigger_kind="chat",
+        status="running",
+        session_id="chat_o",
+        turn_id="turn_o",
+    )
+    _open(env, "run_schedule")
+    assert env.pauses.active_chat_turns_of_paused_agents() == []
+
+    env.pauses.pause(AGENT, "u_owner")
+
+    assert env.pauses.active_chat_turns_of_paused_agents() == [{"session_id": "chat_c", "turn_id": "turn_c"}]
+
+
 def test_a_dispatch_that_commits_before_the_pause_is_stopped_by_it(env):
     from src.repositories.agent_pauses_pg import lock_agent_shared_on
     from src.repositories.agent_runs_pg import bind_dispatch_on
@@ -323,8 +342,17 @@ def test_a_paused_schedule_does_not_fire_and_fires_once_after_resume(world):
     assert _dispatch_if_due(dict(due), datetime.now(UTC)) is False
 
 
-def test_cli_pause_and_resume(world, cli_client_both):
+def test_cli_pause_and_resume(world, cli_client_both, monkeypatch):
     invoke = cli_client_both["invoke"]
+    monkeypatch.setattr(
+        "cli.commands.agent._list_accessible_agents",
+        lambda: [{"id": world.agent_id, "slug": "briefing", "mine": True, "name": "Briefing"}],
+    )
+
+    by_slug = invoke(["agent", "pause", "briefing"])
+    assert by_slug.exit_code == 0, by_slug.output
+    assert world.client.get(f"/api/v1/agents/{world.agent_id}/pause", headers=world.owner).json()["paused"] is True
+    assert invoke(["agent", "resume", "briefing"]).exit_code == 0
 
     paused = invoke(["agent", "pause", world.agent_id])
     assert paused.exit_code == 0, paused.output
