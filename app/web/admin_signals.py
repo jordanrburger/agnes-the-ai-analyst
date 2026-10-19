@@ -814,6 +814,13 @@ ADMIN_SIGNALS: list[SignalSpec] = [
         resolve=_resolve_memory_check_budget,
     ),
     SignalSpec(
+        key="memory_checks_failed",
+        title="Checks that couldn't run",
+        zone=ZONE_NEEDS_FIXING,
+        severity="warn",
+        resolve=_resolve_memory_checks_failed,
+    ),
+    SignalSpec(
         key="error_rate",
         title="Tool error rate",
         zone=ZONE_NEEDS_FIXING,
@@ -824,13 +831,6 @@ ADMIN_SIGNALS: list[SignalSpec] = [
     # dangling grant: the group lens grew a "Points at nothing" section in
     # the same change. A row counting grants and landing on a page that
     # cannot show them would be the strand this file exists to prevent.
-    SignalSpec(
-        key="memory_checks_failed",
-        title="Checks that couldn't run",
-        zone=ZONE_NEEDS_FIXING,
-        severity="warn",
-        resolve=_resolve_memory_checks_failed,
-    ),
     SignalSpec(
         key="dangling_grants",
         title="Grants pointing at nothing",

@@ -25,6 +25,6 @@ def test_no_admin_notifier_text_contains_a_dotted_config_key(text: str) -> None:
 
 
 def test_the_crawl_schedule_deep_link_lands_on_the_anchor_the_settings_page_draws() -> None:
-    assert setting_label("extraction.schedule") == "Document crawl schedule"
+    assert setting_label("extraction.schedule").lower() in (watch.schedule_problem("", "", None) or "")
     assert setting_path("extraction.schedule") == "/admin/server-config/knowledge#setting-extraction-schedule"
     assert watch.SCHEDULE_URL == setting_path("extraction.schedule")

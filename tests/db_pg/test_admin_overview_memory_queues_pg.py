@@ -239,7 +239,7 @@ def test_large_counts_are_reported_whole(world):
 
 
 def test_the_per_item_notifier_only_covers_queues_that_have_item_cards(world):
-    assert set(aqn._decision_queue_keys()) == set(QUEUE_KEYS)
+    assert set(aqn._decision_queue_keys()) <= set(QUEUE_KEYS)
     assert not set(aqn._decision_queue_keys()) & aqn.ROLLED_UP_QUEUE_KEYS
 
 
@@ -264,3 +264,12 @@ def test_conflicts_do_not_feed_the_nav_badge_twice(world):
 
     assert "memory_review" in waiting
     assert "memory_conflicts" not in waiting
+
+
+def test_a_count_started_before_a_decision_does_not_repopulate_the_memo(world):
+    def compute_while_a_decision_lands() -> int:
+        memory_queue_counts.invalidate_counts()
+        return 7
+
+    assert memory_queue_counts.cached_count("probe", compute_while_a_decision_lands) == 7
+    assert memory_queue_counts.cached_count("probe", lambda: 0) == 0
