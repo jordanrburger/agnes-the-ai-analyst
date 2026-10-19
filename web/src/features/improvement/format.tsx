@@ -325,7 +325,7 @@ export function nextStep(
       href: accessPath(first),
       action: {
         kind: 'link',
-        label: `Share ${domainName(domains, first)}`,
+        label: `Share ${domainLabel(domains, first)}`,
         href: accessPath(first),
       },
     }
