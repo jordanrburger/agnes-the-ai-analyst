@@ -3561,7 +3561,7 @@
   });
   var be = builderEngine.state;
   var lastEngineSend = null;    // {text, file, shown} of the engine turn in flight — see onRefused
-  var convSending = false;
+  var convSending = false, convSendGen = 0;
   var engineTransport = true;   // false after a fallback; the one-shot turn takes over
   var fallbackShown = false;    // the notice renders once, above the transcript
   var qSel = { selected: {}, other: {} };   // the reader's picks on the open question card
@@ -3807,6 +3807,7 @@
      rather than the agent being left. */
   function resetBuilderPanes() {
     conv = []; convBusy = false; convErr = null; convDraft = ''; convFile = null; fileEpoch++;
+    convSending = false; convSendGen++;
     turnFile = null; turnOrigin = null; convOffer = null; convUndo = null; convTurnNote = null;
     builderTab = 'create'; touched = {}; pendingSection = null; aboutPreview = false;
     builderEngine.reset();
@@ -5868,6 +5869,7 @@
     turnSent = deepCopy(agentPayload(a));
     if (!lastSentCfg) lastSentCfg = deepCopy(turnSent);
     renderConvPane();
+    var sendGen = ++convSendGen;
     convSending = true;
     var body = file && file.image
       ? uploadImage(file).then(function (up) {
@@ -5877,10 +5879,11 @@
         })
       : Promise.resolve(shown + (file ? attachedBlock(file) : '') + note + directive);
     body.then(function (text) { return builderEngine.send(text); }).then(function () {
+      if (sendGen !== convSendGen) return;
       convSending = false;
       renderConvPane();
     }).catch(function (err) {
-      convSending = false;
+      if (sendGen === convSendGen) convSending = false;
       /* The owner moved to another agent while this send was still
          connecting: the service cancelled it, and the pane state now belongs
          to the new agent — nothing here is ours to change. */
