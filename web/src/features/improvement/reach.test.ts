@@ -52,6 +52,15 @@ describe('describeReach', () => {
     })
   })
 
+  it('names an unknown unshared domain without a fix link', () => {
+    const reach = describeReach(
+      shared({ kind: 'admins_only', unshared_domains: ['md_gone'] }),
+      domains,
+    )
+    expect(reach.reason).toBe("Unknown domain isn't shared with any group")
+    expect(reach.fixDomainId).toBeNull()
+  })
+
   it('pluralises several unshared domains', () => {
     const reach = describeReach(
       shared({ kind: 'admins_only', unshared_domains: ['md_fin', 'md_ops'] }),

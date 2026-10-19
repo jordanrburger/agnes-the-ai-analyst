@@ -7,8 +7,18 @@ export interface Reach {
   fixDomainId: string | null
 }
 
+export function isUnknownDomain(domains: readonly Domain[], id: string): boolean {
+  return domains.length > 0 && !domains.some((domain) => domain.id === id)
+}
+
 function namesOf(domains: readonly Domain[], ids: readonly string[]): string {
-  return ids.map((id) => domainName(domains, id)).join(', ')
+  return ids
+    .map((id) => (isUnknownDomain(domains, id) ? 'Unknown domain' : domainName(domains, id)))
+    .join(', ')
+}
+
+function firstKnown(domains: readonly Domain[], ids: readonly string[]): string | null {
+  return ids.find((id) => !isUnknownDomain(domains, id)) ?? null
 }
 
 function reachText(shared: SharedWith, domains: readonly Domain[]): string {
@@ -34,10 +44,6 @@ export function describeReach(
   return {
     text: reachText(shared, domains),
     reason: unsharedReason(shared, domains),
-    fixDomainId: shared.unshared_domains[0] ?? null,
+    fixDomainId: firstKnown(domains, shared.unshared_domains),
   }
-}
-
-export function isUnknownDomain(domains: readonly Domain[], id: string): boolean {
-  return domains.length > 0 && !domains.some((domain) => domain.id === id)
 }
