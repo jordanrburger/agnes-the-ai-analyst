@@ -5,6 +5,7 @@ import {
   CollapsibleList,
   FactList,
   IndexSection,
+  Note,
   StateView,
   type Column,
   type Fact,
@@ -72,7 +73,7 @@ const KIND_PAGE: Record<string, (id: string) => string> = {
 function itemHref(item: AccessItem, connections: ReadonlySet<string> | null): string | null {
   if (item.unresolved) return null
   if (item.resource_type === 'mcp_source')
-    return connections === null || connections.has(item.resource_id)
+    return connections?.has(item.resource_id)
       ? `/settings/connections?source=${encodeURIComponent(item.resource_id)}`
       : null
   return item.href ?? KIND_PAGE[item.resource_type]?.(item.resource_id) ?? null
@@ -187,49 +188,59 @@ export function AccessBody({
         message="Failed to load — the effective-access readout could not be fetched. Reload to try again."
       />
     )
+  const unknownConnections =
+    connections === null && (query.data?.items ?? []).some((i) => i.resource_type === 'mcp_source')
   return (
-    <IndexSection
-      title="Resources"
-      headless
-      query={{
-        data: query.data?.items,
-        isPending: query.isPending,
-        isError: false,
-        error: null,
-      }}
-      search={{
-        label: 'Search resources',
-        placeholder: 'Search resources…',
-        value: term,
-        onChange: setTerm,
-        searchText: (item) => [
-          item.name ?? '',
-          item.resource_id,
-          kindLabel(item),
-          ...viaGroups(item),
-        ],
-      }}
-      facets={{
-        label: 'Filter resources',
-        list: [groupFacet],
-        selection,
-        onChange: setSelection,
-      }}
-      count={{ noun: 'resource' }}
-      empty={
-        <StateView
-          state="empty"
-          message="No resource access yet — resources are granted to groups; ask an admin to add you to one with the access you need."
-        />
-      }
-      nothingFound="No resources match this search."
-      body={{
-        columns: accessColumns(connections),
-        groups: kindGroups,
-        rowKey: (item) => `${item.resource_type}:${item.resource_id}`,
-        messages: { loading: 'Loading your access…', empty: '' },
-      }}
-    />
+    <>
+      {unknownConnections ? (
+        <Note tone="neutral">
+          Links to your connections are not available right now. Open{' '}
+          <AppLink href="/settings/connections">Settings › Connections</AppLink> to see them.
+        </Note>
+      ) : null}
+      <IndexSection
+        title="Resources"
+        headless
+        query={{
+          data: query.data?.items,
+          isPending: query.isPending,
+          isError: false,
+          error: null,
+        }}
+        search={{
+          label: 'Search resources',
+          placeholder: 'Search resources…',
+          value: term,
+          onChange: setTerm,
+          searchText: (item) => [
+            item.name ?? '',
+            item.resource_id,
+            kindLabel(item),
+            ...viaGroups(item),
+          ],
+        }}
+        facets={{
+          label: 'Filter resources',
+          list: [groupFacet],
+          selection,
+          onChange: setSelection,
+        }}
+        count={{ noun: 'resource' }}
+        empty={
+          <StateView
+            state="empty"
+            message="No resource access yet — resources are granted to groups; ask an admin to add you to one with the access you need."
+          />
+        }
+        nothingFound="No resources match this search."
+        body={{
+          columns: accessColumns(connections),
+          groups: kindGroups,
+          rowKey: (item) => `${item.resource_type}:${item.resource_id}`,
+          messages: { loading: 'Loading your access…', empty: '' },
+        }}
+      />
+    </>
   )
 }
 

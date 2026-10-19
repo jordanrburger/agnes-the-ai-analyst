@@ -86,12 +86,16 @@ it('links a connection only when it has a card on your Connections page', async 
   expect(screen.getByText('Team wiki').closest('a')).toBeNull()
 })
 
-it('keeps connection links when your connections cannot be loaded', async () => {
+it('says where to find connections when they cannot be loaded, without guessing links', async () => {
   connectionsDown = true
   mount()
-  expect(await screen.findByRole('link', { name: 'Team wiki' })).toHaveAttribute(
+  expect(
+    await screen.findByText(/Links to your connections are not available right now/),
+  ).toBeInTheDocument()
+  expect(screen.getByRole('link', { name: 'Settings › Connections' })).toHaveAttribute(
     'href',
-    '/settings/connections?source=wiki',
+    '/settings/connections',
   )
-  expect(screen.getByRole('link', { name: 'Notion' })).toBeInTheDocument()
+  expect(screen.getByText('Notion').closest('a')).toBeNull()
+  expect(screen.getByText('Team wiki').closest('a')).toBeNull()
 })
