@@ -6401,7 +6401,7 @@
   function startScheduleEdit(id) {
     var row = (schedules || []).find(function (s) { return s.id === id; });
     if (!row) return false;
-    var original = { name: row.name, schedule: row.schedule, prompt: row.prompt || '', enabled: !!row.enabled };
+    var original = { name: row.name, schedule: row.schedule, prompt: row.prompt || '', enabled: !!row.enabled, timezone: row.timezone || null };
     schedForm = {
       name: original.name, schedule: original.schedule, prompt: original.prompt, enabled: original.enabled,
       skill: '', busy: false, editing: id, original: original, cad: null, tz: row.timezone || ''
