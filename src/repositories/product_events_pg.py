@@ -127,7 +127,7 @@ class ProductEventsPgRepository:
             ).first()
         return row is not None
 
-    def mark_sent(self, ids: Collection[str], *, claimed_at: datetime | None = None) -> None:
+    def mark_sent(self, ids: Collection[str], *, lease: datetime | None = None) -> None:
         ids = list(ids)
         if not ids:
             return
@@ -135,12 +135,14 @@ class ProductEventsPgRepository:
             conn.execute(
                 sa.text(
                     "UPDATE product_events SET sent_at = current_timestamp WHERE event_id = ANY(:ids) "
-                    "AND (CAST(:claimed_at AS timestamptz) IS NULL OR recorded_at <= :claimed_at)"
+                    "AND (CAST(:lease AS timestamptz) IS NULL OR next_attempt_at = :lease)"
                 ),
-                {"ids": ids, "claimed_at": claimed_at},
+                {"ids": ids, "lease": lease},
             )
 
-    def defer(self, ids: Collection[str], *, error: str, next_at: datetime) -> None:
+    def defer(
+        self, ids: Collection[str], *, error: str, next_at: datetime, lease: datetime | None = None
+    ) -> None:
         ids = list(ids)
         if not ids:
             return
@@ -149,12 +151,13 @@ class ProductEventsPgRepository:
                 sa.text(
                     "UPDATE product_events "
                     "SET attempts = attempts + 1, last_error = :err, next_attempt_at = :next "
-                    "WHERE event_id = ANY(:ids)"
+                    "WHERE event_id = ANY(:ids) "
+                    "AND (CAST(:lease AS timestamptz) IS NULL OR next_attempt_at = :lease)"
                 ),
-                {"err": error, "next": next_at, "ids": ids},
+                {"err": error, "next": next_at, "ids": ids, "lease": lease},
             )
 
-    def drop(self, ids: Collection[str], *, error: str) -> None:
+    def drop(self, ids: Collection[str], *, error: str, lease: datetime | None = None) -> None:
         ids = list(ids)
         if not ids:
             return
@@ -163,9 +166,10 @@ class ProductEventsPgRepository:
                 sa.text(
                     "UPDATE product_events "
                     "SET sent_at = current_timestamp, attempts = attempts + 1, last_error = :err "
-                    "WHERE event_id = ANY(:ids)"
+                    "WHERE event_id = ANY(:ids) "
+                    "AND (CAST(:lease AS timestamptz) IS NULL OR next_attempt_at = :lease)"
                 ),
-                {"err": error, "ids": ids},
+                {"err": error, "ids": ids, "lease": lease},
             )
 
     def prune(self, *, before: datetime) -> dict[str, int]:

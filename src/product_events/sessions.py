@@ -9,13 +9,14 @@ from src.product_events import emit
 logger = logging.getLogger(__name__)
 
 
-def _session_owner(user_id: str | None, username: str | None) -> dict[str, Any] | None:
+def _session_owner(user_id: str | None, username: str | None) -> dict[str, Any] | str | None:
     from src.repositories import users_repo
 
     if user_id:
         return users_repo().get_by_id(user_id)
     if "@" in (username or ""):
-        return users_repo().get_by_email_ci(str(username).strip().lower())
+        email = str(username).strip().lower()
+        return users_repo().get_by_email_ci(email) or email
     return None
 
 

@@ -260,6 +260,11 @@ def _short(value: Any) -> str | None:
     return text or None
 
 
+def _identifier(value: Any) -> str | None:
+    text = _short(value)
+    return None if text is None or "@" in text or any(ch.isspace() for ch in text) else text
+
+
 def _error_label(value: Any) -> str | None:
     text = _short(value)
     return None if text is None or "@" in text else text
@@ -310,13 +315,13 @@ def record(
             "event": event,
             "client_kind": _client_kind(client_kind, actor),
             "client_name": normalise_client(client_name) if client_name else current_client_name(),
-            "object_id": _short(subject),
-            "agent_slug": _short(agent_slug or resolved.agent_slug),
-            "tool_name": _short(tool_name),
+            "object_id": _identifier(subject),
+            "agent_slug": _identifier(agent_slug or resolved.agent_slug),
+            "tool_name": _identifier(tool_name),
             "duration_ms": None if duration_ms is None else max(0, int(duration_ms)),
             "ok": None if ok is None else bool(ok),
             "error_type": _error_label(error_type),
-            "trigger": _short(trigger),
+            "trigger": _identifier(trigger),
             "attrs": clean_attrs(event, attrs),
             "schema_version": SCHEMA_VERSION,
         }

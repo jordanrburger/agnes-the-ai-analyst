@@ -382,7 +382,6 @@ def flush(*, now: datetime | None = None, rand: Any = random.random) -> dict[str
         return {"status": "skipped", "reason": "disabled" if _use_pg() else "requires_postgres_backend"}
     repo = _repo()
     now = now or datetime.now(UTC)
-    repo.set_state(last_flush_at=now)
     state = repo.state()
     if state.get("live_since") is None:
         mark_live(now)
@@ -390,13 +389,15 @@ def flush(*, now: datetime | None = None, rand: Any = random.random) -> dict[str
         return {"status": "skipped", "reason": "instance_slug_missing"}
     cfg = settings()
     has_endpoint = bool(_setting(cfg, "endpoint"))
-    if state.get("paused") and not (
-        has_endpoint and repo.has_due(now=now) and repo.claim_probe(now=now, interval_s=PAUSED_PROBE_INTERVAL_S)
-    ):
-        return {"status": "skipped", "reason": "paused"}
     if not has_endpoint:
         return {"status": "skipped", "reason": "endpoint_not_configured"}
+    repo.set_state(last_flush_at=now)
+    if state.get("paused") and not (
+        repo.has_due(now=now) and repo.claim_probe(now=now, interval_s=PAUSED_PROBE_INTERVAL_S)
+    ):
+        return {"status": "skipped", "reason": "paused"}
     claimed = repo.claim(limit=int(_setting(cfg, "batch_size")), now=now, lease_s=FLUSH_LEASE_S)
+    claimed_until = now + timedelta(seconds=FLUSH_LEASE_S)
     by_id = {row["event_id"]: row for row in claimed}
     sent = deferred = dropped = 0
     failed = paused = False
@@ -406,13 +407,13 @@ def flush(*, now: datetime | None = None, rand: Any = random.random) -> dict[str
         result = send_rows([wire_row(by_id[event_id], include_person=include_person) for event_id in ids])
         status_code = result.get("status_code")
         if result["ok"]:
-            repo.mark_sent(ids, claimed_at=now)
+            repo.mark_sent(ids, lease=claimed_until)
             repo.set_state(last_success_at=now, clear_error=True, consecutive_exhausted_batches=0, paused=False)
             sent += len(ids)
             continue
         if isinstance(status_code, int) and 400 <= status_code < 500 and status_code not in RETRYABLE_CLIENT_STATUSES:
             error = f"receiver answered HTTP {status_code}"
-            repo.drop(ids, error=error)
+            repo.drop(ids, error=error, lease=claimed_until)
             repo.record_rejected(count=len(ids), error=error)
             log_safe(
                 user_id=None,
@@ -425,7 +426,7 @@ def flush(*, now: datetime | None = None, rand: Any = random.random) -> dict[str
             continue
         error = str(result.get("error") or "delivery failed")
         attempts = max(int(by_id[event_id].get("attempts") or 0) for event_id in ids)
-        repo.defer(ids, error=error, next_at=now + timedelta(seconds=backoff_seconds(attempts, rand())))
+        repo.defer(ids, error=error, next_at=now + timedelta(seconds=backoff_seconds(attempts, rand())), lease=claimed_until)
         stored = repo.record_failure(error=error, pause_after=PAUSE_AFTER_EXHAUSTED)
         deferred += len(ids)
         paused = bool(stored.get("paused"))
@@ -475,6 +476,8 @@ def delivery_status(
     if not instance_slug_configured():
         return "stalled", "instance_slug_missing"
     oldest = backlog.get("oldest_pending_at")
+    if oldest is not None and not _setting(settings(), "endpoint"):
+        return "stalled", "endpoint_not_configured"
     if oldest is not None:
         oldest = _utc(oldest)
         if oldest < _utc(now) - timedelta(seconds=2 * flush_interval_s):
