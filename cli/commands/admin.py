@@ -210,7 +210,7 @@ admin_app.add_typer(
 admin_app.add_typer(
     admin_data_app_files_secret_app,
     name="data-app-files-secret",
-    help="Set the object-store credentials for hosted data app files.\n\nWrite-only; the values are kept in the server's vault.",
+    help="Set the object-store credentials for hosted app files.\n\nWrite-only; the values are kept in the server's vault.",
     rich_help_panel=_SECTION_INSTANCE,
 )
 admin_app.add_typer(

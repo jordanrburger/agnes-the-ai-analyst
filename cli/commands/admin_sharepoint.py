@@ -147,7 +147,7 @@ scope_app = typer.Typer(help="Manage the scopes a SharePoint connection crawls."
 connection_app = typer.Typer(help="Manage SharePoint connections.")
 collections_app = typer.Typer(help="Manage a connection's per-scope collections.")
 acl_app = typer.Typer(help="Configure ACL mirroring for SharePoint connections.")
-graph_app = typer.Typer(help="Maintain the facts-extraction ledger.")
+graph_app = typer.Typer(help="Maintain the Claim Extraction ledger.")
 admin_sharepoint_app.add_typer(scope_app, name="scope", rich_help_panel=_SECTION_SETTINGS)
 admin_sharepoint_app.add_typer(connection_app, name="connection", rich_help_panel=_SECTION_SETTINGS)
 admin_sharepoint_app.add_typer(collections_app, name="collections", rich_help_panel=_SECTION_SETTINGS)
@@ -428,7 +428,7 @@ def facts_extract(
     ),
     as_json: bool = typer.Option(False, "--json"),
 ):
-    """Build the fact graph over the already-indexed corpus, without a crawl.
+    """Build the Knowledge Graph over the already-indexed corpus, without a crawl.
 
     Build the fact graph over this connection's ALREADY-INDEXED corpus,
     without running a crawl first.
@@ -2003,7 +2003,7 @@ def facts_config(
     ),
     as_json: bool = typer.Option(False, "--json"),
 ):
-    """Set or clear this connection's facts-extraction settings.
+    """Set or clear this connection's Claim Extraction settings.
 
     Set (or clear) this connection's own ``extraction.facts.retry_mode``,
     ``extraction.facts.transport``, ``extraction.facts.provider``,
@@ -2248,7 +2248,7 @@ def scope_set_mode(
     ),
     as_json: bool = typer.Option(False, "--json"),
 ):
-    """Change the access mode of many existing scopes in one call.
+    """Change the Read Model of many existing scopes in one call.
 
     Flip ``access_mode`` on many of this connection's EXISTING scopes in
     one call — the fast path for turning ACL mirroring off across a site

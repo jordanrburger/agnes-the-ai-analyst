@@ -124,7 +124,7 @@ from src.data_apps.runtime_settings import PLATFORM_PREFIX, VAR_NAME_RE
 SizeChoice = Enum("SizeChoice", {name: name for name in sizes.SIZES}, type=str)
 DeployModeChoice = Enum("DeployModeChoice", {"prod": "prod", "dev": "dev"}, type=str)
 
-data_apps_app = typer.Typer(help="Manage hosted data apps.")
+data_apps_app = typer.Typer(help="Manage apps: hosted and linked.")
 _SECTION_APPS = "Apps"
 _SECTION_DEPLOY = "Code & deployments"
 _SECTION_RUN = "Running apps"
@@ -837,7 +837,7 @@ def git_credential(
 # draft (sub-group)
 # ---------------------------------------------------------------------------
 
-draft_app = typer.Typer(help="Manage drafts of a data app.")
+draft_app = typer.Typer(help="Manage drafts of an app.")
 data_apps_app.add_typer(draft_app, name="draft", rich_help_panel=_SECTION_DEPLOY)
 
 
@@ -1448,7 +1448,7 @@ def share_app(
         typer.echo("(some groups are queued for admin approval — see 'Pending approval' above)")
 
 
-collaborators_app = typer.Typer(help="Manage who can change a data app besides its owner.")
+collaborators_app = typer.Typer(help="Manage who can change an app besides its owner.")
 data_apps_app.add_typer(collaborators_app, name="collaborators", rich_help_panel=_SECTION_ACCESS)
 
 
@@ -1618,7 +1618,7 @@ def set_identity(
     ),
     json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
 ):
-    """Set which identity a data app's own data calls on the server run as.
+    """Set which identity an app's own data calls on the server run as.
 
     Owner/Admin only.
 
@@ -1730,7 +1730,7 @@ def set_data_packages(
 # task C). Consumes app/api/data_apps_tables.py.
 # ---------------------------------------------------------------------------
 
-tables_app = typer.Typer(help="Manage the tables a data app owns.")
+tables_app = typer.Typer(help="Manage the tables an app owns.")
 data_apps_app.add_typer(tables_app, name="tables", rich_help_panel=_SECTION_DATA)
 
 
@@ -2035,7 +2035,7 @@ def tables_delete(
     typer.echo(f"Deleted {table} from {slug}")
 
 
-files_app = typer.Typer(help="Manage the images and documents a data app serves.")
+files_app = typer.Typer(help="Manage the images and documents an app serves.")
 data_apps_app.add_typer(files_app, name="files", rich_help_panel=_SECTION_DATA)
 
 
