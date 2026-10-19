@@ -8006,7 +8006,7 @@ feature flags (`can_chat`, `can_agent_profiles`, `can_news`, `can_agnes_features
 through the rail's own `_compute_can_chat` (chat enabled AND an explicit
 `chat` grant), so a client never lights up a surface the web hides and the
 route refuses), the destinations the rail offers this caller
-(`can_agent_conversations`, `can_agent_topics`, `can_chat_channels`,
+(`can_agent_conversations`, `can_agent_topics`, `can_chat_channels`, `can_agent_panel`,
 `can_notifications`, `can_personal_agent`, `can_artifacts`, `can_wallet`,
 `can_user_memory` — booleans from `app.web.router.rail_capabilities`, the one
 function the web rail's chrome context also reads, so the two cannot disagree;
