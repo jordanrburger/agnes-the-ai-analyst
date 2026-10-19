@@ -260,6 +260,17 @@ def test_two_errors_at_one_position_end_the_evaluation_as_error(world):
     assert executor.calls == 3
 
 
+def test_a_position_lost_to_engine_errors_still_gets_a_verdict_from_the_rest(world, monkeypatch):
+    use_check_config(world, monkeypatch, check_runs_per_arm=3)
+    proposal, _ = _update_proposal(world)
+    executor = _executor(errors={2: "turn_failed", 3: "turn_failed"})
+    _run(executor)
+    latest = _latest(proposal["id"])
+    assert (latest["status"], latest["reason"]) == ("verified", "verified")
+    assert _status(proposal["id"]) == "verified"
+    assert sorted(a["status"] for a in _attempts(latest["id"])).count("error") == 2
+
+
 def _leasable_evaluation(proposal_id, owner="dead"):
     from src.repositories import improvement_proposals_repo, memory_checks_repo
 
