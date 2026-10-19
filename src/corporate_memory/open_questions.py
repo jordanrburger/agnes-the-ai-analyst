@@ -227,14 +227,6 @@ def _overlap(left: frozenset[str], right: frozenset[str]) -> float:
 
 def suggest_merges(groups: dict[str, list[str]]) -> dict[str, list[str]]:
     ids = sorted(groups)
-    parent = {group_id: group_id for group_id in ids}
-
-    def find(group_id: str) -> str:
-        while parent[group_id] != group_id:
-            parent[group_id] = parent[parent[group_id]]
-            group_id = parent[group_id]
-        return group_id
-
     words = {group_id: [(_negated(text), suggestion_words(text)) for text in groups[group_id]] for group_id in ids}
 
     def score(left: str, right: str) -> float:
@@ -243,24 +235,14 @@ def suggest_merges(groups: dict[str, list[str]]) -> dict[str, list[str]]:
             default=0.0,
         )
 
-    scores: dict[tuple[str, str], float] = {}
+    alike: dict[str, list[tuple[float, str]]] = {}
     for i, left in enumerate(ids):
         for right in ids[i + 1 :]:
             value = score(left, right)
             if value >= SUGGESTION_SCORE:
-                scores[(left, right)] = scores[(right, left)] = value
-                parent[max(find(left), find(right))] = min(find(left), find(right))
-    clusters: dict[str, list[str]] = {}
-    for group_id in ids:
-        clusters.setdefault(find(group_id), []).append(group_id)
-    return {
-        group_id: sorted(
-            (other for other in clusters[find(group_id)] if other != group_id),
-            key=lambda other: (-scores.get((group_id, other), 0.0), other),
-        )[:SUGGESTIONS_SHOWN]
-        for group_id in ids
-        if len(clusters[find(group_id)]) > 1
-    }
+                alike.setdefault(left, []).append((-value, right))
+                alike.setdefault(right, []).append((-value, left))
+    return {group_id: [other for _, other in sorted(found)][:SUGGESTIONS_SHOWN] for group_id, found in alike.items()}
 
 
 def group_closure(

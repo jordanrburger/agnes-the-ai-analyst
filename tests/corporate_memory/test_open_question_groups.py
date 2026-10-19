@@ -20,7 +20,7 @@ def test_pinned_groups_hold_a_later_paraphrase_never_merge_and_a_split_question_
     assert _keys(group_questions(reversed(candidates))) == [["a", "c", "e"], ["b"], ["d"], ["f"]]
 
 
-def test_lexical_suggestions_cluster_paraphrase_families_and_leave_unrelated_questions_alone():
+def test_lexical_suggestions_pair_paraphrases_directly_and_never_across_a_negation():
     asked = {
         "u1": ["Should shadow rows be included in the utilization metric?"],
         "u2": ["Does official utilization exclude shadow and trainee rows?"],
@@ -36,9 +36,14 @@ def test_lexical_suggestions_cluster_paraphrase_families_and_leave_unrelated_que
         "x2": ["Who approves travel above the policy limit?"],
         "n1": ["Should trainee bonuses be paid quarterly?"],
         "n2": ["Should trainee bonuses not be paid quarterly?"],
+        "m": ["Is the bonus paid on booked revenue?", "Is the bonus not paid on booked revenue?"],
+        "p": ["Was the bonus paid on booked revenue?"],
+        "q": ["Was the bonus not paid on booked revenue?"],
     }
     suggested = suggest_merges(asked)
-    assert suggested["u1"] == ["u2", "u3", "u4"]
+    assert (suggested["u1"], suggested["u3"]) == (["u2"], ["u4"])
+    assert sorted(suggested["u4"]) == ["u2", "u3"]
     assert suggested["r1"] == ["r2", "r3"]
     assert suggested["w1"] == ["w2"]
+    assert (suggested["p"], suggested["q"]) == (["m"], ["m"])
     assert {"u5", "x1", "x2", "n1", "n2"}.isdisjoint(suggested)

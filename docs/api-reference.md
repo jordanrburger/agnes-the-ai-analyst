@@ -8346,8 +8346,8 @@ a Conversation Topic (with Topics, the grouping above decides): two wordings
 are alike when they share at least two content words and those make up at
 least 60% of the shorter one's content words, after common question words are
 dropped and simple plural and tense endings stripped, and a wording with a
-negation (not, no, never, without) is never alike one without. Suggestions
-chain, so one row may name several; a row names at most six, closest first. Nothing is merged until an admin merges it; empty
+negation (not, no, never, without) is never alike one without. A row names
+only questions alike one of its own wordings, at most six, closest first. Nothing is merged until an admin merges it; empty
 otherwise. History carries across signals prompt versions: each conversation
 counts with the signals of the newest prompt version that captured it, and
 `versions` maps a prompt version to the signals it contributes. `topics` lists
