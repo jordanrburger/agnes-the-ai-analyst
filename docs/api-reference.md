@@ -2487,10 +2487,12 @@ organization links and their distinct redeemers); site-group snapshot statuses
 and how many site groups had their last refresh fail (`last_attempt_failed`);
 per-site role-definition flags; membership snapshot counts;
 `membership_change_tracking` (`null` unless the `document` read model is on;
-otherwise `state` `live` or `off`, `last_ok_at` of the older of the two directory
-delta feeds, and per feed `groups`/`users` its `state`, `last_ok_at`,
-`last_error` and `consent_denied_until`: a feed is `off` for an hour after Graph
-answered `403`; `subscriptions` lists the `/groups` and `/users` change
+otherwise `state` `live`, `delayed` or `off` (the worst of the two feeds),
+`last_ok_at` of the older of the two directory delta feeds, and per feed
+`groups`/`users` its `state`, `last_ok_at`, `last_error` and
+`consent_denied_until`: a feed is `off` for an hour after Graph answered `403`,
+and `delayed` when a requested read has not finished within 5 minutes or its
+last successful read is older than 15 minutes; `subscriptions` lists the `/groups` and `/users` change
 notification subscriptions with their `resource` and `expires_at`, empty when
 the instance has no webhook secret or public HTTPS URL); `not_walked_scopes`
 (scope drives and sites with no walk yet); and `readiness` (origin
@@ -2514,8 +2516,9 @@ permissions of every ACL Set of every managed drive now (one `sp-acl-refresh`
 job per drive). `POST …/access/consent-check` runs live,
 read-only probes (Graph content read, Graph `/permissions`, Graph directory read
 of one linked user, `graph_group_delta` and `graph_user_delta` for the directory
-delta feeds of Membership Change Tracking, SharePoint REST site groups) and stores
-nothing. CLI: `agnes
+delta feeds of Membership Change Tracking, SharePoint REST site groups). It
+stores nothing, except that a delta probe that succeeds in the `document` read
+model ends that feed's `403` backoff and queues `sp-directory-delta`. CLI: `agnes
 admin sharepoint access status|walk|membership-refresh [--user <id>]|acl-refresh|consent-check`. PG-only —
 `501 requires_postgres_backend` on a DuckDB-backed instance. In the `document`
 read model, search and collection reads use this data; `collection` mode does

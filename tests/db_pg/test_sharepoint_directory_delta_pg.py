@@ -191,3 +191,69 @@ def test_a_delta_link_outside_the_directory_feed_is_refused_and_not_stored(graph
     rows = sharepoint_directory_sync_repo().rows("conn1")
     assert rows["groups"]["delta_link"].endswith("g1") and rows["groups"]["next_link"] is None
     assert "oid-one:g2" not in graph.requests
+
+
+def _document_model(tmp_path, monkeypatch) -> None:
+    import yaml
+
+    import app.instance_config as ic
+
+    monkeypatch.setenv("AGNES_SHAREPOINT_ENABLED", "true")
+    state = tmp_path / "state"
+    state.mkdir(exist_ok=True)
+    (state / "instance.yaml").write_text(yaml.safe_dump({"sharepoint": {"read_model": "document"}}))
+    ic.reset_cache()
+
+
+def _queued(pg_env, kind: str) -> int:  # noqa: F811
+    with pg_env.connect() as conn:
+        return int(
+            conn.execute(
+                sa.text("SELECT count(*) FROM jobs WHERE kind = :k AND status = 'queued'"), {"k": kind}
+            ).scalar_one()
+        )
+
+
+def test_an_unfinished_read_turns_delayed_and_marks_everyone_due_only_once(graph, pg_env):  # noqa: F811
+    from src.repositories import source_connections_repo
+    from src.sharepoint_access import membership_tracking
+
+    source_connections_repo().create(id="conn1", name="Site", source_type="sharepoint", config={"tenant_id": TENANT})
+    now = datetime.now(UTC)
+    repo = sharepoint_directory_sync_repo()
+    repo.request_reads("conn1", now - timedelta(minutes=6))
+    _clear_requests(pg_env)
+
+    membership_tracking.tick(["conn1"], now)
+    assert membership_tracking.connection_state(repo.rows("conn1"), now) == "delayed"
+    assert all(t is not None and t <= datetime.now(UTC) for t in _requested(pg_env).values())
+    assert _queued(pg_env, "sp-directory-delta") == 1
+
+    _clear_requests(pg_env)
+    membership_tracking.tick(["conn1"], now + timedelta(minutes=5))
+    assert set(_requested(pg_env).values()) == {None}
+
+    graph.page("groups", "latest", [], delta="g1")
+    graph.page("users", "latest", [], delta="u1")
+    asyncio.run(directory_delta.run_directory_delta("conn1"))
+    assert membership_tracking.connection_state(repo.rows("conn1"), datetime.now(UTC)) == "live"
+
+
+def test_a_passing_consent_check_ends_the_backoff_only_in_the_document_read_model(graph, pg_env, tmp_path, monkeypatch):  # noqa: F811
+    from src.sharepoint_access import membership_tracking
+
+    repo = sharepoint_directory_sync_repo()
+    now = datetime.now(UTC)
+    repo.request_reads("conn1", now)
+    repo.record_failure("conn1", "groups", "HTTP 403", consent_denied_until=now + timedelta(hours=1))
+    repo.commit_round("conn1", "users", 1)
+
+    assert membership_tracking.consent_confirmed("conn1", ["groups", "users"], now) == []
+    assert membership_tracking.connection_state(repo.rows("conn1"), now) == "off"
+
+    _document_model(tmp_path, monkeypatch)
+    assert membership_tracking.consent_confirmed("conn1", ["groups", "users"], now) == ["groups"]
+    rows = repo.rows("conn1")
+    assert membership_tracking.connection_state(rows, now) == "live"
+    assert rows["groups"]["requested_gen"] > rows["groups"]["completed_gen"]
+    assert _queued(pg_env, "sp-directory-delta") == 1
