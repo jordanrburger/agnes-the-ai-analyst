@@ -136,13 +136,13 @@ describe('/admin/improvement/health', () => {
   })
 
   it('shows no fallback note when embeddings are on', async () => {
-    render({ embeddings: { available: true, fallback: null } })
-    expect(await screen.findByText('$0.40 of $5.00')).toBeTruthy()
+    render({ embeddings: { available: true, fallback: null }, proposals_open: 9 })
+    expect(await screen.findByText('9')).toBeTruthy()
     expect(screen.queryByRole('link', { name: /how to fix/i })).toBeNull()
   })
 
   it('names the window in the empty states for the selected window', async () => {
     render({ stages: [], cost: [] }, '/admin/improvement/health?days=30')
-    expect(await screen.findByText(/last 30 days/)).toBeTruthy()
+    expect(await screen.findByText('No job has run in the last 30 days.')).toBeTruthy()
   })
 })
