@@ -1,4 +1,14 @@
-import { LogoOrMonogram } from '../../patterns'
+import { LogoOrMonogram, type PageHeaderMedia } from '../../patterns'
+
+export const mcpLogoSrc = (slug: string | null | undefined) =>
+  slug ? `/static/icons/mcp/${encodeURIComponent(slug)}.svg` : null
+
+export const mcpHeaderMedia = (slug: string | null | undefined, name: string): PageHeaderMedia => ({
+  name,
+  src: mcpLogoSrc(slug),
+  seed: slug || name,
+  shape: 'logo',
+})
 
 export function McpIcon({
   slug,
@@ -11,6 +21,6 @@ export function McpIcon({
   size?: number
   hasIcon?: boolean
 }) {
-  const src = slug && hasIcon !== false ? `/static/icons/mcp/${encodeURIComponent(slug)}.svg` : null
+  const src = hasIcon !== false ? mcpLogoSrc(slug) : null
   return <LogoOrMonogram name={name} src={src} seed={slug || name} size={size} />
 }

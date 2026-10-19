@@ -842,6 +842,16 @@ tr.is-expired,
   height: 62px;
 }
 
+.page-header--plain .page-header__media[data-media='image'][data-shape='logo'] {
+  background: var(--ds-surface);
+}
+
+.page-header--plain .page-header__media[data-shape='logo'] img {
+  width: 60%;
+  height: 60%;
+  object-fit: contain;
+}
+
 .page-header--plain .page-header__media[data-shape='avatar'] {
   border-radius: var(--ds-radius-pill);
 }
