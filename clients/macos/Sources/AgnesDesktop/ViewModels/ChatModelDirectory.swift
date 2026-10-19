@@ -1,3 +1,4 @@
+import AgnesCore
 import Foundation
 
 extension ChatModel {
@@ -274,7 +275,7 @@ extension ChatModel {
   }
 
   /// Persisted messages replace persisted items; local items that never got
-  /// marked persisted (`ChatModel.markPersisted`, set on a clean `TURN_END`)
+  /// marked persisted (`TranscriptReducer.finishTurn`, on a clean `TURN_END`)
   /// stay in the transcript, flagged unconfirmed, never deduplicated by text
   /// — two identical questions are two questions.
   ///
@@ -291,7 +292,7 @@ extension ChatModel {
         copy.isUnconfirmed = true
         return copy
       }
-      state.items = messages.map(ChatModel.historyItem) + remainder
+      state.items = messages.map(TranscriptItem.init(historyMessage:)) + remainder
     }
   }
 

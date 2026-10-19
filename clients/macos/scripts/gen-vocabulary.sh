@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Generates Sources/AgnesDesktop/Generated/Vocabulary.swift from
+# Generates Sources/AgnesCore/Generated/Vocabulary.swift from
 # clients/shared/vocabulary.json. The output is checked in; VocabularyTests
 # fails when the two drift.
 #
@@ -14,7 +14,7 @@ set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 repo_root="$(cd "$here/../../.." && pwd)"
 catalog="$repo_root/clients/shared/vocabulary.json"
-out="$repo_root/clients/macos/Sources/AgnesDesktop/Generated/Vocabulary.swift"
+out="$repo_root/clients/macos/Sources/AgnesCore/Generated/Vocabulary.swift"
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --out) out="$2"; shift 2 ;;

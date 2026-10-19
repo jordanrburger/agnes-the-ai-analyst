@@ -19,7 +19,7 @@ public enum ConversationTimeFormatting {
   /// strict-concurrency violation (and, for `DateFormatter` specifically, not
   /// safe to mutate concurrently regardless) — a handful of rows in one
   /// table is not a hot enough path to trade either away for the allocation.
-  static func parse(_ iso: String) -> Date? {
+  public static func parse(_ iso: String) -> Date? {
     let withFractionalSeconds = ISO8601DateFormatter()
     withFractionalSeconds.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
     if let date = withFractionalSeconds.date(from: normalizedFractionalSeconds(iso)) {

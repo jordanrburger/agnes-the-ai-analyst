@@ -1,3 +1,4 @@
+import AgnesCore
 import Foundation
 
 public enum ReadAckPolicy {
@@ -12,19 +13,6 @@ public enum ReadAckPolicy {
 
 extension ChatModel {
   public static let historyPageLimit = 200
-
-  static func removingSealedPrefix(_ content: String, sealed: [String]) -> String {
-    guard !sealed.isEmpty else { return content }
-    var rest = Substring(content)
-    for segment in sealed {
-      let piece = segment.trimmingCharacters(in: .whitespacesAndNewlines)
-      guard !piece.isEmpty else { continue }
-      let trimmed = rest.drop(while: \.isWhitespace)
-      guard trimmed.hasPrefix(piece) else { return content }
-      rest = trimmed.dropFirst(piece.count)
-    }
-    return String(rest.drop(while: \.isWhitespace))
-  }
 
   public var rendersInteractiveCards: Bool {
     supports(.approve) && supports(.answer)
@@ -70,7 +58,7 @@ extension ChatModel {
     }
     mutate(key) { state in
       let known = Set(state.items.map(\.id))
-      let older = page.messages.filter { !known.contains($0.id) }.map(ChatModel.historyItem)
+      let older = page.messages.filter { !known.contains($0.id) }.map(TranscriptItem.init(historyMessage:))
       state.items = older + state.items
       state.earlierCursor = page.hasMore == false ? nil : page.before
       state.hasLoadedEarlier = true
@@ -88,7 +76,7 @@ extension ChatModel {
         copy.isUnconfirmed = true
         return copy
       }
-      state.items = older + messages.map(ChatModel.historyItem) + remainder
+      state.items = older + messages.map(TranscriptItem.init(historyMessage:)) + remainder
     }
   }
 
@@ -155,62 +143,42 @@ extension ChatModel {
   }
 
   func card(requestID: String, key: String) -> InteractiveCard? {
-    state(for: key).items.first { $0.id == Self.cardItemID(requestID) }?.card
+    state(for: key).items.card(requestID: requestID)
   }
-
-  static func cardItemID(_ requestID: String) -> String { "card-\(requestID)" }
 
   func updateCard(requestID: String, key: String, _ body: (inout InteractiveCard) -> Void) {
-    mutate(key) { state in
-      guard let index = state.items.firstIndex(where: { $0.id == Self.cardItemID(requestID) }),
-        var card = state.items[index].card
-      else { return }
-      body(&card)
-      state.items[index].card = card
-      state.items[index].revision += 1
-    }
+    mutate(key) { $0.items.updateCard(requestID: requestID, body) }
   }
 
-  func applyCardEvent(_ event: InteractiveCardEvent, key: String) {
-    switch event {
-    case .request(let card):
-      let id = Self.cardItemID(card.requestID)
-      guard !state(for: key).items.contains(where: { $0.id == id }) else { return }
-      mutate(key) {
-        $0.items.append(
-          TranscriptItem(id: id, kind: .card, role: "system", text: "", card: card))
-      }
-      scheduleCardExpiry(card, key: key)
-    case .resolved(let requestID, let decision, let answers):
-      cardExpiryTasks.removeValue(forKey: requestID)?.cancel()
-      updateCard(requestID: requestID, key: key) {
-        $0.phase = .resolved(decision: decision, answers: answers)
-        $0.notice = nil
-      }
-    case .deliveryFailed(let requestID):
-      cardExpiryTasks.removeValue(forKey: requestID)?.cancel()
-      updateCard(requestID: requestID, key: key) {
-        $0.phase = .deliveryFailed
-        $0.notice = nil
-      }
-    }
+  func forgetCard(requestID: String) {
+    cardExpiryTasks.removeValue(forKey: requestID)?.cancel()
   }
 
   func retireOutstandingCards(key: String, turnOpID: String?) {
-    let outstanding = state(for: key).items.compactMap(\.card).filter { card in
-      card.phase.isOutstanding && (turnOpID == nil || card.turnOpID == nil || card.turnOpID == turnOpID)
+    guard state(for: key).items.contains(where: { $0.card?.phase.isOutstanding == true }) else {
+      return
     }
-    for card in outstanding {
-      cardExpiryTasks.removeValue(forKey: card.requestID)?.cancel()
-      updateCard(requestID: card.requestID, key: key) { $0.phase = .retired }
-    }
-    for (opID, requestID) in pending.cardOps
-    where outstanding.contains(where: { $0.requestID == requestID }) {
-      pending.cardOps[opID] = nil
+    var retired: [String] = []
+    mutate(key) { retired = $0.items.retireOutstandingCards(turnOpID: turnOpID) }
+    settle(retired: retired)
+  }
+
+  func settle(_ effects: TranscriptEffects) {
+    for card in effects.openedCards { scheduleCardExpiry(card, key: conversationKey) }
+    effects.closedCardRequestIDs.forEach(forgetCard(requestID:))
+    settle(retired: effects.retiredCardRequestIDs)
+  }
+
+  private func settle(retired requestIDs: [String]) {
+    for requestID in requestIDs {
+      forgetCard(requestID: requestID)
+      for (opID, pendingRequestID) in pending.cardOps where pendingRequestID == requestID {
+        pending.cardOps[opID] = nil
+      }
     }
   }
 
-  private func scheduleCardExpiry(_ card: InteractiveCard, key: String) {
+  func scheduleCardExpiry(_ card: InteractiveCard, key: String) {
     guard let seconds = card.timeoutSeconds, seconds > 0 else { return }
     let requestID = card.requestID
     cardExpiryTasks[requestID] = Task { [weak self] in
