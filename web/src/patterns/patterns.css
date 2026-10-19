@@ -3021,8 +3021,10 @@ html[data-ui-layout='rail'] .container .sidenav-page {
   vertical-align: -1px;
 }
 .settings__logo-preview {
+  align-self: flex-start;
   max-width: 160px;
   max-height: 48px;
+  object-fit: contain;
 }
 .settings__details {
   font-size: 12px;
