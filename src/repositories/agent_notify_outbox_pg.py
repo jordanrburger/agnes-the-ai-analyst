@@ -44,35 +44,23 @@ class AgentNotifyOutboxPgRepository:
             )
         return dict(row) if row else None
 
-    def claim_due(self, *, limit: int, lease: timedelta, now: datetime) -> list[dict[str, Any]]:
-        claimed: list[dict[str, Any]] = []
+    def claim_next(self, *, lease: timedelta, now: datetime) -> dict[str, Any] | None:
         with self._engine.begin() as conn:
-            keys = [
-                str(r[0])
-                for r in conn.execute(
+            row = (
+                conn.execute(
                     sa.text(
+                        "UPDATE agent_notify_outbox SET state = 'sending', attempts = attempts + 1, "
+                        "claim_token = :token, lease_until = :lease WHERE key = ("
                         "SELECT key FROM agent_notify_outbox WHERE state = 'pending' AND next_attempt_at <= :now "
-                        "ORDER BY next_attempt_at, key LIMIT :limit FOR UPDATE SKIP LOCKED"
+                        "ORDER BY next_attempt_at, key LIMIT 1 FOR UPDATE SKIP LOCKED) "
+                        f"RETURNING {_COLUMNS}"
                     ),
-                    {"now": now, "limit": limit},
+                    {"token": uuid4().hex, "lease": now + lease, "now": now},
                 )
-            ]
-            for key in keys:
-                row = (
-                    conn.execute(
-                        sa.text(
-                            "UPDATE agent_notify_outbox SET state = 'sending', attempts = attempts + 1, "
-                            "claim_token = :token, lease_until = :lease WHERE key = :key AND state = 'pending' "
-                            f"RETURNING {_COLUMNS}"
-                        ),
-                        {"key": key, "token": uuid4().hex, "lease": now + lease},
-                    )
-                    .mappings()
-                    .first()
-                )
-                if row is not None:
-                    claimed.append(dict(row))
-        return claimed
+                .mappings()
+                .first()
+            )
+        return dict(row) if row else None
 
     def expired_claims(self, *, limit: int, now: datetime) -> list[dict[str, Any]]:
         with self._engine.connect() as conn:

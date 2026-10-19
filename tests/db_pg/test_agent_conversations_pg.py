@@ -866,8 +866,8 @@ def test_a_crashed_sender_is_never_resent_and_a_stale_claim_cannot_overwrite(wor
     posted = _unattended_post(_producer_session(world.agent_id), key="k")
     repo = agent_notify_outbox_repo()
     now = datetime.now(UTC)
-    claimed = repo.claim_due(limit=5, lease=LEASE, now=now)
-    assert len(claimed) == 1 and repo.claim_due(limit=5, lease=LEASE, now=now) == []
+    claimed = [repo.claim_next(lease=LEASE, now=now)]
+    assert claimed[0] is not None and repo.claim_next(lease=LEASE, now=now) is None
 
     assert sweep(now + timedelta(minutes=10)) == {"unknown": 1}
     with get_engine().begin() as conn:
@@ -895,10 +895,16 @@ def test_concurrent_claims_never_hand_one_notification_to_two_senders(world, aut
             )
     now = datetime.now(UTC)
 
-    with ThreadPoolExecutor(max_workers=6) as pool:
-        batches = list(pool.map(lambda _: repo.claim_due(limit=5, lease=LEASE, now=now), range(6)))
+    def drain(_):
+        rows = []
+        while (row := repo.claim_next(lease=LEASE, now=now)) is not None:
+            rows.append(row)
+        return rows
 
-    batches.append(repo.claim_due(limit=20, lease=LEASE, now=now))
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        batches = list(pool.map(drain, range(6)))
+    batches.append(drain(0))
+
     keys = [row["key"] for batch in batches for row in batch]
     assert len(keys) == 12 and len(set(keys)) == 12
     assert len({row["claim_token"] for batch in batches for row in batch}) == 12

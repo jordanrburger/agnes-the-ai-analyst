@@ -102,10 +102,12 @@ def _settle(
     note: str | None = None,
     note_key: str | None = None,
 ) -> bool:
-    from src.repositories import agent_notify_outbox_repo
+    from src.repositories import agent_conversation_repo, agent_notify_outbox_repo
 
     repo = agent_notify_outbox_repo()
     with repo.engine.begin() as conn:
+        if note:
+            agent_conversation_repo().lock_thread_on(conn, str(row["thread_session_id"]))
         settled = repo.settle_on(
             conn,
             str(row["key"]),
@@ -169,7 +171,10 @@ def sweep(now: datetime | None = None) -> dict[str, int]:
     for row in repo.expired_claims(limit=BATCH_LIMIT, now=now):
         if _settle(row, "unknown", error="lease_expired", note=UNKNOWN_NOTE):
             counts["unknown"] = counts.get("unknown", 0) + 1
-    for row in repo.claim_due(limit=BATCH_LIMIT, lease=LEASE, now=now):
+    for _ in range(BATCH_LIMIT):
+        row = repo.claim_next(lease=LEASE, now=now)
+        if row is None:
+            break
         outcome = _deliver(row)
         counts[outcome] = counts.get(outcome, 0) + 1
     return counts
