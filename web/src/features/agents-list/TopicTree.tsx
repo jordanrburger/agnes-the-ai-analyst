@@ -81,27 +81,22 @@ export function TopicTree({
           onOpen={onOpen}
         />
       ))}
-      <div className="agents-topics__new">
+      <div className="agents-topics__actions">
         <Button type="button" variant="invisible" size="small" onClick={onNew}>
           <PlusIcon aria-hidden size={14} />
           New topic
         </Button>
-      </div>
-      {doneTopics.length > 0 ? (
-        <div className="agents-topics__done-toggle">
+        {doneTopics.length > 0 ? (
           <ButtonInline
             color="muted"
             aria-expanded={showDone}
+            aria-label={showDone ? 'Hide done topics' : `Show ${doneTopics.length} done topics`}
             onClick={() => setShowDone((v) => !v)}
           >
-            {showDone
-              ? 'Hide done topics'
-              : doneTopics.length === 1
-                ? 'Show 1 done topic'
-                : `Show ${doneTopics.length} done topics`}
+            {showDone ? 'Hide done' : `${doneTopics.length} done`}
           </ButtonInline>
-        </div>
-      ) : null}
+        ) : null}
+      </div>
       {showDone && doneTopics.length > 0 ? (
         <div className="agents-topics__done" role="group" aria-label="Done topics">
           <p className="agents-topics__label">Done</p>

@@ -1569,12 +1569,13 @@
   background: var(--ds-primary);
 }
 
-.agents-topics__new {
-  margin-left: -2px;
-}
-
-.agents-topics__done-toggle {
-  padding: 2px 10px 4px;
+.agents-topics__actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-left: 2px;
+  padding-right: 10px;
   font-size: 12px;
 }
 
