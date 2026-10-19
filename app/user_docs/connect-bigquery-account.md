@@ -36,11 +36,11 @@ If you skipped that step, or need to reconnect:
    allow access. Keep the BigQuery box ticked: if Google does not grant
    BigQuery access, nothing is stored and the page asks you to connect again.
 
-The card then shows **Connected** and the account you used. Until you
+Its details then show **Connected** and the account you used. Until you
 connect, BigQuery questions are answered with a message that asks you to
 connect and gives you a link to do it.
 
-If the card shows **Expired**, click **Reconnect**. A connection ends when
+If the card shows **Sign-in expired**, click **Reconnect**. A connection ends when
 your organization's Google settings end it or when you remove {{ brand }}'s
 access in your Google account. A long query never ends it: {{ brand }}
 renews your access while the query runs.

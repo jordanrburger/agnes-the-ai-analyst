@@ -19,7 +19,7 @@ import {
 import { NotOffered, TOOL_COLUMNS, toolCard } from '../../features/my-connections/toolCard'
 import { chatQuestion, ToolPanel, TryInChat } from '../../features/my-connections/ToolPanel'
 import { failureText } from '../../features/user-memory/format'
-import { IndexPage, Note, ViewTabs } from '../../patterns'
+import { IndexPage, matchesAllTerms, Note, ViewTabs } from '../../patterns'
 
 type ConnectionsSearch = {
   connected?: string
@@ -42,8 +42,8 @@ const VIEWS: { id: ToolView; label: string }[] = [
 ]
 
 const EMPTY: Record<ToolView, string> = {
-  all: 'No tools are offered to you yet. When your administrator makes one available, it appears here.',
-  connected: 'You have not connected any tools yet. Pick one under All to get started.',
+  all: 'No connections are offered to you yet. When your administrator makes one available, it appears here.',
+  connected: 'You have not connected anything yet. Pick a connection under All to get started.',
   attention: 'Nothing needs you.',
 }
 
@@ -143,7 +143,9 @@ function MyConnectionsRoute() {
 
   const items = useMemo(() => (list.data ? toToolItems(list.data) : []), [list.data])
   const offered = items.filter((item) => item.offered)
-  const notOffered = list.data?.is_admin ? items.filter((item) => !item.offered) : []
+  const notOffered = list.data?.is_admin
+    ? items.filter((item) => !item.offered && matchesAllTerms(searchText(item), search.q ?? ''))
+    : []
   const view: ToolView = search.view ?? 'all'
   const counts = viewCounts(offered)
   const shown = offered.filter((item) => inView(item, view))
@@ -185,14 +187,14 @@ function MyConnectionsRoute() {
         error: list.error,
       }}
       search={{
-        label: 'Search tools',
-        placeholder: 'Search by name or what it does',
+        label: 'Search connections',
+        placeholder: 'Search connections',
         value: search.q ?? '',
         onChange: (q) => setSearch({ q }),
         searchText,
       }}
       facets={{
-        label: 'Filter tools',
+        label: 'Filter connections',
         list: [{ key: 'category', label: 'Category', values: (item) => [item.category] }],
         selection: search.category ? { category: splitValues(search.category) } : {},
         onChange: (next) => setSearch({ category: next.category?.join(',') || undefined }),
@@ -212,14 +214,14 @@ function MyConnectionsRoute() {
         onRowActivate: (item) => open(item.key),
         footer: <NotOffered items={notOffered} />,
         messages: {
-          loading: 'Loading your tools…',
+          loading: 'Loading your connections…',
           empty: EMPTY[view],
           failed: list.isError ? 'Failed to load: ' + failureText(list.error) : undefined,
         },
       }}
       aside={{
         open: selected !== undefined,
-        label: 'Tool details',
+        label: 'Connection details',
         onClose: () => setSearch({ tool: undefined, source: undefined }),
         title: selected?.name ?? '',
         subtitle: selected

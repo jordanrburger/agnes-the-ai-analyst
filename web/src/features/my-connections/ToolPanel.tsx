@@ -121,7 +121,7 @@ function technicalFacts(item: ToolItem): Fact[] {
       label: 'Sign-in method',
       value: first.auth_kind === 'oauth' ? 'Your own account (OAuth)' : 'Token',
     },
-    { label: 'Name on the server', value: item.members.map((m) => m.name).join(', ') },
+    { label: 'Internal name', value: item.members.map((m) => m.name).join(', ') },
     { label: 'Access', value: accessText(item.access) ?? 'No actions enabled yet' },
   ]
 }

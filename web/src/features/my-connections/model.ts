@@ -138,10 +138,10 @@ export function toToolItems(data: MyConnections): ToolItem[] {
 export const connectedMembers = (item: ToolItem) =>
   item.members.filter((m) => sourceSignIn(m) === 'connected').length
 
-export const needsYou = (item: ToolItem) => item.signIn === 'expired' || item.reason !== null
+export const needsYou = (item: ToolItem) => item.signIn === 'expired'
 
 export function inView(item: ToolItem, view: ToolView): boolean {
-  if (view === 'connected') return item.signIn === 'connected' && !needsYou(item)
+  if (view === 'connected') return item.signIn === 'connected'
   if (view === 'attention') return needsYou(item)
   return true
 }

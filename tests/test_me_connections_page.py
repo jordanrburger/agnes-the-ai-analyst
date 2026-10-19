@@ -113,15 +113,19 @@ def test_connect_hint_is_returned_raw_for_the_page_to_sanitize(seeded_app):
 
 
 def test_connections_carry_catalog_copy_and_access_level(seeded_app):
-    from src.mcp_catalog import catalog_entry_by_slug
+    from src.mcp_catalog import catalog_entry_by_slug, readable_source_name
 
     _seed()
     cards = {s["id"]: s for s in _get(seeded_app).json()["sources"]}
+    entry = catalog_entry_by_slug("gmail")
     gmail = cards["src_conn_gmail"]
-    assert (gmail["display_name"], gmail["category"], gmail["access_level"]) == ("Gmail", "Productivity", "view")
-    assert gmail["can_do"] == catalog_entry_by_slug("gmail")["can_do_read"]
+    assert gmail["catalog_slug"] == "gmail"
+    assert (gmail["display_name"], gmail["category"]) == (entry["name"], entry["category"])
+    assert gmail["access_level"] == "view"
+    assert gmail["can_do"] == entry["can_do_read"]
     wiki = cards["src_conn_wiki"]
-    assert (wiki["display_name"], wiki["category"], wiki["catalog_slug"]) == ("Team wiki", "Other", None)
+    assert wiki["catalog_slug"] is None
+    assert wiki["display_name"] == readable_source_name("team_wiki")
 
 
 def test_popularity_hidden_below_three_users(seeded_app, monkeypatch):

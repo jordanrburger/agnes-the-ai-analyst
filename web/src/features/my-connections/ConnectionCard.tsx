@@ -86,8 +86,8 @@ function ToolsHint({ source, isAdmin }: { source: ConnectionSource; isAdmin: boo
   if (!source.has_tools)
     return (
       <p className="tw:text-sm tw:text-muted-foreground">
-        This tool is no longer available to you. Your sign-in is kept here so you can remove it; ask
-        your administrator to restore access.
+        This connection is no longer available to you. Your sign-in is kept here so you can remove
+        it; ask your administrator to restore access.
       </p>
     )
   return null

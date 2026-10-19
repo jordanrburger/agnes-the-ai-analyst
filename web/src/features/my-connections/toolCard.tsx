@@ -11,7 +11,7 @@ import { sourceConnectHref } from './SourceCredentialCard'
 export const toolHref = (key: string) => `/me/connections?tool=${encodeURIComponent(key)}`
 
 export const TOOL_COLUMNS: Column<ToolItem>[] = [
-  { id: 'name', header: 'Tool', cell: (t) => t.name },
+  { id: 'name', header: 'Connection', cell: (t) => t.name },
 ]
 
 function directLink(item: ToolItem): { href: string; label: string } | null {
@@ -123,7 +123,7 @@ export function NotOffered({ items }: { items: ToolItem[] }) {
       id="not-offered"
       title="Not offered to anyone yet"
       collapsible="closed"
-      meta="Only admins see these tools. Grant one to a group to offer it."
+      meta="Only admins see these connections. Grant one to a group to offer it."
     >
       {items.map((item) => (
         <ListRow

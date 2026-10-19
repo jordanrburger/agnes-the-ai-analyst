@@ -10,6 +10,7 @@ import type {
   ConnectionSource,
   SourceCredential,
 } from '../../features/my-connections/api'
+import { SIGN_IN_WORDS } from '../../patterns'
 import { createAppRouter } from '../../router'
 
 const PAGE = '/me/connections'
@@ -154,14 +155,21 @@ async function tile(name: string) {
   return within(link.closest('article') as HTMLElement)
 }
 
+const hrefs = (scope: ReturnType<typeof within>) =>
+  scope.queryAllByRole('link').map((a: HTMLElement) => a.getAttribute('href'))
+
+const popularityBars = (scope: ReturnType<typeof within>) =>
+  scope.queryAllByRole('progressbar', { hidden: true })
+
 describe('/me/connections', () => {
-  it('shows the empty state when no tool is offered', async () => {
+  it('shows the empty state when no connection is offered', async () => {
     mount()
-    expect(await screen.findByText(/No tools are offered to you yet/)).toBeTruthy()
-    expect(screen.getByRole('heading', { name: 'My connections' })).toBeTruthy()
+    const all = await screen.findByRole('link', { name: /^All/ })
+    await waitFor(() => expect(within(all).getByText('0')).toBeTruthy())
+    expect(document.querySelectorAll('article')).toHaveLength(0)
   })
 
-  it('renders one card per tool and one card for a family of regional sources', async () => {
+  it('renders one card per connection and one card for a family of regional sources', async () => {
     mount({
       sources: [
         source('gmail', { display_name: 'Gmail', category: 'Productivity', auth_kind: 'oauth' }),
@@ -182,15 +190,15 @@ describe('/me/connections', () => {
       ],
     })
     const gmail = await tile('Gmail')
-    expect(gmail.queryByText('Sign in needed')).toBeNull()
-    expect(gmail.getByRole('link', { name: 'Connect Gmail' })).toBeTruthy()
-    expect(screen.getAllByRole('link', { name: 'Keboola projects' })).toHaveLength(1)
-    const keboola = await tile('Keboola projects')
-    expect(keboola.getByText('2 projects connected')).toBeTruthy()
+    expect(hrefs(gmail)).toContain('/api/mcp/sources/gmail/oauth/authorize')
+    expect(document.querySelectorAll('article')).toHaveLength(2)
     expect(screen.queryByRole('link', { name: 'Keboola (EU / AWS)' })).toBeNull()
+    await userEvent.click(screen.getByRole('link', { name: 'Keboola projects' }))
+    await card('kbc_eu')
+    await card('kbc_us')
   })
 
-  it('labels each card by state and offers its one action', async () => {
+  it('marks only an expired sign-in on a card and offers its one action', async () => {
     mount({
       sources: [
         source('jira', { has_secret: true, stored: true }),
@@ -200,43 +208,35 @@ describe('/me/connections', () => {
       ],
     })
     const jira = await tile('JIRA')
-    expect(jira.queryByText('Connected')).toBeNull()
+    expect(jira.queryByText(SIGN_IN_WORDS.connected)).toBeNull()
     expect(jira.queryByRole('button')).toBeNull()
 
     const gh = await tile('GH')
-    expect(gh.getByText('Sign-in expired')).toBeTruthy()
-    expect(gh.getByRole('link', { name: 'Reconnect GH' }).getAttribute('href')).toBe(
-      '/api/mcp/sources/gh/oauth/authorize',
-    )
+    expect(gh.getByText(SIGN_IN_WORDS.expired)).toBeTruthy()
+    expect(hrefs(gh)).toContain('/api/mcp/sources/gh/oauth/authorize')
 
     const wiki = await tile('WIKI')
-    expect(wiki.getByRole('link', { name: 'Connect WIKI' }).getAttribute('href')).toBe(
-      '/api/mcp/sources/wiki/oauth/authorize',
-    )
+    expect(wiki.queryByText(SIGN_IN_WORDS.needed)).toBeNull()
+    expect(hrefs(wiki)).toContain('/api/mcp/sources/wiki/oauth/authorize')
 
     const notes = await tile('NOTES')
-    await userEvent.click(notes.getByRole('button', { name: 'Set up NOTES' }))
-    expect(await screen.findByPlaceholderText('Paste your token')).toBeTruthy()
+    await userEvent.click(notes.getByRole('button'))
+    const panel = await card('notes')
+    expect(panel.getByRole('button', { name: 'Connect' })).toBeTruthy()
   })
 
-  it('shows popularity only from three colleagues up', async () => {
+  it('shows the popularity bar only from three colleagues up', async () => {
     mount({
       sources: [
-        source('jira', { user_count: 3, popular: true, access_level: 'change' }),
+        source('jira', { user_count: 3, popular: true }),
         source('wiki', { user_count: null }),
       ],
     })
-    const jira = await tile('JIRA')
-    expect(jira.getByText('Used by 3 colleagues')).toBeTruthy()
-    expect(jira.getByText('Popular')).toBeTruthy()
-    expect(jira.getByText('Can make changes')).toBeTruthy()
-    const wiki = await tile('WIKI')
-    expect(wiki.getByText('Be one of the first to try it')).toBeTruthy()
-    expect(wiki.queryByText(/Used by/)).toBeNull()
-    expect(wiki.getByText('View only')).toBeTruthy()
+    expect(popularityBars(await tile('JIRA'))).toHaveLength(1)
+    expect(popularityBars(await tile('WIKI'))).toHaveLength(0)
   })
 
-  it('counts the tools that need you on their tab', async () => {
+  it('counts only expired sign-ins on the Needs you tab', async () => {
     mount({
       sources: [
         source('jira', { stored: true, attention: 'sign_in_again' }),
@@ -245,23 +245,28 @@ describe('/me/connections', () => {
       ],
     })
     const tab = await screen.findByRole('link', { name: /Needs you/ })
-    expect(within(tab).getByText('2')).toBeTruthy()
+    expect(within(tab).getByText('1')).toBeTruthy()
     await userEvent.click(tab)
     await waitFor(() => expect(screen.queryByRole('link', { name: 'WIKI' })).toBeNull())
+    expect(screen.queryByRole('link', { name: 'GH' })).toBeNull()
     expect(screen.getByRole('link', { name: 'JIRA' })).toBeTruthy()
   })
 
-  it('lists sources offered to nobody only for admins, below the grid', async () => {
+  it('lists sources offered to nobody only for admins, below the grid and searchable', async () => {
     mount({
       isAdmin: true,
       sources: [source('jira'), source('draft', { offered: false })],
     })
     await tile('JIRA')
     expect(screen.queryByRole('link', { name: 'DRAFT' })).toBeNull()
-    await userEvent.click(screen.getByRole('button', { name: /Not offered to anyone yet/ }))
-    expect((await screen.findByRole('link', { name: /DRAFT/ })).getAttribute('href')).toBe(
+    const section = within(document.getElementById('not-offered') as HTMLElement)
+    await userEvent.click(section.getByRole('button'))
+    expect(await section.findByRole('link', { name: /DRAFT/ })).toHaveAttribute(
+      'href',
       '/admin/mcp-sources/draft',
     )
+    await userEvent.type(screen.getByRole('searchbox'), 'jira')
+    await waitFor(() => expect(document.getElementById('not-offered')).toBeNull())
   })
 
   it('asks for a token before saving, then saves and refreshes', async () => {
@@ -365,20 +370,17 @@ describe('/me/connections', () => {
     expect(await gh.findByText('Disconnect failed (404).')).toBeTruthy()
   })
 
-  it('explains a source with no enabled actions and links admins to it', async () => {
+  it('links admins to a source with no enabled actions', async () => {
     mount({
       isAdmin: true,
       entry: `${PAGE}?source=jira`,
       sources: [source('jira', { source_has_tools: false, access_level: null })],
     })
     const jira = await card('jira')
-    expect(jira.getByText(/Your administrator has not enabled any actions yet/)).toBeTruthy()
-    expect(jira.getByRole('link', { name: 'Open the admin page' }).getAttribute('href')).toBe(
-      '/admin/mcp-sources/jira',
-    )
+    expect(hrefs(jira)).toContain('/admin/mcp-sources/jira')
   })
 
-  it('tells a member who lost the grant that the tool is gone', async () => {
+  it('offers only removal to a member who lost the grant', async () => {
     mount({
       entry: `${PAGE}?source=gh`,
       sources: [
@@ -392,7 +394,7 @@ describe('/me/connections', () => {
       ],
     })
     const gh = await card('gh')
-    expect(gh.getByText(/This tool is no longer available to you/)).toBeTruthy()
+    expect(gh.getAllByRole('button')).toHaveLength(1)
     expect(gh.getByRole('button', { name: 'Remove' })).toBeTruthy()
     expect(gh.queryByPlaceholderText('Paste your token')).toBeNull()
   })

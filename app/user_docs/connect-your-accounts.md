@@ -1,64 +1,90 @@
 ---
 title: Connecting your accounts
-summary: Connect your own Gmail, calendar, GitHub and other tools so {{ brand }} can help you with them, using your own account.
+summary: Connect your own Gmail, calendar, GitHub and other accounts so {{ brand }} can help you with them, using your own account.
 section: Getting started
 order: 35
 ---
 
-[My connections](/me/connections) lists the tools your administrator offers
-you, such as Gmail, Google Calendar, GitHub, Linear, Slack or Keboola. When
-you connect one, {{ brand }} works in that tool as you: it sees what your own
-account sees there, and nothing more.
+[My connections](/me/connections) lists the connections your administrator
+offers you, such as Gmail, Google Calendar, GitHub, Linear, Slack or Keboola.
+When you connect one, {{ brand }} works in that service as you: it sees what
+your own account sees there, and nothing more.
 
-## Find a tool
+## Find a connection
 
-Each tool is a card with its logo, a sentence about what it gives you, and
-whether you are connected. Search by name, filter by category, or switch
-between **All**, **Connected** and **Needs attention**. Cards are sorted by
-how many people use them, the most used first.
+Each connection is a card with its logo, its category and a sentence about
+what it gives you. Search by name, filter by category, or switch between
+**All**, **Connected** and **Needs you**. Cards are sorted by how many people
+use them, the most used first; **Display** sorts them by name instead.
 
 **Used by N colleagues** counts the people on this {{ brand }} who have the
-tool connected. Names are never shown. When fewer than three people use a
-tool, the card says **New** instead of a number, so nobody can be picked out.
-The few most used tools carry a **Popular** badge.
+connection set up, with a bar comparing it to the others. Names are never
+shown. When fewer than three people use a connection, the card says **Be one
+of the first to try it** instead of a number, so nobody can be picked out. The
+three most used connections carry a **Popular** badge.
 
-## Connect a tool
+A card also says **View only** or **Can make changes**. View only means
+{{ brand }} can read but not change anything in that service. Can make changes
+means it may also create or update things there when you ask. Both follow
+what your administrator enabled.
 
-Click a card to open its details. Before you connect, they tell you:
+## Connect
 
-- **What {{ brand }} can do** with the tool, based on what your administrator
-  enabled.
-- **View only** or **Can make changes.** View only means {{ brand }} can read
-  but not change anything in that tool. Can make changes means it may also
-  create or update things there when you ask.
+Most connections use your own sign-in: **Connect** on the card sends you to
+the service's sign-in page for one click of approval and brings you back.
+
+A connection that needs a pasted token shows **Set up** instead. It opens the
+connection's details, where you paste a token you create in that service;
+the details list the steps. Your token is encrypted and used only for your
+own requests. Admins cannot see it.
+
+Click any card to open its details. They tell you:
+
+- **What {{ brand }} can do** with the connection, based on what your
+  administrator enabled, and what it cannot do when the access is view only.
 - An example question to try.
+- Under **Your connection**, whether you are signed in, with the buttons to
+  connect, test or disconnect.
+- Under **Technical details**, the sign-in method and the connection's
+  internal name.
 
-Then click the connect button. Most tools send you to their own sign-in page
-for one click of approval and bring you back. A tool marked **API key** asks
-you to paste a key you create in that tool instead; its details list the
-steps.
+Once connected, **Try in chat** opens a chat with the example question filled
+in, ready for you to send.
 
-Once connected, **Try in chat** opens a chat with the example question ready
-to send.
+Keboola appears as one card, **Keboola projects**, even when your company uses
+several Keboola regions. The card says how many projects you have connected,
+and its details list each region, so you connect the ones where you have
+projects.
 
-Keboola appears as one card even when your company uses several Keboola
-regions. Its details list each region, and you connect the ones where you
-have projects.
+## Sign-in states
 
-## When a card needs you
+A connection is in one of three states:
 
-A card marked **Needs you** says why:
+- **Connected:** {{ brand }} can use it. A connected card carries no mark and
+  no button; click it to open its details.
+- **Sign in needed:** you have not connected it yet. The card's **Connect** or
+  **Set up** button is the way in.
+- **Sign-in expired:** your connection expired or was withdrawn. The card is
+  marked and listed under **Needs you**; click **Reconnect**.
 
-- **Sign in again:** your connection expired or was withdrawn. Reconnect from
-  the card's details.
+**Needs you** lists only connections waiting on you, which are those with an
+expired sign-in.
+
+## Notes on a card
+
+Two notes can appear on a card. Neither is something you can fix yourself, so
+they are not listed under **Needs you**:
+
 - **Setup incomplete:** you are connected, but your administrator has not
-  enabled anything {{ brand }} may do with the tool yet. Ask your
+  enabled anything {{ brand }} may do with the connection yet. Ask your
   administrator.
-- **No longer available to you:** you still have a connection, but the tool is
-  no longer offered to you. You can disconnect it.
+- **No longer available to you:** you still have a connection, but it is no
+  longer offered to you. You can remove it from its details.
 
 ## Disconnect
 
-Open the card's details and choose **Disconnect**. {{ brand }} stops using the
-connection and deletes it. To withdraw access completely, also remove it in
-the tool itself, for example in your Google or GitHub account settings.
+Open the connection's details. A connection that uses your own sign-in shows
+**Disconnect**; a connection with a pasted token shows **Remove**.
+{{ brand }} stops using it and deletes it. To withdraw access completely, also
+remove it in the service itself, for example in your Google or GitHub account
+settings.
