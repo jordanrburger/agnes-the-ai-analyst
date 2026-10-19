@@ -16,8 +16,6 @@ MAX_BODY_BYTES = 64 * 1024
 TRANSPORT_PATHS = frozenset({"/api/mcp/http", "/api/mcp/http/mcp"})
 MESSAGES_SUFFIX = "/messages"
 
-_pending_captures: set[asyncio.Task[None]] = set()
-
 
 class McpClientNameCapture:
     def __init__(self, app: ASGIApp) -> None:
@@ -49,7 +47,7 @@ class McpClientNameCapture:
             if message["type"] == "http.response.start" and pending is not None:
                 capture, pending = pending, None
                 if message["status"] < 400:
-                    _schedule(capture)
+                    await _run_quietly(capture)
             await send(message)
 
         await self.app(scope, replayed, send_once_accepted)
@@ -130,12 +128,6 @@ def _remember(bearer: str, name: str | None, version: str | None, user_agent: st
         client_version=version,
         user_agent=user_agent,
     )
-
-
-def _schedule(call: Callable[[], None]) -> None:
-    task = asyncio.ensure_future(_run_quietly(call))
-    _pending_captures.add(task)
-    task.add_done_callback(_pending_captures.discard)
 
 
 async def _run_quietly(call: Callable[[], None]) -> None:
