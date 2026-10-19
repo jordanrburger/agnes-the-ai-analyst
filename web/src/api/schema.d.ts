@@ -8849,7 +8849,8 @@ export interface paths {
          * Connection Access Status
          * @description Document-permission status of one SharePoint connection: per drive the permission walk, ACL Sets
          *     by status, file bindings, ignored permission entries, redeemed organization links, site groups,
-         *     membership snapshots, and readiness for the `document` read model.
+         *     membership snapshots, Membership Change Tracking (`null` unless the `document` read model is on), and
+         *     readiness for the `document` read model.
          */
         get: operations["connection_access_status_api_admin_sharepoint_connections__connection_id__access_get"];
         put?: never;
@@ -8893,9 +8894,10 @@ export interface paths {
         put?: never;
         /**
          * Check Consent
-         * @description Live, read-only probes of the permissions the document model needs: Graph content read and
-         *     `/permissions` on one drive, Graph directory read of one linked user, and SharePoint REST site groups.
-         *     Nothing is stored.
+         * @description Live probes, read-only against Graph and SharePoint, of the permissions the document model needs: Graph content read and
+         *     `/permissions` on one drive, Graph directory read of one linked user, the Graph group and user delta
+         *     feeds Membership Change Tracking reads, and SharePoint REST site groups. A delta feed that answers ends
+         *     that feed's consent backoff, so Membership Change Tracking reads it at once instead of after the backoff.
          */
         post: operations["check_consent_api_admin_sharepoint_connections__connection_id__access_consent_check_post"];
         delete?: never;
@@ -30588,9 +30590,10 @@ export interface paths {
         /**
          * Receive Sharepoint Webhook
          * @description Graph validation handshake + change-notification delivery — see the
-         *     module docstring for the full contract. Always ``200``/``202``/``413``;
-         *     never a status that reveals whether ``connection_id`` names a real
-         *     SharePoint connection or a configured secret.
+         *     module docstring for the full contract. ``200``/``202``/``413``, or ``503``
+         *     when a notification that passed the ``clientState`` check could not be
+         *     recorded (Graph retries it); never a status that reveals whether
+         *     ``connection_id`` names a real SharePoint connection or a configured secret.
          */
         post: operations["receive_sharepoint_webhook_api_webhooks_sharepoint__connection_id__post"];
         delete?: never;
@@ -40990,6 +40993,7 @@ export interface components {
             entries: components["schemas"]["AccessEntryCounts"];
             /** Max Age Hours */
             max_age_hours: number;
+            membership_change_tracking: components["schemas"]["MembershipChangeTracking"] | null;
             /** Membership Snapshots */
             membership_snapshots: {
                 [key: string]: number;
@@ -47143,10 +47147,30 @@ export interface components {
             days: number;
             /** Items Delivered */
             items_delivered: number;
+            /**
+             * Proposals Applied
+             * @description Decided proposals that were approved.
+             */
+            proposals_applied: number;
+            /**
+             * Proposals Checked
+             * @description Proposals made in the window whose memory checks have finished.
+             */
+            proposals_checked: number;
             /** Proposals Created */
             proposals_created: number;
+            /**
+             * Proposals Decided
+             * @description Proposals made in the window that someone has approved or rejected.
+             */
+            proposals_decided: number;
             /** Proposals Open */
             proposals_open: number;
+            /**
+             * Proposals Verified
+             * @description Checked proposals whose checks showed a clear lift.
+             */
+            proposals_verified: number;
             /** Share Approved */
             share_approved: number | null;
             /** Share Verified */
@@ -50350,12 +50374,55 @@ export interface components {
             /** User Id */
             user_id: string;
         };
+        /** MembershipChangeTracking */
+        MembershipChangeTracking: {
+            /** Last Ok At */
+            last_ok_at: string | null;
+            /** Resources */
+            resources: components["schemas"]["MembershipTrackingResource"][];
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "live" | "delayed" | "off";
+            /** Subscriptions */
+            subscriptions: components["schemas"]["MembershipTrackingSubscription"][];
+        };
         /** MembershipRefreshStarted */
         MembershipRefreshStarted: {
             /** Deduped */
             deduped: boolean;
             /** Job Id */
             job_id: string | null;
+        };
+        /** MembershipTrackingResource */
+        MembershipTrackingResource: {
+            /** Consent Denied Until */
+            consent_denied_until: string | null;
+            /** Last Error */
+            last_error: string | null;
+            /** Last Ok At */
+            last_ok_at: string | null;
+            /**
+             * Resource
+             * @enum {string}
+             */
+            resource: "groups" | "users";
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "live" | "delayed" | "off";
+        };
+        /** MembershipTrackingSubscription */
+        MembershipTrackingSubscription: {
+            /** Expires At */
+            expires_at: string | null;
+            /**
+             * Resource
+             * @enum {string}
+             */
+            resource: "groups" | "users";
         };
         /** MemoryActionRequest */
         MemoryActionRequest: {
@@ -50641,6 +50708,8 @@ export interface components {
             confirmed_by_user?: boolean | null;
             /** Conversation End */
             conversation_end: string | null;
+            /** Conversation Url */
+            conversation_url?: string | null;
             /** Evidence Kind */
             evidence_kind: string;
             /** Evidence Quote */
@@ -53400,6 +53469,11 @@ export interface components {
             /** Judgement */
             judgement: components["schemas"]["JudgementRowOut"][];
             kai: components["schemas"]["KaiOut"];
+            /**
+             * Proposals Open
+             * @description Distinct memory proposals created in the window that are still open, each counted once.
+             */
+            proposals_open: number;
             signals: components["schemas"]["SignalVolumeOut"];
             /** Stages */
             stages: components["schemas"]["StageOut"][];

@@ -17,6 +17,7 @@ import { EvidenceTable } from './evidence'
 import { DomainCell } from './DomainCell'
 import { ITEM_VERIFICATION_LABELS, label } from './format'
 import { ReachCell } from './ReachCell'
+import { StatementBody } from './StatementBody'
 import { ITEMS_PATH, proposalPath } from './paths'
 import type { Domain, ItemDetail, Revision, Usage, UsageResponse } from './types'
 
@@ -104,13 +105,13 @@ function usageBody(usage: UseQueryResult<UsageResponse>) {
 
 export function itemSections(
   item: ItemDetail,
-  ctx: { client: ImprovementApi; usage: UseQueryResult<UsageResponse> },
+  ctx: { client: ImprovementApi; usage: UseQueryResult<UsageResponse>; isAdmin: boolean },
 ): DetailSection[] {
   return [
     {
       id: 'statement',
       title: 'Statement',
-      body: <FactList facts={[{ label: 'Statement', value: item.statement }]} />,
+      body: <StatementBody statement={item.statement} />,
     },
     {
       id: 'revisions',
@@ -128,7 +129,13 @@ export function itemSections(
     {
       id: 'evidence',
       title: 'Evidence',
-      body: <EvidenceTable rows={item.evidence} empty="No evidence you can see." />,
+      body: (
+        <EvidenceTable
+          rows={item.evidence}
+          empty="No evidence you can see."
+          isAdmin={ctx.isAdmin}
+        />
+      ),
     },
     {
       id: 'checks',

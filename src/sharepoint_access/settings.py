@@ -16,6 +16,7 @@ _SPECS: dict[str, tuple[int, int, int]] = {
 
 REFRESH_JITTER_FRACTION = 0.2
 FAILED_RETRY_BACKOFF = timedelta(minutes=10)
+REQUESTED_RETRY_BACKOFF = timedelta(minutes=1)
 DISPATCH_INTERVAL = timedelta(minutes=5)
 
 

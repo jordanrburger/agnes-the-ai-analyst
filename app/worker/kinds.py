@@ -2353,6 +2353,12 @@ def _run_sp_reconcile(payload: dict):
     return run_sp_reconcile(payload)
 
 
+def _run_sp_directory_delta(payload: dict):
+    from app.worker.kinds_sharepoint_access import run_sp_directory_delta
+
+    return run_sp_directory_delta(payload)
+
+
 def _run_sp_freshness_dispatch(payload: dict):
     from app.worker.kinds_sharepoint_access import run_sp_freshness_dispatch
 
@@ -3048,6 +3054,15 @@ def register_all_kinds() -> None:
             lane=LIGHT_LANE,
             lease_seconds=_DEFAULT_HEARTBEAT_PROTECTED_LEASE_S,
             retry_in_seconds=None,
+        )
+    )
+    register_kind(
+        JobKind(
+            name="sp-directory-delta",
+            handler=_run_sp_directory_delta,
+            lane=LIGHT_LANE,
+            lease_seconds=_SP_DELTA_LEASE_S,
+            retry_in_seconds=10,
         )
     )
     register_kind(

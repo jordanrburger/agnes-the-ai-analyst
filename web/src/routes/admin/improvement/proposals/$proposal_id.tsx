@@ -123,7 +123,13 @@ function ProposalRoute() {
         })
       }
       notes={(p) => proposalNotes(p, domains.data ?? [])}
-      sections={(p) => proposalSections(p, { client, current: current.data ?? null })}
+      sections={(p) =>
+        proposalSections(p, {
+          client,
+          current: current.data ?? null,
+          isAdmin: bootstrap.user.is_admin,
+        })
+      }
       aside={(p) => proposalAside(p, domains.data ?? [])}
       loading="Loading proposal"
       failed={<StateView state="failed" message="Failed to load this proposal." />}

@@ -12,6 +12,7 @@ from urllib.parse import quote
 
 from starlette.concurrency import run_in_threadpool
 
+from app.services.memory_queue_counts import invalidate_counts
 from src.models.issue_reports import issue_ref
 
 logger = logging.getLogger(__name__)
@@ -36,6 +37,9 @@ _QUEUE_NOUNS: dict[str, tuple[str, str]] = {
     "semantic_findings": ("semantic finding", "semantic findings"),
     "semantic_reports": ("wrong-answer report", "wrong-answer reports"),
     "certification_requests": ("certification request", "certification requests"),
+    "memory_review": ("proposal to review", "proposals to review"),
+    "open_questions": ("open question", "open questions"),
+    "source_gaps": ("source gap", "source gaps"),
 }
 
 
@@ -46,7 +50,7 @@ class RolledUpQueue:
     url: str
 
 
-def _memory_enabled() -> bool:
+def memory_enabled() -> bool:
     from src.corporate_memory.delivery import delivery_enabled
 
     return delivery_enabled()
@@ -54,7 +58,7 @@ def _memory_enabled() -> bool:
 
 def _open_proposals(target_kind: str) -> Callable[[], int | None]:
     def count() -> int | None:
-        if not _memory_enabled():
+        if not memory_enabled():
             return None
         from src.corporate_memory.scope import MemoryReader
         from src.repositories import improvement_proposals_repo
@@ -75,11 +79,17 @@ def _unrouted_source_gaps() -> int | None:
 
 
 def _open_questions() -> int | None:
-    if not _memory_enabled():
+    if not memory_enabled():
         return None
     from src.corporate_memory.open_questions import count_open_questions
 
     return count_open_questions()
+
+
+def _membership_tracking_attention() -> int | None:
+    from src.sharepoint_access.membership_tracking import connections_needing_attention
+
+    return connections_needing_attention(datetime.now(UTC))
 
 
 def _counted(one: str, many: str) -> Callable[[int], str]:
@@ -101,6 +111,13 @@ ROLLED_UP_QUEUES: dict[str, RolledUpQueue] = {
         count=_open_proposals("memory"),
         title=lambda count: f"Memory review: {count} waiting",
         url="/admin/improvement",
+    ),
+    "membership_change_tracking": RolledUpQueue(
+        count=_membership_tracking_attention,
+        title=lambda count: (
+            f"Membership Change Tracking needs attention on {count} {'connection' if count == 1 else 'connections'}"
+        ),
+        url="/admin/data-sources",
     ),
 }
 ROLLED_UP_QUEUE_KEYS = frozenset(ROLLED_UP_QUEUES)
@@ -343,7 +360,11 @@ def outcome_text(queue_key: str, state: dict | None) -> str:
 def _decision_queue_keys() -> list[str]:
     from app.web.admin_signals import ZONE_NEEDS_YOU, signals_for_zone
 
-    return [spec.key for spec in signals_for_zone(ZONE_NEEDS_YOU) if spec.severity == "action"]
+    return [
+        spec.key
+        for spec in signals_for_zone(ZONE_NEEDS_YOU)
+        if spec.severity == "action" and spec.key not in ROLLED_UP_QUEUE_KEYS
+    ]
 
 
 def _announce_queue_row(
@@ -673,6 +694,7 @@ def refreshes_admin_queue(func: _F) -> _F:
         @functools.wraps(func)
         async def async_wrapper(*args: Any, **kwargs: Any) -> Any:
             result = await func(*args, **kwargs)
+            invalidate_counts()
             await run_in_threadpool(request_refresh)
             return result
 
@@ -681,6 +703,7 @@ def refreshes_admin_queue(func: _F) -> _F:
     @functools.wraps(func)
     def wrapper(*args: Any, **kwargs: Any) -> Any:
         result = func(*args, **kwargs)
+        invalidate_counts()
         request_refresh()
         return result
 

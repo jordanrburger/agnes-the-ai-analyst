@@ -438,3 +438,35 @@ export function NextStepCell({
     </span>
   )
 }
+
+export const JOB_LABELS: Record<string, string> = {
+  'session-facets': 'Conversation analysis',
+  'corporate-memory-improve': 'Improvement agent',
+  'corporate-memory-check': 'Memory checks',
+  'corporate-memory-recheck': 'Memory re-checks',
+}
+
+export const COST_PURPOSE_LABELS: Record<string, string> = {
+  memory_signal: 'Finding signals in conversations',
+  memory_improvement: 'Improvement agent writing proposals',
+  memory_check_draft: 'Writing memory checks',
+  memory_check_run: 'Running memory checks',
+  memory_check_grade: 'Grading memory check answers',
+  personal_signal_pass: 'Finding personal notes',
+  personal_capture_gate: 'Deciding which personal notes to keep',
+}
+
+export const OTHER_MEMORY_WORK = 'Other memory work'
+
+function spaced(id: string): string {
+  return id.replace(/[_-]+/g, ' ')
+}
+
+export function jobLabel(kind: string): string {
+  return JOB_LABELS[kind] ?? spaced(kind)
+}
+
+export function purposeLabel(purpose: string | null | undefined): string {
+  if (!purpose) return OTHER_MEMORY_WORK
+  return COST_PURPOSE_LABELS[purpose] ?? spaced(purpose)
+}

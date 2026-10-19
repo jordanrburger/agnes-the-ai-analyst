@@ -4,13 +4,18 @@ import { useMemo } from 'react'
 import { FactStrip, IndexPage, IndexSection, Note, SectionTabs, ViewTabs } from '../../../patterns'
 import { improvementApi } from '../../../features/improvement/api'
 import {
+  countedShare,
   percent,
   slice,
   TOPIC_COLUMNS,
   windowSearch,
   windowTabs,
 } from '../../../features/improvement/loop-columns'
-import { IMPACT_PATH, improvementTabs } from '../../../features/improvement/paths'
+import {
+  EMBEDDINGS_ACTIONS,
+  IMPACT_PATH,
+  improvementTabs,
+} from '../../../features/improvement/paths'
 import type { Impact } from '../../../features/improvement/types'
 
 const DEFAULT_DAYS = 14
@@ -31,8 +36,11 @@ function basisNote(impact: Impact): string {
   const lead =
     comparison.basis === 'same_topics'
       ? 'Compared with chat conversations in the same topics that used no item'
-      : 'Topic clustering is off, so this compares with all chat conversations that used no item'
-  return `${lead}: ${comparison.unattributed_conversations} conversations, ${percent(comparison.unattributed_success_rate)} succeeded. Only chat conversations are counted.`
+      : 'No topic grouping is available, so this compares with all chat conversations that used no item'
+  const outcome = comparison.unattributed_conversations
+    ? `${comparison.unattributed_conversations} conversations, ${percent(comparison.unattributed_success_rate)} succeeded`
+    : 'no conversations'
+  return `${lead}: ${outcome}. Only chat conversations are counted.`
 }
 
 function ImpactRoute() {
@@ -72,19 +80,57 @@ function ImpactRoute() {
           <FactStrip
             label="Impact"
             facts={[
-              { label: 'Proposals created', value: data.proposals_created },
-              { label: 'Share approved', value: percent(data.share_approved) },
-              { label: 'Share verified', value: percent(data.share_verified) },
-              { label: 'Items delivered', value: data.items_delivered },
+              {
+                label: 'Memory proposals made',
+                value: data.proposals_created,
+                hint: `Proposals the improvement agent made in the last ${days} days.`,
+              },
+              {
+                label: 'Approved',
+                value: countedShare(
+                  data.proposals_applied,
+                  data.proposals_decided,
+                  'decided',
+                  'None decided yet',
+                ),
+                hint: `Of the proposals made in the last ${days} days that someone has decided, how many were approved.`,
+              },
+              {
+                label: 'Passed their checks',
+                value: countedShare(
+                  data.proposals_verified,
+                  data.proposals_checked,
+                  'checked',
+                  'None checked yet',
+                ),
+                hint: `Of the proposals made in the last ${days} days whose memory checks finished, how many showed a clear lift.`,
+              },
+              {
+                label: 'Items that reached a conversation',
+                value: data.items_delivered,
+                hint: `Distinct corporate memory items given to at least one conversation in the last ${days} days.`,
+              },
               {
                 label: 'Conversations that used an item',
-                value: `${data.conversations_attributed} (${percent(data.attributed_success_rate)} succeeded)`,
+                hint: 'Chat conversations only.',
+                value: data.conversations_attributed
+                  ? `${data.conversations_attributed} (${percent(data.attributed_success_rate)} succeeded)`
+                  : 'None yet',
               },
             ]}
           />
         ) : null
       }
-      notice={data ? <Note tone="neutral">{basisNote(data)}</Note> : null}
+      notice={
+        data ? (
+          <Note
+            tone="neutral"
+            actions={data.comparison.basis === 'all_conversations' ? EMBEDDINGS_ACTIONS : undefined}
+          >
+            {basisNote(data)}
+          </Note>
+        ) : null
+      }
       sections={
         <IndexSection
           title="Success by topic"

@@ -1,6 +1,7 @@
 import type { Bootstrap } from '../../bootstrap'
 import { sectionTabsFor } from '../../bootstrap'
-import type { SectionTab } from '../../patterns'
+import type { NoteAction, SectionTab } from '../../patterns'
+import { settingAnchor } from '../../patterns/settingsParts'
 
 export const IMPROVEMENT_PATH = '/admin/improvement'
 export const ITEMS_PATH = `${IMPROVEMENT_PATH}/items`
@@ -14,6 +15,10 @@ const ADMIN_ONLY_TABS = new Set([SOURCE_GAPS_PATH, QUESTIONS_PATH, HEALTH_PATH, 
 
 export function proposalPath(id: string): string {
   return `${IMPROVEMENT_PATH}/proposals/${encodeURIComponent(id)}`
+}
+
+export function userPath(id: string): string {
+  return `/admin/users/${encodeURIComponent(id)}`
 }
 
 export function itemPath(id: string): string {
@@ -45,3 +50,18 @@ export function improvementTabs(bootstrap: Bootstrap, path: string): SectionTab[
       (roles.curator && (roles.isAdmin || !ADMIN_ONLY_TABS.has(tab.href))),
   )
 }
+
+export function questionLink(origin: string, questionId: string): string {
+  return `${origin}${QUESTIONS_PATH}?open=${encodeURIComponent(questionId)}`
+}
+
+export const EMBEDDINGS_ACTIONS: NoteAction[] = [
+  {
+    label: 'How to fix it',
+    href: '/documentation/admin-guide#memory-search-without-embeddings',
+  },
+  {
+    label: 'Topic grouping setting',
+    href: `/admin/server-config/knowledge#${settingAnchor('session_analysis.clustering.enabled')}`,
+  },
+]
