@@ -3989,7 +3989,7 @@ class _PausedAgentCheck:
     def __init__(self, repo: Any, chat_id: str, sender_email: str) -> None:
         self._args = (repo, chat_id, sender_email)
         self._checked_at: float | None = None
-        self._block: str | None = None
+        self._owner_block: str | None = None
         self._agent_id: str | None = None
 
     async def paused(self) -> str | None:
@@ -3997,15 +3997,16 @@ class _PausedAgentCheck:
 
         now = time.monotonic()
         if self._checked_at is None or now - self._checked_at >= _PAUSE_RECHECK_S:
-            self._block, self._agent_id = await asyncio.to_thread(_session_agent_block, *self._args)
+            block, self._agent_id = await asyncio.to_thread(_session_agent_block, *self._args)
+            self._owner_block = None if block == AGENT_PAUSED else block
             self._checked_at = now
-        if self._block is None and self._agent_id is not None:
+        if self._agent_id is not None:
             try:
                 if await asyncio.to_thread(agent_is_paused, self._agent_id):
                     return AGENT_PAUSED
             except Exception:
                 logger.warning("chat: could not read the pause of agent %s", self._agent_id, exc_info=True)
-        return self._block
+        return self._owner_block
 
 
 async def _refuse_paused_agent_turn(

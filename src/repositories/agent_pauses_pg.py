@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import UTC, datetime
 from typing import Any
 
@@ -29,6 +31,12 @@ def is_paused_on(conn: Any, agent_id: str) -> bool:
 class AgentPausesPgRepository:
     def __init__(self, engine: Engine) -> None:
         self._engine = engine
+
+    @contextmanager
+    def dispatch_guard(self, agent_id: str) -> Iterator[bool]:
+        with self._engine.begin() as conn:
+            lock_agent_shared_on(conn, agent_id)
+            yield is_paused_on(conn, agent_id)
 
     def is_paused(self, agent_id: str) -> bool:
         with self._engine.connect() as conn:
@@ -62,9 +70,8 @@ class AgentPausesPgRepository:
                 conn.execute(
                     sa.text(
                         "UPDATE agent_runs SET cancel_requested_by = :by, cancel_requested_at = :now "
-                        f"WHERE agent_id = :a AND {_ACTIVE_RUNS} AND trigger_kind <> 'chat' "
-                        "AND cancel_requested_at IS NULL "
-                        "RETURNING id, session_id, turn_id, dispatched_at"
+                        f"WHERE agent_id = :a AND {_ACTIVE_RUNS} AND cancel_requested_at IS NULL "
+                        "RETURNING id, session_id, turn_id, dispatched_at, trigger_kind"
                     ),
                     {"a": agent_id, "by": PAUSE_CANCELLER, "now": at},
                 )
@@ -86,7 +93,9 @@ class AgentPausesPgRepository:
         return {
             "created": inserted is not None,
             "paused_at": paused_at,
-            "runs": [dict(r) for r in flagged],
+            "runs": [
+                {k: v for k, v in r.items() if k != "trigger_kind"} for r in flagged if r["trigger_kind"] != "chat"
+            ],
             "chat_turns": [dict(r) for r in chat_turns],
         }
 

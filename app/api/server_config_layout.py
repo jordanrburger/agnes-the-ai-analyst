@@ -3388,7 +3388,7 @@ FIELDS: dict[str, _Field] = {
         "area": "server",
         "group": "AI",
         "tier": "advanced",
-        "help": "An agent's owner or an admin can pause an agent, an unattended run's message to its owner also sends one Slack direct message with a link, and an agent can keep a task per subject across runs. Needs agent conversations, agent topics and durable agent runs. Off by default.",
+        "help": "An agent's owner can pause an agent, an unattended run's message to its owner also sends one Slack direct message with a link, and an agent can keep a task per subject across runs. Needs agent conversations, agent topics and durable agent runs. Off by default.",
     },
     "features.agent_topics_enabled": {
         "label": "Let people keep several topics with an agent",

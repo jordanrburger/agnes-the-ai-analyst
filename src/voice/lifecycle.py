@@ -236,7 +236,9 @@ def stream_start_refusal(call: dict) -> str | None:
         assert_caller_may_use(user, agent)
     except InstructionAccessDenied:
         return "instructions_not_accessible"
-    return None
+    from app.auth.run_identity import agent_run_block
+
+    return agent_run_block(agent, user.get("id"))
 
 
 def admit_call(
