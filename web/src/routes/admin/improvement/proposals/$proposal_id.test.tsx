@@ -23,7 +23,7 @@ const passedChecks = {
 
 const inHeader = async () => {
   const title = await screen.findByRole('heading', { level: 1 })
-  const header = title.closest('.page-header')
+  const header = title.closest<HTMLElement>('.page-header')
   if (!header) throw new Error('no page header')
   return within(header)
 }
@@ -89,7 +89,7 @@ describe('/admin/improvement/proposals/$proposal_id', () => {
     )
     const user = userEvent.setup()
     const heading = await screen.findByText('Next step: Reject, or edit and re-check')
-    const noteBox = heading.closest('.note')
+    const noteBox = heading.closest<HTMLElement>('.note')
     if (!noteBox) throw new Error('no note')
     const note = within(noteBox)
     await user.click(note.getByRole('button', { name: 'Reject' }))
