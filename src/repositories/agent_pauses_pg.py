@@ -135,7 +135,7 @@ class AgentPausesPgRepository:
             rows = (
                 conn.execute(
                     sa.text(
-                        "SELECT r.agent_id, r.session_id, r.turn_id FROM agent_runs r "
+                        "SELECT r.id AS run_id, r.agent_id, r.session_id, r.turn_id FROM agent_runs r "
                         "JOIN agent_pauses p ON p.agent_id = r.agent_id "
                         "LEFT JOIN chat_turns t ON t.chat_id = r.session_id AND t.turn_id = r.turn_id "
                         f"WHERE r.{_ACTIVE_RUNS} AND r.trigger_kind = 'chat' "
@@ -148,6 +148,16 @@ class AgentPausesPgRepository:
                 .all()
             )
         return [dict(r) for r in rows]
+
+    def flag_run(self, run_id: str, *, now: datetime | None = None) -> None:
+        with self._engine.begin() as conn:
+            conn.execute(
+                sa.text(
+                    "UPDATE agent_runs SET cancel_requested_by = :by, cancel_requested_at = :now "
+                    "WHERE id = :id AND cancel_requested_at IS NULL"
+                ),
+                {"id": run_id, "by": PAUSE_CANCELLER, "now": now or datetime.now(UTC)},
+            )
 
     def resume(self, agent_id: str) -> bool:
         with self._engine.begin() as conn:

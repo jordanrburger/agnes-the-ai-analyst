@@ -155,7 +155,7 @@ def test_the_sweep_finds_the_live_chat_turns_of_a_paused_agent(env):
     env.pauses.pause(AGENT, "u_owner")
 
     (row,) = env.pauses.active_chat_turns_of_paused_agents()
-    assert row == {"agent_id": AGENT, "session_id": "chat_c", "turn_id": "turn_c"}
+    assert row == {"run_id": "run_chat", "agent_id": AGENT, "session_id": "chat_c", "turn_id": "turn_c"}
     env.pauses.resume(AGENT)
     with env.pauses.dispatch_guard(row["agent_id"]) as paused:
         assert paused is False
