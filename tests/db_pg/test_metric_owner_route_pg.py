@@ -149,6 +149,29 @@ def test_a_finding_on_an_owned_metric_reaches_its_owner_who_decides_it(owners):
     assert item["resolution"] == NOTHING_LEFT
 
 
+def test_an_owner_pages_and_counts_only_the_findings_they_can_see(owners):
+    from app.services.metric_owner_notify import run_metric_owner_notifications
+
+    c = owners["client"]
+    visible = {_finding() for _ in range(3)}
+    for _ in range(4):
+        _finding(model="wholesale")
+    run_metric_owner_notifications()
+
+    def listed(**params):
+        response = c.get(
+            "/api/memory/proposals", params={"target_kind": "semantic_model", **params}, headers=owners["owner_a"]
+        )
+        assert response.status_code == 200, response.text
+        return response.json()
+
+    first = listed(status="open", limit=2)
+    rest = listed(status="open", limit=2, offset=2)
+    assert (len(first["proposals"]), len(rest["proposals"])) == (2, 1)
+    assert {p["id"] for p in first["proposals"] + rest["proposals"]} == visible
+    assert sum(first["status_counts"].values()) == 3
+
+
 def test_with_governance_off_the_finding_stays_with_admins(owners):
     from app.services.metric_owner_notify import GOVERNANCE_OFF, run_metric_owner_notifications
 

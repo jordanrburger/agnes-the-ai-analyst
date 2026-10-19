@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from src.corporate_memory.scope import MemoryReader
 
+from collections import Counter
 from collections.abc import Collection, Mapping, Sequence
 from datetime import datetime
 from typing import Annotated, Any, Literal
@@ -718,6 +719,29 @@ def _curated_items(curated: set[str], domain_id: str | None, status: str | None,
     return rows[:limit]
 
 
+def _proposal_page(
+    reviewer: _Reviewer,
+    owner_list: bool,
+    scope: dict[str, Any],
+    status: str | None,
+    limit: int,
+    offset: int,
+) -> tuple[list[dict[str, Any]], dict[str, int]]:
+    repo = improvement_proposals_repo()
+    if not owner_list:
+        return repo.list(status=status, limit=limit, offset=offset, **scope), repo.count_by_status(**scope)
+    visible = [r for r in repo.list(limit=None, **scope) if owner_may_see(reviewer.owned, r)]
+    counts = Counter(r["status"] for r in visible)
+    wanted = [r for r in visible if _in_status(r["status"], status)]
+    return wanted[offset : offset + limit], dict(counts)
+
+
+def _in_status(row_status: str, status: str | None) -> bool:
+    if status is None:
+        return True
+    return row_status in OPEN_STATUSES if status == "open" else row_status == status
+
+
 @router.get("/proposals", response_model=MemoryProposalListResponse)
 def list_memory_proposals(
     status: ProposalStatusFilter | None = Query(None),
@@ -750,9 +774,7 @@ def list_memory_proposals(
         "metric_ids": sorted(reviewer.owned) if owner_list else None,
         "reader": MemoryReader.organisation(),
     }
-    rows = improvement_proposals_repo().list(status=status, limit=limit, offset=offset, **scope)
-    if owner_list:
-        rows = [r for r in rows if owner_may_see(reviewer.owned, r)]
+    rows, status_counts = _proposal_page(reviewer, owner_list, scope, status, limit, offset)
     ids = [r["id"] for r in rows]
     evaluations = memory_checks_repo().latest_evaluations(ids, reader=MemoryReader.organisation())
     evidence = improvement_proposals_repo().evidence_summary(ids, reader=MemoryReader.organisation())
@@ -760,7 +782,7 @@ def list_memory_proposals(
     owners = _gap_owners(rows)
     names = _user_names([*(r.get("decided_by") for r in rows), *owners.values()])
     return MemoryProposalListResponse(
-        status_counts=improvement_proposals_repo().count_by_status(**scope),
+        status_counts=status_counts,
         proposals=[
             MemoryProposalSummaryOut.model_validate(
                 _summary(

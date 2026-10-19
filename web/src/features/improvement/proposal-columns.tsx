@@ -8,7 +8,6 @@ import {
   proposalChange,
   SharedWithCell,
   TARGET_LABELS,
-  WAITING_STATUSES,
   whyText,
 } from './format'
 import { proposalPath } from './paths'
@@ -21,11 +20,6 @@ export const PROPOSAL_VIEWS: readonly { id: ProposalView; label: string }[] = [
   { id: 'applied', label: 'Applied' },
   { id: 'rejected', label: 'Rejected' },
 ]
-
-export function inView(row: ProposalSummary, view: ProposalView): boolean {
-  if (view === 'waiting') return WAITING_STATUSES.includes(row.status)
-  return row.status === view
-}
 
 export function proposalTitle(row: ProposalSummary): string {
   return row.semantic ? row.semantic.address || row.title : row.title

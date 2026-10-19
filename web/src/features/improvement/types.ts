@@ -4,6 +4,7 @@ type Schemas = components['schemas']
 
 export type ProposalSummary = Schemas['MemoryProposalSummaryOut']
 export type Proposal = Schemas['MemoryProposalOut']
+export type ProposalPage = Schemas['MemoryProposalListResponse']
 export type Evidence = Schemas['MemoryEvidenceOut']
 export type DecisionBody = Schemas['MemoryProposalDecisionIn']
 export type Decision = Schemas['MemoryDecisionOut']
@@ -38,6 +39,7 @@ export interface ProposalListParams {
   target_kind?: 'memory' | 'semantic_model' | 'source_gap'
   action?: 'create' | 'update' | 'retire' | 'resolve_conflict'
   limit?: number
+  offset?: number
 }
 
 export interface ItemListParams {

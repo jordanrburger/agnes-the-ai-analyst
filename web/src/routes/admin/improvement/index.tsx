@@ -1,7 +1,7 @@
 import { createFileRoute } from '@tanstack/react-router'
-import { useQuery } from '@tanstack/react-query'
+import { useInfiniteQuery, useQuery } from '@tanstack/react-query'
 import { useCallback, useMemo, useState } from 'react'
-import { BulkBar, IndexPage, Note, SectionTabs, ViewTabs } from '../../../patterns'
+import { BulkBar, IndexPage, LoadMore, SectionTabs, ViewTabs } from '../../../patterns'
 import { improvementApi } from '../../../features/improvement/api'
 import { BulkApproveDialog } from '../../../features/improvement/BulkApproveDialog'
 import { hasSemanticTarget } from '../../../features/improvement/bulk'
@@ -10,7 +10,12 @@ import { DecisionResultDialog } from '../../../features/improvement/DecisionResu
 import { failed, PROPOSAL_NOT_OPEN } from '../../../features/improvement/decide'
 import { RejectDialog } from '../../../features/improvement/RejectDialog'
 import { useProposalDecisions } from '../../../features/improvement/useProposalDecisions'
-import { listProposals, waitingCapped } from '../../../features/improvement/proposalList'
+import {
+  fetchProposalsPage,
+  FIRST_OFFSETS,
+  mergePages,
+  statusTotal,
+} from '../../../features/improvement/proposalList'
 import { ProposalQuickActions } from '../../../features/improvement/ProposalQuickActions'
 import {
   IMPROVEMENT_PATH,
@@ -18,7 +23,6 @@ import {
   proposalPath,
 } from '../../../features/improvement/paths'
 import {
-  inView,
   proposalSearchText,
   proposalTitle,
   proposalColumns,
@@ -41,10 +45,14 @@ type Dialog =
   | { kind: 'reject-many'; proposals: ProposalSummary[] }
   | null
 
+const VIEW_STATUS: Record<ProposalView, 'open' | 'applied' | 'rejected'> = {
+  waiting: 'open',
+  applied: 'applied',
+  rejected: 'rejected',
+}
+
 const SEMANTIC_BULK_REASON =
   'Semantic-layer edits need a written note each. Approve them one at a time.'
-
-const CAPPED_NOTE = 'Showing the newest 200 waiting proposals. Decide some and the rest appear.'
 
 const SUBTITLE =
   'What Agnes learned from conversations and proposes to change in corporate memory or the semantic layer. Each row says what is proposed, why, who receives it, what the checks found and what to do next.'
@@ -81,9 +89,11 @@ function ReviewRoute() {
   const { term, setTerm, selection, setSelection } = useListState(search, update)
   const isAdmin = bootstrap.user.is_admin
 
-  const proposals = useQuery({
-    queryKey: ['improvement', 'proposals', isAdmin],
-    queryFn: () => listProposals(client, isAdmin),
+  const proposals = useInfiniteQuery({
+    queryKey: ['improvement', 'proposals', 'review', isAdmin, view],
+    queryFn: ({ pageParam }) => fetchProposalsPage(client, VIEW_STATUS[view], pageParam),
+    initialPageParam: FIRST_OFFSETS(isAdmin),
+    getNextPageParam: (last) => last.next ?? undefined,
   })
   const domains = useQuery({ queryKey: ['improvement', 'domains'], queryFn: client.domains })
   const audiences = useQuery({ queryKey: ['improvement', 'audiences'], queryFn: client.audiences })
@@ -91,8 +101,11 @@ function ReviewRoute() {
   const [dialog, setDialog] = useState<Dialog>(null)
   const [selected, setSelected] = useState<ReadonlySet<string>>(new Set())
 
-  const all = proposals.data
-  const rows = useMemo(() => all?.filter((row) => inView(row, view)), [all, view])
+  const rows = useMemo(
+    () => (proposals.data ? mergePages(proposals.data.pages) : undefined),
+    [proposals.data],
+  )
+  const counts = proposals.data?.pages[0]?.counts
   const open = (row: ProposalSummary) => void navigate({ to: proposalPath(row.id) })
   const waiting = view === 'waiting'
   const chosen = useMemo(() => rows?.filter((row) => selected.has(row.id)) ?? [], [rows, selected])
@@ -119,7 +132,7 @@ function ReviewRoute() {
           views={PROPOSAL_VIEWS.map((v) => ({
             id: v.id,
             label: v.label,
-            count: all?.filter((row) => inView(row, v.id)).length,
+            count: counts ? statusTotal(counts, VIEW_STATUS[v.id]) : undefined,
             href: viewHref(IMPROVEMENT_PATH, search, v.id === 'waiting' ? undefined : v.id),
           }))}
           activeId={view}
@@ -154,7 +167,6 @@ function ReviewRoute() {
         isError: proposals.isError,
         error: proposals.error,
       }}
-      notice={waiting && waitingCapped(all) ? <Note tone="neutral">{CAPPED_NOTE}</Note> : undefined}
       body={{
         columns: proposalColumns(isAdmin, domains.data ?? []),
         rowKey: (row) => row.id,
@@ -187,6 +199,18 @@ function ReviewRoute() {
           empty: view === 'waiting' ? 'Nothing is waiting for review.' : 'No proposals here yet.',
           failed: proposals.error ? 'Failed to load: ' + proposals.error.message : undefined,
         },
+        footer:
+          counts && rows ? (
+            <LoadMore
+              hasMore={proposals.hasNextPage}
+              busy={proposals.isFetchingNextPage}
+              onLoad={() => void proposals.fetchNextPage()}
+              shown={{
+                count: rows.length,
+                noun: `of ${statusTotal(counts, VIEW_STATUS[view])} proposals`,
+              }}
+            />
+          ) : undefined,
       }}
     >
       {waiting && chosen.length > 0 ? (

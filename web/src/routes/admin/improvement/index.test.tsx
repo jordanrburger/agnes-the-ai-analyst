@@ -28,12 +28,16 @@ describe('/admin/improvement', () => {
     const router = renderAt(
       '/admin/improvement',
       {
-        'GET /api/memory/proposals': () =>
+        'GET /api/memory/proposals': (req) =>
           json({
             proposals: [
               proposal(),
               proposal({ id: 'prop_2', title: 'Fiscal year', status: 'applied' }),
-            ],
+            ].filter((row) =>
+              new URL(req.url).searchParams.get('status') === 'open'
+                ? row.status !== 'applied'
+                : true,
+            ),
           }),
       },
       { isAdmin: false },
@@ -153,5 +157,32 @@ describe('/admin/improvement', () => {
     const dialog = within(screen.getByRole('dialog', { name: 'Approve this proposal' }))
     expect(dialog.getByText(/The checks say it does not help/)).toBeInTheDocument()
     expect(dialog.getByRole('button', { name: 'Approve anyway' })).toBeInTheDocument()
+  })
+
+  it('shows the true total on the tab and loads the rest of a decided view page by page', async () => {
+    const counts = { applied: 130, rejected: 2 }
+    const applied = (from: number, to: number) =>
+      Array.from({ length: to - from }, (_, i) =>
+        proposal({ id: `prop_a${from + i}`, title: `Applied ${from + i}`, status: 'applied' }),
+      )
+    renderAt(
+      '/admin/improvement?view=applied',
+      {
+        'GET /api/memory/proposals': (req) => {
+          const offset = Number(new URL(req.url).searchParams.get('offset') ?? 0)
+          return json({
+            proposals: offset === 0 ? applied(0, 100) : applied(100, 130),
+            status_counts: counts,
+          })
+        },
+      },
+      { isAdmin: false },
+    )
+    const user = userEvent.setup()
+    await screen.findByRole('link', { name: 'Applied 0' })
+    expect(screen.getByRole('link', { name: /Applied\s*130/ })).toBeInTheDocument()
+    await user.click(await screen.findByRole('button', { name: 'Load more' }))
+    await screen.findByRole('link', { name: 'Applied 129' })
+    expect(screen.queryByRole('button', { name: 'Load more' })).not.toBeInTheDocument()
   })
 })
