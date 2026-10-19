@@ -105,6 +105,10 @@ class AgentConversationPgRepository:
     def __init__(self, engine: Engine) -> None:
         self._engine = engine
 
+    @property
+    def engine(self) -> Engine:
+        return self._engine
+
     def get_main(self, user_email: str, agent_id: str) -> ChatSession | None:
         with self._engine.connect() as conn:
             row = (
@@ -211,6 +215,9 @@ class AgentConversationPgRepository:
         if row is None:
             raise LookupError(f"not an agent thread: {session_id}")
         return int(row[0])
+
+    def lock_thread_on(self, conn: Connection, session_id: str) -> bool:
+        return self._fetch_session(conn, session_id, lock=True) is not None
 
     def append_agent_post(
         self,
@@ -636,110 +643,145 @@ class AgentConversationPgRepository:
         topic_limit: int,
         max_posts_per_run: int,
     ) -> ThreadPostResult:
-        producer_key = f"{producer_id}:{operation_key}"
         with self._engine.begin() as conn:
-            self._lock_pair(conn, user_email, agent_id)
-            receipt = (
-                conn.execute(
-                    sa.text(
-                        "SELECT session_id, fingerprint, message_id, seq, response FROM agent_thread_post_receipts "
-                        "WHERE producer_key = :key"
-                    ),
-                    {"key": producer_key},
-                )
-                .mappings()
-                .first()
-            )
-            if receipt is not None:
-                if receipt["fingerprint"] != fingerprint:
-                    raise OperationKeyConflict(operation_key)
-                thread = self._fetch_session(conn, receipt["session_id"])
-                if thread is None:
-                    raise TopicNotFound(receipt["session_id"])
-                stored = json.loads(receipt["response"])
-                return ThreadPostResult(
-                    session_id=stored["session_id"],
-                    message_id=stored["message_id"],
-                    seq=int(stored["seq"]),
-                    replayed=True,
-                    topic_created=bool(stored["topic_created"]),
-                    thread=thread,
-                    title=stored["title"],
-                )
-            posted = int(
-                conn.execute(
-                    sa.text("SELECT COUNT(*) FROM agent_thread_post_receipts WHERE producer_id = :pid"),
-                    {"pid": producer_id},
-                ).scalar()
-                or 0
-            )
-            if posted >= max_posts_per_run:
-                raise PostRateLimited(max_posts_per_run)
-            topic_created = False
-            if topic_id is not None:
-                destination = self._fetch_session(conn, topic_id, lock=True)
-                if (
-                    destination is None
-                    or destination.agent_thread != TOPIC_THREAD
-                    or destination.user_email != user_email
-                    or destination.agent_id != agent_id
-                ):
-                    raise TopicNotFound(topic_id)
-            elif new_topic_title is not None:
-                destination = self._create_topic_on(
-                    conn,
-                    session_id=new_session_id,
-                    main_session_id=new_main_session_id,
-                    user_email=user_email,
-                    agent_id=agent_id,
-                    title=new_topic_title,
-                    created_by="agent",
-                    limit=topic_limit,
-                )
-                topic_created = True
-            else:
-                destination = self._ensure_main_on(conn, new_session_id, user_email, agent_id)
-            if destination.id == from_session_id:
-                raise OwnThread(destination.id)
-            post = self.append_agent_post(
+            return self.post_to_thread_on(
                 conn,
-                session_id=destination.id,
+                producer_id=producer_id,
+                operation_key=operation_key,
+                fingerprint=fingerprint,
+                from_session_id=from_session_id,
+                user_email=user_email,
+                agent_id=agent_id,
                 content=content,
-                client_msg_id=f"{AGENT_POST_KEY_PREFIX}{producer_key}",
+                topic_id=topic_id,
+                new_topic_title=new_topic_title,
+                new_session_id=new_session_id,
+                new_main_session_id=new_main_session_id,
+                topic_limit=topic_limit,
+                max_posts_per_run=max_posts_per_run,
             )
+
+    def post_to_thread_on(
+        self,
+        conn: Connection,
+        *,
+        producer_id: str,
+        operation_key: str,
+        fingerprint: str,
+        from_session_id: str,
+        user_email: str,
+        agent_id: str,
+        content: str,
+        topic_id: str | None,
+        new_topic_title: str | None,
+        new_session_id: str,
+        new_main_session_id: str,
+        topic_limit: int,
+        max_posts_per_run: int,
+    ) -> ThreadPostResult:
+        producer_key = f"{producer_id}:{operation_key}"
+        self._lock_pair(conn, user_email, agent_id)
+        receipt = (
             conn.execute(
                 sa.text(
-                    "INSERT INTO agent_thread_post_receipts "
-                    "(producer_key, producer_id, session_id, fingerprint, message_id, seq, response, created_at) "
-                    "VALUES (:key, :pid, :sid, :fp, :mid, :seq, :response, :now)"
+                    "SELECT session_id, fingerprint, message_id, seq, response FROM agent_thread_post_receipts "
+                    "WHERE producer_key = :key"
                 ),
-                {
-                    "key": producer_key,
-                    "pid": producer_id,
-                    "sid": destination.id,
-                    "fp": fingerprint,
-                    "mid": post.message.id,
-                    "seq": post.seq,
-                    "response": json.dumps(
-                        {
-                            "session_id": destination.id,
-                            "message_id": post.message.id,
-                            "seq": post.seq,
-                            "topic_created": topic_created,
-                            "title": destination.title,
-                        }
-                    ),
-                    "now": datetime.now(UTC),
-                },
+                {"key": producer_key},
             )
-            thread = self._fetch_session(conn, destination.id)
-            assert thread is not None
+            .mappings()
+            .first()
+        )
+        if receipt is not None:
+            if receipt["fingerprint"] != fingerprint:
+                raise OperationKeyConflict(operation_key)
+            thread = self._fetch_session(conn, receipt["session_id"])
+            if thread is None:
+                raise TopicNotFound(receipt["session_id"])
+            stored = json.loads(receipt["response"])
             return ThreadPostResult(
-                session_id=destination.id,
-                message_id=post.message.id,
-                seq=post.seq,
-                replayed=False,
-                topic_created=topic_created,
+                session_id=stored["session_id"],
+                message_id=stored["message_id"],
+                seq=int(stored["seq"]),
+                replayed=True,
+                topic_created=bool(stored["topic_created"]),
                 thread=thread,
-                title=destination.title,
+                title=stored["title"],
             )
+        posted = int(
+            conn.execute(
+                sa.text("SELECT COUNT(*) FROM agent_thread_post_receipts WHERE producer_id = :pid"),
+                {"pid": producer_id},
+            ).scalar()
+            or 0
+        )
+        if posted >= max_posts_per_run:
+            raise PostRateLimited(max_posts_per_run)
+        topic_created = False
+        if topic_id is not None:
+            destination = self._fetch_session(conn, topic_id, lock=True)
+            if (
+                destination is None
+                or destination.agent_thread != TOPIC_THREAD
+                or destination.user_email != user_email
+                or destination.agent_id != agent_id
+            ):
+                raise TopicNotFound(topic_id)
+        elif new_topic_title is not None:
+            destination = self._create_topic_on(
+                conn,
+                session_id=new_session_id,
+                main_session_id=new_main_session_id,
+                user_email=user_email,
+                agent_id=agent_id,
+                title=new_topic_title,
+                created_by="agent",
+                limit=topic_limit,
+            )
+            topic_created = True
+        else:
+            destination = self._ensure_main_on(conn, new_session_id, user_email, agent_id)
+        if destination.id == from_session_id:
+            raise OwnThread(destination.id)
+        post = self.append_agent_post(
+            conn,
+            session_id=destination.id,
+            content=content,
+            client_msg_id=f"{AGENT_POST_KEY_PREFIX}{producer_key}",
+        )
+        conn.execute(
+            sa.text(
+                "INSERT INTO agent_thread_post_receipts "
+                "(producer_key, producer_id, session_id, fingerprint, message_id, seq, response, created_at) "
+                "VALUES (:key, :pid, :sid, :fp, :mid, :seq, :response, :now)"
+            ),
+            {
+                "key": producer_key,
+                "pid": producer_id,
+                "sid": destination.id,
+                "fp": fingerprint,
+                "mid": post.message.id,
+                "seq": post.seq,
+                "response": json.dumps(
+                    {
+                        "session_id": destination.id,
+                        "message_id": post.message.id,
+                        "seq": post.seq,
+                        "topic_created": topic_created,
+                        "title": destination.title,
+                    }
+                ),
+                "now": datetime.now(UTC),
+            },
+        )
+        thread = self._fetch_session(conn, destination.id)
+        assert thread is not None
+        return ThreadPostResult(
+            session_id=destination.id,
+            message_id=post.message.id,
+            seq=post.seq,
+            replayed=False,
+            topic_created=topic_created,
+            thread=thread,
+            title=destination.title,
+        )

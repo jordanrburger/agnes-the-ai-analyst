@@ -26017,7 +26017,7 @@ export interface paths {
         put?: never;
         /**
          * Create Agent Post
-         * @description Post a message from the running agent into the conversation of the person it runs for: their main conversation, a topic by id or a new topic. The person and agent come from the session, never from the body. `key` makes a retry safe; `409 topic_closed` for a closed topic and `409 post_own_thread` for the thread the turn is answering.
+         * @description Post a message from the running agent into the conversation of the person it runs for: their main conversation, a topic by id or a new topic. The person and agent come from the session, never from the body. `sources` are rendered as a Sources list under the text. `key` makes a retry safe; `409 topic_closed` for a closed topic and `409 post_own_thread` for the thread the turn is answering.
          */
         post: operations["create_agent_post_api_v1_agent_posts_post"];
         delete?: never;
@@ -34597,6 +34597,8 @@ export interface components {
             key?: string | null;
             /** New Topic Title */
             new_topic_title?: string | null;
+            /** Sources */
+            sources?: string[];
             /** Text */
             text: string;
             /** Topic Id */
