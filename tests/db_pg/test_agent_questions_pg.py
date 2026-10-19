@@ -548,6 +548,20 @@ def test_a_yielded_run_closed_by_recovery_is_a_question_and_keeps_earlier_failur
     assert world.runs.get(earlier)["acknowledged_at"] is None
 
 
+def test_a_run_that_delivered_its_result_is_not_recorded_as_failed(world):
+    from src.agent_tasks.commands import deliver_result
+
+    run_id, task = _hold(world)
+    deliver_result(run_id=run_id, content="Done.\n\n**Sources**\n- CRM")
+
+    row = _close_with_engine_error(world, run_id)
+
+    assert row["status"] == "succeeded"
+    assert row["report_kind"] == "findings"
+    assert row["error_code"] is None
+    assert _task_state(world, task["task_id"]) == "done"
+
+
 def test_a_run_that_did_not_yield_still_fails_on_an_engine_error(world):
     run_id, _task = _hold(world)
 
