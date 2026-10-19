@@ -467,6 +467,70 @@ def duplicate_agent(
         typer.echo(f"{dropped} attached item(s) you don't have access to were left out of the copy.")
 
 
+def _pause_target(ref: str) -> str:
+    ref = ref.strip()
+    rows = _list_accessible_agents()
+    if rows is None:
+        typer.echo("Could not list your agents. Try again, or pass the agent's id.", err=True)
+        raise typer.Exit(1)
+    matches = [r for r in rows if ref in (r.get("id"), r.get("slug"), r.get("owner_slug")) and r.get("id")]
+    owned = [r for r in matches if r.get("mine")]
+    pool = owned or matches
+    if not pool and _is_uuid(ref):
+        return _segment(ref, "agent reference")
+    if not pool:
+        typer.echo(f"Agent not found: {ref}. List your agents with: agnes agent list", err=True)
+        raise typer.Exit(1)
+    if len(pool) > 1:
+        typer.echo(f"'{ref}' matches {len(pool)} agents. Pass the id of the one you mean:", err=True)
+        for r in pool:
+            typer.echo(f"  {r.get('id')}  {r.get('name')}", err=True)
+        raise typer.Exit(2)
+    return quote(str(pool[0]["id"]), safe="")
+
+
+@agent_app.command("pause")
+def pause_agent(
+    agent: str = typer.Argument(..., help="Agent slug or id"),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """Pause an agent you own (or any agent, as an admin).
+
+    A paused agent starts no schedule, run or chat turn; its queued runs never start and its
+    running runs are stopped. Lift it with `agnes agent resume`. Needs an interactive (web)
+    sign-in or your own personal access token; an agent's own token is refused.
+    """
+    agent_ref = _pause_target(agent)
+    resp = api_post(f"/api/v1/agents/{agent_ref}/pause")
+    if resp.status_code != 200:
+        _fail(resp, agent_not_found_hint=True)
+    body = resp.json()
+    if as_json:
+        typer.echo(json.dumps(body, indent=2))
+        return
+    typer.echo(
+        f"Paused {agent}. Stopped {body['stopped_runs']} running run(s) and {body['stopped_turns']} chat turn(s)."
+    )
+    typer.echo(f"Resume with: agnes agent resume {agent}")
+
+
+@agent_app.command("resume")
+def resume_agent(
+    agent: str = typer.Argument(..., help="Agent slug or id"),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """Resume a paused agent: schedules that came due while it was paused fire once."""
+    agent_ref = _pause_target(agent)
+    resp = api_post(f"/api/v1/agents/{agent_ref}/resume")
+    if resp.status_code != 200:
+        _fail(resp, agent_not_found_hint=True)
+    body = resp.json()
+    if as_json:
+        typer.echo(json.dumps(body, indent=2))
+        return
+    typer.echo(f"Resumed {agent}." if body["was_paused"] else f"{agent} was not paused.")
+
+
 @agent_app.command("edit-template")
 def edit_agent_template(
     template_id: str = typer.Argument(..., help="Template id (see `agnes agent templates`)"),

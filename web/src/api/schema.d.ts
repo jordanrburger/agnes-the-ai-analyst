@@ -26656,6 +26656,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/agents/{agent_id}/pause": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Agent Pause
+         * @description Whether the agent is paused, who paused it and since when. The agent's owner or an admin only; anyone else gets `404 agent_not_found`.
+         */
+        get: operations["get_agent_pause_api_v1_agents__agent_id__pause_get"];
+        put?: never;
+        /**
+         * Pause Agent
+         * @description Pause an agent: it then starts no schedule, run, chat turn, delegation or voice call, its queued runs never start and its running runs are stopped. Pausing twice is harmless. The agent's owner or an admin only. `409 autonomous_agent_disabled` while the autonomous agent switch is off, `409 default_agent_not_pausable` for a person's default agent.
+         */
+        post: operations["pause_agent_api_v1_agents__agent_id__pause_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/agents/{agent_id}/reach": {
         parameters: {
             query?: never;
@@ -26673,6 +26697,26 @@ export interface paths {
         get: operations["get_agent_reach_api_v1_agents__agent_id__reach_get"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/agents/{agent_id}/resume": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Resume Agent
+         * @description Resume a paused agent. Schedules that came due while it was paused fire once, runs stopped by the pause stay stopped. Resuming an agent that is not paused is harmless. Works while the autonomous agent switch is off. The agent's owner or an admin only.
+         */
+        post: operations["resume_agent_api_v1_agents__agent_id__resume_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -34584,6 +34628,17 @@ export interface components {
             slug: string;
             /** Tabs */
             tabs: ("about" | "schedules" | "instructions")[];
+        };
+        /** AgentPauseState */
+        AgentPauseState: {
+            /** Agent Id */
+            agent_id: string;
+            /** Paused */
+            paused: boolean;
+            /** Paused At */
+            paused_at?: string | null;
+            /** Paused By User Id */
+            paused_by_user_id?: string | null;
         };
         /** AgentPostBody */
         AgentPostBody: {
@@ -51635,6 +51690,21 @@ export interface components {
             /** Usage Tracking */
             usage_tracking?: boolean | null;
         };
+        /** PauseAgentResponse */
+        PauseAgentResponse: {
+            /** Agent Id */
+            agent_id: string;
+            /** Paused */
+            paused: boolean;
+            /** Paused At */
+            paused_at?: string | null;
+            /** Paused By User Id */
+            paused_by_user_id?: string | null;
+            /** Stopped Runs */
+            stopped_runs: number;
+            /** Stopped Turns */
+            stopped_turns: number;
+        };
         /** PendingRestart */
         PendingRestart: {
             /** Area */
@@ -53830,6 +53900,19 @@ export interface components {
             pending: components["schemas"]["PendingRestart"][];
             /** Reason */
             reason?: string | null;
+        };
+        /** ResumeAgentResponse */
+        ResumeAgentResponse: {
+            /** Agent Id */
+            agent_id: string;
+            /** Paused */
+            paused: boolean;
+            /** Paused At */
+            paused_at?: string | null;
+            /** Paused By User Id */
+            paused_by_user_id?: string | null;
+            /** Was Paused */
+            was_paused: boolean;
         };
         /** ResumeScanBody */
         ResumeScanBody: {
@@ -115133,6 +115216,100 @@ export interface operations {
             };
         };
     };
+    get_agent_pause_api_v1_agents__agent_id__pause_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                agent_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentPauseState"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    pause_agent_api_v1_agents__agent_id__pause_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                agent_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PauseAgentResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     get_agent_reach_api_v1_agents__agent_id__reach_get: {
         parameters: {
             query?: never;
@@ -115153,6 +115330,53 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AgentReachResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    resume_agent_api_v1_agents__agent_id__resume_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                agent_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ResumeAgentResponse"];
                 };
             };
             /** @description Not authenticated */

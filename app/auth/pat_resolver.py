@@ -44,6 +44,7 @@ ResolutionReason = Literal[
     "agent_pat_wrong_surface",
     "agent_pat_agent_deleted",
     "agent_owner_deactivated",
+    "agent_paused",
     "pat_scope_forbidden",
     "pat_parent_revoked",
     "session_revoked",
@@ -500,6 +501,10 @@ def resolve_token_to_user(
         channel_principal, channel_reason = build_channel_principal(session_id, turn_id, attempt)
         if channel_principal is None:
             return None, channel_reason or "invalid_token"
+        from app.auth.run_identity import session_agent_is_paused
+
+        if session_agent_is_paused(session_id):
+            return None, "agent_paused"
         _stash_payload(request, payload)
         return channel_principal, None
 
@@ -556,6 +561,10 @@ def resolve_token_to_user(
                 return None, "invalid_token"
             if not bool(owner.get("active", True)):
                 return None, "agent_owner_deactivated"
+            from app.auth.run_identity import agent_is_paused
+
+            if agent_is_paused(agent_id):
+                return None, "agent_paused"
             # C2.3 caller binding: WHO is actually driving this turn — the
             # owner when they run their own agent, a different user when the
             # agent was shared to them. The JWT itself carries no identity
@@ -595,6 +604,11 @@ def resolve_token_to_user(
             return None, "invalid_token"  # FAIL CLOSED
         if session is not None and getattr(session, "channel_thread_id", None):
             return None, "invalid_token"
+        if session is not None and getattr(session, "agent_id", None):
+            from app.auth.run_identity import agent_is_paused
+
+            if agent_is_paused(session.agent_id):
+                return None, "agent_paused"
 
     from src.repositories import access_token_repo, users_repo
 
@@ -704,6 +718,10 @@ def resolve_token_to_user(
         agent = agents_repo().get_by_id(payload.get("agent_id", ""))
         if not agent or agent.get("deleted_at") is not None:
             return None, "agent_pat_agent_deleted"
+        from app.auth.run_identity import agent_is_paused
+
+        if agent_is_paused(agent["id"]):
+            return None, "agent_paused"
 
     # First-use-from-new-IP audit entry (#12 acceptance criterion).
     # Only emit when the IP changes on a *subsequent* use — the very

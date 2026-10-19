@@ -9948,6 +9948,17 @@ Sharing a template goes through `PUT /api/sharing/store_entity/{id}` and follows
 - /api/v1/agent-templates/{template_id}
 - /api/v1/agent-templates/{template_id}/update-from-agent
 
+### `/api/v1/agents/{agent_id}/pause` — pause and resume an agent
+
+`GET /api/v1/agents/{agent_id}/pause` — `200 {agent_id, paused, paused_at, paused_by_user_id}`. The agent's owner or an admin; `404 agent_not_found` for anyone else. `paused` is always `false` on an instance running the DuckDB app-state backend.
+
+`POST /api/v1/agents/{agent_id}/pause` — no body; the owner or an admin, a person's own session or personal access token only (a sandbox, session-bound or agent credential gets `403`); `404 agent_not_found` for anyone else. `200 {agent_id, paused, paused_at, paused_by_user_id, stopped_runs, stopped_turns}`. In one transaction under the agent's lock it records the pause and flags every queued or running non-chat run of the agent for cancellation; after it commits the running runs are signalled and live chat turns of the agent are stopped. From then on the agent starts no schedule (the due schedule is not claimed, so it fires once on resume), no run or chat turn (`403 agent_paused` on the chat, agent-runtime, conversation, topic, delegation and voice surfaces), a queued run is cancelled when it would start, and the LLM, repository and agent-token calls of its sandboxes are refused (`403 agent_paused` on a broker ticket, `401 Agent paused` on a session or agent token). Pausing twice is harmless. `409 autonomous_agent_disabled` while the `autonomous_agent` switch (or one it needs) is off or on a DuckDB app-state instance; `409 default_agent_not_pausable` for a person's default agent. Audited as `agent.paused`. CLI `agnes agent pause`; no MCP tool by design.
+
+`POST /api/v1/agents/{agent_id}/resume` — no body; same callers. `200 {agent_id, paused: false, paused_at: null, paused_by_user_id: null, was_paused}`. Removes the pause; runs that the pause stopped stay stopped. Works while the `autonomous_agent` switch is off, so a pause set earlier can always be lifted. Audited as `agent.resumed`. CLI `agnes agent resume`; no MCP tool by design.
+
+- /api/v1/agents/{agent_id}/pause
+- /api/v1/agents/{agent_id}/resume
+
 ### `/api/v1/agent-schedules` — every schedule one owner has
 
 `GET /api/v1/agent-schedules` — `200 {data: [...], runs_available, attention_total, lapsed_connections}`: every schedule belonging to the caller's own live agents, newest first. The read behind the agent activity view, which asks "what have I got scheduled" of a whole stack; the per-agent `/api/v1/agents/{slug}/schedules` above answers it one agent at a time and would have to be called once per agent. Not at `/api/v1/agents/schedules`, for the same prefix-collision reason `/api/v1/agent-runs/attention` documents below.

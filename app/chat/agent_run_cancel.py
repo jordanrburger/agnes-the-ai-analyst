@@ -189,6 +189,32 @@ def signal_run(session_id: str, turn_id: str | None, run_id: str, *, running_onl
     return SIGNAL_FORWARDED
 
 
+def stop_chat_turn(chat_id: str, turn_id: str, actor_id: str) -> None:
+    if _chat_stops_enabled():
+        request_turn_cancel(chat_id, [turn_id], actor_id)
+    else:
+        signal_turn(chat_id, turn_id)
+
+
+def stop_turns_of_paused_agents(limit: int = SWEEP_BATCH) -> int:
+    from src.repositories import agent_pauses_repo
+    from src.repositories.agent_pauses_pg import PAUSE_CANCELLER
+
+    stopped = 0
+    for row in agent_pauses_repo().active_chat_turns_of_paused_agents(limit):
+        try:
+            stop_chat_turn(str(row["session_id"]), str(row["turn_id"]), PAUSE_CANCELLER)
+            stopped += 1
+        except Exception:
+            logger.warning(
+                "paused agent: stopping the chat turn %s of %s failed",
+                row.get("turn_id"),
+                row.get("session_id"),
+                exc_info=True,
+            )
+    return stopped
+
+
 def request_turn_cancel(chat_id: str, turn_ids: list[str], user_id: str) -> list[dict[str, Any]]:
     from src.repositories import chat_turns_repo
 
