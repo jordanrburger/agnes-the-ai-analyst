@@ -1,6 +1,6 @@
 import { Badge } from '@keboola/design'
 import type { ComponentProps } from 'react'
-import { AppLink } from '../../patterns'
+import { AppLink, InfoTip } from '../../patterns'
 import type { Domain, Item, ProposalSummary } from './types'
 
 type BadgeColor = ComponentProps<typeof Badge>['color']
@@ -293,11 +293,12 @@ export function CheckBadge({
 }) {
   const state = checkState(proposal)
   return (
-    <span className="tw:flex tw:flex-col tw:gap-1" title={state.detail}>
-      <span>
+    <span className="tw:flex tw:flex-col tw:gap-1">
+      <span className="tw:inline-flex tw:items-center tw:gap-1">
         <Badge variant="pill" color={state.color}>
           {state.label}
         </Badge>
+        {state.detail && <InfoTip label={`${state.label} check details`}>{state.detail}</InfoTip>}
       </span>
       {state.reason && <span className="tw:text-xs tw:opacity-70">{state.reason}</span>}
     </span>
@@ -378,6 +379,48 @@ export function nextStep(
   }
 }
 
+export type DecisionWarningCode =
+  'check_failed' | 'check_incomplete' | 'check_pending' | 'directive' | 'admins_only'
+
+export interface DecisionWarning {
+  code: DecisionWarningCode
+  text: string
+}
+
+export function decisionWarnings(
+  proposal: Pick<
+    ProposalSummary,
+    'status' | 'evaluation' | 'shared_with' | 'directive_findings' | 'target_kind'
+  >,
+): DecisionWarning[] {
+  if (proposal.target_kind !== 'memory') return []
+  const warnings: DecisionWarning[] = []
+  const check = checkState(proposal)
+  if (check.failed)
+    warnings.push({
+      code: 'check_failed',
+      text: `The checks say it does not help${check.reason ? `: ${check.reason}` : ''}.`,
+    })
+  else if (check.label === "Couldn't check")
+    warnings.push({ code: 'check_incomplete', text: `${checkText(check)}.` })
+  else if (check.label === 'Checking' || check.label === 'Not checked yet')
+    warnings.push({ code: 'check_pending', text: 'The checks have not finished yet.' })
+  if (proposal.directive_findings.length > 0)
+    warnings.push({ code: 'directive', text: 'It reads as an instruction to an agent.' })
+  const shared = proposal.shared_with
+  if (shared.kind === 'admins_only' && shared.unshared_domains.length > 0)
+    warnings.push({ code: 'admins_only', text: 'Only admins will receive it.' })
+  return warnings
+}
+
+export const BULK_WARNING_PHRASES: Record<DecisionWarningCode, (count: number) => string> = {
+  check_failed: (n) => `${n} failed their checks`,
+  check_incomplete: (n) => `${n} could not be checked`,
+  check_pending: (n) => `${n} have not finished checking`,
+  directive: (n) => `${n} ${n === 1 ? 'reads' : 'read'} as an instruction to an agent`,
+  admins_only: (n) => `${n} will reach only admins`,
+}
+
 export function NextStepCell({
   proposal,
   domains,
@@ -387,13 +430,12 @@ export function NextStepCell({
 }) {
   const step = nextStep(proposal, domains)
   if (!step) return null
-  if (step.href)
-    return (
-      <AppLink href={step.href} title={step.detail}>
-        {step.label}
-      </AppLink>
-    )
-  return <span title={step.detail}>{step.label}</span>
+  return (
+    <span className="tw:inline-flex tw:items-center tw:gap-1">
+      {step.href ? <AppLink href={step.href}>{step.label}</AppLink> : <span>{step.label}</span>}
+      <InfoTip label={`About: ${step.label}`}>{step.detail}</InfoTip>
+    </span>
+  )
 }
 
 export function itemSharedWith(item: Pick<Item, 'shared_with'>): SharedWith {

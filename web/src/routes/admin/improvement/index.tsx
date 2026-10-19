@@ -1,8 +1,17 @@
 import { createFileRoute } from '@tanstack/react-router'
 import { useQuery } from '@tanstack/react-query'
-import { useCallback, useMemo } from 'react'
-import { IndexPage, SectionTabs, ViewTabs } from '../../../patterns'
+import { useCallback, useMemo, useState } from 'react'
+import { BulkBar, IndexPage, Note, SectionTabs, ViewTabs } from '../../../patterns'
 import { improvementApi } from '../../../features/improvement/api'
+import { BulkApproveDialog } from '../../../features/improvement/BulkApproveDialog'
+import { hasSemanticTarget } from '../../../features/improvement/bulk'
+import { DecisionDialog } from '../../../features/improvement/DecisionDialog'
+import { DecisionResultDialog } from '../../../features/improvement/DecisionResultDialog'
+import { failed, PROPOSAL_NOT_OPEN } from '../../../features/improvement/decide'
+import { RejectDialog } from '../../../features/improvement/RejectDialog'
+import { useProposalDecisions } from '../../../features/improvement/useProposalDecisions'
+import { listProposals, waitingCapped } from '../../../features/improvement/proposalList'
+import { ProposalQuickActions } from '../../../features/improvement/ProposalQuickActions'
 import {
   IMPROVEMENT_PATH,
   improvementTabs,
@@ -11,6 +20,7 @@ import {
 import {
   inView,
   proposalSearchText,
+  proposalTitle,
   proposalColumns,
   proposalFacets,
   PROPOSAL_VIEWS,
@@ -22,7 +32,19 @@ import {
   viewHref,
   type ListSearch,
 } from '../../../features/improvement/listState'
-import type { ProposalSummary } from '../../../features/improvement/types'
+import type { DecisionBody, ProposalSummary } from '../../../features/improvement/types'
+
+type Dialog =
+  | { kind: 'approve-one'; proposal: ProposalSummary }
+  | { kind: 'reject-one'; proposal: ProposalSummary }
+  | { kind: 'approve-many'; proposals: ProposalSummary[] }
+  | { kind: 'reject-many'; proposals: ProposalSummary[] }
+  | null
+
+const SEMANTIC_BULK_REASON =
+  'Semantic-layer edits need a written note each. Approve them one at a time.'
+
+const CAPPED_NOTE = 'Showing the newest 200 waiting proposals. Decide some and the rest appear.'
 
 const SUBTITLE =
   'What Agnes learned from conversations and proposes to change in corporate memory or the semantic layer. Each row says what is proposed, why, who receives it, what the checks found and what to do next.'
@@ -61,20 +83,32 @@ function ReviewRoute() {
 
   const proposals = useQuery({
     queryKey: ['improvement', 'proposals', isAdmin],
-    queryFn: async (): Promise<ProposalSummary[]> => {
-      const memory = await client.proposals({ target_kind: 'memory' })
-      if (!isAdmin) return memory
-      const semantic = await client.proposals({ target_kind: 'semantic_model' })
-      return [...memory, ...semantic].sort((a, b) =>
-        (b.created_at ?? '').localeCompare(a.created_at ?? ''),
-      )
-    },
+    queryFn: () => listProposals(client, isAdmin),
   })
   const domains = useQuery({ queryKey: ['improvement', 'domains'], queryFn: client.domains })
+  const audiences = useQuery({ queryKey: ['improvement', 'audiences'], queryFn: client.audiences })
+  const decisions = useProposalDecisions(client)
+  const [dialog, setDialog] = useState<Dialog>(null)
+  const [selected, setSelected] = useState<ReadonlySet<string>>(new Set())
 
   const all = proposals.data
   const rows = useMemo(() => all?.filter((row) => inView(row, view)), [all, view])
   const open = (row: ProposalSummary) => void navigate({ to: proposalPath(row.id) })
+  const waiting = view === 'waiting'
+  const chosen = useMemo(() => rows?.filter((row) => selected.has(row.id)) ?? [], [rows, selected])
+
+  const decide = async (
+    proposals: ProposalSummary[],
+    body: DecisionBody,
+    keepOpenOnError: boolean,
+  ) => {
+    const outcomes = await decisions.run(proposals, body)
+    const unresolved = failed(outcomes)
+    setSelected(new Set(unresolved.map((outcome) => outcome.proposal.id)))
+    const keepOpen =
+      keepOpenOnError && unresolved.some((outcome) => outcome.error !== PROPOSAL_NOT_OPEN)
+    if (!keepOpen) setDialog(null)
+  }
 
   return (
     <IndexPage
@@ -120,16 +154,100 @@ function ReviewRoute() {
         isError: proposals.isError,
         error: proposals.error,
       }}
+      notice={waiting && waitingCapped(all) ? <Note tone="neutral">{CAPPED_NOTE}</Note> : undefined}
       body={{
         columns: proposalColumns(isAdmin, domains.data ?? []),
         rowKey: (row) => row.id,
         onRowActivate: open,
+        ...(waiting
+          ? {
+              rowActions: {
+                quick: (row: ProposalSummary) => (
+                  <ProposalQuickActions
+                    proposal={row}
+                    onApprove={(proposal) => setDialog({ kind: 'approve-one', proposal })}
+                    onReject={(proposal) => setDialog({ kind: 'reject-one', proposal })}
+                  />
+                ),
+                menu: (row: ProposalSummary) => [{ label: 'Open', onSelect: () => open(row) }],
+                label: (row: ProposalSummary) => `Actions for ${proposalTitle(row)}`,
+              },
+            }
+          : {}),
+        selection: waiting
+          ? {
+              selected,
+              onChange: setSelected,
+              label: (row) => `Select ${proposalTitle(row)}`,
+              selectable: (row) => row.can_decide,
+            }
+          : undefined,
         messages: {
           loading: 'Loading proposals',
           empty: view === 'waiting' ? 'Nothing is waiting for review.' : 'No proposals here yet.',
           failed: proposals.error ? 'Failed to load: ' + proposals.error.message : undefined,
         },
       }}
-    />
+    >
+      {waiting && chosen.length > 0 ? (
+        <BulkBar
+          count={chosen.length}
+          label="Actions for selected proposals"
+          busy={decisions.busy}
+          onClear={() => setSelected(new Set())}
+          actions={[
+            {
+              label: 'Approve',
+              disabled: hasSemanticTarget(chosen),
+              disabledReason: SEMANTIC_BULK_REASON,
+              onClick: () => setDialog({ kind: 'approve-many', proposals: chosen }),
+            },
+            {
+              label: 'Reject',
+              tone: 'danger',
+              onClick: () => setDialog({ kind: 'reject-many', proposals: chosen }),
+            },
+          ]}
+        />
+      ) : null}
+      {dialog?.kind === 'approve-one' && (
+        <DecisionDialog
+          open
+          proposal={dialog.proposal}
+          domains={domains.data ?? []}
+          audiences={audiences.data ?? []}
+          busy={decisions.busy}
+          onCancel={() => setDialog(null)}
+          onApprove={(body) => void decide([dialog.proposal], body, true)}
+        />
+      )}
+      {dialog?.kind === 'approve-many' && (
+        <BulkApproveDialog
+          open
+          proposals={dialog.proposals}
+          busy={decisions.busy}
+          progress={decisions.progress}
+          onCancel={() => setDialog(null)}
+          onConfirm={() => void decide(dialog.proposals, { decision: 'approve' }, false)}
+        />
+      )}
+      {(dialog?.kind === 'reject-one' || dialog?.kind === 'reject-many') && (
+        <RejectDialog
+          open
+          count={dialog.kind === 'reject-many' ? dialog.proposals.length : 1}
+          busy={decisions.busy}
+          progress={decisions.progress}
+          onCancel={() => setDialog(null)}
+          onConfirm={(note) =>
+            void decide(
+              dialog.kind === 'reject-many' ? dialog.proposals : [dialog.proposal],
+              { decision: 'reject', note },
+              dialog.kind === 'reject-one',
+            )
+          }
+        />
+      )}
+      <DecisionResultDialog report={decisions.report} onClose={decisions.closeReport} />
+    </IndexPage>
   )
 }

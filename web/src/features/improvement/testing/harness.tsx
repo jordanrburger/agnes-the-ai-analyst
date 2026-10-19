@@ -117,6 +117,7 @@ export function proposal(overrides: Record<string, unknown> = {}) {
     semantic: null,
     evaluation: null,
     retargeted_from: null,
+    can_decide: true,
     ...overrides,
   }
 }
