@@ -10,12 +10,12 @@ import {
 } from '../../patterns'
 import type { ImprovementApi } from './api'
 import { ChecksList, evaluationFacts } from './checks'
+import { DomainCell } from './DomainCell'
 import { EvidenceTable } from './evidence'
 import {
   label,
   nextStep,
   proposalChange,
-  SharedWithCell,
   SIGNAL_LABELS,
   STATUS_LABELS,
   statusColor,
@@ -23,6 +23,7 @@ import {
   whyText,
 } from './format'
 import { IMPROVEMENT_PATH, itemPath, SOURCE_GAPS_PATH } from './paths'
+import { ReachCell } from './ReachCell'
 import type { Domain, Item, Proposal } from './types'
 
 const REEVALUABLE = ['unverified', 'verified']
@@ -249,18 +250,20 @@ export function proposalAside(proposal: Proposal, domains: Domain[]): DetailSect
         <FactList
           facts={[
             {
-              label: 'Shared with',
+              label: 'Reaches',
+              value: <ReachCell shared={proposal.shared_with} domains={domains} />,
+            },
+            {
+              label: 'Domain',
               value: (
-                <SharedWithCell
-                  shared={proposal.shared_with}
+                <DomainCell
                   domainIds={proposal.domain_ids}
+                  unsharedIds={proposal.shared_with.unshared_domains}
                   domains={domains}
+                  emptyText="None (admins decide it)"
                 />
               ),
             },
-            ...(proposal.domain_ids.length === 0
-              ? [{ label: 'Domains', value: 'None (admins decide it)' }]
-              : []),
             ...(proposal.decided_by
               ? [
                   {

@@ -1,17 +1,18 @@
 import { Badge } from '@keboola/design'
 import { TitleCell, Timestamp, type Column, type Facet } from '../../patterns'
+import { DomainCell } from './DomainCell'
 import {
   ACTION_LABELS,
   CheckBadge,
   label,
   NextStepCell,
   proposalChange,
-  SharedWithCell,
   TARGET_LABELS,
   WAITING_STATUSES,
   whyText,
 } from './format'
 import { proposalPath } from './paths'
+import { ReachCell } from './ReachCell'
 import type { Domain, ProposalSummary } from './types'
 
 export type ProposalView = 'waiting' | 'applied' | 'rejected'
@@ -83,10 +84,20 @@ export function proposalColumns(showTarget: boolean, domains: Domain[]): Column<
     },
     { id: 'why', header: 'Why', cell: (row) => whyText(row) },
     {
-      id: 'shared',
-      header: 'Shared with',
+      id: 'reaches',
+      header: 'Reaches',
+      cell: (row) => <ReachCell shared={row.shared_with} domains={domains} />,
+    },
+    {
+      id: 'domain',
+      header: 'Domain',
+      compact: 'hide',
       cell: (row) => (
-        <SharedWithCell shared={row.shared_with} domainIds={row.domain_ids} domains={domains} />
+        <DomainCell
+          domainIds={row.domain_ids}
+          unsharedIds={row.shared_with.unshared_domains}
+          domains={domains}
+        />
       ),
     },
     { id: 'check', header: 'Check', cell: (row) => <CheckBadge proposal={row} /> },

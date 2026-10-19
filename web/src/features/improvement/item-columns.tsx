@@ -1,6 +1,8 @@
 import { TitleCell, Timestamp, type Column, type Facet } from '../../patterns'
-import { ITEM_VERIFICATION_LABELS, label, SharedWithCell } from './format'
+import { DomainCell } from './DomainCell'
+import { ITEM_VERIFICATION_LABELS, label } from './format'
 import { itemPath } from './paths'
+import { ReachCell } from './ReachCell'
 import type { Domain, Item } from './types'
 
 export type ItemView = 'active' | 'retired'
@@ -46,14 +48,21 @@ export function itemColumns(domains: Domain[]): Column<Item>[] {
       ),
     },
     {
-      id: 'shared',
-      header: 'Shared with',
+      id: 'reaches',
+      header: 'Reaches',
       cell: (row) => (
-        <SharedWithCell
-          shared={row.shared_with}
+        <ReachCell shared={row.shared_with} domains={domains} retired={row.status !== 'active'} />
+      ),
+    },
+    {
+      id: 'domain',
+      header: 'Domain',
+      compact: 'hide',
+      cell: (row) => (
+        <DomainCell
           domainIds={row.domain_ids}
+          unsharedIds={row.shared_with.unshared_domains}
           domains={domains}
-          retired={row.status !== 'active'}
         />
       ),
     },

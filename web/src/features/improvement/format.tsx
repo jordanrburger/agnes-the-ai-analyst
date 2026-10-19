@@ -1,7 +1,7 @@
 import { Badge } from '@keboola/design'
 import type { ComponentProps } from 'react'
 import { AppLink, dayAndClock } from '../../patterns'
-import type { Domain, Item, ProposalSummary } from './types'
+import type { Domain, ProposalSummary } from './types'
 
 type BadgeColor = ComponentProps<typeof Badge>['color']
 
@@ -126,56 +126,8 @@ export function domainName(domains: readonly Domain[], id: string): string {
   return domains.find((d) => d.id === id)?.name ?? id
 }
 
-export function sharedWithText(shared: SharedWith, domains: readonly Domain[]): string {
-  if (shared.kind === 'everyone') return 'Everyone'
-  if (shared.kind === 'admins_only') return 'Admins only'
-  const groups = shared.groups.join(', ')
-  if (shared.narrowed_by.length === 0) return groups
-  return `${groups} who also have ${shared.narrowed_by.map((id) => domainName(domains, id)).join(', ')}`
-}
-
-export function sharedWithHint(shared: SharedWith, domains: readonly Domain[]): string | null {
-  if (shared.unshared_domains.length === 0) return null
-  const names = shared.unshared_domains.map((id) => domainName(domains, id)).join(', ')
-  return shared.kind === 'admins_only'
-    ? `${names} is not shared with any group, so only admins receive this`
-    : `${names} is not shared with any group`
-}
-
 export function accessPath(domainId: string): string {
   return `/admin/access?resource=${encodeURIComponent(`memory_domain:${domainId}`)}`
-}
-
-export function SharedWithCell({
-  shared,
-  domainIds,
-  domains,
-  retired = false,
-}: {
-  shared: SharedWith
-  domainIds: readonly string[]
-  domains: readonly Domain[]
-  retired?: boolean
-}) {
-  const hint = retired ? 'A retired item reaches no one' : sharedWithHint(shared, domains)
-  return (
-    <span className="tw:flex tw:flex-col tw:gap-1" title={hint ?? undefined}>
-      <span>{retired ? 'No one (retired)' : sharedWithText(shared, domains)}</span>
-      {domainIds.length > 0 && (
-        <span className="tw:flex tw:flex-wrap tw:gap-1">
-          {domainIds.map((id) => (
-            <Badge
-              key={id}
-              variant="pill"
-              color={shared.unshared_domains.includes(id) ? 'orange-inverse' : 'gray-inverse'}
-            >
-              {domainName(domains, id)}
-            </Badge>
-          ))}
-        </span>
-      )}
-    </span>
-  )
 }
 
 export interface CheckState {
@@ -417,8 +369,4 @@ export function NextStepCell({
       </AppLink>
     )
   return <span title={step.detail}>{step.label}</span>
-}
-
-export function itemSharedWith(item: Pick<Item, 'shared_with'>): SharedWith {
-  return item.shared_with
 }
