@@ -3,6 +3,7 @@ import { useQuery } from '@tanstack/react-query'
 import { useMemo, useState } from 'react'
 import { FactStrip, IndexPage, IndexSection, SectionTabs, ViewTabs } from '../../../patterns'
 import { improvementApi } from '../../../features/improvement/api'
+import { CheckBudgetNote } from '../../../features/improvement/check-budget'
 import {
   captureCounts,
   COST_COLUMNS,
@@ -60,6 +61,7 @@ function HealthRoute() {
           }
         />
       }
+      notice={data ? <CheckBudgetNote pipeline={data} /> : null}
       intro={
         data ? (
           <FactStrip

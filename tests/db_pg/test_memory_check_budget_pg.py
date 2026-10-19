@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import threading
 from datetime import UTC, datetime
 
 import pytest
@@ -154,3 +155,35 @@ def test_budget_left_is_zero_when_the_ledger_cannot_be_read(monkeypatch, now):
 
     monkeypatch.setattr(check_budget, "_cost_since", boom)
     assert check_budget.budget_left({"check_daily_budget_usd": 5.0}, now=now) == 0.0
+
+
+def test_concurrent_attempts_reserve_atomically_and_hold_until_the_ledger_catches_up(ledger, monkeypatch):
+    from src.corporate_memory import check_budget
+
+    monkeypatch.setattr(check_budget, "DEFAULT_ATTEMPT_ESTIMATE_USD", 0.25)
+    clock = {"now": datetime.now(UTC)}
+    budget = check_budget.CheckBudget({"check_daily_budget_usd": 1.0}, clock=lambda: clock["now"])
+    tried = threading.Barrier(9, timeout=30)
+    release = threading.Event()
+    granted: list[bool] = []
+    lock = threading.Lock()
+
+    def worker():
+        with budget.attempt() as ok:
+            with lock:
+                granted.append(ok)
+            tried.wait()
+            if ok:
+                release.wait(30)
+
+    threads = [threading.Thread(target=worker) for _ in range(8)]
+    for thread in threads:
+        thread.start()
+    tried.wait()
+    release.set()
+    for thread in threads:
+        thread.join(30)
+    assert sorted(granted) == [False] * 4 + [True] * 4
+    assert not budget.has_room()
+    clock["now"] = clock["now"] + check_budget.LEDGER_LAG
+    assert budget.has_room()

@@ -540,6 +540,31 @@ def _resolve_error_rate() -> Optional[Signal]:
     )
 
 
+def _resolve_memory_check_budget() -> Optional[Signal]:
+    from app.instance_config import get_memory_config
+    from src.repositories import use_pg
+
+    config = get_memory_config()
+    if config is None or not use_pg():
+        return None
+    from src.corporate_memory.check_budget import STATE_OVER, STATE_SPENT, budget_status
+    from src.corporate_memory.checks import check_queue
+
+    status = budget_status(config, _now())
+    if status["state"] not in (STATE_OVER, STATE_SPENT):
+        return None
+    waiting = len(check_queue())
+    if not waiting:
+        return None
+    return Signal(
+        count=waiting,
+        href="/admin/improvement/health",
+        blurb=f"memory {_plural(waiting, 'proposal waits', 'proposals wait')} for checks: today's check budget "
+        f"is spent (${status['spent_usd']:.2f} of ${status['budget_usd']:.2f}). Checks resume at "
+        f"{status['resets_at']:%H:%M} UTC, or raise the budget.",
+    )
+
+
 ADMIN_SIGNALS: list[SignalSpec] = [
     # --- Needs you ---------------------------------------------------------
     SignalSpec(
@@ -646,6 +671,13 @@ ADMIN_SIGNALS: list[SignalSpec] = [
         zone=ZONE_NEEDS_FIXING,
         severity="error",
         resolve=_resolve_marketplace_sync,
+    ),
+    SignalSpec(
+        key="memory_check_budget",
+        title="Memory checks waiting on the budget",
+        zone=ZONE_NEEDS_FIXING,
+        severity="warn",
+        resolve=_resolve_memory_check_budget,
     ),
     SignalSpec(
         key="error_rate",

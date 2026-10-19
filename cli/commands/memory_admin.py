@@ -541,7 +541,11 @@ def memory_pipeline(
             f"{stage['kind']:<28} last={last.get('status') or '—'}  finished={last.get('finished_at') or '—'}  "
             f"queued={stage['counts'].get('queued', 0)}  running={stage['counts'].get('running', 0)}"
         )
-    typer.echo(f"checks today: ${body['check_spent_today_usd']:.2f} of ${body['check_budget_usd']:.2f}")
+    typer.echo(
+        f"checks today: ${body['check_spent_today_usd']:.2f} of ${body['check_budget_usd']:.2f}  "
+        f"budget={body.get('check_budget_state', '—')}  resets={body.get('check_budget_resets_at', '—')}  "
+        f"waiting={body.get('checks_waiting', 0)}"
+    )
     embeddings = body["embeddings"]
     typer.echo("embeddings: on" if embeddings["available"] else f"embeddings: {embeddings['fallback']} fallback")
     for kind, count in sorted(body["signals"]["by_kind"].items()):

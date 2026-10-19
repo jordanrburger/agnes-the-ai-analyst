@@ -240,6 +240,14 @@ class PipelineOut(BaseModel):
     cost: list[CostRowOut]
     check_budget_usd: float
     check_spent_today_usd: float
+    check_budget_state: Literal["off", "ok", "near", "spent", "over"] = Field(
+        description="off: the budget is 0; near: 80% of it is spent; spent: no further memory check can start "
+        "today; over: today's spend passed the budget."
+    )
+    check_budget_resets_at: datetime = Field(description="When the daily memory check budget starts again (UTC midnight).")
+    checks_waiting: int = Field(
+        description="Memory proposals waiting for their checks, including those stopped by a spent budget."
+    )
     signals: SignalVolumeOut
     judgement: list[JudgementRowOut]
     embeddings: EmbeddingsOut

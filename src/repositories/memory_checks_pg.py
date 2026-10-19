@@ -728,6 +728,16 @@ class MemoryChecksPgRepository:
                 )
             )
 
+    def attempts_finished_since(self, since: datetime) -> list[datetime]:
+        attempts = self._attempts
+        with self._engine.connect() as conn:
+            return [
+                row[0]
+                for row in conn.execute(
+                    sa.select(attempts.c.finished_at).where(attempts.c.finished_at >= since)
+                )
+            ]
+
     def attempts_for_run(self, run_id: str, *, reader: MemoryReader) -> list[dict]:
         reader.require_organisation()
         attempts = self._attempts

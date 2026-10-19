@@ -1,6 +1,6 @@
 import { Badge } from '@keboola/design'
 import type { ComponentProps } from 'react'
-import { AppLink } from '../../patterns'
+import { AppLink, dayAndClock } from '../../patterns'
 import type { Domain, Item, ProposalSummary } from './types'
 
 type BadgeColor = ComponentProps<typeof Badge>['color']
@@ -202,6 +202,15 @@ function ratesText(evaluation: {
   return `Right ${percent(evaluation.candidate_rate)} of the time with it, ${percent(evaluation.baseline_rate)} without`
 }
 
+type CheckWait = NonNullable<ProposalSummary['check_wait']>
+
+export function checkWaitText(wait: CheckWait): string {
+  const place = `this proposal is number ${wait.position} in the queue`
+  if (wait.runs_at)
+    return `Today's check budget is spent. The checks run after it resets (${dayAndClock(wait.runs_at)}); ${place}.`
+  return `The checks run again on the next check run; ${place}.`
+}
+
 export function checkState(
   proposal: Pick<ProposalSummary, 'status'> & {
     evaluation?: {
@@ -210,6 +219,7 @@ export function checkState(
       baseline_rate?: number | null
       candidate_rate?: number | null
     } | null
+    check_wait?: CheckWait | null
   },
 ): CheckState {
   const evaluation = proposal.evaluation
@@ -220,7 +230,11 @@ export function checkState(
     return {
       label: 'Not checked yet',
       color: 'gray-inverse',
-      detail: proposal.status === 'drafted' ? 'Queued for the next check run' : undefined,
+      detail: proposal.check_wait
+        ? checkWaitText(proposal.check_wait)
+        : proposal.status === 'drafted'
+          ? 'Queued for the next check run'
+          : undefined,
       ...idle,
     }
   if (evaluation.status === 'verified')
@@ -263,6 +277,7 @@ export function checkState(
     label: "Couldn't check",
     reason: COULD_NOT_CHECK[reason] ?? (reason || undefined),
     color: 'orange-inverse',
+    detail: proposal.check_wait ? checkWaitText(proposal.check_wait) : undefined,
     failed: false,
     retriable: RETRIABLE_REASONS.has(reason),
     passed: false,
@@ -276,7 +291,7 @@ export function checkText(state: CheckState): string {
 export function CheckBadge({
   proposal,
 }: {
-  proposal: Pick<ProposalSummary, 'status' | 'evaluation'>
+  proposal: Pick<ProposalSummary, 'status' | 'evaluation' | 'check_wait'>
 }) {
   const state = checkState(proposal)
   return (
@@ -306,6 +321,7 @@ export function nextStep(
     | 'directive_findings'
     | 'retargeted_from'
     | 'target_kind'
+    | 'check_wait'
   >,
   domains: readonly Domain[],
 ): NextStep | null {
@@ -336,10 +352,10 @@ export function nextStep(
         'The checks say it does not help: reject it, or edit the statement and run the checks again.',
     }
   if (check.label === "Couldn't check") {
-    if (proposal.evaluation?.reason === 'budget_exhausted')
+    if (proposal.evaluation?.reason === 'budget_exhausted' && proposal.check_wait)
       return {
-        label: 'Decide without checks, or wait',
-        detail: "Today's check budget is spent. Decide without checks, or wait for tomorrow's run.",
+        label: 'Wait for the checks, or decide now',
+        detail: `${checkWaitText(proposal.check_wait)} You can also decide without them.`,
       }
     if (check.retriable)
       return {
@@ -358,7 +374,12 @@ export function nextStep(
         'Moved here from the semantic layer. Confirm the statement is organisational knowledge, not a semantic-layer edit.',
     }
   if (check.label === 'Checking' || check.label === 'Not checked yet')
-    return { label: 'Wait for the checks', detail: 'The checks have not finished yet.' }
+    return {
+      label: 'Wait for the checks',
+      detail: proposal.check_wait
+        ? checkWaitText(proposal.check_wait)
+        : 'The checks have not finished yet.',
+    }
   return {
     label: 'Ready to approve',
     detail: 'The checks passed. Read the statement and approve it.',

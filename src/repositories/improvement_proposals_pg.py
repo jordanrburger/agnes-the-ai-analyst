@@ -795,6 +795,36 @@ class ImprovementProposalsPgRepository:
             )
             return [row[0] for row in rows]
 
+    def check_queue(self, *, waiting_reason: str, max_evaluations: int) -> list[dict]:
+        proposals = self._proposals
+        evaluations = MemoryCheckEvaluation.__table__
+        own = sa.and_(evaluations.c.proposal_id == proposals.c.id, evaluations.c.trigger != "recheck")
+        latest_reason = (
+            sa.select(evaluations.c.reason)
+            .where(own)
+            .order_by(evaluations.c.started_at.desc(), evaluations.c.id.desc())
+            .limit(1)
+            .scalar_subquery()
+        )
+        evaluated = sa.select(sa.func.count()).select_from(evaluations).where(own).scalar_subquery()
+        stmt = (
+            sa.select(proposals.c.id, proposals.c.status)
+            .where(
+                proposals.c.target_kind.in_(CHECKED_TARGET_KINDS),
+                sa.or_(
+                    proposals.c.status == STATUS_DRAFTED,
+                    sa.and_(
+                        proposals.c.status == STATUS_UNVERIFIED,
+                        latest_reason == waiting_reason,
+                        evaluated < max_evaluations,
+                    ),
+                ),
+            )
+            .order_by(proposals.c.created_at, proposals.c.id)
+        )
+        with self._engine.connect() as conn:
+            return [{"id": row.id, "status": row.status} for row in conn.execute(stmt)]
+
     def requeue_for_evaluation(
         self,
         proposal_id: str,

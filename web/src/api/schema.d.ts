@@ -50053,6 +50053,24 @@ export interface components {
             /** Verdict */
             verdict: string | null;
         };
+        /** MemoryCheckWaitOut */
+        MemoryCheckWaitOut: {
+            /**
+             * Budget Spent
+             * @description Today's memory check budget has no room for another check.
+             */
+            budget_spent: boolean;
+            /**
+             * Position
+             * @description The proposal's place among the memory proposals waiting for checks, from 1.
+             */
+            position: number;
+            /**
+             * Runs At
+             * @description When the checks can run again because the daily budget resets; null when they run on the next check run.
+             */
+            runs_at: string | null;
+        };
         /** MemoryCreateRequest */
         MemoryCreateRequest: {
             /** Content */
@@ -50408,6 +50426,7 @@ export interface components {
             audience: string;
             /** Audience Hint */
             audience_hint?: string | null;
+            check_wait?: components["schemas"]["MemoryCheckWaitOut"] | null;
             /** Conflict Item Ids */
             conflict_item_ids: string[];
             /** Created At */
@@ -50487,6 +50506,7 @@ export interface components {
             audience: string;
             /** Audience Hint */
             audience_hint?: string | null;
+            check_wait?: components["schemas"]["MemoryCheckWaitOut"] | null;
             /** Conflict Item Ids */
             conflict_item_ids: string[];
             /** Created At */
@@ -52693,10 +52713,27 @@ export interface components {
         /** PipelineOut */
         PipelineOut: {
             captures: components["schemas"]["CaptureHealthOut"];
+            /**
+             * Check Budget Resets At
+             * Format: date-time
+             * @description When the daily memory check budget starts again (UTC midnight).
+             */
+            check_budget_resets_at: string;
+            /**
+             * Check Budget State
+             * @description off: the budget is 0; near: 80% of it is spent; spent: no further memory check can start today; over: today's spend passed the budget.
+             * @enum {string}
+             */
+            check_budget_state: "off" | "ok" | "near" | "spent" | "over";
             /** Check Budget Usd */
             check_budget_usd: number;
             /** Check Spent Today Usd */
             check_spent_today_usd: number;
+            /**
+             * Checks Waiting
+             * @description Memory proposals waiting for their checks, including those stopped by a spent budget.
+             */
+            checks_waiting: number;
             /** Cost */
             cost: components["schemas"]["CostRowOut"][];
             /** Days */

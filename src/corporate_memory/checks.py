@@ -4,6 +4,7 @@ from src.corporate_memory.scope import MemoryReader
 
 import logging
 from collections.abc import Mapping, Sequence
+from datetime import datetime
 from typing import Any
 
 from app.instance_config import get_memory_config
@@ -13,6 +14,7 @@ logger = logging.getLogger(__name__)
 
 BUDGET_REASON = "budget_exhausted"
 RETRY_REASONS = frozenset({"error", "stale", "no_checks"})
+MAX_EVALUATIONS_WAITING_ON_BUDGET = 3
 
 
 def _require_postgres() -> None:
@@ -22,14 +24,14 @@ def _require_postgres() -> None:
 
 
 def _rerun_allowed(proposal_id: str, latest: Mapping | None, config: Mapping, checks) -> bool:
-    from src.corporate_memory.check_budget import budget_left
+    from src.corporate_memory.check_budget import CheckBudget
     from src.corporate_memory.check_runner import MAX_EVALUATIONS_PER_PROPOSAL
 
     if latest is None:
         return True
     reason = latest.get("reason")
     if reason == BUDGET_REASON:
-        return budget_left(config) > 0
+        return CheckBudget(config).has_room()
     if reason in RETRY_REASONS:
         return checks.evaluation_count(proposal_id, reader=MemoryReader.organisation()) < MAX_EVALUATIONS_PER_PROPOSAL
     return False
@@ -57,6 +59,39 @@ def _eligible(proposal_ids: Sequence[str], config: Mapping) -> tuple[list[dict],
         else:
             skipped.append(proposal_id)
     return sorted(eligible, key=lambda p: p["id"]), skipped
+
+
+def check_queue() -> list[dict]:
+    from src.repositories import improvement_proposals_repo
+
+    return improvement_proposals_repo().check_queue(
+        waiting_reason=BUDGET_REASON, max_evaluations=MAX_EVALUATIONS_WAITING_ON_BUDGET
+    )
+
+
+def requeue_budget_waiting(limit: int) -> list[str]:
+    from src.repositories import improvement_proposals_repo
+    from src.repositories.improvement_proposals_pg import STATUS_UNVERIFIED
+
+    proposals = improvement_proposals_repo()
+    head = [row["id"] for row in check_queue()[:limit] if row["status"] == STATUS_UNVERIFIED]
+    return [pid for pid in head if proposals.requeue_for_evaluation(pid, statuses=(STATUS_UNVERIFIED,))]
+
+
+def check_waits(proposal_ids: Sequence[str], config: Mapping, now: datetime) -> dict[str, dict]:
+    from src.corporate_memory.check_budget import CheckBudget, next_reset
+
+    wanted = set(proposal_ids)
+    queue = check_queue()
+    if not wanted.intersection(row["id"] for row in queue):
+        return {}
+    blocked = not CheckBudget(config, clock=lambda: now).has_room()
+    runs_at = next_reset(now) if blocked else None
+    return {
+        row["id"]: {"position": index, "runs_at": runs_at, "budget_spent": blocked}
+        for index, row in enumerate(queue, start=1)
+        if row["id"] in wanted and (blocked or row["status"] != "drafted")
+    }
 
 
 def _enqueue(proposals: Sequence[Mapping]) -> dict | None:

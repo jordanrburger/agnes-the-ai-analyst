@@ -336,6 +336,20 @@ class LlmCallsPgRepository:
             value = conn.execute(stmt, {"purposes": list(purposes), "since": since}).scalar()
         return float(value or 0)
 
+    def memory_check_cost_ceilings(self, *, since: datetime, grade_purpose: str) -> dict[str, float]:
+        stmt = sa.text(
+            "SELECT "
+            "(SELECT COALESCE(MAX(per_session.cost), 0) FROM ("
+            "SELECT SUM(cost_usd) AS cost FROM llm_calls WHERE created_at >= :since AND session_id IN "
+            "(SELECT session_id FROM memory_check_attempts WHERE created_at >= :since AND status <> 'running') "
+            "GROUP BY session_id) AS per_session) AS attempt, "
+            "(SELECT COALESCE(MAX(cost_usd), 0) FROM llm_calls "
+            "WHERE created_at >= :since AND workload = 'corporate_memory' AND purpose = :grade) AS grade"
+        )
+        with self._engine.connect() as conn:
+            row = conn.execute(stmt, {"since": since, "grade": grade_purpose}).one()
+        return {"attempt": float(row.attempt or 0), "grade": float(row.grade or 0)}
+
     # ------------------------------------------------ conversation export
 
     def totals_for_sessions(self, session_ids: Sequence[str]) -> dict[str, dict[str, Any]]:
