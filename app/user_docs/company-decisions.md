@@ -76,11 +76,11 @@ When something needs a decision nobody has made, ask for one with a decision req
 - **Who gets it.** The people with decision rights on the domain get an Inbox notice. When the domain has none, or the request has no domain, the admins get it and the request is marked as having no decision owner.
 - **Asking again.** If an open request already asks the same question, ignoring case and spacing, your request adds your vote to it instead of opening another.
 - **Agents.** An agent that hits an unsettled question can only draft a request. A draft reaches no one: only you see it, in your Inbox, until you confirm it. Confirming opens it, or adds your vote to an open request for the same question.
-- **From an open knowledge question.** On the [Improvement](/admin/improvement/questions) page's Open questions list, admins choose **Request a decision** on a question (or run `agnes decision-request file --open-question <question id>`). The request takes the question's wording. Once it is decided, the question moves to the Decided view and links to its decision.
+- **From an open knowledge question.** On the [Improvement](/admin/improvement/questions) page's Open questions list, admins choose **Request a decision** on a question (or run `agnes decision-request file --open-question <question id>`). The request takes the question's wording and the domain set on the question, if any. Once it is decided, the question and every wording grouped with it move to the Decided view and link to its decision.
 
 A decision owner answers a request in one of three ways:
 
-- **Decide** records a new decision for it. The request closes as decided, and the open knowledge question with the same wording is marked decided. A decision recorded for someone else stays pending, and the request stays open until that person confirms it.
+- **Decide** records a new decision for it. The request closes as decided, and the open knowledge question with the same wording is marked decided, together with every wording grouped with it. A decision recorded for someone else stays pending, and the request stays open until that person confirms it.
 - **Link** answers it with a decision that already exists. You need decision rights on both domains, and the decision's owners are told.
 - **Decline** closes it without a decision, with a note such as "no decision needed" or "not ours".
 

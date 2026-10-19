@@ -20,7 +20,7 @@ from connectors.llm.exceptions import LLMRateLimitError, LLMTimeoutError, LLMUns
 from src.corporate_memory.check_budget import CHECK_DRAFT_PURPOSE, CHECK_WORKLOAD, budget_left
 from src.corporate_memory.check_drafting import draft_checks
 from src.corporate_memory.check_expect import ExpectError, parse_expect
-from src.corporate_memory.check_grading import grade_attempt
+from src.corporate_memory.check_grading import grade_attempt, shown_answer
 from src.corporate_memory.check_judge import ClaimJudge, Judge, JudgeError
 from src.corporate_memory.check_scoring import (
     ARM_BASELINE,
@@ -472,7 +472,13 @@ def _run_attempt(
     repo.finish_attempt(
         outcome.session_id,
         status=status,
-        detail={"matched": grade.matched, "missed": grade.missed, "grounded": grade.grounded},
+        detail={
+            "matched": grade.matched,
+            "missed": grade.missed,
+            "grounded": grade.grounded,
+            "literal": grade.literal,
+            "answer": shown_answer(outcome.answer),
+        },
         cost_usd=cost,
     )
     return status

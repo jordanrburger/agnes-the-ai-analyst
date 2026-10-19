@@ -3587,6 +3587,18 @@ _EXEMPT: dict[str, str] = {
     "/api/memory/open-questions/{question_id}/dismissal": (
         "admin dismisses or reopens an open knowledge question; CLI only, never MCP (spec §7)"
     ),
+    "/api/memory/open-questions/merge": (
+        "admin merges open knowledge questions into one group; CLI only (agnes admin memory questions merge), "
+        "never MCP (spec §7)"
+    ),
+    "/api/memory/open-questions/{question_id}/split": (
+        "admin splits an open knowledge question out of its group or undoes it; CLI only "
+        "(agnes admin memory questions split), never MCP (spec §7)"
+    ),
+    "/api/memory/open-questions/{question_id}/domain": (
+        "admin sets an open knowledge question group's owning domain; CLI only "
+        "(agnes admin memory questions domain), never MCP (spec §7)"
+    ),
     "/api/memory/pipeline": (
         "admin reads corporate memory's loop health; CLI only (agnes admin memory pipeline), "
         "never MCP: an agent never curates (spec §7)"

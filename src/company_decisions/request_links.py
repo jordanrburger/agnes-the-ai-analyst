@@ -11,21 +11,36 @@ Hook = Callable[[Connection, dict[str, Any]], None]
 
 
 def question_upsert(question_key: str, decided_by: str | None) -> Callable[[Connection, str], None]:
+    from src.corporate_memory.open_questions import close_group, group_for_key
     from src.corporate_memory.scope import MemoryReader
     from src.repositories import memory_open_questions_repo
     from src.repositories.decision_requests_pg import question_id_for
     from src.repositories.memory_open_questions_pg import QUESTION_DECIDED
-    from src.session_analysis.record import SIGNALS_PROMPT_VERSION
 
     questions = memory_open_questions_repo()
-    threads = questions.threads(question_key, prompt_version=SIGNALS_PROMPT_VERSION, reader=MemoryReader.organisation())
+    group = group_for_key(question_key)
+
+    threads = group.threads if group is not None else []
 
     def upsert(conn: Connection, decision_id: str) -> None:
         existing = questions.get(question_key, conn=conn, reader=MemoryReader.organisation())
-        if existing is not None and existing["status"] != QUESTION_DECIDED:
-            considered = set(existing.get("considered_threads") or [])
-            if not set(threads) - considered:
-                return
+        if (
+            existing is not None
+            and existing["status"] != QUESTION_DECIDED
+            and not set(threads) - set(existing.get("considered_threads") or [])
+        ):
+            return
+        if group is not None:
+            close_group(
+                group,
+                status=QUESTION_DECIDED,
+                actor_id=decided_by,
+                note=None,
+                answer_signal_id=None,
+                decision_id=decision_id,
+                conn=conn,
+            )
+            return
         questions.decide(
             question_key=question_key,
             question_id=question_id_for(question_key),

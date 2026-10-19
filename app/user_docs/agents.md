@@ -554,13 +554,22 @@ on [What Agnes remembers about you](/me/memories). See
 **What your agents are taught.** When your organization has turned it on,
 {{ brand }} also learns from conversations with the agents you own and keeps
 what it learns with that agent: a correction someone made, a definition someone
-taught it. Each one waits as a note in the agent's notebook for you to approve,
-with the date of the conversation it came from, and once approved every run of
-the agent uses it. It waits even when the agent's mode is `auto`, for now. You
-see the note itself, never who said it. A note meant for the whole
+taught it. Each one becomes a note in the agent's notebook, with the date of
+the conversation it came from, and every run of the agent uses it once it is
+active. With the agent's mode on `propose`, every note waits for you to
+approve it. With `auto`, a note is saved on its own only when a separate check
+of the note alone finds that it describes the work (a definition, where data
+lives, how a figure is computed), is not an instruction, is not about a
+specific person and touches no sensitive topic; any other answer, or a check
+that fails or cannot answer, leaves the note waiting for you. One item in your
+[Inbox](/inbox) per agent says how many lessons it learned in the last week
+and how many wait, with the `agnes agent memory list` command that shows
+them, and a note saved this way is listed as saved automatically. You see the note itself, never who said it. A note meant for the whole
 organization, with no personal details in it, also goes to your organization's
 review, marked with the agent it came from, so a note nobody approves here is
-not lost. Delete a note and it is not proposed again. Conversations
+not lost. Delete a note and it is not proposed again. When someone's data is
+erased, every note from their conversations that you did not approve yourself
+goes with it, including one saved automatically. Conversations
 with your own default chat are not affected, a Slack channel thread teaches the
 agent nothing, and an agent whose mode is `off` keeps nothing.
 

@@ -22708,15 +22708,49 @@ export interface paths {
          * List Memory Open Questions
          * @description Open knowledge questions: what people needed the organisation to have decided, and it had not.
          *
-         *     Each question gathers the `knowledge_missing` memory signals whose wording matches once case and spacing are
-         *     ignored, most-asked first. An answered, dismissed or decided
-         *     question is open again (`reopened`) when a conversation the decision did not consider asks it. Pass
-         *     `include_decided=true` to list answered, dismissed and decided questions too. A decided question names the
-         *     company decision that answered it (`decision_id`, `decision_title`). Admin only.
+         *     One row per group of paraphrased questions, most people first. A question gathers the `knowledge_missing`
+         *     memory signals whose wording matches once case and spacing are ignored; questions join one group when their
+         *     conversations share a dominant Conversation Topic and their wording overlaps, or when an admin merged them, and
+         *     leave it when an admin splits one out. `wordings` lists every question in the group with its own counts; the
+         *     group's `signals`, `distinct_users` and `conversations` count them together, and `question_id` and `subject`
+         *     are the most-asked wording's. Answering, dismissing or deciding a group closes every question in it, and a
+         *     later paraphrase joins the closed group. A closed group is open again (`reopened`) when a conversation no
+         *     decision considered asks one of its questions after the decision. `domain` is the group's owning domain with
+         *     the people who hold decision rights on it. On an open group none of whose conversations has a Conversation
+         *     Topic, `suggested_merges` names the other such open groups worded alike (sharing at least two content words
+         *     and 60% of the shorter wording's, and neither negated where the other is not), at most six, closest
+         *     first, for an admin to merge; nothing is merged until they do. Pass
+         *     `include_decided=true` to list answered, dismissed and decided groups too. A decided group names the company decision that answered it (`decision_id`, `decision_title`).
+         *     Admin only.
          */
         get: operations["list_memory_open_questions_api_memory_open_questions_get"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/memory/open-questions/merge": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Merge Memory Open Questions
+         * @description Merge the groups of the listed open knowledge questions into one group. Admin only.
+         *
+         *     The group keeps the most-asked question's id. A question split out earlier joins the group. Every question
+         *     keeps its own decision; the group's status follows its latest decision, so merging an open question into an
+         *     answered group closes it unless it was asked after the answer. `422 nothing_to_merge` when the ids name fewer
+         *     than two groups, `404 question_not_found` for an unknown id.
+         */
+        post: operations["merge_memory_open_questions_api_memory_open_questions_merge_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -22732,12 +22766,11 @@ export interface paths {
         };
         /**
          * Get Memory Open Question
-         * @description One open knowledge question with its history: its most recent conversations across signals prompt versions
-         *     (newest first, at most 200; `question.conversations` is the full count) with the prompt version that read
-         *     each and its Conversation Topic, the
-         *     Conversation Topics it recurs in, and the paraphrases it is merged with. Paraphrases are questions whose
-         *     conversations share a dominant Conversation Topic and whose wording overlaps; `paraphrase_group` counts the
-         *     whole group. Admin only; `404 question_not_found` for an unknown id.
+         * @description One open knowledge question's group with its history: the most recent conversations of every question in the
+         *     group across signals prompt versions (newest first, at most 200; `question.conversations` is the full count)
+         *     with the prompt version that read each and its Conversation Topic, and the Conversation Topics it recurs in.
+         *     Any wording's id finds its group. `paraphrase_group` repeats the group's ids and counts. Admin only;
+         *     `404 question_not_found` for an unknown id.
          */
         get: operations["get_memory_open_question_api_memory_open_questions__question_id__get"];
         put?: never;
@@ -22794,6 +22827,55 @@ export interface paths {
          * @description Reopen an answered or dismissed open knowledge question. Admin only.
          */
         delete: operations["reopen_memory_open_question_api_memory_open_questions__question_id__dismissal_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/memory/open-questions/{question_id}/domain": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Set Memory Open Question Domain
+         * @description Set the owning domain of an open knowledge question's group, or clear it with `null`. Admin only.
+         *
+         *     The domain's decision-rights holders are shown as the group's owners, and a decision requested from the group
+         *     goes to them. `422 unknown_domain` for a domain that does not exist.
+         */
+        put: operations["set_memory_open_question_domain_api_memory_open_questions__question_id__domain_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/memory/open-questions/{question_id}/split": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Split Memory Open Question
+         * @description Split one question out of its group, so it stands alone and is never grouped automatically again. Admin only.
+         *
+         *     A question split out of a closed group is open again on its own. Returns the question on its own.
+         */
+        put: operations["split_memory_open_question_api_memory_open_questions__question_id__split_put"];
+        post?: never;
+        /**
+         * Unsplit Memory Open Question
+         * @description Undo a split: the question may be grouped with its paraphrases again. Admin only.
+         */
+        delete: operations["unsplit_memory_open_question_api_memory_open_questions__question_id__split_delete"];
         options?: never;
         head?: never;
         patch?: never;
@@ -50187,6 +50269,20 @@ export interface components {
             /** Content */
             content?: string | null;
         };
+        /** MemoryCheckAnswerOut */
+        MemoryCheckAnswerOut: {
+            /** Answer */
+            answer: string | null;
+            /**
+             * Answer Right
+             * @description Whether the answer shown was graded right.
+             */
+            answer_right?: boolean | null;
+            /** Label */
+            label: string;
+            /** Outcome */
+            outcome: string;
+        };
         /** MemoryCheckDetailOut */
         MemoryCheckDetailOut: {
             /** Created At */
@@ -50195,10 +50291,21 @@ export interface components {
             expectations: {
                 [key: string]: unknown;
             };
+            /**
+             * Expected Answer
+             * @description What a right answer must say, in plain words.
+             */
+            expected_answer?: string | null;
             /** Id */
             id: string;
             /** Item Id */
             item_id: string | null;
+            latest?: components["schemas"]["MemoryCheckLatestOut"] | null;
+            /**
+             * Must Not Say
+             * @description Phrases only a wrong answer would assert.
+             */
+            must_not_say?: string[];
             /** Origin */
             origin: string;
             /** Proposal Id */
@@ -50214,6 +50321,18 @@ export interface components {
             /** Title */
             title: string;
         };
+        /** MemoryCheckLatestOut */
+        MemoryCheckLatestOut: {
+            /** Answers */
+            answers: components["schemas"]["MemoryCheckAnswerOut"][];
+            /** Evaluation Id */
+            evaluation_id: string;
+            /**
+             * Verdict
+             * @description One sentence on whether the change made the answers right.
+             */
+            verdict: string;
+        };
         /** MemoryCheckListResponse */
         MemoryCheckListResponse: {
             /** Checks */
@@ -50227,10 +50346,20 @@ export interface components {
             expectations: {
                 [key: string]: unknown;
             };
+            /**
+             * Expected Answer
+             * @description What a right answer must say, in plain words.
+             */
+            expected_answer?: string | null;
             /** Id */
             id: string;
             /** Item Id */
             item_id: string | null;
+            /**
+             * Must Not Say
+             * @description Phrases only a wrong answer would assert.
+             */
+            must_not_say?: string[];
             /** Origin */
             origin: string;
             /** Proposal Id */
@@ -50260,8 +50389,25 @@ export interface components {
             };
             /** Evaluation Id */
             evaluation_id: string;
+            /**
+             * Label
+             * @description Which side of the comparison this run is, in plain words.
+             * @default
+             */
+            label: string;
+            /**
+             * Outcome
+             * @description How the run's attempts went, or what failed.
+             * @default
+             */
+            outcome: string;
             /** Passes */
             passes: number;
+            /**
+             * Problems
+             * @description What failed in the run's attempts, in plain words.
+             */
+            problems?: string[];
             /** Role */
             role: string;
             /** Verdict */
@@ -52219,6 +52365,20 @@ export interface components {
             /** Note */
             note?: string | null;
         };
+        /** OpenQuestionDomainIn */
+        OpenQuestionDomainIn: {
+            /** Domain Id */
+            domain_id: string | null;
+        };
+        /** OpenQuestionDomainOut */
+        OpenQuestionDomainOut: {
+            /** Domain Id */
+            domain_id: string;
+            /** Name */
+            name: string;
+            /** Owners */
+            owners: components["schemas"]["OpenQuestionOwnerOut"][];
+        };
         /** OpenQuestionGroupOut */
         OpenQuestionGroupOut: {
             /** Conversations */
@@ -52234,6 +52394,11 @@ export interface components {
         OpenQuestionListResponse: {
             /** Questions */
             questions: components["schemas"]["OpenQuestionOut"][];
+        };
+        /** OpenQuestionMergeIn */
+        OpenQuestionMergeIn: {
+            /** Question Ids */
+            question_ids: string[];
         };
         /** OpenQuestionOut */
         OpenQuestionOut: {
@@ -52251,8 +52416,11 @@ export interface components {
             decision_title: string | null;
             /** Distinct Users */
             distinct_users: number;
+            domain: components["schemas"]["OpenQuestionDomainOut"] | null;
             /** First Seen At */
             first_seen_at: string | null;
+            /** Group Id */
+            group_id: string | null;
             /** Last Seen At */
             last_seen_at: string | null;
             /** Note */
@@ -52267,6 +52435,8 @@ export interface components {
             samples: components["schemas"]["OpenQuestionSampleOut"][];
             /** Signals */
             signals: number;
+            /** Split */
+            split: boolean;
             /**
              * Status
              * @enum {string}
@@ -52274,12 +52444,23 @@ export interface components {
             status: "open" | "answered" | "dismissed" | "decided";
             /** Subject */
             subject: string;
+            /** Suggested Merges */
+            suggested_merges: components["schemas"]["OpenQuestionSuggestionOut"][];
             /** Topics */
             topics: components["schemas"]["OpenQuestionTopicOut"][];
             /** Versions */
             versions: {
                 [key: string]: number;
             };
+            /** Wordings */
+            wordings: components["schemas"]["OpenQuestionWordingOut"][];
+        };
+        /** OpenQuestionOwnerOut */
+        OpenQuestionOwnerOut: {
+            /** Name */
+            name: string;
+            /** User Id */
+            user_id: string;
         };
         /** OpenQuestionSampleOut */
         OpenQuestionSampleOut: {
@@ -52290,6 +52471,13 @@ export interface components {
             /** Thread Id */
             thread_id: string;
         };
+        /** OpenQuestionSuggestionOut */
+        OpenQuestionSuggestionOut: {
+            /** Question Id */
+            question_id: string;
+            /** Subject */
+            subject: string;
+        };
         /** OpenQuestionTopicOut */
         OpenQuestionTopicOut: {
             /** Conversations */
@@ -52298,6 +52486,28 @@ export interface components {
             topic_id: string;
             /** Topic Name */
             topic_name: string | null;
+        };
+        /** OpenQuestionWordingOut */
+        OpenQuestionWordingOut: {
+            /** Conversations */
+            conversations: number;
+            /** Distinct Users */
+            distinct_users: number;
+            /** Last Seen At */
+            last_seen_at: string | null;
+            /** Question Id */
+            question_id: string;
+            /** Signals */
+            signals: number;
+            /** Split */
+            split: boolean;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "open" | "answered" | "dismissed" | "decided";
+            /** Subject */
+            subject: string;
         };
         /** OtlpExportStatus */
         OtlpExportStatus: {
@@ -108142,6 +108352,55 @@ export interface operations {
             };
         };
     };
+    merge_memory_open_questions_api_memory_open_questions_merge_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OpenQuestionMergeIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OpenQuestionOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     get_memory_open_question_api_memory_open_questions__question_id__get: {
         parameters: {
             query?: never;
@@ -108292,6 +108551,149 @@ export interface operations {
         };
     };
     reopen_memory_open_question_api_memory_open_questions__question_id__dismissal_delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                question_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    set_memory_open_question_domain_api_memory_open_questions__question_id__domain_put: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                question_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OpenQuestionDomainIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OpenQuestionOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    split_memory_open_question_api_memory_open_questions__question_id__split_put: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                question_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OpenQuestionOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    unsplit_memory_open_question_api_memory_open_questions__question_id__split_delete: {
         parameters: {
             query?: never;
             header?: {

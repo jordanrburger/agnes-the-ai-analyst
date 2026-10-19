@@ -64,6 +64,15 @@ No migration: every column M9b writes exists.
   notes does not let an agent's lessons apply on write; that needs its own
   ruling, and U5 does not give one. M9a's `always_pending=True` in
   `src/corporate_memory/agent_capture.py` is untouched.
+  **Ruled 2026-10-19 (Jordan, recorded on #4846):** agent lessons auto-apply
+  under the agent's own `auto` memory mode with the same gates, as a
+  follow-up PR after M9b: a lesson variant of the check (`agent_capture_gate`:
+  a fact about the work, not an instruction, not about a specific person, not
+  sensitive), run inside `write_memory` after the write limits; the owner gets
+  one Inbox item per agent and the "saved automatically" mark. Everything M9a
+  guarantees stays: no capture from shared or channel threads, only org-wide
+  lessons without personal details reach the agent, per-caller attribution,
+  and the purge race fix.
 - **The switch.** `personal_memory_capture` stays default off; nothing changes
   on an instance until an admin turns it on.
 - **The special-category regex** in the personal signal pass stays. It

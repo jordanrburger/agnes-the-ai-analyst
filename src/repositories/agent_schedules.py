@@ -14,7 +14,7 @@ concurrency, no row lock needed).
 
 NOTE (A3 PG-first ratchet): ``response_format`` and ``timezone`` are Postgres-only columns
 (``migrations/versions/0164_sched_response_format.py``,
-``migrations/versions/0364_agent_schedule_timezone.py`` — this
+``migrations/versions/0365_agent_schedule_timezone.py`` — this
 DuckDB ladder is frozen at v124 and does not gain them). ``create()``/
 ``update()`` take the parameters because a shared API handler
 (``app/api/agent_schedules.py``) calls both repos identically, but a

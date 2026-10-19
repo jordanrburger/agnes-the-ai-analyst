@@ -2062,6 +2062,8 @@ def _print_memory(row: dict) -> None:
     if row.get("written_by_user_id"):
         typer.echo(f"written_by: {row.get('written_by_user_id')}")
     typer.echo(f"shared:     {'yes' if row.get('shared_at') else 'no'}")
+    if row.get("added_automatically"):
+        typer.echo("saved:      automatically")
     typer.echo(f"content:    {row.get('content')}")
     typer.echo(f"created_at: {row.get('created_at')}")
 
