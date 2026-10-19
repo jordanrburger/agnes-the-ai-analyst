@@ -51764,6 +51764,11 @@
             ],
             "title": "Activated At"
           },
+          "added_automatically": {
+            "default": false,
+            "title": "Added Automatically",
+            "type": "boolean"
+          },
           "agent_id": {
             "title": "Agent Id",
             "type": "string"
