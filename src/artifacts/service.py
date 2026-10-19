@@ -115,6 +115,7 @@ from src.models.artifacts import (
     COMMENT_STATUSES,
     HEAD_MODES,
 )
+from src.product_events import emit as product_events
 from src.repositories.artifacts_pg import ReservationLost
 
 log = logging.getLogger(__name__)
@@ -1189,6 +1190,13 @@ class ArtifactsService:
             actor=actor,
             attributes={"agnes.version.action": "publish", "agnes.artifact.version": created.get("head_version")},
         )
+        product_events.record(
+            "artifact.created",
+            actor=actor,
+            object_id=created["id"],
+            source_ref=("artifact", created["id"]),
+            attrs={"data_mode": created.get("data_mode") or "none"},
+        )
         return self._decorated(created)
 
     def _create_uploaded(
@@ -1366,6 +1374,14 @@ class ArtifactsService:
             artifact_id,
             actor=actor,
             attributes={"agnes.version.action": "publish", "agnes.artifact.version": written.get("number")},
+        )
+        published_number = written.get("number")
+        product_events.record(
+            "artifact.edited",
+            actor=actor,
+            object_id=artifact_id,
+            source_ref=("artifact_version", f"{artifact_id}:{published_number}"),
+            attrs={"version_number": published_number, "data_mode": artifact.get("data_mode") or "none"},
         )
         return written
 
@@ -2483,6 +2499,13 @@ class ArtifactsService:
             actor=actor,
             attributes={"agnes.comment.action": "create", "agnes.artifact.version": version["number"]},
         )
+        product_events.record(
+            "artifact.commented",
+            actor=actor,
+            object_id=artifact_id,
+            source_ref=("artifact_comment", str(thread["id"])),
+            attrs={"comment_action": "create"},
+        )
         return self._with_author_names([thread])[0]
 
     def list_comments(
@@ -2585,6 +2608,13 @@ class ArtifactsService:
         self.notify_changed(artifact_id, "comment", comment_author=thread.get("author_user_id"))
         usage_telemetry.emit(
             usage_telemetry.EVENT_COMMENT, artifact_id, actor=actor, attributes={"agnes.comment.action": "reply"}
+        )
+        product_events.record(
+            "artifact.commented",
+            actor=actor,
+            object_id=artifact_id,
+            source_ref=("artifact_comment", str(added["id"])),
+            attrs={"comment_action": "reply"},
         )
         return self._with_author_names([{"replies": [added]}])[0]["replies"][0]
 

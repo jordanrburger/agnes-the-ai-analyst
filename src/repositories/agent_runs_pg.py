@@ -44,6 +44,7 @@ from src.agent_runs import (
     SUPERSEDED_BY,
     TERMINAL_STATUSES,
 )
+from src.product_events.emit import record_agent_run
 from src.repositories.jobs_pg import decode_job_row
 
 logger = logging.getLogger(__name__)
@@ -392,7 +393,9 @@ def close_run_row_on(
                 ELSE cancel_confirmed_at
               END
             WHERE id = :id AND status NOT IN ({terminal})
-            RETURNING trigger_kind, trigger_ref, started_at, status
+            RETURNING id, agent_id, trigger_kind, trigger_ref, triggered_by_user_id, owner_user_id,
+                      session_id, started_at, finished_at, status, error_code, duration_ms,
+                      tokens_input, tokens_output, cost_usd
             """
         ),
         {
@@ -417,8 +420,10 @@ def close_run_row_on(
         },
     )
     closed = res.first()
-    if closed is not None and closed.status == "succeeded":
-        _supersede_attention(conn, closed.trigger_kind, closed.trigger_ref, closed.started_at, done)
+    if closed is not None:
+        record_agent_run(closed._mapping, conn=conn)
+        if closed.status == "succeeded":
+            _supersede_attention(conn, closed.trigger_kind, closed.trigger_ref, closed.started_at, done)
     return closed
 
 

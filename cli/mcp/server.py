@@ -38,18 +38,22 @@ tool sandbox, which blocks outbound HTTP. Credentials are read from
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import binascii
 import re
+import threading
+import time
 from pathlib import Path
 from typing import Literal
 from urllib.parse import quote
 
 import httpx
 from mcp.server.mcpserver import MCPServer
+from mcp.server.mcpserver.exceptions import ToolError
 
 from cli import issue_status_filter
-from cli.client import api_get
+from cli.client import AgnesTransportError, RedirectHardStop, api_get, api_post
 from cli.config import get_server_url, get_token
 from cli.lib.client_session import search_session_params
 from cli.lib.query_dry_run import (
@@ -86,6 +90,7 @@ from src.mcp_tooling import (
     require_path_segment,
     resolve_share_group_ids,
     surface_tool_failure_reasons,
+    tool_result_is_error,
 )
 
 mcp = MCPServer(
@@ -2460,6 +2465,95 @@ def tool_docs(tool_name: str) -> dict:
     return {"tool": tool_name, "docs": doc}
 
 
+_CLIENT_RECORD_PATH = "/api/me/product-events"
+_CLIENT_RECORD_TIMEOUT_S = 5.0
+_CLIENT_RECORD_COOLDOWN_S = 300.0
+_CLIENT_RECORD_INSTALLED_ATTR = "_agnes_client_record_installed"
+_client_record_state = {"blocked_until": 0.0}
+
+
+def _client_identity(context) -> tuple[str | None, str | None]:
+    try:
+        params = context.request_context.session.client_params
+        info = getattr(params, "client_info", None) or getattr(params, "clientInfo", None)
+        name = getattr(info, "name", None)
+        version = getattr(info, "version", None)
+    except Exception:
+        return None, None
+    return (name if isinstance(name, str) else None, version if isinstance(version, str) else None)
+
+
+def _client_error_type(exc: BaseException) -> str:
+    seen: BaseException | None = exc
+    for _ in range(8):
+        if seen is None:
+            break
+        if isinstance(seen, asyncio.CancelledError):
+            return "cancelled"
+        if isinstance(seen, (TimeoutError, httpx.TimeoutException)):
+            return "timeout"
+        if isinstance(seen, httpx.TransportError):
+            return "transport_error"
+        seen = seen.__cause__
+    return "tool_error" if isinstance(exc, ToolError) else "other"
+
+
+def _post_tool_called(body: dict) -> None:
+    for _ in range(2):
+        try:
+            response = api_post(_CLIENT_RECORD_PATH, json=body, timeout=_CLIENT_RECORD_TIMEOUT_S)
+        except (httpx.TransportError, AgnesTransportError):
+            continue
+        except (Exception, RedirectHardStop):
+            return
+        if response.status_code in (404, 405, 501):
+            _client_record_state["blocked_until"] = time.monotonic() + _CLIENT_RECORD_COOLDOWN_S
+        return
+    _client_record_state["blocked_until"] = time.monotonic() + _CLIENT_RECORD_COOLDOWN_S
+
+
+def _report_tool_called(name: str, error_type: str | None, started: float, context) -> None:
+    try:
+        if time.monotonic() < _client_record_state["blocked_until"]:
+            return
+        client_name, client_version = _client_identity(context)
+        body = {
+            "event": "tool.called",
+            "tool_name": name,
+            "ok": error_type is None,
+            "error_type": error_type,
+            "duration_ms": int((time.perf_counter() - started) * 1000),
+            "client_name": client_name,
+            "client_version": client_version,
+        }
+        threading.Thread(target=_post_tool_called, args=(body,), daemon=True).start()
+    except Exception:
+        return
+
+
+def install_client_record(server: MCPServer) -> None:
+    if server.__dict__.get(_CLIENT_RECORD_INSTALLED_ATTR):
+        return
+    base_call_tool = server.call_tool
+
+    async def _recorded_call_tool(name: str, arguments: dict, context=None):
+        started = time.perf_counter()
+        error_type = None
+        try:
+            result = await base_call_tool(name, arguments, context)
+            if tool_result_is_error(result):
+                error_type = "tool_error"
+            return result
+        except BaseException as exc:
+            error_type = _client_error_type(exc)
+            raise
+        finally:
+            _report_tool_called(name, error_type, started, context)
+
+    server.call_tool = _recorded_call_tool  # type: ignore[method-assign]
+    server.__dict__[_CLIENT_RECORD_INSTALLED_ATTR] = True
+
+
 def run() -> None:
     """Entry point — start the MCP server (stdio transport).
 
@@ -2492,6 +2586,7 @@ def run() -> None:
         registered = _registered_tools()
         for name in builtin_tool_names:
             registered.pop(name, None)
+    install_client_record(mcp)
     mcp.run()
 
 

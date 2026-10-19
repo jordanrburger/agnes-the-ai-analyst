@@ -1565,6 +1565,7 @@ cannot work for them. Templates are in
 | Your SSO issuer — `login.microsoftonline.com` for the `entra` preset, your Okta org or custom domain for `okta`, whatever issuer you enter for `generic` | only while the external SSO sign-in is configured: the discovery document on the first sign-in and after each config change, the signing keys when they rotate, and one token exchange per sign-in, plus one userinfo request per sign-in for the `okta` and `generic` presets when the ID token carries no `email_verified` claim (Okta's org authorization server never carries it); the admin *Test config* probe fetches the discovery document on demand | Leave the external SSO sign-in unconfigured; the deploy-time providers (`microsoft`, `password`, `email`) do not use it. |
 | Your SMTP relay | only if `email` is enabled | Internal relay; invite links print regardless. |
 | OTLP collector, log/metric vendors | only when configured | All off by default. |
+| Product-event receiver (`product_events.endpoint`) | only when `product_events.enabled` is on: batches of usage metadata (no content; person ids hashed, or none with `include_person: false`) every `flush_interval_s` from the worker, plus an admin's *Send test* from the API | Leave the switch off (the default). An on-prem instance can instead let its own warehouse pull `GET /api/admin/product-events/export`. |
 | Your S3-compatible bucket, or Google Cloud Storage (`storage.googleapis.com`, plus the metadata server for the service account token) | hosted data app files, only with `data_apps.object_store.backend` `s3` and a bucket, or `gcs` and a bucket; the `gcs` backend is for instances on Google Cloud and is not for on-prem use | Use `s3` against an in-network store (MinIO, SeaweedFS), or `local` (files under `${DATA_DIR}/data-apps-files`, nothing leaves the host); off by default. |
 | Base JSON-RPC endpoint | Agent Wallet only: the URL an admin stores (`agnes admin wallet rpc set`) for the wallet's network (Base Sepolia, or Base mainnet when `wallet.network: base`), called from the API and worker | The URL must be a public https host (private and internal addresses are refused, so a node inside your network cannot be used). Block the host, or leave the wallet off (`wallet` switch, off by default). |
 | x402 merchants | Agent Wallet only: HTTPS services an agent chooses, contacted from the API server | Leave the wallet off. Not restrictable per merchant beyond blocking one. |
@@ -1576,7 +1577,8 @@ cannot work for them. Templates are in
 
 **No telemetry, no phone-home, no licence check.** The application ships no
 vendor observability agent, no usage beacon and no licence validation; the only
-optional outbound telemetry is OTLP traces, off unless you set an endpoint.
+optional outbound telemetry is OTLP traces and product-event reporting (`product_events`), both
+off unless you set an endpoint.
 Logging's no-cloud posture is one structured JSON line per event on stdout,
 read with `docker logs` — there is no separate sink to configure.
 

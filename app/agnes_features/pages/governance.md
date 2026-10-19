@@ -45,7 +45,8 @@ filtered.
 ### Where data goes
 
 **Runs where you decide** · Available — Self-hosted, on the managed cloud
-or your own servers, with no usage beacon. It contacts your sign-in
+or your own servers, and sends no usage data unless the operator turns
+usage reporting on, to a destination they choose. It contacts your sign-in
 provider, AI model provider and the data sources and MCP servers you
 connect, plus the services of features you turn on: Slack, Telegram, an
 email relay, marketplace git repositories, voice calls and the wallet's

@@ -112,6 +112,8 @@ from src.artifacts import action_dispatch
 from src.audit_helpers import log_safe
 from src.llm_pricing import cost_usd
 from src.observability import otel as _otel
+from src.product_events import emit as product_events
+from src.product_events.schema import client_kind_for_surface
 from src.repositories import (
     RequiresPostgresBackend,
     agents_repo,
@@ -1233,6 +1235,9 @@ class LiveSession:
     turn_is_first: bool = False
     turn_first_token_observed: bool = False
     turn_model_start_seconds: float | None = None
+    turn_outcome: str | None = None
+    turn_last_assistant: dict | None = None
+    turn_sender_email: str | None = None
     sp_links_user: bool = True
     channel_seat: bool = False
 
@@ -1965,6 +1970,7 @@ class ChatManager:
         that an OTLP hiccup could undo.
         """
         self._start_turn_latency_clock(live)
+        live.turn_sender_email = sender_email
         user_id = None
         with contextlib.suppress(Exception):
             # Best-effort, like every other identity read on this path:
@@ -4894,6 +4900,38 @@ class ChatManager:
         current = live.last_turn_outcome
         if current is None or rank.get(outcome, 0) > rank.get(current, 0):
             live.last_turn_outcome = outcome
+        live.turn_outcome = live.last_turn_outcome
+
+    def _record_answer_ended(self, live: LiveSession, turn_id: str | None) -> None:
+        outcome = live.turn_outcome
+        last_assistant = live.turn_last_assistant or {}
+        sender_email = live.turn_sender_email
+        live.turn_outcome = None
+        live.turn_last_assistant = None
+        live.turn_sender_email = None
+        if turn_id is None or outcome is None:
+            return
+        surface = str(getattr(live.surface, "value", live.surface) or "")
+        started = live.turn_opened_at
+        duration_ms = None if started is None else int((time.perf_counter() - started) * 1000)
+        product_events.record(
+            "chat.answer_ended",
+            actor=self._turn_actor_email(live, sender_email) or live.user_email,
+            object_id=live.chat_id,
+            ok=outcome == "completed",
+            error_type=live.turn_error_kind or (outcome if outcome != "completed" else None),
+            duration_ms=duration_ms,
+            client_kind=client_kind_for_surface(surface),
+            source_ref=("chat_turn", turn_id),
+            attrs={
+                "outcome": outcome,
+                "chat_surface": surface,
+                "turn_id": turn_id,
+                "tokens_in": last_assistant.get("tokens_in"),
+                "tokens_out": last_assistant.get("tokens_out"),
+                "model": last_assistant.get("model"),
+            },
+        )
 
     def _publish_status(self, live: LiveSession, *, outcome: str | None = None, state: str | None = None) -> None:
         """Publish ``live``'s status to its owner's channel — if it changed.
@@ -7001,6 +7039,11 @@ class ChatManager:
                 # leaving it undrained for this turn would silently hand its
                 # real spend to whatever the user's NEXT turn hydrates.
                 self._hydrate_frame_usage(live, frame)
+                live.turn_last_assistant = {
+                    "tokens_in": frame.get("tokens_in"),
+                    "tokens_out": frame.get("tokens_out"),
+                    "model": frame.get("model"),
+                }
                 if live.turn_interrupted_notice_persisted:
                     # The `human_input_timeout` handler above already wrote
                     # this turn's durable notice row the instant the engine's
@@ -7089,6 +7132,7 @@ class ChatManager:
                 live.unpaired_approvals.clear()
                 if live.turn_in_flight:
                     self._note_turn_outcome(live, "error" if live.turn_error_kind else "completed")
+                self._record_answer_ended(live, finished_turn_id)
                 live.turn_in_flight = False
                 live.turn_interrupted_notice_persisted = False
                 # #2268: copy this turn's deliverables OUT of the sandbox
@@ -10157,6 +10201,7 @@ class ChatManager:
                     action="chat.user_message",
                     details={"session_id": chat_id, "chars": len(text)},
                 )
+                _record_message_sent(chat_id, live.surface, sender, message_id, len(text))
                 self._emit_chat_message_event(chat_id=chat_id, surface=live.surface, sender=sender)
                 # The persisted user row's id goes onto the turn record (spec 3.2);
                 # the forwarded (produce_inbound_user_message) path threads the
@@ -12034,6 +12079,20 @@ def emit_chat_message_event(*, chat_id: str, surface: str, sender: str) -> None:
         logger.warning("usage_events emit failed for chat.message (session %s)", chat_id)
 
 
+def _record_message_sent(chat_id: str, surface: Any, sender: str, message_id: Any, chars: int) -> None:
+    if message_id is None:
+        return
+    surface_name = str(getattr(surface, "value", surface) or "")
+    product_events.record(
+        "chat.message_sent",
+        actor=sender,
+        object_id=chat_id,
+        client_kind=client_kind_for_surface(surface_name),
+        source_ref=("chat_message", str(message_id)),
+        attrs={"chat_surface": surface_name, "chars": chars},
+    )
+
+
 def _unarchive_after_user_message(repo: ChatRepository, chat_id: str) -> None:
     """A conversation that just received a question belongs in its owner's
     history — un-archive it if something archived it out from under them.
@@ -12368,6 +12427,7 @@ async def produce_inbound_user_message(
             action="chat.user_message",
             details={"session_id": chat_id, "chars": len(text)},
         )
+        _record_message_sent(chat_id, session.surface, sender, message_id, len(text))
         emit_chat_message_event(
             chat_id=chat_id,
             surface=getattr(session.surface, "value", str(session.surface)),
