@@ -51269,6 +51269,22 @@
             "title": "Evidence Withheld",
             "type": "boolean"
           },
+          "gap_kind": {
+            "anyOf": [
+              {
+                "enum": [
+                  "fix",
+                  "knowledge"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "For a source gap: fix when it describes something someone must correct in the data or documents, knowledge when it states lasting knowledge that may be promoted to memory.",
+            "title": "Gap Kind"
+          },
           "id": {
             "title": "Id",
             "type": "string"
@@ -51299,6 +51315,17 @@
               }
             ],
             "title": "Retargeted From"
+          },
+          "routed_to": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SourceGapRouteOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "For an open source gap: where it went. Absent once the gap is decided."
           },
           "scope": {
             "title": "Scope",
@@ -51510,6 +51537,22 @@
             "title": "Evidence Count",
             "type": "integer"
           },
+          "gap_kind": {
+            "anyOf": [
+              {
+                "enum": [
+                  "fix",
+                  "knowledge"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "For a source gap: fix when it describes something someone must correct in the data or documents, knowledge when it states lasting knowledge that may be promoted to memory.",
+            "title": "Gap Kind"
+          },
           "id": {
             "title": "Id",
             "type": "string"
@@ -51540,6 +51583,17 @@
               }
             ],
             "title": "Retargeted From"
+          },
+          "routed_to": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SourceGapRouteOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "For an open source gap: where it went. Absent once the gap is decided."
           },
           "scope": {
             "title": "Scope",
@@ -74537,6 +74591,57 @@
         "title": "SourceFileCell",
         "type": "object"
       },
+      "SourceGapRouteOut": {
+        "properties": {
+          "metric_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Metric Id"
+          },
+          "owner_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Owner Name"
+          },
+          "owner_user_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Owner User Id"
+          },
+          "to": {
+            "description": "metric_owner when a fix the gap describes went to the owner of the metric it names; admins otherwise.",
+            "enum": [
+              "metric_owner",
+              "admins"
+            ],
+            "title": "To",
+            "type": "string"
+          }
+        },
+        "required": [
+          "to"
+        ],
+        "title": "SourceGapRouteOut",
+        "type": "object"
+      },
       "SourceNextStep": {
         "description": "The one move that gets a source's data to a person.",
         "properties": {
@@ -86051,6 +86156,11 @@
             "title": "Id",
             "type": "string"
           },
+          "target_kind": {
+            "description": "semantic_model for a proposed change to the metric's definition, source_gap for a fix someone must make to the data or documents behind it.",
+            "title": "Target Kind",
+            "type": "string"
+          },
           "title": {
             "title": "Title",
             "type": "string"
@@ -86058,6 +86168,7 @@
         },
         "required": [
           "id",
+          "target_kind",
           "title",
           "address",
           "created_at"

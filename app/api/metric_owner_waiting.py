@@ -4,7 +4,7 @@ from datetime import datetime
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from app.auth.access import is_admin_session
 from app.auth.dependencies import require_person_credential
@@ -14,6 +14,10 @@ router = APIRouter(tags=["metric-catalog"])
 
 class WaitingFindingOut(BaseModel):
     id: str
+    target_kind: str = Field(
+        description="semantic_model for a proposed change to the metric's definition, source_gap for a fix someone "
+        "must make to the data or documents behind it."
+    )
     title: str
     address: str | None
     created_at: datetime | None
@@ -49,6 +53,7 @@ def get_metric_waiting(
 
     The metric's owner or an admin; 404 for anyone else, and while metric governance is off.
     """
+    from src.corporate_memory.source_gaps import SOURCE_GAP
     from src.repositories import metric_repo
     from src.semantic.metric_owner_routes import governance_on, live_owners, metric_id_for_finding
 
@@ -59,7 +64,11 @@ def get_metric_waiting(
         raise _not_found(metric_id)
     waiting = repo.owner_waiting(metric_id)
     models: dict[str, Any] = {}
-    findings = [f for f in waiting["findings"] if metric_id_for_finding(f, models) == metric_id]
+    findings = [
+        f
+        for f in waiting["findings"]
+        if f["target_kind"] == SOURCE_GAP or metric_id_for_finding(f, models) == metric_id
+    ]
     return MetricWaitingOut.model_validate(
         {"metric_id": metric_id, "owner_user_id": owner, "findings": findings, "reports": waiting["reports"]}
     )
