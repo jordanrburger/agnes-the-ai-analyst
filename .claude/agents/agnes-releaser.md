@@ -101,11 +101,16 @@ PR has merged.
    ```bash
    git tag -a vX.Y.Z <merge-sha> -m "vX.Y.Z"
    git push origin vX.Y.Z
-   gh release create vX.Y.Z --title "vX.Y.Z" --notes "$(cat <<'EOF'
+   gh release create vX.Y.Z --title "vX.Y.Z" --latest=false --notes "$(cat <<'EOF'
    <CHANGELOG body for [X.Y.Z]>
    EOF
    )"
+   gh workflow run release.yml --ref vX.Y.Z
    ```
+
+   Once that run's `smoke-test` passed, dispatch `tag-release.yml` as above:
+   only its `reconcile-latest` gives the Latest badge, and only to a release
+   whose tag passed `smoke-test`.
 
 3. **Report:** print the GitHub Release URL.
 
