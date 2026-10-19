@@ -496,7 +496,7 @@ def _resolve_question_notice(question_id: str, resolution: str) -> None:
         logger.warning("agent question %s: resolving its notice failed", question_id, exc_info=True)
 
 
-def remind(question_id: str, now: datetime | None = None) -> str:
+def send_reminder(question_id: str, now: datetime | None = None) -> str:
     from src.repositories import agent_notify_outbox_repo, agents_repo, notifications_inbox_repo
 
     when = now or _now()
@@ -629,13 +629,13 @@ def expire(question_id: str, now: datetime | None = None) -> str:
     return "expired"
 
 
-def sweep_questions(now: datetime) -> dict[str, int]:
+def sweep_questions(now: datetime, *, remind: bool = True) -> dict[str, int]:
     from src.repositories import agent_questions_repo
 
     counts: dict[str, int] = {}
     repo = agent_questions_repo()
     for name, step, candidates in (
-        ("reminder", remind, repo.remind_candidates(SWEEP_BATCH, now=now)),
+        ("reminder", send_reminder, repo.remind_candidates(SWEEP_BATCH, now=now) if remind else []),
         ("expiry", expire, repo.expire_candidates(SWEEP_BATCH, now=now)),
     ):
         for row in candidates:

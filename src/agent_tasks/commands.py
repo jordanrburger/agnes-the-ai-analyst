@@ -751,7 +751,11 @@ def sweep(now: datetime | None = None) -> dict[str, int]:
         except Exception:
             logger.warning("agent task sweep: settling run %s failed", row["run_id"], exc_info=True)
             bump("errors")
+    from src.agent_tasks.questions import sweep_questions
+
     if not autonomous_enabled():
+        for name, count in sweep_questions(when, remind=False).items():
+            counts[f"question_{name}"] = count
         return counts
     seen: set[str] = set()
     for task in repo.dispatch_candidates(SWEEP_BATCH, now=when):
@@ -763,8 +767,6 @@ def sweep(now: datetime | None = None) -> dict[str, int]:
         except Exception:
             logger.warning("agent task sweep: dispatching %s failed", task["id"], exc_info=True)
             bump("errors")
-    from src.agent_tasks.questions import sweep_questions
-
     for name, count in sweep_questions(when).items():
         counts[f"question_{name}"] = count
     return counts

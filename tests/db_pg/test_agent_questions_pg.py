@@ -308,6 +308,23 @@ def test_the_reminder_fires_once_and_expiry_escalates_and_lets_the_task_continue
     assert view["bound"] is True and view["question"]["state"] == "expired" and view["question"]["answer"] is None
 
 
+def test_with_the_switch_off_a_question_still_expires_but_is_not_reminded(world):
+    from src.agent_tasks.commands import sweep
+
+    _run_id, task, question_id = _asked(world)
+    world.flags["autonomous_agent"] = False
+    _run(world, "UPDATE agent_questions SET remind_at = now() - interval '1 minute' WHERE id = :i", i=question_id)
+    assert "question_reminded" not in sweep()
+    assert _scalar(world, "SELECT reminded_at IS NULL FROM agent_questions WHERE id = :i", i=question_id) is True
+
+    _run(world, "UPDATE agent_questions SET expires_at = now() - interval '1 minute' WHERE id = :i", i=question_id)
+    assert sweep().get("question_expired") == 1
+    assert _question_state(world, question_id) == "expired"
+    assert _task_state(world, task["task_id"]) == "queued"
+    assert sweep().get("dispatched") is None
+    assert _task_state(world, task["task_id"]) == "queued"
+
+
 def test_a_pause_stops_the_question_clocks_and_an_answer_during_it_is_used_after_resume(world):
     from src.agent_tasks.commands import sweep
     from src.repositories import agent_pauses_repo, agent_tasks_repo
