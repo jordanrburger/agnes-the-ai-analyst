@@ -80,7 +80,7 @@ jobs:
           STALE=$(printf '%s' "$OPEN" | jq -r --arg cutoff "$CUTOFF" '
                     [ .[]
                       | select(.createdAt < $cutoff)
-                      | select(.author.login == "github-actions" or .author.login == "github-actions[bot]")
+                      | select(.author.is_bot and (.author.login == "app/github-actions" or .author.login == "github-actions" or .author.login == "github-actions[bot]"))
                       | select(.headRefName | startswith("release-cut/v"))
                     ] | .[].number')
           if [ -z "$STALE" ]; then
