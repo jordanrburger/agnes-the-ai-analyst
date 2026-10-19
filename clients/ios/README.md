@@ -126,7 +126,9 @@ page and drop transient card state, connect with `last_seq=0`, accept the
 replayed cards and the in-progress turn buffer, and reconcile history again on
 the first idle `ready`. A message stays pending until its `user_message_ack`;
 if the socket drops first, the text goes back into the composer with a notice
-and is never resent automatically. A card answer stays *sending* until its
+and is never resent automatically. Each history request carries a revision and
+only the response to the latest one is applied, so a slow, older answer cannot
+overwrite a newer one. A card answer stays *sending* until its
 resolution frame or an error arrives; an uncertain answer is never retried.
 
 ## Server contract
@@ -141,7 +143,7 @@ REST (bearer personal access token, JSON):
 | `GET /api/v1/agents?runnable=true&view=picker` | the agent list (`data[]`: `id`, `slug`, `name`, `role`, `initials`, `is_default`, `mine`) |
 | `GET /api/v1/agent-conversations` | unread marks and the personal agent (bare list, decoded by `AgentConversationRow`) |
 | `POST /api/v1/agents/{slug}/conversation` | get or create the main conversation (`session_id`) |
-| `GET /api/v1/agents/{slug}/threads?limit=50` | the topic picker (`data[]`, decoded by `AgentThreadRow`) |
+| `GET /api/v1/agents/{slug}/threads?limit=200&cursor=…` | the topic picker (`data[]`, decoded by `AgentThreadRow`), following `next_cursor` for up to 10 pages |
 | `POST /api/v1/agents/{slug}/topics {title}` | a new topic (`409 topic_limit_reached`) |
 | `POST /api/v1/agents/{slug}/conversation/read {seq}`, `POST /api/v1/agent-threads/{id}/read {seq}` | read marks, with the newest page's `agent_post_seq`, after it is shown |
 | `GET /api/v1/sessions/{id}?direction=backward&limit=50&cursor=…` | history (`messages[]`, `next_cursor`, `agent_post_seq`) |
@@ -183,8 +185,8 @@ which must stay on the same host):
 | `approval_resolved`, `question_resolved` | settles the card, deduplicated by `request_id` |
 | `question_answer_refused` | the card accepts an answer again, with a notice |
 | `done` | the turn ended |
-| `cancelled` | a *Stopped* note; `done` follows |
-| `error` | a turn error, a card delivery failure (`request_id` + `card_state`), or the refusal of a submit (`client_msg_id` or `persisted: false`) |
+| `cancelled` | a *Stopped* notice under the transcript; `done` follows |
+| `error` | a turn error (shown under the transcript until the next send, so history reconciliation does not wipe it), a card delivery failure (`request_id` + `card_state`), or the answer to a submit (`client_msg_id`, or `persisted: false`): `persisted: true` keeps the message with a notice and never offers it for resend, `persisted: false` puts the text back in the composer |
 | `user_message_ack`, `user_message_nack` | the answer to a submit, matched by `client_msg_id` |
 | `turn_state`, `full_refresh` | reconcile history when idle |
 | `pong`, `cancel_result` | transport state only |
@@ -197,5 +199,7 @@ gone.
 
 ## Tests
 
-`AgnesPhoneTests` covers the sign-in callback validation, the frame adapter
-and the error normalization. Everything else is verified by running the app.
+`AgnesPhoneTests` covers the sign-in callback validation, the frame adapter,
+the error normalization, and three conversation behaviours that were bugs: a
+saved-but-undelivered message, a turn error surviving history reconciliation,
+and a superseded history response. Everything else is verified by running the app.

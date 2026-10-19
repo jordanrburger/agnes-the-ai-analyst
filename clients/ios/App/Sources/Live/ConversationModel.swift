@@ -22,6 +22,7 @@ final class ConversationModel {
 
   static let reconnectDelays: [UInt64] = [1, 2, 5, 10]
   static let pingInterval: UInt64 = 20
+  static let historyPageSize = 50
 
   let sessionID: String
   let readTarget: AgentThreadTarget
@@ -35,11 +36,12 @@ final class ConversationModel {
   private(set) var notice: String?
   private(set) var loadError: String?
   private(set) var pending: PendingSubmission?
+  private(set) var turnNotice: String?
   private(set) var sendCount = 0
   private(set) var finishCount = 0
   var draft = ""
 
-  @ObservationIgnored private let api: AgnesAPI
+  @ObservationIgnored private let api: any ConversationBackend
   @ObservationIgnored private let onUnauthorized: () -> Void
   @ObservationIgnored private let onRead: (String, Int) -> Void
   @ObservationIgnored private var reducer = TranscriptReducer()
@@ -55,9 +57,10 @@ final class ConversationModel {
   @ObservationIgnored private var reconcileOnIdleReady = false
   @ObservationIgnored private var turnOpID: String?
   @ObservationIgnored private var acknowledgedSeq = 0
+  @ObservationIgnored private var historyRevision = 0
 
   init(
-    sessionID: String, readTarget: AgentThreadTarget, api: AgnesAPI,
+    sessionID: String, readTarget: AgentThreadTarget, api: any ConversationBackend,
     onUnauthorized: @escaping () -> Void, onRead: @escaping (String, Int) -> Void
   ) {
     self.sessionID = sessionID
@@ -110,22 +113,27 @@ final class ConversationModel {
       notice = PhoneText.offline
       return
     }
+    let frame = beginSubmission(text: text)
+    Task {
+      do { try await socket.send(frame) } catch { self.abandonPending() }
+    }
+  }
+
+  func beginSubmission(text: String) -> JSONValue {
     let clientMsgID = UUID().uuidString.lowercased()
     let itemID = "local-\(clientMsgID)"
     items.append(TranscriptItem(id: itemID, kind: .user, role: "user", text: text, isUnconfirmed: true))
     pending = PendingSubmission(clientMsgID: clientMsgID, itemID: itemID, text: text)
     draft = ""
     notice = nil
+    turnNotice = nil
     reducer.beginTurn()
     turnOpID = itemID
     turnRunning = true
     sendCount += 1
-    let frame: JSONValue = .object([
+    return .object([
       "type": .string("user_msg"), "text": .string(text), "client_msg_id": .string(clientMsgID),
     ])
-    Task {
-      do { try await socket.send(frame) } catch { self.abandonPending() }
-    }
   }
 
   func stop() {
@@ -164,7 +172,7 @@ final class ConversationModel {
     loadingEarlier = true
     defer { loadingEarlier = false }
     do {
-      let page = try await api.history(sessionID: sessionID, cursor: cursor)
+      let page = try await api.history(sessionID: sessionID, cursor: cursor, limit: Self.historyPageSize)
       let known = Set(items.map(\.id))
       items.insert(contentsOf: Self.items(from: page.messages).filter { !known.contains($0.id) }, at: 0)
       nextCursor = page.nextCursor
@@ -213,8 +221,10 @@ final class ConversationModel {
   }
 
   private func reloadHistory(replacingAll: Bool, generation current: Int) async throws {
-    let page = try await api.history(sessionID: sessionID, cursor: nil)
-    guard current == generation, replacingAll || !turnRunning else { return }
+    historyRevision += 1
+    let revision = historyRevision
+    let page = try await api.history(sessionID: sessionID, cursor: nil, limit: Self.historyPageSize)
+    guard revision == historyRevision, current == generation, replacingAll || !turnRunning else { return }
     let fresh = Self.items(from: page.messages)
     if replacingAll {
       reducer.reset()
@@ -240,7 +250,12 @@ final class ConversationModel {
   }
 
   private func reconcileIfIdle() async {
-    guard !turnRunning, active else { return }
+    guard active else { return }
+    await reconcile()
+  }
+
+  func reconcile() async {
+    guard !turnRunning else { return }
     do {
       try await reloadHistory(replacingAll: false, generation: generation)
     } catch APIError.unauthorized {
@@ -396,7 +411,7 @@ final class ConversationModel {
     }
   }
 
-  private func handle(_ frame: JSONValue) {
+  func handle(_ frame: JSONValue) {
     for output in adapter.adapt(frame) {
       switch output {
       case .event(let event, let raw): apply(event, raw: raw)
@@ -413,15 +428,13 @@ final class ConversationModel {
     default:
       break
     }
-    _ = reducer.apply(event, opID: turnOpID, raw: raw, to: &items)
-    switch event {
-    case .runFinished:
-      finishTurn()
-    case .runError:
-      if raw["card_state"] == nil { finishTurn() }
-    default:
-      break
+    if case .runError(let message, _) = event, raw["card_state"] == nil {
+      turnNotice = message
+      finishTurn(announce: false)
+      return
     }
+    _ = reducer.apply(event, opID: turnOpID, raw: raw, to: &items)
+    if case .runFinished = event { finishTurn() }
   }
 
   private func apply(_ signal: TransportSignal) {
@@ -442,12 +455,17 @@ final class ConversationModel {
       guard let pending, clientMsgID == nil || clientMsgID == pending.clientMsgID else { return }
       items.markPersisted(itemID: pending.itemID)
       self.pending = nil
-    case .submissionRefused(let clientMsgID, let reason, let message):
+    case .submissionRefused(let clientMsgID, let reason, let message, let persisted):
       guard let pending, clientMsgID == nil || clientMsgID == pending.clientMsgID else { return }
       self.pending = nil
-      items.removeAll { $0.id == pending.itemID }
-      if draft.isEmpty { draft = pending.text }
-      notice = Self.refusalText(reason: reason, message: message)
+      if persisted {
+        items.markPersisted(itemID: pending.itemID)
+        notice = PhoneText.savedNotDelivered
+      } else {
+        items.removeAll { $0.id == pending.itemID }
+        if draft.isEmpty { draft = pending.text }
+        notice = Self.refusalText(reason: reason, message: message)
+      }
       if turnOpID == pending.itemID {
         reducer.flushBufferedText(into: &items)
         turnOpID = nil
@@ -464,7 +482,7 @@ final class ConversationModel {
     case .cancelResult:
       break
     case .cancelled:
-      items.append(.activity(text: PhoneText.stopped, raw: nil))
+      turnNotice = PhoneText.stopped
     case .questionAnswerRefused(let requestID, let reason):
       items.updateCard(requestID: requestID) {
         $0.phase = .awaiting

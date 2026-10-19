@@ -30,6 +30,14 @@ struct ConversationView: View {
               TranscriptBlockView(block: block, model: model)
                 .id(block.id)
             }
+            if let turnNotice = model.turnNotice {
+              Text(turnNotice)
+                .font(.footnote)
+                .foregroundStyle(Paper.warnInk)
+                .padding(10)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(RoundedRectangle(cornerRadius: 10).fill(Paper.warnBackground))
+            }
             if model.awaitsOutput {
               HStack(spacing: 8) {
                 ProgressView()
@@ -76,7 +84,7 @@ struct ConversationView: View {
 
   private var tailKey: String {
     guard let last = model.items.last else { return "empty" }
-    return "\(last.id)-\(last.revision)-\(last.text.count)-\(model.awaitsOutput)"
+    return "\(last.id)-\(last.revision)-\(last.text.count)-\(model.awaitsOutput)-\(model.turnNotice ?? "")"
   }
 
   private func loadEarlier(proxy: ScrollViewProxy) async {

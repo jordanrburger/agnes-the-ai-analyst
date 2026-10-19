@@ -38,6 +38,7 @@ enum PhoneText {
   static let messageNotConfirmed =
     "Your last message may not have been sent. Check the conversation, then send it again if it is missing."
   static let messageNotSent = "Your message was not sent. Try again."
+  static let savedNotDelivered = "Your message was saved, but the agent did not receive it."
   static let oneAtATime = "Wait for the previous message to be confirmed."
   static let account = "Account"
   static let retry = Vocabulary.retryButton

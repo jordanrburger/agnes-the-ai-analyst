@@ -51,7 +51,9 @@ list down to refresh it.
   marked as sent once the server confirms it. If the connection drops before
   that, the app puts your text back in the box and tells you to check the
   conversation before you send it again; it never sends a message twice on its
-  own.
+  own. If the server saved your message but the agent did not receive
+  it, the message stays in the conversation and the app says so; ask again in
+  a new message if you still need the answer.
 - **Stopping.** While the agent is answering, the send button becomes a stop
   button.
 - **Approvals and questions.** When the agent asks for your OK or asks a

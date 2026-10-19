@@ -4,7 +4,7 @@ import Foundation
 enum TransportSignal: Equatable, Sendable {
   case ready(turnInFlight: Bool?)
   case acknowledged(clientMsgID: String?, messageID: String?, duplicate: Bool)
-  case submissionRefused(clientMsgID: String?, reason: String, message: String?)
+  case submissionRefused(clientMsgID: String?, reason: String, message: String?, persisted: Bool)
   case pong(turnInFlight: Bool?)
   case turnState(turnID: String?, outcome: String?, execState: String?)
   case fullRefresh
@@ -102,7 +102,7 @@ struct ChatFrameAdapter: Equatable, Sendable {
         .signal(
           .submissionRefused(
             clientMsgID: frame["client_msg_id"]?.stringValue,
-            reason: frame["reason"]?.stringValue ?? "refused", message: nil))
+            reason: frame["reason"]?.stringValue ?? "refused", message: nil, persisted: false))
       ]
     case "pong":
       return [.signal(.pong(turnInFlight: frame["turn_in_flight"]?.boolValue))]
@@ -141,8 +141,14 @@ struct ChatFrameAdapter: Equatable, Sendable {
     let code = frame["code"]?.stringValue.flatMap { $0.isEmpty ? nil : $0 } ?? frame["kind"]?.stringValue
     let message = frame["message"]?.stringValue ?? code ?? "error"
     let clientMsgID = frame["client_msg_id"]?.stringValue
-    if clientMsgID != nil || frame["persisted"]?.boolValue == false {
-      return .signal(.submissionRefused(clientMsgID: clientMsgID, reason: code ?? "error", message: message))
+    if let persisted = frame["persisted"]?.boolValue, clientMsgID != nil || !persisted {
+      return .signal(
+        .submissionRefused(
+          clientMsgID: clientMsgID, reason: code ?? "error", message: message, persisted: persisted))
+    }
+    if clientMsgID != nil {
+      return .signal(
+        .submissionRefused(clientMsgID: clientMsgID, reason: code ?? "error", message: message, persisted: false))
     }
     var raw: [String: JSONValue] = ["type": .string("RUN_ERROR"), "message": .string(message)]
     if let code { raw["code"] = .string(code) }

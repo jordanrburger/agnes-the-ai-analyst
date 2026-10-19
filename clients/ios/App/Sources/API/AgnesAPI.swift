@@ -59,7 +59,13 @@ struct ExchangeResult: Equatable, Sendable {
   let tokenID: String
 }
 
-struct AgnesAPI: Sendable {
+protocol ConversationBackend: Sendable {
+  func history(sessionID: String, cursor: String?, limit: Int) async throws -> HistoryPage
+  func ticket(sessionID: String) async throws -> ChatTicket
+  func markRead(_ target: AgentThreadTarget, seq: Int) async throws
+}
+
+struct AgnesAPI: ConversationBackend {
   let origin: URL
   let token: String?
   let session: URLSession
@@ -88,11 +94,20 @@ struct AgnesAPI: Sendable {
     return id
   }
 
-  func threads(agentSlug: String, limit: Int = 50) async throws -> [AgentThreadRow] {
-    let value = try await send(
-      "GET", "/api/v1/agents/\(Self.segment(agentSlug))/threads",
-      query: [URLQueryItem(name: "limit", value: String(limit))])
-    return (value["data"]?.arrayValue ?? []).compactMap(AgentThreadRow.decode)
+  func threads(agentSlug: String, pageSize: Int = 200, maxPages: Int = 10) async throws -> [AgentThreadRow] {
+    var rows: [AgentThreadRow] = []
+    var cursor: String?
+    for _ in 0..<maxPages {
+      var query = [URLQueryItem(name: "limit", value: String(pageSize))]
+      if let cursor { query.append(URLQueryItem(name: "cursor", value: cursor)) }
+      let value = try await send("GET", "/api/v1/agents/\(Self.segment(agentSlug))/threads", query: query)
+      rows += (value["data"]?.arrayValue ?? []).compactMap(AgentThreadRow.decode)
+      guard value["has_more"]?.boolValue == true,
+        let next = value["next_cursor"]?.stringValue, !next.isEmpty
+      else { break }
+      cursor = next
+    }
+    return rows
   }
 
   func createTopic(agentSlug: String, title: String) async throws -> AgentThreadRow {
