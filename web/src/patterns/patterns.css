@@ -7383,6 +7383,28 @@ button[data-state='open'] > .pattern-access-face .pattern-access-caret {
   grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr);
   align-items: center;
   gap: 32px;
+  padding: 28px 24px 28px 36px;
+  border-radius: var(--ds-radius-card);
+  background:
+    radial-gradient(
+      55% 95% at 80% 50%,
+      color-mix(in srgb, var(--ds-kind-skill) 8%, transparent),
+      transparent 70%
+    ),
+    var(--ds-surface-dim);
+  overflow-x: clip;
+}
+
+.library-home__needs {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px 20px;
+  padding: 12px 14px 12px 18px;
+  border-radius: var(--ds-radius-card);
+  background: var(--ds-warn-bg);
+  font-size: 14px;
 }
 
 .library-home__lead {
@@ -7436,15 +7458,6 @@ button[data-state='open'] > .pattern-access-face .pattern-access-caret {
 
 .library-home__sentence .library-home__link:hover {
   text-decoration: none;
-}
-
-.library-home__attention {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 10px 14px;
-  margin-top: 8px;
-  font-size: 14px;
 }
 
 .library-home__attention-text {
@@ -7784,6 +7797,16 @@ button[data-state='open'] > .pattern-access-face .pattern-access-caret {
   flex: 1 1 280px;
 }
 
+.library-home__block--side .library-home__rows {
+  padding: 8px;
+  border-radius: var(--ds-radius-card);
+  background: var(--ds-surface-dim);
+}
+
+.library-home__block--side .library-home__row:hover {
+  background: var(--ds-surface);
+}
+
 .library-home__head {
   display: flex;
   align-items: flex-end;
@@ -7793,7 +7816,7 @@ button[data-state='open'] > .pattern-access-face .pattern-access-caret {
 
 .library-home__head h2 {
   margin: 0;
-  font-size: 16px;
+  font-size: 18px;
   font-weight: 600;
   letter-spacing: -0.005em;
 }
@@ -8014,6 +8037,7 @@ button[data-state='open'] > .pattern-access-face .pattern-access-caret {
 @media (max-width: 900px) {
   .library-home__hero {
     grid-template-columns: minmax(0, 1fr);
+    padding: 24px;
   }
   .library-home__visual {
     display: none;

@@ -16,6 +16,7 @@ import { agentsState } from './AgentsUseIt'
 import {
   cardAttention,
   connectionLogo,
+  connectionMark,
   EntryMark,
   glyphOf,
   toneOf,
@@ -524,8 +525,36 @@ export function LibraryHome({
           onCommit={onSearch}
         />
       </div>
+      {signIn.length > 0 && (
+        <section className="library-home__needs" aria-label="Needs your sign-in" style={rise(0)}>
+          <span className="library-home__attention-text">
+            <span className="library-home__dot" aria-hidden />
+            <span>
+              <strong>
+                {signIn.length === 1
+                  ? `${displayName(signIn[0]!)} needs your sign-in.`
+                  : `${signIn.length} tools need your sign-in.`}
+              </strong>{' '}
+              Agents can&apos;t use {signIn.length === 1 ? 'it' : 'them'} until you do.
+            </span>
+          </span>
+          <span className="library-home__actions">
+            {signIn.map((entry) => (
+              <Button
+                key={entry.key}
+                variant="secondary"
+                size="small"
+                onClick={() => onDetails(entry)}
+              >
+                {connectionMark(entry, 16)}
+                Sign in to {displayName(entry)}
+              </Button>
+            ))}
+          </span>
+        </section>
+      )}
       <section className="library-home__hero" aria-label="Summary">
-        <div className="library-home__lead" style={rise(0)}>
+        <div className="library-home__lead" style={rise(1)}>
           <p className="library-home__sentence">
             {said.length === 0 ? (
               `You and ${brand} have nothing to work with yet. Add data, documents or skills to get started.`
@@ -558,43 +587,16 @@ export function LibraryHome({
           {said.length > 0 && (
             <p className="library-home__scope">Each agent uses only what you attach to it.</p>
           )}
-          {signIn.length > 0 && (
-            <div className="library-home__attention">
-              <span className="library-home__attention-text">
-                <span className="library-home__dot" aria-hidden />
-                <span>
-                  <strong>
-                    {signIn.length === 1
-                      ? `${displayName(signIn[0]!)} needs your sign-in.`
-                      : `${signIn.length} tools need your sign-in.`}
-                  </strong>{' '}
-                  Agents can&apos;t use {signIn.length === 1 ? 'it' : 'them'} until you do.
-                </span>
-              </span>
-              <span className="library-home__actions">
-                {signIn.map((entry) => (
-                  <Button
-                    key={entry.key}
-                    variant="secondary"
-                    size="small"
-                    onClick={() => onDetails(entry)}
-                  >
-                    Sign in to {displayName(entry)}
-                  </Button>
-                ))}
-              </span>
-            </div>
-          )}
         </div>
         {orbit.length > 0 && (
-          <div className="library-home__visual" style={rise(1)}>
+          <div className="library-home__visual" style={rise(2)}>
             <LibraryOrbit items={orbit} label={orbitLabel} highlight={focusView} />
           </div>
         )}
       </section>
 
       {(popular.length > 0 || recent.length > 0) && (
-        <div className="library-home__lower" style={rise(2)}>
+        <div className="library-home__lower" style={rise(3)}>
           {popular.length > 0 && (
             <section
               className="library-home__block library-home__block--wide"
@@ -618,11 +620,7 @@ export function LibraryHome({
                 {popular.map(({ entry, leaving }) => {
                   const used = people(entry)
                   const author = authorOf(entry)
-                  const by = author
-                    ? `By ${author}`
-                    : entry.page.marketplace_builtin
-                      ? 'Built in'
-                      : 'By your organization'
+                  const by = author ?? (entry.page.marketplace_builtin ? 'Built in' : '')
                   const usage =
                     used > 0
                       ? `${used} ${used === 1 ? 'person uses' : 'people use'} it`
@@ -656,9 +654,7 @@ export function LibraryHome({
                           {author ? (
                             <Avatar user={{ name: author, email: undefined }} size={16} />
                           ) : null}
-                          <span>
-                            {by} · {usage}
-                          </span>
+                          <span>{by ? `${by} · ${usage}` : usage}</span>
                         </span>
                         <span data-row-activate-ignore="true">
                           {cardActions.quick?.(entry, 'cards')}
