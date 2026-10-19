@@ -210,7 +210,7 @@ class TestALapsedConnectionIsSaidBeforeTheRun:
         assert [(c["name"], c["kind"]) for c in issues] == [("Jira", "expired")], (
             "a working connection and a never-connected one are not warnings for an agent on 'all'"
         )
-        assert issues[0]["href"] == "/me/connections?source=src_jira"
+        assert issues[0]["href"] == "/library?view=connections&sel=mcp_source%3Asrc_jira"
 
     def test_an_agent_on_selected_connections_reports_only_its_own(self, web_client, admin_cookie):
         from app.services.agent_activity import owner_schedules

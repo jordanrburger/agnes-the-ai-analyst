@@ -4,6 +4,8 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from app.resource_types import ResourceType
+from src.agent_runnable import granted_agent_ids, runnable_agent_ids
+from src.request_memo import memoized
 
 DECLARABLE_TYPES = (
     ResourceType.DATA_PACKAGE.value,
@@ -111,17 +113,52 @@ def reach_gaps(user_ids: list[str], items: list[dict], reach: Any = None) -> dic
 def _chat_allowed(user_id: str) -> bool:
     from app.auth.access import can_access
 
-    return bool(can_access(user_id, ResourceType.CHAT.value, "chat", None))
+    return memoized(("chat_allowed", user_id), lambda: bool(can_access(user_id, ResourceType.CHAT.value, "chat", None)))
+
+
+def user_is_active(user_id: str) -> bool:
+    from src.repositories import users_repo
+
+    def compute() -> bool:
+        info = users_repo().get_info_by_ids([user_id]).get(user_id)
+        return info is not None and bool(info.get("active", True))
+
+    return memoized(("user_active", user_id), compute)
+
+
+def prime_users_active(user_ids: list[str]) -> None:
+    from src.repositories import users_repo
+    from src.request_memo import prime
+
+    ids = sorted(set(user_ids))
+    if not ids:
+        return
+    info = users_repo().get_info_by_ids(ids)
+    for user_id in ids:
+        row = info.get(user_id)
+        prime(("user_active", user_id), row is not None and bool(row.get("active", True)))
+
+
+def policy_states(items: list[dict]) -> dict[tuple[str, str], str]:
+    from src.repositories import chat_channel_repo
+
+    keys = frozenset((i["resource_type"], i["resource_id"]) for i in items)
+    return memoized(("item_policy_states", keys), lambda: chat_channel_repo().item_policy_states(keys))
+
+
+def channel_member(channel_id: str, user_id: str) -> dict | None:
+    from src.repositories import chat_channel_repo
+
+    return memoized(
+        ("channel_member", channel_id, user_id), lambda: chat_channel_repo().get_member(channel_id, user_id)
+    )
 
 
 def member_problems(user_ids: list[str], items: list[dict], reach: Any = None) -> dict[str, dict]:
-    from src.repositories import users_repo
-
     problems: dict[str, dict] = {}
     live: list[str] = []
     for user_id in user_ids:
-        user = users_repo().get_by_id(user_id)
-        if user is None or not bool(user.get("active", True)):
+        if not user_is_active(user_id):
             problems[user_id] = {"reason": REASON_ACCOUNT_INACTIVE, "items": []}
         elif not _chat_allowed(user_id):
             problems[user_id] = {"reason": REASON_CHAT_LOST, "items": []}
@@ -132,25 +169,22 @@ def member_problems(user_ids: list[str], items: list[dict], reach: Any = None) -
     return problems
 
 
-def sealed_item_keys(items: list[dict]) -> list[str]:
-    from src.repositories import chat_channel_repo
-
-    states = chat_channel_repo().item_policy_states((i["resource_type"], i["resource_id"]) for i in items)
+def sealed_item_keys(items: list[dict], states: dict[tuple[str, str], str] | None = None) -> list[str]:
+    states = policy_states(items) if states is None else states
     return sorted(
         item_key(i) for i in items if states.get((i["resource_type"], i["resource_id"])) != i.get("policy_state")
     )
 
 
 def agent_unavailable_code(agent_id: str) -> str | None:
-    from src.repositories import agents_repo, chat_channel_repo, users_repo
+    from src.repositories import agents_repo
 
-    agent = agents_repo().get_by_id(agent_id)
+    agent = memoized(("agent_row", agent_id), lambda: agents_repo().get_by_id(agent_id))
     if agent is None or agent.get("deleted_at") is not None:
         return "channel_agent_unavailable"
-    owner = users_repo().get_by_id(agent.get("owner_user_id") or "")
-    if owner is None or not bool(owner.get("active", True)):
+    if not user_is_active(agent.get("owner_user_id") or ""):
         return "channel_agent_unavailable"
-    if not chat_channel_repo().agent_allows_channels(agent_id):
+    if not bool(agent.get("allow_in_channels")):
         return "agent_not_allowed_in_channels"
     return None
 
@@ -158,14 +192,22 @@ def agent_unavailable_code(agent_id: str) -> str | None:
 def user_may_run_agent(user_id: str, agent_id: str) -> bool:
     from src.repositories import agents_repo
 
-    agent = agents_repo().get_runnable_by_slug(user_id, agent_id)
+    agent = memoized(
+        ("runnable_agent", user_id, agent_id), lambda: agents_repo().get_runnable_by_slug(user_id, agent_id)
+    )
     return agent is not None and agent["id"] == agent_id and agent.get("deleted_at") is None
 
 
-def evaluate_channel(channel: dict, members: list[dict], items: list[dict], reach: Any = None) -> ChannelState:
+def evaluate_channel(
+    channel: dict,
+    members: list[dict],
+    items: list[dict],
+    reach: Any = None,
+    states: dict[tuple[str, str], str] | None = None,
+) -> ChannelState:
     if channel.get("archived_at") is not None:
         return ChannelState(status=STATUS_ARCHIVED)
-    sealed = sealed_item_keys(items)
+    sealed = sealed_item_keys(items, states)
     if sealed:
         return ChannelState(status=STATUS_SEALED, sealed_items=sealed)
     agent_code = agent_unavailable_code(channel["agent_id"])
@@ -313,17 +355,18 @@ def readable_refusal(
     *,
     reach: Any = None,
     chat_allowed: bool | None = None,
+    states: dict[tuple[str, str], str] | None = None,
+    member_known: bool = False,
 ) -> tuple[str, dict] | None:
     from src.chat_channels.config import channels_enabled
-    from src.repositories import chat_channel_repo
 
     if not channels_enabled():
         return "chat_channels_disabled", {}
-    if chat_channel_repo().get_member(channel["id"], user_id) is None:
+    if not member_known and channel_member(channel["id"], user_id) is None:
         return "channel_not_found", {}
     if not (_chat_allowed(user_id) if chat_allowed is None else chat_allowed):
         return "chat_access_denied", {}
-    if sealed_item_keys(items):
+    if sealed_item_keys(items, states):
         return "channel_sealed", {}
     gaps = reach_gaps([user_id], items, reach)
     if user_id in gaps:
@@ -334,23 +377,30 @@ def readable_refusal(
 UNBOUNDED_LIST_LIMIT = 2**31 - 1
 
 
+def prime_agents(agents: dict[str, dict | None]) -> None:
+    from src.request_memo import prime
+
+    for agent_id, row in agents.items():
+        prime(("agent_row", agent_id), row)
+    prime_users_active([a["owner_user_id"] for a in agents.values() if a and a.get("owner_user_id")])
+
+
 def runnable_channel_agents(user_id: str) -> list[dict]:
-    from src.repositories import agents_repo, resource_grants_repo
+    from src.repositories import agents_repo
 
     repo = agents_repo()
     candidates = {a["id"]: a for a in repo.list_for_user(user_id)}
-    for agent_id in resource_grants_repo().list_resource_ids_for_user(user_id, ResourceType.AGENT.value):
-        if agent_id not in candidates:
-            agent = repo.get_by_id(agent_id)
-            if agent is not None:
-                candidates[agent_id] = agent
+    missing = [agent_id for agent_id in sorted(granted_agent_ids(user_id)) if agent_id not in candidates]
+    candidates.update(repo.get_by_ids(missing))
+    prime_agents(candidates)
+    runnable = runnable_agent_ids(user_id, candidates)
     available = [
         a
         for a in candidates.values()
         if a.get("deleted_at") is None
         and a.get("status") != "scratch"
         and agent_unavailable_code(a["id"]) is None
-        and user_may_run_agent(user_id, a["id"])
+        and a["id"] in runnable
     ]
     return sorted(available, key=lambda a: (str(a.get("name") or "").lower(), a["id"]))
 

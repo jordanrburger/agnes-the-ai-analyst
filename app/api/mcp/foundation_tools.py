@@ -3442,21 +3442,26 @@ def register_foundation_tools(
         return data if status == 200 else chat_runner.wallet_error(status, data)
 
     @tool(read_only=False, idempotent=True)
-    async def post_to_conversation(text: str, topic_id: str = "", new_topic_title: str = "", key: str = "") -> dict:
-        """Post a message to the person you are working for, in their conversation with you: their main conversation by default, one of their topics with `topic_id`, or a new topic with `new_topic_title` (give at most one). Use it to report a result or hand something over when no one is typing to you. It never posts into the conversation you are answering or into a closed topic (`topic_closed`), the number of posts per run is limited, and a retry with the same `key`, text and target is safe. Works only inside a live agent session; any other caller is refused. Runs without a prompt.
+    async def post_to_conversation(
+        text: str, topic_id: str = "", new_topic_title: str = "", key: str = "", sources: list[str] | None = None
+    ) -> dict:
+        """Post a message to the person you are working for, in their conversation with you: their main conversation by default, one of their topics with `topic_id`, or a new topic with `new_topic_title` (give at most one). Use it to report a result or hand something over when no one is typing to you. It never posts into the conversation you are answering or into a closed topic (`topic_closed`), the number of posts per run is limited, and a retry with the same `key`, text, sources and target is safe. Works only inside a live agent session; any other caller is refused. Runs without a prompt.
 
         Args:
             text: The message.
             topic_id: A topic of the person, as `post_to_conversation` or the topic list names it.
             new_topic_title: Title of a new topic to open for a new matter.
             key: Optional retry key.
+            sources: Where the facts in the message come from, one short reference or link per entry (at most 20); shown as a Sources list under the text.
 
         Mirrors ``POST /api/v1/agent-posts``.
         """
-        payload = {"text": text}
+        payload: dict[str, Any] = {"text": text}
         for name, value in (("topic_id", topic_id), ("new_topic_title", new_topic_title), ("key", key)):
             if value.strip():
                 payload[name] = value.strip()
+        if sources:
+            payload["sources"] = [str(item) for item in sources]
         status, data = await _wallet_call("POST", "/api/v1/agent-posts", json_body=payload)
         if status == 200:
             return {"status": "posted", **data}

@@ -6321,6 +6321,7 @@ function _namedAgentForSession() {
  * The default agent gets NOTHING, in either state. Badging the ordinary case
  * is how a badge stops being read. */
 function _syncAgentIdentity() {
+  _loadSharedAgentTools(_selectedAgent());
   // The HERO is the identity now, in every state — see `_renderAgentHero`.
   // This function used to fill a separate "You're chatting with X agent" block
   // (`#chat-agent-intro`) that existed only for a non-default agent and only
@@ -7390,6 +7391,29 @@ function _viaGroupsPhrase(groups) {
   return `${names[0]} +${names.length - 1}`;
 }
 
+const _sharedAgentToolsPending = new Set();
+const _sharedAgentTools = new Map();
+
+function _applySharedAgentTools(agent) {
+  if (agent && _sharedAgentTools.has(agent.id)) agent.tools_unavailable = _sharedAgentTools.get(agent.id);
+}
+
+function _loadSharedAgentTools(agent) {
+  if (!agent || agent.mine !== false || _sharedAgentTools.has(agent.id) || _sharedAgentToolsPending.has(agent.id)) return;
+  const id = agent.id;
+  _sharedAgentToolsPending.add(id);
+  fetch(`/api/v1/agents/${encodeURIComponent(id)}`, { credentials: "same-origin", cache: "no-store" })
+    .then((r) => (r.ok ? r.json() : Promise.reject(new Error(`HTTP ${r.status}`))))
+    .then((row) => { _sharedAgentTools.set(id, Array.isArray(row.tools_unavailable) ? row.tools_unavailable : []); })
+    .catch(() => { _sharedAgentTools.set(id, []); })
+    .finally(() => {
+      _sharedAgentToolsPending.delete(id);
+      [..._agentsCache, ..._runnableAgents, ..._knownAgents].forEach(_applySharedAgentTools);
+      const shown = _selectedAgent();
+      if (shown && shown.id === id) _syncAgentIdentity();
+    });
+}
+
 /** Fill `host` with the second line for a shared agent:
  *  `Dana Novak's agent · via Sales Ops · About`, plus a warning chip when some
  *  of its tools are unavailable to this reader. Everything is textContent: the
@@ -7762,7 +7786,7 @@ async function _refreshAgents() {
   try {
     // Re-pointed from this page's own now-deleted /api/agents (Task C1.2) —
     // /api/v1/agents absorbed its wire shape, `mine` included, in Task C1.1.
-    const res = await api("/api/v1/agents?runnable=true");
+    const res = await api("/api/v1/agents?runnable=true&view=picker");
     // Ready agents only — a draft is unfinished by its author's own say-so,
     // and offering one here invites a conversation with something half-built.
     //
@@ -7777,6 +7801,7 @@ async function _refreshAgents() {
     _sharedAgentReachGen += 1;
     _runnableAgents = usable;
     _knownAgents = (res.data || []).filter(a => a.slug);
+    _knownAgents.forEach(_applySharedAgentTools);
     _agentsCache = usable.filter(a => a.mine);
   } catch (err) {
     console.warn("chat: could not load agents", err);
@@ -14823,7 +14848,7 @@ function _addConnectAction(wrap, result) {
   if (!target || !head || head.querySelector(".cloud-chat-tool-connect")) return;
   const link = document.createElement("a");
   link.className = "cloud-chat-tool-connect";
-  link.href = "/me/connections?source=" + encodeURIComponent(target.sourceId);
+  link.href = "/library?view=connections&sel=" + encodeURIComponent("mcp_source:" + target.sourceId);
   link.target = "_blank";
   link.rel = "noopener";
   link.textContent = "Connect " + target.label;
@@ -15188,7 +15213,7 @@ function _islandStepOutcome(tool, args, result, isError) {
     resultNode,
     inputNodes,
     errorText: errorText || undefined,
-    connect: target ? { label: `Connect ${target.label}`, href: `/me/connections?source=${encodeURIComponent(target.sourceId)}` } : undefined,
+    connect: target ? { label: `Connect ${target.label}`, href: `/library?view=connections&sel=${encodeURIComponent("mcp_source:" + target.sourceId)}` } : undefined,
   };
 }
 

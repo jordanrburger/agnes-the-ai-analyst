@@ -323,7 +323,7 @@ public enum Vocabulary {
   public static let desktopSettingsHeading = "Desktop settings"
   public static let desktopSettingsLede = "Connect the desktop app to the Agnes CLI already configured on this Mac."
   public static let desktopCliLabel = "Agnes CLI"
-  public static let desktopCliPathHint = "Leave the path empty to search the standard shell locations automatically."
+  public static let desktopCliPathHint = "Leave the path empty to use the Agnes CLI that comes with the app, or the one found in the standard shell locations."
   public static let desktopCliPathPlaceholder = "Auto-detect Agnes CLI"
   public static let desktopCliChoose = "Choose…"
   public static let desktopCliCheckAgain = "Check again"
@@ -811,6 +811,39 @@ public enum Vocabulary {
   public static let channelsMayHavePosted = "Your message may have been posted. Check the team topic before you send it again."
   public static let channelsPossibleDuplicate = "A message with this text appeared after you sent. If it is yours, discard the draft."
   public static let channelsDiscardDraft = "Discard draft"
+  public static let desktopCliDamaged = "The Agnes CLI inside this app is missing or damaged. Download the Agnes app again from your Agnes instance."
+  public static let desktopCliForIntel = "This copy of the app is for Intel Macs. Download the Apple Silicon version of the Agnes app from your Agnes instance."
+  public static let desktopCliForAppleSilicon = "This copy of the app is for Apple Silicon Macs. Download the Intel version of the Agnes app from your Agnes instance."
+  public static let desktopCliOpenWithoutRosetta = "Open this app without Rosetta. It is the Apple Silicon version, and its CLI cannot run under Rosetta. In Finder, select the app, choose File, then Get Info, and clear Open using Rosetta."
+  public static let desktopInstanceAddressLabel = "Agnes address"
+  public static let desktopInstanceAddressPlaceholder = "agnes.example.com"
+  public static let desktopInstanceAddressLede = "Enter the address of your Agnes instance. Signing in opens your browser there."
+  public static let desktopInstanceAddressInvalid = "That is not an address the app can sign in to. Use the https address of your Agnes instance, for example agnes.example.com."
+  public static func desktopConnectNewTitle(instance: CustomStringConvertible) -> String {
+    "Connect to \(instance)?"
+  }
+  public static func desktopConnectNewBody(instance: CustomStringConvertible) -> String {
+    "The app will open your browser so you can sign in to \(instance). Continue only if you started this from your own Agnes instance."
+  }
+  public static func desktopConnectSignedOutTitle(instance: CustomStringConvertible) -> String {
+    "Sign in to \(instance)?"
+  }
+  public static func desktopConnectSignedOutBody(instance: CustomStringConvertible) -> String {
+    "You are signed out. The app will open your browser so you can sign in to \(instance)."
+  }
+  public static func desktopConnectSwitchTitle(instance: CustomStringConvertible) -> String {
+    "Switch to \(instance)?"
+  }
+  public static func desktopConnectSwitchBody(profile: CustomStringConvertible, account: CustomStringConvertible, current: CustomStringConvertible, instance: CustomStringConvertible) -> String {
+    "The Agnes CLI profile \(profile) is signed in as \(account) on \(current). Signing in to \(instance) switches the whole profile, so terminal commands that use it switch to \(instance) too. If you cancel or the sign-in fails, nothing changes."
+  }
+  public static func desktopConnectSwitchButton(instance: CustomStringConvertible) -> String {
+    "Sign in to \(instance)"
+  }
+  public static let desktopConnectChanged = "Your sign-in changed while this window was open. Check the details again."
+  public static let desktopConnectInvalid = "The app ignored a link it could not trust. An Agnes link must carry the https address of your instance."
+  public static let desktopConnectCliTooOld = "This Agnes CLI cannot tell which instance it is signed in to. Update the Agnes CLI, then open the link again."
+  public static let desktopConnectWaiting = "Waiting for you to finish signing in in your browser."
 
   /// Spec section 4: the registry a review reads on every addition.
   public static let exceptions: [VocabularyException] = [
@@ -820,7 +853,7 @@ public enum Vocabulary {
     VocabularyException(key: "desktop.settings_heading", text: "Desktop settings", rationale: "The screen's own heading needs an ellipsis-free key distinct from desktop.settings, whose trailing '…' belongs to the menu item that opens it, not to a page title."),
     VocabularyException(key: "desktop.settings_lede", text: "Connect the desktop app to the Agnes CLI already configured on this Mac.", rationale: "The Desktop settings screen's own subheading, no web counterpart."),
     VocabularyException(key: "desktop.cli_label", text: "Agnes CLI", rationale: "The CLI-path card's label on Desktop settings; no web counterpart."),
-    VocabularyException(key: "desktop.cli_path_hint", text: "Leave the path empty to search the standard shell locations automatically.", rationale: "Explains the executable-path field's auto-detect behavior; no web counterpart."),
+    VocabularyException(key: "desktop.cli_path_hint", text: "Leave the path empty to use the Agnes CLI that comes with the app, or the one found in the standard shell locations.", rationale: "Explains the executable-path field's default: the CLI bundled in the app, and for builds without one the standard shell locations; no web counterpart."),
     VocabularyException(key: "desktop.cli_path_placeholder", text: "Auto-detect Agnes CLI", rationale: "The executable-path field's placeholder text; no web counterpart."),
     VocabularyException(key: "desktop.cli_choose", text: "Choose…", rationale: "Opens the file picker for the CLI executable; no web counterpart."),
     VocabularyException(key: "desktop.cli_check_again", text: "Check again", rationale: "Re-runs the CLI verify pass; no web counterpart."),
@@ -1220,5 +1253,24 @@ public enum Vocabulary {
     VocabularyException(key: "channels.may_have_posted", text: "Your message may have been posted. Check the team topic before you send it again.", rationale: "The web posts over one HTTP request and learns the outcome; the desktop posts through a CLI process whose answer can be lost after the server stored the message, so it says the outcome is unknown instead of resending."),
     VocabularyException(key: "channels.possible_duplicate", text: "A message with this text appeared after you sent. If it is yours, discard the draft.", rationale: "The desktop cannot tell whether a lost CLI answer stored the message; the web learns it from its own request, so it never needs this."),
     VocabularyException(key: "channels.discard_draft", text: "Discard draft", rationale: "The desktop cannot tell whether a lost CLI answer stored the message; the web learns it from its own request, so it never needs this."),
+    VocabularyException(key: "desktop.cli_damaged", text: "The Agnes CLI inside this app is missing or damaged. Download the Agnes app again from your Agnes instance.", rationale: "The bundled CLI is part of the app bundle; the web has no counterpart."),
+    VocabularyException(key: "desktop.cli_for_intel", text: "This copy of the app is for Intel Macs. Download the Apple Silicon version of the Agnes app from your Agnes instance.", rationale: "Each download carries the CLI for one kind of Mac; the web has no counterpart."),
+    VocabularyException(key: "desktop.cli_for_apple_silicon", text: "This copy of the app is for Apple Silicon Macs. Download the Intel version of the Agnes app from your Agnes instance.", rationale: "Each download carries the CLI for one kind of Mac; the web has no counterpart."),
+    VocabularyException(key: "desktop.cli_open_without_rosetta", text: "Open this app without Rosetta. It is the Apple Silicon version, and its CLI cannot run under Rosetta. In Finder, select the app, choose File, then Get Info, and clear Open using Rosetta.", rationale: "An Apple Silicon download started under Rosetta; the web has no counterpart."),
+    VocabularyException(key: "desktop.instance_address_label", text: "Agnes address", rationale: "Signing in from the desktop app; the web signs in through its own pages."),
+    VocabularyException(key: "desktop.instance_address_placeholder", text: "agnes.example.com", rationale: "Signing in from the desktop app; the web signs in through its own pages."),
+    VocabularyException(key: "desktop.instance_address_lede", text: "Enter the address of your Agnes instance. Signing in opens your browser there.", rationale: "Signing in from the desktop app; the web signs in through its own pages."),
+    VocabularyException(key: "desktop.instance_address_invalid", text: "That is not an address the app can sign in to. Use the https address of your Agnes instance, for example agnes.example.com.", rationale: "Signing in from the desktop app; the web signs in through its own pages."),
+    VocabularyException(key: "desktop.connect_new_title", text: "Connect to {instance}?", rationale: "Opening the app from the Open in the Agnes app link on the web; the web has no counterpart."),
+    VocabularyException(key: "desktop.connect_new_body", text: "The app will open your browser so you can sign in to {instance}. Continue only if you started this from your own Agnes instance.", rationale: "Opening the app from the Open in the Agnes app link on the web; the web has no counterpart."),
+    VocabularyException(key: "desktop.connect_signed_out_title", text: "Sign in to {instance}?", rationale: "Opening the app from the Open in the Agnes app link on the web; the web has no counterpart."),
+    VocabularyException(key: "desktop.connect_signed_out_body", text: "You are signed out. The app will open your browser so you can sign in to {instance}.", rationale: "Opening the app from the Open in the Agnes app link on the web; the web has no counterpart."),
+    VocabularyException(key: "desktop.connect_switch_title", text: "Switch to {instance}?", rationale: "Opening the app from the Open in the Agnes app link on the web; the web has no counterpart."),
+    VocabularyException(key: "desktop.connect_switch_body", text: "The Agnes CLI profile {profile} is signed in as {account} on {current}. Signing in to {instance} switches the whole profile, so terminal commands that use it switch to {instance} too. If you cancel or the sign-in fails, nothing changes.", rationale: "Opening the app from the Open in the Agnes app link on the web; the web has no counterpart."),
+    VocabularyException(key: "desktop.connect_switch_button", text: "Sign in to {instance}", rationale: "Opening the app from the Open in the Agnes app link on the web; the web has no counterpart."),
+    VocabularyException(key: "desktop.connect_changed", text: "Your sign-in changed while this window was open. Check the details again.", rationale: "Opening the app from the Open in the Agnes app link on the web; the web has no counterpart."),
+    VocabularyException(key: "desktop.connect_invalid", text: "The app ignored a link it could not trust. An Agnes link must carry the https address of your instance.", rationale: "Opening the app from the Open in the Agnes app link on the web; the web has no counterpart."),
+    VocabularyException(key: "desktop.connect_cli_too_old", text: "This Agnes CLI cannot tell which instance it is signed in to. Update the Agnes CLI, then open the link again.", rationale: "Opening the app from the Open in the Agnes app link on the web; the web has no counterpart."),
+    VocabularyException(key: "desktop.connect_waiting", text: "Waiting for you to finish signing in in your browser.", rationale: "Opening the app from the Open in the Agnes app link on the web; the web has no counterpart."),
   ]
 }

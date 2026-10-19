@@ -11,6 +11,7 @@ from __future__ import annotations
 
 from src.models.access_policy_revisions import AccessPolicyRevision
 from src.models.admin_queue_notification_state import AdminQueueNotificationState
+from src.models.agent_notify_outbox import AgentNotifyOutbox
 from src.models.agent_credentials import AgentCredential
 from src.models.agent_execution_profiles import AgentExecutionProfile
 from src.models.agent_pauses import AgentPause
@@ -421,6 +422,7 @@ __all__ = [
     "Notification",
     "NotificationInboxSeen",
     "AdminQueueNotificationState",
+    "AgentNotifyOutbox",
     "OAuthAccessToken",
     "OAuthAuthCode",
     "OAuthClient",
