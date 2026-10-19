@@ -350,6 +350,18 @@ jobs:
           if-no-files-found: warn
           retention-days: 7
 
+      - name: Keep this shard's test report
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: ci-results-test-shard-${{ matrix.group }}
+          path: |
+            ${{ runner.temp }}/junit.xml
+            ${{ runner.temp }}/reruns.txt
+          if-no-files-found: ignore
+          retention-days: 30
+
       - name: Report the failing tests
         if: failure() && steps.tests.outcome == 'failure'
         run: python3 scripts/ci/annotate_test_failures.py "$RUNNER_TEMP/junit.xml" --shard "$SHARD"
@@ -464,6 +476,18 @@ jobs:
           path: ${{ runner.temp }}/feature-trace.json
           if-no-files-found: warn
           retention-days: 7
+
+      - name: Keep this shard's test report
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: ci-results-test-pg-${{ matrix.group }}
+          path: |
+            ${{ runner.temp }}/junit.xml
+            ${{ runner.temp }}/reruns.txt
+          if-no-files-found: ignore
+          retention-days: 30
 
       - name: Report the failing tests
         if: failure() && steps.tests.outcome == 'failure'
