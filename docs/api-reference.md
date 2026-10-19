@@ -4108,6 +4108,27 @@ of the feature: `docs/CONFIGURATION.md` → *Voice calls to agents*.
 - /api/admin/voice-secrets
 - /api/admin/voice-secrets/{name}
 
+### `/api/admin/push-secrets` - Apple push signing keys
+
+Admin-only, write-only vault for the APNs signing key (.p8, an EC P-256 PEM)
+of each environment, stored as `system_secrets` rows
+`push/apns/<environment>/signing_key`. `<environment>` is `sandbox`
+(development builds) or `production` (App Store and TestFlight builds).
+`GET` returns `{"secrets": [{environment, has_value}]}` (never a value); `PUT
+{environment}` with `{"value": "<PEM>"}` stores or rotates it and answers
+`{environment, has_value}` (400 `unknown_push_environment`, 400 for an empty
+value, 400 `invalid_signing_key` when the value is not an EC P-256 private key,
+409 `vault_key_not_configured` without `AGNES_VAULT_KEY`); `DELETE
+{environment}` clears it (204). Read on every send, so a write applies to the
+next alert without a restart. The team ID, topic and key IDs are settings in the
+`push.apns` section of `/admin/server-config`. CLI: `agnes admin push-secret
+status|set|clear` (the key comes from a hidden prompt or `--value-stdin`).
+Audit actions `push.secret.set|clear|read`, params always empty. Deliberately
+not MCP-exposed.
+
+- /api/admin/push-secrets
+- /api/admin/push-secrets/{environment}
+
 ### `/api/admin/sso` — External SSO login (runtime-configured OIDC: Entra ID, Okta, generic)
 
 Singleton runtime config for the optional external-identity login (`sso`
@@ -8172,6 +8193,40 @@ surface in this release; the page is `/me/profile`.
 - /api/me/phone-calls
 - /api/me/phone-calls/{call_id}/report
 - /api/me/phone-pin
+
+### `/api/v1/me/push-devices` - iPhone push registrations
+
+The iPhones that receive a person's push notifications (an answer is ready, an approval or a
+question is waiting). Postgres-only (`501 requires_postgres_backend` on
+DuckDB); errors are `{"error": ...}`.
+
+`PUT /api/v1/me/push-devices` with `{"device_token": "<hex, 64 to 200
+characters, an even number>", "environment": "sandbox" | "production"}` → `200 {id}`. Needs the
+signed-in person's own personal access token: a browser session, an agent PAT,
+the scheduler token and a chat-session credential answer `403 user_pat_required`.
+The caller and the registering token are taken from the credential, the bundle ID
+(topic) from the `push.apns.topic` setting. Registering the same token again
+returns the same `id`; a token already bound to another account is rebound to the
+caller and the earlier account stops receiving its alerts. `409
+push_device_limit` (`push.max_devices_per_user`, default 10 active per person),
+`429 push_registration_rate_limited` (`push.registrations_per_hour`, default 30),
+`503 push_not_enabled` (`push.apns.enabled` is off). Revoking the registering
+token, by its owner or an admin, disables its devices at once.
+
+`GET /api/v1/me/push-devices` → `200 {devices: [{id, environment, topic,
+created_at, last_seen_at}]}`, the caller's active devices; never a device token.
+
+`DELETE /api/v1/me/push-devices/{device_id}` → `204`; another person's device
+answers `404 push_device_not_found`.
+
+An alert carries the agent's name and one of "Answered", "Needs your approval",
+"Needs your answer", plus `session_id`, `kind`, `registration_id` and `registration_generation` for the app;
+never message content. Audit actions `push.device.register` (environment, whether
+it rebound, binding generation) and `push.device.remove`. CLI: `agnes push-devices
+list|remove`. Deliberately not MCP-exposed.
+
+- /api/v1/me/push-devices
+- /api/v1/me/push-devices/{device_id}
 
 ### `/api/me/preferences/language` — Preferred language
 

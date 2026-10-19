@@ -11,6 +11,7 @@ def _auth(token):
 def bq(seeded_app_both, monkeypatch, state_backend):
     from app.instance_config import reset_cache
 
+    monkeypatch.setattr("google.auth.compute_engine._metadata.is_on_gce", lambda request: False)
     fake_cfg = {"data_source": {"type": "bigquery", "bigquery": {"project": "my-test-project", "location": "us"}}}
     monkeypatch.setattr("app.instance_config.load_instance_config", lambda: fake_cfg, raising=False)
     reset_cache()

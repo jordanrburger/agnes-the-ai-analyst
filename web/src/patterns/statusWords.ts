@@ -87,3 +87,21 @@ export function runStatus(
 }
 
 export const isMutedTone = (tone: StatusTone): boolean => tone === 'nothing-new'
+
+export type SignInState = 'connected' | 'needed' | 'expired'
+
+export const SIGN_IN_WORDS: Record<SignInState, string> = {
+  connected: 'Connected',
+  needed: 'Sign in needed',
+  expired: 'Sign-in expired',
+}
+
+export function signInStatus(state: SignInState): {
+  label: string
+  color: 'green-inverse' | 'amber-inverse'
+} {
+  return {
+    label: SIGN_IN_WORDS[state],
+    color: state === 'connected' ? 'green-inverse' : 'amber-inverse',
+  }
+}

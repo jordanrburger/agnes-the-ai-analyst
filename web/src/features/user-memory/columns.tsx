@@ -25,6 +25,7 @@ function SourceCell({ row }: { row: MemoryRow }) {
   return (
     <div className="tw:flex tw:flex-col tw:gap-1 tw:text-xs tw:text-muted-foreground">
       {iso && <Timestamp value={iso} />}
+      {row.added_automatically && <span>Saved automatically</span>}
       {row.source_session_id && (
         <AppLink href={'/chat?session=' + encodeURIComponent(row.source_session_id)}>
           From a conversation

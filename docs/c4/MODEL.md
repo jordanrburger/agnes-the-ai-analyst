@@ -43,6 +43,7 @@ Source-available, self-hosted AI harness: governed data access, agent profiles w
   - → `slack` Slack — Socket Mode connection; threaded replies and digests
   - → `telegram` Telegram — Notifications and verification codes
   - → `twilio` Twilio — Enrolment calls
+  - → `apns` Apple Push Notification service — Push notifications to the iPhone app
   - → `smtpRelay` SMTP relay — Sends email
   - → `webhookReceivers` Webhook receivers — Signed webhook deliveries and conversation export
   - → `supportTracker` Support tracker — Mirrors problem reports
@@ -304,6 +305,7 @@ instance.yaml (the static file plus the admin-writable overlay, re-read when its
   - ← `apiVaultSecrets` Vault secret endpoints — Fernet-encrypted system_secrets [in-process]
   - ← `apiProductEvents` Product events — The switch, the settings and the receiver's vault secrets [in-process]
   - ← `apiIssues` Issue reports and support mirror — Support intake and push secrets [in-process]
+  - ← `apiPushDevices` Push devices and notification queue — push.apns settings and the push_notifications switch [in-process]
   - ← `apiNotify` Notifications and operator mirrors — Support intake URL, secret and cutover settings [in-process]
   - ← `apiWalletApi` Agent wallet API — Wallet signing key and RPC URL [in-process]
   - ← `apiSharepointAccess` SharePoint read scope — Reads sharepoint.read_model on every call [in-process]
@@ -1607,6 +1609,20 @@ Report-a-problem REST with attachments, mirrored to an external tracker, the inb
   - ← `cliSupport` Status, diagnostics and issues — Issue reports [HTTPS]
   - ← `spaPersonal` Personal pages — Issue reports [HTTPS]
 
+##### Push devices and notification queue — `apiPushDevices`
+
+*Component · FastAPI*
+
+PUT/GET/DELETE /api/v1/me/push-devices, where the iPhone app registers its APNs device token with the signed-in person's own PAT (agent PATs, sessions and sandbox credentials are refused). The token is bound to the registering PAT and a binding generation, so a token that moves to another account strands the alerts queued for the old one, and revoking the PAT disables its devices; per-person caps and a registration rate limit. The APNs signing keys per environment are write-only vault rows set through /api/admin/push-secrets. enqueue writes one push_deliveries ledger row per device (unique per event and device, so a repeat never sends twice) and queues a push-deliver job after a short grace; with push.apns off, or no key for the device's environment, nothing is queued. Postgres-only.
+
+- Uses:
+  - → `appState` App state — Device bindings, delivery ledger and signing keys in the vault [SQL]
+  - → `apiConfig` Runtime configuration, switches and secrets — push.apns settings and the push_notifications switch [in-process]
+  - → `coordination` Coordination backend — Pending-card markers and the registration rate limit [Redis]
+  - → `wkPush` Push delivery — Queues a push-deliver job per device [job queue]
+- Used by:
+  - ← `apiNotify` Notifications and operator mirrors — enqueue_push entry point for push notifications [in-process]
+
 ##### Notifications and operator mirrors — `apiNotify`
 
 *Component · Python*
@@ -1614,6 +1630,7 @@ Report-a-problem REST with attachments, mirrored to an external tracker, the inb
 publish_notification stores an inbox row and publishes on notify:{user}, which the gateway's notifications WebSocket relays; the same component posts sync failures and issue reports to operator webhooks and mirrors reports to the external support tracker. Best-effort: a failed delivery never breaks the action that caused it.
 
 - Uses:
+  - → `apiPushDevices` Push devices and notification queue — enqueue_push entry point for push notifications [in-process]
   - → `coordination` Coordination backend — Publishes notify:{user} [Redis]
   - → `webhookReceivers` Webhook receivers — Sync-failure and issue-report posts to operator webhooks [HTTPS]
   - → `supportTracker` Support tracker — Files reports and comments with a shared secret [HTTPS]
@@ -1629,6 +1646,7 @@ publish_notification stores an inbox row and publishes on notify:{user}, which t
   - ← `apiIssues` Issue reports and support mirror — Mirrors reports and comments to the tracker [in-process]
   - ← `apiWalletPayments` Agent wallet payments — Owner notices [in-process]
   - ← `apiVoice` Voice calls — Call presence notifications [in-process]
+  - ← `gwChatManager` ChatManager — Queues a push notification when an answer completes or an approval or question is left unanswered [in-process]
   - ← `gwAgentRuns` Agent runs — Notifies the owner when a run needs attention [in-process]
   - ← `wkRuntime` Job runtime — admin-queue-notifications and sharepoint-crawl-watch [in-process]
   - ← `wkProductJobs` Agent, support, voice and wallet jobs — Retries undelivered support reports and comments [in-process]
@@ -1851,7 +1869,8 @@ Owns every live chat and agent session on its replica: create, spawn through a s
   - → `gwSlackBot` Slack bot — Streams a Slack-started turn back through SlackSinkBridge [in-process]
   - → `apiBroker` Secret broker — Checks the token budget; mints kai-agent engine session tokens [in-process]
   - → `appState` App state — chat_sessions, chat_messages, participants and user_workdirs [SQL]
-  - → `coordination` Coordination backend — Per-user session status pub/sub [Redis]
+  - → `coordination` Coordination backend — Per-user session status pub/sub; push presence for the person's open chat [Redis]
+  - → `apiNotify` Notifications and operator mirrors — Queues a push notification when an answer completes or an approval or question is left unanswered [in-process]
   - → `anthropic` Anthropic API — Auto-title, called directly and not through the broker [HTTPS]
   - → `vertex` Google Vertex AI — Auto-title when the chat provider is Vertex [HTTPS]
   - → `gwArtifactChat` Ask Agnes in artifacts — Enforces artifact bindings and attaches approval previews to artifact writes [in-process]
@@ -2130,6 +2149,7 @@ Durable jobs: lane slots claim with claim_next (FOR UPDATE SKIP LOCKED, a fresh 
   - → `coordination` Coordination backend — Per-job leases such as artifacts-refresh [Redis]
   - → `wkProductJobs` Agent, support, voice and wallet jobs — agent_run, agent-job-sweep, support-sync, voice and wallet jobs [in-process]
   - → `wkDeliveries` Outbound deliveries — Webhook, artifact watch, mention, expiry and agent-job-deliveries jobs [in-process]
+  - → `wkPush` Push delivery — push-deliver jobs [in-process]
   - → `wkProductEventsJobs` Product-event jobs — product-events flush, prune and backfill jobs [in-process]
   - → `wkPersonalAgent` Personal artifact agent — personal-agent-provision, -sweep, -wake, -digest and -deliver jobs [in-process]
   - → `wkSessionAnalysis` Session facet analysis — session-facets, session-topics, session-taxonomy-name, session-failure-issues, conversation-export and client-session projection [in-process]
@@ -2216,6 +2236,20 @@ One SSRF-hardened, HMAC-signed webhook transport (resolve and pin before every s
   - ← `wkRuntime` Job runtime — Webhook, artifact watch, mention, expiry and agent-job-deliveries jobs [in-process]
   - ← `wkPersonalAgent` Personal artifact agent — Slack and Telegram sends of high-importance messages [in-process]
   - ← `wkArtifactsJobs` Artifacts maintenance jobs — Pinned-IP transport for the telemetry export [in-process]
+
+##### Push delivery — `wkPush`
+
+*Component · Python, HTTPS*
+
+The push-deliver job: one APNs push notification per ledger row. At send time it reloads the device, the registering PAT, the user and the person's access to the session, then drops the alert if the binding generation changed, the PAT was revoked or expired, the card was answered or its deadline passed, or the person has the chat open on a screen that can answer it. Answer alerts to one device and session within 30 seconds coalesce. One HTTP/2 connection pool per environment signs ES256 provider tokens with the key from the vault (cached for 50 minutes). An unregistered response disables the binding only when newer than its registration; a rate limit or a server error is deferred without spending a job attempt. The claim, the 15-second-capped HTTP call and the settle run in one transaction that holds the device row lock, so a rebind waits for the send and a send never reaches a rebound binding; each claim writes a new claim token and only the holder's settle takes effect; a delivery claimed by a worker that then died is taken over after the job lease, and the push-maintenance job (every 5 minutes) queues a job for any delivery left without one and prunes ledger rows after 30 days.
+
+- Uses:
+  - → `apns` Apple Push Notification service — One push request per device, signed with an ES256 provider token [HTTPS]
+  - → `appState` App state — Devices, delivery ledger, PATs, sessions and the signing keys in the vault [SQL]
+  - → `coordination` Coordination backend — Reads presence and pending-card markers [Redis]
+- Used by:
+  - ← `apiPushDevices` Push devices and notification queue — Queues a push-deliver job per device [job queue]
+  - ← `wkRuntime` Job runtime — push-deliver jobs [in-process]
 
 ##### Product-event jobs — `wkProductEventsJobs`
 
@@ -2849,13 +2883,14 @@ Leases, pub/sub, streams, TTL keys and counters behind one contract with Redis a
   - ← `apiVaultSecrets` Vault secret endpoints — Publishes slack-secrets-changed [Redis]
   - ← `apiOnboarding` Onboarding and self-service API — CLI login state [Redis]
   - ← `apiUsage` Usage and sessions admin API — One-shot chat tail tickets [Redis]
+  - ← `apiPushDevices` Push devices and notification queue — Pending-card markers and the registration rate limit [Redis]
   - ← `apiNotify` Notifications and operator mirrors — Publishes notify:{user} [Redis]
   - ← `apiWalletPayments` Agent wallet payments — Manifest refetch claims [Redis]
   - ← `apiVoice` Voice calls — Stop requests and call presence [Redis]
   - ← `apiSharepointAccess` SharePoint read scope — Clears every replica's readable-ACL-Set cache on sp-readability-invalidate [Redis]
   - ← `gwChatApi` Chat API — Join tickets; replay and inbound streams [Redis]
   - ← `gwAgentSessions` Agent sessions API — Per-session turn lease [Redis]
-  - ← `gwChatManager` ChatManager — Per-user session status pub/sub [Redis]
+  - ← `gwChatManager` ChatManager — Per-user session status pub/sub; push presence for the person's open chat [Redis]
   - ← `gwRouting` Routing lease — Acquires, renews, reads and releases the chat:{id} lease [Redis]
   - ← `gwReplay` Replay and inbound streams — chat-out:{id} and chat-in:{id} streams [Redis]
   - ← `gwNotifications` Notifications WebSocket — Subscribes to notify:{user} [Redis]
@@ -2864,6 +2899,7 @@ Leases, pub/sub, streams, TTL keys and counters behind one contract with Redis a
   - ← `gwSlackBot` Slack bot — Stores and atomically claims Slack binding codes [Redis]
   - ← `gwVoice` Voice call endpoints — Voice tickets and call leases [Redis]
   - ← `wkRuntime` Job runtime — Per-job leases such as artifacts-refresh [Redis]
+  - ← `wkPush` Push delivery — Reads presence and pending-card markers [Redis]
   - ← `wkSpPermissions` SharePoint permission store — Publishes sp-readability-invalidate after a walk or membership refresh; holds the per-connection users-refresh lease [Redis]
   - ← `wkSpFreshness` SharePoint freshness — Publishes sp-readability-invalidate after a permission delta, refresh or reconcile [Redis]
   - ← `wkArtifactsJobs` Artifacts maintenance jobs — artifacts-reconcile lease [Redis]
@@ -2943,6 +2979,7 @@ Users, groups, grants, table_registry, jobs, chat, knowledge, semantic models, a
   - ← `apiLlmObservability` LLM observability and cost — llm_calls ledger [SQL]
   - ← `apiProductEvents` Product events — Product events outbox, delivery state and MCP client names [SQL]
   - ← `apiIssues` Issue reports and support mirror — issue_reports and comments [SQL]
+  - ← `apiPushDevices` Push devices and notification queue — Device bindings, delivery ledger and signing keys in the vault [SQL]
   - ← `apiNotify` Notifications and operator mirrors — Inbox rows and delivery markers [SQL]
   - ← `apiWalletApi` Agent wallet API — Wallet and finance tables [SQL]
   - ← `apiWalletPayments` Agent wallet payments — Wallets, mandates, purchases and notices; the operating key [SQL]
@@ -2961,6 +2998,7 @@ Users, groups, grants, table_registry, jobs, chat, knowledge, semantic models, a
   - ← `gwSlackBot` Slack bot — Slack binding codes and audit rows [SQL]
   - ← `gwVoice` Voice call endpoints — voice_calls rows [SQL]
   - ← `wkRuntime` Job runtime — claim_next, heartbeat, complete and fail on jobs; LISTEN agnes_jobs wakeup [SQL]
+  - ← `wkPush` Push delivery — Devices, delivery ledger, PATs, sessions and the signing keys in the vault [SQL]
   - ← `wkProductJobs` Agent, support, voice and wallet jobs — agent_job_protocol, agent_runs, the agent notify outbox, agent tasks and questions, wallet and voice call rows [SQL]
   - ← `wkPersonalAgent` Personal artifact agent — personal_agents, batches, intents, outbox, digest items, digests, the disposition log, missed reports, notes, rules, the spend ledger and mention and share notices [SQL]
   - ← `wkDeliveries` Outbound deliveries — Delivery outbox, watch channels and agent webhooks [SQL]
@@ -3445,6 +3483,7 @@ The second agent client the CLI converges: config.toml with Agnes's MCP entry an
 - **Slack** — `slack`: Events over HTTP or Socket Mode, threaded replies and artifact watch digests. Linked to: `agnes`, `gwSlackBot`, `wkDeliveries`, `wkProductJobs`.
 - **Telegram** — `telegram`: Bot API: verification codes, notifications and watch digests. Linked to: `agnes`, `telegramBot`, `wkDeliveries`.
 - **Twilio** — `twilio`: Phone calls: signed webhooks and media streams in, enrolment calls out. Linked to: `agnes`, `apiVoice`, `gwVoice`.
+- **Apple Push Notification service** — `apns`: Delivers push notifications to the Agnes iPhone app: a fixed line and the agent's name, never message content. Linked to: `agnes`, `wkPush`.
 - **SMTP relay** — `smtpRelay`: Magic links, invites and mention, expiry and grant emails. Linked to: `agnes`, `apiArtifactsSharing`, `apiAuthProviders`, `apiWalletPayments`, `wkDeliveries`.
 - **Webhook receivers** — `webhookReceivers`: Owner-registered agent and artifact webhooks, operator chat webhooks and the conversation-export endpoint. Linked to: `agnes`, `apiArtifactsSharing`, `apiNotify`, `wkDeliveries`, `wkSessionAnalysis`.
 - **Support tracker** — `supportTracker`: External issue tracker that receives mirrored problem reports and pushes status changes back. Linked to: `agnes`, `apiIssues`, `apiNotify`.

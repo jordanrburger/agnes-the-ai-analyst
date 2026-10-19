@@ -762,6 +762,23 @@ CATALOG: dict[str, AuditEvent] = {
         "A voice-call secret (Gemini API key or Twilio credential) was cleared from the vault.",
     ),
     "voice.secret.read": AuditEvent("voice.secret.read", "read", "The voice-call secrets' presence status was read."),
+    "push.secret.set": AuditEvent(
+        "push.secret.set", "mutation", "An APNs signing key for push notifications was set/rotated in the vault."
+    ),
+    "push.secret.clear": AuditEvent(
+        "push.secret.clear", "mutation", "An APNs signing key for push notifications was cleared from the vault."
+    ),
+    "push.secret.read": AuditEvent(
+        "push.secret.read", "read", "The presence status of the APNs signing keys was read."
+    ),
+    "push.device.register": AuditEvent(
+        "push.device.register",
+        "mutation",
+        "A user registered an iPhone for push notifications, or a device token moved to a different account.",
+    ),
+    "push.device.remove": AuditEvent(
+        "push.device.remove", "mutation", "A user removed one of their push notification devices."
+    ),
     "phone.enrolment.start": AuditEvent(
         "phone.enrolment.start",
         "mutation",
