@@ -54210,6 +54210,8 @@ export interface components {
              * Format: date-time
              */
             last_seen_at: string;
+            /** Registration Generation */
+            registration_generation: number;
             /** Topic */
             topic: string;
         };
@@ -54228,6 +54230,8 @@ export interface components {
         PushDeviceRegistered: {
             /** Id */
             id: string;
+            /** Registration Generation */
+            registration_generation: number;
         };
         /** PushDeviceRegistration */
         PushDeviceRegistration: {
@@ -122116,7 +122120,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description push_not_enabled */
+            /** @description push_not_enabled: push is off or not set up for the requested environment */
             503: {
                 headers: {
                     [name: string]: unknown;

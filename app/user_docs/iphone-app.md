@@ -19,8 +19,15 @@ when you are away from your computer. It does a few things well:
   them with a tap;
 - stops an answer that is still running.
 
-Everything else - your Library, artifacts, team channels, notifications and
+Everything else - your Library, artifacts, team channels, your Inbox and
 settings - stays on the web. The app needs iOS 17 or later.
+
+## Installing the app
+
+The app is distributed through TestFlight. Ask the person who runs this
+instance for an invitation or a public TestFlight link, open it on your
+iPhone, install Apple's TestFlight app if you do not have it, and install
+{{ brand }} from there. New builds arrive through TestFlight the same way.
 
 ## Signing in
 
@@ -36,6 +43,20 @@ Approving creates a personal access token named *Agnes iPhone*, valid for 90
 days, and keeps it in the iPhone's keychain, on this device only. When it
 expires, or when the server no longer accepts it, the app returns to the
 sign-in screen and asks you to sign in again.
+
+## Notifications
+
+After your first sign-in the app explains what notifications are for and then
+asks iOS for permission. Allow them to be told when an agent answers or needs
+your approval or answer, even when the app is closed. If you refuse, the app
+works the same, you just do not get notifications; you can change your mind
+later in the iPhone's Settings, under the app's notifications.
+
+Tapping a notification opens that conversation or topic. While you are looking
+at the same conversation the app does not show a banner for it. Notifications
+only arrive from an instance whose administrator has set them up; see
+[Push notifications on your iPhone](/documentation/push-notifications). When
+you sign out, the app stops receiving them and clears the ones on screen.
 
 ## Talking to an agent
 

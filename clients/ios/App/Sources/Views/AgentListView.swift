@@ -65,6 +65,14 @@ struct AgentListView: View {
     @Bindable var app = app
     NavigationStack(path: $app.path) {
       List {
+        if let notice = app.notice {
+          Section {
+            Text(notice)
+              .foregroundStyle(Paper.infoInk)
+              .font(.callout)
+              .onTapGesture { app.dismissNotice() }
+          }
+        }
         if let error = model.error {
           Section {
             Text(error)
@@ -124,6 +132,10 @@ struct AgentListView: View {
       }
     }
     .tint(Paper.action)
+    .sheet(isPresented: .constant(app.push.explainerVisible)) {
+      PushExplainerView()
+        .interactiveDismissDisabled()
+    }
     .onChange(of: app.path) { _, path in
       if path.isEmpty { Task { await reload() } }
     }
@@ -168,5 +180,46 @@ struct AgentRowView: View {
     .padding(.vertical, 4)
     .accessibilityElement(children: .combine)
     .accessibilityValue(row.hasUnread ? PhoneText.unread : "")
+  }
+}
+
+struct PushExplainerView: View {
+  @Environment(AppModel.self) private var app
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 20) {
+      Image(systemName: "bell.badge")
+        .font(.largeTitle)
+        .foregroundStyle(Paper.action)
+        .accessibilityHidden(true)
+      Text(PhoneText.pushExplainerTitle)
+        .font(.title2.weight(.semibold))
+        .foregroundStyle(Paper.text)
+        .accessibilityAddTraits(.isHeader)
+      Text(PhoneText.pushExplainerBody)
+        .font(.body)
+        .foregroundStyle(Paper.textSecondary)
+      Spacer(minLength: 0)
+      Button {
+        Task { await app.push.answerExplainer(allow: true) }
+      } label: {
+        Text(PhoneText.pushExplainerAllow)
+          .font(.headline)
+          .frame(maxWidth: .infinity)
+          .padding(.vertical, 6)
+      }
+      .buttonStyle(.borderedProminent)
+      .tint(Paper.actionFill)
+      .foregroundStyle(Paper.actionInk)
+      Button(PhoneText.pushExplainerLater) {
+        Task { await app.push.answerExplainer(allow: false) }
+      }
+      .frame(maxWidth: .infinity)
+      .foregroundStyle(Paper.textSecondary)
+    }
+    .padding(24)
+    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+    .background(Paper.canvas.ignoresSafeArea())
+    .presentationDetents([.medium])
   }
 }
