@@ -17,6 +17,7 @@ from sqlalchemy.engine import Engine
 
 # Mirrors ``src.repositories.session_processor_state._MTIME_SKEW_WINDOW``.
 _MTIME_SKEW_WINDOW = timedelta(milliseconds=50)
+_SETTLE_MIN_AGE = timedelta(seconds=1)
 
 # Mirrors ``src.repositories.session_processor_state._VERSIONED_HASH_RE`` —
 # a declared processor version is recorded inside the stored file_hash as
@@ -239,6 +240,7 @@ class SessionProcessorStatePgRepository:
         results: list[tuple[str, Path]] = []
         if not session_dir.exists():
             return results
+        scan_started_at = datetime.now(UTC)
 
         known: dict[str, tuple[datetime | None, str]] = {}
         with self._engine.connect() as conn:
@@ -289,7 +291,7 @@ class SessionProcessorStatePgRepository:
                     try:
                         if _md5_file(jsonl_file) != stored_content_hash:
                             results.append((username, jsonl_file))
-                        else:
+                        elif scan_started_at - mtime >= _SETTLE_MIN_AGE:
                             settled.append((key, stored_hash, _settled_processed_at(mtime)))
                     except OSError:
                         results.append((username, jsonl_file))

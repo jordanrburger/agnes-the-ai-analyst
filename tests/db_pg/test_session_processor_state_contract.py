@@ -337,7 +337,7 @@ class TestScanUnprocessedFor:
         found = repos["repo"].scan_unprocessed_for("verification", sess)
         assert [(u, f.name) for u, f in found] == [("alice", "a.jsonl")]
 
-    def test_within_skew_window_with_matching_hash_is_skipped(self, repos, tmp_path, monkeypatch):
+    def test_within_skew_window_with_matching_hash_is_skipped(self, repos, tmp_path):
         """The window must not turn every near-mtime file into churn: when the
         stored hash still matches the content there is nothing to reprocess."""
         sess = tmp_path / "sessions"
@@ -352,17 +352,30 @@ class TestScanUnprocessedFor:
         pa = _processed_at_utc(repos, "verification", "alice/a.jsonl")
         _set_mtime(p, pa - timedelta(milliseconds=10))
         assert repos["repo"].scan_unprocessed_for("verification", sess) == []
+        assert _processed_at_utc(repos, "verification", "alice/a.jsonl") == pa
 
-        settled = _processed_at_utc(repos, "verification", "alice/a.jsonl")
-        assert settled - datetime.fromtimestamp(p.stat().st_mtime, tz=UTC) > timedelta(milliseconds=50)
-        import src.repositories.session_processor_state as duck_mod
-        import src.repositories.session_processor_state_pg as pg_mod
-
-        for mod in (duck_mod, pg_mod):
-            monkeypatch.setattr(mod, "_md5_file", lambda _p: pytest.fail("a settled file was hashed again"))
+    def test_an_old_file_verified_inside_the_window_is_settled_once(self, repos, tmp_path):
+        sess = tmp_path / "sessions"
+        p = _write_session(sess, "alice", "a.jsonl", '{"x":1}\n')
+        read_at = datetime.now(UTC) - timedelta(seconds=5)
+        repos["repo"].mark_processed(
+            processor_name="verification",
+            session_file="alice/a.jsonl",
+            username="alice",
+            items_count=1,
+            file_hash=_md5(p),
+            read_at=read_at,
+        )
+        mtime = read_at - timedelta(milliseconds=10)
+        _set_mtime(p, mtime)
         assert repos["repo"].scan_unprocessed_for("verification", sess) == []
+        settled = _processed_at_utc(repos, "verification", "alice/a.jsonl")
+        assert settled - mtime > timedelta(milliseconds=50)
 
         p.write_text('{"x":1}\n{"x":2}\n')
+        _set_mtime(p, mtime)
+        assert repos["repo"].scan_unprocessed_for("verification", sess) == []
+
         _set_mtime(p, settled + timedelta(seconds=1))
         found = repos["repo"].scan_unprocessed_for("verification", sess)
         assert [(u, f.name) for u, f in found] == [("alice", "a.jsonl")]

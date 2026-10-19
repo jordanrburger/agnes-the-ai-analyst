@@ -21,6 +21,7 @@ import duckdb
 # filesystems/VM clocks.  Treat mtimes within this window of ``processed_at``
 # as ambiguous and verify with the stored file hash before discarding.
 _MTIME_SKEW_WINDOW = timedelta(milliseconds=50)
+_SETTLE_MIN_AGE = timedelta(seconds=1)
 
 # A processor that declares a ``version`` gets it recorded inside the stored
 # file_hash as ``v<version>:<md5>`` (no schema change — the DuckDB app-state
@@ -250,6 +251,7 @@ class SessionProcessorStateRepository:
         results: list[tuple[str, Path]] = []
         if not session_dir.exists():
             return results
+        scan_started_at = datetime.now(UTC).replace(tzinfo=None)
 
         known: dict[str, tuple[datetime | None, str]] = {}
         rows = self.conn.execute(
@@ -316,7 +318,7 @@ class SessionProcessorStateRepository:
                     try:
                         if _md5_file(jsonl_file) != stored_content_hash:
                             results.append((username, jsonl_file))
-                        else:
+                        elif scan_started_at - mtime >= _SETTLE_MIN_AGE:
                             settled_at = _settled_processed_at(mtime)
                             settled.append((settled_at, processor_name, key, stored_hash))
                     except OSError:
