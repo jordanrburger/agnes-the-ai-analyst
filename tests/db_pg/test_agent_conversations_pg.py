@@ -777,15 +777,24 @@ def test_a_post_and_its_slack_notification_commit_or_fail_together(world, autono
 
 
 def test_a_source_cannot_turn_into_a_link_or_markup(world, autonomous_on):
-    posted = _unattended_post(
-        _producer_session(world.agent_id),
-        sources=["[click](https://evil.example/x) <b>hi</b>\n- **injected** `code`"],
-    )
+    from markdown_it import MarkdownIt
 
-    listing = _thread_texts(posted.session_id)[0].split("**Sources**\n", 1)[1]
-    assert "\n" not in listing
-    for ch in "[]()<>*`":
-        assert ch not in listing.replace("\\" + ch, "")
+    hostile = [
+        "[click](https://evil.example/x) <b>hi</b>",
+        "- **injected** `code`",
+        "https://evil.example/bare",
+        "www.evil.example/bare",
+        "someone@evil.example",
+    ]
+    posted = _unattended_post(_producer_session(world.agent_id), sources=hostile)
+
+    body = _thread_texts(posted.session_id)[0]
+    listing = body.split("**Sources**\n", 1)[1]
+    rendered = MarkdownIt("commonmark", {"html": True, "linkify": True}).enable("linkify").render(listing)
+    assert "<a " not in rendered and "<b>" not in rendered and "<strong>" not in rendered and "<code>" not in rendered
+    assert rendered.count("<li>") == len(hostile)
+    for needle in ("click", "evil.example/bare", "injected", "someone@evil.example"):
+        assert needle in rendered
 
 
 def test_no_slack_notification_while_the_switch_is_off(world, topics_on):
