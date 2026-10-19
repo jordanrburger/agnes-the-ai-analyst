@@ -1,6 +1,4 @@
 #!/usr/bin/env python3
-"""Build the coverage test-selection map from a combined coverage data file recorded with --cov-context=test."""
-
 from __future__ import annotations
 
 import argparse
@@ -109,7 +107,9 @@ def load_map(path: Path) -> dict:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(
+        description="Build the coverage test-selection map from a combined coverage data file recorded with --cov-context=test."
+    )
     parser.add_argument("--data", type=Path, required=True, help="Combined coverage data file.")
     parser.add_argument("--out", type=Path, required=True, help="Where to write the gzipped JSON map.")
     parser.add_argument("--root", type=Path, default=Path(), help="Checkout the coverage run measured.")

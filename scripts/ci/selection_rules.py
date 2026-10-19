@@ -1,5 +1,3 @@
-"""Declarative test-selection rules from selection_rules.json: full-suite triggers, path rules, route URL tokens."""
-
 from __future__ import annotations
 
 import ast

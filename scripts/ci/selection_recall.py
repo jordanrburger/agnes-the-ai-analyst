@@ -1,6 +1,4 @@
 #!/usr/bin/env python3
-"""Replay a dataset of faulty and typical changes through coverage_select and print recall and selection size."""
-
 from __future__ import annotations
 
 import argparse
@@ -18,7 +16,7 @@ from typing import Any
 REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO))
 
-from scripts.ci.coverage_map import load_map
+from scripts.ci.coverage_map import load_map, test_id
 from scripts.ci.coverage_select import Repo, Selector, estimate_seconds, read_durations
 from scripts.ci.selection_rules import load_rules
 
@@ -54,11 +52,20 @@ def select_in(worktree: Path, base: str, head: str) -> dict[str, Any]:
         share = estimate_seconds(selection, durations) / total if total else 0.0
     return {
         "scope": "full" if selection.full else "targeted",
-        "files": sorted(selection.files | {t.split("::", 1)[0] for t in selection.tests}),
+        "files": sorted(selection.files),
+        "tests": sorted(selection.tests),
         "share": share,
         "reason": "; ".join(selection.full),
         "rules": selection.rules,
     }
+
+
+def caught_nodes(failing_nodes: set[str], outcome: dict[str, Any]) -> set[str]:
+    if outcome["scope"] == "full":
+        return set(failing_nodes)
+    files = set(outcome["files"])
+    tests = set(outcome["tests"])
+    return {node for node in failing_nodes if node.split("::", 1)[0] in files or test_id(node) in tests}
 
 
 def init_worker(slots: Any, map_path: str | None) -> None:
@@ -112,7 +119,9 @@ def size_line(label: str, rows: list[dict[str, Any]]) -> str:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(
+        description="Replay a dataset of faulty and typical changes through coverage_select and print recall and selection size."
+    )
     parser.add_argument("--dataset", type=Path, default=DEFAULT_DATASET)
     parser.add_argument(
         "--map", type=Path, help="Gzipped JSON map from coverage_map.py. Without one only the rules run."
@@ -146,8 +155,8 @@ def main(argv: list[str] | None = None) -> int:
     faulty_rows = []
     total_failing = hit_failing = 0
     for change, outcome in zip(available, outcomes[: len(available)], strict=True):
-        failing = set(change["failing_files"])
-        hits = failing if outcome["scope"] == "full" else failing & set(outcome["files"])
+        failing = set(change["failing_nodes"])
+        hits = caught_nodes(failing, outcome)
         total_failing += len(failing)
         hit_failing += len(hits)
         faulty_rows.append({**outcome, "kind": change["kind"], "caught": bool(hits)})
@@ -170,7 +179,7 @@ def main(argv: list[str] | None = None) -> int:
     if total:
         print(f"change-level recall: {caught}/{total} = {caught / total:.1%}")
     if total_failing:
-        print(f"test-file-level recall: {hit_failing}/{total_failing} = {hit_failing / total_failing:.1%}")
+        print(f"test-level recall: {hit_failing}/{total_failing} = {hit_failing / total_failing:.1%}")
     print(size_line("selection size, faulty changes", faulty_rows))
     print(size_line("selection size, typical changes", typical_rows))
     for label, rows in (("faulty", faulty_rows), ("typical", typical_rows)):

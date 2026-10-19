@@ -1,6 +1,4 @@
 #!/usr/bin/env python3
-"""Offline coverage-based test selection: print what a diff would run. Nothing in CI gates on it."""
-
 from __future__ import annotations
 
 import argparse
@@ -28,6 +26,7 @@ from scripts.dev.impacted_tests import (
 
 MAX_REFERENCE_DEPTH = 4
 MAX_CHANGED_FILES = 500
+FULL_SUITE_ROOTS = ("tests/", "connectors/")
 _HUNK = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
 
 
@@ -54,6 +53,8 @@ class Selection:
         self.files.update(files)
 
     def pytest_args(self) -> list[str]:
+        if self.full:
+            return list(FULL_SUITE_ROOTS)
         ids = sorted(t for t in self.tests if t.split("::", 1)[0] not in self.files)
         return sorted(self.files) + ids
 
@@ -72,13 +73,8 @@ class Repo:
         self._tables: dict[tuple[str, str], list[str] | None] = {}
         self._listing: list[str] | None = None
 
-    def show(self, rev: str | None, path: str) -> str | None:
-        key = (rev or "", path)
-        if key not in self._sources and rev is None:
-            try:
-                self._sources[key] = (self.root / path).read_text(encoding="utf-8", errors="replace")
-            except OSError:
-                self._sources[key] = None
+    def show(self, rev: str, path: str) -> str | None:
+        key = (rev, path)
         if key not in self._sources:
             result = subprocess.run(
                 ["git", "-C", str(self.root), "show", f"{rev}:{path}"], capture_output=True, check=False
@@ -86,8 +82,8 @@ class Repo:
             self._sources[key] = result.stdout.decode("utf-8", "replace") if result.returncode == 0 else None
         return self._sources[key]
 
-    def table(self, rev: str | None, path: str) -> list[str] | None:
-        key = (rev or "", path)
+    def table(self, rev: str, path: str) -> list[str] | None:
+        key = (rev, path)
         if key not in self._tables:
             source = self.show(rev, path)
             self._tables[key] = scope_table(source) if source is not None else None
@@ -102,57 +98,38 @@ class Repo:
         prefix = directory.rstrip("/") + "/" if directory else ""
         return {p for p in self.head_files() if p.startswith(prefix) and is_test_path(p) and in_test_tree(p)}
 
-    def source_scanners(self) -> set[str]:
-        scanners = load_rules()["source_scanners"]
+    def grep_head(self, options: list[str], pathspecs: list[str]) -> list[str]:
         result = subprocess.run(
-            ["git", "-C", str(self.root), "grep", "-l", "-E", scanners["pattern"], "--", *scanners["globs"]],
+            ["git", "-C", str(self.root), "grep", *options, self.head, "--", *pathspecs],
             capture_output=True,
             text=True,
             check=False,
         )
         if result.returncode not in (0, 1):
             raise RuntimeError(f"git grep failed: {result.stderr.strip()}")
-        return {path for path in result.stdout.splitlines() if is_test_path(path)}
+        prefix = f"{self.head}:"
+        return [line.removeprefix(prefix) for line in result.stdout.splitlines()]
+
+    def source_scanners(self) -> set[str]:
+        scanners = load_rules()["source_scanners"]
+        lines = self.grep_head(["-l", "-E", scanners["pattern"]], scanners["globs"])
+        return {path for path in lines if is_test_path(path)}
 
     def grep_routes(self, patterns: list[str]) -> set[str]:
         found: set[str] = set()
         for pattern in patterns:
-            result = subprocess.run(
-                ["git", "-C", str(self.root), "grep", "-l", "-E", "-e", pattern, "--", "tests", "connectors"],
-                capture_output=True,
-                text=True,
-                check=False,
-            )
-            if result.returncode not in (0, 1):
-                raise RuntimeError(f"git grep failed: {result.stderr.strip()}")
-            hits = {path for path in result.stdout.splitlines() if is_test_path(path)}
+            hits = {
+                path
+                for path in self.grep_head(["-l", "-E", "-e", pattern], ["tests", "connectors"])
+                if is_test_path(path)
+            }
             if len(hits) <= MAX_FILES_PER_TOKEN:
                 found |= hits
         return found
 
     def grep_tree(self, token: str, pathspecs: list[str]) -> dict[str, list[int]]:
-        result = subprocess.run(
-            [
-                "git",
-                "-C",
-                str(self.root),
-                "grep",
-                "-n",
-                "-I",
-                "--fixed-strings",
-                "-e",
-                token,
-                "--",
-                *pathspecs,
-            ],
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-        if result.returncode not in (0, 1):
-            raise RuntimeError(f"git grep failed: {result.stderr.strip()}")
         hits: dict[str, list[int]] = {}
-        for line in result.stdout.splitlines():
+        for line in self.grep_head(["-n", "-I", "--fixed-strings", "-e", token], pathspecs):
             path, _, remainder = line.partition(":")
             number, _, _ = remainder.partition(":")
             if number.isdigit():
@@ -433,7 +410,7 @@ class Selector:
                 if in_test_tree(source):
                     continue
                 entry = self.map_files.get(source)
-                table = self.repo.table(None, source)
+                table = self.repo.table(self.repo.head, source)
                 if entry is None or table is None:
                     continue
                 scopes = {table[n] if n < len(table) else MODULE_SCOPE for n in lines}
@@ -497,7 +474,9 @@ def report(selection: Selection, coverage_map: dict | None, durations: dict[str,
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(
+        description="Offline coverage-based test selection: print what a diff would run. Nothing in CI gates on it."
+    )
     parser.add_argument(
         "--map",
         type=Path,
@@ -529,7 +508,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.out:
         args.out.write_text(json.dumps(result, indent=1))
     if args.print_files:
-        print("\n".join(result["files"]))
+        print("\n".join(sorted(repo.test_files_under("")) if selection.full else result["files"]))
     if args.print_pytest_args:
         print("\n".join(selection.pytest_args()))
     print(

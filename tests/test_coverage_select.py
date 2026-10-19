@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from scripts.ci.coverage_select import Repo, Selection, Selector
+from scripts.ci.coverage_select import Repo, Selection, Selector, main
 
 SOURCE = """LIMIT = 5
 
@@ -142,3 +142,50 @@ def test_a_test_named_file_outside_the_suite_is_never_selected(repo):
     selection = _select(repo_dir, base, head)
     assert "app/api/admin_test.py" not in selection.files
     assert not any(t.startswith("app/") for t in selection.pytest_args())
+
+
+def test_a_full_suite_change_prints_the_whole_suite_not_the_partial_selection(repo, capsys):
+    repo_dir, base = repo
+    head = _commit(repo_dir, {"pyproject.toml": "[project]\n"})
+    common = ["--base", base, "--head", head, "--repo", str(repo_dir)]
+    assert main([*common, "--print-pytest-args"]) == 0
+    assert capsys.readouterr().out.split() == ["tests/", "connectors/"]
+    assert main([*common, "--print-files"]) == 0
+    assert capsys.readouterr().out.split() == ["tests/test_page.py", "tests/test_total.py"]
+
+
+def test_references_are_read_from_the_head_revision_not_the_checkout(repo):
+    repo_dir, base = repo
+    head = _commit(repo_dir, {"app/web/templates/_footer.html": "<footer>v2</footer>\n"})
+    _commit(
+        repo_dir,
+        {
+            "app/web/templates/page.html": "<main></main>\n",
+            "src/report.py": "\n\n\n\n" + SOURCE,
+        },
+    )
+    assert _select(repo_dir, base, head).tests == {"tests/test_page.py::test_page"}
+
+
+def test_route_callers_are_found_in_the_head_revision_not_the_checkout(tmp_path):
+    repo_dir = tmp_path / "routes"
+    repo_dir.mkdir()
+    _git(repo_dir, "init", "-q", "-b", "main")
+    _git(repo_dir, "config", "user.email", "ci@example.com")
+    _git(repo_dir, "config", "user.name", "CI Test")
+    base = _commit(
+        repo_dir,
+        {
+            "app/api/widgets.py": "from fastapi import APIRouter\n\nrouter = APIRouter(prefix='/api/widgets')\n",
+            "tests/test_widget_calls.py": "def test_call(client):\n    client.get('/api/widgets/42/history')\n",
+        },
+    )
+    head = _commit(
+        repo_dir,
+        {
+            "app/api/widgets.py": "from fastapi import APIRouter\n\nrouter = APIRouter(prefix='/api/widgets')\n\n\n"
+            "@router.get('/{widget_id}/history')\ndef history(widget_id):\n    return []\n"
+        },
+    )
+    _commit(repo_dir, {"tests/test_widget_calls.py": "def test_call(client):\n    pass\n"})
+    assert "tests/test_widget_calls.py" in _select(repo_dir, base, head, None).files
