@@ -6,6 +6,8 @@ import logging
 import threading
 import time
 import uuid
+from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import TimeoutError as DeadlineExceeded
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any
@@ -20,6 +22,8 @@ logger = logging.getLogger(__name__)
 PROVIDER_TOKEN_TTL_S = 50 * 60
 CONNECT_TIMEOUT_S = 5.0
 REQUEST_TIMEOUT_S = 10.0
+TOTAL_TIMEOUT_S = 15.0
+SEND_WORKERS = 16
 TITLE_MAX = 80
 
 
@@ -117,7 +121,7 @@ class _Pool:
         self.client = httpx.Client(
             base_url=f"https://{APNS_HOSTS[credentials.environment]}",
             http2=True,
-            timeout=httpx.Timeout(REQUEST_TIMEOUT_S, connect=CONNECT_TIMEOUT_S),
+            timeout=httpx.Timeout(REQUEST_TIMEOUT_S, connect=CONNECT_TIMEOUT_S, pool=CONNECT_TIMEOUT_S),
             transport=transport,
         )
         self._token: str | None = None
@@ -182,12 +186,17 @@ class ApnsGateway:
             "apns-collapse-id": request.collapse_id,
             "apns-id": request.apns_id,
         }
+        future = _executor().submit(
+            pool.client.post,
+            f"/3/device/{request.device_token}",
+            headers=headers,
+            content=json.dumps(request.payload, separators=(",", ":")).encode(),
+        )
         try:
-            response = pool.client.post(
-                f"/3/device/{request.device_token}",
-                headers=headers,
-                content=json.dumps(request.payload, separators=(",", ":")).encode(),
-            )
+            response = future.result(timeout=TOTAL_TIMEOUT_S)
+        except DeadlineExceeded:
+            future.cancel()
+            return ApnsResponse(status=0, reason="transport_DeadlineExceeded", apns_id=request.apns_id)
         except httpx.HTTPError as exc:
             return ApnsResponse(status=0, reason=f"transport_{type(exc).__name__}", apns_id=request.apns_id)
         parsed = _parse_response(response)
@@ -215,3 +224,15 @@ def gateway() -> ApnsGateway:
         if _gateway is None:
             _gateway = ApnsGateway()
         return _gateway
+
+
+_send_executor: ThreadPoolExecutor | None = None
+_executor_lock = threading.Lock()
+
+
+def _executor() -> ThreadPoolExecutor:
+    global _send_executor
+    with _executor_lock:
+        if _send_executor is None:
+            _send_executor = ThreadPoolExecutor(max_workers=SEND_WORKERS, thread_name_prefix="apns-send")
+        return _send_executor

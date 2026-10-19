@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import uuid
+from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -24,7 +26,7 @@ from src.push.statuses import (
 _COLUMNS = (
     "id, event_key, kind, user_id, device_id, binding_generation, session_id, target_id, expires_at, "
     "status, attempts, apns_id, last_status, last_reason, created_at, updated_at, sent_at, claimed_at, "
-    "arm_generation"
+    "arm_generation, claim_token"
 )
 _DEVICE_COLUMNS = "id, user_id, token_jti, topic, environment, device_token, binding_generation, disabled_at"
 
@@ -81,73 +83,10 @@ class PushDeliveriesPgRepository:
             ).first()
         return None if row is None else dict(row._mapping)
 
-    def claim_for_send(
-        self, delivery_id: str, *, arm_generation: int, coalesce_seconds: int
-    ) -> tuple[str, dict[str, Any] | None, dict[str, Any] | None]:
-        now = datetime.now(UTC)
+    @contextmanager
+    def send_scope(self, delivery_id: str, *, arm_generation: int, coalesce_seconds: int) -> Iterator[SendScope]:
         with self._engine.begin() as conn:
-            row = conn.execute(
-                sa.text(f"SELECT {_COLUMNS} FROM push_deliveries WHERE id = :id FOR UPDATE"), {"id": delivery_id}
-            ).first()
-            if row is None:
-                return MISSING, None, None
-            current = dict(row._mapping)
-            if current["arm_generation"] != arm_generation:
-                return SUPERSEDED, current, None
-            if not is_claimable(current["status"], current["claimed_at"], now):
-                return NOT_CLAIMABLE, current, None
-            device_row = conn.execute(
-                sa.text(f"SELECT {_DEVICE_COLUMNS} FROM push_devices WHERE id = :d FOR UPDATE"),
-                {"d": current["device_id"]},
-            ).first()
-            device = None if device_row is None else dict(device_row._mapping)
-            if (
-                device is None
-                or device["disabled_at"] is not None
-                or device["user_id"] != current["user_id"]
-                or device["binding_generation"] != current["binding_generation"]
-            ):
-                conn.execute(
-                    sa.text(
-                        "UPDATE push_deliveries SET status = :st, last_reason = 'binding_changed', updated_at = :now "
-                        "WHERE id = :id"
-                    ),
-                    {"st": STALE, "now": now, "id": delivery_id},
-                )
-                return STALE, current, None
-            if current["kind"] == "answer" and coalesce_seconds > 0:
-                conn.execute(
-                    sa.text("SELECT pg_advisory_xact_lock(hashtextextended(:k, 0))"),
-                    {"k": f"push-coalesce:{current['device_id']}:{current['session_id']}:{current['kind']}"},
-                )
-                earlier = conn.execute(
-                    sa.text(
-                        "SELECT 1 FROM push_deliveries WHERE device_id = :d AND session_id = :s AND kind = :k "
-                        "AND id <> :id AND status IN ('sending', 'sent') "
-                        "AND COALESCE(sent_at, claimed_at, updated_at) > :since LIMIT 1"
-                    ),
-                    {
-                        "d": current["device_id"],
-                        "s": current["session_id"],
-                        "k": current["kind"],
-                        "id": delivery_id,
-                        "since": now - timedelta(seconds=coalesce_seconds),
-                    },
-                ).first()
-                if earlier is not None:
-                    conn.execute(
-                        sa.text("UPDATE push_deliveries SET status = :st, updated_at = :now WHERE id = :id"),
-                        {"st": COALESCED, "now": now, "id": delivery_id},
-                    )
-                    return COALESCED, current, None
-            updated = conn.execute(
-                sa.text(
-                    "UPDATE push_deliveries SET status = 'sending', attempts = attempts + 1, claimed_at = :now, "
-                    f"updated_at = :now WHERE id = :id RETURNING {_COLUMNS}"
-                ),
-                {"now": now, "id": delivery_id},
-            ).one()
-        return CLAIMED, dict(updated._mapping), device
+            yield _claim(conn, delivery_id, arm_generation, coalesce_seconds)
 
     def settle(
         self,
@@ -155,29 +94,21 @@ class PushDeliveriesPgRepository:
         status: str,
         *,
         arm_generation: int | None = None,
+        claim_token: str | None = None,
         last_status: int | None = None,
         last_reason: str | None = None,
         apns_id: str | None = None,
-    ) -> None:
-        now = datetime.now(UTC)
+    ) -> bool:
         with self._engine.begin() as conn:
-            conn.execute(
-                sa.text(
-                    "UPDATE push_deliveries SET status = :st, last_status = :ls, last_reason = :lr, "
-                    "apns_id = COALESCE(:apns, apns_id), updated_at = :now, "
-                    "sent_at = COALESCE(:sent_at, sent_at) WHERE id = :id AND status <> 'sent' "
-                    "AND (CAST(:gen AS integer) IS NULL OR arm_generation = CAST(:gen AS integer))"
-                ),
-                {
-                    "st": status,
-                    "ls": last_status,
-                    "lr": last_reason,
-                    "apns": apns_id,
-                    "now": now,
-                    "sent_at": now if status == SENT else None,
-                    "id": delivery_id,
-                    "gen": arm_generation,
-                },
+            return _settle(
+                conn,
+                delivery_id,
+                status,
+                arm_generation=arm_generation,
+                claim_token=claim_token,
+                last_status=last_status,
+                last_reason=last_reason,
+                apns_id=apns_id,
             )
 
     def list_stranded(self, *, limit: int, queued_after_s: int) -> list[dict[str, Any]]:
@@ -213,3 +144,157 @@ class PushDeliveriesPgRepository:
                 {"cutoff": cutoff, "n": batch},
             )
         return int(result.rowcount or 0)
+
+
+class SendScope:
+    def __init__(
+        self,
+        conn: sa.Connection,
+        outcome: str,
+        row: dict[str, Any] | None = None,
+        device: dict[str, Any] | None = None,
+        claim_token: str | None = None,
+    ) -> None:
+        self._conn = conn
+        self.outcome = outcome
+        self.row = row
+        self.device = device
+        self.claim_token = claim_token
+
+    def settle(
+        self,
+        status: str,
+        *,
+        last_status: int | None = None,
+        last_reason: str | None = None,
+        apns_id: str | None = None,
+    ) -> bool:
+        return _settle(
+            self._conn,
+            self.row["id"],
+            status,
+            arm_generation=self.row["arm_generation"],
+            claim_token=self.claim_token,
+            last_status=last_status,
+            last_reason=last_reason,
+            apns_id=apns_id,
+        )
+
+    def disable_device(self, reason: str, *, invalid_since: datetime | None = None) -> bool:
+        result = self._conn.execute(
+            sa.text(
+                "UPDATE push_devices SET disabled_at = :now, disabled_reason = :r "
+                "WHERE id = :id AND binding_generation = :g AND disabled_at IS NULL "
+                "AND (CAST(:since AS timestamptz) IS NULL OR bound_at <= CAST(:since AS timestamptz))"
+            ),
+            {
+                "now": datetime.now(UTC),
+                "r": reason,
+                "id": self.device["id"],
+                "g": self.row["binding_generation"],
+                "since": invalid_since,
+            },
+        )
+        return result.rowcount == 1
+
+
+def _settle(
+    conn: sa.Connection,
+    delivery_id: str,
+    status: str,
+    *,
+    arm_generation: int | None,
+    claim_token: str | None,
+    last_status: int | None,
+    last_reason: str | None,
+    apns_id: str | None,
+) -> bool:
+    now = datetime.now(UTC)
+    result = conn.execute(
+        sa.text(
+            "UPDATE push_deliveries SET status = :st, last_status = :ls, last_reason = :lr, "
+            "apns_id = COALESCE(:apns, apns_id), updated_at = :now, "
+            "sent_at = COALESCE(:sent_at, sent_at) WHERE id = :id AND status <> 'sent' "
+            "AND (CAST(:gen AS integer) IS NULL OR arm_generation = CAST(:gen AS integer)) "
+            "AND (CAST(:tok AS text) IS NULL OR claim_token = CAST(:tok AS text))"
+        ),
+        {
+            "st": status,
+            "ls": last_status,
+            "lr": last_reason,
+            "apns": apns_id,
+            "now": now,
+            "sent_at": now if status == SENT else None,
+            "id": delivery_id,
+            "gen": arm_generation,
+            "tok": claim_token,
+        },
+    )
+    return result.rowcount == 1
+
+
+def _claim(conn: sa.Connection, delivery_id: str, arm_generation: int, coalesce_seconds: int) -> SendScope:
+    now = datetime.now(UTC)
+    row = conn.execute(
+        sa.text(f"SELECT {_COLUMNS} FROM push_deliveries WHERE id = :id FOR UPDATE"), {"id": delivery_id}
+    ).first()
+    if row is None:
+        return SendScope(conn, MISSING)
+    current = dict(row._mapping)
+    if current["arm_generation"] != arm_generation:
+        return SendScope(conn, SUPERSEDED, current)
+    if not is_claimable(current["status"], current["claimed_at"], now):
+        return SendScope(conn, NOT_CLAIMABLE, current)
+    device_row = conn.execute(
+        sa.text(f"SELECT {_DEVICE_COLUMNS} FROM push_devices WHERE id = :d FOR NO KEY UPDATE"),
+        {"d": current["device_id"]},
+    ).first()
+    device = None if device_row is None else dict(device_row._mapping)
+    if (
+        device is None
+        or device["disabled_at"] is not None
+        or device["user_id"] != current["user_id"]
+        or device["binding_generation"] != current["binding_generation"]
+    ):
+        conn.execute(
+            sa.text(
+                "UPDATE push_deliveries SET status = :st, last_reason = 'binding_changed', updated_at = :now "
+                "WHERE id = :id"
+            ),
+            {"st": STALE, "now": now, "id": delivery_id},
+        )
+        return SendScope(conn, STALE, current)
+    if current["kind"] == "answer" and coalesce_seconds > 0:
+        conn.execute(
+            sa.text("SELECT pg_advisory_xact_lock(hashtextextended(:k, 0))"),
+            {"k": f"push-coalesce:{current['device_id']}:{current['session_id']}:{current['kind']}"},
+        )
+        earlier = conn.execute(
+            sa.text(
+                "SELECT 1 FROM push_deliveries WHERE device_id = :d AND session_id = :s AND kind = :k "
+                "AND id <> :id AND status IN ('sending', 'sent') "
+                "AND COALESCE(sent_at, claimed_at, updated_at) > :since LIMIT 1"
+            ),
+            {
+                "d": current["device_id"],
+                "s": current["session_id"],
+                "k": current["kind"],
+                "id": delivery_id,
+                "since": now - timedelta(seconds=coalesce_seconds),
+            },
+        ).first()
+        if earlier is not None:
+            conn.execute(
+                sa.text("UPDATE push_deliveries SET status = :st, updated_at = :now WHERE id = :id"),
+                {"st": COALESCED, "now": now, "id": delivery_id},
+            )
+            return SendScope(conn, COALESCED, current)
+    token = str(uuid.uuid4())
+    updated = conn.execute(
+        sa.text(
+            "UPDATE push_deliveries SET status = 'sending', attempts = attempts + 1, claimed_at = :now, "
+            f"claim_token = :tok, updated_at = :now WHERE id = :id RETURNING {_COLUMNS}"
+        ),
+        {"now": now, "tok": token, "id": delivery_id},
+    ).one()
+    return SendScope(conn, CLAIMED, dict(updated._mapping), device, token)

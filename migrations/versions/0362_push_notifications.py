@@ -78,6 +78,7 @@ def upgrade() -> None:
             sa.Column("updated_at", _TS, nullable=False, server_default=_now()),
             sa.Column("sent_at", _TS, nullable=True),
             sa.Column("claimed_at", _TS, nullable=True),
+            sa.Column("claim_token", sa.String(), nullable=True),
             sa.Column("arm_generation", sa.Integer(), nullable=False, server_default=sa.text("0")),
         )
         op.create_index(

@@ -540,10 +540,94 @@ def test_claiming_after_a_rebind_marks_the_delivery_stale_and_sends_nothing(pg_o
     delivery = _one_delivery()
     _register(client, pat_b)
 
-    outcome, row, device = push_deliveries_repo().claim_for_send(delivery["id"], arm_generation=0, coalesce_seconds=30)
-    assert outcome == "stale" and device is None
+    with push_deliveries_repo().send_scope(delivery["id"], arm_generation=0, coalesce_seconds=30) as scope:
+        assert scope.outcome == "stale" and scope.device is None
     assert _one_delivery()["status"] == "stale"
     assert apns_calls.calls == []
+
+
+def test_a_rebind_attempted_during_an_in_flight_send_waits_and_the_send_goes_to_the_original_binding(
+    pg_only, store_key, monkeypatch
+):
+    import threading
+
+    from src.repositories import push_devices_repo
+
+    client = pg_only["client"]
+    pat_a, _ = _mint_pat("analyst1", "analyst@test.com")
+    pat_b, jti_b = _mint_pat("admin1", "admin@test.com")
+    device_id = _register(client, pat_a).json()["id"]
+    session = _session_for("analyst@test.com")
+    enqueue("analyst1", PushIntent(KIND_ANSWER, session, "turn-1"))
+    delivery = _one_delivery()
+    observed: dict = {}
+
+    def rebind() -> None:
+        push_devices_repo().register(
+            user_id="admin1", token_jti=jti_b, topic=TOPIC, environment="sandbox", device_token=TOKEN_A, max_active=10
+        )
+
+    rebinder = threading.Thread(target=rebind)
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        rebinder.start()
+        rebinder.join(1.0)
+        observed["blocked"] = rebinder.is_alive()
+        observed["generation"] = json.loads(request.content)["registration_generation"]
+        return httpx.Response(200, headers={"apns-id": str(uuid.uuid4())})
+
+    monkeypatch.setattr(apns, "_gateway", apns.ApnsGateway(transport=httpx.MockTransport(handler)))
+    assert _run(delivery)["status"] == "sent"
+    rebinder.join(10)
+    assert observed == {"blocked": True, "generation": 1}
+    assert _device(device_id)["binding_generation"] == 2
+    assert _one_delivery()["status"] == "sent"
+
+
+def test_a_takeover_issues_a_new_claim_token_and_the_old_workers_settle_is_a_no_op(pg_only, store_key, apns_calls):
+    from src.repositories import push_deliveries_repo
+
+    client = pg_only["client"]
+    pat, _ = _mint_pat("analyst1", "analyst@test.com")
+    _register(client, pat)
+    session = _session_for("analyst@test.com")
+    enqueue("analyst1", PushIntent(KIND_ANSWER, session, "turn-1"))
+    delivery = _one_delivery()
+    _sql(
+        "UPDATE push_deliveries SET status = 'sending', claim_token = 'old-worker', claimed_at = :t",
+        t=datetime.now(UTC) - timedelta(minutes=10),
+    )
+    repo = push_deliveries_repo()
+    with repo.send_scope(delivery["id"], arm_generation=0, coalesce_seconds=30) as scope:
+        assert scope.outcome == "claimed"
+        new_token = scope.claim_token
+    assert new_token != "old-worker"
+
+    repo.settle(delivery["id"], "sent", claim_token="old-worker")
+    current = _one_delivery()
+    assert current["status"] == "sending" and current["claim_token"] == new_token
+    repo.settle(delivery["id"], "sent", claim_token=new_token)
+    assert _one_delivery()["status"] == "sent"
+
+
+def test_a_stuck_apns_call_is_cut_off_at_the_total_deadline(monkeypatch):
+    import threading
+
+    release = threading.Event()
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        release.wait(10)
+        return httpx.Response(200)
+
+    monkeypatch.setattr(apns, "TOTAL_TIMEOUT_S", 0.2)
+    gateway = apns.ApnsGateway(transport=httpx.MockTransport(handler))
+    credentials = apns.ApnsCredentials("sandbox", TEAM, KEY_ID, _pem())
+    request = apns.ApnsRequest(TOKEN_A, TOPIC, {"aps": {}}, "card-x", 0)
+    try:
+        response = gateway.send(credentials, request)
+    finally:
+        release.set()
+    assert response.status == 0 and response.reason == "transport_DeadlineExceeded"
 
 
 def test_a_resolved_card_cannot_be_resurrected_by_a_late_enqueue(pg_only, store_key, apns_calls):

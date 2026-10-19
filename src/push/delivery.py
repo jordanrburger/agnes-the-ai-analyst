@@ -122,61 +122,43 @@ def _log(row: dict[str, Any], attempt: int, status: str, reason: str | None, apn
     )
 
 
-def _settle(deliveries: Any, row: dict[str, Any], status: str, **fields: Any) -> None:
-    deliveries.settle(row["id"], status, arm_generation=row["arm_generation"], **fields)
-
-
-def _retry_or_expire(
-    deliveries: Any, row: dict[str, Any], now: datetime, delay_s: int, response: apns.ApnsResponse
-) -> Deferred | dict:
+def _retry_or_expire(scope: Any, now: datetime, delay_s: int, response: apns.ApnsResponse) -> Deferred | dict:
+    row = scope.row
     expires_at = _aware(row.get("expires_at"))
     run_after = now + timedelta(seconds=delay_s)
     if expires_at is not None and run_after >= expires_at:
-        _settle(deliveries, row, ledger.EXPIRED, last_status=response.status, last_reason=response.reason)
+        scope.settle(ledger.EXPIRED, last_status=response.status, last_reason=response.reason)
         return {"status": ledger.EXPIRED}
     if row["attempts"] >= MAX_ATTEMPTS:
-        _settle(deliveries, row, ledger.FAILED, last_status=response.status, last_reason=response.reason)
+        scope.settle(ledger.FAILED, last_status=response.status, last_reason=response.reason)
         return {"status": ledger.FAILED}
-    _settle(
-        deliveries,
-        row,
-        ledger.RETRY,
-        last_status=response.status,
-        last_reason=response.reason,
-        apns_id=response.apns_id,
-    )
+    scope.settle(ledger.RETRY, last_status=response.status, last_reason=response.reason, apns_id=response.apns_id)
     return Deferred(run_after=run_after)
 
 
-def _handle_response(
-    deliveries: Any, row: dict[str, Any], device: dict[str, Any], response: apns.ApnsResponse, now: datetime
-) -> Deferred | dict:
-    from src.repositories import push_devices_repo
-
+def _handle_response(scope: Any, response: apns.ApnsResponse, now: datetime) -> Deferred | dict:
     status = response.status
     if status == 200:
-        _settle(deliveries, row, ledger.SENT, last_status=status, last_reason=response.reason, apns_id=response.apns_id)
+        scope.settle(ledger.SENT, last_status=status, last_reason=response.reason, apns_id=response.apns_id)
         return {"status": ledger.SENT}
     if status == 410:
-        push_devices_repo().disable_binding(
-            device["id"], row["binding_generation"], "apns_unregistered", invalid_since=response.timestamp
-        )
-        _settle(deliveries, row, ledger.FAILED, last_status=status, last_reason=response.reason)
+        scope.disable_device("apns_unregistered", invalid_since=response.timestamp)
+        scope.settle(ledger.FAILED, last_status=status, last_reason=response.reason)
         return {"status": ledger.FAILED}
     if status == 400 and response.reason in BAD_TOKEN_REASONS:
-        push_devices_repo().disable_binding(device["id"], row["binding_generation"], "apns_bad_token")
-        _settle(deliveries, row, ledger.FAILED, last_status=status, last_reason=response.reason)
+        scope.disable_device("apns_bad_token")
+        scope.settle(ledger.FAILED, last_status=status, last_reason=response.reason)
         return {"status": ledger.FAILED}
     if status == 429:
-        return _retry_or_expire(deliveries, row, now, RATE_LIMIT_RETRY_S, response)
+        return _retry_or_expire(scope, now, RATE_LIMIT_RETRY_S, response)
     if status == 403 and response.reason in RETRYABLE_AUTH_REASONS:
-        return _retry_or_expire(deliveries, row, now, RATE_LIMIT_RETRY_S, response)
+        return _retry_or_expire(scope, now, RATE_LIMIT_RETRY_S, response)
     if status == 0 and response.reason and response.reason.startswith("credentials_"):
-        _settle(deliveries, row, ledger.UNAVAILABLE, last_status=status, last_reason=response.reason)
+        scope.settle(ledger.UNAVAILABLE, last_status=status, last_reason=response.reason)
         return {"status": ledger.UNAVAILABLE}
     if status == 0 or status >= 500:
-        return _retry_or_expire(deliveries, row, now, SERVER_RETRY_S, response)
-    _settle(deliveries, row, ledger.FAILED, last_status=status, last_reason=response.reason)
+        return _retry_or_expire(scope, now, SERVER_RETRY_S, response)
+    scope.settle(ledger.FAILED, last_status=status, last_reason=response.reason)
     return {"status": ledger.FAILED}
 
 
@@ -202,33 +184,31 @@ def run_push_deliver(payload: dict) -> Deferred | dict:
     config = apns_config()
     verdict, _device, user = _preflight(row, config, now)
     if verdict is not None:
-        _settle(deliveries, row, verdict.status, last_reason=verdict.reason)
+        deliveries.settle(row["id"], verdict.status, arm_generation=arm_generation, last_reason=verdict.reason)
         _log(row, row["attempts"], verdict.status, verdict.reason, None)
         return {"status": verdict.status, "reason": verdict.reason}
-    outcome, claimed, locked_device = deliveries.claim_for_send(
-        delivery_id, arm_generation=arm_generation, coalesce_seconds=COALESCE_S
-    )
-    if outcome != ledger.CLAIMED or claimed is None or locked_device is None:
-        return {"status": outcome}
-    try:
-        return _send_claimed(deliveries, config, claimed, locked_device, user)
-    except Exception:
-        logger.exception(
-            "push delivery event=%s device=%s failed unexpectedly", claimed["event_key"], claimed["device_id"]
-        )
-        _settle(deliveries, claimed, ledger.FAILED, last_reason="internal_error")
-        return {"status": ledger.FAILED}
+    title = _agent_title(user, row["session_id"])
+    with deliveries.send_scope(delivery_id, arm_generation=arm_generation, coalesce_seconds=COALESCE_S) as scope:
+        if scope.outcome != ledger.CLAIMED:
+            return {"status": scope.outcome}
+        try:
+            return _send_claimed(scope, config, title)
+        except Exception:
+            logger.exception(
+                "push delivery event=%s device=%s failed unexpectedly", scope.row["event_key"], scope.row["device_id"]
+            )
+            scope.settle(ledger.FAILED, last_reason="internal_error")
+            return {"status": ledger.FAILED}
 
 
-def _send_claimed(
-    deliveries: Any, config: ApnsConfig, claimed: dict[str, Any], device: dict[str, Any], user: dict[str, Any]
-) -> Deferred | dict:
+def _send_claimed(scope: Any, config: ApnsConfig, title: str) -> Deferred | dict:
+    claimed, device = scope.row, scope.device
     kind = claimed["kind"]
     request = apns.ApnsRequest(
         device_token=device["device_token"],
         topic=device["topic"],
         payload=apns.build_payload(
-            title=_agent_title(user, claimed["session_id"]),
+            title=title,
             body=BODIES[kind],
             thread_id=claimed["session_id"],
             session_id=claimed["session_id"],
@@ -241,4 +221,4 @@ def _send_claimed(
     )
     response = apns.gateway().send(_credentials(config, device["environment"]), request)
     _log(claimed, claimed["attempts"], str(response.status), response.reason, response.apns_id)
-    return _handle_response(deliveries, claimed, device, response, datetime.now(UTC))
+    return _handle_response(scope, response, datetime.now(UTC))
