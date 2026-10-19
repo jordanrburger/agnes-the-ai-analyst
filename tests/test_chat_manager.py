@@ -1987,7 +1987,7 @@ async def _run_paused_turn(manager: ChatManager, messages: list[str], answer: st
     with patch.object(manager._repo, "append_message", wraps=manager._repo.append_message) as append:
         for frame in _paused_turn_frames(answer):
             live.handle.emit(frame)
-        await _wait_until(lambda: not live.turn_in_flight and live.turn_error_kind == "turn_paused")
+        await _wait_until(lambda: live.handle.pump_parked)
         await asyncio.sleep(0.05)
     pump_task.cancel()
     with contextlib.suppress(asyncio.CancelledError):

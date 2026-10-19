@@ -45,7 +45,8 @@ def waiting(
         typer.echo(f"Nothing waits on {metric_id}.")
         return
     for finding in findings:
-        typer.echo(f"change  {finding['id']}  {finding['title']}")
+        label = "fix" if finding.get("target_kind") == "source_gap" else "change"
+        typer.echo(f"{label:<7} {finding['id']}  {finding['title']}")
     for report in reports:
         typer.echo(f"report  {report['id']}  {report['question']}")
     if reports:

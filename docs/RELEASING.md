@@ -189,7 +189,13 @@ comparing and editing are two operations, so a run asking about itself can
 read the tags, pause while a newer release claims the badge, and resume with a
 stale answer. The global question re-reads immediately before it writes, so it
 cannot go stale; every release is created as not-latest and that job assigns
-the badge.
+the badge. It gives the badge only to a release whose tag has a `release.yml`
+run with a passed `smoke-test`: the highest such calendar version
+(`vYYYY.W.P`), or nobody new, so a version whose image failed its smoke test
+never takes it. Releases from before calendar versions are not candidates:
+their tags never had a version tag build. It runs after `build-image`, which waits for the `release.yml`
+run it dispatched on the tag and fails when that run's `smoke-test` did not
+pass.
 
 **The approval is automatic too, once a bot credential exists.**
 `release-cut-approve.yml` approves the cut, and what makes that safe is that
@@ -412,7 +418,18 @@ A re-run for a Release that is already published dispatches no image build,
 so when only the image is missing (`build-image` failed, or no `release.yml`
 run on the tag started) the repair is `gh workflow run release.yml --ref vX.Y.Z`
 instead, for a tag whose own `release.yml` has the version tag build (any tag
-cut after it landed); check that its `smoke-test` passed. A version image is never
+cut after it landed); check that its `smoke-test` passed. When the image exists
+and only its smoke test failed, re-run that run's failed jobs
+(`gh run rerun <run id> --failed`) instead: a new dispatch is refused by the
+existing image. Once `smoke-test` passed, re-dispatch `tag-release.yml` with the
+same `-f tag=vX.Y.Z -f target=<cut merge commit>` as above; its
+`reconcile-latest` then gives the badge to the highest calendar version whose
+tag passed `smoke-test`, which is the repaired one only if no higher version
+passed. When `build-image` itself timed out, the
+`release.yml` run it dispatched (linked in its summary) keeps running: wait for
+it instead of dispatching another, and re-dispatch `tag-release.yml` once its
+`smoke-test` passed, since nothing reconciles the badge when it finishes late.
+A version image is never
 replaced: `release.yml` refuses a tag whose `:vX.Y.Z` already exists, so the
 `vX.Y.Z` build tag names one image, and a broken one is fixed by the next cut.
 
@@ -1020,6 +1037,48 @@ protection rule, missing scope) or a GHCR API error turns the cron run
 red instead of silently swallowing it. Local `git tag -d` is gated on
 successful remote push, so a refused delete leaves the local tag in place
 for retry on the next run.
+
+### `ci-cost-report.yml` — weekly Actions cost and quality report
+
+Cron `0 5 * * 1` (Mondays 05:00 UTC) + `workflow_dispatch`. It runs
+`scripts/ci/actions_cost.py`, which lists every workflow run created in the 7
+whole UTC days that ended at the start of yesterday (so every run in the window
+has finished, and consecutive weekly windows meet exactly), and the 7 before
+for the change, fetches each run's jobs (reruns included,
+`/actions/runs/{id}/attempts/{n}/jobs`), rounds each job up to a whole minute
+(skipped jobs cost nothing), prices it from its runner labels (Linux 2-core
+$0.006, macOS $0.062, Windows $0.010, larger Linux runners by core count) and
+reports total minutes and dollars, the monthly run-rate (7-day spend / 7 x 30),
+the split by workflow, event and job (matrix legs grouped), runs per merged PR
+and the change against the previous window. Quality comes from the same API
+data: merge-queue pass rate, median and p90 queue wall time, nightly green
+nights and runs that needed a rerun. Test-level numbers from the Keboola
+test-results tables are skipped with a notice while those tables are not
+configured.
+
+The estimate is the default figure. If the token can read the billing usage API
+(`/organizations/<org>/settings/billing/usage`, which `GITHUB_TOKEN` usually
+cannot) that figure is shown as the source of truth beside it. `GITHUB_TOKEN`
+is limited to about 1,000 API requests an hour, and the repository runs
+thousands of workflow runs a week, so the script spends a request budget
+(`--max-requests`): when fetching every run would exceed it, runs are sampled
+per (workflow, event, conclusion), extrapolated by stratum, and the report says
+so. Job results are cached per run id (`actions/cache`), so the previous
+window is free after the first week.
+
+The `report` job (`actions: read`) writes the step summary and uploads the
+report; the `publish` job (`issues: write` only) comments it on the issue
+`[ci] weekly cost and quality` (created if missing, assigned to the owner) and
+keeps the alarm issue `[ci] Actions spend above budget`: opened or updated with
+the top cost drivers while the run-rate exceeds the budget, closed by the first
+later week under it.
+
+Settings are repository variables, not `instance.yaml` keys, because they
+configure a workflow, not the app: `CI_MONTHLY_BUDGET_USD` (default 3000) and
+`CI_OWNER` (default `jhvlk-keb`). Change them under Settings, Secrets and
+variables, Actions, Variables; the next run reads them. Run it now with
+`gh workflow run ci-cost-report.yml`; run the script locally with
+`python3 -m scripts.ci.actions_cost --days 7` (needs a signed-in `gh`, Python 3.13).
 
 ### Module versioning
 

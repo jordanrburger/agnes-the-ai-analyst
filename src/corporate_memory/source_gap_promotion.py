@@ -8,6 +8,7 @@ from typing import Any
 from src.corporate_memory.checks import request_memory_checks
 from src.corporate_memory.retarget import copied_evidence
 from src.corporate_memory.review import ReviewError
+from src.corporate_memory.source_gaps import GAP_FIX, gap_kind
 from src.knowledge_directive_scan import scan_for_agent_directives
 from src.repositories import improvement_proposals_repo, memory_items_repo
 from src.repositories.improvement_proposals_pg import OPEN_STATUSES, STATUS_REJECTED, TARGET_KIND_SOURCE_GAP
@@ -43,6 +44,8 @@ def promote_to_memory(
     with memory_items_repo().transaction() as conn:
         gap = _open_gap(proposals, proposal_id, conn)
         payload = dict(gap.get("payload") or {})
+        if gap_kind(payload) == GAP_FIX:
+            raise ReviewError("fix_gap_not_knowledge", 422)
         if statement is not None:
             payload["statement"] = statement.strip()
         if domain_ids is not None:

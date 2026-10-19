@@ -81,6 +81,7 @@ from connectors.mcp.client import (
 from src.agent_credentials import AgentCredentialUnavailable
 from src.artifacts.action_dispatch import DispatchRefused, action_recheck, forward_guarded, prepare_guard
 from src.audit_helpers import log_safe
+from src.mcp_catalog import match_catalog_entry
 from src.mcp_tool_shape import transport_schema_code
 from src.repositories import mcp_sources_repo, tool_registry_repo
 from src.repositories.tool_registry import PASSTHROUGH
@@ -134,6 +135,8 @@ class SourceDetailDTO(BaseModel):
     name: str
     scope: str
     auth_kind: str | None = None
+    catalog_slug: str | None = None
+    catalog_name: str | None = None
     state: str | None = None
     tools: list[SourceToolDTO]
 
@@ -308,6 +311,7 @@ def visible_passthrough_sources(user: Any) -> list[dict[str, Any]]:
         if not any(tool["allowed"] for tool in tools):
             continue
         per_user = (row.get("scope") or "shared").lower() == "per_user"
+        catalog = match_catalog_entry(row.get("url"))
         auth_kind = None
         if per_user:
             auth_kind = "oauth" if (row.get("auth_method") or "").lower() == "oauth" else "secret"
@@ -317,6 +321,8 @@ def visible_passthrough_sources(user: Any) -> list[dict[str, Any]]:
                 "name": row.get("name") or row["id"],
                 "scope": "per_user" if per_user else "shared",
                 "auth_kind": auth_kind,
+                "catalog_slug": catalog["slug"] if catalog else None,
+                "catalog_name": catalog["name"] if catalog else None,
                 "created_at": row.get("created_at"),
                 "tools": sorted(tools, key=lambda tool: tool["name"]),
             }
@@ -339,6 +345,8 @@ def source_detail_payload(
         "name": source["name"],
         "scope": source["scope"],
         "auth_kind": source["auth_kind"],
+        "catalog_slug": source["catalog_slug"],
+        "catalog_name": source["catalog_name"],
         "state": state,
         "tools": source["tools"],
     }

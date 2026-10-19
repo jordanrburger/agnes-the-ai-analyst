@@ -1535,16 +1535,12 @@ async def index(request: Request, user: dict | None = Depends(get_optional_user)
 
 
 def instance_initialized() -> bool:
-    """Whether a user other than the scheduler service user exists.
-
-    - The scheduler user is provisioned at startup whenever `SCHEDULER_API_TOKEN` is set.
-    - Counts through the repo factory, so a Postgres instance counts its PG users.
-    """
-    from app.auth.scheduler_token import SCHEDULER_USER_EMAIL
     from src.repositories import users_repo
+    from src.service_accounts import SYSTEM_IDENTITY_EMAILS
 
     repo = users_repo()
-    return repo.count_all() > (1 if repo.get_by_email(SCHEDULER_USER_EMAIL) else 0)
+    seeded = sum(1 for email in SYSTEM_IDENTITY_EMAILS if repo.get_by_email(email))
+    return repo.count_all() > seeded
 
 
 @router.get("/first-time-setup", response_class=HTMLResponse)
@@ -1888,8 +1884,9 @@ def _time_of_day_greeting(hour: int | None = None) -> str:
     return "Good evening"
 
 
+@router.get(f"{LEGACY_MIRROR_PREFIX}/home", response_class=HTMLResponse, include_in_schema=False)
 @router.get("/home", response_class=HTMLResponse)
-async def home_page(
+def home_page(
     request: Request,
     user: dict = Depends(get_current_user),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
@@ -10204,7 +10201,7 @@ async def chat_page(
 
     from app.chat.user_memory import composer_state
 
-    ctx["chat_user_memory"] = composer_state(str(user["id"]))
+    ctx["chat_user_memory"] = composer_state(str(user["id"]), user.get("email"))
     # The web-journey-metrics client instrumentation (#2951 phase 1): gated by
     # BOTH the kill switch and the app-state backend being Postgres, since
     # the ingest route and its storage are PG-only (A3) — on a DuckDB

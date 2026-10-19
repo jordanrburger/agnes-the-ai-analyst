@@ -85,7 +85,7 @@ async def _pump(manager: ChatManager, live: LiveSession, frames: list[dict], *, 
     pump_task = asyncio.create_task(manager._pump_subprocess_to_ws(live))
     for frame in frames:
         live.handle.emit(frame)
-    await _wait_until(until or (lambda: not live.turn_in_flight))
+    await _wait_until(until or (lambda: live.handle.pump_parked))
     pump_task.cancel()
     try:
         await pump_task

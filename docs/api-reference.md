@@ -2081,6 +2081,7 @@ whole map, so mapping a second site group never clobbers the first).
 - /api/admin/sharepoint/connections/{connection_id}/access
 - /api/admin/sharepoint/connections/{connection_id}/access/walk
 - /api/admin/sharepoint/connections/{connection_id}/access/membership-refresh
+- /api/admin/sharepoint/users/{user_id}/membership-refresh
 - /api/admin/sharepoint/connections/{connection_id}/access/acl-refresh
 - /api/admin/sharepoint/connections/{connection_id}/access/consent-check
 - /api/admin/sharepoint/connections/{connection_id}/subtree-sweep
@@ -2491,13 +2492,22 @@ binding, and `files_not_ready`: SharePoint files hidden in the `document` read
 model because no fresh, verified binding covers them, which includes the files of a
 site library that has no drive row yet because it was never walked). `POST …/access/walk` enqueues one `sp-acl-walk` job per drive
 the scopes cover (walks run one at a time) and names sites whose drives the app
-cannot see. `POST …/access/membership-refresh` runs one refresh of the site-group
-and user membership snapshots now. `POST …/access/acl-refresh` re-reads the
+cannot see. `POST …/access/membership-refresh` refreshes the site-group snapshots now and
+marks the membership snapshot of every linked user of the connection's tenant
+due now (`params.scope=connection` in the audit record). `POST
+/api/admin/sharepoint/users/{user_id}/membership-refresh` marks one user's
+snapshot due now and starts the users refresh of every SharePoint connection in
+the tenant of the user's linked Entra identity (`202` with one job per
+connection; `404 user_not_found`, `409 no_linked_entra_identity`, `409
+no_sharepoint_connection_for_tenant`; `params.scope=user`). A user marked due is
+refreshed before every user who is only due on schedule, newest mark first; the
+users refresh of a connection runs one at a time under its own lease, so it does
+not wait for a permission walk. `POST …/access/acl-refresh` re-reads the
 permissions of every ACL Set of every managed drive now (one `sp-acl-refresh`
 job per drive). `POST …/access/consent-check` runs live,
 read-only probes (Graph content read, Graph `/permissions`, Graph directory read
 of one linked user, SharePoint REST site groups) and stores nothing. CLI: `agnes
-admin sharepoint access status|walk|membership-refresh|acl-refresh|consent-check`. PG-only —
+admin sharepoint access status|walk|membership-refresh [--user <id>]|acl-refresh|consent-check`. PG-only —
 `501 requires_postgres_backend` on a DuckDB-backed instance. In the `document`
 read model, search and collection reads use this data; `collection` mode does
 not.
@@ -4097,6 +4107,27 @@ of the feature: `docs/CONFIGURATION.md` → *Voice calls to agents*.
 
 - /api/admin/voice-secrets
 - /api/admin/voice-secrets/{name}
+
+### `/api/admin/push-secrets` - Apple push signing keys
+
+Admin-only, write-only vault for the APNs signing key (.p8, an EC P-256 PEM)
+of each environment, stored as `system_secrets` rows
+`push/apns/<environment>/signing_key`. `<environment>` is `sandbox`
+(development builds) or `production` (App Store and TestFlight builds).
+`GET` returns `{"secrets": [{environment, has_value}]}` (never a value); `PUT
+{environment}` with `{"value": "<PEM>"}` stores or rotates it and answers
+`{environment, has_value}` (400 `unknown_push_environment`, 400 for an empty
+value, 400 `invalid_signing_key` when the value is not an EC P-256 private key,
+409 `vault_key_not_configured` without `AGNES_VAULT_KEY`); `DELETE
+{environment}` clears it (204). Read on every send, so a write applies to the
+next alert without a restart. The team ID, topic and key IDs are settings in the
+`push.apns` section of `/admin/server-config`. CLI: `agnes admin push-secret
+status|set|clear` (the key comes from a hidden prompt or `--value-stdin`).
+Audit actions `push.secret.set|clear|read`, params always empty. Deliberately
+not MCP-exposed.
+
+- /api/admin/push-secrets
+- /api/admin/push-secrets/{environment}
 
 ### `/api/admin/sso` — External SSO login (runtime-configured OIDC: Entra ID, Okta, generic)
 
@@ -7576,6 +7607,21 @@ paginating a table.
 - /api/health
 - /api/health/detailed
 
+### `/api/home` — Home page data
+
+What the `/home` page shows the caller: whether they finished setup
+(`onboarded`), whether they are an admin, the workspace folder name and
+launcher word, whether the auto-mode launch step and the status frame are on,
+the operator's overview and the latest news intro as sanitized HTML (empty
+when unset), the agent tiles of the setup prompt (`id`, `label`,
+`capability`, `hint`, `icon_url`), up to four example prompts built from the
+data the caller can query, and the Claude Code setup script (the admin
+override from `/admin/initial-workspace` when one is set). Nothing in it is a
+secret: the setup code and the login token have their own endpoints. Any
+authenticated user.
+
+- /api/home
+
 ### `/api/initial-workspace` — Initial workspace (user-facing)
 
 - /api/initial-workspace
@@ -8163,6 +8209,40 @@ surface in this release; the page is `/me/profile`.
 - /api/me/phone-calls/{call_id}/report
 - /api/me/phone-pin
 
+### `/api/v1/me/push-devices` - iPhone push registrations
+
+The iPhones that receive a person's push notifications (an answer is ready, an approval or a
+question is waiting). Postgres-only (`501 requires_postgres_backend` on
+DuckDB); errors are `{"error": ...}`.
+
+`PUT /api/v1/me/push-devices` with `{"device_token": "<hex, 64 to 200
+characters, an even number>", "environment": "sandbox" | "production"}` → `200 {id}`. Needs the
+signed-in person's own personal access token: a browser session, an agent PAT,
+the scheduler token and a chat-session credential answer `403 user_pat_required`.
+The caller and the registering token are taken from the credential, the bundle ID
+(topic) from the `push.apns.topic` setting. Registering the same token again
+returns the same `id`; a token already bound to another account is rebound to the
+caller and the earlier account stops receiving its alerts. `409
+push_device_limit` (`push.max_devices_per_user`, default 10 active per person),
+`429 push_registration_rate_limited` (`push.registrations_per_hour`, default 30),
+`503 push_not_enabled` (`push.apns.enabled` is off). Revoking the registering
+token, by its owner or an admin, disables its devices at once.
+
+`GET /api/v1/me/push-devices` → `200 {devices: [{id, environment, topic,
+created_at, last_seen_at}]}`, the caller's active devices; never a device token.
+
+`DELETE /api/v1/me/push-devices/{device_id}` → `204`; another person's device
+answers `404 push_device_not_found`.
+
+An alert carries the agent's name and one of "Answered", "Needs your approval",
+"Needs your answer", plus `session_id`, `kind`, `registration_id` and `registration_generation` for the app;
+never message content. Audit actions `push.device.register` (environment, whether
+it rebound, binding generation) and `push.device.remove`. CLI: `agnes push-devices
+list|remove`. Deliberately not MCP-exposed.
+
+- /api/v1/me/push-devices
+- /api/v1/me/push-devices/{device_id}
+
 ### `/api/me/preferences/language` — Preferred language
 
 The language a person wants to hear: it sets the language of the phone-number
@@ -8430,6 +8510,18 @@ from a `source_gap` signal there, never as a memory proposal, so `GET
 and never auto-applied. A PATCH may reject (dismiss) it; an approval answers
 `409 source_gap_needs_promotion`.
 
+Each source gap's summary carries `gap_kind`: `fix` when it describes something
+someone must correct in the data or documents, `knowledge` when it states lasting
+knowledge. The improvement agent sets it from its typed `statement_kind`
+(`finding` is a fix). A fix gap that names exactly one registered metric records
+its `metric_id`, and `routed_to` says where the gap went: `{"to":
+"metric_owner", "metric_id", "owner_user_id", "owner_name"}` while metric
+governance is on and that metric has a live owner, else `{"to": "admins"}`. The
+metric owner sees and dismisses that fix gap like an owned semantic-layer
+finding (the evidence summary, never the excerpts), and `GET
+/api/metric-catalog/{metric_id}/waiting` lists it with `target_kind:
+"source_gap"`.
+
 `POST /api/memory/proposals/{proposal_id}/promotion` promotes an open source gap
 into a proposal reviewers decide, for an admin only (a curator gets
 `403 not_a_curator`). Body: `{"to": "memory" | "semantic_model", "statement"?,
@@ -8439,7 +8531,9 @@ rule statement kept (`statement` and `domain_ids` replace them when given),
 status `drafted` so its memory checks run, and `promoted_from_source_gap: true`
 on the summary. Like a proposal retargeted from the semantic layer, it stays
 admin-only, because its evidence may quote conversations about data a domain's
-curators cannot read; a blank `statement` is `422 empty_statement`. With
+curators cannot read; a blank `statement` is `422 empty_statement`, and a fix
+gap is `422 fix_gap_not_knowledge`, since a fix someone must make is never
+corporate memory. With
 `to: "semantic_model"`, `address` and `op`
 (`append_caveat` or `replace_text`) are required (`422
 address_and_op_required`) and `new_text` is the proposed text: a semantic-layer

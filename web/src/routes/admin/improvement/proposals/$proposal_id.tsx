@@ -82,6 +82,7 @@ function ProposalRoute() {
         'success',
       )
       void refresh()
+      void queryClient.invalidateQueries({ queryKey: ['metrics', 'waiting'] })
       if (result.item) void navigate({ to: itemPath(result.item.id) })
     },
     onError: failed('Could not save the decision'),

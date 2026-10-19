@@ -1,4 +1,5 @@
 import type { components } from '../../api/schema'
+import type { SignInState } from '../../patterns'
 import { SECTION_HINTS } from './display'
 
 type Schemas = components['schemas']
@@ -42,7 +43,13 @@ export interface Entry {
   detailPath: string
   page: RowPage
   access: AccessBlock
-  connection: { scope?: string; state?: string | null; connect_path?: string | null } | null
+  connection: {
+    scope?: string
+    state?: string | null
+    connect_path?: string | null
+    catalog_slug?: string | null
+    catalog_name?: string | null
+  } | null
   section: SectionInfo
   usedBy?: AgentRef[] | null
   parentKey?: string
@@ -115,3 +122,10 @@ export const isPairTarget = (entry: Entry) =>
   (entry.page.ownership === 'mine' || entry.page.ownership === 'shared_by_me')
 export const fileIdOf = (entry: Entry) => entry.page.file_id
 export const sourceIdOf = (entry: Entry) => (isChild(entry) ? (entry.parentId ?? '') : entry.id)
+
+export function signInState(entry: Entry): SignInState | null {
+  const { connection } = entry
+  if (connection?.scope !== 'per_user') return null
+  if (connection.state === 'connected') return 'connected'
+  return connection.state === 'expired' ? 'expired' : 'needed'
+}

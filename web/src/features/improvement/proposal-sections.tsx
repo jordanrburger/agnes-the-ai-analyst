@@ -16,6 +16,7 @@ import {
   nextStep,
   proposalChange,
   SharedWithCell,
+  SIGNAL_LABELS,
   STATUS_LABELS,
   statusColor,
   WAITING_STATUSES,
@@ -56,7 +57,9 @@ export function proposalHeader(proposal: Proposal, handlers: ProposalHandlers): 
     subtitle: proposalChange(proposal, true),
     back: gap
       ? { href: SOURCE_GAPS_PATH, label: 'Source gaps' }
-      : { href: IMPROVEMENT_PATH, label: 'Review' },
+      : proposal.evidence_withheld
+        ? { href: '/metric-catalog', label: 'Metrics' }
+        : { href: IMPROVEMENT_PATH, label: 'Review' },
     status: { label: label(STATUS_LABELS, proposal.status), color: statusColor(proposal.status) },
     facts: [
       { label: 'Why', value: whyText(proposal) },
@@ -66,7 +69,9 @@ export function proposalHeader(proposal: Proposal, handlers: ProposalHandlers): 
         : []),
     ],
     primaryAction: !open ? undefined : gap ? (
-      <Button onClick={handlers.promote}>Promote</Button>
+      proposal.gap_kind === 'fix' ? undefined : (
+        <Button onClick={handlers.promote}>Promote</Button>
+      )
     ) : (
       <Button onClick={handlers.approve}>Approve</Button>
     ),
@@ -89,12 +94,18 @@ export function proposalNotes(proposal: Proposal, domains: Domain[]) {
           )}
         </Note>
       )}
-      {proposal.target_kind === 'source_gap' && (
-        <Note tone="neutral">
-          A source gap found in conversation. It enters Review only when an admin promotes it, into
-          memory or the semantic layer.
-        </Note>
-      )}
+      {proposal.target_kind === 'source_gap' &&
+        (proposal.gap_kind === 'fix' ? (
+          <Note tone="neutral">
+            A fix to make, found in conversation. It is never promoted into memory: whoever it went
+            to makes the fix and dismisses it.
+          </Note>
+        ) : (
+          <Note tone="neutral">
+            A source gap found in conversation. It enters Review only when an admin promotes it,
+            into memory or the semantic layer.
+          </Note>
+        ))}
       {proposal.retargeted_from && (
         <Note tone="neutral">
           Moved over from the semantic layer. Only admins see this proposal, because its evidence
@@ -186,15 +197,47 @@ export function proposalSections(
   const sections: (DetailSection | null)[] = [
     statementSection(proposal, ctx.current),
     semanticSection(proposal),
-    {
-      id: 'evidence',
-      title: 'Evidence',
-      meta: `${proposal.evidence.length} row${proposal.evidence.length === 1 ? '' : 's'}`,
-      body: <EvidenceTable rows={proposal.evidence} empty="No evidence recorded." />,
-    },
+    evidenceSection(proposal),
     checksSection(proposal, ctx.client),
   ]
   return sections.filter((s): s is DetailSection => s !== null)
+}
+
+function evidenceSection(proposal: Proposal): DetailSection {
+  const summary = proposal.evidence_summary
+  if (proposal.evidence_withheld && summary) {
+    const signals = Object.entries(summary.signal_kinds)
+      .map(([kind, count]) => `${label(SIGNAL_LABELS, kind)} ${count}`)
+      .join(', ')
+    return {
+      id: 'evidence',
+      title: 'Evidence',
+      meta: `${summary.conversations} conversation${summary.conversations === 1 ? '' : 's'}`,
+      body: (
+        <>
+          <Note tone="neutral">
+            The evidence quotes other people's conversations, so you see a summary of it. Admins see
+            the conversations.
+          </Note>
+          <FactList
+            facts={[
+              { label: 'Conversations', value: summary.conversations },
+              { label: 'People', value: summary.people },
+              { label: 'First', value: <Timestamp value={summary.first_at ?? null} /> },
+              { label: 'Latest', value: <Timestamp value={summary.last_at ?? null} /> },
+              { label: 'Signals', value: signals || '—' },
+            ]}
+          />
+        </>
+      ),
+    }
+  }
+  return {
+    id: 'evidence',
+    title: 'Evidence',
+    meta: `${proposal.evidence.length} row${proposal.evidence.length === 1 ? '' : 's'}`,
+    body: <EvidenceTable rows={proposal.evidence} empty="No evidence recorded." />,
+  }
 }
 
 export function proposalAside(proposal: Proposal, domains: Domain[]): DetailSection[] {
