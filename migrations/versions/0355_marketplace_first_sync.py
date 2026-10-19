@@ -1,6 +1,4 @@
-"""``marketplace_registry.first_synced_at`` and ``marketplace_plugins.version_changed_at``.
-
-Revision ID: 0355_marketplace_first_sync
+"""Revision ID: 0355_marketplace_first_sync
 Revises: 0354_org_snapshot
 Create Date: 2026-10-19
 """

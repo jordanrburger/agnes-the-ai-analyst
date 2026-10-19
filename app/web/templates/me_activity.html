@@ -722,7 +722,7 @@
             </tbody>
           </table>
         </div>
-        <p class="act-team-note">{{ ico.icon('info', 13) }}Counts approved store items (skills, agents, plugins): new in the week an item was uploaded, updates in the week a new version was uploaded. Plugins in git marketplaces count as new in the week a sync first saw them and as an update in the week a sync last saw their version change; what a marketplace's first sync brought in is not counted. Weeks start on Monday.</p>
+        <p class="act-team-note">{{ ico.icon('info', 13) }}Counts approved store items (skills, agents, plugins): new in the week an item was uploaded, updates in the week a new version was uploaded. On the Postgres app-state backend, plugins in git marketplaces count as new in the week a sync first saw them and as an update in the week a sync last saw their version change; what a marketplace's first sync brought in is not counted. Weeks start on Monday.</p>
         {% else %}
         <div class="dsec-empty"><strong>No new or updated skills in this period</strong>
           Publishing a skill to the store, or uploading a new version of one, shows here.</div>

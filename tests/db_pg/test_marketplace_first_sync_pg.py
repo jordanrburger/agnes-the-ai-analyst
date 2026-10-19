@@ -1,11 +1,6 @@
-"""``marketplace_registry.first_synced_at`` and ``marketplace_plugins.version_changed_at``."""
-
 from __future__ import annotations
 
 import sqlalchemy as sa
-
-from src.repositories.marketplace_plugins_pg import MarketplacePluginsPgRepository
-from src.repositories.marketplace_registry_pg import MarketplaceRegistryPgRepository
 
 
 def _plugins(engine):
@@ -16,10 +11,16 @@ def _plugins(engine):
     return {r[0]: (r[1], r[2]) for r in rows}
 
 
-def test_first_sync_is_set_once_and_later_plugins_and_version_changes_land_after_it(pg_engine_with_schema):
-    engine = pg_engine_with_schema
-    registry = MarketplaceRegistryPgRepository(engine)
-    plugins = MarketplacePluginsPgRepository(engine)
+def test_first_sync_is_set_once_and_later_plugins_and_version_changes_land_after_it(pg_engine_at_head, monkeypatch):
+    monkeypatch.setenv("AGNES_DB_URL", str(pg_engine_at_head.url))
+    import src.db_pg as db_pg
+
+    db_pg.dispose()
+    engine = db_pg.get_engine()
+    from src.repositories import marketplace_plugins_repo, marketplace_registry_repo
+
+    registry = marketplace_registry_repo()
+    plugins = marketplace_plugins_repo()
     registry.register(id="mk", name="Market", url="https://example.invalid/mk.git")
     assert registry.get("mk")["first_synced_at"] is None
 
