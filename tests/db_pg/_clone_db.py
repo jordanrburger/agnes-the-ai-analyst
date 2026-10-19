@@ -60,7 +60,7 @@ def _create(base: sa.Engine, name: str, kind: str) -> None:
 
 
 def _drop_app_engines() -> None:
-    import src.db_pg as db_pg
+    from src import db_pg
 
     db_pg.dispose()
 
