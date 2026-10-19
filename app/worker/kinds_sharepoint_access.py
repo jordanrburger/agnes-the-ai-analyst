@@ -173,12 +173,29 @@ def run_sp_membership_part(payload: dict) -> dict:
         summary, follow = asyncio.run(refresh_part(connection_id, part))
     except LookupError as exc:
         return {"status": "stopped", "detail": str(exc)}
+    except Exception:
+        _retry_failed_requests(connection_id, part)
+        raise
     finally:
         publish_invalidation()
+    if summary.get("users_failed"):
+        _retry_failed_requests(connection_id, part)
     if follow is not None:
         enqueue_membership_part(connection_id, follow)
     logger.info("sharepoint membership part for connection %s: %s continues=%s", connection_id, summary, bool(follow))
     return {"status": "ok", "continues": follow is not None, **summary}
+
+
+def _retry_failed_requests(connection_id: str, part: dict) -> None:
+    from src.sharepoint_access.membership_refresh import document_access_on
+    from src.sharepoint_access.settings import REQUESTED_RETRY_BACKOFF
+
+    if part.get("kind") != "users" or not document_access_on():
+        return
+    try:
+        enqueue_users_refresh(connection_id, run_after=datetime.now(UTC) + REQUESTED_RETRY_BACKOFF)
+    except Exception:
+        logger.exception("sharepoint users retry after a failed refresh was not queued; the next tick queues it")
 
 
 def membership_part_key(connection_id: str, part: dict) -> str:
