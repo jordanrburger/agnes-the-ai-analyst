@@ -8,7 +8,7 @@ import pytest
 
 from scripts.ci import flakiness_score, shadow_recall
 from scripts.ci.test_data import TABLE_COLUMNS, slice_requests
-from scripts.ci.test_results_upload import Storage, UploadError, build_coverage_rows
+from scripts.ci.test_results_upload import Storage, UploadError
 
 
 def write_table(directory: Path, table: str, rows: list[dict[str, str]]) -> None:
@@ -61,15 +61,8 @@ def test_flakiness_scores_reruns_and_unrelated_failures_but_not_failures_a_chang
         "changed_files",
         [
             {"run_id": "1", "file_path": "src/other.py"},
+            {"run_id": "1", "file_path": "tests/test_c.py"},
             {"run_id": "2", "file_path": "src/other.py"},
-        ],
-    )
-    write_table(
-        tmp_path,
-        "test_coverage",
-        [
-            {"run_id": "9", "test_id": "tests/test_b.py::test_unrelated", "source_file": "src/b.py"},
-            {"run_id": "9", "test_id": "tests/test_c.py::test_explained", "source_file": "src/other.py"},
         ],
     )
     report_path = tmp_path / "report.json"
@@ -120,22 +113,6 @@ def test_recall_ignores_failures_that_were_already_present_and_counts_the_rest()
     assert summary["change_level_recall"] == 1.0
     assert summary["change_level_recall_all_failures"] == 0.5
     assert summary["test_level_recall"] == 2 / 3
-
-
-def test_coverage_rows_collapse_files_nearly_every_test_touches_into_one_shared_row() -> None:
-    coverage = {
-        "t/test_a.py::a": {"src/db.py", "src/a.py"},
-        "t/test_b.py::b": {"src/db.py", "src/b.py"},
-        "t/test_c.py::c": {"src/db.py"},
-    }
-    rows = build_coverage_rows(coverage, {"run_id": "7", "head_sha": "abc"}, "now", common_share=0.5)
-    pairs = {(row["test_id"], row["source_file"]) for row in rows}
-    assert pairs == {
-        ("*", "src/db.py"),
-        ("t/test_a.py::a", "src/a.py"),
-        ("t/test_b.py::b", "src/b.py"),
-        ("t/test_c.py::c", "*"),
-    }
 
 
 def test_slices_without_a_declared_bucket_are_read_only_from_one_bucket_with_the_token() -> None:

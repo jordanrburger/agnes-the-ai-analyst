@@ -15,7 +15,6 @@ REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO))
 
 from scripts.ci.test_data import Source, open_source, window_start
-from scripts.ci.test_results_upload import SHARED_ONLY_MARKER
 
 DEFAULT_WINDOW_DAYS = 14
 DEFAULT_TOP = 20
@@ -25,7 +24,6 @@ PRIOR_EVENTS = 0.5
 PRIOR_RUNS = 50.0
 FAILED = frozenset({"failed", "error"})
 ROSTER_SHARE = 0.5
-COMMON_TEST_ID = "*"
 RERUN_PASS = "rerun_pass"
 SAME_COMMIT_MIXED = "same_commit_mixed"
 UNRELATED_THEN_PASS = "unrelated_failure_then_pass"
@@ -180,28 +178,10 @@ def load_changed(source: Source, since: datetime) -> dict[str, set[str]]:
     return changed
 
 
-def run_order(run_id: str) -> tuple[int, str]:
-    return (int(run_id) if run_id.isdigit() else -1, run_id)
-
-
-def load_coverage(source: Source, since: datetime) -> dict[str, set[str]]:
-    latest: dict[str, tuple[str, set[str]]] = {}
-    for row in source.rows("test_coverage", since):
-        run_id = row["run_id"]
-        entry = latest.get(row["test_id"])
-        if entry is None or run_order(entry[0]) < run_order(run_id):
-            entry = latest[row["test_id"]] = (run_id, set())
-        if entry[0] == run_id and row["source_file"] != SHARED_ONLY_MARKER:
-            entry[1].add(row["source_file"])
-    common = latest.get(COMMON_TEST_ID, ("", set()))[1]
-    return {test_id: files | common for test_id, (_, files) in latest.items() if test_id != COMMON_TEST_ID}
-
-
 def evidence_for(
     test_id: str,
     results: list[Result],
     changed: dict[str, set[str]],
-    covered: set[str] | None,
     index: RunIndex,
 ) -> list[Evidence]:
     found: list[Evidence] = []
@@ -225,30 +205,26 @@ def evidence_for(
         ):
             add(SAME_COMMIT_MIXED, result)
 
-    if covered is not None:
-        own_file = source_file(test_id)
-        for result in failures:
-            files = changed.get(result.run_id)
-            if not files or own_file in files or files & covered:
-                continue
-            failed_at = index.time_of(result.attempt, result.recorded_at)
-            if any(
-                attempt.recorded_at > failed_at and attempt.key not in failing_attempts for attempt in index.complete
-            ):
-                add(UNRELATED_THEN_PASS, result)
+    own_file = source_file(test_id)
+    for result in failures:
+        files = changed.get(result.run_id)
+        if not files or own_file in files:
+            continue
+        failed_at = index.time_of(result.attempt, result.recorded_at)
+        if any(attempt.recorded_at > failed_at and attempt.key not in failing_attempts for attempt in index.complete):
+            add(UNRELATED_THEN_PASS, result)
     return found
 
 
 def score_tests(
     results: dict[str, list[Result]],
     changed: dict[str, set[str]],
-    coverage: dict[str, set[str]],
     index: RunIndex,
 ) -> list[TestScore]:
     scores = []
     runs = index.complete_runs()
     for test_id, rows in results.items():
-        evidence = evidence_for(test_id, rows, changed, coverage.get(test_id), index)
+        evidence = evidence_for(test_id, rows, changed, index)
         if not evidence:
             continue
         weighted = sum(EVENT_WEIGHTS[item.kind] for item in evidence)
@@ -367,7 +343,7 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     since = window_start(args.days)
     results = load_results(source, since)
-    scores = score_tests(results, load_changed(source, since), load_coverage(source, since), load_runs(source, since))
+    scores = score_tests(results, load_changed(source, since), load_runs(source, since))
     report = build_report(
         scores,
         quarantined_prefixes(args.quarantine),

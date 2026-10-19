@@ -25,7 +25,6 @@ from scripts.ci.flakiness_score import (
     candidates,
     is_quarantined,
     load_changed,
-    load_coverage,
     load_results,
     load_runs,
     quarantined_prefixes,
@@ -309,7 +308,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.flaky_report and args.flaky_report.is_file():
         flaky_ids = set(json.loads(args.flaky_report.read_text(encoding="utf-8"))["flaky_test_ids"])
     else:
-        scored = score_tests(by_test, changed, load_coverage(source, since), index)
+        scored = score_tests(by_test, changed, index)
         flaky_ids = {item.test_id for item in candidates(scored, DEFAULT_MIN_EVENTS, DEFAULT_MIN_SCORE)}
     runs = collect_runs(by_test, index, frozenset(args.events.split(",")))
     report = build_report(

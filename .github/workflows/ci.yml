@@ -328,8 +328,7 @@ jobs:
           SCOPE: ${{ needs.decide.outputs.scope }}
           TESTS: ${{ needs.decide.outputs.tests }}
           EVENT: ${{ github.event_name }}
-          AGNES_FEATURE_TRACE: ${{ (github.event_name == 'merge_group' || github.event_name == 'schedule' || (github.event_name == 'push' && github.ref == 'refs/heads/main')) && format('{0}/feature-trace.json', runner.temp) || '' }}
-          AGNES_FEATURE_TRACE_TESTS: ${{ github.event_name == 'schedule' && format('{0}/test-coverage.json', runner.temp) || '' }}
+          AGNES_FEATURE_TRACE: ${{ (github.event_name == 'merge_group' || (github.event_name == 'push' && github.ref == 'refs/heads/main')) && format('{0}/feature-trace.json', runner.temp) || '' }}
 
       - name: Upload the feature trace
         if: ${{ !cancelled() && (github.event_name == 'merge_group' || (github.event_name == 'push' && github.ref == 'refs/heads/main')) }}
@@ -338,16 +337,6 @@ jobs:
         with:
           name: feature-trace-main-${{ matrix.group }}
           path: ${{ runner.temp }}/feature-trace.json
-          if-no-files-found: warn
-          retention-days: 7
-
-      - name: Upload the per-test coverage map
-        if: ${{ !cancelled() && github.event_name == 'schedule' }}
-        continue-on-error: true
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
-        with:
-          name: test-coverage-main-${{ matrix.group }}
-          path: ${{ runner.temp }}/test-coverage.json
           if-no-files-found: warn
           retention-days: 7
 
@@ -456,8 +445,7 @@ jobs:
           SCOPE: ${{ needs.decide.outputs.scope }}
           TESTS: ${{ needs.decide.outputs.tests }}
           EVENT: ${{ github.event_name }}
-          AGNES_FEATURE_TRACE: ${{ (github.event_name == 'merge_group' || github.event_name == 'schedule' || (github.event_name == 'push' && github.ref == 'refs/heads/main')) && format('{0}/feature-trace.json', runner.temp) || '' }}
-          AGNES_FEATURE_TRACE_TESTS: ${{ github.event_name == 'schedule' && format('{0}/test-coverage.json', runner.temp) || '' }}
+          AGNES_FEATURE_TRACE: ${{ (github.event_name == 'merge_group' || (github.event_name == 'push' && github.ref == 'refs/heads/main')) && format('{0}/feature-trace.json', runner.temp) || '' }}
 
       - name: Upload the feature trace
         if: ${{ !cancelled() && (github.event_name == 'merge_group' || (github.event_name == 'push' && github.ref == 'refs/heads/main')) }}
@@ -466,16 +454,6 @@ jobs:
         with:
           name: feature-trace-pg-${{ matrix.group }}
           path: ${{ runner.temp }}/feature-trace.json
-          if-no-files-found: warn
-          retention-days: 7
-
-      - name: Upload the per-test coverage map
-        if: ${{ !cancelled() && github.event_name == 'schedule' }}
-        continue-on-error: true
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
-        with:
-          name: test-coverage-pg-${{ matrix.group }}
-          path: ${{ runner.temp }}/test-coverage.json
           if-no-files-found: warn
           retention-days: 7
 
