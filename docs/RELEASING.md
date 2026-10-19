@@ -424,7 +424,11 @@ existing image. Once `smoke-test` passed, re-dispatch `tag-release.yml` with the
 same `-f tag=vX.Y.Z -f target=<cut merge commit>` as above; its
 `reconcile-latest` then gives the badge to the highest version among the 20
 highest published ones whose tag passed `smoke-test`, which is the repaired one
-only if no higher version passed. A version image is never
+only if no higher version passed. When `build-image` itself timed out, the
+`release.yml` run it dispatched (linked in its summary) keeps running: wait for
+it instead of dispatching another, and re-dispatch `tag-release.yml` once its
+`smoke-test` passed, since nothing reconciles the badge when it finishes late.
+A version image is never
 replaced: `release.yml` refuses a tag whose `:vX.Y.Z` already exists, so the
 `vX.Y.Z` build tag names one image, and a broken one is fixed by the next cut.
 

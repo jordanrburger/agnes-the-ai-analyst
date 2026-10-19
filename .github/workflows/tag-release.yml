@@ -352,15 +352,15 @@ jobs:
                       --jq '.[] | select(.draft or .prerelease | not) | .tag_name | select(test("^v[0-9]+\\.[0-9]+\\.[0-9]+$"))' \
                     | sort -rV)
           smoke_passed() {
-            local runs run conclusion
+            local runs run passed
             runs="$(gh api --paginate "repos/$REPO/actions/workflows/release.yml/runs?branch=$1&event=workflow_dispatch&per_page=100" \
                       --jq '.workflow_runs[].id')" \
               || { echo "::error::the release.yml runs on $1 could not be listed; Latest stays where it is"; exit 1; }
             for run in $runs; do
-              conclusion="$(gh api "repos/$REPO/actions/runs/$run/jobs?per_page=100" \
-                              --jq 'first(.jobs[] | select(.name == "smoke-test")) | .conclusion // ""')" \
+              passed="$(gh api --paginate "repos/$REPO/actions/runs/$run/jobs?filter=all&per_page=100" \
+                          --jq 'any(.jobs[]; .name == "smoke-test" and .conclusion == "success")')" \
                 || { echo "::error::the jobs of release.yml run $run could not be read; Latest stays where it is"; exit 1; }
-              if [ "$conclusion" = "success" ]; then
+              if grep -qx true <<< "$passed"; then
                 return 0
               fi
             done
@@ -376,12 +376,8 @@ jobs:
           if [ -z "$HIGHEST" ]; then
             echo "none of the $CANDIDATE_LIMIT highest releases has a release.yml run on its tag whose smoke-test passed; Latest stays where it is"; exit 0
           fi
-          CURRENT=$(gh release view --repo "$REPO" --json tagName --jq .tagName 2>/dev/null || true)
-          if [ "$CURRENT" = "$HIGHEST" ]; then
-            echo "latest is already $HIGHEST — nothing to do"; exit 0
-          fi
           gh release edit "$HIGHEST" --repo "$REPO" --latest=true >/dev/null
-          echo "latest: moved from ${CURRENT:-<none>} to $HIGHEST"
+          echo "latest: $HIGHEST"
 
   publish-mcp-registry:
     needs: tag-and-release
