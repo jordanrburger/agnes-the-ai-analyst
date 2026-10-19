@@ -6,7 +6,7 @@ import typer
 
 from cli.client import api_delete, api_get, api_patch, api_post
 
-follow_app = typer.Typer(help="Artifacts you follow, and your personal agent settings", no_args_is_help=True)
+follow_app = typer.Typer(help="Manage the artifacts you follow and your personal agent settings.", no_args_is_help=True)
 
 _ARTIFACT_HELP = "Artifact id, share id, or link (https://<reader host>/p/<share_id>)"
 
@@ -37,7 +37,10 @@ def _follow_line(row: dict) -> str:
 
 @follow_app.command("list")
 def follow_list(as_json: bool = typer.Option(False, "--json")):
-    """List the artifacts you follow and any that were skipped at the limit. Server-only: follows are per-user server app-state, never pulled locally, so there is no --scope."""
+    """List the artifacts you follow.
+
+    List the artifacts you follow and any that were skipped at the limit. Server-only: follows are per-user server app-state, never pulled locally, so there is no --scope.
+    """
     resp = api_get("/api/me/artifact-follows")
     if resp.status_code != 200:
         _fail(resp)
@@ -96,7 +99,10 @@ def follow_settings(
     resume: bool = typer.Option(False, "--resume", help="Resume your agent's autonomous wakes"),
     as_json: bool = typer.Option(False, "--json"),
 ):
-    """Show your personal agent settings, or change them with the options. Server-only when reading: the settings are per-user server app-state, so there is no --scope."""
+    """Show or change your personal agent settings.
+
+    Show your personal agent settings, or change them with the options. Server-only when reading: the settings are per-user server app-state, so there is no --scope.
+    """
     changes: dict = {}
     if auto_follow is not None:
         if auto_follow not in ("on", "off"):
@@ -138,7 +144,10 @@ def events(
     limit: int = typer.Option(50, "--limit", help="1 to 200 events"),
     as_json: bool = typer.Option(False, "--json"),
 ):
-    """Events on artifacts you follow, plus mentions and shares for you, after a cursor. Server-only: the event feed is server app-state that no local copy mirrors, so there is no --scope."""
+    """Show events on artifacts you follow, and mentions and shares for you.
+
+    Events on artifacts you follow, plus mentions and shares for you, after a cursor. Server-only: the event feed is server app-state that no local copy mirrors, so there is no --scope.
+    """
     resp = api_get("/api/me/artifact-events", params={"after": after, "limit": limit})
     if resp.status_code != 200:
         _fail(resp)
