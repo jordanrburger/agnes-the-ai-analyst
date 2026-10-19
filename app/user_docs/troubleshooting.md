@@ -86,6 +86,10 @@ Your tokens are listed under **Personal Authentication Tokens** on your
 [Profile](/me/profile#tokens), where you can create new ones and revoke old
 ones.
 
+If the sign-in page in your browser says the sign-in came from an older Agnes
+CLI, press Ctrl-C in the terminal, run `agnes self-upgrade`, then
+`agnes auth login` again. If the request came from the Agnes app, update the app.
+
 ## The CLI is broken or out of date
 
 Run:
