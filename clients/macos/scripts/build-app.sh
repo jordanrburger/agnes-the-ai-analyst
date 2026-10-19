@@ -11,6 +11,9 @@ short_version=""
 bundle_version=""
 build_id=""
 with_cli_runtime=1
+runtime_from=""
+cli_arch="both"
+sign=1
 while (( $# > 0 )); do
   case "$1" in
     --universal) universal=1 ;;
@@ -18,13 +21,29 @@ while (( $# > 0 )); do
     --bundle-version) bundle_version="${2:-}"; shift ;;
     --build-id) build_id="${2:-}"; shift ;;
     --no-cli-runtime) with_cli_runtime=0 ;;
-    *) echo "usage: build-app.sh [--universal] [--version X.Y.Z] [--bundle-version N[.N[.N]]] [--build-id YYYY.MM.RUN_ID | --no-cli-runtime]" >&2; exit 2 ;;
+    --skip-signing) sign=0 ;;
+    --bundle-dir) bundle_dir="${2:-}"; shift ;;
+    --cli-runtime-from) runtime_from="${2:-}"; shift ;;
+    --cli-arch) cli_arch="${2:-}"; shift ;;
+    *) echo "usage: build-app.sh [--universal] [--version X.Y.Z] [--bundle-version N[.N[.N]]] [--bundle-dir PATH] [--skip-signing] [--build-id YYYY.MM.RUN_ID | --cli-runtime-from DIR [--cli-arch arm64|x86_64|both] | --no-cli-runtime]" >&2; exit 2 ;;
   esac
   shift
 done
 
-if (( with_cli_runtime )) && [[ -z "$build_id" ]]; then
+if (( with_cli_runtime )) && [[ -z "$build_id" && -z "$runtime_from" ]]; then
   echo "error: --build-id is required to bundle the CLI runtime; pass --no-cli-runtime for a fast build without it" >&2
+  exit 2
+fi
+if [[ -z "$bundle_dir" || "${bundle_dir:t}" != "Agnes.app" ]]; then
+  echo "error: --bundle-dir must name a folder called Agnes.app" >&2
+  exit 2
+fi
+case "$cli_arch" in
+  arm64|x86_64|both) ;;
+  *) echo "error: --cli-arch must be arm64, x86_64 or both" >&2; exit 2 ;;
+esac
+if [[ -n "$runtime_from" && ! -x "$runtime_from/bin/agnes" ]]; then
+  echo "error: $runtime_from is not a built CLI runtime" >&2
   exit 2
 fi
 
@@ -71,8 +90,19 @@ if [[ -n "$bundle_version" ]]; then
 fi
 
 if (( with_cli_runtime )); then
-  runtime_app_version="$(plutil -extract CFBundleShortVersionString raw "$bundle_dir/Contents/Info.plist")"
-  "$script_dir/build-cli-runtime.sh" --out "$bundle_dir/Contents/Resources/cli" --app-version "$runtime_app_version" --build-id "$build_id"
+  cli_dir="$bundle_dir/Contents/Resources/cli"
+  if [[ -n "$runtime_from" ]]; then
+    mkdir -p "$cli_dir"
+    ditto "$runtime_from/bin" "$cli_dir/bin"
+    for tree in arm64 x86_64; do
+      if [[ "$cli_arch" == "both" || "$cli_arch" == "$tree" ]]; then
+        ditto "$runtime_from/$tree" "$cli_dir/$tree"
+      fi
+    done
+  else
+    runtime_app_version="$(plutil -extract CFBundleShortVersionString raw "$bundle_dir/Contents/Info.plist")"
+    "$script_dir/build-cli-runtime.sh" --out "$cli_dir" --app-version "$runtime_app_version" --build-id "$build_id"
+  fi
   plutil -insert AgnesBundledCLI -bool true "$bundle_dir/Contents/Info.plist"
 fi
 
@@ -88,12 +118,9 @@ for size in 16 32 128 256 512; do
 done
 iconutil --convert icns "$iconset" --output "$bundle_dir/Contents/Resources/AppIcon.icns"
 
-macho_list="$work_dir/macho.list"
-python3 -I "$script_dir/list_macho.py" "$bundle_dir" > "$macho_list"
-while IFS= read -r -d '' macho; do
-  codesign --force --sign - "$macho"
-done < "$macho_list"
-codesign --force --sign - "$bundle_dir"
-codesign --verify --deep --strict "$bundle_dir"
-
-echo "Built app (ad-hoc signed, not Developer ID signed): $bundle_dir"
+if (( sign )); then
+  "$script_dir/sign-adhoc.sh" "$bundle_dir"
+  echo "Built app (ad-hoc signed, not Developer ID signed): $bundle_dir"
+else
+  echo "Built app (unsigned): $bundle_dir"
+fi

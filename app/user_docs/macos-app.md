@@ -13,13 +13,16 @@ CLI) and works through it, so it sees exactly what that CLI's login can see.
 There is nothing else to install.
 
 The app comes from this instance, built from the same release the server runs.
-It runs on Apple Silicon and Intel Macs with macOS 14 or later.
+It runs on Apple Silicon and Intel Macs with macOS 14 or later. There is one
+download for each kind of Mac, plus a light version for people who already have
+the CLI.
 
 ## The CLI inside the app
 
-The app bundles the CLI for both Apple Silicon and Intel Macs and uses that
-copy unless you point it at another one in the app's Settings. The bundled
-CLI is not added to your terminal's search path: to use `agnes` in a terminal,
+The Apple Silicon and Intel downloads each bundle the CLI for that kind of Mac
+and use that copy unless you point the app at another one in its Settings. The
+light version bundles no CLI: it uses the one you chose in Settings or, failing
+that, one it finds on your computer. The bundled CLI is not added to your terminal's search path: to use `agnes` in a terminal,
 install the CLI as described in
 [The {{ brand }} CLI and Claude Code](/documentation/cli-and-claude-code).
 
@@ -59,10 +62,22 @@ The app uses the CLI's sign-in, and its account menu says which state it is in:
 ## Downloading the app
 
 Open [How it works](/how-it-works#cli), choose the **Terminal & data agent**
-tab, and use **Download the macOS app** in the **macOS app** block. The block
-also shows the version, the size and the file's SHA-256 checksum. The download
-is large because it contains the CLI and its Python runtime for both kinds of
-Mac.
+tab, and use the download buttons in the **macOS app** block. The block also
+shows the file sizes and each file's SHA-256 checksum.
+
+Choose the download for your Mac:
+
+- **Apple Silicon (M1 and later)** for a Mac whose **About This Mac** (Apple
+  menu) lists a **Chip** such as Apple M2.
+- **Intel** for a Mac whose **About This Mac** lists a **Processor** such as
+  Intel Core.
+
+In Chrome, Edge and other browsers that can tell, the block puts the right
+button first and keeps the other one beside it. Safari and Firefox cannot tell,
+so both buttons stay equal; use the list above.
+
+If you already have the CLI installed, the **light version** link below the
+buttons is much smaller. It contains no CLI and uses yours.
 
 From a terminal you can download it instead:
 
@@ -70,10 +85,13 @@ From a terminal you can download it instead:
 agnes desktop download
 ```
 
-The CLI checks the file against the checksum the instance published before it
-saves it, and a failed download leaves any earlier copy untouched. Use
-`--to <folder>` to save it somewhere else, and `--json` for a machine-readable
-report.
+The CLI picks the download for your Mac, checks the file against the checksum
+the instance published before it saves it, and a failed download leaves any
+earlier copy untouched. Use `--lite` for the light version, `--to <folder>` to
+save it somewhere else, `--arch arm64` or `--arch x86_64` to download for
+another Mac, and `--json` for a machine-readable report. Against an instance
+older than the light version, `--lite` says it cannot be honored and downloads
+the app that instance publishes.
 
 If the block is missing from How it works, or the command says this instance
 has no app to download, your administrator has not turned the download on, or
@@ -96,6 +114,12 @@ macOS asks. Your organization's device policy may prevent it from opening at
 all; if no approval is available to you, contact your IT team. If macOS says
 the app is damaged, delete it and download it again rather than trying to
 work around the warning.
+
+If the app says it is for the other kind of Mac, you downloaded the wrong
+version: download the other one. If it says to open the app without Rosetta,
+you have the Apple Silicon version on an Apple Silicon Mac that started it
+under Rosetta: in Finder select the app, choose **File → Get Info** and clear
+**Open using Rosetta**.
 
 ## Open in the Agnes app
 

@@ -812,6 +812,9 @@ public enum Vocabulary {
   public static let channelsPossibleDuplicate = "A message with this text appeared after you sent. If it is yours, discard the draft."
   public static let channelsDiscardDraft = "Discard draft"
   public static let desktopCliDamaged = "The Agnes CLI inside this app is missing or damaged. Download the Agnes app again from your Agnes instance."
+  public static let desktopCliForIntel = "This copy of the app is for Intel Macs. Download the Apple Silicon version of the Agnes app from your Agnes instance."
+  public static let desktopCliForAppleSilicon = "This copy of the app is for Apple Silicon Macs. Download the Intel version of the Agnes app from your Agnes instance."
+  public static let desktopCliOpenWithoutRosetta = "Open this app without Rosetta. It is the Apple Silicon version, and its CLI cannot run under Rosetta. In Finder, select the app, choose File, then Get Info, and clear Open using Rosetta."
   public static let desktopInstanceAddressLabel = "Agnes address"
   public static let desktopInstanceAddressPlaceholder = "agnes.example.com"
   public static let desktopInstanceAddressLede = "Enter the address of your Agnes instance. Signing in opens your browser there."
@@ -1251,6 +1254,9 @@ public enum Vocabulary {
     VocabularyException(key: "channels.possible_duplicate", text: "A message with this text appeared after you sent. If it is yours, discard the draft.", rationale: "The desktop cannot tell whether a lost CLI answer stored the message; the web learns it from its own request, so it never needs this."),
     VocabularyException(key: "channels.discard_draft", text: "Discard draft", rationale: "The desktop cannot tell whether a lost CLI answer stored the message; the web learns it from its own request, so it never needs this."),
     VocabularyException(key: "desktop.cli_damaged", text: "The Agnes CLI inside this app is missing or damaged. Download the Agnes app again from your Agnes instance.", rationale: "The bundled CLI is part of the app bundle; the web has no counterpart."),
+    VocabularyException(key: "desktop.cli_for_intel", text: "This copy of the app is for Intel Macs. Download the Apple Silicon version of the Agnes app from your Agnes instance.", rationale: "Each download carries the CLI for one kind of Mac; the web has no counterpart."),
+    VocabularyException(key: "desktop.cli_for_apple_silicon", text: "This copy of the app is for Apple Silicon Macs. Download the Intel version of the Agnes app from your Agnes instance.", rationale: "Each download carries the CLI for one kind of Mac; the web has no counterpart."),
+    VocabularyException(key: "desktop.cli_open_without_rosetta", text: "Open this app without Rosetta. It is the Apple Silicon version, and its CLI cannot run under Rosetta. In Finder, select the app, choose File, then Get Info, and clear Open using Rosetta.", rationale: "An Apple Silicon download started under Rosetta; the web has no counterpart."),
     VocabularyException(key: "desktop.instance_address_label", text: "Agnes address", rationale: "Signing in from the desktop app; the web signs in through its own pages."),
     VocabularyException(key: "desktop.instance_address_placeholder", text: "agnes.example.com", rationale: "Signing in from the desktop app; the web signs in through its own pages."),
     VocabularyException(key: "desktop.instance_address_lede", text: "Enter the address of your Agnes instance. Signing in opens your browser there.", rationale: "Signing in from the desktop app; the web signs in through its own pages."),

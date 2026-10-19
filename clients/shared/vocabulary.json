@@ -4111,6 +4111,21 @@
       "vars": [],
       "rationale": "The bundled CLI is part of the app bundle; the web has no counterpart."
     },
+    "desktop.cli_for_intel": {
+      "text": "This copy of the app is for Intel Macs. Download the Apple Silicon version of the Agnes app from your Agnes instance.",
+      "vars": [],
+      "rationale": "Each download carries the CLI for one kind of Mac; the web has no counterpart."
+    },
+    "desktop.cli_for_apple_silicon": {
+      "text": "This copy of the app is for Apple Silicon Macs. Download the Intel version of the Agnes app from your Agnes instance.",
+      "vars": [],
+      "rationale": "Each download carries the CLI for one kind of Mac; the web has no counterpart."
+    },
+    "desktop.cli_open_without_rosetta": {
+      "text": "Open this app without Rosetta. It is the Apple Silicon version, and its CLI cannot run under Rosetta. In Finder, select the app, choose File, then Get Info, and clear Open using Rosetta.",
+      "vars": [],
+      "rationale": "An Apple Silicon download started under Rosetta; the web has no counterpart."
+    },
     "desktop.instance_address_label": {
       "text": "Agnes address",
       "vars": [],
