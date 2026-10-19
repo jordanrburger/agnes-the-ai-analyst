@@ -45,7 +45,7 @@ export async function bodyOf(method: string, path: string) {
 export function renderAt(
   path: string,
   routes: Record<string, Handler>,
-  options: { isAdmin?: boolean } = {},
+  options: { isAdmin?: boolean; canChat?: boolean } = {},
 ) {
   handlers.set('GET /api/memory/domains', () =>
     json({ domains: [{ id: 'md_finance', slug: 'finance', name: 'Finance' }] }),
@@ -59,7 +59,13 @@ export function renderAt(
   })
   const api = createApiClient('csrf-test', 'http://localhost')
   const bootstrap: Bootstrap = {
-    user: { id: '1', email: 'ada@example.com', name: 'Ada', is_admin: options.isAdmin ?? true },
+    user: {
+      id: '1',
+      email: 'ada@example.com',
+      name: 'Ada',
+      is_admin: options.isAdmin ?? true,
+      can_chat: options.canChat,
+    },
     csrf_token: 'csrf-test',
     instance: { name: 'Acme Analyst', brand: 'Agnes' },
     route: path,

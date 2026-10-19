@@ -24,3 +24,7 @@ export function improvementTabs(bootstrap: Bootstrap, path: string): SectionTab[
   const tabs = sectionTabsFor(bootstrap, path)
   return bootstrap.user.is_admin ? tabs : tabs.filter((tab) => !ADMIN_ONLY_TABS.has(tab.href))
 }
+
+export function questionLink(origin: string, questionId: string): string {
+  return `${origin}${QUESTIONS_PATH}?open=${encodeURIComponent(questionId)}`
+}
