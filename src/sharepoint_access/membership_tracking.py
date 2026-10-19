@@ -32,9 +32,28 @@ def tick(connection_ids: list[str], now: datetime) -> dict[str, list[str]]:
             if behind:
                 enqueue_directory_delta(connection_id)
                 reads[connection_id] = behind
+            _requeue_pending_requests(connection_id, now)
         except Exception:
             logger.exception("sharepoint membership change tracking tick failed for connection %s", connection_id)
     return reads
+
+
+def _requeue_pending_requests(connection_id: str, now: datetime) -> None:
+    from app.worker.kinds_sharepoint_access import enqueue_users_refresh
+    from connectors.sharepoint.access.memberships import entra_provider_type
+    from src.repositories import sharepoint_memberships_repo, source_connections_repo
+    from src.sharepoint_access.membership_refresh import connection_tenant
+    from src.sharepoint_access.settings import REQUESTED_RETRY_BACKOFF
+
+    row = source_connections_repo().get(connection_id)
+    tenant_id = connection_tenant(row) if row else ""
+    if not tenant_id:
+        return
+    due = sharepoint_memberships_repo().next_request_due_at(
+        tenant_id, provider_type=entra_provider_type(), retry_requested_before=now - REQUESTED_RETRY_BACKOFF
+    )
+    if due is not None:
+        enqueue_users_refresh(connection_id, run_after=max(due, now))
 
 
 def status(connection_id: str, now: datetime) -> dict[str, Any] | None:

@@ -438,10 +438,9 @@ async def check_consent(connection_id: str, _user: dict = Depends(require_admin)
             )
         else:
             checks.append({"check": "graph_directory_read", "ok": None, "status": None, "detail": "no linked user"})
-        checks.append(
-            await _probe("graph_group_delta", http.get_json(f"{GRAPH_BASE}/groups/delta?$select=id&$top=1"))
-        )
-        checks.append(await _probe("graph_user_delta", http.get_json(f"{GRAPH_BASE}/users/delta?$select=id&$top=1")))
+        for name, resource in (("graph_group_delta", "groups"), ("graph_user_delta", "users")):
+            latest = {"$select": "id", "$deltatoken": "latest"}
+            checks.append(await _probe(name, http.get_json(f"{GRAPH_BASE}/{resource}/delta", params=latest)))
         try:
             site = await drive_site(http, drives[0])
             checks.append(await _probe("sharepoint_rest_site_groups", SpRest(http, site.site_url).site_groups()))

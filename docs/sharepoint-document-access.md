@@ -252,6 +252,10 @@ Graph's `transitiveMemberOf` can lag the delta feed by a few seconds (up to
 would keep the old membership. The marks of one page and the delta cursor are
 stored in one transaction, so a crash re-reads that page and marks again,
 which is harmless. A read stops after 30 seconds and continues in the next job.
+In the `document` read model, a marked person whose refresh fails is tried
+again after one minute until a refresh completes, and every 5-minute dispatch
+queues the users part again while marks are waiting, so a mark is not lost
+when a job is.
 
 The first read of a connection, and a cursor Graph no longer accepts (`410`,
 after about 7 days without a read), start from the latest state

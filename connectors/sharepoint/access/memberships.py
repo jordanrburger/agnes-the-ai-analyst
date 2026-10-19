@@ -13,7 +13,8 @@ from connectors.sharepoint.graph_client import GRAPH_BASE, SharePointGraphError
 from connectors.sharepoint.settings import resolve_sharepoint_settings
 from connectors.sharepoint.sp_rest import Forbidden, SpRest, levels_without_open_items
 from src.models.sharepoint_access import PrincipalKind
-from src.sharepoint_access.settings import FAILED_RETRY_BACKOFF, access_settings
+from src.sharepoint_access import read_model
+from src.sharepoint_access.settings import FAILED_RETRY_BACKOFF, REQUESTED_RETRY_BACKOFF, access_settings
 from src.sharepoint_access.store_types import Principal
 
 logger = logging.getLogger(__name__)
@@ -81,6 +82,10 @@ PART_DEADLINE_S = 45.0
 
 def _retry_before() -> datetime:
     return datetime.now(UTC) - FAILED_RETRY_BACKOFF
+
+
+def requested_retry_before() -> datetime | None:
+    return datetime.now(UTC) - REQUESTED_RETRY_BACKOFF if read_model.current() == "document" else None
 
 
 def _group_sort_key(group: dict[str, Any]) -> int:
@@ -186,6 +191,7 @@ async def refresh_due_users(
             provider_type=provider_type,
             retry_failed_before=_retry_before(),
             pass_started_at=pass_started_at,
+            retry_requested_before=requested_retry_before(),
         )
         if user is None:
             return counts, False

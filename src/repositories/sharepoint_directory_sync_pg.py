@@ -93,9 +93,11 @@ class SharePointDirectorySyncPgRepository:
         with self._engine.begin() as conn:
             conn.execute(sa.update(self._rows).where(self._key(connection_id, resource)).values(next_link=None))
 
-    def restart_from(self, connection_id: str, resource: str, delta_link: str | None, *, tenant_id: str) -> int:
+    def restart_from(
+        self, connection_id: str, resource: str, delta_link: str, *, tenant_id: str, due_at: datetime
+    ) -> int:
         with self._engine.begin() as conn:
-            marked = int(conn.execute(mark_due_statement(tenant_id, None, _now())).rowcount or 0)
+            marked = int(conn.execute(mark_due_statement(tenant_id, None, due_at)).rowcount or 0)
             conn.execute(
                 sa.update(self._rows)
                 .where(self._key(connection_id, resource))

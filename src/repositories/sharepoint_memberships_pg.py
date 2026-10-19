@@ -28,10 +28,12 @@ _LINKED_IDENTITIES = (
     "AND lower(s.tenant_id) = lower(i.tenant_id) AND s.object_id = lower(i.subject) "
     "WHERE i.provider_type = :pt AND lower(i.tenant_id) = lower(:tid)"
 )
-_REQUESTED = (
-    "(s.refresh_requested_at <= :now "
-    "AND s.refresh_requested_at > COALESCE(s.attempt_started_at, '-infinity'::timestamptz))"
+_UNATTEMPTED = "s.refresh_requested_at > COALESCE(s.attempt_started_at, '-infinity'::timestamptz)"
+_FAILED_UNSATISFIED = (
+    "(:retry_requested AND s.last_attempt_status = 'failed' AND s.last_attempt_at < :retry_req "
+    "AND s.refresh_requested_at > COALESCE(s.completed_at, '-infinity'::timestamptz))"
 )
+_REQUESTED = f"(s.refresh_requested_at <= :now AND ({_UNATTEMPTED} OR {_FAILED_UNSATISFIED}))"
 _SCHEDULED = (
     "((s.completed_at IS NULL OR s.completed_at < :older) "
     "AND (s.last_attempt_at IS NULL OR s.last_attempt_at < :older OR s.completed_at IS NULL "
@@ -46,6 +48,10 @@ def mark_due_statement(tenant_id: str, user_ids: list[str] | None, at: datetime)
     )
     stmt = sa.update(s).where(sa.func.lower(s.c.tenant_id) == tenant_id.lower()).values(refresh_requested_at=requested)
     return stmt if user_ids is None else stmt.where(s.c.user_id.in_(user_ids))
+
+
+def _retry_requested_params(before: datetime | None) -> dict[str, Any]:
+    return {"retry_requested": before is not None, "retry_req": before or _now()}
 
 
 class SharePointMembershipsPgRepository:
@@ -199,7 +205,7 @@ class SharePointMembershipsPgRepository:
             if row is None:
                 return False
             if row["snapshot_user"] is not None:
-                conn.execute(sa.update(s).where(s.c.user_id == user_id).values(refresh_requested_at=_now()))
+                conn.execute(mark_due_statement(tenant_id, [user_id], _now()))
         return True
 
     def drop_user_snapshot(self, user_id: str) -> bool:
@@ -215,6 +221,7 @@ class SharePointMembershipsPgRepository:
         provider_type: str,
         retry_failed_before: datetime,
         pass_started_at: datetime,
+        retry_requested_before: datetime | None = None,
     ) -> dict[str, Any] | None:
         sql = sa.text(
             "SELECT i.user_id, i.tenant_id, i.subject AS object_id "
@@ -230,10 +237,23 @@ class SharePointMembershipsPgRepository:
             "older": older_than,
             "retry": retry_failed_before,
             "pass": pass_started_at,
+            **_retry_requested_params(retry_requested_before),
         }
         with self._engine.connect() as conn:
             row = conn.execute(sql, params).mappings().one_or_none()
         return dict(row) if row else None
+
+    def next_request_due_at(
+        self, tenant_id: str, *, provider_type: str, retry_requested_before: datetime
+    ) -> datetime | None:
+        sql = sa.text(
+            f"SELECT min(CASE WHEN {_UNATTEMPTED} THEN s.refresh_requested_at "
+            f"WHEN {_FAILED_UNSATISFIED} THEN :now END) {_LINKED_IDENTITIES} AND s.refresh_requested_at IS NOT NULL"
+        )
+        params = {"pt": provider_type, "tid": tenant_id, "now": _now(), **_retry_requested_params(retry_requested_before)}
+        with self._engine.connect() as conn:
+            value = conn.execute(sql, params).scalar_one_or_none()
+        return cast(datetime | None, value)
 
     def a_linked_object_id(self, tenant_id: str, *, provider_type: str) -> str | None:
         sql = sa.text(

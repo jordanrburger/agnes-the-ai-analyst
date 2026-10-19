@@ -25,6 +25,7 @@ CONSENT_BACKOFF = timedelta(hours=1)
 DIRECTORY_BUDGET_S = 30.0
 USER_TYPE = "#microsoft.graph.user"
 GROUP_TYPE = "#microsoft.graph.group"
+GROUP_GONE_STATUS = (400, 404)
 
 
 @dataclass
@@ -98,7 +99,7 @@ class _Resolver:
             try:
                 object_ids |= await _group_user_ids(self._http, group_id, "transitiveMembers")
             except SharePointGraphError as exc:
-                if exc.status_code != 404:
+                if exc.status_code not in GROUP_GONE_STATUS:
                     raise
                 gone.add(group_id)
         users = self._linked(object_ids)
@@ -106,7 +107,7 @@ class _Resolver:
             try:
                 users |= await self._regained(group_id)
             except SharePointGraphError as exc:
-                if exc.status_code != 404:
+                if exc.status_code not in GROUP_GONE_STATUS:
                     raise
                 gone.add(group_id)
         return users | self._holding(_group_principals(gone))
@@ -148,7 +149,10 @@ async def run_directory_delta(connection_id: str) -> dict[str, Any]:
         finally:
             due_at = stats.get("due_at")
             if due_at is not None:
-                enqueue_users_refresh(connection_id, run_after=due_at)
+                try:
+                    enqueue_users_refresh(connection_id, run_after=due_at)
+                except Exception:
+                    logger.exception("sharepoint users refresh after a directory delta was not queued; the next tick queues it")
                 stats["due_at"] = due_at.isoformat()
     if failures:
         raise failures[0]
@@ -217,11 +221,14 @@ class _Reader:
                     raise
         params = {"$select": DELTA_SELECT[resource], "$deltatoken": "latest"}
         cursor = await latest_cursor(self._http, DELTA_URLS[resource], params)
+        if cursor is None:
+            raise SharePointGraphError(f"{resource} delta answered without a delta link", status_code=None)
+        due_at = datetime.now(UTC) + REPLICATION_DELAY
         self._stats["marked"] += self._repo.restart_from(
-            self._connection_id, resource, cursor, tenant_id=self._tenant_id
+            self._connection_id, resource, cursor, tenant_id=self._tenant_id, due_at=due_at
         )
         self._stats["restarted"].append(resource)
-        self._note_due(datetime.now(UTC))
+        self._note_due(due_at)
 
     async def _read_chain(self, resource: str, url: str) -> None:
         async for page in iter_delta_pages(self._http, url, deadline=self._deadline):

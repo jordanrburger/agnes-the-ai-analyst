@@ -90,7 +90,7 @@ def test_first_read_restarts_from_latest_then_marks_only_changed_users_after_the
     graph.page("users", "latest", [], delta="u1")
     summary = _run()
     assert summary["restarted"] == ["groups", "users"]
-    assert all(t is not None and t <= datetime.now(UTC) for t in _requested(pg_env).values())
+    assert all(t is not None and t > datetime.now(UTC) + timedelta(seconds=20) for t in _requested(pg_env).values())
 
     _clear_requests(pg_env)
     graph.page(
@@ -142,3 +142,33 @@ def test_stale_next_link_falls_back_and_missing_consent_turns_tracking_off(graph
     assert rows["groups"]["delta_link"].endswith("good-next")
     assert connection_state(rows, datetime.now(UTC)) == "off"
     assert repo.request_reads("conn1", datetime.now(UTC)) == ["groups"]
+
+
+def test_a_marked_user_whose_refresh_failed_is_retried_in_the_document_read_model(graph, pg_env):  # noqa: F811
+    from connectors.sharepoint.access.memberships import entra_provider_type
+
+    repo = sharepoint_memberships_repo()
+    now = datetime.now(UTC)
+    repo.start_user_attempt("u_one", tenant_id=TENANT, object_id="oid-one")
+    repo.record_user_attempt_failed("u_one", tenant_id=TENANT, object_id="oid-one", error="HTTP 503")
+    with pg_env.begin() as conn:
+        conn.execute(
+            sa.text(
+                "UPDATE sp_membership_snapshots SET completed_at = now() - interval '1 hour', "
+                "refresh_requested_at = now() - interval '3 minutes', "
+                "attempt_started_at = now() - interval '2 minutes', last_attempt_at = now() - interval '2 minutes' "
+                "WHERE user_id = 'u_one'"
+            )
+        )
+    due = {
+        "provider_type": entra_provider_type(),
+        "retry_failed_before": now - timedelta(minutes=10),
+        "pass_started_at": now,
+    }
+    assert repo.next_due_user(TENANT, now - timedelta(hours=4), **due) is None
+    retried = repo.next_due_user(TENANT, now - timedelta(hours=4), retry_requested_before=now - timedelta(minutes=1), **due)
+    assert retried is not None and retried["user_id"] == "u_one"
+    pending = repo.next_request_due_at(
+        TENANT, provider_type=entra_provider_type(), retry_requested_before=now - timedelta(minutes=1)
+    )
+    assert pending is not None
