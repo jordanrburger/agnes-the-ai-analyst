@@ -957,7 +957,11 @@ and `/api/admin/telemetry/identities`.
   question, with the questions that ask the same thing in different words
   folded into it (same Conversation Topic and overlapping wording), and counts
   the people and conversations behind all of them together. Open a row to read
-  every wording in full, see who owns its domain and set the domain. Answer,
+  every wording in full, see who owns its domain, set the domain and see the
+  conversations it came from. On an open question, **Draft with Agnes** opens
+  the chat with the question already typed in, quoted as data, asking for a
+  draft answer with sources and whether it is really a decision; nothing is
+  sent or saved until you send it and answer the question yourself. Answer,
   Dismiss and Request a decision act on the whole group: one answer closes
   every wording, and a later wording joins the closed question instead of
   opening a new row, unless someone asks it again after the answer. A wording
