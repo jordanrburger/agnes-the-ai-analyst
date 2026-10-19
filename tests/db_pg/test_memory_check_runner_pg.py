@@ -162,7 +162,7 @@ def test_a_proposal_that_changes_the_answer_is_verified(world):
     assert (latest["status"], latest["reason"]) == ("verified", "verified")
     assert (latest["baseline_rate"], latest["candidate_rate"]) == (0.0, 1.0)
     assert executor.calls == PLANNED_ONE_CHECK and extractor.calls == 1
-    assert extractor.judged == PLANNED_ONE_CHECK
+    assert extractor.judged == PLANNED_ONE_CHECK + PLANNED_ONE_CHECK // 2
     assert {s for _, purpose, s in extractor.sessions if purpose == "memory_check_grade"} == set(executor.sessions)
     assert stats["claimed"] == 1 and stats["finished"] == 1
     [check] = memory_checks_repo().list_checks(proposal_id=proposal["id"], reader=MemoryReader.organisation())
@@ -1093,9 +1093,11 @@ def test_check_runs_record_cost_and_fingerprints(world):
     _run(executor, extractor=BilledDrafting())
     latest = _latest(proposal["id"])
     assert latest["status"] == "verified"
-    assert latest["cost_usd"] == pytest.approx(0.02 + 0.03 * PLANNED_ONE_CHECK)
+    per_arm = PLANNED_ONE_CHECK // 2
+    assert latest["cost_usd"] == pytest.approx(0.02 + (0.03 + 0.05) * per_arm)
     attempts = _attempts(latest["id"])
-    assert [a["cost_usd"] for a in attempts] == pytest.approx([0.03] * PLANNED_ONE_CHECK)
+    costs = {arm: sorted(a["cost_usd"] for a in attempts if a["arm"] == arm) for arm in ("baseline", "candidate")}
+    assert costs == {"baseline": pytest.approx([0.05] * per_arm), "candidate": pytest.approx([0.03] * per_arm)}
     assert all(a["rules_fingerprint"] for a in attempts)
     assert all(bool(a["overlay_fingerprint"]) == (a["arm"] == "candidate") for a in attempts)
     assert all(a["detail"]["delivered_ids"] for a in attempts)
@@ -1103,7 +1105,8 @@ def test_check_runs_record_cost_and_fingerprints(world):
     runs = memory_checks_repo().runs_for_evaluation(latest["id"], reader=MemoryReader.organisation())
     assert {r["arm"]: r["verdict"] for r in runs} == {"baseline": "fail", "candidate": "pass"}
     assert all(r["knowledge_fingerprint"] and r["closed_at"] for r in runs)
-    assert all(r["cost_usd"] == pytest.approx(0.06) and (r["passes"], r["attempts"])[1] == 2 for r in runs)
+    run_cost = {"baseline": 0.05 * per_arm, "candidate": 0.03 * per_arm}
+    assert all(r["cost_usd"] == pytest.approx(run_cost[r["arm"]]) and r["attempts"] == per_arm for r in runs)
     candidate = next(r for r in runs if r["arm"] == "candidate")
     assert candidate["overlay"] == [proposal["id"]]
     baseline = next(r for r in runs if r["arm"] == "baseline")

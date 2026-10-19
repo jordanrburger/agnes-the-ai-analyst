@@ -49848,6 +49848,48 @@
         "title": "MemoryActionRequest",
         "type": "object"
       },
+      "MemoryCheckAnswerOut": {
+        "properties": {
+          "answer": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Answer"
+          },
+          "answer_right": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Whether the answer shown was graded right.",
+            "title": "Answer Right"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "outcome": {
+            "title": "Outcome",
+            "type": "string"
+          }
+        },
+        "required": [
+          "label",
+          "outcome",
+          "answer"
+        ],
+        "title": "MemoryCheckAnswerOut",
+        "type": "object"
+      },
       "MemoryCheckDetailOut": {
         "properties": {
           "created_at": {
@@ -49866,6 +49908,18 @@
             "title": "Expectations",
             "type": "object"
           },
+          "expected_answer": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "What a right answer must say, in plain words.",
+            "title": "Expected Answer"
+          },
           "id": {
             "title": "Id",
             "type": "string"
@@ -49880,6 +49934,24 @@
               }
             ],
             "title": "Item Id"
+          },
+          "latest": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MemoryCheckLatestOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "must_not_say": {
+            "description": "Phrases only a wrong answer would assert.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Must Not Say",
+            "type": "array"
           },
           "origin": {
             "title": "Origin",
@@ -49936,6 +50008,33 @@
         "title": "MemoryCheckDetailOut",
         "type": "object"
       },
+      "MemoryCheckLatestOut": {
+        "properties": {
+          "answers": {
+            "items": {
+              "$ref": "#/components/schemas/MemoryCheckAnswerOut"
+            },
+            "title": "Answers",
+            "type": "array"
+          },
+          "evaluation_id": {
+            "title": "Evaluation Id",
+            "type": "string"
+          },
+          "verdict": {
+            "description": "One sentence on whether the change made the answers right.",
+            "title": "Verdict",
+            "type": "string"
+          }
+        },
+        "required": [
+          "evaluation_id",
+          "verdict",
+          "answers"
+        ],
+        "title": "MemoryCheckLatestOut",
+        "type": "object"
+      },
       "MemoryCheckListResponse": {
         "properties": {
           "checks": {
@@ -49970,6 +50069,18 @@
             "title": "Expectations",
             "type": "object"
           },
+          "expected_answer": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "What a right answer must say, in plain words.",
+            "title": "Expected Answer"
+          },
           "id": {
             "title": "Id",
             "type": "string"
@@ -49984,6 +50095,14 @@
               }
             ],
             "title": "Item Id"
+          },
+          "must_not_say": {
+            "description": "Phrases only a wrong answer would assert.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Must Not Say",
+            "type": "array"
           },
           "origin": {
             "title": "Origin",
@@ -50066,9 +50185,29 @@
             "title": "Evaluation Id",
             "type": "string"
           },
+          "label": {
+            "default": "",
+            "description": "Which side of the comparison this run is, in plain words.",
+            "title": "Label",
+            "type": "string"
+          },
+          "outcome": {
+            "default": "",
+            "description": "How the run's attempts went, or what failed.",
+            "title": "Outcome",
+            "type": "string"
+          },
           "passes": {
             "title": "Passes",
             "type": "integer"
+          },
+          "problems": {
+            "description": "What failed in the run's attempts, in plain words.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Problems",
+            "type": "array"
           },
           "role": {
             "title": "Role",

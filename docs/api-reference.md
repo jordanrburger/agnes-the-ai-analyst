@@ -8465,12 +8465,20 @@ Any other status answers `409 proposal_not_reevaluable`, an unknown proposal
 `GET /api/memory/checks` (`proposal_id`, `item_id`, `status` — `active`
 (default), `superseded` or `retired` — and `limit`, 1-200, default 50) lists
 memory checks oldest first as `{checks: [{id, title, question, expectations,
-origin, proposal_id, item_id, status, runs_per_check, created_at}]}`; a
+expected_answer, must_not_say, origin, proposal_id, item_id, status,
+runs_per_check, created_at}]}` (`expected_answer` is what a right answer says,
+in plain words; `must_not_say` lists what only a wrong answer asserts); a
 curator sees a check only when its proposal and its item (whichever it has)
 are each in a domain they curate.
 `GET /api/memory/checks/{check_id}` adds `runs`, the check's latest 20 runs
 newest first (`arm`, `role`, `verdict`, `passes`, `attempts`, `detail`,
-`cost_usd`, `created_at`, `evaluation_id`); an unknown check answers
+`cost_usd`, `created_at`, `evaluation_id`, and `label` and `outcome`, the run's
+side of the comparison and how its attempts went or what failed, in plain
+words), and `latest`, the check's most recent proposal or re-check evaluation
+as `{evaluation_id, verdict, answers: [{label, outcome, answer, answer_right}]}`:
+a one-sentence verdict ("helps" only when the lift reaches the evaluation's
+margin) and, for each side, one answer whose grade matches most of that side's
+answers, with that grade; regression runs never crowd it out; an unknown check answers
 `404 check_not_found` and one outside a curator's domains `403 not_a_curator`.
 No MCP tool exposes these three routes: an agent never runs or reads the
 checks that decide what goes into its own memory.
