@@ -62,9 +62,9 @@ def point_setup_keboola_connection(stack_url: str) -> None:
         _create_default_keboola(repo, stack_url)
         return
     for row in rows:
-        if row.get("token_env") == _SETUP_TOKEN_ENV:
-            config = {**row["config"], "stack_url": stack_url}
-            repo.update(row["id"], config=validate_connection_config("keboola", config))
+        same_stack = str(row["config"].get("stack_url", "")).rstrip("/") == stack_url.rstrip("/")
+        if row.get("token_env") == _SETUP_TOKEN_ENV and not same_stack:
+            repo.update(row["id"], config=validate_connection_config("keboola", {"stack_url": stack_url}))
 
 
 def seed_default_connections() -> None:
