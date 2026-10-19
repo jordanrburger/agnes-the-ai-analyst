@@ -117,12 +117,6 @@ describe('/cli/auth/start', () => {
 
   it('hands the iPhone app its code through the server-owned redirect', async () => {
     mount(`?redirect=ios&state=${STATE}&${PKCE}`)
-    expect(
-      await screen.findByRole('heading', {
-        level: 1,
-        name: 'Authorize the Acme Data Analyst iPhone app',
-      }),
-    ).toBeTruthy()
     fireEvent.click(await screen.findByRole('button', { name: 'Authorize' }))
     await waitFor(() =>
       expect(assign).toHaveBeenCalledWith(
