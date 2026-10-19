@@ -3020,6 +3020,7 @@ _STATIC_EDITABLE_SECTIONS: tuple[str, ...] = (
     "artifacts",
     "wallet",
     "voice",
+    "push",
     # Only `otlp.endpoint` (`_PARTIAL_SECTION_LEAVES`); `_validate_observability_section`
     # refuses the rest, `content_export` included.
     "observability",
@@ -3287,6 +3288,7 @@ _SECTION_BASELINE_EFFECT: dict[str, str] = {
     "access_policies": "live",  # matches its switch
     "wallet": "live",
     "voice": "live",
+    "push": "live",
     "data_apps": "live",
     "agents": "live",
     "personal_agent": "live",
@@ -5503,6 +5505,52 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "kind": "int",
             "default": 120,
             "hint": "Longest a wallet CSV export may wait on one database read or on a stalled download before it is cut off.",
+        },
+    },
+    "push": {
+        "apns": {
+            "kind": "object",
+            "hint": "Push notifications to the Agnes iPhone app through Apple's push service.",
+            "fields": {
+                "enabled": {
+                    "kind": "bool",
+                    "default": False,
+                    "hint": (
+                        "Send a push notification to a person's registered iPhone when an answer is ready or an approval or question is "
+                        "waiting for them. Needs the team ID, the key IDs and the signing keys below. Off by default."
+                    ),
+                },
+                "team_id": {
+                    "kind": "string",
+                    "hint": "Apple Developer team ID that owns the signing keys. Read on every send.",
+                },
+                "topic": {
+                    "kind": "string",
+                    "default": "com.keboola.agnes.ios",
+                    "hint": (
+                        "Bundle ID of the iPhone app build your devices run. A push is delivered only to a build "
+                        "signed with this bundle ID."
+                    ),
+                },
+                "sandbox_key_id": {
+                    "kind": "string",
+                    "hint": "Key ID of the APNs signing key used for development builds. Its .p8 key goes in the vault.",
+                },
+                "production_key_id": {
+                    "kind": "string",
+                    "hint": "Key ID of the APNs signing key used for App Store and TestFlight builds. Its .p8 key goes in the vault.",
+                },
+            },
+        },
+        "max_devices_per_user": {
+            "kind": "int",
+            "default": 10,
+            "hint": "Most iPhones one person can have registered for push notifications at once.",
+        },
+        "registrations_per_hour": {
+            "kind": "int",
+            "default": 30,
+            "hint": "Most device registrations one person can make per hour.",
         },
     },
     "voice": {

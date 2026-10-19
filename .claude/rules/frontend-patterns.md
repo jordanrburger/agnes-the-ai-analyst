@@ -186,6 +186,7 @@ The full reasoning is D30 and D31 in `frontend-decisions.md`; the short form:
 - **A clickable row** (a run, an event, a schedule, a search result) is `ListRow` (D34): grows with its content, hover, selected and focus cover the whole row; never a `Button` with row content (one line, 36px at most) or a native `<button>`. An action such as Run now is its `action`, beside the row, never inside it. `list-row-guard.test.ts` rejects a `<Button` whose class names a row in features and routes; its baseline may only shrink.
 - **Status as a dot and a word** is `StatusMark`, with its words from `statusWords.ts` (D32): never a hand-drawn dot, a page's own colour map, a status glyph imported outside `web/src/patterns` or a new word for a state that already has one; map a run with `runStatus(status, report_kind)`.
 - **Empty sections** fold into one line ("No schedules · Add schedule", "Works with nothing yet · Attach data or skills"); the add action is there only for someone who can change it, and the section is left out when there is nothing to say and nothing to add.
+- **Query results** (sample rows, a preview of what someone sees) are `ResultTable`: arbitrary columns, cells a policy or edit changed marked with the primary dot and named for screen readers; never a hand-built table or a `<pre>` of rows.
 - **No machine values.** Cron, ids, slugs and ISO times go through a formatter and show raw only on hover; times are in the reader's clock.
 
 ## Filters come from the patterns

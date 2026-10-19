@@ -10,7 +10,7 @@ export interface PageHeaderMedia {
   name: string
   src?: string | null
   seed?: string
-  shape?: 'cover' | 'avatar'
+  shape?: 'cover' | 'avatar' | 'logo'
   node?: ReactNode
 }
 
