@@ -1076,7 +1076,19 @@ jobs:
           GH_TOKEN: ${{ github.token }}
 
       - name: Check the message for secrets
+        id: scan
+        continue-on-error: true
         run: python3 scripts/rc/scan_secrets.py "$RUNNER_TEMP/nightly-slack.json"
+
+      - name: Rebuild the message without failure details
+        if: steps.scan.outcome == 'failure'
+        run: >-
+          python3 -m scripts.ci.nightly_report --repo "$GITHUB_REPOSITORY" --run-id "$GITHUB_RUN_ID" --sha "$GITHUB_SHA"
+          --own-job nightly-report --junit-dir "$RUNNER_TEMP/nightly-junit" --slack-out "$RUNNER_TEMP/nightly-slack.json"
+          --green "$NIGHTLY_SLACK_GREEN" --red "$NIGHTLY_SLACK_RED" --max-tests "$NIGHTLY_SLACK_MAX_TESTS" --withhold-details
+          && python3 scripts/rc/scan_secrets.py "$RUNNER_TEMP/nightly-slack.json"
+        env:
+          GH_TOKEN: ${{ github.token }}
 
       - name: Send the message to Slack
         env:
