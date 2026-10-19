@@ -58,7 +58,7 @@ anything technical.
 
 ## What the user sees
 
-Page title "Connect your tools", one-line subtitle ("Connect your work accounts
+Page title "My connections" (the name the menu uses), one-line subtitle ("Connect your work accounts
 so Agnes can help you with email, meetings and your team's tools. Each
 connection uses your own account.").
 

@@ -157,7 +157,7 @@ function MyConnectionsRoute() {
     <IndexPage<ToolItem>
       header={{
         eyebrow: 'Your account',
-        title: 'Connect your tools',
+        title: 'My connections',
         subtitle: `Connect your work accounts so ${brand} can help you with email, meetings and your team's tools. Each connection uses your own account.`,
       }}
       views={

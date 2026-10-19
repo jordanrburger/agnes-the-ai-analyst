@@ -158,7 +158,7 @@ describe('/me/connections', () => {
   it('shows the empty state when no tool is offered', async () => {
     mount()
     expect(await screen.findByText(/No tools are offered to you yet/)).toBeTruthy()
-    expect(screen.getByRole('heading', { name: 'Connect your tools' })).toBeTruthy()
+    expect(screen.getByRole('heading', { name: 'My connections' })).toBeTruthy()
   })
 
   it('renders one card per tool and one card for a family of regional sources', async () => {
