@@ -26,6 +26,12 @@ that, one it finds on your computer. The bundled CLI is not added to your termin
 install the CLI as described in
 [The {{ brand }} CLI and Claude Code](/documentation/cli-and-claude-code).
 
+The app's built-in CLI runs only the commands the app itself needs: signing in,
+your library, chats, agents, artifacts, channels and the inbox. Other commands,
+such as `agnes query` and `agnes pull`, answer that they are not part of the
+app's built-in CLI. To use them, install the full CLI from the **How it works**
+page of your {{ brand }} server.
+
 ## First sign-in
 
 1. Open the app.
