@@ -10644,18 +10644,29 @@ class DiscoveredTable(BaseModel):
     row_count: int | None = None
 
 
+class DiscoveredDataset(BaseModel):
+    """One BigQuery dataset the configured project offers for browsing."""
+
+    model_config = ConfigDict(extra="allow")
+
+    dataset_id: str
+    full_id: str | None = None
+
+
 class DiscoveredTables(BaseModel):
     """What the instance's configured data source offers for registration."""
 
     model_config = ConfigDict(extra="allow")
 
-    tables: list[DiscoveredTable]
+    tables: list[DiscoveredTable] | None = None
+    datasets: list[DiscoveredDataset] | None = None
+    dataset: str | None = None
     count: int
     source: str | None = None
     error: str | None = None
 
 
-@router.get("/discover-tables", response_model=DiscoveredTables)
+@router.get("/discover-tables", response_model=DiscoveredTables, response_model_exclude_unset=True)
 async def discover_tables(
     user: dict = Depends(require_admin),
     dataset: str | None = None,

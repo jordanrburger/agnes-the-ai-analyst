@@ -33140,6 +33140,32 @@
         "title": "DisablePluginRequest",
         "type": "object"
       },
+      "DiscoveredDataset": {
+        "additionalProperties": true,
+        "description": "One BigQuery dataset the configured project offers for browsing.",
+        "properties": {
+          "dataset_id": {
+            "title": "Dataset Id",
+            "type": "string"
+          },
+          "full_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Full Id"
+          }
+        },
+        "required": [
+          "dataset_id"
+        ],
+        "title": "DiscoveredDataset",
+        "type": "object"
+      },
       "DiscoveredService": {
         "properties": {
           "description": {
@@ -33254,6 +33280,31 @@
             "title": "Count",
             "type": "integer"
           },
+          "dataset": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dataset"
+          },
+          "datasets": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/DiscoveredDataset"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Datasets"
+          },
           "error": {
             "anyOf": [
               {
@@ -33277,15 +33328,21 @@
             "title": "Source"
           },
           "tables": {
-            "items": {
-              "$ref": "#/components/schemas/DiscoveredTable"
-            },
-            "title": "Tables",
-            "type": "array"
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/DiscoveredTable"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tables"
           }
         },
         "required": [
-          "tables",
           "count"
         ],
         "title": "DiscoveredTables",

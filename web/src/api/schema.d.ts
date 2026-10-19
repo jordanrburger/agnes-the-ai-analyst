@@ -43632,6 +43632,18 @@ export interface components {
              */
             revoke_grants: boolean;
         };
+        /**
+         * DiscoveredDataset
+         * @description One BigQuery dataset the configured project offers for browsing.
+         */
+        DiscoveredDataset: {
+            /** Dataset Id */
+            dataset_id: string;
+            /** Full Id */
+            full_id?: string | null;
+        } & {
+            [key: string]: unknown;
+        };
         /** DiscoveredService */
         DiscoveredService: {
             /** Description */
@@ -43674,12 +43686,16 @@ export interface components {
         DiscoveredTables: {
             /** Count */
             count: number;
+            /** Dataset */
+            dataset?: string | null;
+            /** Datasets */
+            datasets?: components["schemas"]["DiscoveredDataset"][] | null;
             /** Error */
             error?: string | null;
             /** Source */
             source?: string | null;
             /** Tables */
-            tables: components["schemas"]["DiscoveredTable"][];
+            tables?: components["schemas"]["DiscoveredTable"][] | null;
         } & {
             [key: string]: unknown;
         };
