@@ -52759,6 +52759,67 @@
         "title": "MemorySourceGapPromotionIn",
         "type": "object"
       },
+      "MemoryStatementEditIn": {
+        "additionalProperties": false,
+        "properties": {
+          "expected_statement": {
+            "description": "The statement the editor was looking at; a different current one is a 409.",
+            "maxLength": 4000,
+            "title": "Expected Statement",
+            "type": "string"
+          },
+          "statement": {
+            "maxLength": 4000,
+            "title": "Statement",
+            "type": "string"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          }
+        },
+        "required": [
+          "statement",
+          "expected_statement"
+        ],
+        "title": "MemoryStatementEditIn",
+        "type": "object"
+      },
+      "MemoryStatementEditOut": {
+        "properties": {
+          "checks": {
+            "enum": [
+              "queued",
+              "waiting",
+              "budget_spent"
+            ],
+            "title": "Checks",
+            "type": "string"
+          },
+          "proposal": {
+            "$ref": "#/components/schemas/MemoryProposalOut"
+          },
+          "retired_checks": {
+            "title": "Retired Checks",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "proposal",
+          "retired_checks",
+          "checks"
+        ],
+        "title": "MemoryStatementEditOut",
+        "type": "object"
+      },
       "MemoryVerificationOut": {
         "properties": {
           "baseline_rate": {
@@ -157985,6 +158046,81 @@
           }
         },
         "summary": "Retarget Memory Proposal",
+        "tags": [
+          "memory"
+        ]
+      }
+    },
+    "/api/memory/proposals/{proposal_id}/statement": {
+      "put": {
+        "description": "Replace the statement (and optionally the title) of a waiting memory proposal and check it again.\n\nNeeds a person's credential and the right to decide the proposal: an admin, or a curator of every one of its\ndomains. Only a memory proposal that is drafted, unverified or verified can be edited; one whose checks are\nrunning (`409 proposal_evaluating`) or that was decided (`409 proposal_not_open`) cannot.\n`expected_statement` is the statement the editor started from; if the proposal's statement is different now,\nsomeone edited it first and the answer is `409 statement_changed`.\nThe checks the check runner drafted are retired so they are drafted again from the new statement (checks a\nreviewer wrote are kept), the proposal goes back to `drafted`, and the check run is requested. `checks` says\nwhat happens next: `queued`, `waiting` (the next check tick picks it up) or `budget_spent` (it runs once the\ndaily check budget resets).",
+        "operationId": "edit_memory_proposal_statement_api_memory_proposals__proposal_id__statement_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "proposal_id",
+            "required": true,
+            "schema": {
+              "title": "Proposal Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MemoryStatementEditIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MemoryStatementEditOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Edit Memory Proposal Statement",
         "tags": [
           "memory"
         ]

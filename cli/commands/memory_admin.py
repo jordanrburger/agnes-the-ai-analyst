@@ -234,6 +234,31 @@ def proposals_reject(
     _decide(proposal_id, body, yes, "Reject")
 
 
+@proposals_app.command("edit")
+def proposals_edit(
+    proposal_id: str,
+    statement: str = typer.Option(..., "--statement", help="The new statement"),
+    title: Optional[str] = typer.Option(None, "--title"),
+    expected: Optional[str] = typer.Option(
+        None, "--expected", help="The statement you started from; defaults to the current one"
+    ),
+):
+    """Rewrite a waiting memory proposal's statement and run its checks again."""
+    if expected is None:
+        shown = api_get(f"/api/memory/proposals/{proposal_id}")
+        if shown.status_code != 200:
+            _fail(shown, "read memory proposal")
+        expected = shown.json()["statement"]
+    body: dict = {"statement": statement, "expected_statement": expected}
+    if title:
+        body["title"] = title
+    resp = api_put(f"/api/memory/proposals/{proposal_id}/statement", json=body)
+    if resp.status_code != 200:
+        _fail(resp, "edit memory proposal statement")
+    result = resp.json()
+    typer.echo(f"{proposal_id}: statement saved; checks {result['checks']}, {result['retired_checks']} retired")
+
+
 @proposals_app.command("retarget")
 def proposals_retarget(
     proposal_id: str,

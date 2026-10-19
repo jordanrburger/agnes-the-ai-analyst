@@ -23088,6 +23088,36 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/memory/proposals/{proposal_id}/statement": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Edit Memory Proposal Statement
+         * @description Replace the statement (and optionally the title) of a waiting memory proposal and check it again.
+         *
+         *     Needs a person's credential and the right to decide the proposal: an admin, or a curator of every one of its
+         *     domains. Only a memory proposal that is drafted, unverified or verified can be edited; one whose checks are
+         *     running (`409 proposal_evaluating`) or that was decided (`409 proposal_not_open`) cannot.
+         *     `expected_statement` is the statement the editor started from; if the proposal's statement is different now,
+         *     someone edited it first and the answer is `409 statement_changed`.
+         *     The checks the check runner drafted are retired so they are drafted again from the new statement (checks a
+         *     reviewer wrote are kept), the proposal goes back to `drafted`, and the check run is requested. `checks` says
+         *     what happens next: `queued`, `waiting` (the next check tick picks it up) or `budget_spent` (it runs once the
+         *     daily check budget resets).
+         */
+        put: operations["edit_memory_proposal_statement_api_memory_proposals__proposal_id__statement_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/memory/received": {
         parameters: {
             query?: never;
@@ -51230,6 +51260,29 @@ export interface components {
              * @enum {string}
              */
             to: "memory" | "semantic_model";
+        };
+        /** MemoryStatementEditIn */
+        MemoryStatementEditIn: {
+            /**
+             * Expected Statement
+             * @description The statement the editor was looking at; a different current one is a 409.
+             */
+            expected_statement: string;
+            /** Statement */
+            statement: string;
+            /** Title */
+            title?: string | null;
+        };
+        /** MemoryStatementEditOut */
+        MemoryStatementEditOut: {
+            /**
+             * Checks
+             * @enum {string}
+             */
+            checks: "queued" | "waiting" | "budget_spent";
+            proposal: components["schemas"]["MemoryProposalOut"];
+            /** Retired Checks */
+            retired_checks: number;
         };
         /** MemoryVerificationOut */
         MemoryVerificationOut: {
@@ -109470,6 +109523,57 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["MemoryProposalOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    edit_memory_proposal_statement_api_memory_proposals__proposal_id__statement_put: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                proposal_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MemoryStatementEditIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MemoryStatementEditOut"];
                 };
             };
             /** @description Not authenticated */

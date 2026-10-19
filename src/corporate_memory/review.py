@@ -10,7 +10,9 @@ from sqlalchemy.engine import Connection
 
 from app.instance_config import get_memory_config
 from src.corporate_memory.check_adoption import adopt_checks
-from src.corporate_memory.checks import request_item_rechecks
+from src.corporate_memory.check_actor import CHECK_RUNNER_ACTOR
+from src.corporate_memory.check_budget import budget_left
+from src.corporate_memory.checks import request_item_rechecks, request_memory_checks
 from src.corporate_memory.payload import edited_fields, merged_payload
 from src.corporate_memory.policy import policy_decision as decide_policy
 from src.corporate_memory.scope import KIND_GROUP, Scope
@@ -20,6 +22,7 @@ from src.repositories import improvement_proposals_repo, memory_checks_repo, mem
 from src.repositories.improvement_proposals_pg import (
     OPEN_STATUSES,
     STATUS_APPLIED,
+    STATUS_EVALUATING,
     STATUS_REJECTED,
     TARGET_KIND_MEMORY,
     TARGET_KIND_SOURCE_GAP,
@@ -39,6 +42,9 @@ logger = logging.getLogger(__name__)
 
 REVISING_ACTIONS = frozenset({"create", "update", "resolve_conflict"})
 POLICY_DECISIONS = frozenset({"review", "auto"})
+CHECKS_QUEUED = "queued"
+CHECKS_BUDGET_SPENT = "budget_spent"
+CHECKS_WAITING = "waiting"
 
 
 class ReviewError(Exception):
@@ -249,6 +255,62 @@ def decide(
         "item": item,
         "annotation": semantic.annotation if semantic is not None else None,
         "decided_as": _decided_as(actor_id, as_owner),
+    }
+
+
+def _same_statement(left: Any, right: Any) -> bool:
+    return " ".join(str(left or "").split()) == " ".join(str(right or "").split())
+
+
+def _checks_request_outcome(proposal_id: str) -> str:
+    config = get_memory_config()
+    if config is not None and float(config.get("check_daily_budget_usd") or 0.0) > 0 and budget_left(config) <= 0:
+        return CHECKS_BUDGET_SPENT
+    queued = request_memory_checks([proposal_id]).get("status") == "queued"
+    return CHECKS_QUEUED if queued else CHECKS_WAITING
+
+
+def edit_statement(
+    proposal_id: str,
+    *,
+    expected_statement: str,
+    statement: str,
+    title: str | None = None,
+    curated: set[str] | None = None,
+) -> dict:
+    proposals = improvement_proposals_repo()
+    with memory_items_repo().transaction() as conn:
+        proposal = proposals.lock(proposal_id, conn=conn)
+        if proposal is None:
+            raise ReviewError("proposal_not_found", 404)
+        original = proposal["payload"] or {}
+        if curated is not None and original.get("admin_only") is True:
+            raise ReviewError("not_a_curator", 403)
+        _require_curated(curated, original.get("domain_ids") or [])
+        if (proposal.get("target_kind") or TARGET_KIND_MEMORY) != TARGET_KIND_MEMORY:
+            raise ReviewError("unsupported_target_kind", 422)
+        if proposal["status"] not in OPEN_STATUSES:
+            raise ReviewError("proposal_not_open", 409)
+        if proposal["status"] == STATUS_EVALUATING:
+            raise ReviewError("proposal_evaluating", 409)
+        if not _same_statement(expected_statement, original.get("statement")):
+            raise ReviewError("statement_changed", 409)
+        payload = merged_payload(original, {"statement": statement, "title": title})
+        if not payload["statement"]:
+            raise ReviewError("empty_statement", 422)
+        edited = edited_fields(original, payload)
+        if not edited:
+            raise ReviewError("nothing_to_edit", 422)
+        findings = [f.to_dict() for f in scan_for_agent_directives(payload["statement"])]
+        proposals.requeue_with_payload(proposal_id, payload=payload, directive_findings=findings, conn=conn)
+        retired = memory_checks_repo().retire_checks(
+            proposal_id=proposal_id, created_by=CHECK_RUNNER_ACTOR, conn=conn
+        )
+    return {
+        "proposal": proposals.get(proposal_id, reader=MemoryReader.organisation()),
+        "edited": edited,
+        "retired_checks": retired,
+        "checks": _checks_request_outcome(proposal_id),
     }
 
 

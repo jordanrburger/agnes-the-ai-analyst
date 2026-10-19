@@ -225,7 +225,12 @@ class MemoryChecksPgRepository:
         return len(rows)
 
     def retire_checks(
-        self, *, proposal_id: str | None = None, item_id: str | None = None, conn: Connection | None = None
+        self,
+        *,
+        proposal_id: str | None = None,
+        item_id: str | None = None,
+        created_by: str | None = None,
+        conn: Connection | None = None,
     ) -> int:
         if proposal_id is None and item_id is None:
             raise ValueError("retire_checks_needs_a_scope")
@@ -239,6 +244,8 @@ class MemoryChecksPgRepository:
             stmt = stmt.where(checks.c.proposal_id == proposal_id)
         if item_id is not None:
             stmt = stmt.where(checks.c.item_id == item_id)
+        if created_by is not None:
+            stmt = stmt.where(checks.c.created_by == created_by)
         with self._conn(conn) as c:
             return c.execute(stmt).rowcount
 

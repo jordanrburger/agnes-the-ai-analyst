@@ -3634,6 +3634,10 @@ _EXEMPT: dict[str, str] = {
         "an admin promotes a source gap into a memory or semantic-layer proposal; CLI only "
         "(agnes admin memory proposals promote), never MCP: an agent never curates (spec §7)"
     ),
+    "/api/memory/proposals/{proposal_id}/statement": (
+        "a reviewer rewrites a waiting memory proposal's statement and checks it again; CLI only "
+        "(agnes admin memory proposals edit), never MCP: an agent never curates (spec §7)"
+    ),
     "/api/memory/proposals/{proposal_id}/retargeting": (
         "an admin moves a semantic-layer proposal to memory; CLI only (agnes admin memory proposals retarget), "
         "never MCP: an agent never curates (spec §7)"

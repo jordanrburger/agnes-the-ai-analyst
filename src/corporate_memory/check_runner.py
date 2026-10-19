@@ -17,6 +17,7 @@ from sqlalchemy.exc import IntegrityError
 
 from app.instance_config import get_memory_config
 from connectors.llm.exceptions import LLMRateLimitError, LLMTimeoutError, LLMUnsupportedError
+from src.corporate_memory.check_actor import CHECK_RUNNER_ACTOR
 from src.corporate_memory.check_budget import CHECK_DRAFT_PURPOSE, CHECK_WORKLOAD, LEDGER_LAG, CheckBudget
 from src.corporate_memory.check_drafting import draft_checks
 from src.corporate_memory.check_expect import ExpectError, parse_expect
@@ -57,7 +58,6 @@ MAX_PROPOSALS_PER_TICK = 3
 STALE_AFTER = timedelta(hours=2)
 COST_SETTLE_WINDOW = timedelta(days=7)
 MAX_EVALUATIONS_PER_PROPOSAL = 2
-CHECK_RUNNER_ACTOR = "memory-check-runner"
 CHECK_RUN_LOCK = "corporate-memory-check"
 RUN_IN_PROGRESS = {"status": "skipped", "reason": "another check run is in progress"}
 

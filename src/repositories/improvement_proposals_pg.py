@@ -779,6 +779,20 @@ class ImprovementProposalsPgRepository:
             )
         )
 
+    def requeue_with_payload(
+        self, proposal_id: str, *, payload: dict[str, Any], directive_findings: list[dict], conn: Connection
+    ) -> None:
+        conn.execute(
+            sa.update(self._proposals)
+            .where(self._proposals.c.id == proposal_id)
+            .values(
+                status=STATUS_DRAFTED,
+                payload=payload,
+                directive_findings=directive_findings,
+                updated_at=sa.func.now(),
+            )
+        )
+
     def move_to_memory(
         self, proposal_id: str, *, payload: dict[str, Any], directive_findings: list[dict], conn: Connection
     ) -> None:

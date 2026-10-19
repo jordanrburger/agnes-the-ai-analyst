@@ -42,7 +42,7 @@ from src.corporate_memory.source_gap_promotion import (
     promote_to_memory,
     promote_to_semantic_model,
 )
-from src.corporate_memory.review import ReviewError, decide, retire_item
+from src.corporate_memory.review import ReviewError, decide, edit_statement, retire_item
 from src.corporate_memory.sharing import DomainSharing
 from src.corporate_memory.source_gaps import GAP_FIX, gap_kind
 from src.repositories import (
@@ -377,6 +377,22 @@ class MemoryProposalDecisionIn(BaseModel):
             self.scope = self.audience
         self.audience = None
         return self
+
+
+class MemoryStatementEditIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    statement: str = Field(max_length=4000)
+    expected_statement: str = Field(
+        max_length=4000, description="The statement the editor was looking at; a different current one is a 409."
+    )
+    title: str | None = Field(None, max_length=200)
+
+
+class MemoryStatementEditOut(BaseModel):
+    proposal: MemoryProposalOut
+    retired_checks: int
+    checks: Literal["queued", "waiting", "budget_spent"]
 
 
 class MemoryRetireIn(BaseModel):
@@ -932,6 +948,52 @@ def decide_memory_proposal(
         result="success",
     )
     return response
+
+
+@router.put("/proposals/{proposal_id}/statement", response_model=MemoryStatementEditOut)
+@refreshes_admin_queue
+def edit_memory_proposal_statement(
+    proposal_id: str, body: MemoryStatementEditIn, reviewer: _Reviewer = Depends(_reviewer)
+) -> MemoryStatementEditOut:
+    """Replace the statement (and optionally the title) of a waiting memory proposal and check it again.
+
+    Needs a person's credential and the right to decide the proposal: an admin, or a curator of every one of its
+    domains. Only a memory proposal that is drafted, unverified or verified can be edited; one whose checks are
+    running (`409 proposal_evaluating`) or that was decided (`409 proposal_not_open`) cannot.
+    `expected_statement` is the statement the editor started from; if the proposal's statement is different now,
+    someone edited it first and the answer is `409 statement_changed`.
+    The checks the check runner drafted are retired so they are drafted again from the new statement (checks a
+    reviewer wrote are kept), the proposal goes back to `drafted`, and the check run is requested. `checks` says
+    what happens next: `queued`, `waiting` (the next check tick picks it up) or `budget_spent` (it runs once the
+    daily check budget resets).
+    """
+    try:
+        result = edit_statement(
+            proposal_id,
+            expected_statement=body.expected_statement,
+            statement=body.statement,
+            title=body.title,
+            curated=reviewer.curated,
+        )
+    except ReviewError as exc:
+        raise _review_error(exc) from exc
+    log_safe(
+        user_id=reviewer.id,
+        action="memory.proposal_statement_edited",
+        resource=f"improvement_proposal:{proposal_id}",
+        params={
+            "edited": result["edited"],
+            "retired_checks": result["retired_checks"],
+            "checks": result["checks"],
+            "statement_chars": len(result["proposal"]["payload"]["statement"]),
+        },
+        result="success",
+    )
+    return MemoryStatementEditOut(
+        proposal=_proposal(result["proposal"], can_decide=reviewer.may_decide(result["proposal"])),
+        retired_checks=result["retired_checks"],
+        checks=result["checks"],
+    )
 
 
 def _volatile_count_error(proposal_id: str, new_text: str | None) -> HTTPException:

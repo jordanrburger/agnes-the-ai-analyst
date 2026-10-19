@@ -8325,6 +8325,7 @@ the page is `/settings/profile`.
 - /api/memory/proposals/{proposal_id}/evaluations
 - /api/memory/proposals/{proposal_id}/promotion
 - /api/memory/proposals/{proposal_id}/retargeting
+- /api/memory/proposals/{proposal_id}/statement
 - /api/memory/received
 - /api/memory/received/{item_id}/dismissal
 - /api/memory/received/{item_id}/reports
@@ -8668,6 +8669,27 @@ names the semantic one, and queues its memory checks. The new proposal is
 admin-only. Errors: `404 proposal_not_found`, `422 unsupported_target_kind`
 for a memory proposal, `409 proposal_not_open` for a decided one and
 `422 empty_statement`. Audited as `memory.proposal_retargeted`.
+
+`PUT /api/memory/proposals/{proposal_id}/statement` rewrites the statement of a
+waiting memory proposal and checks it again. Body: `{"statement",
+"expected_statement", "title"?}`; `expected_statement` is the statement the
+editor started from. It needs a person's credential (an agent credential is
+refused) and the right to decide the proposal: an admin, or a curator of every
+one of its domains; the owner of a metric a semantic-layer finding is about
+cannot edit, because that finding has no statement. In one transaction the
+proposal's statement (and title) is replaced, its directive findings are
+scanned again, the checks the check runner drafted are retired (checks a
+reviewer wrote are kept) and the proposal goes back to `drafted`. Then the
+check run is requested. Answers `200 {proposal, retired_checks, checks}` where
+`checks` is `queued`, `waiting` (the next check tick picks it up) or
+`budget_spent` (it runs once the daily check budget resets). Errors:
+`404 proposal_not_found`, `403 not_a_curator`, `422 unsupported_target_kind`
+(not a memory proposal), `409 proposal_not_open` for a decided one,
+`409 proposal_evaluating` while its checks run, `409 statement_changed` when
+the current statement is not `expected_statement` (someone edited it first),
+`422 empty_statement` and `422 nothing_to_edit` when neither statement nor
+title differs. Audited as `memory.proposal_statement_edited`; the text itself is
+not logged.
 
 ### `/api/metrics` — Metric catalog (user-facing)
 
