@@ -1,6 +1,7 @@
 {
   "apply": [
-    "0360_product_events"
+    "0360_product_events",
+    "0361_rolling_notification_counts"
   ],
-  "stamp": "0361_sp_membership_tracking"
+  "stamp": "0362_sp_membership_tracking"
 }

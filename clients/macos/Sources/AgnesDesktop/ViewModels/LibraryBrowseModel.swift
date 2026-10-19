@@ -1,3 +1,4 @@
+import AgnesCore
 import Foundation
 
 /// The Library screen's state. Everything the toolbar exposes is a query

@@ -34,7 +34,7 @@ public struct AgentTopicRow: Identifiable, Equatable, Sendable {
     return Vocabulary.agentsTopicUntitled
   }
 
-  static func decode(_ value: JSONValue) -> AgentTopicRow? {
+  public static func decode(_ value: JSONValue) -> AgentTopicRow? {
     guard let id = value["session_id"]?.stringValue, !id.isEmpty else { return nil }
     return AgentTopicRow(
       sessionID: id,
@@ -117,7 +117,7 @@ public struct AgentConversationRow: Identifiable, Equatable, Sendable {
     return copy
   }
 
-  static func decode(_ value: JSONValue) -> AgentConversationRow? {
+  public static func decode(_ value: JSONValue) -> AgentConversationRow? {
     guard let agentID = value["agent_id"]?.stringValue, !agentID.isEmpty,
       let slug = value["agent_slug"]?.stringValue, !slug.isEmpty
     else { return nil }
@@ -136,7 +136,7 @@ public struct AgentConversationRow: Identifiable, Equatable, Sendable {
       topics: (value["topics"]?.arrayValue ?? []).compactMap(AgentTopicRow.decode))
   }
 
-  static func ordered(_ rows: [AgentConversationRow]) -> [AgentConversationRow] {
+  public static func ordered(_ rows: [AgentConversationRow]) -> [AgentConversationRow] {
     rows.filter(\.isPersonalAgent) + rows.filter { !$0.isPersonalAgent }
   }
 }
@@ -160,7 +160,7 @@ public struct AgentThreadRow: Identifiable, Equatable, Sendable {
     return Vocabulary.agentsTopicUntitled
   }
 
-  static func decode(_ value: JSONValue) -> AgentThreadRow? {
+  public static func decode(_ value: JSONValue) -> AgentThreadRow? {
     guard let id = value["session_id"]?.stringValue, !id.isEmpty else { return nil }
     let closed = value["closed_at"].flatMap { $0.isNull ? nil : $0.stringValue }
     return AgentThreadRow(

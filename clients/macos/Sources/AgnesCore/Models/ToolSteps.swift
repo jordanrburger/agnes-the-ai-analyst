@@ -1,23 +1,23 @@
 import Foundation
 
-enum ToolSteps {
-  static let callRole = "tool_call"
-  static let resultRole = "tool_result"
+public enum ToolSteps {
+  public static let callRole = "tool_call"
+  public static let resultRole = "tool_result"
 
-  struct Step: Identifiable, Equatable {
-    let id: String
-    let name: String
-    let call: JSONValue?
-    var result: JSONValue?
+  public struct Step: Identifiable, Equatable {
+    public let id: String
+    public let name: String
+    public let call: JSONValue?
+    public var result: JSONValue?
 
-    var title: String { ToolSteps.humanize(name) }
+    public var title: String { ToolSteps.humanize(name) }
   }
 
-  enum Block: Identifiable, Equatable {
+  public enum Block: Identifiable, Equatable {
     case item(TranscriptItem)
     case steps(id: String, steps: [Step])
 
-    var id: String {
+    public var id: String {
       switch self {
       case .item(let item): item.id
       case .steps(let id, _): id
@@ -25,7 +25,7 @@ enum ToolSteps {
     }
   }
 
-  static func blocks(from items: [TranscriptItem]) -> [Block] {
+  public static func blocks(from items: [TranscriptItem]) -> [Block] {
     var blocks: [Block] = []
     var pending: [Step] = []
     var pendingID: String?
@@ -57,7 +57,7 @@ enum ToolSteps {
     return blocks
   }
 
-  static func awaitsOutput(_ items: [TranscriptItem], turnActive: Bool) -> Bool {
+  public static func awaitsOutput(_ items: [TranscriptItem], turnActive: Bool) -> Bool {
     guard turnActive, let last = items.last else { return false }
     switch last.kind {
     case .user:
@@ -73,7 +73,7 @@ enum ToolSteps {
 
   private static let mcpPrefix = try? NSRegularExpression(pattern: "^mcp__.+?__(.+)$")
 
-  static func humanize(_ name: String) -> String {
+  public static func humanize(_ name: String) -> String {
     var plain = name
     if let mcpPrefix,
       let match = mcpPrefix.firstMatch(in: name, range: NSRange(name.startIndex..., in: name)),

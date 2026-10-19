@@ -1,5 +1,6 @@
 import Foundation
 
+@testable import AgnesCore
 @testable import AgnesDesktop
 
 /// An in-memory `ChatSessionRunning` for controller and model tests.

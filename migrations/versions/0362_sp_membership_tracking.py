@@ -1,7 +1,7 @@
 """sharepoint membership change tracking: refresh requests on membership snapshots, directory delta state
 
-Revision ID: 0361_sp_membership_tracking
-Revises: 0360_product_events
+Revision ID: 0362_sp_membership_tracking
+Revises: 0361_rolling_notification_counts
 Create Date: 2026-10-19
 """
 
@@ -12,8 +12,8 @@ from collections.abc import Sequence
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = "0361_sp_membership_tracking"
-down_revision: str | Sequence[str] | None = "0360_product_events"
+revision: str = "0362_sp_membership_tracking"
+down_revision: str | Sequence[str] | None = "0361_rolling_notification_counts"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

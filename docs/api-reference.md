@@ -4452,6 +4452,8 @@ CLI: `agnes admin semantic mute <scope> [--reason …] [--expires <ISO8601>]`,
 - /api/semantic-feedback
 - /api/admin/semantic-feedback
 - /api/admin/semantic-feedback/{feedback_id}/resolve
+- /api/semantic-feedback/{feedback_id}/resolution
+- /api/metric-catalog/{metric_id}/waiting
 
 The one report channel coverage and health structurally cannot cover: they say
 what is undocumented and what is broken, not the case where the layer looked
@@ -4476,7 +4478,19 @@ a typo. `POST /api/admin/semantic-feedback/{id}/resolve` (admin,
 somebody already resolved it — the transition is guarded, so a second admin
 never overwrites who actually fixed it.
 
-**Postgres-only.** All three routes read `semantic_feedback`, which exists on
+With metric governance on, a report about a metric that has an owner goes to
+that owner, not the admin queue. `POST /api/semantic-feedback/{id}/resolution`
+(`{resolution_note?}`) is the same close for the metric's owner or an admin:
+`404` for anyone else, so a report's existence never leaks, and `409` when it
+was already resolved. `GET /api/metric-catalog/{metric_id}/waiting` lists what
+waits on the owner: open organisation-wide semantic-layer findings about the
+metric (`findings`: id, title, address, created) and open reports
+(`reports`: id, question, comment, created). It answers the owner or an admin,
+and `404` for anyone else and while metric governance is off. The owner decides
+a finding through `PATCH /api/memory/proposals/{id}` and sees an evidence
+summary in place of the evidence (`evidence_withheld`, `evidence_summary`).
+
+**Postgres-only.** All these routes read `semantic_feedback`, which exists on
 Postgres only (see `docs/migrations.md` → "Adding a PG-only feature"); on an
 instance still running the frozen DuckDB app-state backend they answer `501`
 with `error: "requires_postgres_backend"`.
@@ -4484,7 +4498,9 @@ with `error: "requires_postgres_backend"`.
 CLI: `agnes semantic-model feedback submit "<question>" [--sql …] [--metric …]
 [--comment …]` (any signed-in caller), `agnes admin semantic feedback list
 [--status open] [--json]` and `agnes admin semantic feedback resolve <id>
-[--note …]` (admin — the queue follows the endpoint's authority). MCP: `flag_semantic_issue` (the tool a
+[--note …]` (admin — the queue follows the endpoint's authority), `agnes metrics waiting
+<metric_id>` and `agnes metrics reports resolve <id> [--note …]` (metric owner or admin; no
+MCP tool, deciding is a person's). MCP: `flag_semantic_issue` (the tool a
 chat agent offers to call when it cannot support its own answer),
 `semantic_feedback_list`, `semantic_feedback_resolve`. UI:
 `/admin/semantic-layer?tab=feedback`.
@@ -6951,6 +6967,23 @@ connector tokens, Cowork PATs, the scheduler token, the
 the `403` as "skip the `.env`", and the connector-gws skill falls back to
 its interactive setup. `POST /cli/auth/rescope-surface` applies the same
 rule.
+
+### `POST /cli/auth/start` and `POST /cli/auth/exchange` — browser sign-in
+
+`GET /cli/auth/start` is the page that asks the signed-in person to approve a
+sign-in; `POST /cli/auth/start` (browser session required) mints a 120-second
+single-use code bound to a PKCE S256 `code_challenge` and returns
+`{"redirect_url": ...}` carrying `code`, `state` and `iss`. The request names
+its destination with exactly one of `port` (the CLI's loopback listener,
+1024-65535, answered as `http://127.0.0.1:<port>/callback`) or `redirect`
+(`"ios"`, the Agnes iPhone app, answered as
+`com.keboola.agnes.ios:/auth/callback`). Both, neither or any other `redirect`
+value is `400`; the page takes the same two query parameters.
+
+`POST /cli/auth/exchange` with `{"code", "code_verifier", "name"}` trades the
+code for a 90-day personal access token and returns `{"token", "email",
+"expires_at", "token_id"}`. `token_id` is the token's id, so a client can
+revoke its own token with `DELETE /auth/tokens/{token_id}`.
 
 ### `POST /auth/tokens/telemetry` — telemetry-only token
 

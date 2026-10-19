@@ -1,6 +1,7 @@
 import Foundation
 import XCTest
 
+@testable import AgnesCore
 @testable import AgnesDesktop
 
 final class VocabularyTests: XCTestCase {
@@ -10,7 +11,7 @@ final class VocabularyTests: XCTestCase {
 
   private static var generatedURL: URL {
     ChatFixture.repositoryRoot
-      .appendingPathComponent("clients/macos/Sources/AgnesDesktop/Generated/Vocabulary.swift")
+      .appendingPathComponent("clients/macos/Sources/AgnesCore/Generated/Vocabulary.swift")
   }
 
   private static var generatorURL: URL {
@@ -19,6 +20,10 @@ final class VocabularyTests: XCTestCase {
 
   private static var sourcesRoot: URL {
     ChatFixture.repositoryRoot.appendingPathComponent("clients/macos/Sources/AgnesDesktop")
+  }
+
+  private static var coreSourcesRoot: URL {
+    ChatFixture.repositoryRoot.appendingPathComponent("clients/macos/Sources/AgnesCore")
   }
 
   /// Runs the generator against `catalog` (a fixture file written under
@@ -270,19 +275,18 @@ final class VocabularyTests: XCTestCase {
       ".alert(\"", ".searchable(",
     ]
 
-    guard
-      let enumerator = FileManager.default.enumerator(
-        at: Self.sourcesRoot, includingPropertiesForKeys: nil)
-    else {
-      XCTFail("could not enumerate \(Self.sourcesRoot.path)")
-      return
-    }
-
     var swiftFiles: [(relativePath: String, url: URL)] = []
-    for case let url as URL in enumerator where url.pathExtension == "swift" {
-      let relativePath = url.path.replacingOccurrences(
-        of: Self.sourcesRoot.path + "/", with: "")
-      swiftFiles.append((relativePath, url))
+    for root in [Self.sourcesRoot, Self.coreSourcesRoot] {
+      guard
+        let enumerator = FileManager.default.enumerator(at: root, includingPropertiesForKeys: nil)
+      else {
+        XCTFail("could not enumerate \(root.path)")
+        return
+      }
+      for case let url as URL in enumerator where url.pathExtension == "swift" {
+        let relativePath = url.path.replacingOccurrences(of: root.path + "/", with: "")
+        swiftFiles.append((relativePath, url))
+      }
     }
     XCTAssertFalse(swiftFiles.isEmpty, "Sources/AgnesDesktop must not be empty")
 

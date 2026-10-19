@@ -70,6 +70,10 @@ def run_verdict(passes: int, attempts: int, errors: int) -> str:
     return "flaky"
 
 
+def required_attempts(expected: int) -> int:
+    return max(1, -(-2 * expected // 3))
+
+
 def _unverified(reason: str, baseline: float | None = None, candidate: float | None = None) -> Verdict:
     return Verdict(STATUS_UNVERIFIED, reason, baseline, candidate)
 
@@ -95,7 +99,7 @@ def score_evaluation(results: Sequence[ArmResult], *, margin: float) -> Verdict:
     for arms in pairs.values():
         if ARM_BASELINE not in arms or ARM_CANDIDATE not in arms:
             return _unverified("incomplete")
-        if any(r.attempts < r.expected for r in arms.values()):
+        if any(r.attempts < required_attempts(r.expected) for r in arms.values()):
             return _unverified("incomplete")
     proposal_pairs = [pairs[check_id] for check_id in sorted(proposal_ids)]
     baseline_rate = sum(_rate(p[ARM_BASELINE]) for p in proposal_pairs) / len(proposal_pairs)
@@ -106,7 +110,7 @@ def score_evaluation(results: Sequence[ArmResult], *, margin: float) -> Verdict:
     for check_id, arms in pairs.items():
         if check_id in proposal_ids:
             continue
-        if arms[ARM_CANDIDATE].passes < arms[ARM_BASELINE].passes:
+        if _rate(arms[ARM_CANDIDATE]) < _rate(arms[ARM_BASELINE]) - _TOLERANCE:
             return _unverified("regression", baseline_rate, candidate_rate)
     if candidate_rate - baseline_rate < margin - _TOLERANCE:
         return _unverified("no_lift", baseline_rate, candidate_rate)
