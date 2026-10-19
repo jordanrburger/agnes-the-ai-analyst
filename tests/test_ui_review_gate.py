@@ -64,3 +64,45 @@ def test_a_turn_is_held_once_for_a_real_change_it_made():
     assert gate.stop_decision(False, [ROUTE], False, 500, []) is None
     assert gate.stop_decision(True, [ROUTE], False, gate.SMALL_CHANGE_LINES - 1, []) is None
     assert gate.stop_decision(True, [ROUTE], False, 1, [ROUTE]) is not None
+
+
+def test_a_session_is_held_once_per_real_change_and_released_only_by_a_review(tmp_path, monkeypatch):
+    repo = tmp_path / "repo"
+    route = repo / ROUTE
+    route.parent.mkdir(parents=True)
+    route.write_text("export const a = 1\n")
+    monkeypatch.setattr(gate, "STATE_DIR", tmp_path / "state")
+    monkeypatch.setattr(gate, "BLOB_DIR", tmp_path / "state" / "blobs")
+    git = ("-c", "user.name=t", "-c", "user.email=t@example.com")
+    gate._git(str(repo), "init", "-q", "-b", "main")
+    gate._git(str(repo), "add", "-A")
+    gate._git(str(repo), *git, "commit", "-qm", "base")
+    gate._git(str(repo), "checkout", "-qb", "feature")
+
+    def event(name: str, **extra: object) -> dict | None:
+        return gate.handle(name, {"session_id": "s1", "cwd": str(repo), **extra})
+
+    def edit(lines: int) -> dict | None:
+        with route.open("a") as f:
+            f.write("".join(f"// line {i}\n" for i in range(lines)))
+        return event("pre-edit", tool_input={"file_path": str(route)})
+
+    assert event("pre-edit", tool_input={"file_path": str(route)})["hookSpecificOutput"]["permissionDecision"] == "deny"
+    for doc in (gate.CATALOGUE, gate.PLAYBOOK):
+        event("post-read", tool_input={"file_path": str(repo / doc)})
+    assert edit(25) is None
+    assert event("stop")["decision"] == "block"
+    assert event("stop", stop_hook_active=True) is None
+
+    reviewer = {"agent_id": "r1", "agent_type": gate.REVIEWER}
+    event("post-shell", tool_input={"command": "git diff"}, **reviewer)
+    edit(25)
+    event("subagent-stop", **reviewer)
+    assert event("stop")["decision"] == "block"
+
+    event("post-shell", tool_input={"command": "git diff"}, **reviewer)
+    event("subagent-stop", **reviewer)
+    assert event("stop") is None
+    assert edit(1) is None
+    assert event("stop") is None
+    assert gate.handle("stop", {"session_id": "other", "cwd": str(repo)}) is None

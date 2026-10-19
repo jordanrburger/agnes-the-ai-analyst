@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 from __future__ import annotations
 
+import difflib
 import fcntl
 import hashlib
 import json
@@ -22,6 +23,9 @@ PLAYBOOK = ".claude/skills/agnes-conventions/references/ui.md"
 JINJA_PLAYBOOK = ".claude/skills/agnes-conventions/references/web-page.md"
 REVIEWER = "agnes-reviewer-ui"
 STATE_DIR = Path(tempfile.gettempdir()) / "agnes-ui-review-gate"
+BLOB_DIR = STATE_DIR / "blobs"
+CACHED = "c:"
+IN_GIT = "g:"
 STATE_MAX_AGE_SECONDS = 7 * 24 * 3600
 BASE_CANDIDATES = ("origin/main", "main", "origin/HEAD", "@{upstream}")
 LISTED_PATHS = 20
@@ -89,31 +93,44 @@ def merge_base(root: Path) -> str | None:
 
 
 def blob_of_file(root: Path, rel: str) -> str | None:
-    if not (root / rel).is_file():
+    try:
+        content = (root / rel).read_bytes()
+    except OSError:
         return None
-    out = _git(str(root), "hash-object", "-w", "--", rel)
-    return out.strip() if out else None
+    digest = hashlib.sha256(content).hexdigest()
+    cached = BLOB_DIR / digest
+    if not cached.is_file():
+        BLOB_DIR.mkdir(parents=True, exist_ok=True)
+        tmp = BLOB_DIR / f"{digest}.{os.getpid()}.tmp"
+        tmp.write_bytes(content)
+        os.replace(tmp, cached)
+    else:
+        os.utime(cached)
+    return f"{CACHED}{digest}"
 
 
 def blob_at(root: Path, rev: str, rel: str) -> str | None:
     out = _git(str(root), "rev-parse", "--verify", "--quiet", f"{rev}:{rel}")
-    return out.strip() if out else None
+    return f"{IN_GIT}{out.strip()}" if out and out.strip() else None
+
+
+def text_of(root: Path, ref: str | None) -> str:
+    if not ref:
+        return ""
+    if ref.startswith(CACHED):
+        try:
+            return (BLOB_DIR / ref[len(CACHED) :]).read_text(errors="replace")
+        except OSError:
+            return ""
+    sha = ref.removeprefix(IN_GIT)
+    return _git(str(root), "cat-file", "-p", sha) or ""
 
 
 def lines_between(root: Path, old: str | None, new: str | None) -> int:
     if old == new:
         return 0
-    if old is None or new is None:
-        blob = new or old
-        text = _git(str(root), "cat-file", "-p", blob) if blob else ""
-        return len((text or "").splitlines())
-    out = _git(str(root), "diff", "--numstat", old, new) or ""
-    total = 0
-    for line in out.splitlines():
-        added, removed = (line.split("\t") + ["0", "0"])[:2]
-        total += int(added) if added.isdigit() else 0
-        total += int(removed) if removed.isdigit() else 0
-    return total
+    diff = difflib.unified_diff(text_of(root, old).splitlines(), text_of(root, new).splitlines(), lineterm="", n=0)
+    return sum(1 for line in diff if line[:1] in "+-" and not line.startswith(("+++", "---")))
 
 
 def patch_targets(patch: str) -> list[str]:
@@ -167,6 +184,10 @@ def _safe(value: str) -> str:
 def prune_old_state() -> None:
     try:
         cutoff = time.time() - STATE_MAX_AGE_SECONDS
+        if BLOB_DIR.is_dir():
+            for blob in BLOB_DIR.iterdir():
+                if blob.stat().st_mtime < cutoff:
+                    blob.unlink(missing_ok=True)
         for entry in STATE_DIR.iterdir():
             if not entry.is_file() or entry.stat().st_mtime >= cutoff:
                 continue
