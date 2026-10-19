@@ -2469,6 +2469,63 @@ _EXEMPT: dict[str, str] = {
         "standing exemption in CONTRIBUTING.md: it discloses whether "
         "outbound delivery to an admin-chosen external collector is healthy"
     ),
+    "/api/admin/product-events/auth-header": (
+        "the product-event receiver's auth header presence/set/clear — write-only "
+        "vault write; CLI-reachable via `agnes admin product-events auth-header "
+        "set|clear|status`, deliberately never MCP-exposed. GET (presence-only) is "
+        "the 'operator security-posture diagnostics' standing exemption in "
+        "CONTRIBUTING.md, PUT/DELETE the 'admin credential-provisioning writes' one "
+        "(same reasoning as `/api/admin/artifacts/usage-telemetry/headers`)"
+    ),
+    "/api/admin/product-events/endpoint-secret": (
+        "the secret path segment of the product-event receiver's URL presence/set/"
+        "clear — write-only vault write; CLI-reachable via `agnes admin "
+        "product-events endpoint-secret set|clear|status`, deliberately never "
+        "MCP-exposed. GET (presence-only) is the 'operator security-posture "
+        "diagnostics' standing exemption in CONTRIBUTING.md, PUT/DELETE the 'admin "
+        "credential-provisioning writes' one (same reasoning as "
+        "`/api/admin/artifacts/usage-telemetry/headers`)"
+    ),
+    "/api/admin/product-events/status": (
+        "product-event delivery health (queued, last flush/success/error, paused, "
+        "rejected, delivery verdict, counts of the last day) — CLI-reachable via "
+        "`agnes admin product-events status`, deliberately never MCP-exposed per "
+        "the 'operator security-posture diagnostics' standing exemption in "
+        "CONTRIBUTING.md: it discloses whether outbound delivery of usage metadata "
+        "to an admin-chosen external receiver is healthy"
+    ),
+    "/api/admin/product-events/send-test": (
+        "one synthetic `product.test` event posted to the admin-configured "
+        "receiver now — CLI-reachable via `agnes admin product-events send-test`, "
+        "deliberately never MCP-exposed per the 'admin credential-provisioning "
+        "writes' standing exemption in CONTRIBUTING.md (same reasoning as "
+        "`/api/admin/artifacts/usage-telemetry/test`: an operator action that "
+        "exercises the endpoint and credentials the writes above provision, "
+        "against the live receiver)"
+    ),
+    "/api/admin/product-events/backfill": (
+        "queues the rebuild of product events from existing history for a time "
+        "window — CLI-reachable via `agnes admin product-events backfill`, "
+        "deliberately never MCP-exposed per the 'admin credential-provisioning "
+        "writes' standing exemption in CONTRIBUTING.md (same reasoning as "
+        "`/api/admin/artifacts/usage-telemetry/test`: an operator action on the "
+        "reporting pipeline the writes above provision; it re-emits in bulk)"
+    ),
+    "/api/admin/product-events/export": (
+        "the product-event pull for a time window — CLI-covered (`agnes admin "
+        "product-events export`); no MCP tool by design — handing a live agent a "
+        "tool that reads back every person's recorded activity is a bulk admin "
+        "export, not an agent-facing query (same reasoning as "
+        "`/api/admin/conversations/corpus`)"
+    ),
+    "/api/me/product-events": (
+        "the local MCP bridge's own channel for reporting a tool call it served "
+        "itself (`cli/mcp/server.py` is the only caller) — no CLI command, because "
+        "a person never types it, and no MCP tool, because it is the write channel "
+        "of the bridge itself, not something an agent invokes. It records only a "
+        "closed tool name, an outcome and a duration, and a client-reported call "
+        "never counts toward an active person"
+    ),
     "/api/admin/artifacts/code-review/models": (
         "the option list of the security check's model picker on "
         "/admin/server-config — instance configuration UI support, like the "

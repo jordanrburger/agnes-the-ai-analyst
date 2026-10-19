@@ -53,7 +53,8 @@ leaving before then keeps nothing and asks nothing unless you typed something.
 
 You have one ongoing conversation with each agent, the same one every time you
 open it. Opening an agent you have not talked to yet shows its greeting and an
-empty message box; the conversation starts with your first message. It is never
+empty message box; if it is yours and runs on a schedule, its recent results
+show there too. The conversation starts with your first message. It is never
 replaced or archived. For a clean slate, start a plain chat with {{ brand }}.
 
 An open agent keeps its actions in its header. If it is yours, **Share…** sits next
@@ -312,6 +313,9 @@ save, and the line next to **Save** says what saving will do.
   approval step, a group you add gets the agent when you save. Otherwise it
   waits for an admin to approve it, and the card shows it as waiting. Groups
   that already had the agent keep it meanwhile.
+- **Everyone already covers it.** Once an agent or template is shared with
+  everyone, a group request on it has nothing left to approve: it closes on its
+  own, without a decline, and the group no longer shows as waiting.
 - **You are told.** An approval lands in your Inbox under Updates. A decline
   waits in **Needs you**, one item per agent with the admin's reason, until you
   ask again or dismiss it. Email or chat follow where your instance has those

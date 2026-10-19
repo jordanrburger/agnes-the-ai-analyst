@@ -6,6 +6,7 @@ import typer
 
 from cli.client import api_delete, api_get, api_patch, api_post, api_put, error_detail, error_detail_object
 from cli.commands.admin_activity import activity_app
+from cli.commands.admin_ai_key import admin_ai_key_app
 from cli.commands.admin_analytics import analytics_app as admin_analytics_app
 from cli.commands.admin_agents import admin_agents_app
 from cli.commands.admin_artifacts import admin_artifacts_app
@@ -24,7 +25,6 @@ from cli.commands.admin_group_source import admin_group_source_app
 from cli.commands.admin_issue import admin_issue_app
 from cli.commands.admin_jira import admin_jira_secret_app
 from cli.commands.admin_jobs import admin_jobs_app
-from cli.commands.admin_ai_key import admin_ai_key_app
 from cli.commands.admin_kai import admin_kai_app
 from cli.commands.admin_knowledge_packaging import packaging_app as admin_knowledge_packaging_app
 from cli.commands.admin_marketplace import admin_marketplace_app
@@ -33,6 +33,7 @@ from cli.commands.admin_memory_domain import admin_memory_domain_app
 from cli.commands.admin_metrics import admin_metrics_app
 from cli.commands.admin_news import admin_news_app
 from cli.commands.admin_process import admin_process_app
+from cli.commands.admin_product_events import admin_product_events_app
 from cli.commands.admin_semantic import admin_semantic_app
 from cli.commands.admin_service_account import service_account_app as admin_service_account_app
 from cli.commands.admin_sessions import sessions_app as admin_sessions_app
@@ -91,6 +92,7 @@ admin_app.add_typer(admin_memory_domain_app, name="memory-domain", help="Memory 
 admin_app.add_typer(admin_digest_app, name="digest", help="Maintained digest CRUD (K4)")
 admin_app.add_typer(admin_channel_app, name="channel", help="Team channels on the instance: list, archive, delete")
 admin_app.add_typer(admin_artifacts_app, name="artifacts", help="Artifacts usage, ownership, GC")
+admin_app.add_typer(admin_product_events_app, name="product-events", help="Admin: product-event reporting")
 admin_app.add_typer(admin_user_app, name="user", help="One user's data: personal memory counts and erase")
 admin_app.add_typer(admin_agents_app, name="agents", help="Act on any person's agent: transfer ownership")
 knowledge_app = typer.Typer(help="Knowledge-artifact packaging + digests (K3/K4)")

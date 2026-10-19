@@ -87,6 +87,7 @@ from src.artifacts.grants import GrantDiff
 from src.artifacts.share_notify import notify_new_grantees
 from src.audit_helpers import log_safe
 from src.grant_scopes import EVERYONE_TARGET_ID
+from src.product_events import emit as product_events
 
 logger = logging.getLogger(__name__)
 
@@ -1099,6 +1100,34 @@ def _emit_share_telemetry(
         logger.warning("sharing: usage telemetry failed for %s", resource_id, exc_info=True)
 
 
+def _record_share_event(
+    resource_id: str,
+    payload: SetSharesRequest,
+    result: dict,
+    users: list[dict] | None,
+    diff: GrantDiff | None,
+    sharer: dict,
+) -> None:
+    groups_count = len(result.get("group_ids") or [])
+    people_count = len(users or [])
+    if not (groups_count or people_count) or not _share_changed(result, diff) or not product_events.enabled():
+        return
+    from src.repositories import artifacts_repo
+
+    generation = (artifacts_repo().get(resource_id) or {}).get("share_generation")
+    product_events.record(
+        "artifact.shared",
+        actor=sharer,
+        object_id=resource_id,
+        source_ref=("artifact_share", f"{resource_id}:{generation}"),
+        attrs={
+            "share_kind": "groups" if payload.group_ids or payload.levels else "people",
+            "groups_count": groups_count,
+            "people_count": people_count,
+        },
+    )
+
+
 def _reconcile_access_request_notices(artifact_id: str) -> None:
     from src.artifacts.access_requests import reconcile_open_notices
 
@@ -1290,6 +1319,7 @@ async def put_share_state(
                 "removed_user_ids": sorted(uid for uid, _level in (diff.removed if diff else [])),
             },
         )
+        _record_share_event(resource_id, payload, result, users, diff, user)
         _reconcile_access_request_notices(resource_id)
         _after_share_commit(resource_id, diff, user, background)
         _emit_share_telemetry(resource_id, result, users, diff, user)

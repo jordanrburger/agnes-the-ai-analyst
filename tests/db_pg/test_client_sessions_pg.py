@@ -417,7 +417,7 @@ def test_registry_resolves_the_repository(pg_engine_with_schema, monkeypatch):
 
 
 def test_a_session_straddling_a_month_rollover_does_not_deadlock(repo, monkeypatch):
-    real_upsert = repo._upsert_event
+    real_insert = repo._insert_events
     holder_locked = threading.Event()
     roller_done = threading.Event()
     pause = threading.local()
@@ -433,14 +433,14 @@ def test_a_session_straddling_a_month_rollover_does_not_deadlock(repo, monkeypat
                 ).scalar_one()
             )
 
-    def slow_upsert(conn, row, source):
+    def slow_insert(conn, rows):
         if getattr(pause, "on", False):
             pause.on = False
             holder_locked.set()
             wait_until(lambda: roller_done.is_set() or roller_waits_on_a_lock(), timeout=10)
-        return real_upsert(conn, row, source)
+        return real_insert(conn, rows)
 
-    monkeypatch.setattr(repo, "_upsert_event", slow_upsert)
+    monkeypatch.setattr(repo, "_insert_events", slow_insert)
 
     def holder(sid, at):
         pause.on = True

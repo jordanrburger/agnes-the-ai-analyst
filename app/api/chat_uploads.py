@@ -453,7 +453,7 @@ def _register_workspace_table(
     return columns_read_as_text
 
 
-def _engine_provider_active(request: Request) -> bool:
+def _engine_provider_active(request: Request, chat_id: str | None = None) -> bool:
     """Whether the active ``chat.provider`` is the kai-agent engine.
 
     Reads ``request.app.state.chat_config`` — the one instance ``app/main.py``
@@ -471,7 +471,11 @@ def _engine_provider_active(request: Request) -> bool:
         from app.secrets import _state_dir
 
         cfg = load_chat_config(_state_dir() / "instance.yaml")
-    return getattr(cfg, "provider", "") == "kai-agent"
+    from app.api.chat_session_files import _files_source
+
+    repo = getattr(request.app.state, "chat_repo", None)
+    session = repo.get_session(chat_id) if repo is not None and chat_id else None
+    return _files_source(cfg, getattr(session, "sandbox_id", None)) == "engine"
 
 
 async def _mid_conversation_delivery_warning(
@@ -514,9 +518,9 @@ async def _mid_conversation_delivery_warning(
     """
     if size_bytes <= MAX_TURN_UPLOAD_BYTES:
         return None
-    if not _engine_provider_active(request):
-        return None
     if not chat_id:
+        return None
+    if not await asyncio.to_thread(_engine_provider_active, request, chat_id):
         return None
     from app.chat import routing
 

@@ -202,6 +202,43 @@ the exact `AgentPrincipal` mechanism above, reused rather than reinvented.
 Design:
 [`docs/superpowers/specs/2026-07-21-agent-profiles-and-agent-api-design.md`](docs/superpowers/specs/2026-07-21-agent-profiles-and-agent-api-design.md).
 
+### Native chat runtime (opt-in per instance)
+
+Two chat providers share one web/Slack surface, chosen per instance by the
+`chat_provider` switch (`chat.provider` / `AGNES_CHAT_PROVIDER`, default
+`kai-agent`, restart effect): the embedded kai-agent engine, which owns its
+agent loop and remote sandbox, and `docker`, the native runtime — the Claude
+Agent SDK runs inside a container the apps-runner sidecar spawns, while Agnes
+keeps identity, broker credentials, live grants, model pinning, budgets, usage
+and conversation replay. `chat.llm.model` is resolved per turn; a pinned
+agent model wins.
+
+**Everything native is gated on the provider shape** — `provides_own_credentials
+is not True` in `ChatManager`, `native_session_context` in `WorkdirManager` —
+so an instance that keeps `kai-agent` runs exactly the code it ran before the
+native runtime existed. Enabling `docker` on an instance is deployment work
+(the `customer-instance` module's per-VM `chat_provider` provisions apps-runner,
+the sandbox image and `AGNES_INTERNAL_URL`); saving the switch alone on a
+default VM fails the boot gates loudly.
+
+**Provider handoff preserves the conversation ID and persisted transcript**
+(`app/chat/runtime_handoff.py`). Durable per-chat state tracks runtime generations;
+a new engine UUID prevents an earlier Kai process from resuming stale context after
+another native period. Full paginated history, including message parts and tool
+calls, accompanies a bounded prompt excerpt. Shared and channel workspaces retain
+user files during handoff. Native mode never contacts Kai to recover files.
+
+**Existing Kai workspaces require preparation before enabling native mode.** The
+operator must quiesce source writers and import a complete workspace archive using
+`scripts/ops/prepare_chat_runtime.py`. Missing, stale or invalid snapshots block
+the affected chat instead of silently starting empty. Kai's browser API is not a
+complete export protocol. Managed configuration is retained in the private recovery
+archive but regenerated in the active workspace, so custom skills and scripts in
+managed roots require explicit migration. Every later Kai-to-native switch needs
+a fresh export. See [`docs/native-runtime-workspace-transfer.md`](docs/native-runtime-workspace-transfer.md)
+for the supported file types, limits and recovery procedure; fully automatic
+zero-loss switching is not yet supported.
+
 ### Artifacts
 
 Self-contained HTML/Markdown documents published at a stable link on a

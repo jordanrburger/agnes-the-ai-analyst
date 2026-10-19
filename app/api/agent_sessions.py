@@ -111,6 +111,7 @@ from app.chat.manager import (
     ConcurrencyCapHit,
     Delivery,
     SessionNotFound,
+    SessionRuntimeUnavailable,
     get_current_chat_manager,
 )
 from app.chat.streaming_sink import StreamingSink
@@ -935,6 +936,9 @@ async def post_session_message(
         if is_agent_thread(principal.session):
             await manager.renew_conversation_segment(session_id)
         await manager.attach(session_id, sink)
+    except SessionRuntimeUnavailable as exc:
+        await _release_lease()
+        raise HTTPException(status_code=409, detail={"code": exc.code, "message": str(exc)}) from exc
     except SessionNotFound:
         # attach() raised before seating the sink (see its docstring: every
         # branch that seats the sink returns immediately after) — nothing to
@@ -945,11 +949,6 @@ async def post_session_message(
         await _release_lease()
         raise
 
-    # Prompt-steering only (see `SendSessionMessageBody.response_format`'s
-    # docstring for the scope decision): append the schema directive to the
-    # TEXT sent to the model — there is no `send_user_message(response_format
-    # =...)` param, and post-hoc validation of the streamed answer is
-    # deferred.
     effective_input = body.input
     if body.response_format is not None:
         effective_input = f"{body.input}\n\n{schema_directive(body.response_format)}"
@@ -965,7 +964,10 @@ async def post_session_message(
         raise HTTPException(status_code=409, detail={"code": "turn_in_flight"})
 
     try:
-        await manager.send_user_message(session_id, effective_input, sender_email=principal.user["email"])
+        output_kwargs = {"response_format": body.response_format} if body.response_format is not None else {}
+        await manager.send_user_message(
+            session_id, effective_input, sender_email=principal.user["email"], **output_kwargs
+        )
     except ConcurrencyCapHit as exc:
         # TEAG-214: this send would have resumed an idle/awaiting-answer
         # session into a running turn while the sender is already at their
@@ -990,6 +992,8 @@ async def post_session_message(
         if reason in SENDER_LIMIT_REASONS:
             status = 422 if reason == "message_too_long" else 429
             raise HTTPException(status_code=status, detail={"code": reason}) from exc
+        if isinstance(exc, SessionRuntimeUnavailable):
+            raise HTTPException(status_code=409, detail={"code": exc.code, "message": str(exc)}) from exc
         raise
     except Exception:
         # Unlike attach() above, the sink IS seated by this point (attach()

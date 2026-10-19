@@ -6789,7 +6789,7 @@
             "title": "Category"
           },
           "declined_for": {
-            "description": "Groups an admin declined.",
+            "description": "Groups an admin declined. Empty while everyone can use it.",
             "items": {
               "type": "string"
             },
@@ -6965,7 +6965,7 @@
             "type": "integer"
           },
           "waiting_for": {
-            "description": "Groups whose share waits for an admin.",
+            "description": "Groups whose share waits for an admin. Empty while everyone can use it.",
             "items": {
               "type": "string"
             },
@@ -7007,7 +7007,7 @@
             "title": "Category"
           },
           "declined_for": {
-            "description": "Groups an admin declined.",
+            "description": "Groups an admin declined. Empty while everyone can use it.",
             "items": {
               "type": "string"
             },
@@ -7096,7 +7096,7 @@
             "type": "integer"
           },
           "waiting_for": {
-            "description": "Groups whose share waits for an admin.",
+            "description": "Groups whose share waits for an admin. Empty while everyone can use it.",
             "items": {
               "type": "string"
             },
@@ -23696,6 +23696,62 @@
         "title": "ConnectionAccessStatus",
         "type": "object"
       },
+      "ConnectionBucket": {
+        "additionalProperties": true,
+        "description": "One Keboola bucket with the tables a connection's token can read in it.",
+        "properties": {
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "stage": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stage"
+          },
+          "tables": {
+            "items": {
+              "$ref": "#/components/schemas/ConnectionTable"
+            },
+            "title": "Tables",
+            "type": "array"
+          }
+        },
+        "required": [
+          "id",
+          "tables"
+        ],
+        "title": "ConnectionBucket",
+        "type": "object"
+      },
       "ConnectionIssueOut": {
         "description": "A per-user connection a schedule's agent reaches that would not pass\n`enforce_per_user_credential` right now, and the card that fixes it.",
         "properties": {
@@ -23734,6 +23790,76 @@
           "href"
         ],
         "title": "ConnectionIssueOut",
+        "type": "object"
+      },
+      "ConnectionTable": {
+        "additionalProperties": true,
+        "description": "One Keboola table a connection's token can read.",
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "rows": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rows"
+          },
+          "size_bytes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Size Bytes"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "title": "ConnectionTable",
+        "type": "object"
+      },
+      "ConnectionTablesListing": {
+        "description": "Buckets and tables reachable through one Keboola connection.",
+        "properties": {
+          "buckets": {
+            "items": {
+              "$ref": "#/components/schemas/ConnectionBucket"
+            },
+            "title": "Buckets",
+            "type": "array"
+          },
+          "scope": {
+            "title": "Scope",
+            "type": "string"
+          }
+        },
+        "required": [
+          "buckets",
+          "scope"
+        ],
+        "title": "ConnectionTablesListing",
         "type": "object"
       },
       "ConnectionTestRecord": {
@@ -33014,6 +33140,32 @@
         "title": "DisablePluginRequest",
         "type": "object"
       },
+      "DiscoveredDataset": {
+        "additionalProperties": true,
+        "description": "One BigQuery dataset the configured project offers for browsing.",
+        "properties": {
+          "dataset_id": {
+            "title": "Dataset Id",
+            "type": "string"
+          },
+          "full_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Full Id"
+          }
+        },
+        "required": [
+          "dataset_id"
+        ],
+        "title": "DiscoveredDataset",
+        "type": "object"
+      },
       "DiscoveredService": {
         "properties": {
           "description": {
@@ -33055,6 +33207,145 @@
           "scheme"
         ],
         "title": "DiscoveredService",
+        "type": "object"
+      },
+      "DiscoveredTable": {
+        "additionalProperties": true,
+        "description": "One table or dataset the configured data source offers for registration.",
+        "properties": {
+          "bucket_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bucket Id"
+          },
+          "bucket_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bucket Name"
+          },
+          "id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Id"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "row_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Row Count"
+          }
+        },
+        "title": "DiscoveredTable",
+        "type": "object"
+      },
+      "DiscoveredTables": {
+        "additionalProperties": true,
+        "description": "What the instance's configured data source offers for registration.",
+        "properties": {
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          },
+          "dataset": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dataset"
+          },
+          "datasets": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/DiscoveredDataset"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Datasets"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "source": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source"
+          },
+          "tables": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/DiscoveredTable"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tables"
+          }
+        },
+        "required": [
+          "count"
+        ],
+        "title": "DiscoveredTables",
         "type": "object"
       },
       "DiscoveryView": {
@@ -59220,6 +59511,306 @@
         "title": "PrivateSessionResponse",
         "type": "object"
       },
+      "ProductEventsBackfillAccepted": {
+        "properties": {
+          "job_id": {
+            "title": "Job Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "job_id"
+        ],
+        "title": "ProductEventsBackfillAccepted",
+        "type": "object"
+      },
+      "ProductEventsClientRecord": {
+        "properties": {
+          "client_name": {
+            "anyOf": [
+              {
+                "maxLength": 120,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Client Name"
+          },
+          "client_version": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Client Version"
+          },
+          "duration_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Duration Ms"
+          },
+          "error_type": {
+            "anyOf": [
+              {
+                "maxLength": 40,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error Type"
+          },
+          "event": {
+            "const": "tool.called",
+            "title": "Event",
+            "type": "string"
+          },
+          "ok": {
+            "default": true,
+            "title": "Ok",
+            "type": "boolean"
+          },
+          "tool_name": {
+            "maxLength": 120,
+            "title": "Tool Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "event",
+          "tool_name"
+        ],
+        "title": "ProductEventsClientRecord",
+        "type": "object"
+      },
+      "ProductEventsSecretBody": {
+        "properties": {
+          "value": {
+            "title": "Value",
+            "type": "string"
+          }
+        },
+        "required": [
+          "value"
+        ],
+        "title": "ProductEventsSecretBody",
+        "type": "object"
+      },
+      "ProductEventsSecretPresence": {
+        "properties": {
+          "has_value": {
+            "title": "Has Value",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "has_value"
+        ],
+        "title": "ProductEventsSecretPresence",
+        "type": "object"
+      },
+      "ProductEventsStatus": {
+        "properties": {
+          "auth_header_set": {
+            "title": "Auth Header Set",
+            "type": "boolean"
+          },
+          "counts_24h": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Counts 24H",
+            "type": "object"
+          },
+          "crm_account_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Crm Account Id"
+          },
+          "delivery": {
+            "enum": [
+              "ok",
+              "stalled"
+            ],
+            "title": "Delivery",
+            "type": "string"
+          },
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "endpoint_host": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Endpoint Host"
+          },
+          "endpoint_secret_set": {
+            "title": "Endpoint Secret Set",
+            "type": "boolean"
+          },
+          "instance": {
+            "title": "Instance",
+            "type": "string"
+          },
+          "last_error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Error"
+          },
+          "last_flush_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Flush At"
+          },
+          "last_success_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Success At"
+          },
+          "oldest_pending_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Oldest Pending At"
+          },
+          "paused": {
+            "title": "Paused",
+            "type": "boolean"
+          },
+          "queued": {
+            "title": "Queued",
+            "type": "integer"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "rejected": {
+            "title": "Rejected",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "enabled",
+          "endpoint_host",
+          "auth_header_set",
+          "endpoint_secret_set",
+          "instance",
+          "crm_account_id",
+          "queued",
+          "oldest_pending_at",
+          "last_flush_at",
+          "last_success_at",
+          "last_error",
+          "paused",
+          "rejected",
+          "delivery",
+          "reason",
+          "counts_24h"
+        ],
+        "title": "ProductEventsStatus",
+        "type": "object"
+      },
+      "ProductEventsTestResult": {
+        "properties": {
+          "duration_ms": {
+            "title": "Duration Ms",
+            "type": "integer"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "ok": {
+            "title": "Ok",
+            "type": "boolean"
+          },
+          "status_code": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status Code"
+          }
+        },
+        "required": [
+          "status_code",
+          "ok",
+          "error",
+          "duration_ms"
+        ],
+        "title": "ProductEventsTestResult",
+        "type": "object"
+      },
       "ProfileAccount": {
         "properties": {
           "active": {
@@ -62416,6 +63007,88 @@
         "title": "RegisterTableRequest",
         "type": "object"
       },
+      "RegisteredTable": {
+        "additionalProperties": true,
+        "description": "The registry row a registration created, and what happens to it next.",
+        "properties": {
+          "detail": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Detail"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Message"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status"
+          },
+          "view_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "View Name"
+          },
+          "warnings": {
+            "anyOf": [
+              {
+                "items": {},
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Warnings"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "title": "RegisteredTable",
+        "type": "object"
+      },
       "RegistryGotcha": {
         "description": "One entry of a table's ``gotchas`` docs column (v56).",
         "properties": {
@@ -63426,6 +64099,11 @@
           "can_cancel": {
             "default": false,
             "title": "Can Cancel",
+            "type": "boolean"
+          },
+          "cancel_requested": {
+            "default": false,
+            "title": "Cancel Requested",
             "type": "boolean"
           },
           "error": {
@@ -84722,6 +85400,18 @@
       },
       "VisibilityUpdate": {
         "properties": {
+          "password": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Reader password set in the same write; only with visibility 'public'. Omit to keep the current one.",
+            "title": "Password"
+          },
           "visibility": {
             "enum": [
               "instance",
@@ -97337,7 +98027,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/DiscoveredTables"
+                }
               }
             },
             "description": "Successful Response"
@@ -106383,6 +107075,620 @@
         ]
       }
     },
+    "/api/admin/product-events/auth-header": {
+      "delete": {
+        "operationId": "clear_auth_header_api_admin_product_events_auth_header_delete",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Clear Auth Header",
+        "tags": [
+          "product-events"
+        ]
+      },
+      "get": {
+        "description": "Presence only, never a value.",
+        "operationId": "get_auth_header_api_admin_product_events_auth_header_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProductEventsSecretPresence"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Auth Header",
+        "tags": [
+          "product-events"
+        ]
+      },
+      "put": {
+        "description": "Store or rotate the receiver's auth header, one `Name: value` line, in\nthe vault. Write-only: the value is never returned or audited.",
+        "operationId": "set_auth_header_api_admin_product_events_auth_header_put",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProductEventsSecretBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Set Auth Header",
+        "tags": [
+          "product-events"
+        ]
+      }
+    },
+    "/api/admin/product-events/backfill": {
+      "post": {
+        "description": "Queue the backfill of events from existing history for `[since, until)`.\n`until` defaults to the moment reporting first went live and may only lower\nthat bound. `409` while a backfill is queued or running.",
+        "operationId": "backfill_product_events_api_admin_product_events_backfill_post",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "since",
+            "required": true,
+            "schema": {
+              "format": "date-time",
+              "title": "Since",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "until",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Until"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProductEventsBackfillAccepted"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Backfill Product Events",
+        "tags": [
+          "product-events"
+        ]
+      }
+    },
+    "/api/admin/product-events/endpoint-secret": {
+      "delete": {
+        "operationId": "clear_endpoint_secret_api_admin_product_events_endpoint_secret_delete",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Clear Endpoint Secret",
+        "tags": [
+          "product-events"
+        ]
+      },
+      "get": {
+        "description": "Presence only, never a value.",
+        "operationId": "get_endpoint_secret_api_admin_product_events_endpoint_secret_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProductEventsSecretPresence"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Endpoint Secret",
+        "tags": [
+          "product-events"
+        ]
+      },
+      "put": {
+        "description": "Store or rotate the secret appended to the endpoint as its last path\nsegment, for receivers whose URL carries the credential. One URL path\nsegment; write-only: the value is never returned or audited.",
+        "operationId": "set_endpoint_secret_api_admin_product_events_endpoint_secret_put",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProductEventsSecretBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Set Endpoint Secret",
+        "tags": [
+          "product-events"
+        ]
+      }
+    },
+    "/api/admin/product-events/export": {
+      "get": {
+        "description": "Stream the recorded events whose `occurred_at` falls in `[since, until)`\n(default: the last 30 days) in the columns the receiver gets, with the same\n`include_person` rule applied.",
+        "operationId": "export_product_events_api_admin_product_events_export_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "since",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Since"
+            }
+          },
+          {
+            "in": "query",
+            "name": "until",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Until"
+            }
+          },
+          {
+            "in": "query",
+            "name": "format",
+            "required": false,
+            "schema": {
+              "default": "ndjson",
+              "enum": [
+                "ndjson",
+                "csv"
+              ],
+              "title": "Format",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/x-ndjson": {},
+              "text/csv": {}
+            },
+            "description": "One row per event in the wire format, newline-delimited JSON or CSV."
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Export Product Events",
+        "tags": [
+          "product-events"
+        ]
+      }
+    },
+    "/api/admin/product-events/send-test": {
+      "post": {
+        "description": "Post one synthetic `product.test` event to the receiver now and report\nhow it took it: `200` whatever the receiver said. It never touches the\noutbox, so it works while reporting is off. A passing test clears the\nrecorded error and resumes a paused flush. 20 per admin per hour.",
+        "operationId": "send_product_events_test_api_admin_product_events_send_test_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProductEventsTestResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Send Product Events Test",
+        "tags": [
+          "product-events"
+        ]
+      }
+    },
+    "/api/admin/product-events/status": {
+      "get": {
+        "description": "Delivery health: whether reporting is on, the receiver's host (never the\nfull URL: it can carry a secret path segment), whether the two vault\nsecrets are set, and the outbox and delivery state.",
+        "operationId": "product_events_status_api_admin_product_events_status_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProductEventsStatus"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Product Events Status",
+        "tags": [
+          "product-events"
+        ]
+      }
+    },
     "/api/admin/prompts/iwt-files": {
       "get": {
         "description": "Repo-root-relative bindable file list from the synced IWT clone, for the\nbind-git picker (#622 Slice 3). Returns ``files == []`` (200, not 404) when\nIWT is unconfigured \u2014 the UI disables git mode in that case. Every path\nreturned is a valid ``bind-git`` input (load-bearing invariant). One\nendpoint for both cards: the file set is the same repo; the front-end\npre-selects ``suggested[kind]`` per card.\n\nAdmin-web-only (no analyst CLI/MCP analogue) \u2192 EXEMPT in the triple-surface\ngate, alongside the other ``/api/admin/prompts/*`` routes.",
@@ -107273,15 +108579,31 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/RegisteredTable"
+                }
               }
             },
             "description": "BigQuery row registered + materialized synchronously"
           },
           "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RegisteredTable"
+                }
+              }
+            },
             "description": "Non-BigQuery row registered (no post-insert materialize)"
           },
           "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RegisteredTable"
+                }
+              }
+            },
             "description": "BigQuery row registered; materialize continues in background"
           },
           "401": {
@@ -119209,7 +120531,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/ConnectionTablesListing"
+                }
               }
             },
             "description": "Successful Response"
@@ -132712,7 +134036,7 @@
     },
     "/api/chat/agents/{agent_ref}/runs": {
       "get": {
-        "description": "The owner's scheduled and Run now runs of an agent that belong to one of their\nconversations with it: those that finished (or started, while live) inside the\nconversation's window. Anyone else the agent is shared with gets an empty list.",
+        "description": "The owner's scheduled and Run now runs of an agent that belong to one of their\nconversations with it: those that finished (or started, while live) inside the\nconversation's window. Without ``session_id``: the runs the first conversation will\nhold once it starts, while the caller has no conversation with the agent yet (an\nempty list once they have one). Anyone else the agent is shared with gets an\nempty list.",
         "operationId": "list_agent_conversation_runs_api_chat_agents__agent_ref__runs_get",
         "parameters": [
           {
@@ -132727,12 +134051,19 @@
           {
             "in": "query",
             "name": "session_id",
-            "required": true,
+            "required": false,
             "schema": {
-              "maxLength": 128,
-              "minLength": 1,
-              "title": "Session Id",
-              "type": "string"
+              "anyOf": [
+                {
+                  "maxLength": 128,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Session Id"
             }
           },
           {
@@ -151789,6 +153120,65 @@
         "summary": "Set Preferred Language",
         "tags": [
           "me-preferences"
+        ]
+      }
+    },
+    "/api/me/product-events": {
+      "post": {
+        "description": "Record one tool call a local MCP client served itself. The server stamps\nthe time, the person and the section; the tool must be one the MCP server\nor the local bridge offers, an unknown error type becomes `other`, the\nduration is capped at one hour and the client name and version are\nnormalised. A client-reported call never counts toward an active person.\n2000 per user per hour.",
+        "operationId": "record_client_tool_call_api_me_product_events_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProductEventsClientRecord"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Record Client Tool Call",
+        "tags": [
+          "product-events"
         ]
       }
     },

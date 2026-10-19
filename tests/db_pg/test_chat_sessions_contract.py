@@ -802,6 +802,15 @@ def test_openable_session_ids_is_owner_or_live_participant(repo):
     assert repo.openable_session_ids([], "me@x.com") == set()
 
 
+def test_runtime_migration_inventory_includes_archived_and_ownerless_user_rows(repo):
+    first = repo.create_session(user_email="former-owner@example.test", surface=Surface.WEB)
+    second = repo.create_session(user_email="channel-seat@example.test", surface=Surface.WEB)
+    repo.archive_session(first.id)
+    rows = {row.id: row for row in repo.list_runtime_migration_sessions()}
+    assert rows[first.id].archived is True
+    assert rows[second.id].user_email == "channel-seat@example.test"
+
+
 def test_list_agent_sessions_is_scoped_and_newest_first(repo):
     first = repo.create_session(user_email="u@x.com", surface=Surface.WEB, agent_id="a1")
     second = repo.create_session(user_email="u@x.com", surface=Surface.WEB, agent_id="a1")

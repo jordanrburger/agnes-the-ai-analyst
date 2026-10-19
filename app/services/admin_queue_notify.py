@@ -276,6 +276,7 @@ _OUTCOMES: dict[str, dict[str, Callable[[str | None], str]]] = {
         "approved": lambda actor: _by("Approved", actor),
         "rejected": lambda actor: _by("Declined", actor),
         "withdrawn": lambda actor: _by("Withdrawn", actor),
+        "covered": lambda actor: "Closed, everyone already has it",
         "pending": lambda actor: "Agent deleted",
     },
     "studio_suggestions": {
@@ -570,6 +571,9 @@ def run_admin_queue_notifications(payload: dict | None = None) -> dict[str, Any]
 
     if not use_pg():
         return {"status": "skipped", "reason": "requires_postgres_backend"}
+    from app.services.library_sharing import close_requests_covered_by_everyone
+
+    close_requests_covered_by_everyone()
     inbox = notifications_inbox_repo()
     state = admin_queue_notification_state_repo()
     with state.exclusive_run() as acquired:

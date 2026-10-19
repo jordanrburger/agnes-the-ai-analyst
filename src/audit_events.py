@@ -438,7 +438,9 @@ CATALOG: dict[str, AuditEvent] = {
     "register_table": AuditEvent("register_table", "mutation", "A table was registered."),
     "session.upload": AuditEvent("session.upload", "mutation", "A session file was uploaded."),
     "session.private": AuditEvent(
-        "session.private", "mutation", "An analyst marked one of their Claude Code or Codex sessions private, erasing its content."
+        "session.private",
+        "mutation",
+        "An analyst marked one of their Claude Code or Codex sessions private, erasing its content.",
     ),
     "session.retract": AuditEvent(
         "session.retract", "mutation", "An analyst removed a session transcript they had uploaded."
@@ -3497,6 +3499,11 @@ CATALOG: dict[str, AuditEvent] = {
         "read",
         "An admin read the OTLP trace export status (collector host, header presence, content-export policy).",
     ),
+    "chat.runtime_handoff": AuditEvent(
+        "chat.runtime_handoff",
+        "system",
+        "A conversation last run by the other chat runtime continued on the instance's current one after a provider switch.",
+    ),
     "kai.e2b_key.set": AuditEvent(
         "kai.e2b_key.set",
         "mutation",
@@ -3553,6 +3560,81 @@ CATALOG: dict[str, AuditEvent] = {
     ),
     "telemetry.identity.unassign": AuditEvent(
         "telemetry.identity.unassign", "mutation", "An admin removed a client identity's assignment."
+    ),
+    "product_events.flush": AuditEvent(
+        "product_events.flush",
+        "system",
+        "A batch of product events was delivered to, or dropped by, the configured receiver (counts only).",
+    ),
+    "product_events.rejected": AuditEvent(
+        "product_events.rejected",
+        "system",
+        "The receiver answered a product-event batch with a client error and the batch was dropped.",
+    ),
+    "product_events.dropped": AuditEvent(
+        "product_events.dropped",
+        "system",
+        "Unsent product events older than the retention window were deleted before delivery (count only).",
+    ),
+    "product_events.test": AuditEvent(
+        "product_events.test",
+        "mutation",
+        "An admin sent one synthetic product event to the configured receiver (an outbound request).",
+    ),
+    "product_events.export": AuditEvent(
+        "product_events.export",
+        "read",
+        "An admin exported product events, which describe other users' activity, for a time window.",
+    ),
+    "product_events.backfill": AuditEvent(
+        "product_events.backfill",
+        "mutation",
+        "An admin queued a backfill that rebuilds product events from existing history for a time window.",
+    ),
+    "product_events.status.read": AuditEvent(
+        "product_events.status.read",
+        "read",
+        "An admin read the product-event delivery status (backlog, last success/error, paused).",
+    ),
+    "product_events.auth_header.read": AuditEvent(
+        "product_events.auth_header.read",
+        "read",
+        "The product-event receiver's auth header presence was read (never a value).",
+    ),
+    "product_events.auth_header.set": AuditEvent(
+        "product_events.auth_header.set",
+        "mutation",
+        "The product-event receiver's auth header was set/rotated in the vault.",
+    ),
+    "product_events.auth_header.clear": AuditEvent(
+        "product_events.auth_header.clear",
+        "mutation",
+        "The product-event receiver's auth header was cleared from the vault.",
+    ),
+    "product_events.endpoint_secret.read": AuditEvent(
+        "product_events.endpoint_secret.read",
+        "read",
+        "The product-event receiver's URL secret presence was read (never a value).",
+    ),
+    "product_events.endpoint_secret.set": AuditEvent(
+        "product_events.endpoint_secret.set",
+        "mutation",
+        "The product-event receiver's URL secret was set/rotated in the vault.",
+    ),
+    "product_events.endpoint_secret.clear": AuditEvent(
+        "product_events.endpoint_secret.clear",
+        "mutation",
+        "The product-event receiver's URL secret was cleared from the vault.",
+    ),
+    "product_events.client_record": AuditEvent(
+        "product_events.client_record",
+        "mutation",
+        "The local MCP bridge reported one tool call it served, recorded as a product event.",
+    ),
+    "agent.builder.proposal_decided": AuditEvent(
+        "agent.builder.proposal_decided",
+        "mutation",
+        "A person approved an agent-builder proposal, applying its changes to the agent profile.",
     ),
 }
 
