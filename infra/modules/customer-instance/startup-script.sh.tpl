@@ -2,6 +2,13 @@
 # Agnes VM startup script — templated by Terraform.
 # Idempotent — runs on every boot.
 set -euo pipefail
+if [ -f /opt/agnes/runtime-control/chat-runtime-host.pending.json ]; then
+    echo "Incomplete chat runtime transition requires operator recovery" >&2
+    exit 78
+fi
+if [ -f /opt/agnes/runtime-control/chat-runtime-host.json ]; then
+    exec systemctl start agnes-chat-runtime-boot.service
+fi
 exec > /var/log/agnes-startup.log 2>&1
 chmod 640 /var/log/agnes-startup.log  # defense in depth — not readable by non-root
 

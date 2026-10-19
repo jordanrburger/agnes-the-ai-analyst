@@ -1,0 +1,170 @@
+# Native runtime migration
+
+The application release ships portable host helpers in
+`/opt/agnes-host/native_runtime`. Install that directory, owned by root and
+not writable by the application user, at `/opt/agnes/native_runtime` on the
+host. Verify its files against the exact digest-pinned application image.
+Private infrastructure supplies instance descriptors, transport, cloud snapshots
+and operator approval; these helpers contain no cloud API dependency.
+
+## Descriptor and configuration
+
+The descriptor binds an explicit `instance`, `application_image` digest,
+`sandbox_tag`, `sandbox_count`, `sandbox_memory_bytes`, `sandbox_cpus`,
+`reserve_memory_bytes`, `reserve_cpus`, and `mode` (`native` for cutover). `hostname` defaults
+to `instance` and must match the host's short hostname. The release bundle
+loader verifies the sandbox image bound to the application release.
+
+Maintenance requires `dedicated_host: true`. Every active Compose container
+must belong to the configured project. `owned_container_names` explicitly lists
+the exact Docker names of non-Compose data apps and native sandboxes the capture
+may touch; capture binds each name to its observed container ID. Undeclared
+runtime containers and replaced identities block maintenance. Other non-Compose
+workloads are left alone and still count toward memory admission.
+
+Host layouts can set `capture_root` (default `/opt/agnes/native-rollouts`),
+`data_root` (`/data`), `lock_root` (`/var/lock`), `compose_project` (`agnes`),
+and `runtime_uid`/`runtime_gid` (`999`). Each path must be absolute. A descriptor
+can supply `scheduled_units` and additional `boot_hold_units`; include any
+provider-specific boot/startup service that could restart writers. Docker's
+service and socket are always held. The descriptor is immutable once a capture
+starts. Keep it and retained evidence private and root-owned. The descriptor,
+capture root and every ancestor must be root-owned, non-symlink paths without
+group or other write permission. An application-writable `/data` parent cannot
+protect root-trusted capture evidence; do not place captures or descriptors there.
+
+Set `maintenance_memory_bytes` and `maintenance_cpus` for temporary migration
+and restore-verification containers. Without them, the captured application
+container must already have positive Docker memory and CPU caps. Each helper
+checks live active/paused allocations plus its own cap and host reserves under
+the shared admission lock before starting. Backup verification uses an isolated
+disk-backed Docker volume, not a memory-backed database. A retained verification
+volume requires operator recovery; the helper never deletes an unknown volume.
+
+Before stopping the API, generate a patch with `configure_runtime.py`:
+
+```sh
+python3 /opt/agnes/native_runtime/configure_runtime.py \
+  --sandbox-tag 'agnes-chat-sandbox:native-<release-sha256>' \
+  --count 6 --memory 2147483648 --cpus 1 \
+  --reserve-memory-bytes 4294967296 > runtime-settings.yaml
+agnes admin config apply runtime-settings.yaml --dry-run
+agnes admin config apply runtime-settings.yaml
+```
+
+The sample resources illustrate syntax; choose allocations from host capacity
+and the exact-release rehearsal. The patch is JSON, which is valid YAML.
+The existing authenticated admin command applies the patch through the server's
+validated, audited configuration API. The helper never writes the overlay.
+It sets Docker resources, image, egress and the shared host memory reserve;
+`--provider docker` (the default) also records the desired provider; use
+`--provider kai-agent` for an approved return. The running process retains its
+startup provider until controlled runtime reconciliation.
+Maintenance verifies persisted settings rather than a provider value still
+pinned in the running container's environment.
+
+## Capture, export and proof
+
+Invoke `maintenance.py ACTION --capture-id ID --configuration descriptor.json`.
+Keep `rehearsal.json` beside the descriptor. `record-preflight` consumes the
+capacity report on standard input and binds validated rehearsal and capacity
+evidence to this capture. `preflight` checks that binding.
+
+1. Run `inventory` to capture every engine-backed conversation and its engine
+   generation and full-history revision.
+2. Run `prepare`. It verifies the pinned release bundle, serializes against
+   upgrades and state changes, masks boot writers, stops application writers,
+   pauses active native sandboxes and creates database backups. Every database
+   dump is restored into an isolated temporary database before it counts as a
+   verified backup. Take the separately managed host/data snapshot now.
+3. Quiesce engine workspaces using the deployment's external transport, retain
+   an independent recovery reference, and run `workspace_export.py` with
+   `--source-quiesced`. Retain each archive and its manifest with a `source.json`
+   receipt containing `chat_id`, `engine_chat_id`, `history_sha256`,
+   `source_quiesced: true`, and `recovery_reference`.
+4. Run `assemble_exports.py --instance INSTANCE --inventory inventory.json
+   --exports exports --capture-id ID` to seal the index. Supply that directory
+   in the maintenance capture. All candidates must have exactly one export;
+   checksums, generation, history and archive entries must agree.
+5. Run `import`, then `proof`. Imports refuse an active conversation lease,
+   changed history, changed generation, changed manifest or incomplete export
+   set. The private atomic journal supports retry against the same manifest.
+   Proof rechecks stopped writers, unchanged boot identity, verified backups,
+   complete import and persisted runtime settings.
+6. Only after proof and external snapshot evidence pass, run `switch`. It repeats
+   proof under the same maintenance locks and calls the installed host runtime
+   reconciliation helper to activate the desired provider and restart. Keep recovery
+   evidence until the continuing conversations have been checked.
+
+`resume` is recovery on the original, unreplaced host only: it removes the boot
+hold, starts the captured writers and unpauses only sandboxes paused by this
+capture. Resume requires the captured application to have a recognized original
+`AGNES_CHAT_PROVIDER` environment pin. An unpinned original process cannot be
+proven to restart with its original provider after the desired overlay changes;
+recover it explicitly instead. Resume also refuses any started/completed runtime
+transition or retained pending transition record. A resumed capture is closed
+and cannot authorize another cutover.
+A host reboot, restarted writer or missing boot hold invalidates proof and
+requires explicit operator recovery. No helper performs a production deployment
+or cloud snapshot. An offline helper test does not establish live engine transfer,
+release rehearsal or production readiness.
+
+## Managed host operation
+
+The explicit switch installs a root-owned runtime record and boot reconciliation
+service under the application root. It pins the application digest and Compose
+topology, preserves the existing TLS profile, and keeps the inactive engine from
+restarting with Docker. Ordinary installations without this record keep their
+existing startup behavior. A pending transition refuses automatic boot recovery;
+an operator must inspect the retained capture before completing recovery.
+
+Managed hosts use manual application upgrades. Reconciliation installs the
+guarded auto-upgrade executable before releasing scheduled units, and a systemd
+condition skips the database state-applier while the managed record exists.
+Consequently, database backend changes also require explicit operator maintenance;
+they cannot be applied through the usual unattended state-applier on these hosts.
+The managed environment file becomes root-owned and remains readable by the
+original applier group. Do not remove these guards to force an update.
+
+The runtime record lives on the host root disk. A replacement VM needs a separate
+recovery plan for this record, its generated topology and persistent application
+data. An in-place machine resize does not change the provider.
+
+## Capacity evidence and admission
+
+The sandbox count is an explicit operator input, not a number derived from turn
+latency. `capacity.py --intervals` reports turn overlap only and deliberately
+emits no recommended sandbox count. Running and paused allocation intervals
+must cover the observation window for the rehearsal gate. Keep their source
+records as evidence; do not relabel turn records as allocation records.
+
+The capacity report carries `measurement: sandbox_allocations`,
+`includes_paused: true`, `coverage_complete: true`, `source_evidence`,
+`peak_allocated_sandboxes`, the instance identity, collection time, window start
+and end, and a fresh `host_inventory`. The inventory includes all containers,
+limits and states, total host memory and CPU count. The gate requires a complete
+30-day window ending within a day of collection, and collection within a day of
+validation. Missing telemetry blocks cutover instead of inventing an estimate.
+
+The exact-release rehearsal declares the same sandbox count, memory and CPU
+limits, host memory and CPUs, and memory/CPU reserves as the descriptor. Bind
+its `host_budget_sha256` to the canonical JSON output of `memory_budget`.
+The required cases are both history/file handoffs, configured concurrent turns,
+concurrent admission, unchanged disabled-provider behavior, reboot, Docker
+daemon recovery, and coexistence with data apps. Every case needs a passing
+result and an evidence reference; a written checklist is not execution evidence.
+
+`data_apps.host_memory_reserve_bytes` is a live admin setting. Zero preserves
+legacy admission behavior. A positive value enables a common admission check
+for native sandbox creation, local engine sandbox creation/restart, and data-app
+creation/replacement. It sums the limits of running, paused and restarting
+containers on the daemon and refuses uncapped allocations or an over-budget
+request before replacing existing work. It does not preempt workloads: existing
+work retains its allocation, and a new request receives a capacity refusal.
+The instance must have one apps-runner container, with a shared state directory
+for its workers. Enabled admission refuses multiple active apps-runner containers. Independent runners on different state mounts and containers
+started directly outside the runner are not coordinated by its admission lock.
+
+This reserve is not an uptime guarantee: the Docker daemon and the host remain
+single failure domains. Files and database history persist independently of the
+sandbox process; recovery must still be rehearsed on the exact release.

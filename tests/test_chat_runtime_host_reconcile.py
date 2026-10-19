@@ -1,0 +1,356 @@
+import configparser
+import hashlib
+import importlib.util
+import json
+import os
+import shlex
+import shutil
+import socket
+import tempfile
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+import yaml
+
+_SPEC = importlib.util.spec_from_file_location("host_runtime", "scripts/ops/agnes-chat-runtime-reconcile.py")
+host = importlib.util.module_from_spec(_SPEC)
+_SPEC.loader.exec_module(host)
+IMAGE = "registry.example/agnes@sha256:" + "a" * 64
+TAG = "agnes-chat-sandbox:native-" + "b" * 64
+
+
+@pytest.fixture
+def machine(tmp_path, monkeypatch):
+    root = tmp_path / "host"
+    app = root / "app"
+    state = root / "data/state"
+    app.mkdir(parents=True)
+    state.mkdir(parents=True)
+    (app / "scripts/ops").mkdir(parents=True)
+    for name in ("agnes-chat-runtime-reconcile.py", "agnes-native-runtime-bundle.py"):
+        (app / "scripts/ops" / name).write_text("release-file")
+    services = {
+        "app": {"image": "legacy", "restart": "always"},
+        "apps-runner": {"image": "legacy", "restart": "unless-stopped", "profiles": ["apps"]},
+        "caddy": {"image": "caddy", "restart": "unless-stopped", "profiles": ["tls"]},
+    }
+    (app / "docker-compose.yml").write_text(yaml.safe_dump({"name": "agnes", "services": services}))
+    (app / "docker-compose.kai-agent.yml").write_text(
+        yaml.safe_dump(
+            {"services": {name: {"image": "kai", "restart": "always"} for name in ("kai-agent", "kai-agent-pg")}}
+        )
+    )
+    (app / "docker-compose.tls.yml").write_text("services: {}\n")
+    (app / "Caddyfile").write_text("tls")
+    (app / "agnes-auto-upgrade.sh").write_text("#!/bin/sh\nexit 0\n")
+    (state / "certs").mkdir()
+    for name in ("fullchain.pem", "privkey.pem"):
+        (state / "certs" / name).write_text("certificate")
+    original_env = "AGNES_TAG=stable\nCOMPOSE_FILE=docker-compose.yml:docker-compose.kai-agent.yml\nAGNES_CHAT_PROVIDER=kai-agent\nAPPS_RUNNER_TOKEN=preserved-secret\n"
+    (app / ".env").write_text(original_env)
+    (state / "instance.yaml").write_text(yaml.safe_dump({"chat": {"provider": "docker", "docker_image": TAG}}))
+    socket_dir = tempfile.TemporaryDirectory(prefix="runtime-", dir="/tmp")
+    sock_path = Path(socket_dir.name) / "docker.sock"
+    sock = socket.socket(socket.AF_UNIX)
+    sock.bind(str(sock_path))
+    rows = {}
+    for name in ("app", "caddy", "kai-agent", "kai-agent-pg"):
+        rows[name] = {
+            "Id": name,
+            "Config": {"Labels": {"com.docker.compose.project": "agnes", "com.docker.compose.service": name}},
+            "State": {"Running": False, "Health": {"Status": "healthy"}},
+            "HostConfig": {"RestartPolicy": {"Name": "always", "MaximumRetryCount": 0}},
+        }
+    calls = []
+    units = {name: "masked" for name in ("docker.service", "docker.socket", "google-startup-scripts.service")}
+    failures = set()
+
+    original_lstat = Path.lstat
+
+    def host_lstat(path, *args, **kwargs):
+        info = original_lstat(path, *args, **kwargs)
+        if path.is_relative_to(root) or path in root.parents:
+            values = list(info)
+            values[4] = os.geteuid()
+            if path in root.parents:
+                values[0] &= ~0o022
+            if path == app / ".env" and path.read_text() == original_env:
+                values[4] = 999
+            return os.stat_result(values)
+        return info
+
+    def run(args, **kwargs):
+        calls.append(list(args))
+        if any(item in args for item in failures):
+            return SimpleNamespace(returncode=1, stdout="", stderr="failed")
+        output = ""
+        if args[:2] == ["docker", "compose"]:
+            config = {"name": "agnes", "services": {}}
+            profiles = []
+            for i, arg in enumerate(args):
+                if arg == "-f":
+                    document = yaml.safe_load(Path(args[i + 1]).read_text())
+                    for name, entry in document.get("services", {}).items():
+                        config["services"].setdefault(name, {}).update(entry)
+                if arg == "--profile":
+                    profiles.append(args[i + 1])
+            if "--format" in args:
+                output = json.dumps(config)
+            if "up" in args:
+                for name, entry in config["services"].items():
+                    if entry.get("profiles") and not set(entry["profiles"]) & set(profiles):
+                        continue
+                    rows.setdefault(
+                        name,
+                        {
+                            "Id": name,
+                            "Config": {
+                                "Labels": {"com.docker.compose.project": "agnes", "com.docker.compose.service": name}
+                            },
+                            "State": {},
+                            "HostConfig": {},
+                        },
+                    )
+                    rows[name]["State"] = {"Running": True, "Health": {"Status": "healthy"}}
+                    rows[name]["HostConfig"]["RestartPolicy"] = {
+                        "Name": entry.get("restart", "no"),
+                        "MaximumRetryCount": 0,
+                    }
+        elif args[:3] == ["docker", "image", "inspect"]:
+            output = json.dumps([{"Config": {"Labels": {"agnes.native-runtime.bundle": "1"}}}])
+        elif args[:2] == ["docker", "ps"]:
+            output = "\n".join(
+                key
+                for key, row in rows.items()
+                if "--filter" not in args
+                or row["Config"].get("Labels", {}).get("com.docker.compose.project") == "agnes"
+            )
+        elif args[:2] == ["docker", "inspect"]:
+            output = json.dumps([rows[key] for key in args[2:]])
+        elif args[:2] == ["docker", "update"]:
+            rows[args[-1]]["HostConfig"]["RestartPolicy"]["Name"] = args[2].split("=", 1)[1]
+        elif args[:2] == ["docker", "start"]:
+            rows[args[-1]]["State"]["Running"] = True
+        elif args[:2] == ["docker", "stop"]:
+            rows[args[-1]]["State"]["Running"] = False
+        elif args[:2] == ["systemctl", "unmask"]:
+            for name in args[2:]:
+                units[name] = "loaded"
+        elif args[:2] == ["systemctl", "show"]:
+            output = "inactive" if "--property=ActiveState" in args else units.get(args[-1], "loaded")
+        return SimpleNamespace(returncode=0, stdout=output, stderr="")
+
+    monkeypatch.setattr(Path, "lstat", host_lstat)
+    monkeypatch.setattr(host.subprocess, "run", run)
+    monkeypatch.setattr(host, "ROOT_UID", os.geteuid())
+    data = SimpleNamespace(
+        app=app,
+        state=state,
+        socket=sock_path,
+        rows=rows,
+        calls=calls,
+        units=units,
+        failures=failures,
+        root=root,
+        original_env=original_env,
+    )
+    yield data
+    sock.close()
+    socket_dir.cleanup()
+
+
+def plan_for(machine):
+    plan = host.prepare(
+        machine.app, machine.state, IMAGE, docker_socket=machine.socket, captured_ids=list(machine.rows)
+    )
+    plan["systemd_root"] = machine.root / "systemd"
+    plan["upgrade_path"] = machine.root / "usr/local/bin/agnes-auto-upgrade.sh"
+    plan["record"].update(boot_hold_units=list(machine.units), active_units=["cron.service"])
+    return plan
+
+
+def test_controlled_switch_preserves_https_and_disables_kai_across_boot(machine):
+    plan = plan_for(machine)
+    assert (machine.app / ".env").read_text() == machine.original_env
+    assert not (machine.app / "runtime-control").exists()
+    host.apply(plan, verify_stopped=lambda: None)
+    record = host.read_record(machine.app)
+    assert record["profiles"] == ["tls", "apps"]
+    assert machine.rows["caddy"]["State"]["Running"]
+    assert machine.rows["app"]["HostConfig"]["RestartPolicy"]["Name"] == "always"
+    assert machine.rows["apps-runner"]["HostConfig"]["RestartPolicy"]["Name"] == "unless-stopped"
+    assert set(machine.units.values()) == {"loaded"}
+    assert not (machine.app / "runtime-control" / host.PENDING).exists()
+    assert host.dotenv(machine.app / ".env")["APPS_RUNNER_TOKEN"] == "preserved-secret"
+    unit = configparser.ConfigParser(interpolation=None)
+    unit.read(machine.root / "systemd/agnes-chat-runtime-boot.service")
+    boot_args = shlex.split(unit["Service"]["ExecStart"])[2:]
+    for row in machine.rows.values():
+        row["State"]["Running"] = False
+    machine.rows["kai-agent"]["State"]["Running"] = True
+    machine.rows["kai-agent"]["HostConfig"]["RestartPolicy"]["Name"] = "always"
+    assert host.main([*boot_args, "--docker-socket", str(machine.socket)]) == 0
+    assert machine.rows["caddy"]["State"]["Running"]
+    for name in ("kai-agent", "kai-agent-pg"):
+        assert not machine.rows[name]["State"]["Running"]
+        assert machine.rows[name]["HostConfig"]["RestartPolicy"]["Name"] == "no"
+    assert (machine.app / host.KAI_OVERLAY).is_file()
+
+
+def test_provider_change_does_not_apply_on_boot_and_explicit_rollback_preserves_kai(machine):
+    host.apply(plan_for(machine), verify_stopped=lambda: None)
+    (machine.state / "instance.yaml").write_text("chat:\n  provider: kai-agent\n")
+    calls = len(machine.calls)
+    with pytest.raises(ValueError, match="explicit maintenance"):
+        host.boot(machine.app, docker_socket=machine.socket)
+    assert len(machine.calls) == calls
+    for row in machine.rows.values():
+        row["State"]["Running"] = False
+    plan = plan_for(machine)
+    host.apply(plan, verify_stopped=lambda: None)
+    assert machine.rows["kai-agent"]["State"]["Running"]
+    assert machine.rows["kai-agent-pg"]["HostConfig"]["RestartPolicy"]["Name"] == "always"
+    assert host.dotenv(machine.app / ".env")["AGNES_CHAT_PROVIDER"] == "kai-agent"
+
+
+def test_failed_start_leaves_private_recovery_and_cannot_boot_or_finalize(machine):
+    plan = plan_for(machine)
+    machine.failures.add("up")
+    with pytest.raises(ValueError, match="command failed"):
+        host.apply(plan, verify_stopped=lambda: None)
+    control = machine.app / "runtime-control"
+    with (control / host.PENDING).open() as stream:
+        pending = json.load(stream)
+    assert (
+        host.digest(Path(pending["recovery_directory"]) / ".env")
+        == hashlib.sha256(machine.original_env.encode()).hexdigest()
+    )
+    assert not (control / host.RECORD).exists()
+    assert all(row["HostConfig"]["RestartPolicy"]["Name"] == "no" for row in machine.rows.values())
+    assert host.main(["finalize", "--app-dir", str(machine.app)]) == 78
+    assert host.main(["boot", "--app-dir", str(machine.app)]) == 78
+
+
+def test_finalization_retries_after_unmask_failure_without_restarting_original_containers(machine):
+    machine.failures.add("unmask")
+    with pytest.raises(ValueError, match="command failed"):
+        host.apply(plan_for(machine), verify_stopped=lambda: None)
+    assert (machine.app / "runtime-control" / host.RECORD).exists()
+    with (machine.app / "runtime-control" / host.PENDING).open() as stream:
+        pending = json.load(stream)
+    assert pending["phase"] == "healthy"
+    machine.failures.clear()
+    for row in machine.rows.values():
+        row["State"]["Running"] = False
+    assert host.main(["finalize", "--app-dir", str(machine.app), "--docker-socket", str(machine.socket)]) == 0
+    assert not (machine.app / "runtime-control" / host.PENDING).exists()
+    assert ["docker", "start", "kai-agent"] not in machine.calls
+    assert machine.rows["app"]["HostConfig"]["RestartPolicy"]["Name"] == "always"
+
+
+def test_unmanaged_restore_is_noop_and_changed_release_is_rejected(machine):
+    assert host.prepare(machine.app, machine.state, IMAGE, restoring=True) is None
+    assert machine.calls == []
+    host.apply(plan_for(machine), verify_stopped=lambda: None)
+    (machine.app / "scripts/ops/agnes-chat-runtime-reconcile.py").write_text("different release")
+    with pytest.raises(ValueError, match="release files changed"):
+        host.boot(machine.app, docker_socket=machine.socket)
+
+
+def test_maintenance_guard_and_inherited_environment_do_not_bypass_switch(machine, monkeypatch):
+    monkeypatch.setenv("AGNES_CHAT_PROVIDER", "kai-agent")
+    monkeypatch.setenv("APPS_RUNNER_TOKEN", "untrusted-token")
+    plan = plan_for(machine)
+    assert "AGNES_CHAT_PROVIDER" not in plan["environment"]
+    assert "APPS_RUNNER_TOKEN" not in plan["environment"]
+
+    def fail():
+        raise ValueError("writers restarted")
+
+    with pytest.raises(ValueError, match="writers restarted"):
+        host.apply(plan, verify_stopped=fail)
+    assert not (machine.app / "runtime-control").exists()
+
+
+def test_trust_check_refuses_application_owned_ancestor(tmp_path, monkeypatch):
+    path = tmp_path / "record"
+    path.write_text("{}")
+    monkeypatch.setattr(host, "ROOT_UID", os.geteuid() + 1)
+    with pytest.raises(ValueError, match="root-owned"):
+        host.trusted(path)
+
+
+def test_maintenance_entrypoint_restores_only_declared_standalone_apps(machine, monkeypatch):
+    source = Path("scripts/ops/native_runtime")
+    shutil.copytree(source, machine.app / "native_runtime", ignore=shutil.ignore_patterns("__pycache__"))
+    for name, row in machine.rows.items():
+        row["Name"] = "/" + name
+        row["Config"]["Image"] = "legacy"
+    machine.rows["data-app"] = {
+        "Id": "data-app",
+        "Name": "/agnes-dataapp-report",
+        "Config": {"Image": "report:v1", "Labels": {}},
+        "State": {"Running": False},
+        "HostConfig": {"RestartPolicy": {"Name": "unless-stopped", "MaximumRetryCount": 0}},
+    }
+    original_stat = Path.stat
+    original_read = Path.read_text
+    socket_info = original_stat(machine.socket)
+
+    def stat_host(path, *args, **kwargs):
+        if path == Path("/var/run/docker.sock"):
+            return socket_info
+        return original_stat(path, *args, **kwargs)
+
+    def read_host(path, *args, **kwargs):
+        if path == Path("/proc/sys/kernel/random/boot_id"):
+            return "captured-boot"
+        return original_read(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "stat", stat_host)
+    monkeypatch.setattr(Path, "read_text", read_host)
+    monkeypatch.setattr(host, "SYSTEMD_ROOT", machine.root / "systemd")
+    monkeypatch.setattr(host, "UPGRADE_PATH", machine.root / "usr/local/bin/agnes-auto-upgrade.sh")
+    state = {
+        "stopped": True,
+        "backups": [{"restore_verified": True}],
+        "migration": {"verified_complete": True},
+        "runtime_settings_verified": True,
+        "boot_hold_units": list(machine.units),
+        "active_units": ["cron.service", "agnes-state-applier.timer"],
+        "original_boot": "captured-boot",
+        "stopped_containers": list(machine.rows),
+        "scope": {
+            "dedicated_host": True,
+            "compose_project": "agnes",
+            "owned_container_names": ["agnes-dataapp-report"],
+            "owned_container_ids": {"agnes-dataapp-report": "data-app"},
+            "container_names": {key: row["Name"] for key, row in machine.rows.items()},
+        },
+    }
+    config = {
+        "mode": "native",
+        "application_root": str(machine.app),
+        "state_root": str(machine.state),
+        "application_image": IMAGE,
+        "compose_project": "agnes",
+    }
+    record = host.reconcile(maintenance_state=state, configuration=config)
+    assert record["provider"] == "docker"
+    assert machine.rows["data-app"]["State"]["Running"]
+    assert machine.rows["data-app"]["HostConfig"]["RestartPolicy"]["Name"] == "unless-stopped"
+    assert ["systemctl", "start", "agnes-state-applier.timer"] not in machine.calls
+    assert host.digest(host.UPGRADE_PATH) == host.digest(machine.app / "agnes-auto-upgrade.sh")
+    assert (machine.app / ".env").stat().st_mode & 0o777 == 0o640
+
+
+def test_acme_profile_topology_stays_identical_across_repeated_boots(machine):
+    shutil.rmtree(machine.state / "certs")
+    host.apply(plan_for(machine), verify_stopped=lambda: None)
+    before = (machine.app / ".env").read_bytes()
+    for _ in range(2):
+        host.boot(machine.app, docker_socket=machine.socket)
+        assert (machine.app / ".env").read_bytes() == before
+        assert host.read_record(machine.app)["profiles"] == ["apps", "tls"]
+    assert machine.rows["caddy"]["State"]["Running"]
