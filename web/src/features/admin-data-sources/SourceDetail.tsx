@@ -35,26 +35,11 @@ function feedFacts(s: DataSource): Fact[] {
   ]
 }
 
-function configEnv(c: SourceConnection): string | undefined {
-  if (typeof c.config !== 'object') return undefined
-  const named = Object.entries(c.config).find(
-    ([key, value]) => key.endsWith('_env') && typeof value === 'string' && value,
-  )
-  return named ? String(named[1]) : undefined
-}
-
-function credential(c: SourceConnection): string {
-  if (c.has_secret) return 'Stored in the vault'
-  const env = c.token_env || configEnv(c)
-  if (env) return `Environment variable ${env}`
-  return "The connector's default"
-}
-
 function connectionFacts(c: SourceConnection): Fact[] {
   return [
     {
       label: 'Credential',
-      value: credential(c),
+      value: c.has_secret ? 'Stored in the vault' : 'From the environment or the connector default',
     },
     { label: 'Default connection', value: c.is_default ? 'Yes' : 'No' },
     { label: 'Chat tools', value: c.has_chat_tools ? 'On' : 'Off' },
