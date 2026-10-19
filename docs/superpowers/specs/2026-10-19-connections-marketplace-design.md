@@ -230,14 +230,18 @@ author, not by the product owner, unless marked otherwise.
 8. **Data-source credential cards** get the side panel with description,
    popularity, the connect or key form and management actions; they have no
    access line and no "What Agnes can do" list.
-9. **Status words follow the design system.** `Connected`, `Not connected`,
-   `API key`, `Popular` and `New` are kind or category labels and render as
-   `Badge`s (decision D32). Problems use the existing `StatusMark` word
-   **Needs you** with the reason beside it: "Sign in again" (expired or
-   rejected credential), "Setup incomplete" (connected, no enabled action),
-   "No longer available to you" (credential held, grant gone). No new status
-   word is added to `statusWords.ts`. The popularity line is composed in
+9. **Status words follow the design system.** A connection's sign-in state
+   uses the existing `SignInStatus` pattern (`SIGN_IN_WORDS`: Connected, Sign in
+   needed, Sign-in expired) in its quiet form, so connected cards carry no mark
+   and only exceptions stand out. "Setup incomplete" and "No longer available
+   to you" are plain reason text. `Popular` is the only badge. There is no
+   `New` badge: a tool below the popularity threshold says "Be one of the
+   first to try it". A pasted credential is called a **token** everywhere. The
+   view tab for problems is **Needs you**. No new status word is added to
+   `statusWords.ts`, and the popularity line is composed in
    `web/src/features/my-connections/`, not added to `web/src/patterns/`.
+   (Changed after the UI review, which found the first version invented a
+   second word for a state the catalogue already names.)
 10. **Copy avoids glossary _Avoid_ words.** The UI never says "marketplace"
     or "connector" (GLOSSARY.md reserves Marketplace for skills and avoids
     connector); the page talks about "tools" and "connecting your accounts".
