@@ -44,6 +44,13 @@ def _new_file(corpus_id: str, filename: str = "a.md") -> str:
     )
 
 
+LIBRARY_PAGE_API = "/api/library/page"
+
+
+def _library_rows(resp) -> list[dict]:
+    return [row for section in resp.json()["sections"] for row in section["rows"]]
+
+
 def _grant_collection(group_name: str, collection_id: str, member_user_id: str) -> None:
     from src.repositories import resource_grants_repo, user_group_members_repo, user_groups_repo
 
@@ -122,10 +129,11 @@ def test_library_entity_facets_absent_on_duckdb_even_with_flag_on(seeded_app_bot
     s = seeded_app_both
     corpus_id = _new_corpus("Duck Facets", "duck-facets")
     _new_file(corpus_id)
-    r = s["client"].get("/library", headers=_admin_headers(s))
+    r = s["client"].get(LIBRARY_PAGE_API, headers=_admin_headers(s))
     assert r.status_code == 200
-    assert 'data-cat="client"' not in r.text
-    assert "data-client=" not in r.text
+    rows = _library_rows(r)
+    assert rows
+    assert not any(row["page"]["entity_client"] for row in rows)
 
 
 @pytest.mark.pg_only
@@ -139,7 +147,7 @@ def test_library_entity_facet_values_are_caller_scoped(seeded_app_both, state_ba
     file_id = _new_file(corpus_id)
     _seed_entity(corpus_id, file_id, "client", "Undisclosed Bank")
 
-    r = s["client"].get("/library", headers=_headers(s["analyst_token"]))
+    r = s["client"].get(LIBRARY_PAGE_API, headers=_headers(s["analyst_token"]))
     assert r.status_code == 200
     assert "Undisclosed Bank" not in r.text
 
@@ -156,12 +164,12 @@ def test_a_label_containing_the_separator_stays_filterable(seeded_app_both, stat
     file_id = _new_file(corpus_id)
     _seed_entity(corpus_id, file_id, "client", "Smith | Sons")
 
-    r = s["client"].get("/library", headers=_admin_headers(s))
+    r = s["client"].get(LIBRARY_PAGE_API, headers=_admin_headers(s))
     assert r.status_code == 200
-    row = _re.search(r'data-client="([^"]*)"', r.text)
-    assert row and "|" not in row.group(1), "a raw pipe on the row splits the value"
-    offered = _re.findall(r'data-facet="client" value="([^"]*)"', r.text)
-    assert offered == [row.group(1)], "the menu must offer exactly what the row carries"
+    (row,) = [row for row in _library_rows(r) if row["id"] == corpus_id]
+    (value,) = row["page"]["entity_client"]
+    assert "|" not in value, "a raw pipe on the row splits the value"
+    assert value == "Smith   Sons"
 
 
 @pytest.mark.pg_only
@@ -468,7 +476,7 @@ def test_library_card_omits_fact_count_when_zero(seeded_app_both, state_backend,
     monkeypatch.setenv("AGNES_GRAPH_ENABLED", "1")
     s = seeded_app_both
     _new_corpus("No Facts Card", "no-facts-card")
-    r = s["client"].get("/library", headers=_admin_headers(s))
+    r = s["client"].get(LIBRARY_PAGE_API, headers=_admin_headers(s))
     assert r.status_code == 200
     # "fact" alone is a substring of unrelated nav copy ("Artifacts") — the
     # meta-line suffix this surface adds always pairs a digit with the word.
@@ -497,7 +505,7 @@ def test_library_card_shows_fact_count_caller_scoped(seeded_app_both, state_back
     carol_token = _issue_token("carol1", "carol1@test.com")
     _grant_collection("g-carol-card", corpus_id, "carol1")
 
-    r = s["client"].get("/library", headers=_headers(carol_token))
+    r = s["client"].get(LIBRARY_PAGE_API, headers=_headers(carol_token))
     assert r.status_code == 200
     assert "1 fact" in r.text
 
@@ -552,7 +560,7 @@ def test_library_card_fact_counts_do_not_grow_with_the_number_of_collections(
 
     def _render():
         calls["n"] = 0
-        r = s["client"].get("/library", headers=_headers(erin_token))
+        r = s["client"].get(LIBRARY_PAGE_API, headers=_headers(erin_token))
         assert r.status_code == 200
         return r, calls["n"]
 

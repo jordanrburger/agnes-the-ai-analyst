@@ -74,6 +74,7 @@ MigrationTask = GenericCopyTask
 _PK_COLUMNS: dict[str, list[str]] = {
     "admin_queue_notification_state": ["queue_key"],
     "personal_agents": ["user_id"],
+    "agent_notify_outbox": ["key"],
     "agent_thread_post_receipts": ["producer_key"],
     "user_memory_settings": ["user_id"],
     "chat_channel_members": ["channel_id", "user_id"],
@@ -102,6 +103,9 @@ _PK_COLUMNS: dict[str, list[str]] = {
     "ui_preview_feedback": ["preview_key", "user_id"],
     # 2026-09-23 autonomous coding agents (PG-only; keep the map honest)
     "agent_execution_profiles": ["agent_id"],
+    "agent_pauses": ["agent_id"],
+    "agent_contacts": ["agent_id", "user_id"],
+    "agent_task_runs": ["run_id"],
     "agent_tool_approvals": ["agent_id", "grant_key"],
     "mcp_source_member_access": ["source_id"],
     "chat_upload_conversions": ["upload_id"],

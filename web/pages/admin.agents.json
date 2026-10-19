@@ -14,9 +14,11 @@
     "maxDiffRatio": 0.001,
     "masks": [
       ".adm-ag-pill",
-      "[data-slot=\"badge\"]"
+      "[data-slot=\"badge\"]",
+      "thead th:nth-child(4)",
+      "tbody td:nth-child(4)"
     ],
-    "reason": "The status and owner chips (Ready / Draft / Default / Left / System / Account gone) are design-system Badges in React, which lay out as their own line, while the legacy pill sits inline beside the name (`Memory CuratorReady`); the chip text is asserted by the unit tests, so the gate compares everything around it."
+    "reason": "The status and owner chips (Ready / Draft / Default / Left / System / Account gone) are design-system Badges in React, which lay out as their own line, while the legacy pill sits inline beside the name (`Memory CuratorReady`); the chip text is asserted by the unit tests, so the gate compares everything around it. The fourth column takes the shared sharing vocabulary in React (header Sharing, Private for an unshared agent), where the legacy page says Who can use it and Owner only; the words are pinned by the sharing-vocabulary unit guard, so the gate compares the other columns."
   },
   "mirror": {
     "legacy_route": "/_legacy/admin/agents",

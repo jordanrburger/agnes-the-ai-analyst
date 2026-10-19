@@ -66,7 +66,7 @@ export const Draft: Story = {
     glow: false,
     name: 'Invoice lookup',
     status: undefined,
-    meta: ['Yours', 'Not published yet'],
+    meta: ['Yours', 'Draft'],
     primaryAction: undefined,
     secondaryAction: <Button variant="secondary">Edit</Button>,
     menu: [{ label: 'Delete', onSelect: () => {}, danger: true }],

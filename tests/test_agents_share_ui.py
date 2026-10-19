@@ -42,20 +42,20 @@ def _node(script: str) -> dict:
         ({"visibility": "workspace", "groups": ["Everyone"], "pending": [], "rejected": []}, [("Everyone", "shared")]),
         (
             {"visibility": "private", "groups": [], "pending": ["Everyone"], "rejected": []},
-            [("Everyone waiting", "waiting")],
+            [("Everyone: waiting for approval", "waiting")],
         ),
         # A decline never hides who already has the agent.
         (
             {"visibility": "shared", "groups": ["A"], "pending": ["B"], "rejected": ["C"]},
-            [("A", "shared"), ("C declined", "declined"), ("B waiting", "waiting")],
+            [("A", "shared"), ("C: declined by an admin", "declined"), ("B: waiting for approval", "waiting")],
         ),
         (
             {"visibility": "shared", "groups": ["A", "B"], "pending": ["C", "D", "E"], "rejected": []},
-            [("2 groups", "shared"), ("3 waiting", "waiting")],
+            [("2 groups", "shared"), ("3 groups: waiting for approval", "waiting")],
         ),
         (
             {"visibility": "shared", "groups": ["A", "B"], "pending": ["C"], "rejected": []},
-            [("2 groups", "shared"), ("C waiting", "waiting")],
+            [("2 groups", "shared"), ("C: waiting for approval", "waiting")],
         ),
     ],
 )

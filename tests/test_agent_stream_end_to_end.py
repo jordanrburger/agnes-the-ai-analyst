@@ -20,6 +20,7 @@ import pytest
 
 import cli.client as client_mod
 from app.api.agent_sse import frame_to_agui, sse_bytes
+from tests._cli import app_edition_exclusions_blocked
 
 
 @pytest.fixture(autouse=True)
@@ -96,8 +97,10 @@ def test_a_streamed_turn_reaches_the_user_as_text(monkeypatch, capsys):
     from cli.commands.chat import _send_turn
 
     _install_wire(monkeypatch, _wire_bytes(RUNNER_FRAMES))
-    result = _send_turn("sess-e2e", "What is MRR?", live_render=True)
+    with app_edition_exclusions_blocked(only_current_thread=True) as blocked_imports:
+        result = _send_turn("sess-e2e", "What is MRR?", live_render=True)
 
+    assert not blocked_imports
     # The whole point: the deltas assembled into the answer.
     assert result.answer == "Monthly Recurring Revenue."
     assert result.error is None

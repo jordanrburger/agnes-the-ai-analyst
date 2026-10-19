@@ -189,7 +189,7 @@ def test_history_owner_migration_preserves_dates_and_prunes_only_orphans(pg_engi
 
     engine = pg_engine_at_head
     cfg = _alembic_config(str(engine.url))
-    command.downgrade(cfg, "0356_marketplace_history")
+    command.downgrade(cfg, "0362_marketplace_history")
     observed = datetime(2026, 10, 1, tzinfo=UTC)
     with engine.begin() as conn:
         for mid in ("kept", "deleted"):

@@ -1,6 +1,13 @@
 import type { ReactNode } from 'react'
-import { DisplayMenu } from './DisplayMenu'
-import { IndexBody, type ActionsColumn, type Column, type IndexGroup } from './IndexBody'
+import { DisplayMenu, type DisplayLayout, type DisplayMenuProps } from './DisplayMenu'
+import {
+  IndexBody,
+  type ActionsColumn,
+  type CardContext,
+  type Column,
+  type IndexBodyProps,
+  type IndexGroup,
+} from './IndexBody'
 import { filterSection, type SharedState } from './sharedToolbar'
 import type { ViewState } from './StateView'
 
@@ -35,6 +42,15 @@ export interface FlatList<F> {
   onGroupingChange: (id: string) => void
   ordering?: string
   onOrderingChange?: (id: string) => void
+  layout?: { value: DisplayLayout; onChange: (next: DisplayLayout) => void }
+  card?: (row: F, context: CardContext) => ReactNode
+  fields?: DisplayMenuProps['fields']
+  nested?: IndexBodyProps<F>['nested']
+  rowProps?: IndexBodyProps<F>['rowProps']
+  onRowActivate?: (row: F) => void
+  selectedKey?: string | null
+  rowClassName?: (row: F) => string | undefined
+  selection?: IndexBodyProps<F>['selection']
 }
 
 export function flatList<F>(flat: FlatList<F>): FlatList<unknown> {
@@ -59,6 +75,8 @@ export function FlatDisplay({ flat }: { flat: FlatList<unknown> }) {
   const changed = grouping !== GROUP_BY_KIND || !isDefault
   return (
     <DisplayMenu
+      layout={flat.layout}
+      fields={flat.fields}
       grouping={{
         items: [
           { value: GROUP_BY_KIND, label: flat.kindLabel ?? 'Kind' },
@@ -128,6 +146,14 @@ export function FlatBody({ flat, state }: { flat: FlatList<unknown>; state: Shar
       pinnedActions={flat.pinnedActions}
       tableExtraClassName={flat.tableExtraClassName}
       groups={groups}
+      view={flat.layout?.value === 'grid' && flat.card ? 'cards' : 'table'}
+      card={flat.card}
+      nested={flat.nested}
+      rowProps={flat.rowProps}
+      onRowActivate={flat.onRowActivate}
+      selectedKey={flat.selectedKey}
+      rowClassName={flat.rowClassName}
+      selection={flat.selection}
     />
   )
 }

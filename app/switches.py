@@ -1586,6 +1586,31 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="autonomous_agent",
+        config_keys=("features", "autonomous_agent_enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Autonomous agent: an agent that works without anyone typing to it. An agent's owner "
+            "can pause an agent (`POST /api/v1/agents/{agent_id}/pause`, `agnes agent pause <agent>`) and "
+            "resume it; a paused agent starts no schedule, run or chat turn, its queued runs never start and "
+            "its running runs are stopped. A message an unattended run (schedule or trigger) posts with "
+            "`post_to_conversation` also sends its owner one Slack direct message per run and conversation "
+            "that carries only the conversation title and a link, when Slack is set up and the person linked "
+            "it; the message is kept in Agnes either way, a failed or impossible send leaves a note in the "
+            "conversation. An unattended run can also keep one task per subject (`task_continue`, then "
+            "`post_to_conversation` with `final`), which a per-minute sweep starts and retries, and can ask one of the agent's contacts a question (`ask_contact`) and wait for the answer, with a reminder and an expiry in working days. Needs "
+            "`agent_conversations`, `agent_topics` and `agent_job_durable_runs`. Off (the "
+            "default): pausing answers `409 autonomous_agent_disabled`; a pause that already exists stays in "
+            "force and can be resumed; no Slack message is sent and no new task starts. Postgres only. Turn on only once every "
+            "gateway, API process and worker runs a release that carries it."
+        ),
+    ),
+    Switch(
         name="standing_instructions",
         config_keys=("features", "standing_instructions_enabled"),
         env_var="",
@@ -1627,6 +1652,23 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="agent_panel",
+        config_keys=("features", "agent_panel_enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Agent panel: the side panel that shows one agent (its role, what it can reach, who owns it, "
+            "its schedules and your standing instructions), opened from the agent's name in a conversation "
+            "and from the menu of an agent's card on the agents page, plus `GET /api/v1/agents/{agent_id}/panel`. "
+            "Needs `agent_profiles`. Off by default. Off: no panel opener is shown anywhere, the panel is "
+            "not loaded and the route answers `404 agent_panel_disabled`. Read on every request."
+        ),
+    ),
+    Switch(
         name="personal_agent_group_precedence",
         config_keys=("personal_agent", "group_precedence"),
         env_var="",
@@ -1657,6 +1699,23 @@ SWITCHES: tuple[Switch, ...] = (
             "timeline of what is new, reached from the Help menu, plus their API "
             "(/api/agnes-features*). Off by default. Off: the pages and the API answer 404 "
             "and the Help menu keeps pointing at the documentation and the changelog. "
+            "Read on every request."
+        ),
+    ),
+    Switch(
+        name="desktop_app_download",
+        config_keys=("features", "desktop_app_download"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "macOS app download: signed-in people can download the prebuilt Agnes app for macOS "
+            "baked into this image, from How it works, `agnes desktop download` and "
+            "/api/desktop/macos/latest. Off by default. Off: the section is hidden and the API and "
+            "the download answer 404. An image built without the app reports it unavailable. "
             "Read on every request."
         ),
     ),

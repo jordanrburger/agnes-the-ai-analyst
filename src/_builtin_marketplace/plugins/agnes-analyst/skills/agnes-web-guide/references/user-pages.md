@@ -14,21 +14,20 @@ user sees there, and when to send them.
   *Filter → Archived* shows it and *Restore* brings it back. *Delete*, offered
   only on this page, removes it and every message in it for good.
 - `/library` — the browse surface for everything the user can have or
-  already has. What it holds depends on the instance's
-  `named_browse_destinations` switch. **Switch off (default):** one page for
-  uploaded files & artifacts, data packages, corporate-memory domains,
-  marketplace plugins, recipes, skills, agent templates and items shared with
-  them; the navigation's **Marketplace**, **Data Packages** and **Memory**
-  entries (when shown) open this page — Marketplace with the *Not added
-  yet* filter applied (and the heading says so), the other two scrolled to
-  their band. **Switch on:** the Library holds only the user's files,
-  generated outputs, collections and hosted data apps; the other kinds live
-  on the three named pages below, and an old `/library?section=…` link
-  forwards to the right one. Either way: an *Agents use it* toggle narrows
-  the list to what they subscribed to, the *Not added yet* filter (in the
-  Filter menu) shows what they could add, and each row's *Add to my agents*
-  button subscribes it. The *+ Add*
-  menu is for creating things — build a skill/plugin/agent template, new
+  already has. It opens on **Overview** (one search across everything,
+  connections that need the user's sign-in, one card per kind) beside the
+  tabs **Skills**, **Data**, **Files**, **Apps** and **Connections**; a row
+  opens a details panel beside the list. Agent templates are not here: they
+  live in the Agents page's *Templates* view. What the Library holds depends
+  on the instance's `named_browse_destinations` switch. **Switch off
+  (default):** everything above. **Switch on:** the Library holds only the
+  user's files, generated outputs, collections and hosted data apps; the
+  other kinds live on the three named pages below, an old
+  `/library?section=…` link forwards to the right one, and a connection link
+  (`/library?view=connections…`) opens My connections. Either way: the
+  *Agents use it* filter (in the Filter menu) narrows the list to *Added*,
+  *Always on* or *Not added*, and each row's *Add* button subscribes it. The *+ Add*
+  menu is for creating things — build a skill or plugin, new
   data package (admin), upload a file. Rows open detail pages:
   a collection at `/library/{slug}`, a single file at
   `/library/{slug}/f/{file_id}`, a table at `/catalog/t/{table_id}`
@@ -65,7 +64,18 @@ user sees there, and when to send them.
   The old address `/corporate-memory` forwards to `/memory` (switch on) or
   to the Library's Memory band, and shows the Memory listing's empty state
   when no domain has anything for the user.
-- `/agents` — the agent builder: create a named, scoped agent over the
+- `/agents` — the user's agents as a list; picking one opens the
+  conversation with it beside the list. The *Needs you* view lists agents
+  with a scheduled run that failed, asked a question or is stuck; the
+  *Scheduled* view lists agents with schedules by their next run (Late, Due
+  now, Running now). Scheduled runs show up as cards in the agent's
+  conversation with one next step (Run again, Answer, Allow the tool it
+  needed, Run details). The agent's panel has a *Runs* tab: its schedules,
+  each with Run now, and its run history, filterable by schedule; a run opens
+  there with what happened and its transcript. A run stuck for over an hour
+  can be stopped on the agent or dismissed on the run. Run outcomes need the
+  Postgres app-state backend.
+- `/agents/build` — the agent builder: create a named, scoped agent over the
   user's own stack — identity, knowledge, capabilities, surfaces,
   schedules, boundaries. The model and other boundaries are admin-set
   (shown read-only); issuing a PAT for calling the agent as an API happens
@@ -75,15 +85,9 @@ user sees there, and when to send them.
   the phone number that reaches it, this month's usage) and *Instructions
   from artifact* (follow an artifact's latest version instead of the typed
   prompt; lists the artifact's Editors).
-- `/agents/schedules` — the second tab on `/agents`: every schedule the user
-  owns, across all of their agents, with when each next runs and how its
-  last run went. Opening a row shows that schedule's recent runs — what
-  each one concluded, what it cost, how long it took, and a link into the
-  conversation it produced. A failed run shows why it failed and has no
-  conversation to open (it never got that far). Schedules can be paused and
-  resumed here; editing and deleting them stays in the builder. Run
-  outcomes need the Postgres app-state backend — on an instance without it
-  the page says so rather than showing an empty column.
+- `/agents/schedules` — an old address that now opens `/agents`; there is
+  no separate schedules page. Editing and deleting schedules stays in the
+  builder.
 - `/home` — the landing hub. For a user whose workspace is not set up yet
   it walks through the install; once onboarded it is a shortcut hub.
 - `/artifacts` — every Artifact (self-contained HTML/Markdown

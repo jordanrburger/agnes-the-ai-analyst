@@ -90,18 +90,24 @@ def table_not_in_stack_message(
     )
 
 
+def _registry_row_of(table_ref: str) -> dict | None:
+    from src.repositories import table_registry_repo
+
+    repo = table_registry_repo()
+    return repo.get(table_ref) or next(
+        (r for r in repo.list_all() if str(r.get("name") or "").lower() == table_ref.lower()), None
+    )
+
+
 def addable_packages_of_table(user, table_ref: str, conn: Optional[duckdb.DuckDBPyConnection] = None) -> list[dict]:
     if not isinstance(user, dict) or not user.get("id"):
         return []
     from app.resource_types import ResourceType
     from app.services.stack_resolver import UNDELIVERABLE_STATUSES, StackResolver
-    from src.repositories import data_packages_repo, table_registry_repo
+    from src.repositories import data_packages_repo
 
     try:
-        repo = table_registry_repo()
-        row = repo.get(table_ref) or next(
-            (r for r in repo.list_all() if str(r.get("name") or "").lower() == table_ref.lower()), None
-        )
+        row = _registry_row_of(table_ref)
         if not row:
             return []
         entries = StackResolver(conn).browse(str(user["id"]), ResourceType.DATA_PACKAGE)
@@ -112,6 +118,21 @@ def addable_packages_of_table(user, table_ref: str, conn: Optional[duckdb.DuckDB
     except Exception:  # noqa: BLE001
         return []
     return [{"id": p["id"], "name": addable[p["id"]].name} for p in packages if p["id"] in addable]
+
+
+def unsubscribed_package_hint(user, table_ref: str, conn: duckdb.DuckDBPyConnection | None = None) -> dict | None:
+    if not isinstance(user, dict) or not user.get("id"):
+        return None
+    try:
+        row = _registry_row_of(table_ref)
+        if not row:
+            return None
+        packages = addable_packages_of_table(user, str(row["id"]), conn)
+        if not packages or can_access_table(user, str(row["id"]), conn):
+            return None
+    except Exception:  # noqa: BLE001
+        return None
+    return {"table_id": str(row["id"]), "available_in": packages}
 
 
 def require_table_access(

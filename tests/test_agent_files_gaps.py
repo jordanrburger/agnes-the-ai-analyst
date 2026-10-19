@@ -2033,6 +2033,16 @@ def test_redact_secret_path_hides_only_the_shared_link_token():
     assert redact_secret_path("/api/v1/sessions/s1/files") == "/api/v1/sessions/s1/files"
     assert redact_secret_path("/agnes/api/v1/files/shared/abc.def") == "/agnes/api/v1/files/shared/{token}"
     assert redact_secret_path("/x/api/v1/files/shared/abc?x=1") == "/x/api/v1/files/shared/{token}?x=1"
+    sig = "a" * 64
+    assert (
+        redact_secret_path(f"/api/issue-screenshot-links/iss_1/1792000000/{sig}")
+        == "/api/issue-screenshot-links/iss_1/1792000000/{signature}"
+    )
+    assert (
+        redact_secret_path(f"/api/issue-file-links/iss_1/u1/1792000000/{sig}?x=1")
+        == "/api/issue-file-links/iss_1/u1/1792000000/{signature}?x=1"
+    )
+    assert redact_secret_path("/api/issues/iss_1/screenshot") == "/api/issues/iss_1/screenshot"
 
 
 def test_access_log_filter_redacts_the_shared_link_token():

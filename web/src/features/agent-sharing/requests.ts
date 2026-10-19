@@ -1,3 +1,5 @@
+import type { components } from '../../api/schema'
+import { formatTimestamp } from '../../patterns/timeFormat'
 import { firstName, ownerLabel } from '../admin-agents/PendingBlock'
 import type { AdminAgentPendingShare, AdminAgentRow } from '../admin-agents/types'
 
@@ -6,6 +8,74 @@ export interface ShareRequest {
   row: AdminAgentRow
   request: AdminAgentPendingShare
 }
+
+export type TemplateShareRequest = components['schemas']['ShareRequestItem']
+
+export interface TemplateRequest {
+  template: TemplateShareRequest
+}
+
+export type AnyRequest = ShareRequest | TemplateRequest
+
+export type RequestKind = 'agent' | 'template'
+
+export const REQUEST_KIND_LABEL: Record<RequestKind, string> = {
+  agent: 'Agent',
+  template: 'Template',
+}
+
+export const isTemplateRequest = (r: AnyRequest): r is TemplateRequest => 'template' in r
+
+export const requestKind = (r: AnyRequest): RequestKind =>
+  isTemplateRequest(r) ? 'template' : 'agent'
+
+export const requestId = (r: AnyRequest): string =>
+  isTemplateRequest(r) ? r.template.id : r.request.request_id
+
+export const requestName = (r: AnyRequest): string =>
+  isTemplateRequest(r) ? r.template.resource_name : r.row.name
+
+export const requestSeed = (r: AnyRequest): string =>
+  isTemplateRequest(r) ? r.template.resource_id : r.row.id
+
+export const requestOwner = (r: AnyRequest): string =>
+  isTemplateRequest(r)
+    ? r.template.requested_by_name || r.template.requested_by_email
+    : ownerLabel(r.row)
+
+const requestOwnerKey = (r: AnyRequest): string =>
+  isTemplateRequest(r) ? r.template.requested_by : (r.row.owner_id ?? ownerLabel(r.row))
+
+const requestOwnerName = (r: AnyRequest): string | null | undefined =>
+  isTemplateRequest(r) ? r.template.requested_by_name : r.row.owner_name
+
+export type RequestAudience = Pick<
+  AdminAgentPendingShare,
+  'group' | 'group_id' | 'is_everyone' | 'member_count' | 'created_at' | 'severity'
+>
+
+export function requestAudience(r: AnyRequest): RequestAudience {
+  if (!isTemplateRequest(r)) return r.request
+  const t = r.template
+  return {
+    group: t.requested_group_name,
+    group_id: t.requested_group_id,
+    is_everyone: t.is_everyone,
+    member_count: t.member_count,
+    created_at: t.created_at,
+    severity: null,
+  }
+}
+
+export function sharedWithParts(r: AnyRequest): { group: string; people: string } {
+  const audience = requestAudience(r)
+  return { group: audienceName(audience), people: peopleCount(audience, requestOwnerName(r)) }
+}
+
+export const TEMPLATE_GETS = 'Its instructions, to start their own agent'
+
+export const requestGets = (r: AnyRequest): string | null =>
+  isTemplateRequest(r) ? TEMPLATE_GETS : (r.request.why ?? null)
 
 const HOUR = 3_600_000
 const DAY = 24 * HOUR
@@ -20,7 +90,10 @@ export function shareRequestsOldestFirst(rows: readonly AdminAgentRow[]): ShareR
 }
 
 /** Milliseconds a request has waited (0 when it has no usable timestamp). */
-export function waitingMs(request: AdminAgentPendingShare, now: number): number {
+export function waitingMs(
+  request: Pick<AdminAgentPendingShare, 'created_at'>,
+  now: number,
+): number {
   const iso = request.created_at
   if (!iso) return 0
   const hasZone = /(?:Z|[+-]\d{2}:?\d{2})$/.test(iso)
@@ -28,12 +101,11 @@ export function waitingMs(request: AdminAgentPendingShare, now: number): number 
   return Number.isNaN(at) ? 0 : Math.max(0, now - at)
 }
 
-/** “<1 h”, “5 h”, “1 day”, “3 days”. */
-export function ageText(ms: number): string {
-  if (ms < HOUR) return '<1 h'
-  if (ms < DAY) return `${Math.floor(ms / HOUR)} h`
-  const days = Math.floor(ms / DAY)
-  return `${days} ${days === 1 ? 'day' : 'days'}`
+export function askedText(
+  request: Pick<AdminAgentPendingShare, 'created_at'>,
+  now: number,
+): string {
+  return formatTimestamp(request.created_at, { now: new Date(now) })
 }
 
 export const isStale = (ms: number): boolean => ms >= STALE_AFTER_MS
@@ -43,9 +115,16 @@ export function audienceName(request: Pick<AdminAgentPendingShare, 'group' | 'is
   return request.is_everyone ? 'Everyone' : request.group
 }
 
+export function quotedAudience(request: Pick<AdminAgentPendingShare, 'group' | 'is_everyone'>) {
+  return request.is_everyone ? 'Everyone' : `“${request.group}”`
+}
+
 /** “12 people besides Dana” (“No one besides Dana”): a group's count leaves the owner out,
     and says so. Everyone counts the whole instance. Empty when it could not be counted. */
-export function peopleCount(request: AdminAgentPendingShare, ownerName?: string | null): string {
+export function peopleCount(
+  request: Pick<AdminAgentPendingShare, 'member_count' | 'is_everyone'>,
+  ownerName?: string | null,
+): string {
   const n = request.member_count
   if (n === null || n === undefined) return ''
   if (request.is_everyone) return `${n} ${n === 1 ? 'person' : 'people'}`
@@ -72,7 +151,16 @@ export function askedByOwner(row: AdminAgentRow, request: AdminAgentPendingShare
 export const ownerIsGone = (row: AdminAgentRow): boolean =>
   row.owner_state === 'deactivated' || row.owner_state === 'missing'
 
-export function requestSearchText(item: ShareRequest): string[] {
+export function requestSearchText(item: AnyRequest): string[] {
+  const audience = requestAudience(item)
+  if (isTemplateRequest(item))
+    return [
+      item.template.resource_name,
+      item.template.requested_by_name ?? '',
+      item.template.requested_by_email,
+      audience.group,
+      audienceName(audience),
+    ]
   const { row, request } = item
   return [
     row.name,
@@ -84,13 +172,14 @@ export function requestSearchText(item: ShareRequest): string[] {
 }
 
 /** “7 waiting · oldest 3 days · 1 for everyone”. */
-export function summaryText(items: readonly ShareRequest[], now: number): string {
+export function summaryText(items: readonly AnyRequest[], now: number): string {
   if (items.length === 0) return ''
-  const oldest = Math.max(...items.map((i) => waitingMs(i.request, now)))
-  const everyone = items.filter((i) => i.request.is_everyone).length
+  const audiences = items.map(requestAudience)
+  const oldest = audiences.reduce((a, b) => (waitingMs(b, now) > waitingMs(a, now) ? b : a))
+  const everyone = audiences.filter((a) => a.is_everyone).length
   return [
     `${items.length} waiting`,
-    `oldest ${ageText(oldest)}`,
+    oldest.created_at ? `oldest ${askedText(oldest, now)}` : '',
     everyone > 0 ? `${everyone} for everyone` : '',
   ]
     .filter(Boolean)
@@ -119,15 +208,13 @@ export const SEVERITY_ORDER = ['high', 'review', 'low', 'blocked'] as const
 
 /** Waiting requests in the order asked: oldest first (the default), newest first, or the
     ones reaching the most people first (oldest first among equals). */
-export function sortRequests(items: readonly ShareRequest[], by: SortBy): ShareRequest[] {
-  const at = (i: ShareRequest) => i.request.created_at ?? ''
-  const oldest = (a: ShareRequest, b: ShareRequest) => at(a).localeCompare(at(b))
+export function sortRequests<T extends AnyRequest>(items: readonly T[], by: SortBy): T[] {
+  const at = (i: T) => requestAudience(i).created_at ?? ''
+  const oldest = (a: T, b: T) => at(a).localeCompare(at(b))
+  const people = (i: T) => requestAudience(i).member_count ?? -1
   const sorted = [...items]
   if (by === 'newest') return sorted.sort((a, b) => oldest(b, a))
-  if (by === 'people')
-    return sorted.sort(
-      (a, b) => (b.request.member_count ?? -1) - (a.request.member_count ?? -1) || oldest(a, b),
-    )
+  if (by === 'people') return sorted.sort((a, b) => people(b) - people(a) || oldest(a, b))
   return sorted.sort(oldest)
 }
 
@@ -136,12 +223,12 @@ export interface RequestGroup {
   /** `severity` groups render as a pill; every other group is a plain label. */
   severity: (typeof SEVERITY_ORDER)[number] | null
   label: string
-  rows: ShareRequest[]
+  rows: AnyRequest[]
 }
 
 const DATE_BUCKETS = ['Today', 'This week', 'Older'] as const
 
-function dateBucket(request: AdminAgentPendingShare, now: number): (typeof DATE_BUCKETS)[number] {
+function dateBucket(request: RequestAudience, now: number): (typeof DATE_BUCKETS)[number] {
   const ms = waitingMs(request, now)
   const startOfDay = new Date(now)
   startOfDay.setHours(0, 0, 0, 0)
@@ -152,33 +239,28 @@ function dateBucket(request: AdminAgentPendingShare, now: number): (typeof DATE_
 /** The rows split into groups, each keeping the incoming order (so sort first). `none`
     gives no groups. */
 export function groupRequests(
-  items: readonly ShareRequest[],
+  items: readonly AnyRequest[],
   by: GroupBy,
   now: number,
 ): RequestGroup[] | undefined {
   if (by === 'none') return undefined
   const buckets = new Map<string, RequestGroup>()
-  const put = (
-    key: string,
-    label: string,
-    severity: RequestGroup['severity'],
-    row: ShareRequest,
-  ) => {
+  const put = (key: string, label: string, severity: RequestGroup['severity'], row: AnyRequest) => {
     const group = buckets.get(key)
     if (group) group.rows.push(row)
     else buckets.set(key, { key, severity, label, rows: [row] })
   }
   for (const item of items) {
-    const { row, request } = item
+    const request = requestAudience(item)
     if (by === 'severity') {
       const sev = request.severity ?? null
       put(`severity:${sev ?? 'none'}`, sev ?? 'Not rated', sev, item)
     } else if (by === 'date') {
       const bucket = dateBucket(request, now)
       put(`date:${bucket}`, bucket, null, item)
-    } else if (by === 'agent') put(`agent:${row.id}`, row.name, null, item)
-    else if (by === 'owner')
-      put(`owner:${row.owner_id ?? ownerLabel(row)}`, ownerLabel(row), null, item)
+    } else if (by === 'agent')
+      put(`${requestKind(item)}:${requestSeed(item)}`, requestName(item), null, item)
+    else if (by === 'owner') put(`owner:${requestOwnerKey(item)}`, requestOwner(item), null, item)
     else
       put(`group:${request.group_id ?? audienceName(request)}`, audienceName(request), null, item)
   }
