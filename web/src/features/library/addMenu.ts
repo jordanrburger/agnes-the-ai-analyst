@@ -15,7 +15,8 @@ export type Dialog =
 
 const ADMIN = 'Admin'
 
-const menuTile = (kind: KindGlyphName) => createElement(KindTile, { kind, size: 28 })
+const menuTile = (kind: KindGlyphName, tone: string) =>
+  createElement(KindTile, { kind, tone, size: 28 })
 
 export function addMenu(
   data: LibraryPage | undefined,
@@ -29,7 +30,7 @@ export function addMenu(
       menu.build,
       {
         label: 'Build a skill',
-        icon: menuTile('skill'),
+        icon: menuTile('doc', 'skill'),
         hint: 'One skill or a bundle of several',
         href: '/skills?type=skill',
       },
@@ -39,7 +40,7 @@ export function addMenu(
       menu.upload,
       {
         label: 'Upload files',
-        icon: menuTile('doc'),
+        icon: menuTile('doc', 'file'),
         hint: 'Documents your agents can search',
         onClick: () => open({ type: 'upload' }),
       },
@@ -49,7 +50,7 @@ export function addMenu(
       menu.source,
       {
         label: 'Connect a data source',
-        icon: menuTile('data'),
+        icon: menuTile('connection', 'data'),
         hint: 'Keboola, BigQuery, Snowflake, Databricks',
         href: '/admin/data-sources?add=1',
       },
@@ -60,7 +61,7 @@ export function addMenu(
       menu.package,
       {
         label: 'New data package',
-        icon: menuTile('table'),
+        icon: menuTile('data', 'data'),
         hint: 'Governed tables analysts can query',
         href: '/admin/data-packages/new',
       },
@@ -71,7 +72,7 @@ export function addMenu(
       menu.apps,
       {
         label: 'Add an app from a tool',
-        icon: menuTile('app'),
+        icon: menuTile('app', 'app'),
         hint: 'Apps a connected tool offers',
         href: '/admin/linked-apps',
       },
@@ -82,7 +83,7 @@ export function addMenu(
       menu.tools,
       {
         label: 'Connect a tool',
-        icon: menuTile('connection'),
+        icon: menuTile('connection', 'plugin'),
         hint: 'Notion, Linear, Slack and more',
         href: '/admin/mcp-sources/new',
       },

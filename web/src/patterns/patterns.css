@@ -312,6 +312,10 @@ tr.is-checked:hover,
   display: inline-flex;
 }
 
+a[role='menuitem']:focus-visible {
+  outline: none;
+}
+
 [role='menuitem'].pattern-menu__item--danger:not([data-disabled]) {
   color: var(--ds-accent-danger-ink);
 }

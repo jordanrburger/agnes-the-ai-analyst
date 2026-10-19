@@ -2,3 +2,7 @@
 
 - **The Library's Add menu offers only what lands in the Library.** Overview offers everything the tabs offer: Build a skill and Upload files, plus Connect a data source, New data package, Add an app from a tool and Connect a tool under an "Admin" label for admins. Each tab offers only its own items, and a tab with one option shows it as a direct button. Agent items are gone (agents are created on the Agents page), Build a plugin folds into Build a skill (the builder switches type), and New folder moves to the Files tab header.
 - **Header "New" and "Add" menus show each option's description under its label**, can group options under a label, and can lead each option with its kind tile, instead of hiding the description in a hover tooltip.
+
+### Fixed
+
+- **Link items in dropdown menus no longer show a focus ring on hover.** They now highlight the same way button items do.
