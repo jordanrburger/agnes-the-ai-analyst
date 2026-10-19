@@ -86,6 +86,7 @@ from app.chat.persistence import ChatRepository
 from app.chat.profile_context import PROFILE_KV_PREFIX
 from app.chat.profiles import ARTIFACT_DISCUSS_SLUG, ChatProfile
 from app.chat.provider import SandboxCapacityError, SandboxHandle, SandboxProvider
+from app.chat.push_notify import ChatPushNotifier
 from app.chat.record_sources import attach_record_sources, declares_records
 from app.chat.replay import append_frame
 from app.chat.session_identity import content_principal
@@ -1676,6 +1677,7 @@ class ChatManager:
         # the entry is dropped by the task's own done-callback, so this never
         # grows past the number of sessions harvesting right now.
         self._harvest_tasks: dict[str, asyncio.Task] = {}
+        self._push = ChatPushNotifier()
         self._harvest_rerun_turn_ids: dict[str, str | None] = {}
         # Sessions whose turn ended while their previous harvest was still
         # running: one more harvest is due once that one finishes (a set, so
@@ -4120,6 +4122,7 @@ class ChatManager:
             live.sinks.insert(0, SinkEntry(participant_email=live.user_email, sink=ws))
         else:
             live.sinks.append(SinkEntry(participant_email=live.user_email, sink=ws))
+        await self._push.sync_presence(live)
         # Sent directly to this one sink (not _broadcast — every other sink
         # already has its own connection, no fan-out needed here), so it
         # needs its own stamp (wave-2F task 2).
@@ -4743,6 +4746,8 @@ class ChatManager:
         which has no ``request_id`` to resolve — ``_resolve_if_unattended``
         is skipped for it, same as the post-broadcast correction below.
         """
+        await self._push.sync_presence(live)
+        self._push.cards_if_recipient_absent(live, self._turn_actor_email(live, live.turn_sender_email))
         pending = list(live.pending_approvals.values()) + list(live.pending_questions.values())
         if live.pending_confirmation is not None:
             pending.append(live.pending_confirmation)
@@ -4914,6 +4919,8 @@ class ChatManager:
         surface = str(getattr(live.surface, "value", live.surface) or "")
         started = live.turn_opened_at
         duration_ms = None if started is None else int((time.perf_counter() - started) * 1000)
+        if outcome == "completed":
+            self._push.answer_completed(live, turn_id, self._turn_actor_email(live, sender_email))
         product_events.record(
             "chat.answer_ended",
             actor=self._turn_actor_email(live, sender_email) or live.user_email,
@@ -5987,6 +5994,7 @@ class ChatManager:
         # state: it outlives the turn it was raised in).
         await self._replay_pending_approvals_to(live, sink)
         live.sinks.append(SinkEntry(participant_email=participant_email, sink=sink))
+        await self._push.sync_presence(live)
         # Sent directly to this one sink (not _broadcast), so it needs its
         # own stamp (wave-2F task 2). The history-replay frames above are
         # reconstructed from persisted chat_messages, which predates seq
@@ -7020,6 +7028,8 @@ class ChatManager:
                                 await poster(frame)
                 if ftype != "confirmation_required" and not frame.get("attended"):
                     await self._resolve_if_unattended(live, frame)
+            if ftype in ("approval_request", "question_request"):
+                self._push.card_pending(live, frame, self._turn_actor_email(live, live.turn_sender_email))
             if ftype == "assistant_message":
                 interrupted_reason = frame.get("interrupted_reason")
                 if isinstance(interrupted_reason, str) and interrupted_reason:
@@ -7662,6 +7672,7 @@ class ChatManager:
         # released — never raises (best-effort, see append_frame).
         if not getattr(live, "channel_seat", False):
             await append_frame(live.chat_id, frame)
+        self._push.card_resolved(live, frame)
         for entry in dead:
             if entry in live.sinks:
                 live.sinks.remove(entry)
@@ -10277,6 +10288,7 @@ class ChatManager:
         self._repo.remove_participant(chat_id, participant_email)  # stamps left_at
         leaving = [s for s in live.sinks if s.participant_email == participant_email]
         live.sinks = [s for s in live.sinks if s.participant_email != participant_email]
+        await self._push.sync_presence(live)
         for s in leaving:
             try:
                 await s.sink.close()

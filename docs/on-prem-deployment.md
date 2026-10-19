@@ -1574,6 +1574,7 @@ cannot work for them. Templates are in
 | Model provider (intent check) | Agent Wallet only, once per purchase | Set `wallet.intent_check_enabled: false`, or point the `ai:` block at an internal provider. |
 | Google Gemini Live (`generativelanguage.googleapis.com`, WebSocket) | Voice calls only, from the gateway-role process, for the length of every call: the caller's audio, the agent's instruction text (including an Instruction Artifact's content) and the conversation, from which Gemini returns audio and the transcript. The API key travels in a request header, never in the URL. Processing location and retention follow Google's Gemini API terms for paid services, which the operator accepts with the key: Google does not use paid-tier prompts and responses to improve its products, keeps them for a limited period to detect abuse, and offers no regional pinning on this API. Confirm the current terms before turning it on | Leave the `voice_calls` switch off, or store no Gemini key: with `voice.enabled` and no key the Call button is hidden and every voice route answers `503 voice_not_configured`. There is no on-prem speech model in this release. |
 | Twilio (`api.twilio.com`, and Twilio's Media Streams connecting in) | Phone calls only: Twilio carries the call audio between the phone network and this instance, and sees the caller's and the dialled number. Agnes calls `api.twilio.com` to place each Phone Enrolment call (the code is read to the person by Twilio's text-to-speech) and to hang up a call whose gateway was lost. Inbound, Twilio must reach `<public-url>/api/voice/twilio/incoming`, `/api/voice/twilio/status` and the `wss://` stream, so the instance's public origin has to be reachable from the internet. Agnes asks for no recording; Twilio keeps its own call logs (numbers, times, durations) under the account's retention settings | Store no Twilio credentials and assign no agent a number: browser calls keep working, phone calls and Phone Enrolment answer `503 voice_not_configured`. A private-network-only instance cannot take phone calls. |
+| Apple Push Notification service (`api.push.apple.com`, and `api.sandbox.push.apple.com` for development builds), over HTTP/2 | Push notifications to the Agnes iPhone app only: from the worker, one request per alert when an answer is ready or an approval or question is waiting, for each registered iPhone. The request carries the device token, the app's bundle ID, the agent's name and a fixed line ("Answered", "Needs your approval" or "Needs your answer"), never message content; it is signed with the push key stored in the vault. Apple sees the device token, the bundle ID and the time | Leave the `push_notifications` switch off (the default), or remove the push signing keys (`agnes admin push-secret clear`). Not redirectable: there is no proxy or self-hosted alternative to Apple's service. |
 
 **No telemetry, no phone-home, no licence check.** The application ships no
 vendor observability agent, no usage beacon and no licence validation; the only
@@ -1623,6 +1624,16 @@ Things the managed path provides that you now own:
   `503 voice_not_configured`, never a 500. The speech model and the telephone
   carrier are third-party services (Appendix A); no self-hosted alternative
   ships. Postgres app-state only.
+- **Push notifications to the iPhone app.** Unavailable until an operator
+  signs an iPhone build with a bundle ID of their own, creates an Apple Push
+  Notification service key for it, sets the team ID, the bundle ID and the key
+  IDs in `/admin/server-config` (`push.apns`), stores the key with `agnes admin
+  push-secret set` and turns on the `push_notifications` switch. The iPhone
+  build Keboola distributes carries a bundle ID that only its own signing keys
+  can push to, so an instance that does not build and sign its own iPhone app
+  has no push. Without all of that the feature is off: no push notification is queued, the
+  device registration answers `503 push_not_enabled`, and nothing is sent to
+  Apple (Appendix A). Postgres app-state only.
 - **Converting Office files to PDF in chat.** The converter runs LibreOffice
   without network access, using `unshare -rn` inside the container. Where the
   container may not create a network namespace (the default Docker seccomp
