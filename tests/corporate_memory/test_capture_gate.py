@@ -4,7 +4,7 @@ import json
 
 import httpx
 
-from src.corporate_memory.capture_gate import note_may_apply
+from src.corporate_memory.capture_gate import lesson_may_apply, note_may_apply
 from tests._stub_llm import stub_extractor
 
 FACT = {"kind": "fact", "about": "the_user", "sensitive": False}
@@ -40,3 +40,18 @@ def test_a_captured_note_applies_only_on_a_clean_fact_and_every_failure_leaves_i
     assert outcomes == {case: case == "clean fact" for case in answers}
     assert set(seen) == set(answers)
     assert note_may_apply("clean fact", None, subject_id="test/no-model") is False
+
+
+def test_an_agent_lesson_applies_only_on_a_clean_fact_about_the_work():
+    lesson = {"kind": "fact", "about": "the_work", "sensitive": False}
+    answers = {
+        "clean lesson": lesson,
+        "personal answer": FACT,
+        "about a person": {**lesson, "about": "a_person"},
+        "instruction": {**lesson, "kind": "instruction"},
+        "sensitive": {**lesson, "sensitive": True},
+        "not json": "Sure.",
+    }
+    extractor = stub_extractor(lambda prompt: answers[json.loads(prompt.split("NOTE: ", 1)[1])])
+    outcomes = {case: lesson_may_apply(case, extractor, subject_id=f"test/{case}") for case in answers}
+    assert outcomes == {case: case == "clean lesson" for case in answers}

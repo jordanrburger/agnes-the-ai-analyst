@@ -96,6 +96,7 @@ from app.auth.access import require_agent_profiles_enabled
 from app.auth.dependencies import _get_db, get_current_user
 from app.chat.session_principal_guard import deny_principal
 from app.services.agent_ingredients import knowledge_sources_for
+from src.agent_tool_preflight import ToolsetOut, resolve_agent_toolset
 from src.audit_helpers import log_safe
 from src.next_actions import extract_next_actions
 from src.product_events import emit as product_events
@@ -337,6 +338,68 @@ def _context_sections(
     return lines
 
 
+TOOLSET_HEADING = "## Tools from connected systems, as the owner sees them"
+
+TOOLSET_RULE = (
+    "Each reason above comes from grants, connection settings or sign-in, which no field of this "
+    "configuration changes, so you cannot fix one by editing the agent. When the owner asks about "
+    "these tools or their errors, name the tool, the connection, the reason and the remedy exactly as "
+    "written here. Never rewrite the instructions to work around a tool that is not available, and "
+    "never say a tool works when it is listed as not available."
+)
+
+MAX_TOOLSET_ROWS = 60
+
+
+def _toolset_for_owner(row: dict[str, Any], user_id: str) -> ToolsetOut | None:
+    try:
+        return resolve_agent_toolset(row, evaluated_user_id=user_id, surface="interactive", viewer="owner")
+    except Exception:
+        logger.warning("agent builder: tool check failed for agent %s", row.get("id"), exc_info=True)
+        return None
+
+
+def _toolset_section(toolset: ToolsetOut | None) -> list[str]:
+    lines = [
+        TOOLSET_HEADING,
+        (
+            "The panel beside this conversation shows this same check as Works / Not available, made for the "
+            "owner over the saved agent when this conversation started."
+        ),
+    ]
+    if toolset is None or toolset.check == "failed":
+        lines.append("The check failed, so which tools work is unknown; the owner can retry by reopening the agent.")
+        return lines
+    if toolset.check == "not_supported":
+        lines.append(f"Not checked: {toolset.message or 'tool check is not available for this engine yet.'}")
+        return lines
+    works: dict[str, list[str]] = {}
+    broken = [t for t in toolset.tools if t.status != "available"]
+    for tool in toolset.tools:
+        if tool.status == "available":
+            works.setdefault(tool.source_name, []).append(f"`{tool.name}`")
+    for source_name, names in sorted(works.items()):
+        lines.append(f"Works ({source_name}): {', '.join(names[:MAX_TOOLSET_ROWS])}")
+    if broken or toolset.sources:
+        lines.append("Not available:")
+    for tool in broken[:MAX_TOOLSET_ROWS]:
+        label = "limited" if tool.status == "limited" else "not available"
+        reason = " ".join(part for part in (tool.message, tool.remedy) if part)
+        lines.append(f"- `{tool.name}` ({tool.source_name}), {label}: {reason or tool.code}")
+    if len(broken) > MAX_TOOLSET_ROWS:
+        lines.append(f"- and {len(broken) - MAX_TOOLSET_ROWS} more with the same kinds of reason")
+    for source in toolset.sources:
+        lines.append(f"- {source.source_name or 'a connection'}: {source.message}")
+    if toolset.hidden_unavailable:
+        lines.append(f"{toolset.hidden_unavailable} more tool(s) are unavailable and cannot be named here.")
+    if not toolset.tools and not toolset.sources and not toolset.hidden_unavailable:
+        lines.append("This agent uses no tools from connected systems.")
+    if broken or toolset.sources:
+        lines.append("")
+        lines.append(TOOLSET_RULE)
+    return lines
+
+
 def _prompt(
     *,
     message: str,
@@ -345,8 +408,12 @@ def _prompt(
     knowledge: list[dict[str, Any]],
     plugins: list[PluginCandidate],
     attachments: list[BuilderAttachment] | None = None,
+    toolset: list[str] | None = None,
 ) -> str:
     lines = _context_sections(config, knowledge, plugins)
+    if toolset:
+        lines.append("")
+        lines += toolset
     lines += history_prompt_section(history)
     # After the transcript and before the job, so the material sits next to
     # the line that says what to do with it (same order as entity_builder).
@@ -709,6 +776,8 @@ def engine_context(raw: dict[str, Any], user: dict[str, Any]) -> str:
     lines.append("")
     lines += _context_sections(config, knowledge, ctx.plugin_candidates)
     lines.append("")
+    lines += _toolset_section(_toolset_for_owner(row, str(user["id"])))
+    lines.append("")
     lines.append(
         "Reminder: a reply that changes any of the above ends with a fenced "
         "`builder_patch` block (see the rules above)."
@@ -759,6 +828,7 @@ async def builder_turn(
             knowledge=knowledge,
             plugins=payload.plugin_candidates,
             attachments=attachments,
+            toolset=_toolset_section(await asyncio.to_thread(_toolset_for_owner, row, str(user["id"]))),
         )
         try:
             result = await asyncio.to_thread(

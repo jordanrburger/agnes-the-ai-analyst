@@ -1,7 +1,7 @@
 import { createRootRouteWithContext, Outlet, useLocation } from '@tanstack/react-router'
 import { useEffect } from 'react'
 import type { RouterContext } from '../router'
-import { servedAsSpa } from '../routePattern'
+import { servedAsSpa, shellSection } from '../routePattern'
 
 export const Route = createRootRouteWithContext<RouterContext>()({
   component: ServerGate,
@@ -27,10 +27,7 @@ function ServerGate() {
   return <Outlet />
 }
 
-export function shellSection(path: string): string {
-  const parts = (path.split('?')[0] ?? '').split('/').filter(Boolean)
-  return (parts[0] === 'admin' ? parts.slice(0, 2) : parts.slice(0, 1)).join('/')
-}
+export { shellSection }
 
 function SectionHandoff() {
   const { pathname } = useLocation()

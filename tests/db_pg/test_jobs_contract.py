@@ -1080,6 +1080,82 @@ def test_concurrent_claim_never_double_claims_two_jobs_two_threads(repo_factory)
     assert sorted(claimed_ids) == sorted([job_a["id"], job_b["id"]])
 
 
+def test_claimers_that_all_read_before_any_commits_never_share_a_job_on_pg(pg_engine_at_head):
+    import sqlalchemy as sa
+    from sqlalchemy.pool import NullPool
+
+    from src.repositories.jobs_pg import JobsPgRepository
+    from tests._wait import wait_until
+
+    n = 3
+    seeded = JobsPgRepository(pg_engine_at_head)
+    job_ids = {seeded.enqueue("row_lock_claim", {"i": i})["id"] for i in range(n)}
+
+    pids: list[int | None] = [None] * n
+    arrived = [threading.Event() for _ in range(n)]
+    finished = [threading.Event() for _ in range(n)]
+    results: list[dict | None] = [None] * n
+    errors: list[BaseException] = []
+    engines = [sa.create_engine(pg_engine_at_head.url, poolclass=NullPool) for _ in range(n)]
+    observer = pg_engine_at_head.connect()
+    observer_lock = threading.Lock()
+
+    def blocked_on_a_lock(pid: int | None) -> bool:
+        if pid is None:
+            return False
+        with observer_lock:
+            return bool(
+                observer.execute(sa.text("SELECT cardinality(pg_blocking_pids(:pid)) > 0"), {"pid": pid}).scalar()
+            )
+
+    def others_have_read(i: int) -> bool:
+        return all(
+            arrived[k].is_set() or finished[k].is_set() or blocked_on_a_lock(pids[k]) for k in range(n) if k != i
+        )
+
+    def record_pid(i: int):
+        def listener(conn, cursor, statement, parameters, context, executemany):
+            pids[i] = conn.connection.dbapi_connection.info.backend_pid
+
+        return listener
+
+    def hold_commit(i: int):
+        def listener(conn):
+            arrived[i].set()
+            wait_until(lambda: others_have_read(i), timeout=30)
+
+        return listener
+
+    for i, engine in enumerate(engines):
+        sa.event.listen(engine, "before_cursor_execute", record_pid(i))
+        sa.event.listen(engine, "commit", hold_commit(i))
+
+    def claimer(i: int) -> None:
+        try:
+            results[i] = JobsPgRepository(engines[i]).claim_next(kinds=["row_lock_claim"], worker_id=f"w{i}")
+        except BaseException as exc:  # noqa: BLE001
+            errors.append(exc)
+        finally:
+            finished[i].set()
+
+    threads = [threading.Thread(target=claimer, args=(i,), daemon=True) for i in range(n)]
+    try:
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join(timeout=60)
+        assert not any(t.is_alive() for t in threads), "a claimer never finished"
+    finally:
+        observer.close()
+        for engine in engines:
+            engine.dispose()
+
+    assert not errors, f"claim_next raised under concurrency: {errors}"
+    claimed_ids = [r["id"] for r in results if r is not None]
+    assert len(claimed_ids) == len(set(claimed_ids)), f"a job was claimed twice: {claimed_ids}"
+    assert set(claimed_ids) == job_ids
+
+
 def test_concurrent_enqueue_same_key_dedups_to_exactly_one_row(repo_factory):
     """Regression test for the PG dedup race: 8 threads enqueue the same
     ``idempotency_key`` concurrently. Under a plain SELECT-then-INSERT on

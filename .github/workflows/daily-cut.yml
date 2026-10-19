@@ -80,7 +80,7 @@ jobs:
           STALE=$(printf '%s' "$OPEN" | jq -r --arg cutoff "$CUTOFF" '
                     [ .[]
                       | select(.createdAt < $cutoff)
-                      | select(.author.login == "github-actions" or .author.login == "github-actions[bot]")
+                      | select(.author.is_bot and (.author.login == "app/github-actions" or .author.login == "github-actions" or .author.login == "github-actions[bot]"))
                       | select(.headRefName | startswith("release-cut/v"))
                     ] | .[].number')
           if [ -z "$STALE" ]; then
@@ -182,7 +182,7 @@ jobs:
             echo "gh workflow run tag-release.yml -f tag=v${VERSION} -f target=\$(gh pr view <this PR> --json mergeCommit --jq .mergeCommit.oid)"
             echo '```'
             echo
-            echo "If the Release was published but its \`build-image\` job failed (or no \`release.yml\` run on \`v${VERSION}\` started), re-running \`tag-release.yml\` builds nothing — start the image build itself: \`gh workflow run release.yml --ref v${VERSION}\`, and check that its \`smoke-test\` passed."
+            echo "If the Release was published but no \`release.yml\` run on \`v${VERSION}\` built the image, re-running \`tag-release.yml\` builds nothing — start the image build itself: \`gh workflow run release.yml --ref v${VERSION}\`. If the image was built and only its \`smoke-test\` failed, re-run that run's failed jobs instead (\`gh run rerun <run id> --failed\`); a new build is refused by the existing image. Once \`smoke-test\` passed, run the \`tag-release.yml\` dispatch above again: the Latest badge goes to the highest calendar version whose tag passed \`smoke-test\`. If \`build-image\` timed out, the \`release.yml\` run it started (linked in its summary) is still running: wait for it rather than starting another."
           } > /tmp/pr-body.md
 
           PR_URL=$(gh pr create --repo "${{ github.repository }}" \

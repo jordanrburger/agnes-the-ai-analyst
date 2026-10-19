@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { StateView } from '../../patterns'
 import {
   DELETE_MESSAGE,
+  LIST_SHOWN_MESSAGE,
   DUPLICATE_MESSAGE,
   OPEN_AGENT_EVENT,
   OPEN_SESSION_EVENT,
@@ -32,6 +33,7 @@ export function ConversationPane({
   agentId,
   agentName,
   sessionId,
+  sessionIsTopic = false,
   question,
   fullScreen,
   panelOpen,
@@ -48,6 +50,7 @@ export function ConversationPane({
   agentId: string
   agentName: string
   sessionId?: string
+  sessionIsTopic?: boolean
   question?: string
   fullScreen: boolean
   panelOpen: boolean
@@ -55,7 +58,7 @@ export function ConversationPane({
   onClose: () => void
   show?: { id: string; n: number } | null
   onRunDetails?: (runId: string) => void
-  onSession?: (sessionId: string | null) => void
+  onSession?: (sessionId: string | null, pinned: boolean) => void
   onSaveTemplate?: () => void
   onShare?: () => void
   onDuplicate?: () => void
@@ -78,7 +81,7 @@ export function ConversationPane({
     if (target && !unavailable) {
       target.postMessage(
         sessionId
-          ? { type: OPEN_SESSION_EVENT, sessionId, agentId }
+          ? { type: OPEN_SESSION_EVENT, sessionId, agentId, topic: sessionIsTopic }
           : { type: OPEN_AGENT_EVENT, agentRef: agentId },
         window.location.origin,
       )
@@ -87,7 +90,7 @@ export function ConversationPane({
     frameWindow.current = null
     setUnavailable(false)
     setFrame((current) => ({ src: conversationSrc(agentId, sessionId), epoch: current.epoch + 1 }))
-  }, [agentId, sessionId, unavailable])
+  }, [agentId, sessionId, sessionIsTopic, unavailable])
 
   const tell = useCallback((target: MessageEventSource | null, open: boolean) => {
     ;(target as Window | null)?.postMessage(
@@ -97,6 +100,12 @@ export function ConversationPane({
   }, [])
 
   useEffect(() => tell(frameWindow.current, panelOpen), [panelOpen, tell])
+  useEffect(() => {
+    ;(frameWindow.current as Window | null)?.postMessage(
+      { type: LIST_SHOWN_MESSAGE, shown: !fullScreen },
+      window.location.origin,
+    )
+  }, [fullScreen])
 
   const root = useRef<HTMLDivElement>(null)
   const wasOpen = useRef(panelOpen)
@@ -133,12 +142,20 @@ export function ConversationPane({
       if (message.type === PANEL_READY_MESSAGE) {
         frameWindow.current = source
         tell(source, panelOpen)
+        ;(source as Window | null)?.postMessage(
+          { type: LIST_SHOWN_MESSAGE, shown: !fullScreen },
+          window.location.origin,
+        )
         if (showRef.current) showRun(source, showRef.current.id)
       } else if (message.type === RUN_DETAILS_MESSAGE) {
         if (typeof message.runId === 'string' && message.runId) onRunDetails?.(message.runId)
       } else if (message.type === SESSION_MESSAGE) {
-        if (message.agentId === agentId)
-          onSession?.(typeof message.sessionId === 'string' ? message.sessionId : null)
+        if (message.agentId === agentId) {
+          const reported = typeof message.sessionId === 'string' ? message.sessionId : null
+          const pinned = message.pinned === true
+          shown.current = `${agentId}:${pinned ? (reported ?? '') : ''}`
+          onSession?.(reported, pinned)
+        }
       } else if (message.type === SAVE_TEMPLATE_MESSAGE) {
         if (message.agentId === agentId) onSaveTemplate?.()
       } else if (message.type === SHARE_MESSAGE) {
@@ -154,6 +171,7 @@ export function ConversationPane({
     },
     [
       agentId,
+      fullScreen,
       onDelete,
       onDuplicate,
       onPanel,

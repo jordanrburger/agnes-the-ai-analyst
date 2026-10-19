@@ -16,6 +16,10 @@ export function proposalPath(id: string): string {
   return `${IMPROVEMENT_PATH}/proposals/${encodeURIComponent(id)}`
 }
 
+export function userPath(id: string): string {
+  return `/admin/users/${encodeURIComponent(id)}`
+}
+
 export function itemPath(id: string): string {
   return `${ITEMS_PATH}/${encodeURIComponent(id)}`
 }
@@ -23,4 +27,8 @@ export function itemPath(id: string): string {
 export function improvementTabs(bootstrap: Bootstrap, path: string): SectionTab[] {
   const tabs = sectionTabsFor(bootstrap, path)
   return bootstrap.user.is_admin ? tabs : tabs.filter((tab) => !ADMIN_ONLY_TABS.has(tab.href))
+}
+
+export function questionLink(origin: string, questionId: string): string {
+  return `${origin}${QUESTIONS_PATH}?open=${encodeURIComponent(questionId)}`
 }

@@ -2062,6 +2062,8 @@ def _print_memory(row: dict) -> None:
     if row.get("written_by_user_id"):
         typer.echo(f"written_by: {row.get('written_by_user_id')}")
     typer.echo(f"shared:     {'yes' if row.get('shared_at') else 'no'}")
+    if row.get("added_automatically"):
+        typer.echo("saved:      automatically")
     typer.echo(f"content:    {row.get('content')}")
     typer.echo(f"created_at: {row.get('created_at')}")
 
@@ -2475,6 +2477,7 @@ def _print_schedule(row: dict) -> None:
     # The cadence the way a person says it, with the stored expression beside
     # it when they differ — the expression is what `schedule edit` takes.
     typer.echo(f"schedule:    {label} ({raw})" if label and label != raw else f"schedule:    {raw}")
+    typer.echo(f"timezone:    {row.get('timezone') or 'UTC'}")
     typer.echo(f"prompt:      {row.get('prompt')}")
     typer.echo(f"enabled:     {row.get('enabled')}")
     if "next_run_at" in row:
@@ -2633,7 +2636,13 @@ def schedule_add(
     schedule: str = typer.Option(
         ...,
         "--schedule",
-        help="'every Nm'/'every Nh', 'daily HH:MM[,HH:MM]' (UTC), or 'cron <5-field expr>' (UTC)",
+        help="'every Nm'/'every Nh', 'daily HH:MM[,HH:MM]', or 'cron <5-field expr>' "
+        "(times in --timezone, UTC when none is given)",
+    ),
+    timezone: str | None = typer.Option(
+        None,
+        "--timezone",
+        help="IANA time zone the daily/cron times are written in, e.g. Europe/Prague (default UTC)",
     ),
     prompt: str | None = typer.Option(None, "--prompt", help="Prompt sent to the agent on each fire"),
     skill: str | None = typer.Option(
@@ -2659,6 +2668,8 @@ def schedule_add(
     if prompt is None:
         prompt = _skill_templated_prompt(skill)  # type: ignore[arg-type]  # exactly-one guard above
     payload = {"name": name, "schedule": schedule, "prompt": prompt, "enabled": not disabled}
+    if timezone is not None:
+        payload["timezone"] = timezone
     resp = api_post(f"/api/v1/agents/{slug}/schedules", json=payload)
     if resp.status_code != 201:
         _fail_schedule_write(resp)
@@ -2677,22 +2688,36 @@ def schedule_edit(
     schedule: str | None = typer.Option(
         None,
         "--schedule",
-        help="New cadence: 'every Nm'/'every Nh', 'daily HH:MM[,HH:MM]' (UTC), or 'cron <5-field expr>' (UTC)",
+        help="New cadence: 'every Nm'/'every Nh', 'daily HH:MM[,HH:MM]', or 'cron <5-field expr>' "
+        "(times in the schedule's time zone)",
     ),
+    timezone: str | None = typer.Option(
+        None, "--timezone", help="IANA time zone the daily/cron times are written in, e.g. Europe/Prague"
+    ),
+    clear_timezone: bool = typer.Option(False, "--clear-timezone", help="Go back to UTC"),
     prompt: str | None = typer.Option(None, "--prompt", help="New prompt sent to the agent on each run"),
     as_json: bool = typer.Option(False, "--json"),
 ):
-    """Change a scheduled run's name, cadence or prompt — its run history stays.
+    """Change a scheduled run's name, cadence, time zone or prompt — its run history stays.
 
-    A changed cadence counts from now: the next run is the new cadence's next
+    A changed cadence or time zone counts from now: the next run is the new cadence's next
     tick, never an immediate catch-up. Maps to
     `PATCH /api/v1/agents/{slug}/schedules/{id}`.
 
     Needs an interactive (web) sign-in; the server refuses personal access tokens.
     """
-    payload = {k: v for k, v in (("name", new_name), ("schedule", schedule), ("prompt", prompt)) if v is not None}
+    if timezone is not None and clear_timezone:
+        typer.echo("Pass either --timezone or --clear-timezone, not both.", err=True)
+        raise typer.Exit(2)
+    payload: dict[str, str | None] = {
+        k: v for k, v in (("name", new_name), ("schedule", schedule), ("prompt", prompt)) if v is not None
+    }
+    if timezone is not None:
+        payload["timezone"] = timezone
+    if clear_timezone:
+        payload["timezone"] = None
     if not payload:
-        typer.echo("Nothing to change — pass --name, --schedule and/or --prompt.", err=True)
+        typer.echo("Nothing to change — pass --name, --schedule, --timezone and/or --prompt.", err=True)
         typer.echo(f"Try: agnes agent schedule edit {slug} '{name}' --prompt '<new prompt>'", err=True)
         raise typer.Exit(2)
     row = _resolve_schedule(slug, name)
@@ -2705,7 +2730,7 @@ def schedule_edit(
         return
     changed = ", ".join(sorted(payload))
     typer.echo(f"Updated schedule {out.get('name')} ({changed}).")
-    if "schedule" in payload:
+    if "schedule" in payload or "timezone" in payload:
         typer.echo(f"Its next run is the next tick of '{out.get('schedule')}' from now.")
 
 

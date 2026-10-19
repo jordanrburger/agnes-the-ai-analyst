@@ -1,0 +1,2 @@
+### Internal
+- The nightly full-suite run keeps a JUnit report per shard for 30 days and posts its result, green or red with the failing jobs and tests, to a Slack channel through the `CI_NIGHTLY_SLACK_WEBHOOK` secret. The docker end-to-end job no longer fails when the image build outlasts a fixed 60-second limit, and the rich-extras job no longer fails on environment variables that torch and Qt set at import.
