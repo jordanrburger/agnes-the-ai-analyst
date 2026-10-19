@@ -532,11 +532,11 @@
      in B's panel. Every loadSchedules takes the next number and only writes
      `schedules`/`schedulesErr` while it is still the current one. */
   var schedGen = 0;
-  var schedRunsAvailable = true;
+  var schedRunsAvailable = null;
   var skills = null;            // /api/v2/marketplace/skills, RBAC-filtered, page-wide
   var schedForm = null;         // create-form working copy, survives re-renders
   function newScheduleZone() {
-    return schedRunsAvailable ? localZone() : '';
+    return schedRunsAvailable === true ? localZone() : '';
   }
   function blankSchedForm() {
     // `editing` holds the id of the schedule the form is editing (null = the
@@ -2733,6 +2733,7 @@
           // Without run history (a DuckDB-backed deployment) Run now always
           // answers 501: the rows do not offer it, as the Schedules tab does not.
           schedRunsAvailable = d.runs_available !== false;
+          if (schedRunsAvailable && schedForm && !schedForm.editing && !schedForm.tz && !schedForm.name && !schedForm.prompt) schedForm = blankSchedForm();
         });
         // 403 {"kind": "agent_profiles_disabled"} = the instance-level toggle
         // is off — the whole /api/v1/agents* surface is closed, so say that
@@ -2872,7 +2873,7 @@
       var fired = scheduleLastHtml(s);
       var cadence = scheduleCadenceText(s);
       var shown = (s.enabled ? '' : 'Paused · ') + (cadence || s.schedule);
-      var tip = s.schedule + (cadence ? ' · times in your time zone' + zoneText() : '');
+      var tip = s.schedule + (cadence ? (s.timezone ? ' · times in ' + s.timezone : ' · times in your time zone' + zoneText()) : '');
       return '<div class="ag-row' + (s.enabled ? '' : ' ag-row--sch-off') + '">' +
         '<div class="ag-row-body">' +
           '<div class="ag-row-name">' + esc(s.name) +

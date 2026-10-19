@@ -12,18 +12,16 @@ just read — the UPDATE only lands if that value is unchanged, so a second,
 concurrent sweep tick can't double-fire the same row (optimistic
 concurrency, no row lock needed).
 
-NOTE (A3 PG-first ratchet): ``response_format`` and ``timezone`` are Postgres-only columns
-(``migrations/versions/0164_sched_response_format.py``,
-``migrations/versions/0365_agent_schedule_timezone.py`` — this
-DuckDB ladder is frozen at v124 and does not gain them). ``create()``/
-``update()`` take the parameters because a shared API handler
+NOTE (A3 PG-first ratchet): ``response_format`` is a Postgres-only column
+(``migrations/versions/0164_sched_response_format.py`` — this
+DuckDB ladder is frozen at v124 and does not gain it). ``create()``/
+``update()`` take the parameter because a shared API handler
 (``app/api/agent_schedules.py``) calls both repos identically, but a
 NON-NULL value raises the typed ``RequiresPostgresBackend`` (the app-wide
 handler answers ``501``) rather than being accepted and dropped: a schedule
 that silently lost its requested schema would run unvalidated while still
-looking configured (a ``timezone`` would silently run the cadence in UTC).
-An absent or explicit-``None`` value is a no-op (nothing to store, nothing to
-clear), and every read reports ``response_format: None`` and ``timezone:
+looking configured. An absent or explicit-``None`` value is a no-op (nothing
+to store, nothing to clear), and every read reports ``response_format:
 None``, which is the truth on this backend. See
 ``src/repositories/agent_schedules_pg.py`` for the PG-only pair and
 ``CLAUDE.md`` -> "Dual-backend discipline".
