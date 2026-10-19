@@ -41665,12 +41665,32 @@
             "title": "Items Delivered",
             "type": "integer"
           },
+          "proposals_applied": {
+            "description": "Decided proposals that were approved.",
+            "title": "Proposals Applied",
+            "type": "integer"
+          },
+          "proposals_checked": {
+            "description": "Proposals made in the window whose memory checks have finished.",
+            "title": "Proposals Checked",
+            "type": "integer"
+          },
           "proposals_created": {
             "title": "Proposals Created",
             "type": "integer"
           },
+          "proposals_decided": {
+            "description": "Proposals made in the window that someone has approved or rejected.",
+            "title": "Proposals Decided",
+            "type": "integer"
+          },
           "proposals_open": {
             "title": "Proposals Open",
+            "type": "integer"
+          },
+          "proposals_verified": {
+            "description": "Checked proposals whose checks showed a clear lift.",
+            "title": "Proposals Verified",
             "type": "integer"
           },
           "share_approved": {
@@ -41708,6 +41728,10 @@
           "corpus",
           "proposals_created",
           "proposals_open",
+          "proposals_decided",
+          "proposals_applied",
+          "proposals_checked",
+          "proposals_verified",
           "share_approved",
           "share_verified",
           "items_delivered",
@@ -59349,6 +59373,11 @@
           "kai": {
             "$ref": "#/components/schemas/KaiOut"
           },
+          "proposals_open": {
+            "description": "Distinct memory proposals created in the window that are still open, each counted once.",
+            "title": "Proposals Open",
+            "type": "integer"
+          },
           "signals": {
             "$ref": "#/components/schemas/SignalVolumeOut"
           },
@@ -59375,6 +59404,7 @@
           "check_budget_resets_at",
           "checks_waiting",
           "signals",
+          "proposals_open",
           "judgement",
           "embeddings",
           "kai",
