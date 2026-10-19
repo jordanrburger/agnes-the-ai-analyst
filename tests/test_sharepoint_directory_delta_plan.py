@@ -67,6 +67,7 @@ def test_tracking_is_delayed_when_a_requested_read_is_overdue_or_the_last_read_i
     stale = {"requested_gen": 3, "completed_gen": 3, "last_ok_at": now - timedelta(minutes=16)}
     assert tracking_state(stale, now) == "delayed"
     assert tracking_state({**stale, "consent_denied_until": now - timedelta(minutes=1)}, now) == "live"
+    assert tracking_state({**stale, "consent_denied_until": now - timedelta(minutes=20)}, now) == "delayed"
     assert connection_state({"groups": {}, "users": stale}, now) == "delayed"
     assert (
         connection_state({"groups": {"consent_denied_until": now + timedelta(hours=1)}, "users": stale}, now) == "off"

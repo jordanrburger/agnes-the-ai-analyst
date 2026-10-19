@@ -31,7 +31,10 @@ def _request_overdue(row: dict[str, Any], now: datetime) -> bool:
 
 def _read_stale(row: dict[str, Any], now: datetime) -> bool:
     last_ok = row.get("last_ok_at")
-    if last_ok is None or row.get("consent_denied_until") is not None:
+    if last_ok is None:
+        return False
+    denied_until = row.get("consent_denied_until")
+    if denied_until is not None and last_ok <= denied_until:
         return False
     return bool(last_ok < now - STALE_READ_LIMIT)
 
