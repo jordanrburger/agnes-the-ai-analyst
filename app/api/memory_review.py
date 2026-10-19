@@ -2,9 +2,10 @@ from __future__ import annotations
 
 from src.corporate_memory.scope import MemoryReader
 
+import logging
 from collections import Counter
 from collections.abc import Collection, Mapping, Sequence
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -16,14 +17,21 @@ from app.auth.dependencies import require_person_credential
 from app.auth.elevation import elevation_paused
 from app.services.admin_queue_notify import refreshes_admin_queue
 from src.audit_helpers import log_safe
+from app.instance_config import get_memory_config
+from src.corporate_memory.checks import check_waits
 from src.corporate_memory.check_scoring import ROLE_PROPOSAL, ROLE_RECHECK
 from src.corporate_memory.check_summary import (
+    ANSWERS_EARLIER,
+    ANSWERS_NONE,
+    ANSWERS_PARTIAL,
     ArmSummary,
     arm_label,
     expectation_text,
     latest_arms,
     outcome_text,
+    partial_outcome_text,
     summarise_run,
+    unfinished_verdict,
     verdict_text,
 )
 from src.corporate_memory.curation import curated_domain_ids, metric_owner_scope, sees_domains, sees_proposal
@@ -54,6 +62,8 @@ from src.semantic.annotation_review import TARGET_KIND as SEMANTIC_TARGET_KIND
 from src.semantic.annotation_review import AnnotationReviewError
 from src.semantic.annotation_review import volatile_counts_for
 from src.semantic.metric_owner_routes import live_owners, owner_may_see
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/memory", tags=["memory"])
 
@@ -114,6 +124,18 @@ class MemoryEvaluationSummaryOut(BaseModel):
     finished_at: str | None
 
 
+class MemoryCheckWaitOut(BaseModel):
+    position: int = Field(description="The proposal's place among the memory proposals waiting for checks, from 1.")
+    runs_at: str | None = Field(
+        description="When the checks can run again because the daily budget resets; null when they run on the next "
+        "check run."
+    )
+    budget_spent: bool = Field(description="Today's memory check budget has no room for another check.")
+    budget_too_small: bool = Field(
+        description="One check costs more than the whole daily budget, so the checks cannot run until it is raised."
+    )
+
+
 class SourceGapRouteOut(BaseModel):
     to: Literal["metric_owner", "admins"] = Field(
         description="metric_owner when a fix the gap describes went to the owner of the metric it names; admins otherwise."
@@ -150,6 +172,7 @@ class MemoryProposalSummaryOut(BaseModel):
     created_at: str | None
     semantic: SemanticEditOut | None = None
     evaluation: MemoryEvaluationSummaryOut | None = None
+    check_wait: MemoryCheckWaitOut | None = None
     retargeted_from: str | None = None
     promoted_from_source_gap: bool = False
     gap_kind: Literal["fix", "knowledge"] | None = Field(
@@ -470,6 +493,7 @@ def _summary(
     evidence: Mapping[str, Any] | None = None,
     names: Mapping[str, str | None] | None = None,
     owners: Mapping[str, str] | None = None,
+    wait: Mapping[str, Any] | None = None,
     can_decide: bool = False,
 ) -> dict[str, Any]:
     payload = row.get("payload") or {}
@@ -505,6 +529,7 @@ def _summary(
         "created_at": _iso(row.get("created_at")),
         "semantic": _semantic(payload) if row["target_kind"] == SEMANTIC_TARGET_KIND else None,
         "evaluation": _evaluation(evaluation),
+        "check_wait": {**wait, "runs_at": _iso(wait["runs_at"])} if wait else None,
         "retargeted_from": payload.get("retargeted_from"),
         "promoted_from_source_gap": payload.get("promoted_from_source_gap") is True,
         "can_decide": can_decide,
@@ -567,10 +592,22 @@ def _evidence(row: dict[str, Any], names: Mapping[str, str | None]) -> MemoryEvi
     )
 
 
+def _check_waits(proposal_ids: Sequence[str]) -> dict[str, dict]:
+    config = get_memory_config()
+    if config is None or not proposal_ids:
+        return {}
+    try:
+        return check_waits(proposal_ids, config, datetime.now(UTC))
+    except Exception:
+        logger.warning("memory review: reading the memory check queue failed", exc_info=True)
+        return {}
+
+
 def _proposal(
     row: dict[str, Any], *, withhold_evidence: bool = False, can_decide: bool = False
 ) -> MemoryProposalOut:
     latest = memory_checks_repo().latest_evaluation(row["id"], reader=MemoryReader.organisation())
+    wait = _check_waits([row["id"]]).get(row["id"])
     evidence = improvement_proposals_repo().evidence_summary([row["id"]], reader=MemoryReader.organisation()).get(row["id"])
     rows = row.get("evidence") or []
     owners = _gap_owners([row])
@@ -582,6 +619,7 @@ def _proposal(
             evidence,
             _user_names([row.get("decided_by"), *owners.values()]),
             owners,
+            wait,
             can_decide=can_decide,
         )
         if summary["semantic"] is not None:
@@ -598,7 +636,7 @@ def _proposal(
     names = _user_names([*(e.get("user_id") for e in rows), row.get("decided_by"), *owners.values()])
     return MemoryProposalOut.model_validate(
         {
-            **_summary(row, latest, DomainSharing.load(), evidence, names, owners, can_decide=can_decide),
+            **_summary(row, latest, DomainSharing.load(), evidence, names, owners, wait, can_decide=can_decide),
             "evidence": [_evidence(e, names) for e in rows],
             "verification": _verification(latest),
         }
@@ -636,20 +674,36 @@ def _check_run(row: dict[str, Any]) -> MemoryCheckRunOut:
     return MemoryCheckRunOut.model_validate(fields)
 
 
-def _latest_check_run(runs: list[dict[str, Any]], reader: MemoryReader) -> MemoryCheckLatestOut | None:
+def _latest_check_run(
+    runs: list[dict[str, Any]], reader: MemoryReader, proposal_id: str | None
+) -> MemoryCheckLatestOut | None:
+    repo = memory_checks_repo()
+    current = repo.latest_evaluation(proposal_id, reader=reader) if proposal_id else None
     latest = latest_arms(runs)
     if latest is None:
-        return None
+        stopped = unfinished_verdict(current, answers=ANSWERS_NONE) if current else None
+        if current is None or stopped is None:
+            return None
+        return MemoryCheckLatestOut(evaluation_id=current["id"], verdict=stopped, answers=[])
     evaluation_id, role, with_item, without_item = latest
-    evaluation = memory_checks_repo().get_evaluation(evaluation_id, reader=reader) or {}
+    evaluation = repo.get_evaluation(evaluation_id, reader=reader) or {}
+    if role != ROLE_PROPOSAL:
+        current = None
+    partial = unfinished_verdict(evaluation, answers=ANSWERS_PARTIAL)
+    outcome = partial_outcome_text if partial else outcome_text
     answers = [
         MemoryCheckAnswerOut(
-            label=arm_label(role, s.arm), outcome=outcome_text(s), answer=s.answer, answer_right=s.answer_right
+            label=arm_label(role, s.arm), outcome=outcome(s), answer=s.answer, answer_right=s.answer_right
         )
         for s in (with_item, without_item)
         if s is not None
     ]
-    verdict = verdict_text(role, with_item, without_item, margin=float(evaluation.get("margin") or 0.0))
+    shown = ANSWERS_PARTIAL if current is not None and current["id"] == evaluation_id else ANSWERS_EARLIER
+    verdict = (
+        (unfinished_verdict(current, answers=shown) if current else None)
+        or partial
+        or verdict_text(role, with_item, without_item, margin=float(evaluation.get("margin") or 0.0))
+    )
     return MemoryCheckLatestOut(evaluation_id=evaluation_id, verdict=verdict, answers=answers)
 
 
@@ -783,6 +837,7 @@ def list_memory_proposals(
     sharing = DomainSharing.load()
     owners = _gap_owners(rows)
     names = _user_names([*(r.get("decided_by") for r in rows), *owners.values()])
+    waits = _check_waits(ids) if target_kind == "memory" else {}
     return MemoryProposalListResponse(
         status_counts=status_counts,
         proposals=[
@@ -794,6 +849,7 @@ def list_memory_proposals(
                     evidence.get(r["id"]),
                     names,
                     owners,
+                    waits.get(r["id"]),
                     can_decide=reviewer.may_decide(r),
                 )
             )
@@ -1017,7 +1073,7 @@ def get_memory_check(check_id: str, reviewer: _Reviewer = Depends(_reviewer)) ->
         {
             **_check(row).model_dump(),
             "runs": [_check_run(r) for r in rows],
-            "latest": _latest_check_run(compared, reader),
+            "latest": _latest_check_run(compared, reader, row.get("proposal_id")),
         }
     )
 

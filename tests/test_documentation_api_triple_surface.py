@@ -1051,12 +1051,26 @@ _AGENT_SCHEDULES_REASON = (
     "docs/superpowers/specs/2026-08-17-agent-schedules-design.md) — "
     "owner-scoped standing-config CRUD, same posture as "
     "_AGENT_WEBHOOKS_REASON above: reachable via `agnes agent schedule "
-    "list/add/remove/enable/disable`. No MCP analogue by design: a schedule "
-    "grants an agent UNATTENDED future runs on the owner's behalf, which "
-    "must stay an interactive, human-witnessed action — an agent tool call "
-    "that could give itself new autonomous cadences is the same "
-    "self-service-authority-widening class _AGENT_TOKENS_REASON and "
-    "_AGENT_SCOPE_REASON already exempt."
+    "list/add/remove/enable/disable`. No MCP tool creates, edits or removes "
+    "one by design: a schedule grants an agent UNATTENDED future runs on "
+    "the owner's behalf, which must stay an interactive, human-witnessed "
+    "action — an agent tool call that could give itself new autonomous "
+    "cadences is the same self-service-authority-widening class "
+    "_AGENT_TOKENS_REASON and _AGENT_SCOPE_REASON already exempt. The one "
+    "agent-facing tool, `agent_schedule_propose`, only records an inert "
+    "proposal (_AGENT_SCHEDULE_PROPOSALS_REASON); the schedule exists once "
+    "the owner presses Create in a browser."
+)
+_AGENT_SCHEDULE_PROPOSALS_REASON = (
+    "schedule proposals (ADR docs/adr/0014-agent-proposed-schedules.md) — "
+    "an agent proposes a recurring run from the owner's live web chat "
+    "(`agent_schedule_propose` mirrors `POST /api/v1/agent-schedule-"
+    "proposals`, which the session credential reaches and only a live "
+    "owner turn is admitted by). Reading, confirming and declining a "
+    "proposal are browser-only on purpose: confirm and decline refuse every "
+    "chat-sandbox credential, PAT and MCP connector token, because a CLI or "
+    "MCP confirm would let the agent grant itself unattended runs. No CLI "
+    "command by design: the owner confirms on the confirmation page."
 )
 _AGENT_RUN_ACK_REASON = (
     "marking an agent run's question or failure as SEEN (agent-operations-"
@@ -2372,6 +2386,11 @@ _EXEMPT: dict[str, str] = {
         "POST /cli/auth/exchange (the CLI surface). A CLI or MCP caller has a token "
         "already, so minting a code from there is meaningless"
     ),
+    "/api/me/sharepoint-access/membership-refresh": (
+        "self-service trigger that marks the caller's own SharePoint membership snapshot due now — "
+        "CLI-reachable (agnes auth sharepoint-refresh) and on /me/profile, not MCP-exposed: a once-a-minute "
+        "operator-style refresh of the caller's own access, not an analyst tool a chat session needs"
+    ),
     "/api/me/stats/summary": (
         "self-scoped header of the /me/activity page (activity strip, leaderboard, "
         "last session upload) read by the web page only. It aggregates the "
@@ -2860,6 +2879,10 @@ _EXEMPT: dict[str, str] = {
     # CRUD's own reason (starting unattended work is not an agent's to do).
     "/api/v1/agents/{slug}/schedules/{schedule_id}/runs": _AGENT_SCHEDULES_REASON,
     "/api/v1/agents/run-due": _AGENT_SCHEDULES_RUN_DUE_REASON,
+    "/api/v1/agent-schedule-proposals": _AGENT_SCHEDULE_PROPOSALS_REASON,
+    "/api/v1/schedule-proposals/{proposal_id}": _AGENT_SCHEDULE_PROPOSALS_REASON,
+    "/api/v1/schedule-proposals/{proposal_id}/confirm": _AGENT_SCHEDULE_PROPOSALS_REASON,
+    "/api/v1/schedule-proposals/{proposal_id}/decline": _AGENT_SCHEDULE_PROPOSALS_REASON,
     "/api/v1/agents/{slug}/triggers": _AGENT_TRIGGERS_REASON,
     "/api/v1/agents/{slug}/triggers/{trigger_id}": _AGENT_TRIGGERS_REASON,
     "/api/v1/agents/{slug}/triggers/{trigger_id}/rotate-secret": _AGENT_TRIGGERS_REASON,

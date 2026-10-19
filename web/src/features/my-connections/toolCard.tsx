@@ -8,7 +8,7 @@ import { accessText, connectedMembers, type ToolItem } from './model'
 import { Popularity } from './Popularity'
 import { sourceConnectHref } from './SourceCredentialCard'
 
-export const toolHref = (key: string) => `/me/connections?tool=${encodeURIComponent(key)}`
+export const toolHref = (key: string) => `/settings/connections?tool=${encodeURIComponent(key)}`
 
 export const TOOL_COLUMNS: Column<ToolItem>[] = [
   { id: 'name', header: 'Connection', cell: (t) => t.name },

@@ -51,7 +51,7 @@ The flow offers:
 | Databricks | Live queries and materialized results, Unity Catalog |
 | SharePoint | Documents become Library collections, scoped per folder. A change notification from the drive starts a crawl only when the change can touch a scoped folder, and crawls started this way are spaced at least `extraction.webhook_min_interval_s` seconds apart (default 300, `0` for no spacing), set in [Instance settings](/admin/server-config). A crawl that lists a folder from scratch (the first crawl, a resync) also removes the documents whose files were deleted in SharePoint. Every reader of a collection can also reindex one of its folders from the Library; that runs apart from the background sync and never interferes with it, so a stuck sync still needs an admin. Under the Document read model only a reader who can also open the folder in SharePoint may reindex it, and reindexed files stay hidden until the next permission check. Once a permission walk has been started for the connection, a reindex's Graph calls share the connection's rate budget with the permission walk and refresh. Each folder's access mode is **manual**: you grant the collection to groups. The **mirrored** mode, which copied SharePoint permissions, can no longer be chosen for a folder, because switching to it removed the folder's documents; a folder that is already mirrored keeps working and can be switched to manual. Removing a SharePoint connection also removes its document permission data and the collection grants the permission sync created. Its collections that hold documents stay in the Library: under the Collection read model the groups you granted them to keep reading them, under the Document read model only admins do. Delete them in the Library when you no longer need them. Its empty collections are deleted. A collection another SharePoint connection still uses is left as it is |
 | Jira | Real-time updates via webhooks. Site, account, project and refreshed fields in [Instance settings](/admin/server-config), API token and webhook secret in its Jira secrets card |
-| CSV and other files | No connector. Upload the file in the [Library](/library) (**+ Add**, **Upload a file**) or from **CSV / files** in **Add data**. A CSV or Excel file becomes a table you can add to a data package |
+| CSV and other files | No connector. Upload the file in the [Library](/library) (**Add**, **Upload files**) or from **CSV / files** in **Add data**. A CSV or Excel file becomes a table you can add to a data package |
 
 Each source card on [Data sources](/admin/data-sources) shows the source's
 sync status. The **Sync** cell links to the run log. Credentials for data
@@ -239,7 +239,7 @@ an owner may also be removed with `agnes admin metrics owner <id> --remove`.
   A server added by URL that signs people in through OAuth is registered
   without a connection check, because it answers only to a signed-in account.
   It is shared with **Everyone** as soon as it is registered: everyone sees it
-  under My connections, can sign in with their own account, and gets its tools
+  under Settings › Connections, can sign in with their own account, and gets its tools
   as they are added, except tools that change data, which stay off until you
   allow them. Pick groups before saving to share it with those groups
   instead, or change them later on its edit page. **Register and sign in**
@@ -258,7 +258,7 @@ an owner may also be removed with `agnes admin metrics owner <id> --remove`.
   project by hand, with the scopes filled in.
   To let groups use a server without choosing its tools first, give it
   **Member Access** with `agnes admin mcp source member-access set <source>
-  --group <group id>`: people in those groups see it under My connections
+  --group <group id>`: people in those groups see it under Settings › Connections
   and can sign in straight away, and the first person to connect makes its
   tools available to everyone in the groups. Tools that change data are
   included only with `--allow-writes`.
@@ -653,8 +653,10 @@ it stopped.
 **Membership Snapshot** of every person who has signed in with their
 Microsoft account through the SSO sign-in: their Entra groups, the Microsoft
 365 groups they own and whether their account is enabled. It also keeps the
-members of each SharePoint site group. A new person gets a snapshot within
-about 15 minutes of their first sign-in. Each person's snapshot is renewed
+members of each SharePoint site group. In the `document` read model a new
+person gets a snapshot seconds after their first sign-in, and a sign-in with
+a snapshot older than `sharepoint.access.membership_refresh_interval_hours`
+renews it; otherwise a new person gets one within about 15 minutes. Each person's snapshot is renewed
 once it is older than `sharepoint.access.membership_refresh_interval_hours`,
 and site group members are read again every 15 minutes. A person whose
 Microsoft account was deleted gets an empty snapshot at the next renewal and
@@ -782,6 +784,9 @@ snapshot is only due on schedule, and the refresh does not wait for a running
 permission walk: in the `document` read model a tenth of
 `sharepoint.access.rate_limit_ru_per_minute` is kept for membership refreshes,
 so the person reads by their current groups within seconds.
+People can also refresh their own snapshot, once a minute, with *Refresh my
+access* on Settings › Access (`/settings/access`) or `agnes auth
+sharepoint-refresh`.
 To also cut sign-in and existing tokens at once, deactivate them in
 {{ brand }} (`agnes admin deactivate <email>`).
 
@@ -946,7 +951,7 @@ and `/api/admin/telemetry/identities`.
 - [Improvement](/admin/improvement): what {{ brand }} learned from
   conversations and proposes to change. Its Review tab lists each proposal
   with the proposed statement, where the evidence came from, who the
-  knowledge is shared with, the check result and the next step; opening a
+  knowledge reaches and its domain, the check result and the next step; opening a
   proposal shows each piece of evidence with the person and kind of source it
   came from, who decided it, and the checks with what each expects; its
   [Corporate memory](/admin/improvement/items) tab is the approved knowledge

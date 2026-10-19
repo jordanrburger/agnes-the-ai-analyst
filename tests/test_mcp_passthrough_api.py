@@ -506,7 +506,7 @@ def test_invoke_per_user_no_secret_403_carries_web_deep_link(seeded_app, monkeyp
             json={"arguments": {}},
         )
     assert r.status_code == 403, r.text
-    assert "https://agnes.example/me/connections?source=src_pu_pt" in r.json()["detail"]
+    assert "https://agnes.example/settings/connections?source=src_pu_pt" in r.json()["detail"]
     mock.assert_not_called()
 
 

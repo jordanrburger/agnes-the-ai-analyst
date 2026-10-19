@@ -1,7 +1,7 @@
 import { Badge } from '@keboola/design'
 import type { ComponentProps } from 'react'
-import { AppLink, InfoTip } from '../../patterns'
-import type { Domain, Item, ProposalSummary } from './types'
+import { AppLink, dayAndClock, InfoTip } from '../../patterns'
+import type { Domain, ProposalSummary } from './types'
 
 type BadgeColor = ComponentProps<typeof Badge>['color']
 
@@ -122,60 +122,21 @@ export function whyText(
 
 export type SharedWith = ProposalSummary['shared_with']
 
-export function domainName(domains: readonly Domain[], id: string): string {
-  return domains.find((d) => d.id === id)?.name ?? id
+const DOMAIN_CATALOG_LIMIT = 200
+
+export function isUnknownDomain(domains: readonly Domain[], id: string): boolean {
+  const complete = domains.length > 0 && domains.length < DOMAIN_CATALOG_LIMIT
+  return complete && !domains.some((domain) => domain.id === id)
 }
 
-export function sharedWithText(shared: SharedWith, domains: readonly Domain[]): string {
-  if (shared.kind === 'everyone') return 'Everyone'
-  if (shared.kind === 'admins_only') return 'Admins only'
-  const groups = shared.groups.join(', ')
-  if (shared.narrowed_by.length === 0) return groups
-  return `${groups} who also have ${shared.narrowed_by.map((id) => domainName(domains, id)).join(', ')}`
-}
-
-export function sharedWithHint(shared: SharedWith, domains: readonly Domain[]): string | null {
-  if (shared.unshared_domains.length === 0) return null
-  const names = shared.unshared_domains.map((id) => domainName(domains, id)).join(', ')
-  return shared.kind === 'admins_only'
-    ? `${names} is not shared with any group, so only admins receive this`
-    : `${names} is not shared with any group`
+export function domainLabel(domains: readonly Domain[], id: string): string {
+  const known = domains.find((d) => d.id === id)
+  if (known) return known.name
+  return isUnknownDomain(domains, id) ? 'Unknown domain' : 'Domain'
 }
 
 export function accessPath(domainId: string): string {
   return `/admin/access?resource=${encodeURIComponent(`memory_domain:${domainId}`)}`
-}
-
-export function SharedWithCell({
-  shared,
-  domainIds,
-  domains,
-  retired = false,
-}: {
-  shared: SharedWith
-  domainIds: readonly string[]
-  domains: readonly Domain[]
-  retired?: boolean
-}) {
-  const hint = retired ? 'A retired item reaches no one' : sharedWithHint(shared, domains)
-  return (
-    <span className="tw:flex tw:flex-col tw:gap-1" title={hint ?? undefined}>
-      <span>{retired ? 'No one (retired)' : sharedWithText(shared, domains)}</span>
-      {domainIds.length > 0 && (
-        <span className="tw:flex tw:flex-wrap tw:gap-1">
-          {domainIds.map((id) => (
-            <Badge
-              key={id}
-              variant="pill"
-              color={shared.unshared_domains.includes(id) ? 'orange-inverse' : 'gray-inverse'}
-            >
-              {domainName(domains, id)}
-            </Badge>
-          ))}
-        </span>
-      )}
-    </span>
-  )
 }
 
 export interface CheckState {
@@ -215,6 +176,17 @@ function ratesText(evaluation: {
   return `Right ${percent(evaluation.candidate_rate)} of the time with it, ${percent(evaluation.baseline_rate)} without`
 }
 
+type CheckWait = NonNullable<ProposalSummary['check_wait']>
+
+export function checkWaitText(wait: CheckWait): string {
+  const place = `this proposal is number ${wait.position} in the queue`
+  if (wait.budget_too_small)
+    return `The daily check budget is smaller than one check, so no check can run until an admin raises it; ${place}.`
+  if (wait.runs_at)
+    return `Today's check budget is spent. The checks run after it resets (${dayAndClock(wait.runs_at)}); ${place}.`
+  return `The checks run again on the next check run; ${place}.`
+}
+
 export function checkState(
   proposal: Pick<ProposalSummary, 'status'> & {
     evaluation?: {
@@ -223,6 +195,7 @@ export function checkState(
       baseline_rate?: number | null
       candidate_rate?: number | null
     } | null
+    check_wait?: CheckWait | null
   },
 ): CheckState {
   const evaluation = proposal.evaluation
@@ -233,7 +206,11 @@ export function checkState(
     return {
       label: 'Not checked yet',
       color: 'gray-inverse',
-      detail: proposal.status === 'drafted' ? 'Queued for the next check run' : undefined,
+      detail: proposal.check_wait
+        ? checkWaitText(proposal.check_wait)
+        : proposal.status === 'drafted'
+          ? 'Queued for the next check run'
+          : undefined,
       ...idle,
     }
   if (evaluation.status === 'verified')
@@ -276,6 +253,7 @@ export function checkState(
     label: "Couldn't check",
     reason: COULD_NOT_CHECK[reason] ?? (reason || undefined),
     color: 'orange-inverse',
+    detail: proposal.check_wait ? checkWaitText(proposal.check_wait) : undefined,
     failed: false,
     retriable: RETRIABLE_REASONS.has(reason),
     passed: false,
@@ -289,7 +267,7 @@ export function checkText(state: CheckState): string {
 export function CheckBadge({
   proposal,
 }: {
-  proposal: Pick<ProposalSummary, 'status' | 'evaluation'>
+  proposal: Pick<ProposalSummary, 'status' | 'evaluation' | 'check_wait'>
 }) {
   const state = checkState(proposal)
   return (
@@ -320,16 +298,24 @@ export function nextStep(
     | 'directive_findings'
     | 'retargeted_from'
     | 'target_kind'
+    | 'check_wait'
   >,
   domains: readonly Domain[],
 ): NextStep | null {
   if (!WAITING_STATUSES.includes(proposal.status)) return null
   const shared = proposal.shared_with
   if (shared.kind === 'admins_only' && shared.unshared_domains.length > 0) {
-    const first = shared.unshared_domains[0]!
-    const names = shared.unshared_domains.map((id) => domainName(domains, id)).join(', ')
+    const known = shared.unshared_domains.filter((id) => !isUnknownDomain(domains, id))
+    const first = known[0]
+    if (first === undefined)
+      return {
+        label: 'Pick an existing domain',
+        detail:
+          'A domain on this proposal no longer exists. Choose another domain when you approve it, or only admins receive this.',
+      }
+    const names = known.map((id) => domainLabel(domains, id)).join(', ')
     return {
-      label: `Share ${domainName(domains, first)} first`,
+      label: `Share ${domainLabel(domains, first)} first`,
       detail: `Share ${names} with a group on Access, or only admins receive this.`,
       href: accessPath(first),
     }
@@ -350,10 +336,10 @@ export function nextStep(
         'The checks say it does not help: reject it, or edit the statement and run the checks again.',
     }
   if (check.label === "Couldn't check") {
-    if (proposal.evaluation?.reason === 'budget_exhausted')
+    if (proposal.evaluation?.reason === 'budget_exhausted' && proposal.check_wait)
       return {
-        label: 'Decide without checks, or wait',
-        detail: "Today's check budget is spent. Decide without checks, or wait for tomorrow's run.",
+        label: 'Wait for the checks, or decide now',
+        detail: `${checkWaitText(proposal.check_wait)} You can also decide without them.`,
       }
     if (check.retriable)
       return {
@@ -372,7 +358,12 @@ export function nextStep(
         'Moved here from the semantic layer. Confirm the statement is organisational knowledge, not a semantic-layer edit.',
     }
   if (check.label === 'Checking' || check.label === 'Not checked yet')
-    return { label: 'Wait for the checks', detail: 'The checks have not finished yet.' }
+    return {
+      label: 'Wait for the checks',
+      detail: proposal.check_wait
+        ? checkWaitText(proposal.check_wait)
+        : 'The checks have not finished yet.',
+    }
   return {
     label: 'Ready to approve',
     detail: 'The checks passed. Read the statement and approve it.',
@@ -446,8 +437,4 @@ export function NextStepCell({
       <InfoTip label={`About: ${step.label}`}>{step.detail}</InfoTip>
     </span>
   )
-}
-
-export function itemSharedWith(item: Pick<Item, 'shared_with'>): SharedWith {
-  return item.shared_with
 }

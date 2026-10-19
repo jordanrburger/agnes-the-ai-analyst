@@ -1557,6 +1557,17 @@ CATALOG: dict[str, AuditEvent] = {
         "An admin asked for a refresh of membership snapshots now: every linked user of a SharePoint "
         "connection's tenant (params.scope=connection) or one user (params.scope=user).",
     ),
+    "sharepoint.membership_refresh_self": AuditEvent(
+        "sharepoint.membership_refresh_self",
+        "mutation",
+        "A user asked for a refresh of their own SharePoint membership snapshot now (refresh my access).",
+    ),
+    "sharepoint.membership_refresh_sign_in": AuditEvent(
+        "sharepoint.membership_refresh_sign_in",
+        "mutation",
+        "A user signed in with Microsoft Entra ID while their SharePoint membership snapshot was missing or "
+        "stale, so it was marked due for a refresh now.",
+    ),
     "sharepoint.acl_refresh_requested": AuditEvent(
         "sharepoint.acl_refresh_requested",
         "mutation",
@@ -1629,6 +1640,16 @@ CATALOG: dict[str, AuditEvent] = {
     ),
     "agent_schedules.create": AuditEvent(
         "agent_schedules.create", "mutation", "A scheduled agent invocation was created."
+    ),
+    "agent_schedule_proposals.create": AuditEvent(
+        "agent_schedule_proposals.create",
+        "mutation",
+        "An agent proposed a recurring run in its owner's live chat; nothing is scheduled until the owner confirms it.",
+    ),
+    "agent_schedule_proposals.decline": AuditEvent(
+        "agent_schedule_proposals.decline",
+        "mutation",
+        "An owner declined a recurring run their agent had proposed.",
     ),
     # Inbound agent triggers (autonomous-coding-agents design §C). Params
     # carry ids, verifier kind, event type and delivery id — never the

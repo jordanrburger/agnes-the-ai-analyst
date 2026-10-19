@@ -19,6 +19,7 @@ import {
 import { NotOffered, TOOL_COLUMNS, toolCard } from '../../features/my-connections/toolCard'
 import { chatQuestion, ToolPanel, TryInChat } from '../../features/my-connections/ToolPanel'
 import { failureText } from '../../features/user-memory/format'
+import { settingsNav, SettingsPending } from '../../features/settings/nav'
 import { IndexPage, matchesAllTerms, Note, ViewTabs } from '../../patterns'
 
 type ConnectionsSearch = {
@@ -71,8 +72,9 @@ function validateSearch(raw: Record<string, unknown>): ConnectionsSearch {
   }
 }
 
-export const Route = createFileRoute('/me/connections')({
+export const Route = createFileRoute('/settings/connections')({
   validateSearch,
+  pendingComponent: SettingsPending,
   component: MyConnectionsRoute,
 })
 
@@ -153,13 +155,14 @@ function MyConnectionsRoute() {
   const selected = findTool(items, search.tool, search.source)
   const question = selected ? chatQuestion(selected, bootstrap.user.can_chat === true) : null
   const viewHref = (id: ToolView) =>
-    id === 'all' ? '/me/connections' : `/me/connections?view=${id}`
+    id === 'all' ? '/settings/connections' : `/settings/connections?view=${id}`
 
   return (
     <IndexPage<ToolItem>
+      nav={settingsNav(bootstrap, 'connections')}
       header={{
-        eyebrow: 'Your account',
-        title: 'My connections',
+        eyebrow: 'Settings',
+        title: 'Connections',
         subtitle: `Connect your work accounts so ${brand} can help you with email, meetings and your team's tools. Each connection uses your own account.`,
       }}
       views={

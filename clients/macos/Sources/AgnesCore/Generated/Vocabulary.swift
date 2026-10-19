@@ -25,17 +25,17 @@ public enum Vocabulary {
     public static let changePassword = "/auth/password/change"
     public static let channels = "/channels"
     public static let channelsNew = "/channels/new"
-    public static let connections = "/me/connections"
+    public static let connections = "/settings/connections"
     public static let documentation = "/documentation"
     public static let featuresWhatsNew = "/features/whats-new"
     public static let howItWorks = "/how-it-works"
     public static let howItWorksConnect = "/how-it-works#connect"
     public static let inbox = "/inbox"
-    public static let memories = "/me/memories"
+    public static let memories = "/settings/memory"
     public static let myReports = "/me/issues"
     public static let news = "/news"
     public static let personalAgent = "/me/personal-agent"
-    public static let profile = "/me/profile"
+    public static let profile = "/settings/profile"
     public static let wallet = "/wallet"
     public static let whatsNew = "/whats-new"
   }
@@ -60,10 +60,8 @@ public enum Vocabulary {
   }
   public static let railGettingStarted = "Getting started"
   public static let railCollapseToggle = "Collapse navigation"
-  public static let menuProfile = "Profile"
-  public static let menuChangePassword = "Change password"
-  public static let menuMyConnections = "My connections"
-  public static let menuMyActivity = "Activity center"
+  public static let menuProfile = "Settings"
+  public static let menuMyActivity = "Your activity"
   public static let menuNews = "News"
   public static func menuHowAgnesWorks(brand: CustomStringConvertible) -> String {
     "How \(brand) works"
@@ -186,9 +184,6 @@ public enum Vocabulary {
   public static let railArtifacts = "Artifacts"
   public static let railApps = "Apps"
   public static let railWallet = "Wallet"
-  public static let menuWhatAgnesRemembers = "What Agnes remembers"
-  public static let menuMyWatches = "My watches"
-  public static let menuYourArtifactAgent = "Your artifact agent"
   public static let menuMyReports = "My reports"
   public static let menuDocumentation = "Documentation"
   public static let menuWhatsNew = "What’s new"
@@ -317,6 +312,11 @@ public enum Vocabulary {
   public static let channelsKindPerson = "Person"
   public static let channelsLoadFailed = "Could not load this channel. Try again."
 
+  public static let menuChangePassword = "Change password"
+  public static let menuMyConnections = "My connections"
+  public static let menuWhatAgnesRemembers = "What Agnes remembers"
+  public static let menuMyWatches = "My watches"
+  public static let menuYourArtifactAgent = "Your artifact agent"
   public static let railAdminTag = "Admin"
   public static let desktopAgentsLede = "An agent is a narrower version of the chat in your sidebar: one role, only the data you give it, only the tools you enable — and never more than you can reach yourself. Build one here and try it in Preview before you mark it ready."
   public static let desktopSettings = "Desktop settings…"
@@ -847,6 +847,11 @@ public enum Vocabulary {
 
   /// Spec section 4: the registry a review reads on every addition.
   public static let exceptions: [VocabularyException] = [
+    VocabularyException(key: "menu.change_password", text: "Change password", rationale: "The web account menu no longer has a Change password item; password accounts change it from the Password row in Settings › Profile. The desktop menu keeps its own entry."),
+    VocabularyException(key: "menu.my_connections", text: "My connections", rationale: "The web account menu folded My connections into Settings › Connections. The desktop menu keeps its own entry, which opens the same page."),
+    VocabularyException(key: "menu.what_agnes_remembers", text: "What Agnes remembers", rationale: "The web account menu folded this into Settings › Memory. The desktop menu keeps its own entry, which opens the same page."),
+    VocabularyException(key: "menu.my_watches", text: "My watches", rationale: "The web account menu no longer lists watches; they are reached from Settings › Notifications. The desktop menu keeps its own entry."),
+    VocabularyException(key: "menu.your_artifact_agent", text: "Your artifact agent", rationale: "The web account menu no longer lists the artifact agent; it is reached from Settings › Notifications and the command palette. The desktop menu keeps its own entry."),
     VocabularyException(key: "rail.admin_tag", text: "Admin", rationale: "The desktop's account block tags an admin; the web sidebar's account row no longer shows a role badge (it truncated the name), and the account menu header still names the role."),
     VocabularyException(key: "desktop.agents_lede", text: "An agent is a narrower version of the chat in your sidebar: one role, only the data you give it, only the tools you enable — and never more than you can reach yourself. Build one here and try it in Preview before you mark it ready.", rationale: "The web's agents.lede closes by pointing at the Schedules page, which the desktop app has no screen for; this is the same sentence without that pointer."),
     VocabularyException(key: "desktop.settings", text: "Desktop settings…", rationale: "The desktop's own CLI path and developer switch; the web has no such screen."),

@@ -2,9 +2,9 @@
   "version": 1,
   "notes": "web.selector is set only where verified by grep against the named web.file at authoring time (null otherwise); the server-side plan's T12 task is responsible for completing null selectors once it builds the rendered-page assertion this field feeds. Every key text is verified against the web's actual source; a string the web does not render moves to desktop_only with a rationale, or is deleted. 'vars' names the required interpolation placeholders. Server-side addendum (Task 12): `web.selector` and `web.js` are independent checks, not exclusive modes \u2014 a `null` selector always requires `js: true` (the string exists only inside a <script> block or a standalone .js file, checked as an anchored JS-string-literal match), but a NON-null selector paired with `js: true` means the same text is rendered from BOTH a static Jinja location and a JS fallback literal for the same string, and the web-side test checks both independently so either one drifting fails the guard (equivalent to a `sources: [\"rendered\", \"js\"]` shape without adding a new field).",
   "paths": {
-    "profile": "/me/profile",
+    "profile": "/settings/profile",
     "change_password": "/auth/password/change",
-    "connections": "/me/connections",
+    "connections": "/settings/connections",
     "activity": "/me/activity",
     "news": "/news",
     "how_it_works": "/how-it-works",
@@ -18,7 +18,7 @@
     "apps": "/apps",
     "wallet": "/wallet",
     "agents": "/agents",
-    "memories": "/me/memories",
+    "memories": "/settings/memory",
     "artifact_watches": "/me/artifact-watches",
     "personal_agent": "/me/personal-agent",
     "my_reports": "/me/issues",
@@ -160,31 +160,15 @@
       }
     },
     "menu.profile": {
-      "text": "Profile",
+      "text": "Settings",
       "vars": [],
       "web": {
         "file": "app/web/templates/_app_rail.html",
-        "selector": "#userMenu a[href='/me/profile']"
-      }
-    },
-    "menu.change_password": {
-      "text": "Change password",
-      "vars": [],
-      "web": {
-        "file": "app/web/templates/_app_rail.html",
-        "selector": "#userMenu a[href='/auth/password/change']"
-      }
-    },
-    "menu.my_connections": {
-      "text": "My connections",
-      "vars": [],
-      "web": {
-        "file": "app/web/templates/_app_rail.html",
-        "selector": "#userMenu a[href='/me/connections']"
+        "selector": "#userMenu a[href='/settings/profile']"
       }
     },
     "menu.my_activity": {
-      "text": "Activity center",
+      "text": "Your activity",
       "vars": [],
       "web": {
         "file": "app/web/templates/_app_rail.html",
@@ -1062,36 +1046,12 @@
         "selector": "#nav-wallet .rail-i-label"
       }
     },
-    "menu.what_agnes_remembers": {
-      "text": "What Agnes remembers",
-      "vars": [],
-      "web": {
-        "file": "app/web/templates/_app_rail.html",
-        "selector": "#userMenu a[href='/me/memories']"
-      }
-    },
-    "menu.my_watches": {
-      "text": "My watches",
-      "vars": [],
-      "web": {
-        "file": "app/web/templates/_app_rail.html",
-        "selector": "#userMenu a[href='/me/artifact-watches']"
-      }
-    },
-    "menu.your_artifact_agent": {
-      "text": "Your artifact agent",
-      "vars": [],
-      "web": {
-        "file": "app/web/templates/_app_rail.html",
-        "selector": "#userMenu a[href='/me/personal-agent']"
-      }
-    },
     "menu.my_reports": {
       "text": "My reports",
       "vars": [],
       "web": {
         "file": "app/web/templates/_app_rail.html",
-        "selector": "#userMenu a[href='/me/issues']"
+        "selector": "#railHelpPanel a[href='/me/issues']"
       }
     },
     "menu.documentation": {
@@ -2021,6 +1981,31 @@
     }
   },
   "desktop_only": {
+    "menu.change_password": {
+      "text": "Change password",
+      "vars": [],
+      "rationale": "The web account menu no longer has a Change password item; password accounts change it from the Password row in Settings \u203a Profile. The desktop menu keeps its own entry."
+    },
+    "menu.my_connections": {
+      "text": "My connections",
+      "vars": [],
+      "rationale": "The web account menu folded My connections into Settings \u203a Connections. The desktop menu keeps its own entry, which opens the same page."
+    },
+    "menu.what_agnes_remembers": {
+      "text": "What Agnes remembers",
+      "vars": [],
+      "rationale": "The web account menu folded this into Settings \u203a Memory. The desktop menu keeps its own entry, which opens the same page."
+    },
+    "menu.my_watches": {
+      "text": "My watches",
+      "vars": [],
+      "rationale": "The web account menu no longer lists watches; they are reached from Settings \u203a Notifications. The desktop menu keeps its own entry."
+    },
+    "menu.your_artifact_agent": {
+      "text": "Your artifact agent",
+      "vars": [],
+      "rationale": "The web account menu no longer lists the artifact agent; it is reached from Settings \u203a Notifications and the command palette. The desktop menu keeps its own entry."
+    },
     "rail.admin_tag": {
       "text": "Admin",
       "vars": [],

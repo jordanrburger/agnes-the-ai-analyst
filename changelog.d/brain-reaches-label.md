@@ -1,0 +1,2 @@
+### Changed
+- **The Improvement pages now say who receives a memory item with one word, "Reaches", and what it is about with another, "Domain".** The Review list, the Corporate memory list and both detail pages used to print "Shared with: Everyone" with the domain chips stacked under it, so a chip read as the audience. "Reaches" shows the computed result (Everyone, the groups that receive it, or Admins only with the reason and a link to Access), and "Domain" shows the chips once, or "Unknown domain" for a domain that no longer exists.

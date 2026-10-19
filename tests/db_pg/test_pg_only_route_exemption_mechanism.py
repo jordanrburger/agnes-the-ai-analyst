@@ -202,7 +202,7 @@ def test_post_reload_raise_still_translates_to_typed_501(tmp_path, monkeypatch):
 
     from ._parity_sweep_util import build_seeded_client
 
-    client, token = build_seeded_client("duckdb", tmp_path, monkeypatch, None)
+    client, token = build_seeded_client("duckdb", tmp_path, monkeypatch, None, fresh_app=True)
 
     import src.repositories
 

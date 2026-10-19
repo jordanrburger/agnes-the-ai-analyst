@@ -36,6 +36,7 @@ from pydantic import BaseModel, Field
 
 from app.api._display_name import DISPLAY_NAME_MAX_LEN, normalize_display_name
 from app.auth.dependencies import _get_db, get_current_user, require_session_token
+from app.auth.password_state import can_change_password, has_password
 from src.repositories import audit_repo, usage_repo, users_repo
 
 logger = logging.getLogger(__name__)
@@ -549,6 +550,61 @@ async def get_external_identity(user: dict = Depends(get_current_user)):
     }
 
 
+class SharePointAccessRefreshJob(BaseModel):
+    connection_id: str
+    job_id: str | None
+    deduped: bool
+
+
+class SharePointAccessRefreshStarted(BaseModel):
+    jobs: list[SharePointAccessRefreshJob]
+
+
+@router.post("/sharepoint-access/membership-refresh", status_code=202, response_model=SharePointAccessRefreshStarted)
+def refresh_my_sharepoint_access(user: dict = Depends(get_current_user)):
+    """Refresh the calling user's SharePoint membership snapshot now, so a group change in Microsoft Entra ID
+    reaches the documents they can read in seconds. Once a minute per person: `429` with
+    `retry_after_seconds` otherwise. `409 feature_disabled` when SharePoint is off,
+    `409 document_read_model_off` when SharePoint documents are not filtered per person,
+    `409 no_linked_entra_identity` without a linked Entra identity, and
+    `409 no_sharepoint_connection_for_tenant` when no SharePoint connection reads that tenant."""
+    from app.api.admin_sharepoint import _require_sharepoint_enabled
+    from app.chat.session_principal_guard import deny_principal
+    from src.audit_helpers import log_safe
+    from src.sharepoint_access import read_model
+    from src.sharepoint_access.membership_refresh import (
+        NoLinkedEntraIdentity,
+        NoSharePointConnection,
+        SelfRefreshTooSoon,
+        claim_self_refresh,
+        refresh_user_now,
+    )
+
+    deny_principal(user)
+    _require_sharepoint_enabled()
+    if read_model.current() != "document":
+        raise HTTPException(status_code=409, detail={"error": "document_read_model_off"})
+    try:
+        connections, jobs = refresh_user_now(user["id"], claim=lambda: claim_self_refresh(user["id"]))
+    except SelfRefreshTooSoon as exc:
+        raise HTTPException(
+            status_code=429,
+            detail={"error": "rate_limited", "retry_after_seconds": exc.retry_after_seconds},
+            headers={"Retry-After": str(exc.retry_after_seconds)},
+        ) from None
+    except NoLinkedEntraIdentity:
+        raise HTTPException(status_code=409, detail={"error": "no_linked_entra_identity"}) from None
+    except NoSharePointConnection:
+        raise HTTPException(status_code=409, detail={"error": "no_sharepoint_connection_for_tenant"}) from None
+    log_safe(
+        user_id=user["id"],
+        action="sharepoint.membership_refresh_self",
+        resource=f"user:{user['id']}",
+        params={"connections": connections},
+    )
+    return {"jobs": jobs}
+
+
 class MyConnectionSource(BaseModel):
     id: str
     name: str
@@ -667,6 +723,8 @@ class ProfileAccount(BaseModel):
     name: str | None = None
     active: bool | None = None
     created_at: datetime | str | None = None
+    has_password: bool = False
+    can_change_password: bool = False
 
 
 class ProfileSessionClaims(BaseModel):
@@ -705,6 +763,7 @@ class ProfileResponse(BaseModel):
     telegram: ProfileTelegram
     external_identity: ProfileExternalIdentity | None = None
     google_group_prefix: str | None = None
+    sharepoint_access_refresh: bool = False
     debug_auth_enabled: bool
     session_claims: ProfileSessionClaims | None = None
     token_fingerprint: str | None = None
@@ -768,7 +827,7 @@ def get_profile(
     """The calling user's own profile: account, group memberships, admin mode,
     notification links, voice language and session diagnostics.
 
-    Self-scoped read backing the `/me/profile` page. The session diagnostics
+    Self-scoped read backing the `/settings/profile` page. The session diagnostics
     (decoded claims, token fingerprint) describe the browser session cookie,
     so a PAT caller gets `null` for both.
     """
@@ -785,6 +844,7 @@ def get_profile(
     from app.auth.access import is_user_admin
     from app.auth.elevation import elevation_paused
     from src.repositories import user_group_members_repo
+    from src.sharepoint_access.membership_refresh import self_refresh_available
 
     memberships = []
     for m in user_group_members_repo().list_groups_with_meta_for_user(user["id"]):
@@ -811,6 +871,8 @@ def get_profile(
             name=user.get("name"),
             active=user.get("active"),
             created_at=user.get("created_at"),
+            has_password=has_password(user["id"]),
+            can_change_password=can_change_password(user["id"]),
         ),
         memberships=memberships,
         is_admin=is_user_admin(user["id"], conn),
@@ -823,6 +885,7 @@ def get_profile(
         ),
         external_identity=_profile_external_identity(user["id"]),
         google_group_prefix=os.environ.get("AGNES_GOOGLE_GROUP_PREFIX", "").strip() or None,
+        sharepoint_access_refresh=self_refresh_available(user["id"]),
         debug_auth_enabled=is_debug_auth_enabled(),
         session_claims=ProfileSessionClaims.model_validate(claims) if claims else None,
         token_fingerprint=_token_fingerprint(raw_token),

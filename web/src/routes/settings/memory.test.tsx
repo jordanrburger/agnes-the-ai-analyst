@@ -7,7 +7,7 @@ import { createApiClient } from '../../api/client'
 import type { Bootstrap } from '../../bootstrap'
 import { createAppRouter } from '../../router'
 
-const PAGE = '/me/memories'
+const PAGE = '/settings/memory'
 const AGENTS = '/api/v1/agents'
 const AGENT = '/api/v1/agents/a1'
 const MEMORIES = '/api/v1/agents/a1/memories'
@@ -128,9 +128,11 @@ function mount({
 
 async function group(name: string) {
   const heading = await screen.findByRole('heading', { name })
-  const section = heading.closest('section')
-  if (!section) throw new Error(`no section for ${name}`)
-  return within(section)
+  const card = heading.closest<HTMLElement>('.pattern-section')
+  if (!card) throw new Error(`no card for ${name}`)
+  const toggle = within(heading).queryByRole('button')
+  if (toggle?.getAttribute('aria-expanded') === 'false') await userEvent.click(toggle)
+  return within(card)
 }
 
 const THREE = [
@@ -142,12 +144,7 @@ const THREE = [
 describe('UserMemoriesPage', () => {
   it('renders the three groups from one list with their actions', async () => {
     mount({ rows: THREE })
-    expect(
-      await screen.findByRole('heading', { name: 'What Agnes remembers about you' }),
-    ).toBeInTheDocument()
-    expect(
-      screen.getByText('Notes are used at the start of every conversation. Only you can see them.'),
-    ).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { name: 'Memory' })).toBeInTheDocument()
 
     const waiting = await group('Waiting for you')
     expect(await waiting.findByText('Prefers weekly summaries')).toBeInTheDocument()
@@ -155,7 +152,7 @@ describe('UserMemoriesPage', () => {
     expect(waiting.getByRole('button', { name: 'Save' })).toBeInTheDocument()
     expect(waiting.getByRole('button', { name: 'Dismiss' })).toBeInTheDocument()
 
-    const active = await group('Active')
+    const active = await group('Notes')
     expect(active.getByText('Works in the finance team')).toBeInTheDocument()
     expect(active.getByRole('link', { name: 'From a conversation' })).toHaveAttribute(
       'href',
@@ -191,7 +188,7 @@ describe('UserMemoriesPage', () => {
     await user.click((await group('Waiting for you')).getByRole('button', { name: 'Save' }))
     await waitFor(() => expect(body(`${MEMORIES}/m-pending`)).toEqual([{ action: 'approve' }]))
 
-    await user.click((await group('Active')).getByRole('button', { name: 'Remove' }))
+    await user.click((await group('Notes')).getByRole('button', { name: 'Remove' }))
     await waitFor(() => expect(body(`${MEMORIES}/m-active`)).toEqual([{ action: 'archive' }]))
 
     await user.click((await group('Removed')).getByRole('button', { name: 'Restore' }))
@@ -217,7 +214,7 @@ describe('UserMemoriesPage', () => {
           json(note('m-active', 'active', 'Works in the data team')),
       },
     })
-    await user.click(await (await group('Active')).findByRole('button', { name: 'Edit' }))
+    await user.click(await (await group('Notes')).findByRole('button', { name: 'Edit' }))
     const dialog = await screen.findByRole('dialog', { name: 'Edit note' })
     const text = within(dialog).getByRole('textbox', { name: 'Note text' })
     expect(text).toHaveValue('Works in the finance team')
@@ -244,7 +241,7 @@ describe('UserMemoriesPage', () => {
         content: 'Reports in CZK',
       }),
     )
-    expect(await (await group('Active')).findByText('Reports in CZK')).toBeInTheDocument()
+    expect(await (await group('Notes')).findByText('Reports in CZK')).toBeInTheDocument()
   })
 
   it('keeps a note typed while the previous one was being added', async () => {
@@ -321,14 +318,14 @@ describe('UserMemoriesPage', () => {
 
   it('says the Active group is empty, not that nothing is remembered, when other notes exist', async () => {
     mount({ rows: [note('m-archived', 'archived', 'Uses Excel for pivots')] })
-    const active = await group('Active')
+    const active = await group('Notes')
     expect(await active.findByText('No active notes.')).toBeInTheDocument()
     expect(screen.queryByText(/Nothing remembered yet/)).toBeNull()
   })
 
   it('says nothing is remembered yet when there are no notes at all', async () => {
     mount()
-    const active = await group('Active')
+    const active = await group('Notes')
     expect(await active.findByText(/Nothing remembered yet/)).toBeInTheDocument()
   })
 
@@ -339,7 +336,7 @@ describe('UserMemoriesPage', () => {
       },
     })
     expect(
-      await screen.findByText(/Agnes starts remembering after your first conversation/),
+      await screen.findByText(/Agnes starts remembering from your next conversation/),
     ).toBeInTheDocument()
     expect(screen.getByRole('link', { name: 'Start a conversation' })).toHaveAttribute(
       'href',
