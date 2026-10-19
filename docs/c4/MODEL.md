@@ -86,7 +86,7 @@ TLS termination, security headers and the reverse proxy, started by the tls comp
   - ← `administrator` Administrator — /admin console [HTTPS]
   - ← `spa` Web SPA — Same-origin JSON REST [HTTPS]
   - ← `cli` agnes CLI — Manifest, downloads, queries, push [HTTPS + bearer PAT]
-  - ← `iphoneApp` iPhone app — Browser sign-in callback and token exchange, agent chat [HTTPS + bearer PAT]
+  - ← `iphoneApp` iPhone app — Browser sign-in callback and token exchange, agent chat, push device registration [HTTPS + bearer PAT]
   - ← `claudeCode` Claude Code workspace — OTLP session telemetry [HTTPS]
   - ← `codex` Codex workspace — MCP and OTLP telemetry [HTTPS]
   - ← `clientApp` Client application — Agent API and trigger webhooks [HTTPS]
@@ -3487,7 +3487,7 @@ The second agent client the CLI converges: config.toml with Agnes's MCP entry an
 - **Slack** — `slack`: Events over HTTP or Socket Mode, threaded replies and artifact watch digests. Linked to: `agnes`, `gwSlackBot`, `wkDeliveries`, `wkProductJobs`.
 - **Telegram** — `telegram`: Bot API: verification codes, notifications and watch digests. Linked to: `agnes`, `telegramBot`, `wkDeliveries`.
 - **Twilio** — `twilio`: Phone calls: signed webhooks and media streams in, enrolment calls out. Linked to: `agnes`, `apiVoice`, `gwVoice`.
-- **Apple Push Notification service** — `apns`: Delivers push notifications to the Agnes iPhone app: a fixed line and the agent's name, never message content. Linked to: `agnes`, `wkPush`.
+- **Apple Push Notification service** — `apns`: Delivers push notifications to the Agnes iPhone app: a fixed line and the agent's name, never message content. Linked to: `agnes`, `iphoneApp`, `wkPush`.
 - **SMTP relay** — `smtpRelay`: Magic links, invites and mention, expiry and grant emails. Linked to: `agnes`, `apiArtifactsSharing`, `apiAuthProviders`, `apiWalletPayments`, `wkDeliveries`.
 - **Webhook receivers** — `webhookReceivers`: Owner-registered agent and artifact webhooks, operator chat webhooks and the conversation-export endpoint. Linked to: `agnes`, `apiArtifactsSharing`, `apiNotify`, `wkDeliveries`, `wkSessionAnalysis`.
 - **Support tracker** — `supportTracker`: External issue tracker that receives mirrored problem reports and pushes status changes back. Linked to: `agnes`, `apiIssues`, `apiNotify`.
@@ -3497,5 +3497,5 @@ The second agent client the CLI converges: config.toml with Agnes's MCP entry an
 - **x402 merchants and discovery** — `x402Network`: Merchants selling access over x402 payment headers, and the discovery catalog. Linked to: `agnes`, `apiWalletAccess`, `apiWalletPayments`, `wkProductJobs`.
 - **E2B** — `e2b`: Remote microVM sandboxes the kai-agent engine can run turns in. Linked to: `agnes`, `kaiAgent`.
 - **Client application** — `clientApp`: Calls a named agent profile with a PAT, or fires a signed trigger webhook, and gets a one-shot or streamed answer. Linked to: `agnes`, `apiAgentsApi`, `caddy`, `gwAgentSessions`.
-- **iPhone app** — `iphoneApp`: The native Agnes app for an iPhone: signs in through the browser approval with PKCE, holds its own PAT and chats with the user's agents. Linked to: `analyst`, `caddy`.
+- **iPhone app** — `iphoneApp`: The native Agnes app for an iPhone: signs in through the browser approval with PKCE, holds its own PAT, chats with the user's agents and registers its APNs device token to receive push notifications. Linked to: `analyst`, `apns`, `caddy`.
 - **MCP client** — `mcpClients`: An MCP-capable tool such as Claude Desktop or Cursor connected to Agnes's MCP server with OAuth 2.1 or a PAT. Linked to: `agnes`, `apiMcp`, `caddy`.

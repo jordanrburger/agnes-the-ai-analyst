@@ -62069,6 +62069,10 @@
             "title": "Last Seen At",
             "type": "string"
           },
+          "registration_generation": {
+            "title": "Registration Generation",
+            "type": "integer"
+          },
           "topic": {
             "title": "Topic",
             "type": "string"
@@ -62078,6 +62082,7 @@
           "id",
           "environment",
           "topic",
+          "registration_generation",
           "created_at",
           "last_seen_at"
         ],
@@ -62107,10 +62112,15 @@
           "id": {
             "title": "Id",
             "type": "string"
+          },
+          "registration_generation": {
+            "title": "Registration Generation",
+            "type": "integer"
           }
         },
         "required": [
-          "id"
+          "id",
+          "registration_generation"
         ],
         "title": "PushDeviceRegistered",
         "type": "object"
@@ -176404,7 +176414,7 @@
             "description": "push_registration_rate_limited"
           },
           "503": {
-            "description": "push_not_enabled"
+            "description": "push_not_enabled: push is off or not set up for the requested environment"
           }
         },
         "summary": "Register Push Device",
@@ -176415,7 +176425,7 @@
     },
     "/api/v1/me/push-devices/{device_id}": {
       "delete": {
-        "description": "Remove one of the caller's push devices. Another account's device answers 404.",
+        "description": "Remove one of the caller's push devices.\n\nAllowed for the personal access token that registered the device, or for any of the caller's credentials that\nnames the device's current registration_generation. A token that was replaced by a newer registration removes\nnothing. Another account's device answers 404.",
         "operationId": "remove_push_device_api_v1_me_push_devices__device_id__delete",
         "parameters": [
           {
@@ -176425,6 +176435,24 @@
             "schema": {
               "title": "Device Id",
               "type": "string"
+            }
+          },
+          {
+            "description": "The device's current registration_generation, to remove it with a credential other than the one that registered it.",
+            "in": "query",
+            "name": "registration_generation",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The device's current registration_generation, to remove it with a credential other than the one that registered it.",
+              "title": "Registration Generation"
             }
           },
           {

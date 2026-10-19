@@ -6,6 +6,7 @@ struct AgentRoute: Hashable, Sendable {
   let slug: String
   let name: String
   let threadID: String?
+  var nonce: Int = 0
 }
 
 @MainActor
@@ -21,19 +22,42 @@ final class AppModel {
   private(set) var phase: Phase
   private(set) var signingIn = false
   private(set) var signInError: String?
+  private(set) var notice: String?
+  private(set) var visibleSessionID: String?
+  private(set) var restored = false
+  private(set) var loginRevision = 0
   var path: [AgentRoute] = []
   var typedInstance: String
 
-  @ObservationIgnored private let webSignIn = WebSignIn()
+  let push: PushRegistrar
 
-  init() {
+  typealias Teardown = @Sendable (AuthSession, PushBinding?) async -> Bool
+
+  @ObservationIgnored private let webSignIn = WebSignIn()
+  @ObservationIgnored private let sessions: SessionStoring
+  @ObservationIgnored private let teardown: Teardown
+  @ObservationIgnored private(set) var teardownTask: Task<Void, Never>?
+  @ObservationIgnored private var pendingTap: PushPayload?
+  @ObservationIgnored private var routeSerial = 0
+
+  static let teardownTimeout: TimeInterval = 10
+
+  init(push: PushRegistrar? = nil, sessions: SessionStoring? = nil, teardown: Teardown? = nil) {
+    let push = push ?? PushRegistrar.live()
+    self.push = push
+    self.sessions = sessions ?? KeychainSessionStore()
+    self.teardown = teardown ?? Self.networkTeardown
     typedInstance = UserDefaults.standard.string(forKey: Self.lastInstanceKey) ?? ""
-    if let session = SessionKeychain.load(), !Self.isExpired(session) {
+    if let session = self.sessions.load(), !Self.isExpired(session) {
       phase = .signedIn(session)
+      loginRevision = 1
+      push.begin(session: session, revision: loginRevision)
     } else {
-      SessionKeychain.wipe()
+      self.sessions.wipe()
       phase = .signedOut(notice: nil)
+      _ = push.endLocally()
     }
+    push.onUnauthorized = { [weak self] in self?.expire() }
   }
 
   var session: AuthSession? {
@@ -80,13 +104,16 @@ final class AppModel {
       let session = AuthSession(
         origin: origin.canonical, token: result.token, tokenID: result.tokenID,
         email: result.email, expiresAt: result.expiresAt)
-      guard SessionKeychain.save(session) else {
+      guard sessions.save(session) else {
         signInError = PhoneText.signInFailed
         return
       }
       UserDefaults.standard.set(origin.canonical, forKey: Self.lastInstanceKey)
       path = []
       phase = .signedIn(session)
+      loginRevision += 1
+      push.begin(session: session, revision: loginRevision)
+      Task { await push.refresh() }
     } catch WebSignIn.Failure.cancelled {
       return
     } catch let error as APIError {
@@ -98,25 +125,114 @@ final class AppModel {
 
   func signOut() async {
     guard let session else { return }
-    var confirmed = false
-    if let api {
-      confirmed = (try? await api.revokeToken(id: session.tokenID)) != nil
-    }
-    SessionKeychain.wipe()
+    let binding = invalidatePushRouting()
+    sessions.wipe()
     path = []
-    phase = .signedOut(notice: confirmed ? nil : PhoneText.signOutNotConfirmed)
+    phase = .signedOut(notice: nil)
+    let revision = loginRevision
+    let teardown = teardown
+    teardownTask = Task { [weak self] in
+      let confirmed = await teardown(session, binding)
+      guard !confirmed, let self, self.loginRevision == revision, case .signedOut = self.phase else { return }
+      self.phase = .signedOut(notice: PhoneText.signOutNotConfirmed)
+    }
   }
 
   func expire() {
     guard session != nil else { return }
-    SessionKeychain.wipe()
+    _ = invalidatePushRouting()
+    sessions.wipe()
     path = []
     phase = .signedOut(notice: PhoneText.sessionExpired)
+  }
+
+  private func invalidatePushRouting() -> PushBinding? {
+    loginRevision += 1
+    pendingTap = nil
+    notice = nil
+    visibleSessionID = nil
+    return push.endLocally()
+  }
+
+  private static let networkTeardown: Teardown = { session, binding in
+    guard let origin = session.originURL else { return false }
+    let api = AgnesAPI(origin: origin, token: session.token, timeout: teardownTimeout)
+    return await PushTeardown.run(
+      deviceID: binding?.id,
+      deleteDevice: { try await api.deletePushDevice(id: $0) },
+      revoke: { try await api.revokeToken(id: session.tokenID) })
   }
 
   func open(_ route: AgentRoute) {
     guard session != nil else { return }
     path = [route]
+  }
+
+  func restore() async {
+    await push.refresh()
+    restored = true
+    if let tap = pendingTap {
+      pendingTap = nil
+      await handleTap(tap)
+    }
+  }
+
+  func didBecomeActive() async {
+    guard restored else { return }
+    await push.refresh()
+  }
+
+  func setSessionVisible(_ sessionID: String, _ visible: Bool) {
+    if visible {
+      visibleSessionID = sessionID
+    } else if visibleSessionID == sessionID {
+      visibleSessionID = nil
+    }
+  }
+
+  func showsBanner(for payload: PushPayload) -> Bool {
+    guard let session, push.accepts(payload, session: session) else { return false }
+    return payload.sessionID != visibleSessionID
+  }
+
+  func handleTap(_ payload: PushPayload) async {
+    guard restored else {
+      pendingTap = payload
+      return
+    }
+    guard let session, let api, push.accepts(payload, session: session) else { return }
+    let revision = loginRevision
+    do {
+      let rows = try await api.agentConversations()
+      guard revision == loginRevision else { return }
+      routeSerial += 1
+      if let route = PushRouting.route(for: payload.sessionID, in: rows, nonce: routeSerial) {
+        notice = nil
+        open(route)
+      } else {
+        say(PhoneText.notificationUnavailable)
+      }
+    } catch APIError.unauthorized {
+      guard revision == loginRevision else { return }
+      expire()
+    } catch let apiError as APIError {
+      guard revision == loginRevision else { return }
+      say(apiError.userMessage)
+    } catch {
+      return
+    }
+  }
+
+  func dismissNotice() {
+    notice = nil
+  }
+
+  private func say(_ text: String) {
+    notice = text
+    Task {
+      try? await Task.sleep(nanoseconds: 6_000_000_000)
+      if notice == text { notice = nil }
+    }
   }
 
   static func isExpired(_ session: AuthSession, now: Date = Date()) -> Bool {

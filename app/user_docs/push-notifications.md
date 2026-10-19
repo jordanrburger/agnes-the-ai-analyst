@@ -23,6 +23,23 @@ The push notification shows the agent's name and one of those three lines. It ne
 - Several answers in the same chat within 30 seconds become one push notification.
 - A push notification for an approval or question is dropped when that question times out.
 
+## On your iPhone
+
+Install the {{ brand }} iPhone app from TestFlight, sign in to this instance
+and allow notifications when the app asks. See
+[The {{ brand }} app for iPhone](/documentation/iphone-app). The app asks once,
+after your first sign-in; if you said no, turn notifications on for the app in
+the iPhone's Settings.
+
+- Tapping a push notification opens that chat, or the topic inside it.
+- While you have that chat open in the app, no banner is shown for it.
+- A push notification that does not belong to your current sign-in on the
+  phone is ignored, so signing out or signing in as someone else never opens a
+  chat of the previous account.
+- If the chat is gone or closed by the time you tap, the app tells you so.
+- If the instance has not set up push, the app works as before and shows no
+  notifications.
+
 ## Your phones
 
 A phone is registered by the {{ brand }} iPhone app when you sign in. Each phone is tied to the sign-in that registered it: if you revoke that sign-in's personal access token, or an admin does, the phone stops receiving push notifications at once. You can have a limited number of phones registered at the same time.
@@ -40,7 +57,7 @@ Push notifications go through Apple's push service. They need an iPhone app buil
 
 1. In the Apple Developer account, create a push key and note the team ID and the key ID.
 2. Open [Server config](/admin/server-config) and set the push settings: the team ID, the bundle ID and the key ID of each environment.
-3. Store each key in the server's vault, from your own terminal:
+3. Store each key in the server's vault, from your own terminal. TestFlight and App Store builds use the production key, builds installed from Xcode the sandbox key:
 
 ```bash
 agnes admin push-secret set sandbox
@@ -52,4 +69,4 @@ The command reads the key from a hidden prompt, or from standard input with `--v
 
 4. Turn on the push notifications switch in the same settings.
 
-The settings and keys are read on every push notification, so a change applies at once.
+The settings and keys are read on every push notification and every phone registration, so a change applies at once. A phone that signs in while push is off, or while the key of its environment is missing, is simply not registered; it registers the next time the app is started after you finish the setup.

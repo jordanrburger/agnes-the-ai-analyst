@@ -8231,7 +8231,8 @@ question is waiting). Postgres-only (`501 requires_postgres_backend` on
 DuckDB); errors are `{"error": ...}`.
 
 `PUT /api/v1/me/push-devices` with `{"device_token": "<hex, 64 to 200
-characters, an even number>", "environment": "sandbox" | "production"}` → `200 {id}`. Needs the
+characters, an even number>", "environment": "sandbox" | "production"}` → `200 {id, registration_generation}`,
+the generation read in the same transaction that registered the token. Needs the
 signed-in person's own personal access token: a browser session, an agent PAT,
 the scheduler token and a chat-session credential answer `403 user_pat_required`.
 The caller and the registering token are taken from the credential, the bundle ID
@@ -8240,14 +8241,18 @@ returns the same `id`; a token already bound to another account is rebound to th
 caller and the earlier account stops receiving its alerts. `409
 push_device_limit` (`push.max_devices_per_user`, default 10 active per person),
 `429 push_registration_rate_limited` (`push.registrations_per_hour`, default 30),
-`503 push_not_enabled` (`push.apns.enabled` is off). Revoking the registering
+`503 push_not_enabled` (the push switch is off, or `push.apns` has no team ID, key ID or vault
+signing key for the requested environment). Revoking the registering
 token, by its owner or an admin, disables its devices at once.
 
 `GET /api/v1/me/push-devices` → `200 {devices: [{id, environment, topic,
-created_at, last_seen_at}]}`, the caller's active devices; never a device token.
+registration_generation, created_at, last_seen_at}]}`, the caller's active devices; never a device token.
 
-`DELETE /api/v1/me/push-devices/{device_id}` → `204`; another person's device
-answers `404 push_device_not_found`.
+`DELETE /api/v1/me/push-devices/{device_id}` → `204`. The personal access token
+that registered the device removes it; any other credential of the owner must
+send `?registration_generation=<the device's current generation>`, which `GET`
+lists. A token that a newer registration replaced removes nothing and, like
+another person's device, answers `404 push_device_not_found`.
 
 An alert carries the agent's name and one of "Answered", "Needs your approval",
 "Needs your answer", plus `session_id`, `kind`, `registration_id` and `registration_generation` for the app;
