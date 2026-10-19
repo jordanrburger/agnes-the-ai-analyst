@@ -67,9 +67,11 @@ function build(
 }
 
 export function draftAnswerPrompt(question: OpenQuestion, link: string): string {
-  for (let count = WORDING_COUNT; count > 0; count -= 1) {
-    const prompt = build(question, link, count, OWNER_COUNT)
-    if (encodeURIComponent(prompt).length <= ENCODED_LIMIT) return prompt
+  for (let wordings = WORDING_COUNT; wordings >= 0; wordings -= 1) {
+    for (let owners = OWNER_COUNT; owners >= 0; owners -= 1) {
+      const prompt = build(question, link, wordings, owners)
+      if (encodeURIComponent(prompt).length <= ENCODED_LIMIT) return prompt
+    }
   }
   return build(question, link, 0, 0)
 }

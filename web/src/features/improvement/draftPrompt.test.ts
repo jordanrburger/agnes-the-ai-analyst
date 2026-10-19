@@ -141,6 +141,25 @@ describe('draftAnswerPrompt', () => {
     expect(prompt).toContain('Domain: "Finance" (decided by')
   })
 
+  it('drops owner names before it drops other wordings', () => {
+    const subject = '🚀'.repeat(100)
+    const owners = Array.from({ length: 5 }, (_, index) => ({
+      user_id: `u${index}`,
+      name: '🚀'.repeat(60),
+    }))
+    const wordings = [
+      wording('q1', subject),
+      ...['a', 'b', 'c'].map((id) => wording(id, `Other ${id}?`)),
+    ]
+    const prompt = draftAnswerPrompt(
+      question({ subject, wordings, domain: { domain_id: 'd1', name: 'Finance', owners } }),
+      LINK,
+    )
+    expect(prompt).toContain('- "Other c?"')
+    expect(prompt.split('🚀'.repeat(60)).length - 1).toBeLessThan(5)
+    expect(encodeURIComponent(prompt).length).toBeLessThanOrEqual(6000)
+  })
+
   it('says admins decide when the domain has no owners', () => {
     const prompt = draftAnswerPrompt(
       question({ domain: { domain_id: 'd1', name: 'Finance', owners: [] } }),
