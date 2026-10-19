@@ -1391,14 +1391,16 @@ function _spCountsText(obj) {
   return parts.length ? parts.join(", ") : "none";
 }
 
+const _spTime = (v) => (v ? new Date(v).toLocaleString() : "never");
+
 function _spMembershipTrackingHtml(tracking) {
   if (!tracking) return "";
   const off = (tracking.resources || []).filter((r) => r.state === "off");
   const permission = { groups: "GroupMember.Read.All", users: "User.Read.All" };
   const detail = off
-    .map((r) => ` — ${_esc(r.resource)} changes are not read: grant ${_esc(permission[r.resource] || "")} to the app; next try after ${_esc(String(r.consent_denied_until ?? ""))}`)
+    .map((r) => ` — ${_esc(r.resource)} changes are not read: grant ${_esc(permission[r.resource] || "")} to the app; next try after ${_esc(_spTime(r.consent_denied_until))}`)
     .join("");
-  return `<li><b>Membership Change Tracking</b>: ${_esc(tracking.state)} · last read ${_esc(String(tracking.last_ok_at ?? "never"))}${detail}</li>`;
+  return `<li><b>Membership Change Tracking</b>: ${_esc(tracking.state)} · last read ${_esc(_spTime(tracking.last_ok_at))}${detail}</li>`;
 }
 
 function _spDocPermissionsHtml(body) {
