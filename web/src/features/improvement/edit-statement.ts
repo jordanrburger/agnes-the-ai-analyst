@@ -34,19 +34,22 @@ export function statementEditChanged(
 }
 
 export function statementEditBody(
-  proposal: Pick<ProposalSummary, 'statement'>,
+  proposal: Pick<ProposalSummary, 'title' | 'statement'>,
   draft: StatementDraft,
 ): StatementEditBody {
+  const titleChanged = collapsed(draft.title) !== collapsed(proposal.title)
   return {
     statement: draft.statement,
     expected_statement: proposal.statement,
-    title: draft.title,
+    ...(titleChanged ? { title: draft.title, expected_title: proposal.title } : {}),
   }
 }
 
 export function statementEditMessage(checks: StatementEdit['checks']): string {
   if (checks === 'budget_spent')
     return "Saved. Today's check budget is spent, so the checks run when it resets."
+  if (checks === 'disabled')
+    return 'Saved. Memory checks are off, so nothing runs until an admin turns them on.'
   if (checks === 'waiting') return 'Saved. The checks run again on the next check run.'
   return 'Saved. The checks run again on the new statement.'
 }

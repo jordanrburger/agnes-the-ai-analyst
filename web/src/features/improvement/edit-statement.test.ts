@@ -59,6 +59,14 @@ describe('statementEditBody', () => {
       statement: 'New.',
       expected_statement: proposal.statement,
       title: 'T',
+      expected_title: proposal.title,
+    })
+  })
+
+  it('leaves the title out when only the statement changed', () => {
+    expect(statementEditBody(proposal, { title: proposal.title, statement: 'New.' })).toEqual({
+      statement: 'New.',
+      expected_statement: proposal.statement,
     })
   })
 })
@@ -66,6 +74,7 @@ describe('statementEditBody', () => {
 describe('statementEditMessage', () => {
   it('says when the checks wait for the budget', () => {
     expect(statementEditMessage('budget_spent')).toContain('budget')
+    expect(statementEditMessage('disabled')).toContain('off')
     expect(statementEditMessage('waiting')).toContain('next check run')
     expect(statementEditMessage('queued')).toContain('new statement')
   })

@@ -73,7 +73,9 @@ _UNBACKED_LIST = sa.text(
 )
 _LATEST_CHECK = (
     "(SELECT v.status FROM memory_check_evaluations v WHERE v.proposal_id = p.id AND v.trigger <> 'recheck' "
-    "AND v.status IN ('verified', 'unverified') ORDER BY v.started_at DESC, v.id DESC LIMIT 1)"
+    "AND v.status IN ('verified', 'unverified') "
+    "AND (p.payload->>'statement_edited_at' IS NULL "
+    "OR v.started_at > (p.payload->>'statement_edited_at')::timestamptz) ORDER BY v.started_at DESC, v.id DESC LIMIT 1)"
 )
 _IMPACT = sa.text(
     "SELECT COUNT(*) AS created, "

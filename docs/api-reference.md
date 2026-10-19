@@ -8682,7 +8682,7 @@ scanned again, the checks the check runner drafted are retired (checks a
 reviewer wrote are kept) and the proposal goes back to `drafted`. Then the
 check run is requested. Answers `200 {proposal, retired_checks, checks}` where
 `checks` is `queued`, `waiting` (the next check tick picks it up) or
-`budget_spent` (it runs once the daily check budget resets). Errors:
+`budget_spent` (it runs once the daily check budget resets) or `disabled` (checks are off or the budget is 0). `expected_title`, when sent, must match the current title or the answer is `409 statement_changed`. Errors:
 `404 proposal_not_found`, `403 not_a_curator`, `422 unsupported_target_kind`
 (not a memory proposal), `409 proposal_not_open` for a decided one,
 `409 proposal_evaluating` while its checks run, `409 statement_changed` when

@@ -1359,7 +1359,7 @@ def test_a_spent_check_budget_saves_the_edit_and_leaves_the_run_for_when_it_rese
 
 def test_checks_that_cannot_be_queued_now_are_picked_up_by_the_next_tick(api, monkeypatch):
     monkeypatch.setattr(
-        "src.corporate_memory.review.request_memory_checks", lambda ids: {"status": "disabled", "proposal_ids": ids}
+        "src.corporate_memory.review.request_memory_checks", lambda ids: {"status": "none", "proposal_ids": []}
     )
     proposal = api["propose"]()
     response = api["client"].put(_edit_url(proposal["id"]), json=_edit_body(), headers=api["admin"])
@@ -1415,3 +1415,61 @@ def test_a_later_evaluation_counts_again_after_an_edit(api, requested_checks):
     _verified_evaluation(proposal["id"])
     latest = memory_checks_repo().latest_evaluation(proposal["id"], reader=MemoryReader.organisation())
     assert latest["status"] == "verified"
+
+
+def test_a_title_change_from_an_old_title_is_a_conflict_and_an_unchanged_title_is_not_sent(api, requested_checks):
+    proposal = api["propose"]()
+    c = api["client"]
+    first = c.put(
+        _edit_url(proposal["id"]),
+        json=_edit_body(statement="Bench means the is_bench flag.", title="Bench policy", expected_title="definition of bench"),
+        headers=api["admin"],
+    )
+    assert first.status_code == 200, first.text
+    stale = c.put(
+        _edit_url(proposal["id"]),
+        json=_edit_body(statement="Bench means the is_bench flag.", title="Other", expected_title="definition of bench"),
+        headers=api["admin"],
+    )
+    assert stale.status_code == 409
+    assert stale.json()["detail"]["error"] == "statement_changed"
+    kept = c.put(_edit_url(proposal["id"]), json=_edit_body(), headers=api["admin"])
+    assert kept.status_code == 200
+    assert kept.json()["proposal"]["title"] == "Bench policy"
+
+
+def test_checks_switched_off_are_reported_as_disabled(api, monkeypatch):
+    monkeypatch.setattr(
+        "src.corporate_memory.review.request_memory_checks", lambda ids: {"status": "disabled", "proposal_ids": ids}
+    )
+    proposal = api["propose"]()
+    response = api["client"].put(_edit_url(proposal["id"]), json=_edit_body(), headers=api["admin"])
+    assert response.json()["checks"] == "disabled"
+
+
+def test_evaluations_from_before_an_edit_do_not_use_up_the_retries(api, requested_checks):
+    from src.repositories import memory_checks_repo
+
+    proposal = api["propose"]()
+    _verified_evaluation(proposal["id"])
+    _verified_evaluation(proposal["id"])
+    reader = MemoryReader.organisation()
+    assert memory_checks_repo().evaluation_count(proposal["id"], reader=reader) == 2
+    assert api["client"].put(_edit_url(proposal["id"]), json=_edit_body(), headers=api["admin"]).status_code == 200
+    assert memory_checks_repo().evaluation_count(proposal["id"], reader=reader) == 0
+
+
+def test_impact_does_not_count_a_verdict_from_before_an_edit(api, requested_checks):
+    from datetime import UTC, datetime, timedelta
+
+    from src.repositories import improvement_proposals_repo
+
+    proposal = api["propose"]()
+    _verified_evaluation(proposal["id"])
+    since, until = datetime.now(UTC) - timedelta(days=1), datetime.now(UTC) + timedelta(days=1)
+    before = improvement_proposals_repo().impact_counts(since=since, until=until, reader=MemoryReader.organisation())
+    assert before["verified"] == 1
+    assert api["client"].put(_edit_url(proposal["id"]), json=_edit_body(), headers=api["admin"]).status_code == 200
+    after = improvement_proposals_repo().impact_counts(since=since, until=until, reader=MemoryReader.organisation())
+    assert after["verified"] == 0
+    assert after["checked"] == 0

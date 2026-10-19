@@ -580,6 +580,7 @@ class MemoryChecksPgRepository:
                     .where(
                         evaluations.c.proposal_id == proposal_id,
                         _not_recheck(evaluations),
+                        _after_statement_edit(evaluations),
                         _visible_source(reader, evaluations),
                     )
                 ).scalar()

@@ -45,6 +45,7 @@ POLICY_DECISIONS = frozenset({"review", "auto"})
 CHECKS_QUEUED = "queued"
 CHECKS_BUDGET_SPENT = "budget_spent"
 CHECKS_WAITING = "waiting"
+CHECKS_DISABLED = "disabled"
 
 
 class ReviewError(Exception):
@@ -266,8 +267,10 @@ def _checks_request_outcome(proposal_id: str) -> str:
     config = get_memory_config()
     if config is not None and budget_usd(config) > 0 and not CheckBudget(config).has_room():
         return CHECKS_BUDGET_SPENT
-    queued = request_memory_checks([proposal_id]).get("status") == "queued"
-    return CHECKS_QUEUED if queued else CHECKS_WAITING
+    status = request_memory_checks([proposal_id]).get("status")
+    if status == "queued":
+        return CHECKS_QUEUED
+    return CHECKS_DISABLED if status == "disabled" else CHECKS_WAITING
 
 
 def edit_statement(
@@ -276,6 +279,7 @@ def edit_statement(
     expected_statement: str,
     statement: str,
     title: str | None = None,
+    expected_title: str | None = None,
     curated: set[str] | None = None,
 ) -> dict:
     proposals = improvement_proposals_repo()
@@ -294,6 +298,8 @@ def edit_statement(
         if proposal["status"] == STATUS_EVALUATING:
             raise ReviewError("proposal_evaluating", 409)
         if not _same_statement(expected_statement, original.get("statement")):
+            raise ReviewError("statement_changed", 409)
+        if expected_title is not None and not _same_statement(expected_title, original.get("title")):
             raise ReviewError("statement_changed", 409)
         payload = merged_payload(original, {"statement": statement, "title": title})
         if not payload["statement"]:

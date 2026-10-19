@@ -387,12 +387,15 @@ class MemoryStatementEditIn(BaseModel):
         max_length=4000, description="The statement the editor was looking at; a different current one is a 409."
     )
     title: str | None = Field(None, max_length=200)
+    expected_title: str | None = Field(
+        None, max_length=200, description="The title the editor was looking at; required to change the title safely."
+    )
 
 
 class MemoryStatementEditOut(BaseModel):
     proposal: MemoryProposalOut
     retired_checks: int
-    checks: Literal["queued", "waiting", "budget_spent"]
+    checks: Literal["queued", "waiting", "budget_spent", "disabled"]
 
 
 class MemoryRetireIn(BaseModel):
@@ -964,8 +967,9 @@ def edit_memory_proposal_statement(
     someone edited it first and the answer is `409 statement_changed`.
     The checks the check runner drafted are retired so they are drafted again from the new statement (checks a
     reviewer wrote are kept), the proposal goes back to `drafted`, and the check run is requested. `checks` says
-    what happens next: `queued`, `waiting` (the next check tick picks it up) or `budget_spent` (it runs once the
-    daily check budget resets).
+    what happens next: `queued`, `waiting` (the next check tick picks it up), `budget_spent` (it runs once the
+    daily check budget resets) or `disabled` (checks are off or the budget is 0, so nothing runs until an admin
+    changes that). `expected_title` guards a title change the way `expected_statement` guards the statement.
     """
     try:
         result = edit_statement(
@@ -973,6 +977,7 @@ def edit_memory_proposal_statement(
             expected_statement=body.expected_statement,
             statement=body.statement,
             title=body.title,
+            expected_title=body.expected_title,
             curated=reviewer.curated,
         )
     except ReviewError as exc:

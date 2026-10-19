@@ -23107,8 +23107,9 @@ export interface paths {
          *     someone edited it first and the answer is `409 statement_changed`.
          *     The checks the check runner drafted are retired so they are drafted again from the new statement (checks a
          *     reviewer wrote are kept), the proposal goes back to `drafted`, and the check run is requested. `checks` says
-         *     what happens next: `queued`, `waiting` (the next check tick picks it up) or `budget_spent` (it runs once the
-         *     daily check budget resets).
+         *     what happens next: `queued`, `waiting` (the next check tick picks it up), `budget_spent` (it runs once the
+         *     daily check budget resets) or `disabled` (checks are off or the budget is 0, so nothing runs until an admin
+         *     changes that). `expected_title` guards a title change the way `expected_statement` guards the statement.
          */
         put: operations["edit_memory_proposal_statement_api_memory_proposals__proposal_id__statement_put"];
         post?: never;
@@ -51268,6 +51269,11 @@ export interface components {
              * @description The statement the editor was looking at; a different current one is a 409.
              */
             expected_statement: string;
+            /**
+             * Expected Title
+             * @description The title the editor was looking at; required to change the title safely.
+             */
+            expected_title?: string | null;
             /** Statement */
             statement: string;
             /** Title */
@@ -51279,7 +51285,7 @@ export interface components {
              * Checks
              * @enum {string}
              */
-            checks: "queued" | "waiting" | "budget_spent";
+            checks: "queued" | "waiting" | "budget_spent" | "disabled";
             proposal: components["schemas"]["MemoryProposalOut"];
             /** Retired Checks */
             retired_checks: number;

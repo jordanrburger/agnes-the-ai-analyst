@@ -52768,6 +52768,19 @@
             "title": "Expected Statement",
             "type": "string"
           },
+          "expected_title": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The title the editor was looking at; required to change the title safely.",
+            "title": "Expected Title"
+          },
           "statement": {
             "maxLength": 4000,
             "title": "Statement",
@@ -52799,7 +52812,8 @@
             "enum": [
               "queued",
               "waiting",
-              "budget_spent"
+              "budget_spent",
+              "disabled"
             ],
             "title": "Checks",
             "type": "string"
@@ -158053,7 +158067,7 @@
     },
     "/api/memory/proposals/{proposal_id}/statement": {
       "put": {
-        "description": "Replace the statement (and optionally the title) of a waiting memory proposal and check it again.\n\nNeeds a person's credential and the right to decide the proposal: an admin, or a curator of every one of its\ndomains. Only a memory proposal that is drafted, unverified or verified can be edited; one whose checks are\nrunning (`409 proposal_evaluating`) or that was decided (`409 proposal_not_open`) cannot.\n`expected_statement` is the statement the editor started from; if the proposal's statement is different now,\nsomeone edited it first and the answer is `409 statement_changed`.\nThe checks the check runner drafted are retired so they are drafted again from the new statement (checks a\nreviewer wrote are kept), the proposal goes back to `drafted`, and the check run is requested. `checks` says\nwhat happens next: `queued`, `waiting` (the next check tick picks it up) or `budget_spent` (it runs once the\ndaily check budget resets).",
+        "description": "Replace the statement (and optionally the title) of a waiting memory proposal and check it again.\n\nNeeds a person's credential and the right to decide the proposal: an admin, or a curator of every one of its\ndomains. Only a memory proposal that is drafted, unverified or verified can be edited; one whose checks are\nrunning (`409 proposal_evaluating`) or that was decided (`409 proposal_not_open`) cannot.\n`expected_statement` is the statement the editor started from; if the proposal's statement is different now,\nsomeone edited it first and the answer is `409 statement_changed`.\nThe checks the check runner drafted are retired so they are drafted again from the new statement (checks a\nreviewer wrote are kept), the proposal goes back to `drafted`, and the check run is requested. `checks` says\nwhat happens next: `queued`, `waiting` (the next check tick picks it up), `budget_spent` (it runs once the\ndaily check budget resets) or `disabled` (checks are off or the budget is 0, so nothing runs until an admin\nchanges that). `expected_title` guards a title change the way `expected_statement` guards the statement.",
         "operationId": "edit_memory_proposal_statement_api_memory_proposals__proposal_id__statement_put",
         "parameters": [
           {
