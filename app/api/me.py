@@ -203,8 +203,13 @@ class OnboardedRequest(BaseModel):
     onboarded: bool = True
 
 
-@router.post("/onboarded")
-async def post_onboarded(
+class OnboardedResponse(BaseModel):
+    status: Literal["ok"]
+    onboarded: bool
+
+
+@router.post("/onboarded", response_model=OnboardedResponse)
+def post_onboarded(
     body: OnboardedRequest = OnboardedRequest(),
     user: dict = Depends(get_current_user),
 ):
@@ -485,7 +490,24 @@ def compute_home_stats(user: dict, window: str = "24h") -> dict:
     }
 
 
-@router.get("/home-stats")
+class HomeStatsTokens(BaseModel):
+    input: int
+    output: int
+    cache_read: int
+    cache_creation: int
+    total: int
+
+
+class HomeStatsResponse(BaseModel):
+    window: Literal["24h", "7d"]
+    last_pull_at: str | None
+    sessions: int
+    prompts: int
+    tokens: HomeStatsTokens
+    projects: int
+
+
+@router.get("/home-stats", response_model=HomeStatsResponse)
 async def get_home_stats(
     window: str = "24h",
     user: dict = Depends(get_current_user),

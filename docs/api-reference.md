@@ -7531,6 +7531,21 @@ paginating a table.
 - /api/health
 - /api/health/detailed
 
+### `/api/home` — Home page data
+
+What the `/home` page shows the caller: whether they finished setup
+(`onboarded`), whether they are an admin, the workspace folder name and
+launcher word, whether the auto-mode launch step and the status frame are on,
+the operator's overview and the latest news intro as sanitized HTML (empty
+when unset), the agent tiles of the setup prompt (`id`, `label`,
+`capability`, `hint`, `icon_url`), up to four example prompts built from the
+data the caller can query, and the Claude Code setup script (the admin
+override from `/admin/initial-workspace` when one is set). Nothing in it is a
+secret: the setup code and the login token have their own endpoints. Any
+authenticated user.
+
+- /api/home
+
 ### `/api/initial-workspace` — Initial workspace (user-facing)
 
 - /api/initial-workspace
