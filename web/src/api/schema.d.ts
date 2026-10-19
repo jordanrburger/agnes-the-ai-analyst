@@ -50508,6 +50508,11 @@ export interface components {
              * @default false
              */
             evidence_withheld: boolean;
+            /**
+             * Gap Kind
+             * @description For a source gap: fix when it describes something someone must correct in the data or documents, knowledge when it states lasting knowledge that may be promoted to memory.
+             */
+            gap_kind?: ("fix" | "knowledge") | null;
             /** Id */
             id: string;
             /** Policy Decision */
@@ -50519,6 +50524,8 @@ export interface components {
             promoted_from_source_gap: boolean;
             /** Retargeted From */
             retargeted_from?: string | null;
+            /** @description For an open source gap: where it went. Absent once the gap is decided. */
+            routed_to?: components["schemas"]["SourceGapRouteOut"] | null;
             /** Scope */
             scope: string;
             semantic?: components["schemas"]["SemanticEditOut"] | null;
@@ -50578,6 +50585,11 @@ export interface components {
              * @default 0
              */
             evidence_count: number;
+            /**
+             * Gap Kind
+             * @description For a source gap: fix when it describes something someone must correct in the data or documents, knowledge when it states lasting knowledge that may be promoted to memory.
+             */
+            gap_kind?: ("fix" | "knowledge") | null;
             /** Id */
             id: string;
             /** Policy Decision */
@@ -50589,6 +50601,8 @@ export interface components {
             promoted_from_source_gap: boolean;
             /** Retargeted From */
             retargeted_from?: string | null;
+            /** @description For an open source gap: where it went. Absent once the gap is decided. */
+            routed_to?: components["schemas"]["SourceGapRouteOut"] | null;
             /** Scope */
             scope: string;
             semantic?: components["schemas"]["SemanticEditOut"] | null;
@@ -58274,6 +58288,21 @@ export interface components {
             /** Crawl Status */
             crawl_status: string | null;
         };
+        /** SourceGapRouteOut */
+        SourceGapRouteOut: {
+            /** Metric Id */
+            metric_id?: string | null;
+            /** Owner Name */
+            owner_name?: string | null;
+            /** Owner User Id */
+            owner_user_id?: string | null;
+            /**
+             * To
+             * @description metric_owner when a fix the gap describes went to the owner of the metric it names; admins otherwise.
+             * @enum {string}
+             */
+            to: "metric_owner" | "admins";
+        };
         /**
          * SourceNextStep
          * @description The one move that gets a source's data to a person.
@@ -61873,6 +61902,11 @@ export interface components {
             created_at: string | null;
             /** Id */
             id: string;
+            /**
+             * Target Kind
+             * @description semantic_model for a proposed change to the metric's definition, source_gap for a fix someone must make to the data or documents behind it.
+             */
+            target_kind: string;
             /** Title */
             title: string;
         };

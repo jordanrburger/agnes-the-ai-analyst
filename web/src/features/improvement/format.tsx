@@ -34,6 +34,19 @@ export const TARGET_LABELS: Record<string, string> = {
   source_gap: 'Source gap',
 }
 
+export const GAP_KIND_LABELS: Record<string, string> = {
+  fix: 'Fix to make',
+  knowledge: 'Knowledge',
+}
+
+export function gapDestination(
+  route: { to: string; owner_name?: string | null } | null | undefined,
+): string {
+  if (!route) return ''
+  if (route.to === 'metric_owner') return `Metric owner · ${route.owner_name || 'unnamed'}`
+  return 'Admins'
+}
+
 export const SIGNAL_LABELS: Record<string, string> = {
   user_taught: 'Taught',
   user_corrected: 'Corrected',

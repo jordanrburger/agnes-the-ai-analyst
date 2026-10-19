@@ -30,6 +30,10 @@ _OWNER_FINDING = (
     "COALESCE(p.payload ->> 'scope', 'all') = 'all' AND COALESCE(p.payload ->> 'admin_only', '') <> 'true'"
 )
 _FINDING_ROUTED = f"{_OWNER_FINDING} AND COALESCE(p.payload ->> 'metric_id', '') = ANY(CAST(:routed_metric_ids AS text[]))"
+_FIX_GAP = (
+    "p.target_kind = 'source_gap' AND COALESCE(p.payload ->> 'gap_kind', "
+    "CASE WHEN p.payload ->> 'statement_kind' = 'finding' THEN 'fix' ELSE 'knowledge' END) = 'fix'"
+)
 _REPORT_ROUTED = "COALESCE(f.metric_id, '') = ANY(CAST(:routed_metric_ids AS text[]))"
 _OWNER_ROUTED_QUEUES = frozenset({"semantic_findings", "semantic_reports"})
 
@@ -211,10 +215,11 @@ class AdminQueueItemsPgRepository:
 
     def owner_waiting(self, metric_id: str) -> dict[str, list[dict[str, Any]]]:
         findings_sql = (
-            "SELECT p.id, COALESCE(NULLIF(p.payload ->> 'title', ''), p.subject) AS title, "
+            "SELECT p.id, p.target_kind, COALESCE(NULLIF(p.payload ->> 'title', ''), p.subject) AS title, "
             "p.payload ->> 'address' AS address, p.payload ->> 'model_id' AS model_id, p.created_at "
             "FROM improvement_proposals p "
-            f"WHERE p.target_kind = 'semantic_model' AND p.status IN {_OPEN_PROPOSAL_STATUSES} AND {_OWNER_FINDING} "
+            f"WHERE (p.target_kind = 'semantic_model' OR ({_FIX_GAP})) "
+            f"AND p.status IN {_OPEN_PROPOSAL_STATUSES} AND {_OWNER_FINDING} "
             "AND p.payload ->> 'metric_id' = :metric_id ORDER BY p.created_at DESC, p.id"
         )
         reports_sql = (
@@ -239,6 +244,9 @@ class AdminQueueItemsPgRepository:
             "(SELECT count(*) FROM improvement_proposals p WHERE p.target_kind = 'semantic_model' "
             f"AND p.status IN {_OPEN_PROPOSAL_STATUSES} AND {_OWNER_FINDING} "
             "AND p.payload ->> 'metric_id' = m.metric_id) AS findings, "
+            f"(SELECT count(*) FROM improvement_proposals p WHERE {_FIX_GAP} "
+            f"AND p.status IN {_OPEN_PROPOSAL_STATUSES} AND {_OWNER_FINDING} "
+            "AND p.payload ->> 'metric_id' = m.metric_id) AS fixes, "
             "(SELECT count(*) FROM semantic_feedback f WHERE f.kind = 'issue' AND f.status <> 'resolved' "
             "AND f.metric_id = m.metric_id) AS reports "
             "FROM m"
@@ -249,7 +257,20 @@ class AdminQueueItemsPgRepository:
             str(r["metric_id"]): {
                 "name": r["name"] or str(r["metric_id"]),
                 "findings": int(r["findings"]),
+                "fixes": int(r["fixes"]),
                 "reports": int(r["reports"]),
             }
             for r in rows
         }
+
+    def routed_fix_gap_count(self, metric_ids: Sequence[str]) -> int:
+        ids = sorted(set(metric_ids))
+        if not ids:
+            return 0
+        sql = (
+            f"SELECT count(*) FROM improvement_proposals p WHERE {_FIX_GAP} "
+            f"AND p.status IN {_OPEN_PROPOSAL_STATUSES} AND {_OWNER_FINDING} "
+            "AND p.payload ->> 'metric_id' = ANY(CAST(:ids AS text[]))"
+        )
+        with self._engine.connect() as conn:
+            return int(conn.execute(sa.text(sql), {"ids": ids}).scalar() or 0)
