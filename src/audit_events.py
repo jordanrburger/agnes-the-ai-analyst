@@ -1283,7 +1283,7 @@ CATALOG: dict[str, AuditEvent] = {
     "semantic_finding.reject": AuditEvent(
         "semantic_finding.reject",
         "mutation",
-        "A reviewer rejected a semantic-layer finding; no annotation changed.",
+        "A reviewer rejected a semantic-layer finding; no annotation changed. params.as is admin or metric_owner.",
     ),
     "semantic_annotations.browse": AuditEvent(
         "semantic_annotations.browse",
@@ -1363,7 +1363,7 @@ CATALOG: dict[str, AuditEvent] = {
     "semantic_feedback.resolved": AuditEvent(
         "semantic_feedback.resolved",
         "mutation",
-        "An admin resolved a semantic-layer feedback report.",
+        "An admin or the metric's owner resolved a semantic-layer feedback report; params.as says which.",
     ),
     # -- Wave 2 -- Task 1: declarative action emission -----------------------
     # 127 actions minted while flipping the 135 mutating routes that were

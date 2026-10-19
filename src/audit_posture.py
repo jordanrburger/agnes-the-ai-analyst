@@ -860,6 +860,7 @@ POSTURE: dict[str, str] = {
     # -- app.api.semantic_feedback ---------------------------------------------
     "POST /api/admin/semantic-feedback/{feedback_id}/resolve": "semantic_feedback.resolved",
     "POST /api/semantic-feedback": "semantic_feedback.submit",
+    "POST /api/semantic-feedback/{feedback_id}/resolution": "semantic_feedback.resolved",
     # -- app.api.semantic_layer_coverage ---------------------------------------
     # The coverage-tag pair writes no row of its own — AuditFallbackMiddleware
     # emits the action named here on its behalf (this branch declared it
@@ -2028,6 +2029,7 @@ READ_POSTURE: dict[str, str] = {
     # submissions, but a moderation QUEUE backing a page, same shape and same
     # posture as `GET /api/admin/store/submissions` above.
     "GET /api/admin/semantic-feedback": "exempt:ui_support",
+    "GET /api/metric-catalog/{metric_id:path}/waiting": "exempt:ui_support",
     # -- app.api.semantic_layer_coverage --
     "GET /api/admin/semantic-layer/health": "exempt:ui_support",
     "GET /api/admin/semantic-layer/page-context": "exempt:ui_support",

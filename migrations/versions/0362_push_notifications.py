@@ -1,7 +1,7 @@
 """push notifications: device bindings and the delivery ledger
 
-Revision ID: 0361_push_notifications
-Revises: 0360_product_events
+Revision ID: 0362_push_notifications
+Revises: 0361_rolling_notification_counts
 Create Date: 2026-10-19
 """
 
@@ -12,8 +12,8 @@ from collections.abc import Sequence
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = "0361_push_notifications"
-down_revision: str | Sequence[str] | None = "0360_product_events"
+revision: str = "0362_push_notifications"
+down_revision: str | Sequence[str] | None = "0361_rolling_notification_counts"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

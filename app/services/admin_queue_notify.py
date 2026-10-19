@@ -309,11 +309,21 @@ _CERTIFICATION_RESOLUTIONS = {
 }
 
 
+def _still_open(queue_key: str, state: dict) -> bool:
+    from src.repositories.improvement_proposals_pg import OPEN_STATUSES
+
+    if queue_key == "semantic_findings":
+        return state.get("state") in OPEN_STATUSES
+    return queue_key == "semantic_reports" and state.get("state") != "resolved"
+
+
 def outcome_text(queue_key: str, state: dict | None) -> str:
     if state is None:
         return "Deleted"
     if queue_key == "store_submissions" and state.get("state") == "approved" and state.get("model"):
         return "Approved by the automatic review"
+    if state.get("routed") and _still_open(queue_key, state):
+        return "Sent to the metric owner"
     if queue_key == "semantic_findings" and state.get("policy") in _FINDING_CLOSES:
         return _by(_FINDING_CLOSES[str(state["policy"])], state.get("actor"))
     if queue_key == "certification_requests" and state.get("state") == "resolved":
@@ -579,10 +589,11 @@ def run_admin_queue_notifications(payload: dict | None = None) -> dict[str, Any]
     with state.exclusive_run() as acquired:
         if not acquired:
             return {"status": "skipped", "reason": "already_running"}
+        owners = _run_owner_notifications()
         recipient_ids = [r["id"] for r in admin_recipients()]
         if not recipient_ids:
             logger.warning("admin-queue-notifications: no admin recipients found, leaving every row as it is")
-            return {"status": "skipped", "reason": "no_admin_recipients"}
+            return {"status": "skipped", "reason": "no_admin_recipients", "metric_owners": owners}
         items = admin_queue_items_repo()
         previous = state.counts()
         rolled_out = set(state.cutoffs())
@@ -615,7 +626,17 @@ def run_admin_queue_notifications(payload: dict | None = None) -> dict[str, Any]
             except Exception:
                 logger.exception("admin-queue-notifications: queue %s could not be updated", queue_key)
                 report[queue_key] = "failed"
-        return {"status": "ok", "recipients": len(recipient_ids), "queues": report}
+        return {"status": "ok", "recipients": len(recipient_ids), "queues": report, "metric_owners": owners}
+
+
+def _run_owner_notifications() -> dict[str, Any]:
+    from app.services.metric_owner_notify import run_metric_owner_notifications
+
+    try:
+        return run_metric_owner_notifications()
+    except Exception:
+        logger.exception("admin-queue-notifications: metric owner items could not be updated")
+        return {"status": "failed"}
 
 
 def request_refresh() -> None:
