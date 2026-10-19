@@ -148,7 +148,7 @@ REST (bearer personal access token, JSON):
 | `GET /api/v1/agents/{slug}/threads?limit=200&cursor=…` | the topic picker (`data[]`, decoded by `AgentThreadRow`), following `next_cursor` for up to 10 pages |
 | `POST /api/v1/agents/{slug}/topics {title}` | a new topic (`409 topic_limit_reached`) |
 | `POST /api/v1/agents/{slug}/conversation/read {seq}`, `POST /api/v1/agent-threads/{id}/read {seq}` | read marks, with the newest page's `agent_post_seq`, sent only while the conversation is on screen, the app is active and the newest message has been rendered |
-| `GET /api/chat/sessions/{id}/messages?direction=backward&limit=50&cursor=…` | history (`messages[]` with `parts`, `next_cursor`, `agent_post_seq`); `parts` rebuild each assistant turn in the order it happened, prose and tool steps with their results; rows without `parts` show the steps before the answer |
+| `GET /api/chat/sessions/{id}/messages?direction=backward&limit=50&cursor=…` | history (`messages[]` with `parts`, `next_cursor`, `agent_post_seq`); `parts` rebuild each assistant turn in the order it happened, prose and tool steps with their results; rows without `parts` show the steps before the answer; an interrupted or cancelled row (an `interrupted` or `cancelled` entry in `tool_calls`) ends with its stored notice, or the app's own interrupted or Stopped wording when `content` only repeats the streamed text |
 | `POST /api/chat/sessions/{id}/ticket` | a single-use, 60-second WebSocket ticket (`ws_url`, `turn_in_flight`) for every connection attempt |
 | `POST /cli/auth/exchange`, `DELETE /auth/tokens/{id}` | sign-in and sign-out |
 

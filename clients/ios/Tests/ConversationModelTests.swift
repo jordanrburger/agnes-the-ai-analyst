@@ -190,4 +190,33 @@ final class ConversationModelTests: XCTestCase {
     XCTAssertEqual(steps.map(\.title), ["Query"])
     XCTAssertEqual(steps.first?.result, .string("1 row"))
   }
+
+  func testAnInterruptedTurnKeepsItsNoticeAfterReopening() {
+    func row(_ id: String, content: String, reason: String) -> ChatHistoryMessage {
+      ChatHistoryMessage(
+        id: id, role: "assistant", content: content,
+        toolCalls: .array([.object(["interrupted": .bool(true), "reason": .string(reason)])]),
+        createdAt: nil, contentTruncated: false)
+    }
+    let streamedText: JSONValue = .object(["type": .string("text"), "text": .string("Half an answer")])
+    let tool: JSONValue = .object(["type": .string("tool"), "tool": .string("Bash"), "args": .object([:])])
+    let timedOut = row("t1", content: "Nobody answered in time.", reason: "human_input_timeout")
+    let partial = row("t2", content: "Half an answer", reason: "ws_disconnect")
+    let early = row("t3", content: "", reason: "idle_ttl")
+    let cancelled = ChatHistoryMessage(
+      id: "t4", role: "assistant", content: "", toolCalls: .array([.object(["cancelled": .bool(true)])]),
+      createdAt: nil, contentTruncated: false)
+    var history = HistoryPage(messages: [timedOut, partial, early, cancelled], nextCursor: nil, agentPostSeq: nil)
+    history.parts = ["t1": [streamedText], "t2": [streamedText], "t3": [tool]]
+    let items = ConversationModel.items(from: history)
+    XCTAssertEqual(
+      items.map(\.text),
+      [
+        "Half an answer", "Nobody answered in time.",
+        "Half an answer", PhoneText.interrupted,
+        "Bash", PhoneText.interruptedBeforeWriting,
+        PhoneText.stopped,
+      ])
+    XCTAssertEqual(items.filter { $0.id.hasSuffix("-interrupted") }.map(\.kind), [.activity, .activity, .activity, .activity])
+  }
 }

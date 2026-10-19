@@ -188,30 +188,76 @@ final class ConversationModel {
     }
   }
 
+  enum Interruption: Equatable {
+    case cancelled
+    case interrupted(reason: String?)
+  }
+
   static func items(from page: HistoryPage) -> [TranscriptItem] {
     var result: [TranscriptItem] = []
     for message in page.messages {
-      if message.role == "assistant", let parts = page.parts[message.id], let turn = turnItems(message, parts: parts) {
-        result += turn
+      guard message.role == "assistant" else {
+        result.append(TranscriptItem(historyMessage: message))
         continue
       }
-      if message.role == "assistant" {
-        result += legacySteps(for: message)
+      let interruption = interruption(of: message)
+      if let parts = page.parts[message.id],
+        let turn = turnItems(message, parts: parts, interrupted: interruption != nil)
+      {
+        result += turn.items
+        if let interruption {
+          result.append(notice(for: message, interruption: interruption, streamed: turn.streamed))
+        }
+        continue
       }
+      result += legacySteps(for: message)
+      let contentIsNotice = interruption == .interrupted(reason: "human_input_timeout")
       let item = TranscriptItem(historyMessage: message)
-      if item.kind == .agent, item.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-        continue
+      if !contentIsNotice, !item.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+        result.append(item)
       }
-      result.append(item)
+      if let interruption {
+        result.append(
+          notice(for: message, interruption: interruption, streamed: contentIsNotice ? "" : message.content))
+      }
     }
     return result
   }
 
-  static func turnItems(_ message: ChatHistoryMessage, parts: [JSONValue]) -> [TranscriptItem]? {
+  static func interruption(of message: ChatHistoryMessage) -> Interruption? {
+    for entry in message.toolCalls?.arrayValue ?? [] {
+      if entry["interrupted"]?.boolValue == true { return .interrupted(reason: entry["reason"]?.stringValue) }
+      if entry["cancelled"]?.boolValue == true { return .cancelled }
+    }
+    return nil
+  }
+
+  static func notice(for message: ChatHistoryMessage, interruption: Interruption, streamed: String)
+    -> TranscriptItem
+  {
+    let stored = message.content.trimmingCharacters(in: .whitespacesAndNewlines)
+    let written = streamed.trimmingCharacters(in: .whitespacesAndNewlines)
+    let text: String
+    if !stored.isEmpty, stored.filter({ !$0.isWhitespace }) != written.filter({ !$0.isWhitespace }) {
+      text = stored
+    } else {
+      switch interruption {
+      case .cancelled: text = PhoneText.stopped
+      case .interrupted: text = written.isEmpty ? PhoneText.interruptedBeforeWriting : PhoneText.interrupted
+      }
+    }
+    return TranscriptItem(
+      id: "\(message.id)-interrupted", kind: .activity, role: "system", text: text, isPersisted: true,
+      createdAt: message.createdAt)
+  }
+
+  static func turnItems(_ message: ChatHistoryMessage, parts: [JSONValue], interrupted: Bool)
+    -> (items: [TranscriptItem], streamed: String)?
+  {
     let kinds = parts.compactMap { $0["type"]?.stringValue }
     guard kinds.contains("tool") || kinds.contains("text") else { return nil }
     var result: [TranscriptItem] = []
-    var textCount = 0
+    var streamed: [String] = []
     for (index, part) in parts.enumerated() {
       switch part["type"]?.stringValue {
       case "text":
@@ -220,10 +266,10 @@ final class ConversationModel {
         let parsed = NextActionsTrailer.parse(raw)
         result.append(
           TranscriptItem(
-            id: textCount == 0 ? message.id : "\(message.id)-text-\(index)", kind: .agent, role: "assistant",
+            id: streamed.isEmpty ? message.id : "\(message.id)-text-\(index)", kind: .agent, role: "assistant",
             text: parsed.text, actions: parsed.actions, isPersisted: true,
             contentTruncated: message.contentTruncated, createdAt: message.createdAt))
-        textCount += 1
+        streamed.append(raw)
       case "tool":
         guard let tool = part["tool"]?.stringValue, !tool.isEmpty else { continue }
         let id = "\(message.id)-step-\(index)"
@@ -239,11 +285,11 @@ final class ConversationModel {
         continue
       }
     }
-    if textCount == 0 {
+    if streamed.isEmpty, !interrupted {
       let item = TranscriptItem(historyMessage: message)
       if !item.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { result.append(item) }
     }
-    return result
+    return (result, streamed.joined())
   }
 
   static func legacySteps(for message: ChatHistoryMessage) -> [TranscriptItem] {
