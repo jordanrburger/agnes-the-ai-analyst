@@ -1,5 +1,7 @@
 """Instance configuration — loads instance.yaml and exposes to FastAPI."""
 
+import base64
+import binascii
 import logging
 import math
 import os
@@ -8,6 +10,7 @@ import threading
 import time
 from dataclasses import dataclass, field
 from typing import Any, Final
+from urllib.parse import unquote_to_bytes
 
 from src.scheduler import parse_duration_minutes
 from src.session_analysis.naming import NamingPolicy
@@ -1894,6 +1897,29 @@ def is_logo_mark_markup(value: str) -> bool:
         if close < 0:
             return False
         pos = after
+
+
+FAVICON_MAX_BYTES: Final = 50 * 1024
+
+
+def is_usable_favicon_data_uri(value: str) -> bool:
+    header, comma, payload = value.strip()[len("data:") :].partition(",")
+    if not comma:
+        return False
+    media_type, *params = (part.strip().lower() for part in header.split(";"))
+    if not media_type.startswith("image/") or len(media_type) == len("image/"):
+        return False
+    if "base64" in params:
+        compact = "".join(payload.split())
+        if len(compact) > (FAVICON_MAX_BYTES + 2) // 3 * 4:
+            return False
+        try:
+            data = base64.b64decode(compact, validate=True)
+        except binascii.Error:
+            return False
+    else:
+        data = unquote_to_bytes(payload)
+    return len(data) <= FAVICON_MAX_BYTES
 
 
 def get_privacy_policy_url() -> str:
