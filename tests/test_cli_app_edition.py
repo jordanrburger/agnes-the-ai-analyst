@@ -1,14 +1,18 @@
 from __future__ import annotations
 
 import json
+import os
 import sys
+from pathlib import Path
 
 import click
 import httpx
 import pytest
+import typer
 from click.testing import CliRunner
 from typer.main import get_command
 
+from cli.commands.notifications import notifications_app
 from cli.main import main
 from tests._cli import app_edition_exclusions_blocked
 
@@ -66,64 +70,111 @@ def test_help_for_the_whole_command_tree_needs_none_of_the_packages_the_app_edit
 
 
 @pytest.mark.parametrize(
-    "argv, command",
+    "argv, command, as_json",
     [
-        (["query", "select 1", "--json"], "query"),
-        (["admin", "metrics", "validate", "--json"], "admin metrics validate"),
+        (["query", "select 1", "--json"], "query", True),
+        (["query", "select 1", "--format", "json"], "query", True),
+        (["query", "select 1", "-f", "json"], "query", True),
+        (["admin", "group", "list", "--json"], "admin group list", True),
+        (["query", "--", "--json"], "query", False),
     ],
 )
 def test_a_command_outside_the_app_cli_fails_with_a_typed_error_before_it_runs(
-    app_bundle, monkeypatch, capsys, argv, command
+    app_bundle, monkeypatch, capsys, argv, command, as_json
 ):
-    code, out, _ = _run_main(monkeypatch, capsys, *argv)
+    code, out, err = _run_main(monkeypatch, capsys, *argv)
+
+    assert code == 1
+    if as_json:
+        body = json.loads(out)
+        assert body["error"] == "command_unavailable_in_app"
+        assert body["command"] == command
+    else:
+        assert not out
+        assert command in err
+
+
+def test_the_stdio_mcp_fast_path_never_serves_from_the_app_cli(app_bundle, monkeypatch):
+    import cli.mcp.server  # noqa: F401
+    from cli import main as cli_main
+
+    monkeypatch.setattr(sys, "argv", ["agnes", "mcp"])
+    served: list[int] = []
+    monkeypatch.setattr("cli.mcp.server.run", lambda: served.append(1))
+
+    assert cli_main._stdio_server_fast_path() is False
+    assert served == []
+
+
+def test_the_commands_the_app_runs_and_every_help_page_are_not_refused(app_bundle, tmp_path, monkeypatch, capsys):
+    monkeypatch.delenv("AGNES_TOKEN", raising=False)
+    monkeypatch.setenv("AGNES_LOCAL_DIR", str(tmp_path))
+
+    code, out, _ = _run_main(monkeypatch, capsys, "status", "--json")
+    assert code == 0
+    assert json.loads(out)["signed_in"] is False
+
+    code, _, _ = _run_main(monkeypatch, capsys, "query", "--help")
+    assert code == 0
+
+
+@pytest.fixture
+def probe_importing_an_excluded_package():
+    @notifications_app.command("probe")
+    def probe(as_json: bool = typer.Option(False, "--json")):
+        import pyarrow  # noqa: F401
+
+    yield
+    notifications_app.registered_commands[:] = [
+        c for c in notifications_app.registered_commands if c.callback is not probe
+    ]
+
+
+def test_a_missing_excluded_module_in_a_supported_command_is_reported_as_a_packaging_defect(
+    app_bundle, probe_importing_an_excluded_package, monkeypatch, capsys
+):
+    with app_edition_exclusions_blocked(only_current_thread=True):
+        code, out, _ = _run_main(monkeypatch, capsys, "notifications", "probe", "--json")
 
     assert code == 1
     body = json.loads(out)
-    assert body["error"] == "command_unavailable_in_app"
-    assert body["command"] == command
-
-
-def test_the_commands_the_app_runs_and_every_help_page_are_not_refused(app_bundle, monkeypatch, capsys):
-    monkeypatch.setattr(
-        "cli.commands.status._identity_for_status",
-        lambda: {"profile": "default", "api_url": "https://agnes.example.com", "signed_in": True},
-    )
-
-    code, out, _ = _run_main(monkeypatch, capsys, "status", "--json")
-    assert code == 0
-    assert json.loads(out)["api_url"] == "https://agnes.example.com"
-
-    code, out, _ = _run_main(monkeypatch, capsys, "query", "--help")
-    assert code == 0
-    assert "Usage" in out
-
-
-def test_a_missing_excluded_module_ends_in_a_typed_error_through_the_real_entry_point(app_bundle, monkeypatch, capsys):
-    def _needs_pyarrow(*_args, **_kwargs):
-        raise ModuleNotFoundError("No module named 'pyarrow'", name="pyarrow")
-
-    monkeypatch.setattr("cli.main._enforce_app_edition", lambda ctx: None)
-    monkeypatch.setattr("cli.lib.snapshot.disk_info", _needs_pyarrow)
-    code, out, _ = _run_main(monkeypatch, capsys, "disk-info", "--json")
-    assert code == 1
-    assert json.loads(out)["error"] == "command_unavailable_in_app"
-
-    monkeypatch.setattr("cli.commands.status._identity_for_status", _needs_pyarrow)
-    code, out, _ = _run_main(monkeypatch, capsys, "status", "--json")
-    assert code == 1
-    assert json.loads(out)["error"] == "app_bundle_incomplete"
+    assert body["error"] == "app_bundle_incomplete"
+    assert body["command"] == "notifications probe"
 
 
 def _route_cli_through(monkeypatch, target):
     real_send = httpx.Client.send
-    monkeypatch.setattr(httpx.Client, "send", lambda self, request, **kwargs: real_send(target, request, **kwargs))
+
+    def forward_to_app(request):
+        reply = target.request(request.method, str(request.url), headers=request.headers, content=request.read())
+        headers = [
+            (name, value)
+            for name, value in reply.headers.multi_items()
+            if name.lower() not in ("content-encoding", "content-length")
+        ]
+        return httpx.Response(reply.status_code, headers=headers, content=reply.content, request=request)
+
+    def send(self, request, **kwargs):
+        if isinstance(target, httpx.Client):
+            return real_send(target, request, **kwargs)
+        response = forward_to_app(request)
+        if not kwargs.get("stream"):
+            response.read()
+        return response
+
+    monkeypatch.setattr(httpx.Client, "send", send)
+
+
+def _last_error_log():
+    root = Path(os.environ["AGNES_CONFIG_DIR"])
+    return "\n".join(path.read_text(encoding="utf-8") for path in sorted(root.rglob("last-error.log")))
 
 
 def _run_desktop_form(monkeypatch, capsys, *argv):
     with app_edition_exclusions_blocked(only_current_thread=True) as attempts:
         code, out, err = _run_main(monkeypatch, capsys, *argv)
     assert not attempts, "\n".join(f"{package} imported via {chain}" for chain, package in attempts)
-    assert code == 0, f"agnes {' '.join(argv)} exited {code}: {out}{err}"
+    assert code == 0, f"agnes {' '.join(argv)} exited {code}: {out}{err}\n{_last_error_log()}"
     return out
 
 
