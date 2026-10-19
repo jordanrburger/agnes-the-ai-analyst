@@ -8289,9 +8289,12 @@ the page is `/settings/profile`.
 - /api/memory/items/{item_id}/retire
 - /api/memory/items/{item_id}/usage
 - /api/memory/open-questions
+- /api/memory/open-questions/merge
 - /api/memory/open-questions/{question_id}
 - /api/memory/open-questions/{question_id}/answer
 - /api/memory/open-questions/{question_id}/dismissal
+- /api/memory/open-questions/{question_id}/domain
+- /api/memory/open-questions/{question_id}/split
 - /api/memory/overview
   Browse/Yours memory-domain overview (`entries`, `stack_entries`), each
   domain with `items_count`, the number of its active memory items that reach
@@ -8341,46 +8344,83 @@ the current signals prompt version. Postgres-only: the typed
 `501` on the DuckDB app-state backend.
 
 `GET /api/memory/open-questions` (`include_decided`, default `false`;
-`limit`, 1-200, default 50) lists open knowledge questions, admin only: each
-gathers the `knowledge_missing` memory signals whose subject matches once
-case and spacing are ignored, most-asked first, as `{questions: [{question_id,
-subject, status, reopened, signals, distinct_users, conversations, versions,
-topics, paraphrases, first_seen_at, last_seen_at, samples, decided_by,
-decided_at, answer_signal_id, note}]}`. History carries across signals prompt
-versions: each conversation counts with the signals of the newest prompt
-version that captured it, and `versions` maps a prompt version to the signals
-it contributes. `topics` lists `{topic_id, topic_name, conversations}` for the
-Conversation Topics the question's conversations fall in, most first;
-`paraphrases` lists the ids of questions that share its dominant Conversation
-Topic and whose wording overlaps (empty with no taxonomy yet).
-`GET /api/memory/open-questions/{question_id}` returns one question as
-`{question, conversations, paraphrase_group}`: `question` as in the list,
-`conversations` holds its most recent conversations, newest first and at most
-200 (compare with `question.conversations` to tell a cut list), as `{source, thread_id, conversation_end, prompt_version, topic_id,
-topic_name}`, and `paraphrase_group` counts the whole group as `{question_ids,
+`limit`, 1-200, default 50) lists open knowledge questions, admin only, one
+row per group of paraphrased questions, most people first. A question gathers
+the `knowledge_missing` memory signals whose subject matches once case and
+spacing are ignored; questions join one group when their conversations share
+a dominant Conversation Topic and their wording overlaps, when an admin merged
+them, or because a closed group keeps the questions it closed. The response is
+`{questions: [{question_id, subject, status, reopened, signals,
+distinct_users, conversations, versions, topics, paraphrases, wordings,
+group_id, split, domain, first_seen_at, last_seen_at, samples, decided_by,
+decided_at, answer_signal_id, note, decision_id, decision_title,
+suggested_merges}]}`.
+`question_id` and `subject` are the most-asked wording's; `signals`,
+`distinct_users` and `conversations` count the whole group, each person and
+conversation once. `wordings` lists every question in the group as
+`{question_id, subject, status, signals, distinct_users, conversations,
+last_seen_at, split}`, most-asked first, and `paraphrases` the other
+wordings' ids. `group_id` is the stored group id once the group was closed or
+merged (`null` while it is only grouped by Topic and wording); `split` is
+`true` on a question an admin split out. `domain` is the group's owning domain
+as `{domain_id, name, owners: [{user_id, name}]}` (`owners` are the people
+with decision rights on it, empty when nobody has them yet, so admins decide),
+or `null`. `suggested_merges` lists `{question_id, subject}` of other open
+groups worded alike, only between open groups none of whose conversations has
+a Conversation Topic (with Topics, the grouping above decides): two wordings
+are alike when they share at least two content words and those make up at
+least 60% of the shorter one's content words, after common question words are
+dropped and simple plural and tense endings stripped, and a wording with a
+negation (not, no, never, without) is never alike one without. A row names
+only questions alike one of its own wordings, at most six, closest first. Nothing is merged until an admin merges it; empty
+otherwise. History carries across signals prompt versions: each conversation
+counts with the signals of the newest prompt version that captured it, and
+`versions` maps a prompt version to the signals it contributes. `topics` lists
+`{topic_id, topic_name, conversations}` for the Conversation Topics the
+group's conversations fall in, most first. `status` is `open`, `answered`,
+`dismissed` or `decided`, the group's latest decision; a closed group is
+`open` again with `reopened: true` once a conversation no decision considered
+asks one of its questions in a signal recorded after the decision
+(re-analysing a conversation a decision saw does not reopen it, a paraphrase
+asked before the decision joins the closed group, and older history joining
+on a prompt bump reopens nothing). `samples` holds up to three `{source,
+thread_id, conversation_end}`.
+`GET /api/memory/open-questions/{question_id}` returns the group of any of its
+wordings as `{question, conversations, paraphrase_group}`: `question` as in
+the list, `conversations` holds the group's most recent conversations, newest
+first and at most 200 (compare with `question.conversations` to tell a cut
+list), as `{source, thread_id, conversation_end, prompt_version, topic_id,
+topic_name}`, and `paraphrase_group` repeats the group's `{question_ids,
 signals, distinct_users, conversations}`. `404 question_not_found` for an
-unknown id; audited as `memory.signals_browse`, like the list. `status` is `open`,
-`answered` or `dismissed`; a decided question is `open` again with
-`reopened: true` once a conversation the decision did not consider asks it in
-a signal recorded after the decision (re-analysing a conversation the decision
-saw does not reopen it, and neither does older history joining on a prompt
-bump).
-`samples` holds up
-to three `{source, thread_id, conversation_end}`.
+unknown id; audited as `memory.signals_browse`, like the list.
 `POST /api/memory/open-questions/{question_id}/answer` (`{"answer"}`, 1-4000
-characters) records the answer as a direct memory signal (origin and source
-`open_question`, kind `user_taught`, contact details masked), marks the
-question `answered` and queues a direct improvement run, so the answer reaches
-review as an improvement proposal; it writes nothing to memory itself.
-`PUT /api/memory/open-questions/{question_id}/dismissal` (`{"note"?}`)
-dismisses a question and `DELETE` on the same path reopens an answered or
-dismissed one (`204`). Answer and dismissal return the question (`OpenQuestionOut`); all three answer `404
-question_not_found` for an unknown id, and an answer is refused with `422
-empty_answer` when blank and `409 question_decided` when the question is
-already answered or dismissed (reopen it first). All three need an admin's own credential and are audited as
-`memory.open_question_answered`, `memory.open_question_dismissed` and
-`memory.open_question_reopened`. Postgres-only: the typed `501` on the DuckDB
-app-state backend.
+characters) records the answer as one direct memory signal (origin and source
+`open_question`, kind `user_taught`, contact details masked), marks every
+question in the group `answered` and queues a direct improvement run, so the
+answer reaches review as an improvement proposal; it writes nothing to memory
+itself. `PUT /api/memory/open-questions/{question_id}/dismissal` (`{"note"?}`)
+dismisses the whole group and `DELETE` on the same path reopens it (`204`). A
+company decision made on a decision request filed from a question closes its
+whole group as `decided` too. Answer and dismissal return the group
+(`OpenQuestionOut`); all three answer `404 question_not_found` for an unknown
+id, and an answer is refused with `422 empty_answer` when blank and `409
+question_decided` when the group is already closed (reopen it first).
+`POST /api/memory/open-questions/merge` (`{"question_ids"}`, 2-200 ids) puts
+the groups of those questions into one stored group and returns it (`422
+nothing_to_merge` when the ids name fewer than two groups); a closed group
+keeps its decision, so an open question merged into it closes unless it was
+asked after the decision. `PUT /api/memory/open-questions/{question_id}/split`
+takes that question out of its group for good (it is never grouped by Topic
+and wording again, and a question split out of a closed group is open on its
+own) and returns it; `DELETE` on the same path lets it group again (`204`). `PUT /api/memory/open-questions/{question_id}/domain`
+(`{"domain_id"}`, `null` clears it) sets the owning domain of the question's
+group and returns the group; `422 unknown_domain` for a domain that does not
+exist. All of these need an admin's own credential and are audited as
+`memory.open_question_answered`, `memory.open_question_dismissed`,
+`memory.open_question_reopened`, `memory.open_questions_merged`,
+`memory.open_question_split`, `memory.open_question_unsplit` and
+`memory.open_question_domain_set`. Postgres-only: the typed `501` on the
+DuckDB app-state backend.
 
 `GET /api/memory/pipeline` (`days`, 1-90, default 7) is the improvement
 loop's health, admin only: `stages` (one per job kind — `session-facets`,
@@ -8465,12 +8505,20 @@ Any other status answers `409 proposal_not_reevaluable`, an unknown proposal
 `GET /api/memory/checks` (`proposal_id`, `item_id`, `status` — `active`
 (default), `superseded` or `retired` — and `limit`, 1-200, default 50) lists
 memory checks oldest first as `{checks: [{id, title, question, expectations,
-origin, proposal_id, item_id, status, runs_per_check, created_at}]}`; a
+expected_answer, must_not_say, origin, proposal_id, item_id, status,
+runs_per_check, created_at}]}` (`expected_answer` is what a right answer says,
+in plain words; `must_not_say` lists what only a wrong answer asserts); a
 curator sees a check only when its proposal and its item (whichever it has)
 are each in a domain they curate.
 `GET /api/memory/checks/{check_id}` adds `runs`, the check's latest 20 runs
 newest first (`arm`, `role`, `verdict`, `passes`, `attempts`, `detail`,
-`cost_usd`, `created_at`, `evaluation_id`); an unknown check answers
+`cost_usd`, `created_at`, `evaluation_id`, and `label` and `outcome`, the run's
+side of the comparison and how its attempts went or what failed, in plain
+words), and `latest`, the check's most recent proposal or re-check evaluation
+as `{evaluation_id, verdict, answers: [{label, outcome, answer, answer_right}]}`:
+a one-sentence verdict ("helps" only when the lift reaches the evaluation's
+margin) and, for each side, one answer whose grade matches most of that side's
+answers, with that grade; regression runs never crowd it out; an unknown check answers
 `404 check_not_found` and one outside a curator's domains `403 not_a_curator`.
 No MCP tool exposes these three routes: an agent never runs or reads the
 checks that decide what goes into its own memory.

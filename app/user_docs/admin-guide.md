@@ -953,12 +953,25 @@ and `/api/admin/telemetry/identities`.
   itself, with the conversations that used each item. The other tabs are
   conflicts between items, source gaps (data sources people found wrong or
   silent in conversation, which enter Review only when you promote one) and open
-  knowledge questions you can answer. An open knowledge question keeps its
-  history when {{ brand }} changes how it reads conversations, lists the
-  Conversation Topics it keeps coming back in, and names the other questions
-  that ask the same thing in different words (same Topic, overlapping
-  wording); `agnes admin memory questions show <id>` prints one question with
-  its 200 most recent conversations and says when there are more. The same review is in the CLI as `agnes admin
+  knowledge questions you can answer. Open questions shows one row per
+  question, with the questions that ask the same thing in different words
+  folded into it (same Conversation Topic and overlapping wording), and counts
+  the people and conversations behind all of them together. Open a row to read
+  every wording in full, see who owns its domain and set the domain. Answer,
+  Dismiss and Request a decision act on the whole group: one answer closes
+  every wording, and a later wording joins the closed question instead of
+  opening a new row, unless someone asks it again after the answer. A wording
+  that does not belong there can be split out from the row's panel; to put
+  questions together that were not grouped, select them and choose **Merge
+  into one question**. When {{ brand }} has no Conversation Topics to group by,
+  a row marked **similar** has look-alike questions; its panel lists them
+  under Similar questions with **Merge** and **Merge all**, and nothing is
+  merged until you choose to. An open knowledge question keeps its history when
+  {{ brand }} changes how it reads conversations and lists the Conversation
+  Topics it keeps coming back in; `agnes admin memory questions show <id>`
+  prints one question with its 200 most recent conversations and says when
+  there are more, and `agnes admin memory questions merge`, `split` and
+  `domain` do the same grouping from the CLI. The same review is in the CLI as `agnes admin
   memory proposals`. Its [Loop health](/admin/improvement/health) tab shows
   whether each memory job runs, what memory costs, and what became of the
   memory signals session analysis found in conversations: the ones

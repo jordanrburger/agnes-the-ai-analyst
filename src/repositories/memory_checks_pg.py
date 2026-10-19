@@ -599,15 +599,18 @@ class MemoryChecksPgRepository:
                 )
             ]
 
-    def runs_for_check(self, check_id: str, *, limit: int = 20, reader: MemoryReader) -> list[dict]:
+    def runs_for_check(
+        self, check_id: str, *, limit: int = 20, roles: Sequence[str] | None = None, reader: MemoryReader
+    ) -> list[dict]:
         reader.require_organisation()
         runs = self._runs
+        role_filter = runs.c.role.in_(list(roles)) if roles is not None else sa.true()
         with self._engine.connect() as conn:
             return [
                 _row(r)
                 for r in conn.execute(
                     sa.select(runs)
-                    .where(runs.c.check_id == check_id, self._visible_run(reader, runs))
+                    .where(runs.c.check_id == check_id, role_filter, self._visible_run(reader, runs))
                     .order_by(runs.c.created_at.desc(), runs.c.id.desc())
                     .limit(limit)
                 )

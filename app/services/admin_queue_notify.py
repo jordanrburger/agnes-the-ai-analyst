@@ -77,11 +77,9 @@ def _unrouted_source_gaps() -> int | None:
 def _open_questions() -> int | None:
     if not _memory_enabled():
         return None
-    from src.corporate_memory.scope import MemoryReader
-    from src.repositories import memory_open_questions_repo
-    from src.session_analysis.record import SIGNALS_PROMPT_VERSION
+    from src.corporate_memory.open_questions import count_open_questions
 
-    return memory_open_questions_repo().count_open(SIGNALS_PROMPT_VERSION, reader=MemoryReader.organisation())
+    return count_open_questions()
 
 
 def _counted(one: str, many: str) -> Callable[[int], str]:

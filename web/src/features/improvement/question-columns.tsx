@@ -15,8 +15,8 @@ export const QUESTION_VIEWS: readonly { id: QuestionView; label: string }[] = [
   { id: 'decided', label: 'Decided' },
 ]
 
-export function questionSearchText(row: OpenQuestion): string {
-  return row.subject
+export function questionSearchText(row: OpenQuestion): string[] {
+  return [...row.wordings.map((wording) => wording.subject), row.domain?.name ?? '']
 }
 
 export const QUESTION_COLUMNS: Column<OpenQuestion>[] = [
@@ -26,6 +26,16 @@ export const QUESTION_COLUMNS: Column<OpenQuestion>[] = [
     cell: (row) => (
       <>
         {row.subject}{' '}
+        {row.wordings.length > 1 && (
+          <Badge variant="pill" color="gray-inverse">
+            {row.wordings.length} wordings
+          </Badge>
+        )}{' '}
+        {row.suggested_merges.length > 0 && (
+          <Badge variant="pill" color="blue-inverse">
+            {row.suggested_merges.length} similar
+          </Badge>
+        )}{' '}
         {row.reopened && (
           <Badge variant="pill" color="orange-inverse" title="Asked again after it was decided">
             Reopened
@@ -49,6 +59,13 @@ export const QUESTION_COLUMNS: Column<OpenQuestion>[] = [
     cell: (row) => row.distinct_users,
   },
   { id: 'conversations', header: 'Conversations', cell: (row) => row.conversations },
+  {
+    id: 'domain',
+    header: 'Domain',
+    headTitle: 'Whose decision rights the question falls under',
+    compact: 'hide',
+    cell: (row) => row.domain?.name ?? 'None',
+  },
   { id: 'last', header: 'Last asked', cell: (row) => <Timestamp value={row.last_seen_at} /> },
 ]
 
