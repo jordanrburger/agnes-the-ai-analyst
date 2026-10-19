@@ -103,8 +103,10 @@ and the earlier
 ## Prerequisites
 
 - macOS with Xcode or the Xcode Command Line Tools (Swift 6).
-- Agnes CLI installed and configured for an Agnes instance. Verify the CLI
-  before launching the app:
+- For a packaged app nothing else: it carries its own CLI (see
+  [Bundled CLI](#bundled-cli)). For `swift run` and for bundles built with
+  `--no-cli-runtime`: an Agnes CLI installed and configured for an Agnes
+  instance. Verify the CLI before launching the app:
 
   ```bash
   agnes --version
@@ -112,8 +114,43 @@ and the earlier
   agnes library list --limit 1 --json
   ```
 
-The app reuses that CLI configuration. Do not pass a token to the app or put a
-token in a command line.
+The app reuses the CLI's configuration, bundled or not. Do not pass a token to
+the app or put a token in a command line.
+
+### Bundled CLI
+
+A packaged app resolves its CLI in this order (`Services/ExecutableLocator.swift`):
+
+1. the executable chosen in Settings. A path that is set but not executable is
+   an error naming it; nothing else is tried;
+2. the bundled launcher `Contents/Resources/cli/bin/agnes`, when `Info.plist`
+   has `AgnesBundledCLI = true`. A launcher or interpreter that is missing is
+   reported as a damaged installation (download the app again), never replaced
+   by a `PATH` lookup;
+3. a search of `PATH` and the usual directories, only for builds without a
+   bundled runtime.
+
+Signed out with no instance configured (`agnes auth status --json` reports
+`"server": null`), the signed-out pane asks for the instance address, validates
+it (https, or http only for localhost, 127.0.0.1 and [::1]; no credentials,
+path, query or fragment) and runs
+`agnes auth login --profile <profile> --server <origin>`. The CLI owns the PKCE
+flow and the token. A CLI that does not report `server` at all behaves as before.
+
+`agnes://connect?server=<origin>` (declared in `Info.plist`) proposes a
+sign-in. The whole outer URL is validated (scheme, host `connect`, no path,
+exactly one `server` item, no fragment or credentials, then the origin by the
+rules above) and the app always shows a confirmation. With no configured
+instance it offers to sign in; for the configured instance, signed in, it only
+brings the window forward; signed out, it offers to sign in; for a different
+instance it names the CLI profile, the current account and instance and the
+proposed one, re-reads `auth status` when confirmed (a changed answer is shown
+again instead of acted on) and runs
+`agnes auth login --profile <profile> --server <origin> --replace`. The CLI
+writes the new server and token only after a successful sign-in, so a cancel or
+a failure keeps the old sign-in. Links arriving while a sign-in runs are
+ignored. The link never carries a code or token and is not an authorization
+callback.
 
 ## CLI contract
 
@@ -868,6 +905,13 @@ architecture and ad-hoc signs the finished bundle. `--universal` builds arm64
 and x86_64 into one binary; `--version X.Y.Z` and `--bundle-version N[.N[.N]]`
 set `CFBundleShortVersionString` and `CFBundleVersion`.
 
+By default it also bundles the CLI runtime and so needs `uv`, network access
+(the first run downloads the two pinned Python archives into
+`.build/cli-runtime-cache`) and `--build-id YYYY.MM.RUN_ID`, the build id the
+CLI wheel is stamped with. `--no-cli-runtime` builds without it for a fast
+development loop: the bundle then has no `AgnesBundledCLI` key and uses the
+installed CLI.
+
 ## Distribution
 
 Every official server image (a push to `main`, a version tag, a manual run of
@@ -890,11 +934,60 @@ the Actions run id split into two integers (run id div 1,000,000 and mod
 each component stays small. The image build downloads both files into
 `desktop-dist/` at the repository root, the image's `COPY . .` places them at
 `/app/desktop-dist/`. A failed, cancelled or timed-out macOS build (the job
-stops after 30 minutes) never blocks the image: it is published without the
+stops after 45 minutes) never blocks the image: it is published without the
 app, the metadata endpoint reports `available: false`, and the run carries a
 `::warning::` plus the job-summary line "Official image published WITHOUT the
 macOS app (macos-app: <result>)". `scripts/ci/check_desktop_dist.sh` makes that
 call, also dropping a zip that does not match its metadata. A feature-branch image, a local `docker build` and an `image-rich.yml` build of a ref older than `scripts/package-app.sh` carry no app.
+
+#### The bundled CLI runtime
+
+`scripts/build-app.sh` (and so `package-app.sh`) adds
+`Contents/Resources/cli/` through `scripts/build-cli-runtime.sh`:
+
+- [`cli-runtime.json`](cli-runtime.json) pins the python-build-standalone
+  release, CPython 3.13.x and the sha256 of the `aarch64-apple-darwin` and
+  `x86_64-apple-darwin` `install_only_stripped` archives. The script downloads
+  them (cached under `.build/cli-runtime-cache`), refuses an archive whose
+  digest differs and extracts only after the check.
+- The dependencies are `uv export --frozen --no-dev --no-emit-project` from
+  `uv.lock`, with hashes, installed per platform with
+  `uv pip install --target … --python-platform <triple> --only-binary :all:
+  --require-hashes` under `MACOSX_DEPLOYMENT_TARGET=14.0`. The CLI wheel is
+  built from the same commit, stamped with the build id exactly as the image's
+  wheel is (`scripts/ci/stamp_build_version.py`), and installed `--no-deps`.
+  `resolved_per_platform` in the pin file lists the packages whose locked
+  version has no wheel for that platform and are resolved again for it:
+  `cryptography` 50 publishes no Intel macOS wheel, so the Intel tree gets the
+  newest release that has one (48.x at the time of writing). An empty list is
+  the goal; a package missing a wheel that is not listed fails the build.
+- `arm64/` and `x86_64/` are complete interpreter trees, byte-compiled with
+  `--invalidation-mode unchecked-hash`, each with an `agnes-app-bundle.json`
+  marker (`app_version`, `build_id`, `arch`) that the CLI reads to know it ships
+  inside the app and must not upgrade itself. `bin/agnes` is a `/bin/sh`
+  launcher (`App/agnes-launcher.sh`) choosing the tree by `uname -m` and running
+  the interpreter isolated (`-I -B`).
+- Signing is inside-out and ad hoc: every Mach-O file under the bundle is
+  signed first, then the app, then `codesign --verify --deep --strict` runs.
+- `scripts/smoke-cli.sh` runs after packaging, natively and under Rosetta:
+  `agnes --version`, `agnes auth status --json` against a throwaway
+  `AGNES_CONFIG_DIR`, a native import check (`ssl`, `cryptography`, `duckdb`,
+  `numpy`, `pyarrow`) per tree, and then proves nothing inside the bundle
+  changed and the signature still verifies. `macos-desktop.yml` runs the whole
+  packaging on every change under `clients/macos/` and to `pyproject.toml` or
+  `uv.lock`, so a dependency that loses a macOS wheel is found on the pull
+  request.
+
+Size: the zip is about 365 MB and the unpacked app about 1.0 GB, roughly 480 MB
+per architecture, dominated by `pyarrow`, DuckDB and NumPy and by the server
+packages the CLI wheel carries. The job timeout is 45 minutes.
+
+Developer ID signing and notarization remain the operator's distribution step.
+They need hardened-runtime signing with only the entitlements the dependency
+set proves it needs: start with none, run the smoke test on a notarized build
+and add an entitlement only for a failure it shows (the bundled interpreter
+loads native extensions from the bundle). Until then the app is ad-hoc signed
+as described below.
 
 Downloading is off until an admin turns on the `desktop_app_download` switch
 in `/admin/server-config`. Then a signed-in person gets it from the

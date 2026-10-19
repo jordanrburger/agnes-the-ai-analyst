@@ -468,46 +468,101 @@ final class AgnesCLIOutputParserTests: XCTestCase {
 }
 
 final class ExecutableLocatorTests: XCTestCase {
-  func testPreferredPathWinsOverPathAndGUISearchDirectories() throws {
-    let root = try makeTemporaryDirectory()
-    defer { try? FileManager.default.removeItem(at: root) }
-    let preferred = try makeExecutable(named: "preferred-agnes", in: root)
-    let pathDirectory = root.appendingPathComponent("path")
-    try FileManager.default.createDirectory(at: pathDirectory, withIntermediateDirectories: true)
-    _ = try makeExecutable(named: "agnes", in: pathDirectory)
+  private var root: URL!
 
-    let located = ExecutableLocator.locate(
-      preferredPath: preferred.path,
-      environment: ["PATH": pathDirectory.path],
+  override func setUpWithError() throws {
+    root = try makeTemporaryDirectory()
+  }
+
+  override func tearDown() {
+    try? FileManager.default.removeItem(at: root)
+  }
+
+  private func resolve(
+    preferred: String? = nil,
+    bundled: BundledCLI = .notShipped,
+    pathDirectory: URL? = nil
+  ) -> Result<URL, ExecutableLocationError> {
+    ExecutableLocator.resolve(
+      preferredPath: preferred,
+      bundledCLI: bundled,
+      environment: ["PATH": pathDirectory?.path ?? ""],
       fileManager: .default,
       homeDirectory: root,
       guiSearchDirectories: []
     )
-
-    XCTAssertEqual(located?.path, preferred.path)
   }
 
-  func testPathWinsBeforeGUIFallbackAndDefaultIncludesCommonMacPaths() throws {
-    let root = try makeTemporaryDirectory()
-    defer { try? FileManager.default.removeItem(at: root) }
+  private func makeBundle(complete: Bool) throws -> BundledCLI {
+    let cli = root.appendingPathComponent("Resources/cli")
+    let bin = cli.appendingPathComponent("bin")
+    try FileManager.default.createDirectory(at: bin, withIntermediateDirectories: true)
+    let launcher = try makeExecutable(named: "agnes", in: bin)
+    if complete {
+      let interpreterDirectory = cli.appendingPathComponent("arm64/bin")
+      try FileManager.default.createDirectory(at: interpreterDirectory, withIntermediateDirectories: true)
+      _ = try makeExecutable(named: "python3", in: interpreterDirectory)
+    }
+    return .shipped(launcher: launcher, architecture: "arm64")
+  }
+
+  func testAnInvalidSettingsPathIsAnErrorNotAFallthrough() throws {
     let pathDirectory = root.appendingPathComponent("path")
-    let guiDirectory = root.appendingPathComponent("gui")
     try FileManager.default.createDirectory(at: pathDirectory, withIntermediateDirectories: true)
-    try FileManager.default.createDirectory(at: guiDirectory, withIntermediateDirectories: true)
+    _ = try makeExecutable(named: "agnes", in: pathDirectory)
+    let bundle = try makeBundle(complete: true)
+
+    let result = resolve(
+      preferred: root.appendingPathComponent("missing-agnes").path,
+      bundled: bundle,
+      pathDirectory: pathDirectory)
+
+    guard case .failure(let error) = result else { return XCTFail("expected a failure") }
+    XCTAssertTrue(error.message.contains("missing-agnes"))
+  }
+
+  func testSettingsPathWinsOverTheBundledCLI() throws {
+    let preferred = try makeExecutable(named: "preferred-agnes", in: root)
+    let bundle = try makeBundle(complete: true)
+
+    XCTAssertEqual(
+      try resolve(preferred: preferred.path, bundled: bundle).get().path, preferred.path)
+  }
+
+  func testTheBundledCLIWinsOverPathAndAnIncompleteBundleIsDamaged() throws {
+    let pathDirectory = root.appendingPathComponent("path")
+    try FileManager.default.createDirectory(at: pathDirectory, withIntermediateDirectories: true)
+    _ = try makeExecutable(named: "agnes", in: pathDirectory)
+
+    let complete = try makeBundle(complete: true)
+    guard case .shipped(let launcher, _) = complete else { return XCTFail("expected a bundle") }
+    XCTAssertEqual(try resolve(bundled: complete, pathDirectory: pathDirectory).get().path, launcher.path)
+
+    try FileManager.default.removeItem(at: root.appendingPathComponent("Resources/cli/arm64"))
+    guard case .failure(let error) = resolve(bundled: complete, pathDirectory: pathDirectory) else {
+      return XCTFail("a damaged bundle must not fall back to PATH")
+    }
+    XCTAssertEqual(error.message, Vocabulary.desktopCliDamaged)
+  }
+
+  func testPathIsSearchedOnlyWhenTheBuildShipsNoCLI() throws {
+    let pathDirectory = root.appendingPathComponent("path")
+    try FileManager.default.createDirectory(at: pathDirectory, withIntermediateDirectories: true)
     let onPath = try makeExecutable(named: "agnes", in: pathDirectory)
-    _ = try makeExecutable(named: "agnes", in: guiDirectory)
 
-    let located = ExecutableLocator.locate(
-      preferredPath: nil,
-      environment: ["PATH": pathDirectory.path],
-      fileManager: .default,
-      homeDirectory: root,
-      guiSearchDirectories: [guiDirectory.path]
-    )
-
-    XCTAssertEqual(located?.path, onPath.path)
+    XCTAssertEqual(try resolve(pathDirectory: pathDirectory).get().path, onPath.path)
+    guard case .failure = resolve() else { return XCTFail("no CLI anywhere must be an error") }
     XCTAssertTrue(ExecutableLocator.defaultGUISearchDirectories.contains("/opt/homebrew/bin"))
     XCTAssertTrue(ExecutableLocator.defaultGUISearchDirectories.contains("/usr/local/bin"))
+  }
+
+  func testTheBundleIsOnlyAssumedWhenInfoPlistSaysSo() {
+    let resources = URL(fileURLWithPath: "/Applications/Agnes.app/Contents/Resources")
+    XCTAssertEqual(BundledCLI.current(infoDictionary: [:], resourceURL: resources), .notShipped)
+    guard case .shipped(let launcher, _) = BundledCLI.current(
+      infoDictionary: ["AgnesBundledCLI": true], resourceURL: resources)
+    else { return XCTFail("expected a bundle") }
+    XCTAssertEqual(launcher.path, "/Applications/Agnes.app/Contents/Resources/cli/bin/agnes")
   }
 
   private func makeTemporaryDirectory() throws -> URL {

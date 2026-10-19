@@ -321,6 +321,18 @@ final class CLIArgumentTests: XCTestCase {
       Case(name: "authLogin", expected: ["auth", "login"]) {
         try await $0.authLogin(executable: executable)
       },
+      Case(
+        name: "authLogin with a target",
+        expected: [
+          "auth", "login", "--profile", "work", "--server", "https://agnes.example.com", "--replace",
+        ]
+      ) {
+        try await $0.authLogin(
+          executable: executable,
+          target: SignInTarget(
+            server: try InstanceOrigin.parse("https://agnes.example.com").get(),
+            profile: "work", replace: true))
+      },
       Case(name: "authLogout", expected: ["auth", "logout", "--json"]) {
         _ = try await $0.authLogout(executable: executable)
       },

@@ -1180,16 +1180,19 @@ a.cowork-plugin-row:hover { border-color: var(--ds-primary); background: var(--d
       <div class="aic-card" id="macos-app" aria-label="The macOS app">
         <div class="aic-sec-head">
           <h2 class="aic-sec-title">macOS app</h2>
-          <p class="aic-sec-desc">A native {{ instance_brand_short }} app for your Mac. It works through the CLI you set up above. Version {{ macos_app.version }} &middot; {{ "%.1f"|format(macos_app.size / 1048576) }}&nbsp;MB &middot; Apple Silicon and Intel &middot; macOS {{ macos_app.min_macos }} or later.</p>
+          <p class="aic-sec-desc">A native {{ instance_brand_short }} app for your Mac. It comes with its own copy of the {{ instance_brand_short }} CLI, so there is nothing else to install. Version {{ macos_app.version }} &middot; {{ "%.1f"|format(macos_app.size / 1048576) }}&nbsp;MB &middot; Apple Silicon and Intel &middot; macOS {{ macos_app.min_macos }} or later.</p>
         </div>
         <div class="aic-step-body">
           <a class="aic-oneclick" href="{{ macos_app.download_path }}" download>{{ ico.icon('package', 16) }} Download the macOS app</a>
           <ol class="hiw-macos-steps">
-            <li>Install or update the {{ instance_brand_short }} CLI with the steps above, sign in, and check that <span class="aic-code">agnes whoami --json</span> answers.</li>
             <li>Unzip the download and move <span class="aic-code">Agnes.app</span> to your Applications folder.</li>
             <li>Open the app once. If macOS blocks it because Apple cannot verify it, open <strong>System Settings &rarr; Privacy &amp; Security</strong>, find the message about the app, choose <strong>Open Anyway</strong> and confirm. The button stays there for about an hour after you tried to open the app.</li>
+            <li>Choose <strong>Sign in</strong> and finish signing in in your browser. The app is ready.</li>
           </ol>
           <div class="aic-callout">{{ ico.icon('info', 16) }}<span>This preview is not Developer ID signed or notarized by Apple. Your organization's device policy may prevent it from opening; if no approval is available, contact your IT team.</span></div>
+          {% if macos_app_connect_url %}
+          <p class="aic-preview-sub">Already installed? <a href="{{ macos_app_connect_url }}">Open in the Agnes app</a> to sign in to this instance. The link only names this instance; the app asks you to confirm before it does anything.</p>
+          {% endif %}
           <p class="aic-preview-sub">From a terminal instead: <span class="aic-code">agnes desktop download</span> saves it and checks it for you.</p>
           <p class="aic-preview-sub">SHA-256: <span class="aic-code hiw-macos-sha">{{ macos_app.sha256 }}</span></p>
         </div>
