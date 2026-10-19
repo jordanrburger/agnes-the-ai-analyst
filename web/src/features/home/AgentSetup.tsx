@@ -213,6 +213,16 @@ export function AgentSetup({
           ) : null}
         </div>
 
+        <p className="tw:m-0 tw:text-sm tw:text-muted-foreground" aria-live="polite">
+          Setting up <strong className="tw:text-foreground">{agent?.label}</strong>
+          {shownAgents.some((item) => item.id === agentId) ? null : (
+            <>
+              {' '}
+              (hidden by the search ·{' '}
+              <ButtonInline onClick={() => setAgentFilter('')}>Clear search</ButtonInline>)
+            </>
+          )}
+        </p>
         {agent?.capability === 'connector' ? (
           <div className="tw:flex tw:flex-col tw:gap-2">
             <CopyValue label="Connector URL" value={`${origin}/api/mcp/http`} />
