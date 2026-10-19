@@ -3348,6 +3348,13 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "A team keeps one conversation with one agent that uses only data every member may read. Needs agent conversations. Off by default.",
     },
+    "features.agent_panel_enabled": {
+        "label": "Show the agent panel",
+        "area": "server",
+        "group": "AI",
+        "tier": "advanced",
+        "help": "A side panel that shows one agent, opened from the agent's name in a conversation and from its card on the agents page. Needs agent profiles. Off by default.",
+    },
     "chat_channels.max_members": {
         "label": "People per channel",
         "area": "server",

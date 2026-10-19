@@ -183,6 +183,7 @@
          reader's groups gave access, and a way to see how it is set up. Filled
          by chat.js (_paintSharedAgentLine); empty and hidden for own agents. #}
       <span id="chat-thread-agent-meta" class="cloud-chat-shared-line" hidden></span>
+      {% if can_agent_panel %}
       <button type="button" id="chat-agent-panel-open" class="cloud-chat-agent-panel-btn"
               title="Agent panel"
               aria-label="Agent panel" hidden>
@@ -192,6 +193,7 @@
           <path d="M10 2.5v11"/>
         </svg>
       </button>
+      {% endif %}
       <span id="chat-thread-memory" class="cloud-chat-thread-memory" hidden>{{ ds.icon('notebook') }}Memory off</span>
       {# "Files" — the way OUT for files the agent generated in the session
          workspace (#1611): a skill renders a .docx/.pptx into the sandbox and
@@ -1292,7 +1294,9 @@
      deck; hidden elements take no grid track. #}
   <div data-agnes-island="deck-preview" data-agnes-spa-portal class="tailwindcss-preflight" hidden></div>
   <div data-agnes-island="agent-conversation" data-agnes-spa-portal class="tailwindcss-preflight" hidden></div>
+  {% if can_agent_panel %}
   <div data-agnes-island="agent-panel" data-placement="docked" data-toasts="own" data-agnes-spa-portal class="tailwindcss-preflight" hidden></div>
+  {% endif %}
 </div>
 {% endblock %}
 
@@ -1355,5 +1359,7 @@
   {{ spa_island_tags('src/islands/transcript-items/main.tsx') }}
   {{ spa_island_tags('src/islands/agent-conversation/main.tsx') }}
   {{ spa_island_tags('src/islands/run-cards/main.tsx') }}
+  {% if can_agent_panel %}
   {{ spa_island_tags('src/islands/agent-panel/main.tsx') }}
+  {% endif %}
 {% endblock %}
