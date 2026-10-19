@@ -13,6 +13,7 @@ from scripts.ci.actions_cost import (
     pick_sample,
     run_rate,
     runner_rate,
+    slack_payload,
 )
 
 NOW = datetime(2026, 10, 12, tzinfo=UTC)
@@ -90,3 +91,39 @@ def test_cached_runs_cost_no_requests_and_keep_full_weight(tmp_path):
     assert cached_ids <= {run.id for run in kept}
     assert len(kept) - 25 == 5
     assert weights[runs[0].stratum] == 5.0
+
+
+def test_slack_message_is_red_over_budget_and_withheld_details_drop_job_names():
+    quality = {
+        "queue_pass_rate": 0.9,
+        "queue_decided": 10,
+        "queue_wall_median_min": 18.0,
+        "queue_wall_p90_min": 20.0,
+        "nightly_green": 6,
+        "nightly_runs": 7,
+        "rerun_runs": 2,
+        "rerun_green": 1,
+    }
+    report = {
+        "days": 7,
+        "started": "2026-10-05T00:00:00Z",
+        "ended": "2026-10-12T00:00:00Z",
+        "budget_usd": 3000,
+        "dollars": 1000.0,
+        "run_rate_usd": 4285.7,
+        "previous_dollars": 500.0,
+        "previous_run_rate_usd": 2142.9,
+        "change_pct": 100.0,
+        "over_budget": True,
+        "top_jobs": [["CI / test-pg", 5000, 310.0]],
+        "quality": quality,
+        "previous_quality": quality,
+        "sampled": False,
+    }
+    shown = slack_payload(report, green="#2EB67D", red="#E01E5A", max_drivers=5)
+    assert shown["attachments"][0]["color"] == "#E01E5A"
+    assert "CI / test-pg" in str(shown)
+    report["over_budget"] = False
+    withheld = slack_payload(report, green="#2EB67D", red="#E01E5A", max_drivers=5, withhold_details=True)
+    assert withheld["attachments"][0]["color"] == "#2EB67D"
+    assert "CI / test-pg" not in str(withheld)

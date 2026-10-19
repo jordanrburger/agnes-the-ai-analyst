@@ -18,6 +18,9 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
+from scripts.rc.slack_message import escape, message
+from scripts.rc.slack_message import field as slack_field
+
 LINUX_RATES = {2: 0.006, 4: 0.012, 8: 0.022, 16: 0.042, 32: 0.082, 64: 0.162}
 WINDOWS_RATE = 0.010
 MACOS_RATE = 0.062
@@ -36,7 +39,6 @@ STORED_PREVIOUS_TOLERANCE = timedelta(days=1)
 RETRY_BACKOFF_SECONDS = 3
 TOP_JOBS = 10
 WORKFLOW_NAME_LIMIT = 60
-TOP_DRIVERS = 5
 CI_WORKFLOW_PATH = ".github/workflows/ci.yml"
 QUEUE_EVENT = "merge_group"
 NIGHTLY_EVENT = "schedule"
@@ -583,13 +585,6 @@ def render_table(title: str, rows: list[list[Any]], total_dollars: float) -> lis
     return lines + [""]
 
 
-def render_drivers(report: dict[str, Any]) -> str:
-    lines = ["Top cost drivers (estimated dollars in the window):", ""]
-    for name, minutes, dollars in report["top_jobs"][:TOP_DRIVERS]:
-        lines.append(f"- {name}: {money(dollars)} ({minutes:,.0f} min)")
-    return "\n".join(lines)
-
-
 def render_markdown(report: dict[str, Any], test_level_text: str) -> str:
     days = report["days"]
     q = report["quality"]
@@ -662,6 +657,59 @@ def test_level_text() -> str:
     return "skipped, the Keboola test-results tables are not configured (variables and secret from the CI test results upload)."
 
 
+def slack_payload(
+    report: dict[str, Any], *, green: str, red: str, max_drivers: int, withhold_details: bool = False
+) -> dict[str, Any]:
+    days = report["days"]
+    q = report["quality"]
+    pq = report["previous_quality"]
+    over = report["over_budget"]
+    change = fmt_num(report["change_pct"], "%")
+    verdict = "above" if over else "within"
+    headline = (
+        f"CI weekly: {money(report['dollars'])} in {days} days, run-rate {money(report['run_rate_usd'])} "
+        f"{verdict} the {money(report['budget_usd'])} budget"
+    )
+    fields = [
+        slack_field(f"Spend, {days} days", money(report["dollars"])),
+        slack_field(
+            "Monthly run-rate", f"{money(report['run_rate_usd'])} ({verdict} {money(report['budget_usd'])} budget)"
+        ),
+        slack_field(
+            f"Previous {days} days",
+            f"{money(report['previous_dollars'])}, run-rate {money(report['previous_run_rate_usd'])}, change {change}",
+        ),
+        slack_field("Window", f"{report['started'][:10]} to {report['ended'][:10]} UTC"),
+    ]
+    if withhold_details:
+        drivers = "withheld: the job names matched a secret pattern, so they stay in the run's report artifact."
+    else:
+        rows = report["top_jobs"][:max_drivers]
+        drivers = "\n".join(
+            f"• {escape(name)}: {money(dollars)} ({minutes:,.0f} min)" for name, minutes, dollars in rows
+        )
+    quality_lines = "\n".join(
+        [
+            (
+                f"• Merge-queue pass rate: {fmt_pct(q['queue_pass_rate'])} of {q['queue_decided']} runs "
+                f"(previous {fmt_pct(pq['queue_pass_rate'])})"
+            ),
+            (
+                f"• Queue wall time: median {fmt_num(q['queue_wall_median_min'], ' min')}, "
+                f"p90 {fmt_num(q['queue_wall_p90_min'], ' min')}"
+            ),
+            f"• Green nights: {q['nightly_green']} of {q['nightly_runs']}",
+            f"• Runs that needed a rerun: {q['rerun_runs']} ({q['rerun_green']} ended green)",
+        ]
+    )
+    sections = [slack_field("Top cost drivers", drivers), slack_field("Quality", quality_lines)]
+    if report["sampled"]:
+        sections.append(slack_field("Sampled", "yes: figures are extrapolated and carry sampling error."))
+    else:
+        sections.append(slack_field("Sampled", "no: every run in the windows was counted."))
+    return message(headline, sections, colour=red if over else green, fields=fields)
+
+
 def parse_args(argv: list[str] | None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description="Estimate GitHub Actions spend and CI quality for the current repository."
@@ -673,12 +721,33 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
     parser.add_argument("--org", default=None)
     parser.add_argument("--markdown", type=Path, default=None)
     parser.add_argument("--json", type=Path, default=None)
-    parser.add_argument("--drivers", type=Path, default=None)
+    parser.add_argument(
+        "--slack-from", type=Path, default=None, help="build the Slack payload from a report JSON and exit"
+    )
+    parser.add_argument("--slack-out", type=Path, default=None)
+    parser.add_argument("--green", default=None, help="attachment colour under budget, #RRGGBB")
+    parser.add_argument("--red", default=None, help="attachment colour over budget, #RRGGBB")
+    parser.add_argument("--max-drivers", type=int, default=None, help="cost drivers listed in the message")
+    parser.add_argument("--withhold-details", action="store_true", help="leave the job names out of the message")
     return parser.parse_args(argv)
 
 
 def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
+    if args.slack_from:
+        missing = [n for n in ("slack_out", "green", "red", "max_drivers") if getattr(args, n) is None]
+        if missing:
+            print(f"actions_cost: --slack-from needs {', '.join(missing)}", file=sys.stderr)
+            return 2
+        payload = slack_payload(
+            json.loads(args.slack_from.read_text(encoding="utf-8")),
+            green=args.green,
+            red=args.red,
+            max_drivers=args.max_drivers,
+            withhold_details=args.withhold_details,
+        )
+        args.slack_out.write_text(json.dumps(payload), encoding="utf-8")
+        return 0
     counter = [0]
     notes: list[str] = []
     today = datetime.now(UTC).replace(hour=0, minute=0, second=0, microsecond=0)
@@ -735,8 +804,6 @@ def main(argv: list[str] | None = None) -> int:
         args.markdown.write_text(markdown, encoding="utf-8")
     if args.json:
         args.json.write_text(json.dumps(report, indent=2), encoding="utf-8")
-    if args.drivers:
-        args.drivers.write_text(render_drivers(report) + "\n", encoding="utf-8")
     if args.cache_dir:
         latest = {
             "ended": report["ended"],
