@@ -29,7 +29,7 @@ function directLink(item: ToolItem): { href: string; label: string } | null {
 
 function actionLabel(item: ToolItem): string {
   if (item.signIn === 'expired') return 'Reconnect'
-  if (item.signIn === 'connected') return 'Manage'
+  if (item.signIn === 'connected' || item.signIn === null) return 'Manage'
   return item.members[0]?.auth_kind === 'secret' && item.kind === 'source' ? 'Set up' : 'Connect'
 }
 
@@ -64,7 +64,7 @@ function CardStatus({ item }: { item: ToolItem }) {
   const projects = item.kind === 'family' ? connectedMembers(item) : 0
   return (
     <span className="tw:flex tw:min-w-0 tw:flex-wrap tw:items-center tw:gap-1.5">
-      {item.signIn === 'expired' && <SignInStatus state="expired" />}
+      {item.anyExpired && <SignInStatus state="expired" />}
       {item.reason && <span>{item.reason}</span>}
       {projects > 0 && (
         <span>

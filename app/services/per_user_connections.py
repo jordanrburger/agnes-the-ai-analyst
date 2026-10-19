@@ -27,15 +27,28 @@ if TYPE_CHECKING:
 _CATALOG_ICON_DIR = Path(__file__).resolve().parents[1] / "web" / "static" / "icons" / "mcp"
 
 
-def _access_levels(user: dict[str, Any]) -> dict[str, str]:
+def _caller_access(user: dict[str, Any]) -> dict[str, dict[str, Any]]:
     from app.api.mcp_passthrough import visible_passthrough_sources
+    from src.mcp_catalog import readable_source_name
+    from src.repositories import tool_registry_repo
+    from src.repositories.tool_registry import PASSTHROUGH
 
-    levels: dict[str, str] = {}
+    enabled: dict[str, dict[str, str]] = {}
+    for tool in tool_registry_repo().list_by_mode(PASSTHROUGH, enabled_only=True):
+        enabled.setdefault(tool["source_id"], {})[tool["exposed_name"]] = tool["original_name"]
+    access: dict[str, dict[str, Any]] = {}
     for source in visible_passthrough_sources(user):
         callable_tools = [tool for tool in source["tools"] if tool["allowed"]]
-        if callable_tools:
-            levels[source["id"]] = "change" if any(tool["mutating"] for tool in callable_tools) else "view"
-    return levels
+        if not callable_tools:
+            continue
+        names = enabled.get(source["id"], {})
+        callable_names = {tool["name"] for tool in callable_tools}
+        access[source["id"]] = {
+            "level": "change" if any(tool["mutating"] for tool in callable_tools) else "view",
+            "full": callable_names >= set(names),
+            "tools": [readable_source_name(names.get(tool["name"], tool["name"])) for tool in callable_tools],
+        }
+    return access
 
 
 def _offered_source_ids() -> set[str]:
@@ -68,7 +81,7 @@ def _catalog_fields(
     src: dict[str, Any],
     status: dict[str, Any],
     *,
-    access_level: str | None,
+    access: dict[str, Any] | None,
     popularity: InstancePopularity,
     offered: bool,
 ) -> dict[str, Any]:
@@ -81,13 +94,16 @@ def _catalog_fields(
     can_do: list[str] = []
     cannot_do = ""
     example_question = ""
-    if entry and access_level:
+    access_level = access["level"] if access else None
+    if access and entry and access["full"]:
         can_do = list(entry.get("can_do_read") or [])
         if access_level == "change":
             can_do += list(entry.get("can_do_write") or [])
         else:
             cannot_do = entry.get("cannot_do_read") or ""
         example_question = entry.get("example_question") or ""
+    elif access:
+        can_do = list(access["tools"])
     key = source_key(src)
     return {
         "display_name": entry["name"] if entry else readable_source_name(src["name"]),
@@ -143,7 +159,7 @@ def connection_statuses(
 
     enabled_for_caller = member_access_source_ids_for(user.get("id"))
     caller_is_admin = bool(is_admin)
-    access_levels = _access_levels(user) if popularity is not None else {}
+    caller_access = _caller_access(user) if popularity is not None else {}
     offered_ids = _offered_source_ids() if popularity is not None and caller_is_admin else None
     sources: list[dict] = []
     from src.wallet.access_classify import without_purchased
@@ -202,7 +218,7 @@ def connection_statuses(
                 _catalog_fields(
                     src,
                     sources[-1],
-                    access_level=access_levels.get(src["id"]),
+                    access=caller_access.get(src["id"]),
                     popularity=popularity,
                     offered=offered_ids is None or src["id"] in offered_ids,
                 )

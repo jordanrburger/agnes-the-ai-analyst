@@ -166,10 +166,9 @@ describe('/me/connections', () => {
     mount()
     const all = await screen.findByRole('link', { name: /^All/ })
     await waitFor(() => expect(within(all).getByText('0')).toBeTruthy())
-    expect(document.querySelectorAll('article')).toHaveLength(0)
   })
 
-  it('renders one card per connection and one card for a family of regional sources', async () => {
+  it('renders one card for a family of regional sources, counted in Connected and Needs you', async () => {
     mount({
       sources: [
         source('gmail', { display_name: 'Gmail', category: 'Productivity', auth_kind: 'oauth' }),
@@ -184,18 +183,22 @@ describe('/me/connections', () => {
           display_name: 'Keboola (US / AWS)',
           family: 'keboola',
           family_label: 'US / AWS',
-          has_secret: true,
           stored: true,
+          attention: 'sign_in_again',
         }),
       ],
     })
     const gmail = await tile('Gmail')
     expect(hrefs(gmail)).toContain('/api/mcp/sources/gmail/oauth/authorize')
-    expect(document.querySelectorAll('article')).toHaveLength(2)
+    expect(screen.getAllByRole('link', { name: 'Keboola projects' })).toHaveLength(1)
     expect(screen.queryByRole('link', { name: 'Keboola (EU / AWS)' })).toBeNull()
+    const connected = screen.getByRole('link', { name: /^Connected/ })
+    expect(within(connected).getByText('1')).toBeTruthy()
+    const needsYou = screen.getByRole('link', { name: /Needs you/ })
+    expect(within(needsYou).getByText('1')).toBeTruthy()
     await userEvent.click(screen.getByRole('link', { name: 'Keboola projects' }))
-    await card('kbc_eu')
-    await card('kbc_us')
+    expect(await screen.findByRole('heading', { name: 'EU / AWS' })).toBeTruthy()
+    expect(screen.getByRole('heading', { name: 'US / AWS' })).toBeTruthy()
   })
 
   it('marks only an expired sign-in on a card and offers its one action', async () => {

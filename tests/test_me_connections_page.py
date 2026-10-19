@@ -151,3 +151,34 @@ def test_write_tools_withheld_reads_as_view_only(seeded_app):
     card = next(s for s in _get(seeded_app).json()["sources"] if s["id"] == "src_conn_writes")
     assert card["has_tools"] is True
     assert card["access_level"] == "view"
+
+
+def test_partial_grant_lists_only_the_callable_tools(seeded_app):
+    from src.mcp_catalog import catalog_entry_by_slug, readable_source_name
+
+    _seed()
+    conn = get_system_db()
+    tools = ToolRegistryRepository(conn)
+    group = UserGroupsRepository(conn).get_by_name("conn-grp")
+    assert group is not None
+    MCPSourceRepository(conn).upsert(
+        id="src_conn_partial",
+        name="gmail_partial",
+        transport="http",
+        url="https://gmailmcp.googleapis.com/mcp/v1",
+        scope="per_user",
+    )
+    for tool_name in ("search_threads", "create_draft"):
+        tools.upsert(
+            tool_id=f"src_conn_partial.{tool_name}",
+            source_id="src_conn_partial",
+            original_name=tool_name,
+            exposed_name=f"gmail_partial_{tool_name}",
+            mode=PASSTHROUGH,
+        )
+    tools.add_grant("src_conn_partial.search_threads", group["id"])
+    conn.close()
+    card = next(s for s in _get(seeded_app).json()["sources"] if s["id"] == "src_conn_partial")
+    assert card["can_do"] == [readable_source_name("search_threads")]
+    assert card["can_do"] != catalog_entry_by_slug("gmail")["can_do_read"]
+    assert card["cannot_do"] == ""

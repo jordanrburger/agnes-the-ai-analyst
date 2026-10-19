@@ -65,6 +65,11 @@ function signInNote(source: ConnectionSource, brand: string): string {
   return `${how} Your administrator decided what ${brand} may do with it.`
 }
 
+function MemberSignIn({ source }: { source: ConnectionSource }) {
+  const state = sourceSignIn(source)
+  return state ? <SignInStatus state={state} /> : null
+}
+
 function SignIn({ source, ...rest }: SignInProps) {
   return (
     <div id={`source-${source.id}`} className="tw:flex tw:flex-col tw:gap-2">
@@ -98,13 +103,16 @@ function SourceSections({ item, ...rest }: Omit<ToolPanelProps, 'focusSource'>) 
           <SidePanelSection
             key={member.id}
             title={member.family_label || sourceName(member)}
-            end={<SignInStatus state={sourceSignIn(member)} />}
+            end={<MemberSignIn source={member} />}
           >
             <SignIn source={member} {...rest} />
           </SidePanelSection>
         ))
       ) : (
-        <SidePanelSection title="Your connection" end={<SignInStatus state={item.signIn} />}>
+        <SidePanelSection
+          title="Your connection"
+          end={item.signIn && <SignInStatus state={item.signIn} />}
+        >
           <SignIn source={described} {...rest} />
         </SidePanelSection>
       )}
@@ -142,7 +150,10 @@ export function ToolPanel({ focusSource, ...props }: ToolPanelProps) {
     <div className="tw:flex tw:flex-col tw:gap-6">
       {item.summary && <p className="tw:text-sm">{item.summary}</p>}
       {item.kind === 'credential' && item.credential ? (
-        <SidePanelSection title="Your connection" end={<SignInStatus state={item.signIn} />}>
+        <SidePanelSection
+          title="Your connection"
+          end={item.signIn && <SignInStatus state={item.signIn} />}
+        >
           <SourceCredentialSignIn
             credential={item.credential}
             brand={props.brand}

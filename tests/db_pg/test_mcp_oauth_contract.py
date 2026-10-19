@@ -302,6 +302,12 @@ def test_user_tokens_list_for_source_returns_users_without_secrets(user_tokens_r
         assert "tok-a" not in r.values() and "refresh-a" not in r.values()
     assert user_tokens_repo.list_for_source("s3") == []
 
+    monkeypatch.setenv("AGNES_VAULT_KEY", "kQ9WkkFvvQ0dQXKtGZLUpb0N7cHRTiDSCNSHKmZfXBg=")
+    from app.secrets_vault import _reset_ephemeral_key_for_tests
+
+    _reset_ephemeral_key_for_tests()
+    assert user_tokens_repo.list_for_source("s1") == []
+
 
 def test_user_token_delete_removes_row(user_tokens_repo, monkeypatch):
     monkeypatch.setenv("AGNES_VAULT_KEY", "TWMxHbnAmXbo9lHXNfLC8_ItqIYWatKQ_rOx1Vgg1yA=")
