@@ -143,6 +143,7 @@ When an admin has turned on metric governance, what concerns a metric with an ow
 
 - **See what waits on you** in the **Waiting on you** section at the top of the metric's page in the [metric catalog](/metric-catalog), shown only to you and to admins while something waits, or with `agnes metrics waiting <metric_id>`.
 - **Decide a proposed change** by opening it from that list: you can approve it, editing the new text if needed, or reject it, the same way an admin does. You see how much evidence there is, from how many people and when, and which kinds of signal it came from, but not the conversations themselves, which belong to other people. Admins see the full evidence.
+- **Deal with a fix to make**, a source gap that names your metric: open it from that list, make the fix in the data or the document it describes, then dismiss it with a note on what you did. It never becomes corporate memory.
 - **Resolve a report** once you have dealt with it: choose **Resolve** beside it and say what you did, or run `agnes metrics reports resolve <id> --note "<what you did>"`. Your note is kept on the report.
 
 A proposed change that applies only to one agent or group stays with the admins, and so does anything about a metric without an owner. Every decision is yours to make; nothing is approved automatically on your behalf.
