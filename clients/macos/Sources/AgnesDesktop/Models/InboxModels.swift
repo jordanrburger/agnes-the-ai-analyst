@@ -1,3 +1,4 @@
+import AgnesCore
 import Foundation
 
 public enum InboxSection: String, CaseIterable, Identifiable, Sendable {

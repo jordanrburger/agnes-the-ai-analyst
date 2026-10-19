@@ -50593,6 +50593,11 @@ export interface components {
         MemoryRow: {
             /** Activated At */
             activated_at?: string | null;
+            /**
+             * Added Automatically
+             * @default false
+             */
+            added_automatically: boolean;
             /** Agent Id */
             agent_id: string;
             /** Archived At */
@@ -58102,6 +58107,10 @@ export interface components {
         SourceDetailDTO: {
             /** Auth Kind */
             auth_kind?: string | null;
+            /** Catalog Name */
+            catalog_name?: string | null;
+            /** Catalog Slug */
+            catalog_slug?: string | null;
             /** Id */
             id: string;
             /** Name */

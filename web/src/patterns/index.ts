@@ -278,6 +278,7 @@ export {
   type ResourceState,
 } from './ResourceChip'
 export { ResultDialog, type ResultDialogProps } from './ResultDialog'
+export { ResultTable, resultCellText, type ResultCell, type ResultTableProps } from './ResultTable'
 export {
   ListRow,
   type ListRowButtonProps,
@@ -316,11 +317,15 @@ export {
 } from './DateRangeFilter'
 export { TimeRange, type TimeRangeOption, type TimeRangeProps } from './TimeRange'
 export { StatusMark, type StatusMarkProps } from './StatusMark'
+export { SignInStatus } from './SignInStatus'
 export {
   FINISHED_WORD,
   isMutedTone,
   RUN_FILTER_WORDS,
   runStatus,
+  SIGN_IN_WORDS,
+  signInStatus,
+  type SignInState,
   STATUS_WORDS,
   type ReportKind as RunReportKind,
   type StatusTone,

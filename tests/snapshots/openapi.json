@@ -51769,6 +51769,11 @@
             ],
             "title": "Activated At"
           },
+          "added_automatically": {
+            "default": false,
+            "title": "Added Automatically",
+            "type": "boolean"
+          },
           "agent_id": {
             "title": "Agent Id",
             "type": "string"
@@ -74332,6 +74337,28 @@
               }
             ],
             "title": "Auth Kind"
+          },
+          "catalog_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Catalog Name"
+          },
+          "catalog_slug": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Catalog Slug"
           },
           "id": {
             "title": "Id",
