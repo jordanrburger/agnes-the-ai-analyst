@@ -69,7 +69,11 @@ const ADMIN_QUEUES: Record<string, KindStyle> = {
   source_gaps: { label: 'Source gaps', glyph: 'memory', tone: 'memory' },
   open_questions: { label: 'Open questions', glyph: 'memory', tone: 'memory' },
   memory_review: { label: 'Memory review', glyph: 'memory', tone: 'memory' },
-  membership_change_tracking: { label: 'Membership Change Tracking', glyph: 'library', tone: 'library' },
+  membership_change_tracking: {
+    label: 'Membership Change Tracking',
+    glyph: 'library',
+    tone: 'library',
+  },
 }
 
 const ROLLED_UP_QUEUES = new Set([
