@@ -105,12 +105,14 @@ PR has merged.
    <CHANGELOG body for [X.Y.Z]>
    EOF
    )"
-   gh workflow run release.yml --ref vX.Y.Z
    ```
 
-   Once that run's `smoke-test` passed, dispatch `tag-release.yml` as above:
-   only its `reconcile-latest` gives the Latest badge, and only to a release
-   whose tag passed `smoke-test`.
+   That creates the tag and a release that is not Latest, and nothing else.
+   Report it as pending: the version's image and the Latest badge need someone
+   who can dispatch workflows to run `gh workflow run release.yml --ref vX.Y.Z`
+   and, once its `smoke-test` passed, dispatch `tag-release.yml` as above, whose
+   `reconcile-latest` gives the badge only to a release whose tag passed
+   `smoke-test`.
 
 3. **Report:** print the GitHub Release URL.
 
