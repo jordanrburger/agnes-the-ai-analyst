@@ -40474,6 +40474,24 @@ export interface components {
             unbound_sharepoint_files: components["schemas"]["AccessUnboundFiles"];
         };
         /**
+         * ConnectionBucket
+         * @description One Keboola bucket with the tables a connection's token can read in it.
+         */
+        ConnectionBucket: {
+            /** Description */
+            description?: string | null;
+            /** Id */
+            id: string;
+            /** Name */
+            name?: string | null;
+            /** Stage */
+            stage?: string | null;
+            /** Tables */
+            tables: components["schemas"]["ConnectionTable"][];
+        } & {
+            [key: string]: unknown;
+        };
+        /**
          * ConnectionIssueOut
          * @description A per-user connection a schedule's agent reaches that would not pass
          *     `enforce_per_user_credential` right now, and the card that fixes it.
@@ -40489,6 +40507,32 @@ export interface components {
             kind: string;
             /** Name */
             name: string;
+        };
+        /**
+         * ConnectionTable
+         * @description One Keboola table a connection's token can read.
+         */
+        ConnectionTable: {
+            /** Id */
+            id: string;
+            /** Name */
+            name?: string | null;
+            /** Rows */
+            rows?: number | null;
+            /** Size Bytes */
+            size_bytes?: number | null;
+        } & {
+            [key: string]: unknown;
+        };
+        /**
+         * ConnectionTablesListing
+         * @description Buckets and tables reachable through one Keboola connection.
+         */
+        ConnectionTablesListing: {
+            /** Buckets */
+            buckets: components["schemas"]["ConnectionBucket"][];
+            /** Scope */
+            scope: string;
         };
         /**
          * ConnectionTestRecord
@@ -43608,6 +43652,40 @@ export interface components {
             resource: string;
             /** Scheme */
             scheme: string;
+        };
+        /**
+         * DiscoveredTable
+         * @description One table or dataset the configured data source offers for registration.
+         */
+        DiscoveredTable: {
+            /** Bucket Id */
+            bucket_id?: string | null;
+            /** Bucket Name */
+            bucket_name?: string | null;
+            /** Id */
+            id?: string | null;
+            /** Name */
+            name?: string | null;
+            /** Row Count */
+            row_count?: number | null;
+        } & {
+            [key: string]: unknown;
+        };
+        /**
+         * DiscoveredTables
+         * @description What the instance's configured data source offers for registration.
+         */
+        DiscoveredTables: {
+            /** Count */
+            count: number;
+            /** Error */
+            error?: string | null;
+            /** Source */
+            source?: string | null;
+            /** Tables */
+            tables: components["schemas"]["DiscoveredTable"][];
+        } & {
+            [key: string]: unknown;
         };
         /** DiscoveryView */
         DiscoveryView: {
@@ -53996,6 +54074,28 @@ export interface components {
             where_filters?: {
                 [key: string]: unknown;
             }[] | null;
+        };
+        /**
+         * RegisteredTable
+         * @description The registry row a registration created, and what happens to it next.
+         */
+        RegisteredTable: {
+            /** Detail */
+            detail?: string | null;
+            /** Id */
+            id: string;
+            /** Message */
+            message?: string | null;
+            /** Name */
+            name?: string | null;
+            /** Status */
+            status?: string | null;
+            /** View Name */
+            view_name?: string | null;
+            /** Warnings */
+            warnings?: unknown[] | null;
+        } & {
+            [key: string]: unknown;
         };
         /**
          * RegistryGotcha
@@ -68371,7 +68471,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["DiscoveredTables"];
                 };
             };
             /** @description Not authenticated */
@@ -75447,7 +75547,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["RegisteredTable"];
                 };
             };
             /** @description Non-BigQuery row registered (no post-insert materialize) */
@@ -83248,7 +83348,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["ConnectionTablesListing"];
                 };
             };
             /** @description Not authenticated */

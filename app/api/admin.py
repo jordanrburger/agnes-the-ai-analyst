@@ -22,7 +22,7 @@ from typing import Any, Literal, NamedTuple, Self
 import duckdb
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request
 from fastapi.concurrency import run_in_threadpool
-from pydantic import BaseModel, Field, ValidationError, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 
 from app import support_config
 from app.api.admin_registry_models import RegistryListResponse
@@ -10632,7 +10632,30 @@ def _overlay_after_configure(overlay: dict, request: ConfigureRequest) -> dict:
     return {**overlay, "data_source": {**data_source, "bigquery": _configured_bigquery_block(request)}}
 
 
-@router.get("/discover-tables")
+class DiscoveredTable(BaseModel):
+    """One table or dataset the configured data source offers for registration."""
+
+    model_config = ConfigDict(extra="allow")
+
+    id: str | None = None
+    name: str | None = None
+    bucket_id: str | None = None
+    bucket_name: str | None = None
+    row_count: int | None = None
+
+
+class DiscoveredTables(BaseModel):
+    """What the instance's configured data source offers for registration."""
+
+    model_config = ConfigDict(extra="allow")
+
+    tables: list[DiscoveredTable]
+    count: int
+    source: str | None = None
+    error: str | None = None
+
+
+@router.get("/discover-tables", response_model=DiscoveredTables)
 async def discover_tables(
     user: dict = Depends(require_admin),
     dataset: str | None = None,
@@ -11488,8 +11511,23 @@ def _run_bigquery_materialize_with_timeout(
     return {"status": "timeout"}
 
 
+class RegisteredTable(BaseModel):
+    """The registry row a registration created, and what happens to it next."""
+
+    model_config = ConfigDict(extra="allow")
+
+    id: str
+    name: str | None = None
+    status: str | None = None
+    view_name: str | None = None
+    message: str | None = None
+    detail: str | None = None
+    warnings: list[Any] | None = None
+
+
 @router.post(
     "/register-table",
+    response_model=RegisteredTable,
     responses={
         200: {"description": "BigQuery row registered + materialized synchronously"},
         201: {"description": "Non-BigQuery row registered (no post-insert materialize)"},
