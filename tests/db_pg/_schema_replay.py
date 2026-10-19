@@ -19,6 +19,8 @@ from pathlib import Path
 import sqlalchemy as sa
 from alembic import command
 
+from src.sql_ident import quote_ident, quote_literal
+
 logger = logging.getLogger(__name__)
 
 _state: dict[str, str | bool | None] = {"dump": None, "disabled": False}
@@ -195,7 +197,9 @@ def _user_tables(conn: sa.Connection) -> list[str]:
 def dirty_tables(conn: sa.Connection, tables: list[str]) -> list[str]:
     if not tables:
         return []
-    probe = " UNION ALL ".join(f"SELECT '{name}' WHERE EXISTS (SELECT 1 FROM \"{name}\")" for name in tables)
+    probe = " UNION ALL ".join(
+        f"SELECT {quote_literal(name)} WHERE EXISTS (SELECT 1 FROM {quote_ident(name)})" for name in tables
+    )
     return [row[0] for row in conn.execute(sa.text(probe))]
 
 
@@ -203,7 +207,7 @@ def truncate_dirty(conn: sa.Connection, tables: list[str], *, restart_identity: 
     with _waiting_at_most_the_reset_lock_timeout(conn):
         dirty = dirty_tables(conn, tables)
         if dirty:
-            names = ", ".join(f'"{name}"' for name in dirty)
+            names = ", ".join(quote_ident(name) for name in dirty)
             conn.execute(sa.text(f"TRUNCATE TABLE {names}{' RESTART IDENTITY' if restart_identity else ''} CASCADE"))
     return dirty
 
@@ -254,11 +258,11 @@ def _record_baseline(engine: sa.Engine) -> None:
                         "SELECT quote_ident(attname) FROM pg_attribute WHERE attrelid = to_regclass(:t) "
                         "AND attnum > 0 AND NOT attisdropped AND attgenerated = '' ORDER BY attnum"
                     ),
-                    {"t": f'public."{name}"'},
+                    {"t": f"public.{quote_ident(name)}"},
                 )
             ]
             rows = conn.execute(
-                sa.text(f"SELECT coalesce(jsonb_agg(to_jsonb(t)), '[]'::jsonb)::text FROM \"{name}\" t")
+                sa.text(f"SELECT coalesce(jsonb_agg(to_jsonb(t)), '[]'::jsonb)::text FROM {quote_ident(name)} t")
             ).scalar()
             seeds.append((name, ", ".join(columns), rows))
         _baseline = {
@@ -274,7 +278,8 @@ def _restore_data(conn: sa.Connection, baseline: dict) -> None:
     for name, columns, rows in baseline["seeds"]:
         conn.execute(
             sa.text(
-                f'INSERT INTO "{name}" ({columns}) SELECT {columns} FROM jsonb_populate_recordset(NULL::"{name}", CAST(:rows AS jsonb))'
+                f"INSERT INTO {quote_ident(name)} ({columns}) SELECT {columns} "
+                f"FROM jsonb_populate_recordset(NULL::{quote_ident(name)}, CAST(:rows AS jsonb))"
             ),
             {"rows": rows},
         )

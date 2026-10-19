@@ -178,6 +178,19 @@ def test_a_transaction_left_open_fails_the_next_reset_instead_of_hanging_it(at_h
         leaked.invalidate()
 
 
+def test_a_reset_clears_a_table_whose_name_holds_a_double_quote(pg_engine):
+    name = 'report"archive'
+    with pg_engine.begin() as conn:
+        conn.execute(sa.text('CREATE TABLE public."report""archive" (x int)'))
+        conn.execute(sa.text('INSERT INTO public."report""archive" VALUES (1)'))
+
+    with pg_engine.begin() as conn:
+        assert _schema_replay.truncate_dirty(conn, [name]) == [name]
+
+    with pg_engine.connect() as conn:
+        assert conn.execute(sa.text('SELECT count(*) FROM public."report""archive"')).scalar() == 0
+
+
 @pytest.mark.parametrize(
     "ddl",
     [
