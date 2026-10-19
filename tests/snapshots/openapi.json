@@ -53986,6 +53986,37 @@
       },
       "MyConnectionSource": {
         "properties": {
+          "access_level": {
+            "anyOf": [
+              {
+                "enum": [
+                  "view",
+                  "change"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Access Level"
+          },
+          "attention": {
+            "anyOf": [
+              {
+                "enum": [
+                  "sign_in_again",
+                  "setup_incomplete",
+                  "no_longer_available"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Attention"
+          },
           "auth_kind": {
             "enum": [
               "oauth",
@@ -53998,9 +54029,47 @@
             "title": "Can Act",
             "type": "boolean"
           },
+          "can_do": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Can Do",
+            "type": "array"
+          },
+          "cannot_do": {
+            "default": "",
+            "title": "Cannot Do",
+            "type": "string"
+          },
+          "catalog_slug": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Catalog Slug"
+          },
+          "category": {
+            "default": "Other",
+            "title": "Category",
+            "type": "string"
+          },
           "connect_hint": {
             "default": "",
             "title": "Connect Hint",
+            "type": "string"
+          },
+          "display_name": {
+            "default": "",
+            "title": "Display Name",
+            "type": "string"
+          },
+          "example_question": {
+            "default": "",
+            "title": "Example Question",
             "type": "string"
           },
           "expires_at": {
@@ -54013,6 +54082,33 @@
               }
             ],
             "title": "Expires At"
+          },
+          "family": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Family"
+          },
+          "family_label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Family Label"
+          },
+          "has_icon": {
+            "default": false,
+            "title": "Has Icon",
+            "type": "boolean"
           },
           "has_secret": {
             "title": "Has Secret",
@@ -54030,6 +54126,16 @@
             "title": "Name",
             "type": "string"
           },
+          "offered": {
+            "default": true,
+            "title": "Offered",
+            "type": "boolean"
+          },
+          "popular": {
+            "default": false,
+            "title": "Popular",
+            "type": "boolean"
+          },
           "source_has_tools": {
             "title": "Source Has Tools",
             "type": "boolean"
@@ -54037,6 +54143,11 @@
           "stored": {
             "title": "Stored",
             "type": "boolean"
+          },
+          "summary": {
+            "default": "",
+            "title": "Summary",
+            "type": "string"
           },
           "transport": {
             "anyOf": [
@@ -54059,6 +54170,17 @@
               }
             ],
             "title": "Updated At"
+          },
+          "user_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "User Count"
           }
         },
         "required": [
@@ -54209,6 +54331,11 @@
       },
       "MySourceCredential": {
         "properties": {
+          "category": {
+            "default": "Data",
+            "title": "Category",
+            "type": "string"
+          },
           "connected": {
             "title": "Connected",
             "type": "boolean"
@@ -54228,9 +54355,19 @@
             ],
             "title": "Display Key"
           },
+          "display_name": {
+            "default": "",
+            "title": "Display Name",
+            "type": "string"
+          },
           "label": {
             "title": "Label",
             "type": "string"
+          },
+          "popular": {
+            "default": false,
+            "title": "Popular",
+            "type": "boolean"
           },
           "required": {
             "title": "Required",
@@ -54244,6 +54381,11 @@
             "title": "Stored",
             "type": "boolean"
           },
+          "summary": {
+            "default": "",
+            "title": "Summary",
+            "type": "string"
+          },
           "updated_at": {
             "anyOf": [
               {
@@ -54254,6 +54396,17 @@
               }
             ],
             "title": "Updated At"
+          },
+          "user_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "User Count"
           }
         },
         "required": [

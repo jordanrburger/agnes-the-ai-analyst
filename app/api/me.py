@@ -562,6 +562,21 @@ class MyConnectionSource(BaseModel):
     can_act: bool
     updated_at: str | None = None
     expires_at: str | None = None
+    display_name: str = ""
+    summary: str = ""
+    category: str = "Other"
+    catalog_slug: str | None = None
+    has_icon: bool = False
+    can_do: list[str] = Field(default_factory=list)
+    cannot_do: str = ""
+    example_question: str = ""
+    access_level: Literal["view", "change"] | None = None
+    attention: Literal["sign_in_again", "setup_incomplete", "no_longer_available"] | None = None
+    family: str | None = None
+    family_label: str | None = None
+    user_count: int | None = None
+    popular: bool = False
+    offered: bool = True
 
 
 class MyConnectBanner(BaseModel):
@@ -581,6 +596,11 @@ class MySourceCredential(BaseModel):
     required: bool
     display_key: str | None = None
     updated_at: str | None = None
+    display_name: str = ""
+    summary: str = ""
+    category: str = "Data"
+    user_count: int | None = None
+    popular: bool = False
 
 
 class MyConnectionsResponse(BaseModel):
@@ -606,11 +626,13 @@ async def get_my_connections(
     data-source accounts (BigQuery) with their connection state."""
     from app.api.source_credentials import apply_source_banner, connection_cards
     from app.auth.access import is_user_admin
+    from app.services.connection_popularity import instance_popularity
     from app.services.per_user_connections import connect_banner, connection_statuses
 
     caller_is_admin = is_user_admin(user["id"], conn)
-    sources = connection_statuses(user, is_admin=caller_is_admin)
-    source_cards = connection_cards(user)
+    popularity = instance_popularity()
+    sources = connection_statuses(user, is_admin=caller_is_admin, popularity=popularity)
+    source_cards = connection_cards(user, popularity=popularity)
     banner = connect_banner(
         user,
         sources,

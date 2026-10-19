@@ -180,8 +180,9 @@ Your account menu (your name or picture) holds your personal pages:
   other people see next to your work — is edited there, or from the
   terminal with `agnes auth set-name "Your Name"`. Your email address stays
   the same, and signing in again does not undo the change.
-- [My connections](/me/connections) — your own connections to data sources
-  and tools.
+- [My connections](/me/connections) — connect your own accounts, such as
+  Gmail, Google Calendar or GitHub (see
+  [Connecting your accounts](/documentation/connect-your-accounts)).
 - [Activity center](/me/activity) — your recent sessions, usage and data
   access. A model {{ brand }} has no price for (for example a Codex model) shows
   its cost as "unknown (no price table)", and a total that includes one reads
