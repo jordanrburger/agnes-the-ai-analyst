@@ -320,7 +320,11 @@ class MarketplacePluginsPgRepository:
                             cover_photo_url = EXCLUDED.cover_photo_url,
                             video_url       = EXCLUDED.video_url,
                             doc_links       = EXCLUDED.doc_links,
-                            updated_at      = EXCLUDED.updated_at"""
+                            updated_at      = EXCLUDED.updated_at,
+                            version_changed_at = CASE
+                                WHEN marketplace_plugins.version <> '' AND EXCLUDED.version <> ''
+                                     AND EXCLUDED.version <> marketplace_plugins.version
+                                THEN now() ELSE marketplace_plugins.version_changed_at END"""
                     ),
                     {
                         "mid": marketplace_id,
@@ -339,6 +343,13 @@ class MarketplacePluginsPgRepository:
                         "now": now,
                     },
                 )
+            conn.execute(
+                sa.text(
+                    "UPDATE marketplace_registry SET first_synced_at = now()"
+                    " WHERE id = :mid AND first_synced_at IS NULL"
+                ),
+                {"mid": marketplace_id},
+            )
         return sum(1 for p in plugins_list if (p.get("name") or "").strip())
 
     def clear_for_marketplace(self, marketplace_id: str) -> None:

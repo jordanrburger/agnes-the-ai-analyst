@@ -570,6 +570,27 @@ def _contributions(since: datetime, entities: list[dict], person) -> list[tuple[
     return events
 
 
+def _plugin_contributions(
+    since: datetime, plugins: list[dict], registries: list[dict]
+) -> list[tuple[datetime, str, str, str]]:
+    first_sync = {
+        r["id"]: (_aware(r.get("first_synced_at")), r.get("name") or r["id"])
+        for r in registries
+        if not r.get("is_builtin")
+    }
+    events: list[tuple[datetime, str, str, str]] = []
+    for plugin in plugins:
+        synced, marketplace_name = first_sync.get(plugin["marketplace_id"], (None, ""))
+        if synced is None:
+            continue
+        label = (plugin.get("author_name") or "").strip() or marketplace_name
+        for column, kind in (("created_at", "new"), ("version_changed_at", "updates")):
+            moment = _aware(plugin.get(column))
+            if moment and moment > synced and moment >= since:
+                events.append((moment, f"plugin-author:{label}", label, kind))
+    return events
+
+
 def build_activity_skills(period_days: int) -> dict | None:
     from app.switches import switch_value
 
@@ -606,7 +627,7 @@ def build_activity_skills(period_days: int) -> dict | None:
         for row in top
     ]
 
-    events = _contributions(since, entities, person)
+    events = _contributions(since, entities, person) + _plugin_contributions(since, plugins, registries)
     today = datetime.now(UTC).date()
     week = since.date() - timedelta(days=since.date().weekday())
     weeks: dict[date, dict[str, Any]] = {}

@@ -59,6 +59,7 @@ class MarketplaceRegistry(Base):
     # Mutually exclusive with `branch`, enforced at the admin API layer.
     ref: Mapped[str | None] = mapped_column(String, nullable=True)
     token_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    first_synced_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
 class MarketplacePlugin(Base):
@@ -87,6 +88,7 @@ class MarketplacePlugin(Base):
     cover_photo_url: Mapped[str | None] = mapped_column(String, nullable=True)
     video_url: Mapped[str | None] = mapped_column(String, nullable=True)
     doc_links: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
+    version_changed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     # DEAD SINCE 0098, and still here on purpose. It said "every account gets
     # this plugin, automatically" — one cell of a WHO x CHOICE grid wearing a
     # name that described neither axis, and a second implementation of an idea

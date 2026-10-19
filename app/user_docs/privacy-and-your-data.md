@@ -173,8 +173,9 @@ organization's directory when an admin has imported it, otherwise their groups.
 It never shows anyone's prompt text.
 
 The same section lists the most used skills with each skill's author and how
-many people used it, and who published or updated skills in the store each
-week. It shows names and counts, never what a skill contains.
+many people used it, and who published or updated skills each week, in the
+store or in a git marketplace the instance syncs. It shows names and counts,
+never what a skill contains.
 
 ## Your conversations and shared knowledge
 

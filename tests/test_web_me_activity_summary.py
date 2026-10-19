@@ -502,6 +502,31 @@ class TestBuildActivitySkills:
 # ---------------------------------------------------------------------------
 
 
+class TestPluginContributions:
+    def test_git_plugins_count_after_the_first_sync_only(self):
+        first = datetime(2026, 10, 1, tzinfo=UTC)
+        since = datetime(2026, 9, 1, tzinfo=UTC)
+        registries = [
+            {"id": "git", "name": "Team Market", "first_synced_at": first, "is_builtin": False},
+            {"id": "never", "name": "Never Synced", "first_synced_at": None, "is_builtin": False},
+            {"id": "agnes-builtin", "name": "Built-in", "first_synced_at": first, "is_builtin": True},
+        ]
+        later = first + timedelta(days=3)
+        plugins = [
+            {"marketplace_id": "git", "name": "imported", "created_at": first, "version_changed_at": None},
+            {"marketplace_id": "git", "name": "added", "author_name": "Ann", "created_at": later},
+            {"marketplace_id": "git", "name": "bumped", "created_at": first, "version_changed_at": later},
+            {"marketplace_id": "never", "name": "x", "created_at": later, "version_changed_at": later},
+            {"marketplace_id": "agnes-builtin", "name": "y", "created_at": later, "version_changed_at": later},
+        ]
+        events = act._plugin_contributions(since, plugins, registries)
+        assert sorted((label, kind) for _, _, label, kind in events) == [
+            ("Ann", "new"),
+            ("Team Market", "updates"),
+        ]
+        assert act._plugin_contributions(later + timedelta(days=1), plugins, registries) == []
+
+
 class TestMeActivityPageRendering:
 
     def test_view_param_selects_the_open_view_and_is_validated(self, seeded_app):
