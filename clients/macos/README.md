@@ -604,9 +604,8 @@ test suite).
   `Views/LibraryDetailSheet.swift`).
 - Semantic-layer browser (`/semantic-layer`) — reached the same way, when a
   row's `detail_path` points there.
-- Build a skill / plugin / agent template (`/skills?type=…`) — Library's
-  "+ Add" menu (`Views/LibraryView.swift`'s `buildSkill` / `buildPlugin` /
-  `buildAgentTemplate` paths).
+- Build a skill / plugin (`/skills?type=…`) — Library's "+ Add" menu
+  (`Views/LibraryView.swift`'s `buildSkill` / `buildPlugin` paths).
 - Agent builder, New agent, Delete, schedules, webhooks, memory (the server
   refuses PATs for these) — an Agents card's Manage / New agent / Delete
   actions (`Views/AgentsView.swift`).

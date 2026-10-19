@@ -1585,6 +1585,25 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="autonomous_agent",
+        config_keys=("features", "autonomous_agent_enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Autonomous agent: an agent that works without anyone typing to it. With this on, a message an "
+            "unattended run (schedule or trigger) posts with `post_to_conversation` also sends its "
+            "owner one Slack direct message per run and conversation that carries only the conversation "
+            "title and a link, when Slack is set up and the person linked it; the message is kept in Agnes "
+            "either way, a failed or impossible send leaves a note in the conversation. Needs "
+            "`agent_conversations`, `agent_topics` and `agent_job_durable_runs`. Postgres only. Turn on only "
+            "once every gateway, API process and worker runs a release that carries it."
+        ),
+    ),
+    Switch(
         name="standing_instructions",
         config_keys=("features", "standing_instructions_enabled"),
         env_var="",

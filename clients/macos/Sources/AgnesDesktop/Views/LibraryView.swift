@@ -224,9 +224,6 @@ struct LibraryView: View {
       Button(Vocabulary.libraryBuildPlugin) {
         WebLinkOpener.open(webUrl: account.webUrl, path: Vocabulary.Path.buildPlugin)
       }
-      Button(Vocabulary.libraryBuildAgentTemplate) {
-        WebLinkOpener.open(webUrl: account.webUrl, path: Vocabulary.Path.buildAgentTemplate)
-      }
     } label: {
       Text(Vocabulary.libraryAddMenu)
     }

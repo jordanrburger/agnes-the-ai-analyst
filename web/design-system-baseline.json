@@ -46,9 +46,6 @@
     "src/features/admin-users/dialogs.tsx": {
       "a": 1
     },
-    "src/features/agent-schedules/columns.tsx": {
-      "a": 3
-    },
     "src/features/agent-sharing/Members.tsx": {
       "a": 1
     },
@@ -391,9 +388,6 @@
     },
     "src/routes/admin/users.tsx": {
       "a": 3
-    },
-    "src/routes/agents/schedules.tsx": {
-      "a": 1
     },
     "src/routes/chats/index.tsx": {
       "a": 1

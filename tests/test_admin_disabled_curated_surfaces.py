@@ -208,12 +208,12 @@ def test_library_page_hides_disabled_plugin(granted_plugin):
     headers = _auth(granted_plugin["analyst_token"])
     marker = f"/marketplace/curated/{SLUG}/{PLUGIN}"
 
-    r = client.get("/library", headers=headers)
+    r = client.get("/_legacy/library", headers=headers)
     assert r.status_code == 200
     assert marker in r.text
 
     _disable(granted_plugin)
-    r = client.get("/library", headers=headers)
+    r = client.get("/_legacy/library", headers=headers)
     assert r.status_code == 200
     assert marker not in r.text
 

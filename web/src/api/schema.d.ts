@@ -1426,6 +1426,38 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/agents/build": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Agents Page
+         * @description Agents — build a focused assistant out of the caller's own stack.
+         *
+         *     Two panes: a conversation that fills the configuration in
+         *     (``POST /api/agents/{id}/builder/turn``) and the configuration itself,
+         *     hand-editable throughout. Agents persist server-side in the ``agents``
+         *     registry behind ``/api/agents``.
+         *
+         *     The builder's ingredient lists are REAL and RBAC-scoped:
+         *     ``knowledge_sources_for`` resolves the caller's own data packages, memory
+         *     domains and artifact collections — the same list the builder assistant is
+         *     given as its candidate set, so it can never offer access the picker does
+         *     not — and capabilities hydrate client-side from
+         *     ``/api/marketplace/items?tab=my`` (the caller's subscribed plugins).
+         */
+        get: operations["agents_page_agents_build_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/access-overview": {
         parameters: {
             query?: never;
@@ -25985,7 +26017,7 @@ export interface paths {
         put?: never;
         /**
          * Create Agent Post
-         * @description Post a message from the running agent into the conversation of the person it runs for: their main conversation, a topic by id or a new topic. The person and agent come from the session, never from the body. `key` makes a retry safe; `409 topic_closed` for a closed topic and `409 post_own_thread` for the thread the turn is answering.
+         * @description Post a message from the running agent into the conversation of the person it runs for: their main conversation, a topic by id or a new topic. The person and agent come from the session, never from the body. `sources` are rendered as a Sources list under the text. `key` makes a retry safe; `409 topic_closed` for a closed topic and `409 post_own_thread` for the thread the turn is answering.
          */
         post: operations["create_agent_post_api_v1_agent_posts_post"];
         delete?: never;
@@ -31488,26 +31520,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * Library Facet Search
-         * @description "Search facets" typeahead for one entity facet (client / industry /
-         *     offering / document type) — the way to reach a value past the index's
-         *     own top-`_LIBRARY_ENTITY_FACET_LIMIT` menu (round 3 of the 2026-09-03
-         *     incident) without ever inlining the full vocabulary. Bounded, ranked by
-         *     document count exactly like the menu itself, through the SAME
-         *     `facet_top_values_for_collections` query.
-         *
-         *     RBAC: the same boundary `/library` itself uses — every value returned is
-         *     scoped to collections `accessible_collection_ids` says this caller can
-         *     see (`None` for an admin, meaning no filter), never the whole graph.
-         *     An unknown `facet` name is a 404: the four legal keys come from
-         *     `_entity_facet_spec()`, the same source the index's own menu columns do,
-         *     so this route can never offer a category the page does not have.
-         *
-         *     Plain ``def``, not ``async def`` — purely blocking `graph_pg` /
-         *     `accessible_collection_ids` DB work, zero ``await``s (Tier-1
-         *     convention, `tests/test_event_loop_offload_guard.py`).
-         */
+        /** Library Facet Search */
         get: operations["library_facet_search_library_facets__facet__get"];
         put?: never;
         post?: never;
@@ -34584,6 +34597,8 @@ export interface components {
             key?: string | null;
             /** New Topic Title */
             new_topic_title?: string | null;
+            /** Sources */
+            sources?: string[];
             /** Text */
             text: string;
             /** Topic Id */
@@ -39391,6 +39406,8 @@ export interface components {
         };
         /** ChatRow */
         ChatRow: {
+            /** Agent Id */
+            agent_id?: string | null;
             /** Agent Initials */
             agent_initials: string;
             /** Agent Key */
@@ -63150,6 +63167,37 @@ export interface operations {
         };
     };
     agents_page_agents_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/html": string;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    agents_page_agents_build_get: {
         parameters: {
             query?: never;
             header?: {
@@ -113935,6 +113983,8 @@ export interface operations {
             query?: {
                 /** @description When true, the response is scoped to exactly the agents the caller may start a session against (owned, or shared via a ResourceType.AGENT grant) — the data source for a runtime agent picker (e.g. `agnes chat`). */
                 runnable?: boolean;
+                /** @description `picker` returns only what an agent picker shows (id, slug, name, role, greeting, status, monogram, ownership) for the same owned-or-granted agents, without the card, counts, toolset or sharing detail. It always lists runnable agents. */
+                view?: "full" | "picker";
             };
             header?: {
                 authorization?: string | null;

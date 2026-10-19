@@ -28,15 +28,55 @@ Two rules hold for every agent:
 - **Outside its scope it says it cannot help**, rather than guessing from
   data it was not given.
 
-Every person also has a **default** agent. It is the ordinary chat, so every
-conversation you have is attributed to it, and it cannot be deleted.
+{{ brand }} itself is the ordinary chat: every conversation starts with it, it
+uses everything you can reach, and it cannot be deleted. It is not listed on
+[Agents](/agents), which shows only the agents you build and the ones shared
+with you. In the chat's agent picker it comes first, above **Your agents**.
+
+With no agents yet, [Agents](/agents) explains what they are. Describe a job
+in a sentence and **Build it** opens the builder with your sentence ready
+to send, or start from one of the templates shown below it.
 
 ## Building an agent
 
-Open [Agents](/agents) and choose to create a new agent. You can start blank
-or **start from a template** — a template gives the agent its role and
-instructions, and you still choose what it can reach. Templates you have
-added from the [Library](/library) show up in that list.
+Open [Agents](/agents) and choose **+** (New agent). One window opens:
+describe the job in a sentence and **Build it** hands it to the builder,
+or pick a template. Templates are grouped as **From your team**, **Yours** and
+**From {{ brand }}**, each with what it does, who made it and how many agents
+were made from it. Selecting one shows what you get (its role and
+instructions) and what you still choose (the data, files and connections it
+can use, and when it runs); **Use template** creates your own agent from it.
+**Start blank** sets one up from scratch. You get a copy: later changes to the
+template don't change your agent. Nothing is saved until you choose **Save
+draft** or **Mark ready**, preview it, or send the builder a message, so
+leaving before then keeps nothing and asks nothing unless you typed something.
+
+You have one ongoing conversation with each agent, the same one every time you
+open it. Opening an agent you have not talked to yet shows its greeting and an
+empty message box; the conversation starts with your first message. It is never
+replaced or archived. For a clean slate, start a plain chat with {{ brand }}.
+
+An open agent keeps its actions in its header. If it is yours, **Share…** sits next
+to **More actions**, which holds **Edit agent**, **Save as template…**,
+**Duplicate** and **Delete…**. The side panel's
+**About** tab shows what the agent does, its instructions, owner, schedules, what
+it works with and who it is shared with.
+
+**Duplicate** in an agent's **More actions** menu makes your own copy with the same
+role, instructions, tone and greeting, plus the data you can access. Schedules and
+sharing aren't copied. People an agent is shared with can duplicate it too.
+
+To turn an agent you built into a template, choose **Save as template** from
+its **More actions** menu. The template copies the role, instructions, tone and greeting, and
+never the agent's data, connections, memory, schedules or sharing. It stays
+private until you share it.
+
+**Manage templates** in the New agent window opens your own templates. There
+you can **Edit** a template's name and description, **Update from agent** to
+copy the role, instructions, tone and greeting again from the agent you saved
+it from, **Share** it with groups or with everyone after a review, or
+**Delete** it. Deleting a template doesn't change the agents already made from
+it.
 
 The builder pairs a conversation with the configuration. Describe what you
 need ("an agent that answers revenue questions from our sales data") and it
@@ -58,6 +98,12 @@ already has something, such as instructions, the builder shows what the file
 would change and asks: **Replace** or **Keep current**. Anything it wrote can
 be undone from the same card, and a file never switches a surface off.
 
+The configuration panel opens with **Identity**, **Data & resources**,
+**Capabilities** and **Schedules**. Everything else, including the agent's
+address, is under **More settings**, which opens on its own when one of those
+settings is already in use. Triggers, approvals, credentials and run limits
+appear there once the agent is saved.
+
 The configuration panel's sections:
 
 | Section | What you set |
@@ -65,8 +111,8 @@ The configuration panel's sections:
 | **Identity** | Role (one line), Instructions, Tone, Greeting and Name |
 | **Data & resources** | The data, memory and files it may reach |
 | **Capabilities** | The plugins, skills and connections (MCP servers) it may use. A plugin or skill you attach reaches the agent only while it is in your own stack: install a Store skill, or add a curated plugin, before you attach it. A connection gives the agent that system's tools, for example creating a ticket. Only connections your admin registered and your groups may use are listed. Tools marked "Can change data" also need your admin to allow writes for your groups. Someone you share the agent with gets a connection's tool only if their own groups may use it too (see [Sharing an agent](#sharing-an-agent)). Each connection says what it signs in with — one shared login, the agent's own token, or your own sign-in — and **Give the agent its own token** sets the token right there |
+| **Schedules** | Unattended runs on a cadence (see below). Available once the agent is saved |
 | **Surfaces** | Where it runs — web chat today; other surfaces can be marked as planned |
-| **Schedules** | Unattended runs on a cadence (see below) |
 | **Triggers, Unattended approvals, Credentials, Execution, Runs** | Owner-only settings for agents that run on their own, and the history of every run. **Credentials** holds the agent's git tokens. A trigger can run the agent only for the deliveries you want: besides an event filter, **Run only when** takes one condition per line on the delivery's content, such as `data.labels[].name contains bot`, and a delivery that fails one starts no run |
 | **Boundaries** | Shown read-only: the agent's model and monthly token cap (its own settings, not your admin's), your daily AI spend limit and how much of it you have used today, and that sensitive actions need confirmation. When the agent's data includes a table with an access policy or a SharePoint collection, a warning says that a schedule, **Run now** or an inbound trigger runs the agent with your access, and lists what that means for each: a table shows only the rows you can see; a SharePoint collection shows all documents in the collection, or, while SharePoint document-level access is on, only the documents you can open in SharePoint |
 
@@ -102,9 +148,9 @@ token cap, which is set on the agent itself.
 When you are happy, **Mark ready**. An agent needs a name and a role before
 it can be marked ready. Marking it ready does two things: it puts the agent
 in the agent picker for new chats, and it **fixes the agent's address** (the
-short name scripts and the CLI use to reach it). While the agent is a draft
+short name scripts and the CLI use to reach it, under **More settings**). While the agent is a draft
 the address follows the name; after that it never changes. Until then you
-can **Save as draft** and come back later.
+can **Save draft** and come back later.
 
 ## Writing good instructions
 
@@ -146,30 +192,46 @@ can also call an agent. See [Calling an agent](/documentation/voice-calls).
   cadence counts from the edit, so it never fires a catch-up run), and
   **Run now** tests it once without moving its next run.
 
-**When a schedule needs you.** Every schedule across your agents is on the
-**Schedules** tab of [Agents](/agents/schedules), with its next run and how
-the last one went. A run whose time passed without it starting reads **Late**
-with the time it was due; **Due now** means it is about to start. A run that failed, asked a question or had a tool call
-refused while nobody was watching adds to the count beside
-[Agents](/agents), and the tab's **N schedules need you** card lists each schedule once
+**When a schedule needs you.** A scheduled run that failed, asked a question
+or had a tool call refused while nobody was watching adds to the count beside
+[Agents](/agents). On [Agents](/agents), **Needs you** lists the agents with
+such a run, and **Scheduled** lists every agent that has schedules by its next
+run. A run whose time passed without it starting reads **Late** with the time
+it was due; **Due now** means it is about to start. A mark before the time
+means that agent's own schedules are failing, asking you or running too long.
+
+Open the agent and each scheduled run shows up as a card in its conversation,
 with one next step:
 
-- **Try again** for a problem that is usually temporary (the model was busy,
-  a restart).
-- **Answer in chat** answers a question for that run; **Edit the prompt**
-  puts the answer in the schedule's prompt so later runs don't ask again.
+- **Run again** for a problem that is usually temporary (the model was busy,
+  a restart). The card says what went wrong.
+- **Answer** opens a run that asked you something, with its question and the
+  conversation it had.
 - **Allow the tool it needed** opens the agent's Unattended approvals on the
   refused tool.
 - **Raise the run budget** / **See its monthly token cap** open the part of
   the agent that sets them; a cause only an admin can fix says so.
 
+**Run details** on a card opens the run in the **Runs** tab of the agent's
+panel, with what happened and its full conversation. The same tab lists the
+agent's schedules, each with **Run now** to test it once without moving its
+next run, and the agent's run history, which you can filter by schedule.
+
 A run that reaches its run budget stops there: the conversation says the
 run budget was reached, and the run is recorded as failed for that reason, so
 it is never filed as a generic engine error. Raising the budget is the fix.
 
-A later successful run clears a schedule's earlier failures on its own.
-**Dismiss** (or **Dismiss all**) stops the rest asking once you have dealt
-with them; the runs stay in the schedule's history.
+A later successful run clears a schedule's earlier failures on its own, and
+its card then reads "fixed by the next run". The failed runs stay in the
+agent's run history.
+
+A scheduled run that has been queued or running for more than an hour may be
+stuck. It counts as needing you too, in the count beside [Agents](/agents) and
+under **Needs you**, until it ends or you **Stop** it on the agent. If you
+have dealt with it another way, **Dismiss** it on the run. Dismissing is
+remembered on every device and covers only that run: a later run that gets
+stuck asks again, and how this run ends still reaches you, so if it then
+fails, that failure needs you as usual.
 
 If the agents page tells you that you cannot chat yet, web chat has not been
 turned on for any of your groups — ask an admin.
@@ -203,12 +265,20 @@ trail.
 
 ## Sharing an agent
 
+Only a ready agent can be shared, so the people you share it with always get
+something finished. On a draft, **Share** opens the Share dialog as usual and
+changes nothing until you save. Saving with a new group or Everyone marks the
+agent ready first (it needs a name and a role), then shares it; Cancel leaves it
+a draft. To let a few colleagues try an agent first, mark it ready and share it
+with a small group. A ready agent that is shared, or has a share request
+waiting, can't go back to draft until you remove those shares.
+
 An agent shared with one of your groups appears on [Agents](/agents) under
 **Shared with you**, apart from the agents you built. Each card names its
 owner and how it reached you (`Dana Novak · via Sales Ops`, or `shared with
 everyone`). You can chat with it, but only the owner can change or delete it,
 or dismiss its runs that are asking for attention, so a shared card has no
-menu. A draft someone else is still working on shows as
+menu. An agent shared with you before it was ready shows as
 **Draft · may still change**. Its **Chat** button opens [Chat](/chat) with
 the agent's name at the top. If the share was removed or the agent was
 deleted, Chat says "Agent unavailable or you lack access." and stays on your
@@ -228,8 +298,8 @@ Open a shared agent to see its **About** page. It is read-only and tells you:
 
 **Preview** on that page runs the saved agent, and **Chat** starts a
 conversation. If the owner's account is deactivated the agent is paused: it
-starts no new chats, turns or calls until an admin reassigns or removes it, and
-its About page and past conversations stay readable.
+starts no new chats, turns or calls until an admin transfers it to someone else
+or deletes it, and its About page and past conversations stay readable.
 
 To share one of your agents, open **Share** from the card's **⋮** menu, from
 the sharing status on the card, or from the builder header. Search for a group

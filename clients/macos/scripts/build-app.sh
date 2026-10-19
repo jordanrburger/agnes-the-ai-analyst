@@ -34,7 +34,7 @@ if (( with_cli_runtime )) && [[ -z "$build_id" && -z "$runtime_from" ]]; then
   echo "error: --build-id is required to bundle the CLI runtime; pass --no-cli-runtime for a fast build without it" >&2
   exit 2
 fi
-if [[ -z "$bundle_dir" || "$bundle_dir" != */Agnes.app ]]; then
+if [[ -z "$bundle_dir" || "${bundle_dir:t}" != "Agnes.app" ]]; then
   echo "error: --bundle-dir must name a folder called Agnes.app" >&2
   exit 2
 fi
@@ -54,6 +54,11 @@ for value in "$short_version" "$bundle_version"; do
     exit 2
   fi
 done
+
+if grep -rn "Bundle.module" "$client_dir/Sources"; then
+  echo "error: use AgnesTheme.resourceURL, not Bundle.module: a CI-built Bundle.module looks for resources at the app root and in the build machine's folder, so the shipped app crashes on launch" >&2
+  exit 1
+fi
 
 rm -rf "$bundle_dir"
 mkdir -p "$bundle_dir/Contents/MacOS" "$bundle_dir/Contents/Resources"

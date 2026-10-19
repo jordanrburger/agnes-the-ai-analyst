@@ -94,6 +94,7 @@ class AgentPostBody(BaseModel):
     topic_id: str | None = None
     new_topic_title: str | None = None
     key: str | None = None
+    sources: list[str] = Field(default_factory=list)
 
 
 class AgentPostOut(BaseModel):
@@ -308,7 +309,7 @@ def create_agent_post(
     principal: tuple[str, str, str] = Depends(require_posting_session),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ) -> dict:
-    """Post a message from the running agent into the conversation of the person it runs for: their main conversation, a topic by id or a new topic. The person and agent come from the session, never from the body. `key` makes a retry safe; `409 topic_closed` for a closed topic and `409 post_own_thread` for the thread the turn is answering."""
+    """Post a message from the running agent into the conversation of the person it runs for: their main conversation, a topic by id or a new topic. The person and agent come from the session, never from the body. `sources` are rendered as a Sources list under the text. `key` makes a retry safe; `409 topic_closed` for a closed topic and `409 post_own_thread` for the thread the turn is answering."""
     session_id, caller_user_id, caller_email = principal
     result = post_to_agent_thread(
         session_id=session_id,
@@ -318,6 +319,7 @@ def create_agent_post(
         text=body.text,
         key=body.key,
         conn=conn,
+        sources=body.sources,
     )
     return {
         "session_id": result.session_id,

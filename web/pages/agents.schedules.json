@@ -6,13 +6,14 @@
   "route": {
     "spa": true,
     "legacy": false,
-    "title": "Schedules",
+    "title": "Agents",
     "chrome": "app",
     "guard": "agent_profiles",
     "admin": false
   },
   "gate": {
     "maxDiffRatio": 0.001,
-    "masks": []
+    "masks": [],
+    "skip": "Retired: the route only redirects to the matching view on /agents (Scheduled, or Needs you for ?show=attention), so it has no page of its own. /agents is gated directly."
   }
 }

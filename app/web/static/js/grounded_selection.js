@@ -97,9 +97,18 @@
     return { artifacts: items, question: parsed.question };
   }
 
+  var RUN_LEAD = "About a scheduled run";
+
+  function splitRunContext(text) {
+    var parsed = _fenced(text, RUN_LEAD);
+    if (!parsed || typeof parsed.payload.run_id !== "string") return null;
+    return { run: parsed.payload, question: parsed.question };
+  }
+
   window.GroundedSelection = {
     split: split,
     splitAttached: splitAttached,
+    splitRunContext: splitRunContext,
     BLOCK_LEAD: BLOCK_LEAD,
     ATTACHED_LEAD: ATTACHED_LEAD,
   };

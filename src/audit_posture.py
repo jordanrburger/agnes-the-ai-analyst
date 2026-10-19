@@ -2264,6 +2264,10 @@ READ_POSTURE: dict[str, str] = {
     "GET /chats": "exempt:ui_support",
     "GET /_legacy/chats": "exempt:ui_support",
     "GET /_legacy/agents": "exempt:ui_support",
+    "GET /agents/build": "exempt:ui_support",
+    "GET /agents/templates": "exempt:ui_support",
+    "GET /agents/templates/{template_id}": "exempt:ui_support",
+    "GET /agents/{agent_id}": "exempt:ui_support",
     "GET /_legacy/library": "exempt:ui_support",
     "GET /connections/{source_id}": "exempt:ui_support",
     "GET /corporate-memory": "exempt:ui_support",
@@ -2807,6 +2811,7 @@ JOB_POSTURE: dict[str, str] = {
     "personal-agent-provision": "job.run",
     "personal-agent-wake": "job.run",
     "personal-agent-sweep": "job.run",
+    "agent-notify-sweep": "job.run",
     "personal-agent-digest": "job.run",
     "personal-agent-deliver": "job.run",
     # The viewer-data security review: its handler writes the more specific

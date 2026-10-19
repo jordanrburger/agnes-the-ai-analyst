@@ -1189,7 +1189,7 @@ a.cowork-plugin-row:hover { border-color: var(--ds-primary); background: var(--d
           {% set light = macos_app.variants|selectattr('id', 'equalto', 'lite')|first %}
           <div class="hiw-macos-downloads" id="hiw-macos-downloads">
             {% call ds.button(variant='primary', href=apple_silicon.download_path, attrs='data-macos-arch="arm64" download') %}{{ ico.icon('package', 16) }} Apple Silicon (M1 and later) &middot; {{ "%.0f"|format(apple_silicon.size / 1048576) }}&nbsp;MB{% endcall %}
-            {% call ds.button(variant='primary', href=intel.download_path, attrs='data-macos-arch="x86_64" download') %}{{ ico.icon('package', 16) }} Intel &middot; {{ "%.0f"|format(intel.size / 1048576) }}&nbsp;MB{% endcall %}
+            {% call ds.button(variant='secondary', href=intel.download_path, attrs='data-macos-arch="x86_64" download') %}{{ ico.icon('package', 16) }} Intel &middot; {{ "%.0f"|format(intel.size / 1048576) }}&nbsp;MB{% endcall %}
           </div>
           <p class="aic-preview-sub" id="hiw-macos-picked" hidden></p>
           <p class="aic-preview-sub">Not sure which Mac you have? Choose the Apple menu &rarr; <strong>About This Mac</strong>. A Mac that lists a <strong>Chip</strong> (Apple M1, M2 and later) is Apple Silicon; a Mac that lists a <strong>Processor</strong> (Intel Core) is Intel.</p>
