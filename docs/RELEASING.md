@@ -897,21 +897,23 @@ anything new.
 
 ### Artifact Registry mirror
 
-`release.yml`, `promote-daily.yml` and `rollback.yml` also
+`release.yml`, `image-rich.yml`, `promote-daily.yml` and `rollback.yml` also
 publish to a private Artifact Registry repository when all five repository
 variables are set: `AR_LOCATION`, `AR_PROJECT`, `AR_REPO`, `AR_WIF_PROVIDER`
 (the full Workload Identity provider resource name) and `AR_WRITER_SA` (the
 service account holding `roles/artifactregistry.writer` on that repository).
 With any of them unset, every workflow skips the mirror. The workflows
 authenticate through GitHub OIDC and Workload Identity Federation
-(`id-token: write`); no service-account key is stored in GitHub. The mirror
-carries the same channel tags as GHCR — `stable`, `rapid`, `daily`,
-`standard` — plus the `stable-YYYY.MM.N` CalVer tags of builds made while it
-was enabled, the branch (`dev`, `dev-YYYY.MM.N`) tags, and the
-`vX.Y.Z` version-tag images built while it was enabled, and the
-`deprecated-*` markers `rollback.yml` writes; `rollback.yml` re-points its
-`stable` and `rapid` together with GHCR's. GHCR alone carries `sha-*`,
-`dev-<slug>` and `dev-<prefix>-latest`.
+(`id-token: write`); no service-account key is stored in GitHub, and the
+provider admits only these four workflow files. Every image tag these
+workflows publish to GHCR is published to the mirror in the same push or
+copy, so both carry the same digest: the channel tags (`stable`, `rapid`,
+`daily`, `standard`, `dev`), the CalVer, `vX.Y.Z`, `sha-*`, `dev-<slug>` and
+`dev-<prefix>-latest` tags, the `-rich` variants, and the `deprecated-*`
+markers; `rollback.yml` re-points `stable` and `rapid` in both. Images
+published before the mirror was enabled (2026-10-18) exist in GHCR only.
+`prune-dev-tags.yml` deletes old CalVer images from GHCR only; the mirror
+repository's retention is set where it is defined.
 
 `promote-daily.yml` runs daily and re-points `:daily` and `:standard` (GHCR,
 plus the Artifact Registry mirror when configured) at the digest `:rapid` holds
