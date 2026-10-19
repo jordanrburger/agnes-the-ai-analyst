@@ -398,6 +398,7 @@
   line-height: 1.5;
   overflow-wrap: anywhere;
   text-align: left;
+  contain: inline-size;
 }
 
 .prose-view__inline-body > div > * {

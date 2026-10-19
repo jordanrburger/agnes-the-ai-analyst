@@ -18,6 +18,7 @@ function AltText({ alt }: { alt?: string }) {
 }
 
 function ExternalLink({ href, children }: { href?: string; children?: ReactNode }) {
+  if (!href) return <>{children}</>
   return (
     <a href={href} target="_blank" rel="noopener noreferrer">
       {children}

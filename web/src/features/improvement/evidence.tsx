@@ -51,6 +51,7 @@ function evidenceColumns(isAdmin: boolean): Column<Evidence>[] {
     {
       id: 'quote',
       header: 'What was said',
+      className: 'tw:w-full',
       cell: (row) => (
         <>
           <ReadMore lines={6}>

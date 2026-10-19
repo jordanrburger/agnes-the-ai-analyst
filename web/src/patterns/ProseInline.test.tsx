@@ -41,7 +41,8 @@ describe('ProseInline', () => {
   it('drops a javascript: link target and opens real links safely', () => {
     render(<ProseInline source={'[bad](javascript:alert(1)) and [good](https://example.com/a)'} />)
     const hrefs = screen.queryAllByRole('link').map((link) => link.getAttribute('href'))
-    expect(hrefs.some((href) => href?.startsWith('javascript:'))).toBe(false)
+    expect(hrefs).toEqual(['https://example.com/a'])
+    expect(screen.getByText(/^bad and/)).toBeInTheDocument()
     const good = screen.getByRole('link', { name: 'good' })
     expect(good).toHaveAttribute('rel', 'noopener noreferrer')
     expect(good).toHaveAttribute('target', '_blank')
