@@ -10,6 +10,7 @@ const LEGACY_PROFILE_ANCHORS: Record<string, string> = {
   groups: `${SETTINGS_HREF.access}#groups`,
   access: `${SETTINGS_HREF.access}#access`,
   policy: `${SETTINGS_HREF.access}#policy`,
+  'sharepoint-access': `${SETTINGS_HREF.access}#sharepoint-access`,
 }
 
 export function legacyProfileTarget(hash: string): string | undefined {

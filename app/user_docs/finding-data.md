@@ -146,7 +146,7 @@ Some collections from a connected source keep their facts at several access leve
 
 ### Spreadsheets and CSV files as tables
 
-A spreadsheet or CSV file uploaded to a collection becomes a table you can query. Anyone the table is granted to, and the person who uploaded the file, can query it under the name the catalog shows for it, in the chat or with `agnes query`. Access policies apply to it like to any other table. Upload it from **+ Add**, **Upload a file** in the [Library](/library). It starts private to you: share the collection, or ask an admin to add the table to a data package. On an instance that shares admin uploads automatically, an admin's upload starts shared with Everyone.
+A spreadsheet or CSV file uploaded to a collection becomes a table you can query. Anyone the table is granted to, and the person who uploaded the file, can query it under the name the catalog shows for it, in the chat or with `agnes query`. Access policies apply to it like to any other table. Upload it in the [Library](/library): **Add**, then **Upload files** (on the Files tab it is a button of its own). It starts private to you: share the collection, or ask an admin to add the table to a data package. On an instance that shares admin uploads automatically, an admin's upload starts shared with Everyone.
 
 ## When a table is missing
 

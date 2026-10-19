@@ -57,3 +57,4 @@ def test_created_agents_each_get_their_own_colour(mgmt_client):  # noqa: F811
         assert r.status_code == 201
         colours.append(avatar_colour(r.json()["id"]))
     assert len(set(colours)) == len(AGENT_COLORS)
+

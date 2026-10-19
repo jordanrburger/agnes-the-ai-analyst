@@ -8132,9 +8132,23 @@ which instance it is talking to.
 its `origin` and shortened `display_name`), `is_admin`, `elevation_paused`,
 `voice_enabled` + `preferred_language`, `telegram` (`linked`, `bot_username`),
 `external_identity` (`null` when none or on a DuckDB-backed instance),
-`google_group_prefix`, `debug_auth_enabled`, and the browser-session diagnostics
-`session_claims` + `token_fingerprint` (`null` for a personal access token) and
-`group_sync` (`google_sync_count`, `last_added_at`).
+`google_group_prefix`, `sharepoint_access_refresh` (whether *Refresh my access*
+is offered: SharePoint on, the `document` read model, a linked Entra identity
+whose tenant a SharePoint connection reads), `debug_auth_enabled`, and the
+browser-session diagnostics `session_claims` + `token_fingerprint` (`null` for a
+personal access token) and `group_sync` (`google_sync_count`, `last_added_at`).
+
+`POST /api/me/sharepoint-access/membership-refresh` → `202 {jobs: [{connection_id, job_id,
+deduped}]}`: marks the caller's own SharePoint Membership Snapshot due now and
+starts the users refresh of every SharePoint connection in the tenant of their
+linked Entra identity (the self-service twin of `POST
+/api/admin/sharepoint/users/{user_id}/membership-refresh`). Once a minute per
+person: `429 {"detail": {"error": "rate_limited", "retry_after_seconds": N}}`
+with a `Retry-After` header. `409` with `feature_disabled` (SharePoint off),
+`document_read_model_off`, `no_linked_entra_identity` or
+`no_sharepoint_connection_for_tenant`; `403` for a co-session token or in
+view-as. Audit `sharepoint.membership_refresh_self`. CLI: `agnes auth
+sharepoint-refresh`.
 
 - /api/me
 - /api/me/connections
@@ -8147,6 +8161,7 @@ its `origin` and shortened `display_name`), `is_admin`, `elevation_paused`,
 - /api/me/onboarded
 - /api/me/profile
 - /api/me/setup-code
+- /api/me/sharepoint-access/membership-refresh
 - /api/me/stats/queries
 - /api/me/stats/sessions
 - /api/me/stats/summary

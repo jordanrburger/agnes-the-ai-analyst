@@ -26,9 +26,11 @@ user sees there, and when to send them.
   `/library?section=…` link forwards to the right one, and a connection link
   (`/library?view=connections…`) opens Settings › Connections. Either way: the
   *Agents use it* filter (in the Filter menu) narrows the list to *Added*,
-  *Always on* or *Not added*, and each row's *Add* button subscribes it. The *+ Add*
-  menu is for creating things — build a skill or plugin, new
-  data package (admin), upload a file. Rows open detail pages:
+  *Always on* or *Not added*, and each row's *Add* button subscribes it. The *Add*
+  menu on Overview is for creating things: build a skill, upload files, and for
+  admins connect a data source, new data package, add an app from a tool,
+  connect a tool. Each tab shows only its own options, as a single button when
+  there is one (Files also has *New folder*). Rows open detail pages:
   a collection at `/library/{slug}`, a single file at
   `/library/{slug}/f/{file_id}`, a table at `/catalog/t/{table_id}`
   (schema, sample rows, query mode), a data package at

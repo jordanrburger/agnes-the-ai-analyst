@@ -10,6 +10,7 @@ import { AccessBody, GroupsBody, PolicyBody } from './access'
 import { profileKeys, type EffectiveAccess, type MeProfileApi, type Profile } from './api'
 import { NotificationsBody, notificationsMeta } from './notifications'
 import { PhoneBody, phoneMeta, type PhoneQueries } from './phone'
+import { SharePointAccessBody } from './sharepointAccess'
 import { TokensActions, TokensBody, tokensMeta, type TokensQuery } from './tokens'
 import { AccountDetailsBody, TroubleshootingBody } from './troubleshooting'
 import { SETTINGS_HREF } from '../settings/nav'
@@ -157,6 +158,12 @@ export function accessSections({
       ),
     },
   )
+  if (profile.sharepoint_access_refresh)
+    sections.push({
+      id: 'sharepoint-access',
+      title: 'SharePoint documents',
+      body: <SharePointAccessBody api={api} />,
+    })
   if (access.data && access.data.tables.length > 0)
     sections.push({
       id: 'policy',
