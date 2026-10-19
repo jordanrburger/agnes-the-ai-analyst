@@ -24,8 +24,8 @@ function SettingsAccessRoute() {
     queryFn: () => myConnectionsApi(client).list({}),
   })
   const connections = useMemo(
-    () => new Set((mine.data?.sources ?? []).map((source) => source.id)),
-    [mine.data],
+    () => (mine.isError ? null : new Set((mine.data?.sources ?? []).map((source) => source.id))),
+    [mine.data, mine.isError],
   )
 
   useEffect(() => {

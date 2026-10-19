@@ -23,7 +23,10 @@ function source(id: string, name: string) {
   }
 }
 
+let connectionsDown = false
+
 beforeEach(() => {
+  connectionsDown = false
   vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
     const path = new URL(new Request(input, init).url).pathname
     if (path === '/api/me/profile')
@@ -38,6 +41,8 @@ beforeEach(() => {
         items: [source('notion', 'Notion'), source('wiki', 'Team wiki')],
         tables: [],
       })
+    if (path === '/api/me/connections' && connectionsDown)
+      return new Response('{}', { status: 503 })
     if (path === '/api/me/connections')
       return json({
         is_admin: false,
@@ -50,7 +55,7 @@ beforeEach(() => {
 })
 afterEach(() => vi.unstubAllGlobals())
 
-it('links a connection only when it has a card on your Connections page', async () => {
+function mount() {
   const bootstrap: Bootstrap = {
     user: { id: '1', email: 'ada@example.com', name: 'Ada', is_admin: false },
     csrf_token: 'csrf-test',
@@ -70,9 +75,23 @@ it('links a connection only when it has a card on your Connections page', async 
       <RouterProvider router={router} />
     </QueryClientProvider>,
   )
+}
+
+it('links a connection only when it has a card on your Connections page', async () => {
+  mount()
   expect(await screen.findByRole('link', { name: 'Notion' })).toHaveAttribute(
     'href',
     '/settings/connections?source=notion',
   )
   expect(screen.getByText('Team wiki').closest('a')).toBeNull()
+})
+
+it('keeps connection links when your connections cannot be loaded', async () => {
+  connectionsDown = true
+  mount()
+  expect(await screen.findByRole('link', { name: 'Team wiki' })).toHaveAttribute(
+    'href',
+    '/settings/connections?source=wiki',
+  )
+  expect(screen.getByRole('link', { name: 'Notion' })).toBeInTheDocument()
 })

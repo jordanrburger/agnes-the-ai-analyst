@@ -124,7 +124,7 @@ export function accessSections({
   api: MeProfileApi
   brand: string
   access: AccessQuery
-  connections: ReadonlySet<string>
+  connections: ReadonlySet<string> | null
 }): DetailSection[] {
   const sections: DetailSection[] = []
   if (profile.is_admin)
