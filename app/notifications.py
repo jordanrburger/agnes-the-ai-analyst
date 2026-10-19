@@ -74,6 +74,7 @@ _REASONS: dict[str, str] = {
     "template_shared_with_you": "You're in a group it was shared with",
     "folder_reindex": "You asked to reindex this folder",
     "memory_auto_default": "Your memory setting changed",
+    "memory_capture": "You keep notes about yourself",
     "decision_confirmation_requested": "A decision was recorded in your name",
     "decision_rejected": "You decided or recorded this decision",
     "decision_retired": "You decided or recorded this decision",

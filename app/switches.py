@@ -277,7 +277,9 @@ SWITCHES: tuple[Switch, ...] = (
         description=(
             "Session analysis proposes notes to each person from what they said about themselves, their work "
             "and the people they work with, in conversations they typed themselves (web chat and Slack direct "
-            "messages); each note waits for the person on their notes page until they save or dismiss it. "
+            "messages). Under the person's Save automatically setting a note is saved when a model check of "
+            "the note alone finds a fact about them, not an instruction and not a sensitive topic; any other "
+            "note, and every note under Ask before saving, waits on their notes page. "
             "Requires corporate memory, session "
             "analysis and chat user memory to be on, and a Postgres-backed instance. Off: no personal note is "
             "proposed; notes already saved stay."
