@@ -277,6 +277,7 @@ def test_a_former_owner_cannot_reread_a_created_schedule_and_erasure_removes_pro
         conn.execute(sa.text("UPDATE agents SET owner_user_id = 'grantee1' WHERE id = :a"), {"a": world.agent_id})
     former = world.client.post(url, headers=_auth(world.owner))
     assert former.status_code == 404 and "schedule" not in former.json()
+    assert world.client.get(f"/api/v1/schedule-proposals/{proposal_id}", headers=_auth(world.owner)).status_code == 404
 
     purge_user("owner1", OWNER, [])
     assert agent_schedule_proposals_repo().get(proposal_id) is None
