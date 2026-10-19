@@ -262,6 +262,7 @@ def write_memory(
     client_session_id: str | None = None,
     surface: str | None = None,
     always_pending: bool = False,
+    captured_signal_id: str | None = None,
 ) -> dict[str, Any]:
     audit_session_id = session_id or ""
     provenance: dict[str, Any] = {"client": client, "client_session_id": client_session_id} if client else {}
@@ -370,6 +371,8 @@ def write_memory(
         observed_at=write_started_at,
         client=client,
         client_session_id=client_session_id,
+        captured_signal_id=captured_signal_id,
+        auto_applied_at=write_started_at if captured_signal_id and status == "active" else None,
     )
     record_note_dependencies(memory_id, session_id)
     flags = note_flags(content)
