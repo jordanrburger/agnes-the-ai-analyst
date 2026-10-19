@@ -189,7 +189,12 @@ comparing and editing are two operations, so a run asking about itself can
 read the tags, pause while a newer release claims the badge, and resume with a
 stale answer. The global question re-reads immediately before it writes, so it
 cannot go stale; every release is created as not-latest and that job assigns
-the badge.
+the badge. It gives the badge only to a release whose tag has a `release.yml`
+run with a passed `smoke-test`: the highest such version among the 20 highest
+published ones, or nobody new, so a version whose image failed its smoke test
+never takes it. It runs after `build-image`, which waits for the `release.yml`
+run it dispatched on the tag and fails when that run's `smoke-test` did not
+pass.
 
 **The approval is automatic too, once a bot credential exists.**
 `release-cut-approve.yml` approves the cut, and what makes that safe is that
@@ -412,7 +417,14 @@ A re-run for a Release that is already published dispatches no image build,
 so when only the image is missing (`build-image` failed, or no `release.yml`
 run on the tag started) the repair is `gh workflow run release.yml --ref vX.Y.Z`
 instead, for a tag whose own `release.yml` has the version tag build (any tag
-cut after it landed); check that its `smoke-test` passed. A version image is never
+cut after it landed); check that its `smoke-test` passed. When the image exists
+and only its smoke test failed, re-run that run's failed jobs
+(`gh run rerun <run id> --failed`) instead: a new dispatch is refused by the
+existing image. Once `smoke-test` passed, re-dispatch `tag-release.yml` with the
+same `-f tag=vX.Y.Z -f target=<cut merge commit>` as above; its
+`reconcile-latest` then gives the badge to the highest version among the 20
+highest published ones whose tag passed `smoke-test`, which is the repaired one
+only if no higher version passed. A version image is never
 replaced: `release.yml` refuses a tag whose `:vX.Y.Z` already exists, so the
 `vX.Y.Z` build tag names one image, and a broken one is fixed by the next cut.
 

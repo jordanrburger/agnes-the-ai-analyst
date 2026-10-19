@@ -272,6 +272,7 @@ jobs:
     needs: [detect, tag-and-release]
     if: needs.tag-and-release.outputs.published == 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 120
     permissions:
       actions: write
       contents: read
@@ -290,8 +291,21 @@ jobs:
             echo "release.yml at $TAG predates the version tag build; no image dispatched" >> "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
-          gh workflow run release.yml --repo "$REPO" --ref "$TAG"
-          echo "dispatched release.yml on $TAG" >> "$GITHUB_STEP_SUMMARY"
+          url="$(gh workflow run release.yml --repo "$REPO" --ref "$TAG")"
+          run_id="${url##*/}"
+          if [[ ! "$run_id" =~ ^[0-9]+$ ]]; then
+            echo "::error::could not read which run dispatching release.yml on $TAG started (${url:-no output}); $TAG takes the Latest badge only once a release.yml run on it passed smoke-test"
+            exit 1
+          fi
+          echo "dispatched release.yml on $TAG: $url" >> "$GITHUB_STEP_SUMMARY"
+          gh run watch "$run_id" --repo "$REPO" --interval 30 >/dev/null || true
+          smoke="$(gh api "repos/$REPO/actions/runs/$run_id/jobs?per_page=100" \
+            --jq 'first(.jobs[] | select(.name == "smoke-test")) | .conclusion // "pending"')" || smoke="unreadable"
+          if [ "$smoke" != "success" ]; then
+            echo "::error::release.yml run $run_id on $TAG ended with smoke-test ${smoke:-missing}; $TAG does not take the Latest badge"
+            exit 1
+          fi
+          echo "smoke-test passed on $TAG" >> "$GITHUB_STEP_SUMMARY"
 
   # Whoever holds the Latest badge is decided ONCE, by a job that asks a
   # question with a single right answer — "which released tag is highest?" —
@@ -308,18 +322,21 @@ jobs:
   # evicts it performs the same reconciliation, so the last one to execute
   # still leaves the badge on the highest release.
   reconcile-latest:
-    needs: tag-and-release
+    needs: [tag-and-release, build-image]
+    if: always() && needs.tag-and-release.result == 'success'
     runs-on: ubuntu-latest
     concurrency:
       group: tag-release-latest
       cancel-in-progress: false
     permissions:
       contents: write # `gh release edit`
+      actions: read
     steps:
       - name: Put the Latest badge on the highest published release
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
+          CANDIDATE_LIMIT: "20"
         run: |
           set -euo pipefail
           # Read the releases themselves, not local tags: a tag without a
@@ -331,13 +348,33 @@ jobs:
           # asked about a third of them and would simply not see a higher
           # version outside the window. `--paginate` costs a handful of
           # requests and cannot be outgrown.
-          #
-          # (sort -V | tail is safe under pipefail — tail reads all input.)
-          HIGHEST=$(gh api "repos/$REPO/releases" --paginate \
-                      --jq '.[] | select(.draft or .prerelease | not) | .tag_name' \
-                    | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -1)
+          RELEASED=$(gh api "repos/$REPO/releases" --paginate \
+                      --jq '.[] | select(.draft or .prerelease | not) | .tag_name | select(test("^v[0-9]+\\.[0-9]+\\.[0-9]+$"))' \
+                    | sort -rV)
+          smoke_passed() {
+            local runs run conclusion
+            runs="$(gh api --paginate "repos/$REPO/actions/workflows/release.yml/runs?branch=$1&event=workflow_dispatch&per_page=100" \
+                      --jq '.workflow_runs[].id')" \
+              || { echo "::error::the release.yml runs on $1 could not be listed; Latest stays where it is"; exit 1; }
+            for run in $runs; do
+              conclusion="$(gh api "repos/$REPO/actions/runs/$run/jobs?per_page=100" \
+                              --jq 'first(.jobs[] | select(.name == "smoke-test")) | .conclusion // ""')" \
+                || { echo "::error::the jobs of release.yml run $run could not be read; Latest stays where it is"; exit 1; }
+              if [ "$conclusion" = "success" ]; then
+                return 0
+              fi
+            done
+            return 1
+          }
+          HIGHEST=""
+          while IFS= read -r CANDIDATE; do
+            if [ -n "$CANDIDATE" ] && smoke_passed "$CANDIDATE"; then
+              HIGHEST="$CANDIDATE"
+              break
+            fi
+          done <<< "$(head -n "$CANDIDATE_LIMIT" <<< "$RELEASED")"
           if [ -z "$HIGHEST" ]; then
-            echo "no published vX.Y.Z release to mark latest"; exit 0
+            echo "none of the $CANDIDATE_LIMIT highest releases has a release.yml run on its tag whose smoke-test passed; Latest stays where it is"; exit 0
           fi
           CURRENT=$(gh release view --repo "$REPO" --json tagName --jq .tagName 2>/dev/null || true)
           if [ "$CURRENT" = "$HIGHEST" ]; then

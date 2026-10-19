@@ -169,7 +169,12 @@ version is a no-op, a tag without its Release gets the Release, and a tag
 pointing at a different commit refuses. The no-op includes the image: when
 only `:vX.Y.Z` is missing, dispatch `gh workflow run release.yml --ref vX.Y.Z`
 (only for a tag whose own `release.yml` has the version tag build) and check
-its `smoke-test`.
+its `smoke-test`. When the image exists and only `smoke-test` failed, re-run
+that run's failed jobs (`gh run rerun <run id> --failed`) instead; a new build
+is refused by the existing image. The Latest badge goes only to a release whose
+tag has a `release.yml` run with a passed `smoke-test`: once it passed, dispatch
+`tag-release.yml` again as above; the badge goes to the highest of the 20 highest
+published versions whose tag passed, so the repaired one only if none higher did.
 
 Never tag or release before merge.
 
