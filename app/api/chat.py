@@ -107,6 +107,7 @@ from src.chat_cost import build_payload as build_chat_cost_payload
 from src.chat_cost import window_since
 from src.next_actions import TEXT_MAX_CHARS, extract_next_actions, normalize_suggestion
 from src.observability import otel as _otel
+from src.request_memo import request_memo_scope
 from src.repositories import (
     RequiresPostgresBackend,
     agents_repo,
@@ -1344,7 +1345,7 @@ async def get_chats_overview(
     return await asyncio.to_thread(build_chats_list, request.app, user)
 
 
-@router.get("/sessions")
+@router.get("/sessions", dependencies=[Depends(request_memo_scope)])
 def list_sessions(
     request: Request,
     archived: bool = Query(False, description="Only archived conversations"),

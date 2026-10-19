@@ -18,6 +18,7 @@ public final class AccountModel: ObservableObject {
   @Published public private(set) var isBusy = false
   @Published public private(set) var statusReport: CLIStatusReport?
   @Published public private(set) var signInFailure: String?
+  @Published public private(set) var authStatus: AuthStatus?
   private var statusReportWorkspace: WorkspaceKey?
   private var statusReportLoading: WorkspaceKey?
   private var statusRequestSequence = 0
@@ -53,6 +54,11 @@ public final class AccountModel: ObservableObject {
 
   public var workspaceKey: WorkspaceKey? { lastWorkspaceKey }
 
+  public var needsInstanceAddress: Bool {
+    guard case .signedOut = state, let authStatus else { return false }
+    return authStatus.server == .notConfigured
+  }
+
   public var webUrl: String? { identity?.instance.webUrl }
 
   public var instanceHost: String? {
@@ -78,14 +84,14 @@ public final class AccountModel: ObservableObject {
     self.scheduler = scheduler
   }
 
-  public func bootstrap(executable: URL?) async {
+  public func bootstrap(executable: URL?, unavailableMessage: String? = nil) async {
     guard let executable else {
       // Losing the executable is not a workspace change (there is no new
       // account/instance to key by), so `lastWorkspaceKey` is left as-is:
       // a later refresh against a re-found binary in the SAME workspace
       // does not spuriously re-announce (spec 3.9 fires only on a real
       // `(account_id, instance_id)` change).
-      apply(.cliBroken(Vocabulary.cliNotFound, canSignIn: false), executable: nil)
+      apply(.cliBroken(unavailableMessage ?? Vocabulary.cliNotFound, canSignIn: false), executable: nil)
       return
     }
     await refresh(executable: executable)
@@ -190,7 +196,18 @@ public final class AccountModel: ObservableObject {
     if Self.wantsStatusFallback(next), !confirmsLastWorkspace(whoami: result, report: report) {
       dropUnconfirmedWorkspace(report: report)
     }
+    if next == .signedOut {
+      authStatus = try? await cli.authStatus(executable: executable)
+    } else {
+      authStatus = nil
+    }
     apply(next, executable: executable)
+  }
+
+  public func loadAuthStatus(executable: URL) async -> AuthStatus? {
+    let status = try? await cli.authStatus(executable: executable)
+    authStatus = status
+    return status
   }
 
   private func confirmsLastWorkspace(
@@ -330,18 +347,31 @@ public final class AccountModel: ObservableObject {
     apply(.signedOut, executable: executable)
   }
 
-  public func signIn(executable: URL) async {
-    guard !isBusy else { return }
+  @discardableResult
+  public func signIn(executable: URL, target: SignInTarget? = nil) async -> Bool {
+    guard !isBusy else { return false }
     isBusy = true
     defer { isBusy = false }
     signInFailure = nil
     do {
-      try await cli.authLogin(executable: executable)
+      try await cli.authLogin(executable: executable, target: target)
     } catch {
       if !(error is CancellationError) { signInFailure = error.localizedDescription }
     }
     await performRefresh(executable: executable)
     await drainPendingRecheck(executable: executable)
+    return true
+  }
+
+  public func signIn(executable: URL, typedAddress: String) async {
+    switch InstanceOrigin.parseTyped(typedAddress) {
+    case .failure:
+      signInFailure = Vocabulary.desktopInstanceAddressInvalid
+    case .success(let origin):
+      await signIn(
+        executable: executable,
+        target: SignInTarget(server: origin, profile: authStatus?.profile, replace: false))
+    }
   }
 
   private func loadStatusReport(for key: WorkspaceKey, executable: URL) {

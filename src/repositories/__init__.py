@@ -297,6 +297,7 @@ __all__ = [
     "personal_agent_rules_repo",
     "standing_instructions_repo",
     "personal_agent_digests_repo",
+    "agent_notify_outbox_repo",
     "personal_agent_notices_repo",
     "artifact_decisions_repo",
     "report_action_runs_repo",
@@ -1144,6 +1145,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     },
     "standing_instructions": {
         PG: ("src.repositories.standing_instructions_pg", "StandingInstructionsPgRepository"),
+    },
+    "agent_notify_outbox": {
+        PG: ("src.repositories.agent_notify_outbox_pg", "AgentNotifyOutboxPgRepository"),
     },
     "personal_agent_digests": {
         PG: ("src.repositories.personal_agent_digests_pg", "PersonalAgentDigestsPgRepository"),
@@ -2099,6 +2103,10 @@ def personal_agent_rules_repo() -> Any:
 
 def standing_instructions_repo() -> Any:
     return _build("standing_instructions")
+
+
+def agent_notify_outbox_repo() -> Any:
+    return _build("agent_notify_outbox")
 
 
 def personal_agent_digests_repo() -> Any:

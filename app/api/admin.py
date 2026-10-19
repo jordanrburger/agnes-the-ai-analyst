@@ -5893,6 +5893,16 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "once every gateway, API process and worker runs a release that carries it."
             ),
         },
+        "autonomous_agent_enabled": {
+            "kind": "bool",
+            "default": _flag_default("features", "autonomous_agent_enabled", False),
+            "hint": (
+                "Autonomous agent: a message an unattended agent run posts to its owner also sends one Slack "
+                "direct message with the conversation title and a link, when Slack is set up and linked. "
+                "Needs agent conversations, agent topics and durable agent runs. OFF sends no Slack message. "
+                "Turn on only once every gateway, API process and worker runs a release that carries it."
+            ),
+        },
         "standing_instructions_enabled": {
             "kind": "bool",
             "default": _flag_default("features", "standing_instructions_enabled", False),

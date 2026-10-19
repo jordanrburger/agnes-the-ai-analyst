@@ -14,6 +14,7 @@ from app.auth.dependencies import _get_db, require_person_credential
 from app.services.agent_recipient_reach import build_recipient_reach
 from src.personal_agent.provisioning import is_personal_agent
 from src.repositories import RequiresPostgresBackend, chat_channel_repo, use_pg
+from src.request_memo import request_memo_scope
 from src.standing_instructions import settings as standing_settings
 
 DISABLED_CODE = "agent_panel_disabled"
@@ -99,8 +100,8 @@ def panel_tabs(relation: str, kind: str) -> list[PanelTab]:
     return tabs
 
 
-@router.get("/{agent_id}/panel", response_model=AgentPanelOut)
-async def get_agent_panel(
+@router.get("/{agent_id}/panel", response_model=AgentPanelOut, dependencies=[Depends(request_memo_scope)])
+def get_agent_panel(
     agent_id: str,
     user: dict = Depends(require_person_credential),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),

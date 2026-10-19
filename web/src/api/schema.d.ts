@@ -18714,8 +18714,10 @@ export interface paths {
         };
         /**
          * Macos Latest
-         * @description Describe the macOS app this server ships: version, size, architectures,
-         *     minimum macOS, SHA-256 and the digest-qualified download path.
+         * @description Describe the macOS app this server ships: version, minimum macOS and
+         *     its packages (`variants`: Apple Silicon, Intel and light, each with size,
+         *     SHA-256 and digest-qualified download path). The top-level size, SHA-256
+         *     and path are the light package's, for CLIs that predate `variants`.
          *
          *     404 `desktop_app_download_disabled` while the `desktop_app_download` switch
          *     is off; `available: false` with a reason when this image carries no app.
@@ -26015,7 +26017,7 @@ export interface paths {
         put?: never;
         /**
          * Create Agent Post
-         * @description Post a message from the running agent into the conversation of the person it runs for: their main conversation, a topic by id or a new topic. The person and agent come from the session, never from the body. `key` makes a retry safe; `409 topic_closed` for a closed topic and `409 post_own_thread` for the thread the turn is answering.
+         * @description Post a message from the running agent into the conversation of the person it runs for: their main conversation, a topic by id or a new topic. The person and agent come from the session, never from the body. `sources` are rendered as a Sources list under the text. `key` makes a retry safe; `409 topic_closed` for a closed topic and `409 post_own_thread` for the thread the turn is answering.
          */
         post: operations["create_agent_post_api_v1_agent_posts_post"];
         delete?: never;
@@ -31066,7 +31068,10 @@ export interface paths {
          * @description Trade a single-use code for a real Personal Access Token.
          *
          *     No session required — the code itself is the bearer of authority, and it
-         *     was minted only after an authenticated browser confirmation.
+         *     was minted only after an authenticated browser confirmation. A browser
+         *     login code is redeemable only together with the PKCE ``code_verifier``
+         *     whose S256 challenge it was minted for; a setup code is redeemable only
+         *     without one.
          */
         post: operations["exchange_cli_auth_exchange_post"];
         delete?: never;
@@ -31126,7 +31131,7 @@ export interface paths {
         put?: never;
         /**
          * Confirm
-         * @description Mint a single-use code and return the CLI loopback URL that carries it.
+         * @description Mint a single-use code bound to a PKCE challenge and return the CLI loopback URL that carries it.
          */
         post: operations["confirm_cli_auth_start_post"];
         delete?: never;
@@ -31315,11 +31320,12 @@ export interface paths {
         };
         /**
          * Macos Download
-         * @description Download the macOS app zip named by `/api/desktop/macos/latest`.
+         * @description Download one macOS app zip named by `/api/desktop/macos/latest`.
          *
-         *     Only the digest and file name of the build this server carries are served;
-         *     any other digest answers 404 `desktop_app_build_not_found`, never a
-         *     different build.
+         *     Only a digest and file name pair of the build this server carries is
+         *     served (the legacy `Agnes-<version>-macOS.zip` name serves the light
+         *     package); any other pair answers 404 `desktop_app_build_not_found`, never
+         *     a different build.
          */
         get: operations["macos_download_desktop_macos__sha256___filename__get"];
         put?: never;
@@ -34591,6 +34597,8 @@ export interface components {
             key?: string | null;
             /** New Topic Title */
             new_topic_title?: string | null;
+            /** Sources */
+            sources?: string[];
             /** Text */
             text: string;
             /** Topic Id */
@@ -37531,6 +37539,10 @@ export interface components {
         };
         /** AuthorizeLoopbackRequest */
         AuthorizeLoopbackRequest: {
+            /** Code Challenge */
+            code_challenge?: string | null;
+            /** Code Challenge Method */
+            code_challenge_method?: string | null;
             /** Port */
             port: number;
             /** State */
@@ -48592,6 +48604,10 @@ export interface components {
         /**
          * MacosAppRelease
          * @description The macOS app this server can hand out, or why it cannot.
+         *
+         *     The top-level `sha256`, `size`, `architectures`, `filename` and
+         *     `download_path` describe the light package, which is what a CLI that
+         *     predates `variants` downloads.
          */
         MacosAppRelease: {
             /** Architectures */
@@ -48602,7 +48618,7 @@ export interface components {
             build_id?: string | null;
             /**
              * Download Path
-             * @description Same-origin path of this exact build; it answers 404 once the server runs another.
+             * @description Same-origin path of the light package; it answers 404 once the server runs another build.
              */
             download_path?: string | null;
             /** Filename */
@@ -48618,13 +48634,51 @@ export interface components {
             sha256?: string | null;
             /**
              * Size
-             * @description Size of the zip in bytes.
+             * @description Size of the light zip in bytes.
              */
             size?: number | null;
             /** Source Sha */
             source_sha?: string | null;
+            /**
+             * Variants
+             * @description Every package of this build: Apple Silicon, Intel and light.
+             */
+            variants?: components["schemas"]["MacosAppVariant"][];
             /** Version */
             version?: string | null;
+        };
+        /**
+         * MacosAppVariant
+         * @description One downloadable package of the macOS app.
+         */
+        MacosAppVariant: {
+            /**
+             * Architectures
+             * @description The Macs this package is meant to run on.
+             */
+            architectures: string[];
+            /** Bundled Cli */
+            bundled_cli: boolean;
+            /**
+             * Download Path
+             * @description Same-origin path of this exact package.
+             */
+            download_path: string;
+            /** Filename */
+            filename: string;
+            /**
+             * Id
+             * @description `arm64` and `x86_64` carry the CLI for that Mac; `lite` carries none and uses the CLI the person installed.
+             * @enum {string}
+             */
+            id: "arm64" | "x86_64" | "lite";
+            /** Sha256 */
+            sha256: string;
+            /**
+             * Size
+             * @description Size of the zip in bytes.
+             */
+            size: number;
         };
         /** MagicLinkRequest */
         MagicLinkRequest: {
@@ -61443,6 +61497,8 @@ export interface components {
         app__api__cli_auth__ExchangeRequest: {
             /** Code */
             code: string;
+            /** Code Verifier */
+            code_verifier?: string | null;
             /** Name */
             name?: string | null;
         };
@@ -113927,6 +113983,8 @@ export interface operations {
             query?: {
                 /** @description When true, the response is scoped to exactly the agents the caller may start a session against (owned, or shared via a ResourceType.AGENT grant) — the data source for a runtime agent picker (e.g. `agnes chat`). */
                 runnable?: boolean;
+                /** @description `picker` returns only what an agent picker shows (id, slug, name, role, greeting, status, monogram, ownership) for the same owned-or-granted agents, without the card, counts, toolset or sharing detail. It always lists runnable agents. */
+                view?: "full" | "picker";
             };
             header?: {
                 authorization?: string | null;

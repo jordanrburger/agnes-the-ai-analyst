@@ -83,6 +83,18 @@ final class AccountParserTests: XCTestCase {
     XCTAssertNil(status.expiresAt)
   }
 
+  func testAuthStatusServerDistinguishesOldCLINoInstanceAndConfigured() throws {
+    let old = try AgnesCLIOutputParser.parseAuthStatus(#"{"signed_in": false}"#)
+    XCTAssertEqual(old.server, .unreported)
+    let none = try AgnesCLIOutputParser.parseAuthStatus(
+      #"{"signed_in": false, "server": null, "profile": "default"}"#)
+    XCTAssertEqual(none.server, .notConfigured)
+    XCTAssertEqual(none.profile, "default")
+    let configured = try AgnesCLIOutputParser.parseAuthStatus(
+      #"{"signed_in": true, "server": "https://agnes.example.com"}"#)
+    XCTAssertEqual(configured.server, .configured("https://agnes.example.com"))
+  }
+
   func testParsesAgentCardsIncludingManagementAndNullSlug() throws {
     let cards = try AgnesCLIOutputParser.parseAgentCards(
       CLIFixture.text("handauthored_agent_list_cards"))
