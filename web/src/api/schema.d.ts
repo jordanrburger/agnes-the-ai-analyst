@@ -28594,7 +28594,11 @@ export interface paths {
         post?: never;
         /**
          * Remove Push Device
-         * @description Remove one of the caller's push devices. Another account's device answers 404.
+         * @description Remove one of the caller's push devices.
+         *
+         *     Allowed for the personal access token that registered the device, or for any of the caller's credentials that
+         *     names the device's current registration_generation. A token that was replaced by a newer registration removes
+         *     nothing. Another account's device answers 404.
          */
         delete: operations["remove_push_device_api_v1_me_push_devices__device_id__delete"];
         options?: never;
@@ -122131,7 +122135,10 @@ export interface operations {
     };
     remove_push_device_api_v1_me_push_devices__device_id__delete: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description The device's current registration_generation, to remove it with a credential other than the one that registered it. */
+                registration_generation?: number | null;
+            };
             header?: {
                 authorization?: string | null;
             };

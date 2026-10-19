@@ -8233,8 +8233,11 @@ token, by its owner or an admin, disables its devices at once.
 `GET /api/v1/me/push-devices` → `200 {devices: [{id, environment, topic,
 registration_generation, created_at, last_seen_at}]}`, the caller's active devices; never a device token.
 
-`DELETE /api/v1/me/push-devices/{device_id}` → `204`; another person's device
-answers `404 push_device_not_found`.
+`DELETE /api/v1/me/push-devices/{device_id}` → `204`. The personal access token
+that registered the device removes it; any other credential of the owner must
+send `?registration_generation=<the device's current generation>`, which `GET`
+lists. A token that a newer registration replaced removes nothing and, like
+another person's device, answers `404 push_device_not_found`.
 
 An alert carries the agent's name and one of "Answered", "Needs your approval",
 "Needs your answer", plus `session_id`, `kind`, `registration_id` and `registration_generation` for the app;

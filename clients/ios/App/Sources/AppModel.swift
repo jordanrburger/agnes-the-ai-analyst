@@ -31,20 +31,29 @@ final class AppModel {
 
   let push: PushRegistrar
 
+  typealias Teardown = @Sendable (AuthSession, PushBinding?) async -> Bool
+
   @ObservationIgnored private let webSignIn = WebSignIn()
+  @ObservationIgnored private let sessions: SessionStoring
+  @ObservationIgnored private let teardown: Teardown
+  @ObservationIgnored private(set) var teardownTask: Task<Void, Never>?
   @ObservationIgnored private var pendingTap: PushPayload?
   @ObservationIgnored private var routeSerial = 0
 
-  init(push: PushRegistrar? = nil) {
+  static let teardownTimeout: TimeInterval = 10
+
+  init(push: PushRegistrar? = nil, sessions: SessionStoring? = nil, teardown: Teardown? = nil) {
     let push = push ?? PushRegistrar.live()
     self.push = push
+    self.sessions = sessions ?? KeychainSessionStore()
+    self.teardown = teardown ?? Self.networkTeardown
     typedInstance = UserDefaults.standard.string(forKey: Self.lastInstanceKey) ?? ""
-    if let session = SessionKeychain.load(), !Self.isExpired(session) {
+    if let session = self.sessions.load(), !Self.isExpired(session) {
       phase = .signedIn(session)
       loginRevision = 1
       push.begin(session: session, revision: loginRevision)
     } else {
-      SessionKeychain.wipe()
+      self.sessions.wipe()
       phase = .signedOut(notice: nil)
       _ = push.endLocally()
     }
@@ -95,7 +104,7 @@ final class AppModel {
       let session = AuthSession(
         origin: origin.canonical, token: result.token, tokenID: result.tokenID,
         email: result.email, expiresAt: result.expiresAt)
-      guard SessionKeychain.save(session) else {
+      guard sessions.save(session) else {
         signInError = PhoneText.signInFailed
         return
       }
@@ -116,27 +125,25 @@ final class AppModel {
 
   func signOut() async {
     guard let session else { return }
-    let api = api
     let binding = invalidatePushRouting()
-    var confirmed = false
-    if let api {
-      confirmed = await Self.tearDown(api: api, binding: binding, tokenID: session.tokenID)
-    }
-    SessionKeychain.wipe()
+    sessions.wipe()
     path = []
-    phase = .signedOut(notice: confirmed ? nil : PhoneText.signOutNotConfirmed)
+    phase = .signedOut(notice: nil)
+    let revision = loginRevision
+    let teardown = teardown
+    teardownTask = Task { [weak self] in
+      let confirmed = await teardown(session, binding)
+      guard !confirmed, let self, self.loginRevision == revision, case .signedOut = self.phase else { return }
+      self.phase = .signedOut(notice: PhoneText.signOutNotConfirmed)
+    }
   }
 
   func expire() {
-    guard let session else { return }
-    let api = api
-    let binding = invalidatePushRouting()
-    SessionKeychain.wipe()
+    guard session != nil else { return }
+    _ = invalidatePushRouting()
+    sessions.wipe()
     path = []
     phase = .signedOut(notice: PhoneText.sessionExpired)
-    if let api {
-      Task { _ = await Self.tearDown(api: api, binding: binding, tokenID: session.tokenID) }
-    }
   }
 
   private func invalidatePushRouting() -> PushBinding? {
@@ -147,11 +154,13 @@ final class AppModel {
     return push.endLocally()
   }
 
-  private static func tearDown(api: AgnesAPI, binding: PushBinding?, tokenID: String) async -> Bool {
-    await PushTeardown.run(
+  private static let networkTeardown: Teardown = { session, binding in
+    guard let origin = session.originURL else { return false }
+    let api = AgnesAPI(origin: origin, token: session.token, timeout: teardownTimeout)
+    return await PushTeardown.run(
       deviceID: binding?.id,
       deleteDevice: { try await api.deletePushDevice(id: $0) },
-      revoke: { try await api.revokeToken(id: tokenID) })
+      revoke: { try await api.revokeToken(id: session.tokenID) })
   }
 
   func open(_ route: AgentRoute) {

@@ -4,3 +4,4 @@
 
 ### Changed
 - `PUT /api/v1/me/push-devices` returns `{id, registration_generation}` and answers `503 push_not_enabled` when push is off or not set up (team ID, key ID or vault signing key) for the requested environment, so a phone is never registered for notifications that cannot be sent. `GET /api/v1/me/push-devices` lists `registration_generation` per device.
+- `DELETE /api/v1/me/push-devices/{device_id}` removes a device only for the personal access token that registered it, or for another credential of the owner that sends the device's current `registration_generation` (`agnes push-devices remove` does). A token replaced by a newer sign-in can no longer remove the new registration. The iPhone app signs out on the phone at once and revokes in the background.

@@ -85,11 +85,13 @@ struct AgnesAPI: ConversationBackend, PushBackend {
   let origin: URL
   let token: String?
   let session: URLSession
+  let timeout: TimeInterval
 
-  init(origin: URL, token: String?, session: URLSession = .shared) {
+  init(origin: URL, token: String?, session: URLSession = .shared, timeout: TimeInterval = 30) {
     self.origin = origin
     self.token = token
     self.session = session
+    self.timeout = timeout
   }
 
   func agents() async throws -> [AgentSummary] {
@@ -245,7 +247,7 @@ struct AgnesAPI: ConversationBackend, PushBackend {
     guard let url = components.url else { throw APIError.invalidResponse }
     var request = URLRequest(url: url)
     request.httpMethod = method
-    request.timeoutInterval = 30
+    request.timeoutInterval = timeout
     request.setValue("application/json", forHTTPHeaderField: "Accept")
     if let token { request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization") }
     if let body {

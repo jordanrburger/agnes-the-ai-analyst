@@ -204,6 +204,33 @@ def test_only_a_users_own_pat_registers_a_device_and_only_the_owner_removes_it(p
     assert client.get("/api/v1/me/push-devices", headers=_bearer(pat)).json() == {"devices": []}
 
 
+def test_a_replaced_token_cannot_remove_the_registration_a_newer_login_made(pg_only, store_key):
+    client = pg_only["client"]
+    old_pat, _ = _mint_pat("analyst1", "analyst@test.com")
+    new_pat, _ = _mint_pat("analyst1", "analyst@test.com")
+    device_id = _register(client, old_pat).json()["id"]
+    assert _register(client, new_pat).json()["id"] == device_id
+
+    assert client.delete(f"/api/v1/me/push-devices/{device_id}", headers=_bearer(old_pat)).status_code == 404
+    listed = client.get("/api/v1/me/push-devices", headers=_bearer(new_pat)).json()["devices"]
+    assert [d["id"] for d in listed] == [device_id]
+
+    assert client.delete(f"/api/v1/me/push-devices/{device_id}", headers=_bearer(new_pat)).status_code == 204
+
+    again = _register(client, old_pat).json()
+    generation = again["registration_generation"]
+    other_pat, _ = _mint_pat("analyst1", "analyst@test.com")
+    url = f"/api/v1/me/push-devices/{again['id']}"
+    assert (
+        client.delete(url, params={"registration_generation": generation + 1}, headers=_bearer(other_pat)).status_code
+        == 404
+    )
+    assert (
+        client.delete(url, params={"registration_generation": generation}, headers=_bearer(other_pat)).status_code
+        == 204
+    )
+
+
 def test_registration_is_capped_and_refused_while_push_is_not_ready(pg_only, store_key):
     client = pg_only["client"]
     pat, _ = _mint_pat("analyst1", "analyst@test.com")

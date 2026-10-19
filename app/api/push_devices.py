@@ -5,7 +5,7 @@ import time
 from datetime import datetime
 from typing import Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, Field, field_validator
 
@@ -156,11 +156,30 @@ def list_push_devices(user: dict = Depends(require_person_credential)) -> PushDe
 
 
 @router.delete("/{device_id}", status_code=204, responses={404: {"description": "push_device_not_found"}})
-def remove_push_device(device_id: str, user: dict = Depends(require_person_credential)):
-    """Remove one of the caller's push devices. Another account's device answers 404."""
+def remove_push_device(
+    request: Request,
+    device_id: str,
+    registration_generation: int | None = Query(
+        default=None,
+        description="The device's current registration_generation, to remove it with a credential other than the one that registered it.",
+    ),
+    user: dict = Depends(require_person_credential),
+):
+    """Remove one of the caller's push devices.
+
+    Allowed for the personal access token that registered the device, or for any of the caller's credentials that
+    names the device's current registration_generation. A token that was replaced by a newer registration removes
+    nothing. Another account's device answers 404.
+    """
     from src.repositories import push_devices_repo
 
-    if not push_devices_repo().delete_for_user(user["id"], device_id):
+    removed = push_devices_repo().delete_for_user(
+        user["id"],
+        device_id,
+        token_jti=revocable_credential_id(request),
+        registration_generation=registration_generation,
+    )
+    if not removed:
         return _error(404, "push_device_not_found")
     log_safe(user_id=user["id"], action="push.device.remove", resource=f"push_device:{device_id}")
     return Response(status_code=204)

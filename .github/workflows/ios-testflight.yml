@@ -40,19 +40,55 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.sha }}
+          fetch-depth: 0
           persist-credentials: false
+
+      - name: Require a tagged commit to be on main
+        working-directory: .
+        env:
+          REF: ${{ github.ref }}
+          SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          case "$REF" in
+            refs/tags/v*)
+              if ! git merge-base --is-ancestor "$SHA" origin/main; then
+                echo "$REF points at a commit that is not on main" >&2
+                exit 1
+              fi
+              ;;
+          esac
 
       - name: Select Xcode 26 or newer
         run: |
           set -euo pipefail
-          xcode="$(ls -d /Applications/Xcode_2[6-9]*.app 2>/dev/null | sort -V | tail -n 1 || true)"
-          if [ -z "$xcode" ]; then
-            echo "No Xcode 26 or newer is installed on this runner; Apple requires it for uploads" >&2
-            exit 1
-          fi
+          xcode="$(python3 - <<'PY'
+          import glob
+          import re
+          import sys
+
+          best = None
+          for path in glob.glob("/Applications/Xcode_*.app"):
+              match = re.fullmatch(r"/Applications/Xcode_(\d+(?:\.\d+)*)\.app", path)
+              if not match:
+                  continue
+              version = tuple(int(part) for part in match.group(1).split("."))
+              if version[0] >= 26 and (best is None or version > best[0]):
+                  best = (version, path)
+          if best is None:
+              sys.exit("No Xcode 26 or newer is installed on this runner; Apple requires it for uploads")
+          print(best[1])
+          PY
+          )"
           echo "DEVELOPER_DIR=$xcode/Contents/Developer" >> "$GITHUB_ENV"
           export DEVELOPER_DIR="$xcode/Contents/Developer"
+          version_line="$(xcodebuild -version | head -n 1)"
           xcodebuild -version
+          major="$(printf '%s' "$version_line" | sed -E 's/^Xcode ([0-9]+).*/\1/')"
+          if [ "$major" -lt 26 ]; then
+            echo "xcodebuild reports '$version_line'; Xcode 26 or newer is required" >&2
+            exit 1
+          fi
           sdk="$(xcrun --sdk iphoneos --show-sdk-version)"
           echo "iPhoneOS SDK $sdk"
           if [ "${sdk%%.*}" -lt 26 ]; then
@@ -112,7 +148,7 @@ jobs:
           printf '%s' "$IOS_TEAM_ID" | grep -Eq '^[A-Z0-9]{10}$'
           printf '%s' "$IOS_ASC_ISSUER_ID" | grep -Eq '^[0-9a-fA-F-]{36}$'
           key_path="$RUNNER_TEMP/AuthKey_${IOS_ASC_KEY_ID}.p8"
-          printf '%s' "$IOS_ASC_KEY_P8_BASE64" | base64 --decode > "$key_path"
+          python3 -c 'import base64, os, sys; sys.stdout.buffer.write(base64.b64decode("".join(os.environ["IOS_ASC_KEY_P8_BASE64"].split()), validate=True))' > "$key_path"
           test -s "$key_path"
           echo "ASC_KEY_PATH=$key_path" >> "$GITHUB_ENV"
 
