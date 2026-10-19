@@ -66662,14 +66662,6 @@
             "title": "Next Runs",
             "type": "array"
           },
-          "next_runs_local": {
-            "default": [],
-            "items": {
-              "type": "string"
-            },
-            "title": "Next Runs Local",
-            "type": "array"
-          },
           "prompt": {
             "title": "Prompt",
             "type": "string"

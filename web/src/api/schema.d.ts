@@ -55965,11 +55965,6 @@ export interface components {
              * @default []
              */
             next_runs: string[];
-            /**
-             * Next Runs Local
-             * @default []
-             */
-            next_runs_local: string[];
             /** Prompt */
             prompt: string;
             /** Schedule */
