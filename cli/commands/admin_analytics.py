@@ -39,8 +39,10 @@ def migrate(
     to: str = typer.Option(..., "--to", help="Target analytics backend: 'ducklake' or 'legacy'"),
     as_json: bool = typer.Option(False, "--json", help="Output JSON for scripting"),
 ) -> None:
-    """Validate prerequisites, then enqueue a full rebuild into the target
-    analytics backend from the on-disk extracts tree.
+    """Check prerequisites, then queue a full rebuild of the analytics backend.
+
+    The rebuild reads the on-disk extracts tree into the target
+    analytics backend.
 
     This command never flips `analytics.backend` in config — it validates
     (only for `--to ducklake`: the DuckLake extension is loadable and the

@@ -76,106 +76,251 @@ def users_repo():
     return _factory()
 
 
-admin_app = typer.Typer(help="Admin operations (requires admin role)")
+admin_app = typer.Typer(help="Administer the instance (requires membership in the Admin group).")
+_SECTION_USERS = "Users & access"
+_SECTION_DATA = "Data & sources"
+_SECTION_AI = "Agents & AI"
+_SECTION_KNOWLEDGE = "Memory & knowledge"
+_SECTION_CONTENT = "Content & community"
+_SECTION_MONITORING = "Monitoring & telemetry"
+_SECTION_INSTANCE = "Instance & operations"
 admin_app.add_typer(
-    activity_app, name="activity", help="Activity Center — audit_log timeline, health pulse, sync history"
+    activity_app,
+    name="activity",
+    help="Show the activity timeline, health pulse and sync history.",
+    rich_help_panel=_SECTION_MONITORING,
 )
-admin_app.add_typer(admin_ask_app, name="ask", help="Ask a natural-language question about telemetry")
-admin_app.add_typer(admin_metrics_app, name="metrics")
-admin_app.add_typer(admin_sessions_app, name="sessions", help="Browse Claude Code sessions across all users")
-admin_app.add_typer(admin_store_app, name="store")
-admin_app.add_typer(admin_news_app, name="news")
-admin_app.add_typer(memory_admin_app, name="memory")
+admin_app.add_typer(
+    admin_ask_app,
+    name="ask",
+    help="Ask a natural-language question about telemetry.",
+    rich_help_panel=_SECTION_MONITORING,
+)
+admin_app.add_typer(admin_metrics_app, name="metrics", rich_help_panel=_SECTION_DATA)
+admin_app.add_typer(
+    admin_sessions_app,
+    name="sessions",
+    help="Browse Claude Code sessions across all users.",
+    rich_help_panel=_SECTION_MONITORING,
+)
+admin_app.add_typer(admin_store_app, name="store", rich_help_panel=_SECTION_CONTENT)
+admin_app.add_typer(admin_news_app, name="news", rich_help_panel=_SECTION_CONTENT)
+admin_app.add_typer(memory_admin_app, name="memory", rich_help_panel=_SECTION_KNOWLEDGE)
 # The module is still called `admin_usage`; the group is `telemetry`.
-admin_app.add_typer(admin_usage_app, name="telemetry", help="Telemetry export and admin queries")
-admin_app.add_typer(admin_data_package_app, name="data-package", help="Data Package CRUD (v49)")
-admin_app.add_typer(admin_memory_domain_app, name="memory-domain", help="Memory Domain CRUD (v49)")
-admin_app.add_typer(admin_digest_app, name="digest", help="Maintained digest CRUD (K4)")
-admin_app.add_typer(admin_channel_app, name="channel", help="Team channels on the instance: list, archive, delete")
-admin_app.add_typer(admin_artifacts_app, name="artifacts", help="Artifacts usage, ownership, GC")
-admin_app.add_typer(admin_product_events_app, name="product-events", help="Admin: product-event reporting")
-admin_app.add_typer(admin_user_app, name="user", help="One user's data: personal memory counts and erase")
-admin_app.add_typer(admin_agents_app, name="agents", help="Act on any person's agent: transfer ownership")
-knowledge_app = typer.Typer(help="Knowledge-artifact packaging + digests (K3/K4)")
-knowledge_app.add_typer(
-    admin_knowledge_packaging_app, name="packaging", help="Per-collection knowledge.duckdb artifact packaging (K3)"
+admin_app.add_typer(
+    admin_usage_app,
+    name="telemetry",
+    help="Export telemetry and run admin queries on it.",
+    rich_help_panel=_SECTION_MONITORING,
 )
-admin_app.add_typer(knowledge_app, name="knowledge")
-admin_app.add_typer(admin_db_app, name="db", help="Manage app-state DB backend (DuckDB / Postgres)")
-admin_app.add_typer(admin_sso_app, name="sso", help="External SSO login (OIDC: Entra ID, Okta, generic) runtime config")
-admin_app.add_typer(admin_group_source_app, name="group-source", help="Group sources that mirror a directory's groups")
+admin_app.add_typer(
+    admin_data_package_app,
+    name="data-package",
+    help="Create, list, change and delete data packages.",
+    rich_help_panel=_SECTION_DATA,
+)
+admin_app.add_typer(
+    admin_memory_domain_app,
+    name="memory-domain",
+    help="Create, list, change and delete memory domains.",
+    rich_help_panel=_SECTION_KNOWLEDGE,
+)
+admin_app.add_typer(
+    admin_digest_app,
+    name="digest",
+    help="Create, list, change and delete maintained digests.",
+    rich_help_panel=_SECTION_KNOWLEDGE,
+)
+admin_app.add_typer(
+    admin_channel_app,
+    name="channel",
+    help="List, archive and delete team channels on the instance.",
+    rich_help_panel=_SECTION_CONTENT,
+)
+admin_app.add_typer(
+    admin_artifacts_app,
+    name="artifacts",
+    help="Manage artifacts across the instance: usage, ownership and cleanup.",
+    rich_help_panel=_SECTION_CONTENT,
+)
+admin_app.add_typer(
+    admin_product_events_app,
+    name="product-events",
+    help="Configure and test product-event reporting.",
+    rich_help_panel=_SECTION_MONITORING,
+)
+admin_app.add_typer(
+    admin_user_app, name="user", help="Inspect or erase one user's personal memory.", rich_help_panel=_SECTION_USERS
+)
+admin_app.add_typer(
+    admin_agents_app,
+    name="agents",
+    help="Act on any person's agent, such as transferring its ownership.",
+    rich_help_panel=_SECTION_AI,
+)
+knowledge_app = typer.Typer(help="Manage knowledge packaging for collections.")
+knowledge_app.add_typer(
+    admin_knowledge_packaging_app,
+    name="packaging",
+    help="Package each collection's knowledge into a downloadable file.",
+)
+admin_app.add_typer(knowledge_app, name="knowledge", rich_help_panel=_SECTION_KNOWLEDGE)
+admin_app.add_typer(
+    admin_db_app,
+    name="db",
+    help="Manage the database that holds the instance's own state.",
+    rich_help_panel=_SECTION_INSTANCE,
+)
+admin_app.add_typer(
+    admin_sso_app,
+    name="sso",
+    help="Configure external single sign-on (Entra ID, Okta or generic OIDC).",
+    rich_help_panel=_SECTION_USERS,
+)
+admin_app.add_typer(
+    admin_group_source_app,
+    name="group-source",
+    help="Manage group sources that mirror a directory's groups.",
+    rich_help_panel=_SECTION_USERS,
+)
 admin_app.add_typer(
     admin_jira_secret_app,
     name="jira-secret",
-    help="Jira connector secrets: API token and webhook secret (write-only, vault-backed)",
+    help="Set the Jira connector's API token and webhook secret.\n\nWrite-only; the values are kept in the server's vault.",
+    rich_help_panel=_SECTION_DATA,
 )
-admin_app.add_typer(admin_kai_app, name="kai", help="Kai agent engine settings: the E2B key and domain")
-admin_app.add_typer(admin_ai_key_app, name="ai-key", help="The AI features' key, kept in the server's vault")
+admin_app.add_typer(
+    admin_kai_app,
+    name="kai",
+    help="Configure the Kai agent engine: the E2B key and domain.",
+    rich_help_panel=_SECTION_AI,
+)
+admin_app.add_typer(
+    admin_ai_key_app,
+    name="ai-key",
+    help="Manage the AI features' key, kept in the server's vault.",
+    rich_help_panel=_SECTION_AI,
+)
 admin_app.add_typer(
     admin_support_secret_app,
     name="support-secret",
-    help="Support mirror shared secrets (write-only, vault-backed)",
+    help="Set the shared secrets for mirroring issue reports to a support tracker.\n\nWrite-only; the values are kept in the server's vault.",
+    rich_help_panel=_SECTION_INSTANCE,
 )
 admin_app.add_typer(
     admin_data_app_files_secret_app,
     name="data-app-files-secret",
-    help="Object-store credentials for hosted data app files (write-only, vault-backed)",
+    help="Set the object-store credentials for hosted data app files.\n\nWrite-only; the values are kept in the server's vault.",
+    rich_help_panel=_SECTION_INSTANCE,
 )
 admin_app.add_typer(
     admin_voice_secret_app,
     name="voice-secret",
-    help="Voice-call secrets: Gemini API key and Twilio credentials (write-only, vault-backed)",
+    help="Set the voice-call secrets: Gemini API key and Twilio credentials.\n\nWrite-only; the values are kept in the server's vault.",
+    rich_help_panel=_SECTION_INSTANCE,
 )
 admin_app.add_typer(
     admin_push_secret_app,
     name="push-secret",
-    help="Apple push signing keys for iPhone alerts (write-only, vault-backed)",
+    help="Set the Apple push signing keys for iPhone alerts.\n\nWrite-only; the values are kept in the server's vault.",
+    rich_help_panel=_SECTION_INSTANCE,
 )
 admin_app.add_typer(
     admin_service_account_app,
     name="service-account",
-    help="Service-account identities (headless, own grants, own PATs) — issue #1534",
-)
-admin_app.add_typer(admin_sharepoint_app, name="sharepoint", help="SharePoint connector maintenance triggers")
-admin_app.add_typer(
-    admin_process_app, name="process", help="Restart Agnes's own processes (scheduler, worker, api, gateway)"
+    help="Manage service accounts: sign-in-free identities with their own grants.",
+    rich_help_panel=_SECTION_USERS,
 )
 admin_app.add_typer(
-    admin_doctor_app, name="doctor", help="Deployment-gate diagnostics (`agnes admin doctor --new-instance`)"
+    admin_sharepoint_app,
+    name="sharepoint",
+    help="Run SharePoint connector maintenance tasks.",
+    rich_help_panel=_SECTION_DATA,
 )
 admin_app.add_typer(
-    admin_marketplace_app, name="marketplace", help="Curated marketplace ops (list / sync / disable-plugin)"
+    admin_process_app,
+    name="process",
+    help="Restart Agnes's own processes (scheduler, worker, api, gateway).",
+    rich_help_panel=_SECTION_INSTANCE,
 )
-admin_app.add_typer(admin_mcp_app, name="mcp", help="Universal MCP source + tool admin")
+admin_app.add_typer(
+    admin_doctor_app,
+    name="doctor",
+    help="Check whether a deployment is ready.\n\nFor a new instance: `agnes admin doctor --new-instance`.",
+    rich_help_panel=_SECTION_INSTANCE,
+)
+admin_app.add_typer(
+    admin_marketplace_app,
+    name="marketplace",
+    help="List and sync curated marketplaces, and disable their plugins.",
+    rich_help_panel=_SECTION_CONTENT,
+)
+admin_app.add_typer(
+    admin_mcp_app, name="mcp", help="Manage universal MCP sources and their tools.", rich_help_panel=_SECTION_DATA
+)
 # One semantic-layer admin group (#1707 Block 6). The three groups it replaced
 # were split by which endpoint family they called, which is not something a
 # reader can guess.
 admin_app.add_typer(
-    admin_semantic_app, name="semantic", help="The semantic layer: documents, their sources, and its health"
+    admin_semantic_app,
+    name="semantic",
+    help="Manage the semantic layer: documents, their sources, and its health.",
+    rich_help_panel=_SECTION_DATA,
 )
 admin_app.add_typer(
-    admin_connection_app, name="connection", help="Named source-connection CRUD (multi-project Keboola)"
+    admin_connection_app,
+    name="connection",
+    help="Manage named source connections, such as several Keboola projects.",
+    rich_help_panel=_SECTION_DATA,
 )
 admin_app.add_typer(
-    admin_config_app, name="config", help="Export/apply the server-config overlay as reviewable YAML (Track D3)"
+    admin_config_app,
+    name="config",
+    help="Export or apply the server configuration as reviewable YAML.",
+    rich_help_panel=_SECTION_INSTANCE,
 )
-admin_app.add_typer(admin_skills_app, name="skill", help="Contributed skills management")
-admin_app.add_typer(admin_wallet_app, name="wallet", help="Agent Wallet key and RPC provisioning (experimental)")
-admin_app.add_typer(admin_jobs_app, name="jobs", help="Job queue admin (wave-2B worker runtime)")
-admin_app.add_typer(admin_analytics_app, name="analytics", help="DuckLake analytics-backend migration (wave-2G)")
-admin_app.add_typer(admin_graph_app, name="graph", help="Node-graph maintenance (TCRD-296 synthesis E.21)")
+admin_app.add_typer(admin_skills_app, name="skill", help="Manage contributed skills.", rich_help_panel=_SECTION_CONTENT)
+admin_app.add_typer(
+    admin_wallet_app,
+    name="wallet",
+    help="Manage the Agent Wallet: keys, allowances, purchases and reports.",
+    rich_help_panel=_SECTION_AI,
+)
+admin_app.add_typer(
+    admin_jobs_app, name="jobs", help="Inspect and manage the background job queue.", rich_help_panel=_SECTION_INSTANCE
+)
+admin_app.add_typer(
+    admin_analytics_app,
+    name="analytics",
+    help="Migrate the analytics backend to DuckLake.",
+    rich_help_panel=_SECTION_DATA,
+)
+admin_app.add_typer(
+    admin_graph_app, name="graph", help="Maintain the knowledge graph.", rich_help_panel=_SECTION_KNOWLEDGE
+)
 # Retired `agnes admin facts …` verb — see cli/main.py for the rationale.
 admin_app.add_typer(admin_graph_app, name="facts", hidden=True)
-admin_app.add_typer(admin_issue_app, name="issue", help="Issue reports from users: the queue, replies, resolution")
-admin_app.add_typer(admin_ui_preview_app, name="ui-preview", help="Opt-in UI previews: visits, votes and comments")
+admin_app.add_typer(
+    admin_issue_app,
+    name="issue",
+    help="Work through issue reports from users: replies and resolution.",
+    rich_help_panel=_SECTION_CONTENT,
+)
+admin_app.add_typer(
+    admin_ui_preview_app,
+    name="ui-preview",
+    help="Review opt-in UI previews: visits, votes and comments.",
+    rich_help_panel=_SECTION_MONITORING,
+)
 admin_app.add_typer(
     admin_conversations_app,
     name="conversations",
-    help="Conversation corpus export for evaluation (design 2026-09-08 §3.12)",
+    help="Export the conversation corpus for evaluation.",
+    rich_help_panel=_SECTION_MONITORING,
 )
 # Single direct command (mirrors `register-table` / `discover-and-register`):
 # LLM-generate descriptions for undescribed tables (#399).
-admin_app.command("autodoc-tables")(autodoc_tables)
+admin_app.command("autodoc-tables", rich_help_panel=_SECTION_DATA)(autodoc_tables)
 
 # Table access policies (design doc §13.2, plan Task 16) — a narrow,
 # purpose-specific nested group, mirroring `data-package` / `memory-domain` /
@@ -185,11 +330,11 @@ admin_app.command("autodoc-tables")(autodoc_tables)
 # (mirrors `--query`); this group is read-only inspection — the stored policy
 # (`show`) and a single-persona dry-run (`preview`, §13.1). `preview` is the
 # CLI surface Task 14's `POST /policy/preview` EXEMPT classification names.
-table_policy_app = typer.Typer(help="Table access-policy inspection (design doc §13.2)")
-admin_app.add_typer(table_policy_app, name="table-policy")
+table_policy_app = typer.Typer(help="Inspect table access policies.")
+admin_app.add_typer(table_policy_app, name="table-policy", rich_help_panel=_SECTION_DATA)
 
 
-@admin_app.command("add-user")
+@admin_app.command("add-user", rich_help_panel=_SECTION_USERS)
 def add_user(
     email: str = typer.Argument(..., help="User email"),
     name: str = typer.Option("", help="User display name"),
@@ -249,7 +394,7 @@ def add_user(
     typer.echo(f"  Setup link: {setup_url}")
 
 
-@admin_app.command("list-users")
+@admin_app.command("list-users", rich_help_panel=_SECTION_USERS)
 def list_users(as_json: bool = typer.Option(False, "--json")):
     """List all users."""
     resp = api_get("/api/users")
@@ -267,7 +412,7 @@ def list_users(as_json: bool = typer.Option(False, "--json")):
             typer.echo(f"  {u['email']:30s} {admin_flag:6s} {status_str:12s} id={u['id'][:8]}")
 
 
-@admin_app.command("remove-user")
+@admin_app.command("remove-user", rich_help_panel=_SECTION_USERS)
 def remove_user(user_id: str = typer.Argument(..., help="User ID to remove")):
     """Remove a user."""
     resp = api_delete(f"/api/users/{user_id}")
@@ -289,7 +434,7 @@ def _checked_enforcement_mode(value: str) -> str:
     return mode
 
 
-@admin_app.command("register-table")
+@admin_app.command("register-table", rich_help_panel=_SECTION_DATA)
 def register_table(
     name: str = typer.Argument(..., help="Table display name (DuckDB view name for BQ)"),
     source_type: str = typer.Option(
@@ -638,7 +783,7 @@ def register_table(
         raise typer.Exit(1)
 
 
-@admin_app.command("discover-and-register")
+@admin_app.command("discover-and-register", rich_help_panel=_SECTION_DATA)
 def discover_and_register(
     source_type: str = typer.Option("keboola", help="Source type: keboola"),
     token: str = typer.Option(None, help="Keboola Storage API token"),
@@ -739,7 +884,7 @@ def discover_and_register(
         typer.echo(f"\nDone: {registered} registered, {skipped} already existed, {errors} errors")
 
 
-@admin_app.command("sync")
+@admin_app.command("sync", rich_help_panel=_SECTION_DATA)
 def sync(
     source: str = typer.Option(
         None,
@@ -755,7 +900,9 @@ def sync(
     ),
     as_json: bool = typer.Option(False, "--json", help="Output as JSON"),
 ):
-    """Trigger a data sync. `--source` scopes a partial rebuild to one source.
+    """Trigger a data sync.
+
+    `--source` scopes a partial rebuild to one source.
 
     Posts to `/api/sync/trigger`, which enqueues a `data-refresh` job
     (worker runtime, wave-2B) instead of running the sync inline;
@@ -792,7 +939,7 @@ def sync(
         typer.echo(f"Sync triggered (source={scope}, tables={which}).{suffix}")
 
 
-@admin_app.command("list-tables")
+@admin_app.command("list-tables", rich_help_panel=_SECTION_DATA)
 def list_tables(as_json: bool = typer.Option(False, "--json")):
     """List registered tables."""
     resp = api_get("/api/admin/registry")
@@ -827,7 +974,7 @@ def list_tables(as_json: bool = typer.Option(False, "--json")):
                 typer.echo(line)
 
 
-@admin_app.command("unregister-table")
+@admin_app.command("unregister-table", rich_help_panel=_SECTION_DATA)
 def unregister_table(
     table_id: str = typer.Argument(..., help="Table id to unregister"),
     yes: bool = typer.Option(
@@ -887,7 +1034,7 @@ def _echo_refusal_fix(detail, status_code: int) -> None:
         raise typer.Exit(1)
 
 
-@admin_app.command("update-table")
+@admin_app.command("update-table", rich_help_panel=_SECTION_DATA)
 def update_table(
     table_id: str = typer.Argument(..., help="Table id to update"),
     name: str = typer.Option(None, "--name", help="New display name"),
@@ -1104,7 +1251,7 @@ def table_policy_show(
     table_id: str = typer.Argument(..., help="Table id"),
     as_json: bool = typer.Option(False, "--json", help="Output as JSON"),
 ):
-    """Show the access policy attached to a table (design doc §4).
+    """Show the access policy attached to a table.
 
     No single-row registry GET exists (only the collection), so this reads
     `GET /api/admin/registry` and picks out the matching row — the same
@@ -1208,7 +1355,9 @@ def table_policy_preview(
     ),
     as_json: bool = typer.Option(False, "--json", help="Output as JSON"),
 ):
-    """Run a stored or candidate access policy as a chosen persona and show
+    """Preview what an access policy shows a chosen persona.
+
+    Runs a stored or candidate access policy as a chosen persona and shows
     what it does (design doc §13.1) — calls
     `POST /api/admin/registry/{id}/policy/preview`, the single-persona
     primitive the admin UI's persona matrix is built from. Exactly one of
@@ -1361,7 +1510,7 @@ def _render_policy_preview_matrix(table_id: str, body: dict) -> None:
             )
 
 
-@admin_app.command("metadata-show")
+@admin_app.command("metadata-show", rich_help_panel=_SECTION_DATA)
 def metadata_show(
     table_id: str = typer.Argument(..., help="Table ID to show metadata for"),
     as_json: bool = typer.Option(False, "--json", help="Output as JSON"),
@@ -1390,7 +1539,7 @@ def metadata_show(
             )
 
 
-@admin_app.command("metadata-apply")
+@admin_app.command("metadata-apply", rich_help_panel=_SECTION_DATA)
 def metadata_apply(
     proposal_path: str = typer.Argument(..., help="Path to proposal JSON file"),
     push_to_source: bool = typer.Option(False, "--push-to-source", help="Push metadata to Keboola after import"),
@@ -1473,12 +1622,15 @@ def _print_user_result(resp, ok_msg: str) -> None:
         raise typer.Exit(1)
 
 
-@admin_app.command("set-role")
+@admin_app.command("set-role", rich_help_panel=_SECTION_USERS)
 def set_role(
     user_ref: str = typer.Argument(..., help="User id or email"),
     role: str = typer.Argument(..., help="(removed — see message)"),
 ):
-    """[REMOVED] Roles were replaced by group memberships in v0.25."""
+    """Removed: make a user an admin through group membership instead.
+
+    Roles were replaced by group memberships in v0.25.
+    """
     typer.echo(
         "Error: 'agnes admin set-role' was removed in v0.25.\n"
         "  Roles were replaced by group memberships.\n"
@@ -1490,7 +1642,7 @@ def set_role(
     raise typer.Exit(2)
 
 
-@admin_app.command("deactivate")
+@admin_app.command("deactivate", rich_help_panel=_SECTION_USERS)
 def deactivate(user_ref: str = typer.Argument(..., help="User id or email")):
     """Deactivate a user (blocks login, existing tokens also rejected)."""
     uid = _resolve_user_id(user_ref)
@@ -1498,7 +1650,7 @@ def deactivate(user_ref: str = typer.Argument(..., help="User id or email")):
     _print_user_result(resp, f"Deactivated {user_ref}")
 
 
-@admin_app.command("activate")
+@admin_app.command("activate", rich_help_panel=_SECTION_USERS)
 def activate(user_ref: str = typer.Argument(..., help="User id or email")):
     """Re-activate a deactivated user."""
     uid = _resolve_user_id(user_ref)
@@ -1506,9 +1658,12 @@ def activate(user_ref: str = typer.Argument(..., help="User id or email")):
     _print_user_result(resp, f"Activated {user_ref}")
 
 
-@admin_app.command("relink-identity")
+@admin_app.command("relink-identity", rich_help_panel=_SECTION_USERS)
 def relink_identity(user_ref: str = typer.Argument(..., help="User id or email")):
-    """Remove a user's linked SSO identity and SharePoint membership snapshot; the next sign-in relinks."""
+    """Unlink a user's SSO identity so their next sign-in links it again.
+
+    Also removes the user's SharePoint membership snapshot.
+    """
     uid = _resolve_user_id(user_ref)
     resp = api_post(f"/api/users/{uid}/identity-relink")
     if resp.status_code != 200:
@@ -1521,7 +1676,7 @@ def relink_identity(user_ref: str = typer.Argument(..., help="User id or email")
     )
 
 
-@admin_app.command("set-name")
+@admin_app.command("set-name", rich_help_panel=_SECTION_USERS)
 def set_name(
     user_ref: str = typer.Argument(..., help="User id or email"),
     name: str = typer.Argument(..., help="New display name (up to 120 characters)."),
@@ -1544,7 +1699,7 @@ def set_name(
         typer.echo(f"Display name of {saved.get('email') or user_ref} set to: {saved.get('name')}")
 
 
-@admin_app.command("reset-password")
+@admin_app.command("reset-password", rich_help_panel=_SECTION_USERS)
 def reset_password(user_ref: str = typer.Argument(..., help="User id or email")):
     """Generate a reset token (emailed if SMTP/SendGrid configured)."""
     uid = _resolve_user_id(user_ref)
@@ -1558,7 +1713,7 @@ def reset_password(user_ref: str = typer.Argument(..., help="User id or email"))
         raise typer.Exit(1)
 
 
-@admin_app.command("set-password")
+@admin_app.command("set-password", rich_help_panel=_SECTION_USERS)
 def set_password(
     user_ref: str = typer.Argument(..., help="User id or email"),
     password: str = typer.Option(
@@ -1584,10 +1739,10 @@ def set_password(
 # Calls the unified access REST API under /api/admin (see app/api/access.py).
 # Every endpoint requires Admin user_group membership.
 
-group_app = typer.Typer(help="User group + membership management")
-grant_app = typer.Typer(help="Resource grant CRUD")
-admin_app.add_typer(group_app, name="group")
-admin_app.add_typer(grant_app, name="grant")
+group_app = typer.Typer(help="Manage user groups and their members.")
+grant_app = typer.Typer(help="Create, list and delete resource grants.")
+admin_app.add_typer(group_app, name="group", rich_help_panel=_SECTION_USERS)
+admin_app.add_typer(grant_app, name="grant", rich_help_panel=_SECTION_USERS)
 
 
 def _fail(resp, prefix: str = "Failed") -> None:
@@ -1860,7 +2015,9 @@ def grant_reconcile_everyone(
     dry_run: bool = typer.Option(False, "--dry-run", help="Report what would convert, write nothing"),
     json_out: bool = typer.Option(False, "--json", help="Machine-readable report"),
 ):
-    """Finish the ``scope='everyone'`` conversion migration 0098 declined.
+    """Finish converting grants to everyone where the upgrade stopped.
+
+    Finishes the ``scope='everyone'`` conversion migration 0098 declined.
 
     0098 refuses to convert rather than change who can see what: it stops when
     a PERSON sits outside the seeded ``Everyone`` group (converting would hand
@@ -2069,7 +2226,7 @@ def grant_resource_types(as_json: bool = typer.Option(False, "--json")):
 # ---------------------------------------------------------------------------
 
 
-@admin_app.command("config-surface")
+@admin_app.command("config-surface", rich_help_panel=_SECTION_INSTANCE)
 def config_surface(
     as_json: bool = typer.Option(False, "--json", help="Output as JSON"),
 ):
@@ -2140,9 +2297,9 @@ def config_surface(
 
 
 breakglass_app = typer.Typer(
-    help="Out-of-band recovery (talks directly to system.duckdb)",
+    help="Recover admin access without going through the API.\n\nTalks directly to system.duckdb.",
 )
-admin_app.add_typer(breakglass_app, name="break-glass")
+admin_app.add_typer(breakglass_app, name="break-glass", rich_help_panel=_SECTION_USERS)
 
 
 @breakglass_app.command("grant-admin")
@@ -2229,7 +2386,7 @@ def break_glass_grant_admin(
                 pass
 
 
-@admin_app.command("duplicate-accounts")
+@admin_app.command("duplicate-accounts", rich_help_panel=_SECTION_USERS)
 def duplicate_accounts(
     limit: int = typer.Option(0, "--limit", help="Show at most N colliding addresses (0 = all)"),
     as_json: bool = typer.Option(False, "--json", help="Emit the full report as JSON"),
