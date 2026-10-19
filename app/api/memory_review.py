@@ -34,7 +34,8 @@ from src.corporate_memory.check_summary import (
     verdict_text,
 )
 from src.corporate_memory.curation import curated_domain_ids, metric_owner_scope, sees_domains, sees_proposal
-from src.corporate_memory.evidence_links import chat_thread_ids, conversation_url, existing_chat_ids
+from app.chat.session_export import chat_transcript_exportable
+from src.corporate_memory.evidence_links import ChatAccess, chat_thread_ids, chats_by_id, conversation_url
 from src.corporate_memory.retarget import retarget_to_memory
 from src.corporate_memory.source_gap_promotion import (
     TO_MEMORY,
@@ -562,19 +563,27 @@ def _user_names(user_ids: Collection[str | None]) -> dict[str, str | None]:
     }
 
 
-def _chat_exists(chat_id: str) -> bool:
-    return chat_session_repo().get_session(chat_id) is not None
+def _chat_access(chat_id: str) -> ChatAccess | None:
+    session = chat_session_repo().get_session(chat_id)
+    if session is None:
+        return None
+    owner = users_repo().get_by_email(session.user_email)
+    return ChatAccess(
+        owner_email=session.user_email,
+        owner_id=str(owner["id"]) if owner else None,
+        transcript_available=chat_transcript_exportable(session, owner),
+    )
 
 
 def _evidence_list(
     rows: Sequence[dict[str, Any]], names: Mapping[str, str | None], reviewer: _Reviewer
 ) -> list[MemoryEvidenceOut]:
-    existing = existing_chat_ids(chat_thread_ids(rows), _chat_exists)
-    return [_evidence(row, names, reviewer, existing) for row in rows]
+    chats = chats_by_id(chat_thread_ids(rows), _chat_access)
+    return [_evidence(row, names, reviewer, chats) for row in rows]
 
 
 def _evidence(
-    row: dict[str, Any], names: Mapping[str, str | None], reviewer: _Reviewer, existing_chats: Collection[str]
+    row: dict[str, Any], names: Mapping[str, str | None], reviewer: _Reviewer, chats: Mapping[str, ChatAccess]
 ) -> MemoryEvidenceOut:
     return MemoryEvidenceOut.model_validate(
         {
@@ -583,7 +592,10 @@ def _evidence(
             "agent_name": _agent_name(row.get("agent_id")),
             "user_name": names.get(row.get("user_id") or ""),
             "conversation_url": conversation_url(
-                row, viewer_id=reviewer.id, viewer_is_admin=reviewer.curated is None, existing_chats=existing_chats
+                row,
+                viewer_email=str(reviewer.user.get("email") or ""),
+                viewer_is_admin=reviewer.curated is None,
+                chats=chats,
             ),
         }
     )

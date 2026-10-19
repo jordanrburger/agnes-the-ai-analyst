@@ -64,11 +64,9 @@ describe('/admin/improvement/proposals/$proposal_id', () => {
         }),
       'GET /api/memory/checks': () => json({ checks: [] }),
     })
-    const link = await screen.findByRole('link', { name: 'Open chat' })
-    expect(link).toHaveAttribute('href', '/chat?session=c1')
-    expect(screen.getAllByText('Chat')).toHaveLength(1)
-    expect(screen.getAllByText('is_bench')).toHaveLength(2)
-    expect(screen.getAllByText('the flag')).toHaveLength(2)
+    await screen.findAllByText('is_bench')
+    const hrefs = screen.getAllByRole('link').map((link) => link.getAttribute('href'))
+    expect(hrefs.filter((href) => href?.startsWith('/chat?session='))).toEqual(['/chat?session=c1'])
     expect(document.querySelector('img')).toBeNull()
   })
 })

@@ -115,7 +115,7 @@ def _conversation_urls(api, proposal_id, headers):
     return {e["thread_id"]: e["conversation_url"] for e in detail.json()["evidence"]}
 
 
-def test_evidence_links_to_the_conversation_only_as_far_as_the_viewer_may_open_it(api):
+def test_evidence_links_to_the_conversation_only_as_far_as_the_viewer_may_open_it(api, monkeypatch):
     from app.chat.types import Surface
     from src.repositories import chat_session_repo, improvement_proposals_repo, users_repo
 
@@ -123,6 +123,7 @@ def test_evidence_links_to_the_conversation_only_as_far_as_the_viewer_may_open_i
     chats = chat_session_repo()
     chats.create_session(user_email="dana@test.com", surface=Surface.API, session_id="chat_theirs")
     chats.create_session(user_email="analyst@test.com", surface=Surface.API, session_id="chat_mine")
+    chats.create_session(user_email="dana@test.com", surface=Surface.API, session_id="chat_shared")
 
     def row(source, thread_id, user_id, **extra):
         return {
@@ -150,6 +151,7 @@ def test_evidence_links_to_the_conversation_only_as_far_as_the_viewer_may_open_i
         evidence=[
             row("chat", "chat_theirs", "u1"),
             row("chat", "chat_mine", "analyst1"),
+            row("chat", "chat_shared", "analyst1"),
             row("chat", "chat_deleted", "u1"),
             row("keboola_kai_memory", "kai/ext1", "u1"),
             row("memory_check", "eval1", None),
@@ -159,6 +161,7 @@ def test_evidence_links_to_the_conversation_only_as_far_as_the_viewer_may_open_i
     assert as_admin == {
         "chat_theirs": "/admin/sessions/u1/chat-chat_theirs.jsonl",
         "chat_mine": "/admin/sessions/analyst1/chat-chat_mine.jsonl",
+        "chat_shared": "/admin/sessions/u1/chat-chat_shared.jsonl",
         "chat_deleted": None,
         "kai/ext1": None,
         "eval1": None,
@@ -167,10 +170,16 @@ def test_evidence_links_to_the_conversation_only_as_far_as_the_viewer_may_open_i
     assert as_curator == {
         "chat_theirs": None,
         "chat_mine": "/chat?session=chat_mine",
+        "chat_shared": None,
         "chat_deleted": None,
         "kai/ext1": None,
         "eval1": None,
     }
+    monkeypatch.setenv("AGNES_SESSIONS_INCLUDE_CHAT", "false")
+    export_off = _conversation_urls(api, proposal["id"], api["admin"])
+    assert export_off["chat_theirs"] is None
+    assert export_off["chat_shared"] is None
+    assert _conversation_urls(api, proposal["id"], api["curator"])["chat_mine"] == "/chat?session=chat_mine"
 
 
 def test_the_reviewer_sees_an_unconfirmed_explicit_capture_on_its_evidence(api):
