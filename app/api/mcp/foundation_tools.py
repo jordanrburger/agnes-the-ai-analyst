@@ -4951,7 +4951,7 @@ def register_foundation_tools(
         flags (``can_chat``, ``can_agent_profiles``, ``can_news``,
         ``can_agnes_features``, ``password_auth``, ``data_apps``), the
         destinations the rail offers you (``can_agent_conversations``,
-        ``can_agent_topics``, ``can_chat_channels``, ``can_notifications``,
+        ``can_agent_topics``, ``can_chat_channels``, ``can_agent_panel``, ``can_notifications``,
         ``can_personal_agent``, ``can_artifacts``, ``can_wallet``,
         ``can_user_memory``; booleans from the same checks the web rail
         uses), the instance's brand and

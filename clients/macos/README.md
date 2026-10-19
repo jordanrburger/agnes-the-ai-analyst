@@ -980,12 +980,25 @@ missing or does not match. A feature-branch image, a local `docker build` and an
   `x86_64-apple-darwin` `install_only_stripped` archives. The script downloads
   them (cached under `.build/cli-runtime-cache`), refuses an archive whose
   digest differs and extracts only after the check.
-- The dependencies are `uv export --frozen --no-dev --no-emit-project` from
-  `uv.lock`, with hashes, installed per platform with
+- The dependencies are `uv export --locked --no-default-groups --no-emit-project`
+  from `uv.lock`, with hashes. The app edition leaves out six packages the
+  app's commands never use, declared once in `build-cli-runtime.sh`
+  (`excluded_distributions`: `duckdb`, `pyarrow`, `numpy`, `pillow`,
+  `anthropic`, `openai`); each is passed as `--prune <package>`, so uv also
+  drops the packages only they needed. The `uv` version is pinned by
+  `uv_version` in the pin file (the script refuses another) and by the
+  `setup-uv` step of both macOS workflows. The requirements are installed per
+  platform with
   `uv pip install --target … --python-platform <triple> --only-binary :all:
   --require-hashes` under `MACOSX_DEPLOYMENT_TARGET=14.0`. The CLI wheel is
   built from the same commit, stamped with the build id exactly as the image's
-  wheel is (`scripts/ci/stamp_build_version.py`), and installed `--no-deps`.
+  wheel is (`scripts/ci/stamp_build_version.py`), and installed `--no-deps`:
+  its metadata still declares the full CLI's requirements, which is the one
+  place `scripts/check_closure.py` tolerates an excluded package. For each
+  architecture that script reads the installed metadata, evaluates markers and
+  extras for that platform and fails the build if an excluded package is
+  installed, if any other retained distribution requires one, or if a retained
+  requirement is not installed.
   `resolved_per_platform` in the pin file lists the packages whose locked
   version has no wheel for that platform and are resolved again for it:
   `cryptography` 50 publishes no Intel macOS wheel, so the Intel tree gets the
@@ -993,8 +1006,11 @@ missing or does not match. A feature-branch image, a local `docker build` and an
   the goal; a package missing a wheel that is not listed fails the build.
 - `arm64/` and `x86_64/` are complete interpreter trees, byte-compiled with
   `--invalidation-mode unchecked-hash`, each with an `agnes-app-bundle.json`
-  marker (`app_version`, `build_id`, `arch`) that the CLI reads to know it ships
-  inside the app and must not upgrade itself. `bin/agnes` is a `/bin/sh`
+  marker (`app_version`, `build_id`, `arch`, `edition: "app"`) that the CLI reads
+  to know it ships inside the app and must not upgrade itself, and to run only
+  the app's commands: any other command (`agnes query`, `pull`, `snapshot`,
+  `describe`, the admin data commands) fails with `command_unavailable_in_app`
+  and a pointer to installing the full CLI from How it works. `bin/agnes` is a `/bin/sh`
   launcher (`App/agnes-launcher.sh`) choosing the tree by `uname -m` and running
   the interpreter isolated (`-I -B`); when that tree is not in this package it
   prints which version to download (or to open the app without Rosetta) and
@@ -1007,22 +1023,31 @@ missing or does not match. A feature-branch image, a local `docker build` and an
   final package: it checks the app executable carries both slices and that
   exactly the expected trees (none for `lite`, which also must not declare
   `AgnesBundledCLI`) are present; for a package with a CLI it runs, natively and
-  under Rosetta, `agnes --version`, `agnes auth status --json` against a
-  throwaway `AGNES_CONFIG_DIR`, a native import check (`ssl`, `cryptography`,
-  `duckdb`, `numpy`, `pyarrow`) per tree, runs the launcher as each absent
-  architecture and requires the wrong-architecture explanation, and then proves
-  nothing inside the bundle changed and the signature still verifies.
+  under Rosetta, from a directory outside the repository against a throwaway
+  `AGNES_CONFIG_DIR`: `agnes --version`; a native import check (`ssl`,
+  `cryptography`, `httpx`, `rich`, `typer`) per tree and a check that none of
+  the packages in `OMITTED_PACKAGE_ROOTS` can be imported; the marker's edition;
+  then three scenarios with a per-command expectation, none of which may print
+  a traceback or a missing-module error. Signed out, `auth status` and `status`
+  succeed, `whoami` answers `not_signed_in` and the desktop's server commands
+  end in a typed JSON error. With an unreachable server and a placeholder
+  token, `auth status` and `status` still succeed and the server commands end in
+  `transport_error`. `agnes query "select 1"`, `pull`, `snapshot list` and
+  `describe` answer `command_unavailable_in_app`. It then runs the launcher as
+  each absent architecture and requires the wrong-architecture explanation, and
+  proves nothing inside the bundle changed and the signature still verifies.
   `macos-desktop.yml` runs the whole packaging on every change under
   `clients/macos/` and to `pyproject.toml` or `uv.lock`, so a dependency that
   loses a macOS wheel is found on the pull request.
 
-Size, measured on a packaging run: the Apple Silicon zip is about 183 MB (547 MB
-unpacked), the Intel zip about 191 MB (565 MB unpacked) and the light zip about
-9 MB (33 MB unpacked), against one 365 MB zip (about 1.0 GB unpacked) before the
-split. Together the three zips add about 5% to the image, because the app shell
-is duplicated; a person downloads one of them. The page renders the sizes from
-the metadata. The runtime is dominated by `pyarrow`, DuckDB and NumPy and by the
-server packages the CLI wheel carries. The job timeout is 45 minutes.
+Size, measured on a packaging run: the Apple Silicon zip is about 102 MB (278 MB
+unpacked), the Intel zip about 103 MB (281 MB unpacked) and the light zip about
+9 MB (33 MB unpacked). Before the app edition left out `duckdb`, `pyarrow`,
+`numpy`, `pillow`, `anthropic` and `openai` they were 183 MB (547 MB unpacked),
+191 MB (565 MB unpacked) and 9 MB. A person downloads one of the three; the
+page renders the sizes from the metadata. What remains is mostly the server
+packages the CLI wheel carries (`app/web/static` is still included), CPython and
+the remaining dependencies. The job timeout is 45 minutes.
 
 Developer ID signing and notarization remain the operator's distribution step.
 They need hardened-runtime signing with only the entitlements the dependency

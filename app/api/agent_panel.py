@@ -3,7 +3,7 @@ from __future__ import annotations
 from typing import Any, Literal
 
 import duckdb
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 
 from app.agents_model import is_admin_manageable_system_agent, may_manage_agent
@@ -17,10 +17,20 @@ from src.repositories import RequiresPostgresBackend, chat_channel_repo, use_pg
 from src.request_memo import request_memo_scope
 from src.standing_instructions import settings as standing_settings
 
+DISABLED_CODE = "agent_panel_disabled"
+
+
+def require_agent_panel_enabled() -> None:
+    from app.switches import switch_value
+
+    if not bool(switch_value("agent_panel")):
+        raise HTTPException(status_code=404, detail={"code": DISABLED_CODE})
+
+
 router = APIRouter(
     prefix="/api/v1/agents",
     tags=["agents"],
-    dependencies=[Depends(require_agent_profiles_enabled)],
+    dependencies=[Depends(require_agent_profiles_enabled), Depends(require_agent_panel_enabled)],
 )
 
 PanelTab = Literal["about", "schedules", "instructions"]

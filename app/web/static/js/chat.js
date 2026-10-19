@@ -1948,7 +1948,7 @@ function _ensureThreadMoreMenu(header) {
           label: "Agent settings",
           run: () => _openAgentPanel(_currentMainConversation().row.agent_id, "/me/personal-agent"),
         },
-        !_currentMainConversation()?.row?.is_personal_agent && $("chat-thread-agent")?.dataset.agentPanel && {
+        _agentPanelEnabled() && !_currentMainConversation()?.row?.is_personal_agent && $("chat-thread-agent")?.dataset.agentPanel && {
           id: "agent-panel",
           label: "Agent panel",
           run: () => _openAgentPanel($("chat-thread-agent").dataset.agentPanel),
@@ -6554,6 +6554,10 @@ function _agentIdentityMeta(meta) {
 function _syncAgentPanelButton() {
   const btn = $("chat-agent-panel-open");
   if (!btn) return;
+  if (!_agentPanelEnabled()) {
+    btn.hidden = true;
+    return;
+  }
   const agentId = ($("chat-thread-title")?.dataset.agentPanel) || ($("chat-thread-agent")?.dataset.agentPanel) || "";
   btn.hidden = !agentId;
   if (agentId) btn.dataset.agentPanel = agentId;
@@ -6572,7 +6576,7 @@ function _syncTitleOpener() {
 }
 
 function _syncTitleOpenerNodes(badge, title) {
-  const agentId = badge.dataset.agentPanel || "";
+  const agentId = _agentPanelEnabled() ? badge.dataset.agentPanel || "" : "";
   const nameNode = badge.querySelector(".cloud-chat-thread-agent-name");
   const who = nameNode ? nameNode.textContent.trim() : "";
   const same = !!agentId && !!who && title.textContent.trim() === who;
@@ -6592,6 +6596,10 @@ function _syncTitleOpenerNodes(badge, title) {
 }
 
 const AGENT_PANEL_ISLAND = '[data-agnes-island="agent-panel"]';
+
+function _agentPanelEnabled() {
+  return !!document.querySelector('[data-agnes-island="agent-panel"]');
+}
 
 function _agentPanelReady() {
   return !!document.querySelector(AGENT_PANEL_ISLAND + "[data-ready]");
@@ -6635,7 +6643,10 @@ function _openAgentPanel(agentId, fallbackHref) {
 }
 
 function _paintAgentPanelOpener(badge, meta) {
-  const agentId = meta && meta.agent_id && !meta.agent_is_default && !meta.agent_deleted ? meta.agent_id : null;
+  const agentId =
+    _agentPanelEnabled() && meta && meta.agent_id && !meta.agent_is_default && !meta.agent_deleted
+      ? meta.agent_id
+      : null;
   if (agentId) {
     badge.dataset.agentPanel = agentId;
     badge.setAttribute("role", "button");

@@ -5901,6 +5901,16 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "API process and worker runs a release that carries it."
             ),
         },
+        "agent_panel_enabled": {
+            "kind": "bool",
+            "default": _flag_default("features", "agent_panel_enabled", False),
+            "hint": (
+                "Agent panel: the side panel that shows one agent, opened from the agent's name in a "
+                "conversation and from an agent's card on the agents page. Needs agent profiles. OFF by "
+                "default. OFF: no opener is shown, the panel is not loaded and "
+                "GET /api/v1/agents/{id}/panel answers 404 agent_panel_disabled. Read on every request."
+            ),
+        },
         "chat_channels_enabled": {
             "kind": "bool",
             "default": _flag_default("features", "chat_channels_enabled", False),
