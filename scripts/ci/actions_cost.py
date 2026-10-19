@@ -18,7 +18,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from scripts.rc.slack_message import escape, message
+from scripts.rc.slack_message import SECTION_LIMIT, escape, message
 from scripts.rc.slack_message import field as slack_field
 
 LINUX_RATES = {2: 0.006, 4: 0.012, 8: 0.022, 16: 0.042, 32: 0.082, 64: 0.162}
@@ -38,6 +38,7 @@ LATEST_REPORT_FILE = "report-latest.json"
 STORED_PREVIOUS_TOLERANCE = timedelta(days=1)
 RETRY_BACKOFF_SECONDS = 3
 TOP_JOBS = 10
+SLACK_SECTION_HEADROOM = 200
 WORKFLOW_NAME_LIMIT = 60
 CI_WORKFLOW_PATH = ".github/workflows/ci.yml"
 QUEUE_EVENT = "merge_group"
@@ -485,6 +486,17 @@ def money(value: float) -> str:
     return f"${value:,.0f}"
 
 
+def money_cents(value: float) -> str:
+    return f"${value:,.2f}"
+
+
+def rate_and_budget(report: dict[str, Any]) -> tuple[str, str]:
+    rate, budget = report["run_rate_usd"], report["budget_usd"]
+    if money(rate) == money(budget) and rate != budget:
+        return money_cents(rate), money_cents(budget)
+    return money(rate), money(budget)
+
+
 def top_table(table: dict[str, list[float]], limit: int) -> list[tuple[str, float, float]]:
     ranked = sorted(table.items(), key=lambda item: item[1][1], reverse=True)[:limit]
     return [(name, minutes, dollars) for name, (minutes, dollars) in ranked]
@@ -657,6 +669,20 @@ def test_level_text() -> str:
     return "skipped, the Keboola test-results tables are not configured (variables and secret from the CI test results upload)."
 
 
+def bounded(lines: list[str], more: str) -> str:
+    budget = SECTION_LIMIT - SLACK_SECTION_HEADROOM
+    kept: list[str] = []
+    used = 0
+    for line in lines:
+        if used + len(line) + 1 > budget:
+            break
+        kept.append(line)
+        used += len(line) + 1
+    if len(lines) > len(kept):
+        kept.append(f"• and {len(lines) - len(kept)} more {more}")
+    return "\n".join(kept)
+
+
 def slack_payload(
     report: dict[str, Any], *, green: str, red: str, max_drivers: int, withhold_details: bool = False
 ) -> dict[str, Any]:
@@ -666,15 +692,13 @@ def slack_payload(
     over = report["over_budget"]
     change = fmt_num(report["change_pct"], "%")
     verdict = "above" if over else "within"
+    rate_text, budget_text = rate_and_budget(report)
     headline = (
-        f"CI weekly: {money(report['dollars'])} in {days} days, run-rate {money(report['run_rate_usd'])} "
-        f"{verdict} the {money(report['budget_usd'])} budget"
+        f"CI weekly: {money(report['dollars'])} in {days} days, run-rate {rate_text} {verdict} the {budget_text} budget"
     )
     fields = [
         slack_field(f"Spend, {days} days", money(report["dollars"])),
-        slack_field(
-            "Monthly run-rate", f"{money(report['run_rate_usd'])} ({verdict} {money(report['budget_usd'])} budget)"
-        ),
+        slack_field("Monthly run-rate", f"{rate_text} ({verdict} {budget_text} budget)"),
         slack_field(
             f"Previous {days} days",
             f"{money(report['previous_dollars'])}, run-rate {money(report['previous_run_rate_usd'])}, change {change}",
@@ -703,6 +727,10 @@ def slack_payload(
         ]
     )
     sections = [slack_field("Top cost drivers", drivers), slack_field("Quality", quality_lines)]
+    if report["notes"]:
+        headline += " (figures incomplete)"
+        listed = [f"• {escape(note)}" for note in report["notes"]]
+        sections.append(slack_field("Incomplete figures", bounded(listed, "notes in the report artifact")))
     if report["sampled"]:
         sections.append(slack_field("Sampled", "yes: figures are extrapolated and carry sampling error."))
     else:
