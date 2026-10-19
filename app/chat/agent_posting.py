@@ -142,6 +142,7 @@ def post_to_agent_thread(
     key: str | None,
     conn,
     sources: list[str] | None = None,
+    final: bool = False,
 ) -> ThreadPostResult:
     from app.auth.access import can_access
     from app.resource_types import ResourceType
@@ -178,6 +179,11 @@ def post_to_agent_thread(
         raise _error(403, "chat_access_denied")
 
     producer_id = execution_identity(session_id)
+    task_result = _task_post(
+        producer_id, caller_user_id=caller_user_id, final=final, target=target, text=content, sources=sources
+    )
+    if task_result is not None:
+        return task_result
     repo = agent_conversation_repo()
     notify_run = unattended_run_id(producer_id) if notify_enabled() else None
     try:
@@ -220,6 +226,47 @@ def post_to_agent_thread(
         announce_post(caller_user_id, result)
         if notify_run is not None:
             kick_notify_sweep()
+    return result
+
+
+def _task_post(
+    producer_id: str, *, caller_user_id: str, final: bool, target: PostTarget, text: str, sources: list[str] | None
+) -> ThreadPostResult | None:
+    from src.agent_tasks.commands import TaskRefusal, deliver_result
+    from src.repositories import agent_tasks_repo
+
+    run_id = producer_id[len("run:") :] if producer_id.startswith("run:") else None
+    bound = bool(run_id) and agent_tasks_repo().task_for_run(run_id) is not None
+    if not bound and not final:
+        return None
+    if not bound:
+        raise _error(409, "post_final_requires_task")
+    if not final:
+        raise _error(409, "task_run_posts_result_only")
+    if target.topic_id is not None or target.new_topic_title is not None:
+        raise _error(422, "post_final_has_fixed_target")
+    if not any(" ".join(str(item).split()) for item in (sources or [])):
+        raise _error(422, "post_final_requires_sources")
+    try:
+        delivery = deliver_result(run_id=run_id, content=text)
+    except TaskRefusal as exc:
+        raise _error(exc.status, exc.code) from exc
+    from src.repositories import agent_conversation_repo
+
+    thread = agent_conversation_repo().get_thread(delivery.session_id)
+    if thread is None:
+        raise _error(409, "topic_not_found")
+    result = ThreadPostResult(
+        session_id=delivery.session_id,
+        message_id=delivery.message_id,
+        seq=delivery.seq,
+        replayed=delivery.replayed,
+        topic_created=False,
+        thread=thread,
+        title=delivery.title,
+    )
+    if not result.replayed:
+        announce_post(caller_user_id, result)
     return result
 
 

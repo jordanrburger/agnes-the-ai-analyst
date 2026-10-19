@@ -1594,16 +1594,18 @@ SWITCHES: tuple[Switch, ...] = (
         category="product",
         editable=True,
         description=(
-            "Autonomous agent: an agent that works without anyone typing to it. An agent's owner can pause an "
-            "agent (`POST /api/v1/agents/{agent_id}/pause`, `agnes agent pause <agent>`) and resume it: a "
-            "paused agent starts no schedule, run or chat turn, its queued runs never start and its running "
-            "runs are stopped. A message an unattended run (schedule or trigger) posts with "
+            "Autonomous agent: an agent that works without anyone typing to it. An agent's owner "
+            "can pause an agent (`POST /api/v1/agents/{agent_id}/pause`, `agnes agent pause <agent>`) and "
+            "resume it; a paused agent starts no schedule, run or chat turn, its queued runs never start and "
+            "its running runs are stopped. A message an unattended run (schedule or trigger) posts with "
             "`post_to_conversation` also sends its owner one Slack direct message per run and conversation "
             "that carries only the conversation title and a link, when Slack is set up and the person linked "
             "it; the message is kept in Agnes either way, a failed or impossible send leaves a note in the "
-            "conversation. Needs `agent_conversations`, `agent_topics` and `agent_job_durable_runs`. Off (the "
-            "default): pausing answers `409 autonomous_agent_disabled` and no Slack message is sent; a pause "
-            "that already exists stays in force and can be resumed. Postgres only. Turn on only once every "
+            "conversation. An unattended run can also keep one task per subject (`task_continue`, then "
+            "`post_to_conversation` with `final`), which a per-minute sweep starts and retries. Needs "
+            "`agent_conversations`, `agent_topics` and `agent_job_durable_runs`. Off (the "
+            "default): pausing answers `409 autonomous_agent_disabled`; a pause that already exists stays in "
+            "force and can be resumed; no Slack message is sent and no new task starts. Postgres only. Turn on only once every "
             "gateway, API process and worker runs a release that carries it."
         ),
     ),
@@ -1646,6 +1648,23 @@ SWITCHES: tuple[Switch, ...] = (
             "channels. Needs `agent_conversations`. Off: channel routes answer `404 chat_channels_disabled`, "
             "running channel turns are cancelled and nothing is deleted. Postgres only. Turn on only once every "
             "gateway, API process and worker runs a release that carries it."
+        ),
+    ),
+    Switch(
+        name="agent_panel",
+        config_keys=("features", "agent_panel_enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Agent panel: the side panel that shows one agent (its role, what it can reach, who owns it, "
+            "its schedules and your standing instructions), opened from the agent's name in a conversation "
+            "and from the menu of an agent's card on the agents page, plus `GET /api/v1/agents/{agent_id}/panel`. "
+            "Needs `agent_profiles`. Off by default. Off: no panel opener is shown anywhere, the panel is "
+            "not loaded and the route answers `404 agent_panel_disabled`. Read on every request."
         ),
     ),
     Switch(

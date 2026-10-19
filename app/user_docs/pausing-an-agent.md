@@ -36,4 +36,4 @@ agnes agent resume <agent>
 
 ## If your administrator turns the feature off
 
-Pausing is available while the **Let owners pause an agent** setting is on in the server configuration. Turning it off stops people from pausing, but a pause that already exists stays in force until it is resumed, and resuming keeps working.
+Pausing is available while the **Let agents work on their own** setting is on in the server configuration. Turning it off stops people from pausing, but a pause that already exists stays in force until it is resumed, and resuming keeps working.

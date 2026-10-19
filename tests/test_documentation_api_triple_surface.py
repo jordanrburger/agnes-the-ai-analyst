@@ -939,6 +939,17 @@ _AGENT_PAUSE_REASON = (
     "so an agent tool that could set or lift it would defeat it, and the routes refuse every sandbox and agent "
     "credential"
 )
+_AGENT_TASK_OWNER_REASON = (
+    "an agent's tasks as the owner manages them (list/cancel/retry). The CLI reaches them through "
+    "`agnes agent task list|cancel|retry`. No MCP analogue by design: an agent tool that could cancel or retry "
+    "its own tasks would defeat the owner's control over them, and the routes refuse every sandbox and agent "
+    "credential"
+)
+_AGENT_TASK_SESSION_REASON = (
+    "the running agent's own task tools (`task_continue`, `agent_task_list`) - a sandbox-internal RPC "
+    "reachable only by a live unattended run's own session-scoped credential, so it has no CLI verb; the "
+    "person and agent come from the session, never from the request"
+)
 _AGENT_TOPIC_REASON = (
     "agent topics — a person's own topics with an agent (list/create/rename/"
     "close/reopen/mark-read). The CLI reaches them through `agnes chat topics` "
@@ -2693,6 +2704,11 @@ _EXEMPT: dict[str, str] = {
     "/api/v1/agents/{agent_id}/threads": _AGENT_TOPIC_REASON,
     "/api/v1/agents/{agent_id}/pause": _AGENT_PAUSE_REASON,
     "/api/v1/agents/{agent_id}/resume": _AGENT_PAUSE_REASON,
+    "/api/v1/agents/{agent_id}/tasks": _AGENT_TASK_OWNER_REASON,
+    "/api/v1/agent-tasks/{task_id}/cancel": _AGENT_TASK_OWNER_REASON,
+    "/api/v1/agent-tasks/{task_id}/retry": _AGENT_TASK_OWNER_REASON,
+    "/api/v1/agent-tasks/continue": _AGENT_TASK_SESSION_REASON,
+    "/api/v1/agent-tasks": _AGENT_TASK_SESSION_REASON,
     "/api/v1/agents/{agent_id}/topics": _AGENT_TOPIC_REASON,
     "/api/v1/agent-threads/{session_id}": _AGENT_TOPIC_REASON,
     "/api/v1/agent-threads/{session_id}/read": _AGENT_TOPIC_REASON,

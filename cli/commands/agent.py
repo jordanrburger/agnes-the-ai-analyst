@@ -96,6 +96,10 @@ from cli.commands.agent_instructions import instructions_app  # noqa: E402
 
 agent_app.add_typer(instructions_app, name="instructions")
 
+from cli.commands.agent_task import task_app  # noqa: E402
+
+agent_app.add_typer(task_app, name="task")
+
 credential_app = typer.Typer(help="Manage the credentials an agent holds in its own right (owner-facing)")
 agent_app.add_typer(credential_app, name="credential")
 

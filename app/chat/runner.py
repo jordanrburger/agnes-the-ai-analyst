@@ -298,6 +298,7 @@ _READ_ONLY_FOUNDATION_MCP_TOOLS = frozenset(
         "agent_run_get",
         "agent_run_transcript",
         "agent_runs",
+        "agent_task_list",
         "agent_schedules",
         "agent_session_file_download",
         "agent_session_files",
@@ -550,7 +551,7 @@ def _mandate_authorized_tool(tool_name: str) -> bool:
 _POSTING_TOOLS = frozenset(
     f"mcp__{server}__{tool}"
     for server in (_AGNES_MCP_SERVER_NAME, _FOUNDATION_MCP_SERVER_NAME)
-    for tool in ("post_to_conversation", "remember_standing_instruction")
+    for tool in ("post_to_conversation", "task_continue", "agent_task_list", "remember_standing_instruction")
 )
 
 

@@ -948,7 +948,7 @@ One of several lasting conversations a person keeps with one agent next to their
 _Avoid_: Thread on its own (a Channel Thread is the lasting conversation inside a Chat Channel), subject, case, folder, session (a session is one chat's runtime), topic on its own (what a conversation is about, and a session-analysis cluster)
 
 **Agent Panel**:
-The side panel that shows one agent: its role and description, what it can reach and who owns it, and for its owner links on to the agent builder and their team channels with it. It opens from the agent's name in a conversation and from an agent's card on the agents page, with or without a conversation, and what it shows depends on who is looking: the owner, someone the agent is shared with, or an admin inspecting it. Someone who only belongs to a Chat Channel with the agent gets no panel.
+The side panel that shows one agent: its role and description, what it can reach and who owns it, and for its owner links on to the agent builder and their team channels with it. It opens from the agent's name in a conversation and from an agent's card on the agents page, with or without a conversation, and what it shows depends on who is looking: the owner, someone the agent is shared with, or an admin inspecting it. Someone who only belongs to a Chat Channel with the agent gets no panel. Exists only where the agent panel is turned on.
 _Avoid_: Agent details, agent drawer, agent profile (that is the agent's definition the owner edits in the builder), inspector
 
 **Autonomous Agent**:
@@ -962,6 +962,10 @@ _Avoid_: Routine, job (a job is one unit of background work), cron (that is one 
 **Pause (agent)**:
 The owner's brake on one agent (an admin may use it only on the system agents an admin manages). While an agent is paused it starts no schedule, run or chat turn, a queued run never starts and a running run is stopped, and its sandboxes can no longer call the model. It is lifted by resuming: a schedule that came due while paused then fires once, and the runs the pause stopped stay stopped. A pause is kept even if the feature is later turned off, and a person's default agent cannot be paused. Exists only where the autonomous agent switch is on; the interface and CLI say "pause" and "resume".
 _Avoid_: Disable, stop (a run is stopped by a pause), suspend, deactivate (that is a person's account), draft (an agent still being written, which Agnes does not run unattended)
+
+**Agent Task**:
+The work one agent does for one subject, a customer, a case or a ticket, which it names with a stable id from the data. A task belongs to the agent's owner and has one Agent Topic for its results; the agent's next run for the same subject continues it and reopens the topic if it was marked done. It is queued, running, done, failed or cancelled, and only one task of an agent runs at a time. A run that does not deliver after a confirmed outcome is tried again a limited number of times; a run whose outcome is unknown is not tried again, the task fails and the owner decides. Delivering the result, with its sources, ends the task; cancelling it, or marking its topic done, stops it. Exists only where the autonomous agent switch is on.
+_Avoid_: Job (a job is one unit of background work), run (a run is one execution of an agent, and a task has several), ticket, case (those are what a task can be about), to-do
 
 **Chat Channel**:
 A conversation space that belongs to a team rather than to one person: its members, one shared agent, a fixed Channel Scope and its Channel Threads. The agent answers only when a member who may run it @mentions it, uses only data every member may read, and never data that differs per person; its answer appears once it is finished and has been checked against the current members. Exists only where Chat Channels are turned on.

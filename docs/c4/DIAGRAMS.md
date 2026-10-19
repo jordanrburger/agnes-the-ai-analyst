@@ -2602,7 +2602,7 @@ flowchart LR
   e_wkProductJobs -->|"Retries undelivered support reports and comments [in-process]"| e_apiNotify
   e_wkProductJobs -->|"Voice-call summary [in-process]"| e_wkLlmClient
   e_wkProductJobs -->|"Reconciles purchased access [in-process]"| e_apiWalletAccess
-  e_wkProductJobs -->|"agent_job_protocol, agent_runs, the agent notify outbox, wallet and voice call…"| e_appState
+  e_wkProductJobs -->|"agent_job_protocol, agent_runs, the agent notify outbox, agent tasks, wallet…"| e_appState
   e_wkProductJobs -->|"Reconciles purchases against the chain [JSON-RPC over HTTPS]"| e_evmChain
   e_wkProductJobs -->|"Refreshes the x402 discovery catalog [HTTPS]"| e_x402Network
   e_wkProductJobs -->|"Wallet reconcile, purchased-access notices and the x402 catalog sync…"| e_apiWalletPayments

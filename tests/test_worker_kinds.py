@@ -113,6 +113,7 @@ class TestRegisterAllKinds:
         "personal-agent-wake",
         "personal-agent-sweep",
         "agent-notify-sweep",
+        "agent-task-sweep",
         "personal-agent-digest",
         "personal-agent-deliver",
         "artifacts-expiry-reminders",

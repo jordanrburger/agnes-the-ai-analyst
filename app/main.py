@@ -679,6 +679,7 @@ from app.api.agent_pause import router as agent_pause_router
 from app.api.agent_runtime import router as agent_runtime_router
 from app.api.agent_schedules import router as agent_schedules_router
 from app.api.agent_sessions import router as agent_sessions_router
+from app.api.agent_tasks import router as agent_tasks_router
 from app.api.agent_templates import router as agent_templates_router
 from app.api.agent_tool_approvals import router as agent_tool_approvals_router
 from app.api.agent_topics import router as agent_topics_router
@@ -3760,6 +3761,7 @@ def create_app() -> FastAPI:
     app.include_router(agent_conversations_router)
     app.include_router(agent_panel_router)
     app.include_router(agent_pause_router)
+    app.include_router(agent_tasks_router)
     app.include_router(agent_topics_router)
     app.include_router(chat_channels_router)
     app.include_router(chat_channels_agent_router)

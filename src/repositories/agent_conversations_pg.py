@@ -520,6 +520,49 @@ class AgentConversationPgRepository:
                 limit=limit,
             )
 
+    def acquire_topic_on(
+        self,
+        conn: Connection,
+        *,
+        existing_topic_id: str | None,
+        session_id: str,
+        main_session_id: str,
+        user_email: str,
+        agent_id: str,
+        title: str,
+        limit: int,
+    ) -> ChatSession:
+        self._lock_pair(conn, user_email, agent_id)
+        if existing_topic_id:
+            topic = self._fetch_session(conn, existing_topic_id, lock=True)
+            if (
+                topic is not None
+                and topic.agent_thread == TOPIC_THREAD
+                and topic.user_email == user_email
+                and topic.agent_id == agent_id
+            ):
+                if topic.thread_closed_at is None:
+                    return topic
+                if self._count_open_topics(conn, user_email, agent_id, exclude=topic.id) >= limit:
+                    raise TopicLimitReached(limit)
+                conn.execute(
+                    sa.text("UPDATE chat_sessions SET thread_closed_at = NULL, archived = FALSE WHERE id = :id"),
+                    {"id": topic.id},
+                )
+                reopened = self._fetch_session(conn, topic.id)
+                assert reopened is not None
+                return reopened
+        return self._create_topic_on(
+            conn,
+            session_id=session_id,
+            main_session_id=main_session_id,
+            user_email=user_email,
+            agent_id=agent_id,
+            title=title,
+            created_by="agent",
+            limit=limit,
+        )
+
     def rename_topic(self, session_id: str, title: str) -> ChatSession | None:
         with self._engine.begin() as conn:
             conn.execute(
@@ -548,10 +591,14 @@ class AgentConversationPgRepository:
             if closed is True and topic.thread_closed_at is None:
                 if turn_in_flight():
                     raise TurnRunning(session_id)
+                closed_at = datetime.now(UTC)
                 conn.execute(
                     sa.text("UPDATE chat_sessions SET thread_closed_at = :now WHERE id = :id"),
-                    {"now": datetime.now(UTC), "id": session_id},
+                    {"now": closed_at, "id": session_id},
                 )
+                from src.repositories.agent_tasks_pg import TASK_CANCELLER, cancel_open_for_topic_on
+
+                cancel_open_for_topic_on(conn, session_id, by=TASK_CANCELLER, now=closed_at)
             elif closed is False and topic.thread_closed_at is not None:
                 if self._count_open_topics(conn, topic.user_email, topic.agent_id, exclude=session_id) >= limit:
                     raise TopicLimitReached(limit)

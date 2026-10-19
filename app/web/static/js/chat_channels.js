@@ -403,6 +403,10 @@
     setText(banner, text);
   }
 
+  function agentPanelOn() {
+    return !!document.querySelector('[data-agnes-island="agent-panel"]');
+  }
+
   function openAgentPanel(agentId) {
     const send = () => document.dispatchEvent(new CustomEvent("agnes:agent-panel-open", { detail: { agentId } }));
     const ready = () => !!document.querySelector('[data-agnes-island="agent-panel"][data-ready]');
@@ -426,7 +430,7 @@
       return;
     }
     node.appendChild(document.createTextNode("Channel with "));
-    if (S.panelAllowed && S.panelAgentId === channel.agent_id) {
+    if (agentPanelOn() && S.panelAllowed && S.panelAgentId === channel.agent_id) {
       const button = document.createElement("button");
       button.type = "button";
       button.className = "cc-agent-link";
@@ -444,7 +448,7 @@
 
   async function probeAgentPanel(tok) {
     const agentId = S.channel && S.channel.agent_id;
-    if (!agentId) return;
+    if (!agentId || !agentPanelOn()) return;
     let allowed = false;
     try {
       await api("GET", `/api/v1/agents/${enc(agentId)}/panel`);
