@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from src.corporate_memory.open_questions import ParaphraseCandidate, group_questions
+from src.corporate_memory.open_questions import ParaphraseCandidate, group_questions, suggest_merges
 
 
 def _keys(groups):
@@ -18,3 +18,25 @@ def test_pinned_groups_hold_a_later_paraphrase_never_merge_and_a_split_question_
     ]
     assert _keys(group_questions(candidates)) == [["a", "c", "e"], ["b"], ["d"], ["f"]]
     assert _keys(group_questions(reversed(candidates))) == [["a", "c", "e"], ["b"], ["d"], ["f"]]
+
+
+def test_lexical_suggestions_cluster_paraphrase_families_and_leave_unrelated_questions_alone():
+    asked = {
+        "u1": ["Should shadow rows be included in the utilization metric?"],
+        "u2": ["Does official utilization exclude shadow and trainee rows?"],
+        "u3": ["Are trainee hours excluded from utilization?"],
+        "u4": ["Do trainee hours count toward utilization?"],
+        "u5": ["Is shadow time part of the utilization figure?"],
+        "r1": ["Which revenue measure is the official definition?"],
+        "r2": ["Is recognised revenue the official revenue measure?"],
+        "r3": ["Should the revenue definition use booked or recognised revenue?"],
+        "w1": ["Do verbal wins count as contracted value?"],
+        "w2": ["Is a verbal win part of contracted value before signature?"],
+        "x1": ["What does At risk mean on the pipeline report?"],
+        "x2": ["Who approves travel above the policy limit?"],
+    }
+    suggested = suggest_merges(asked)
+    assert suggested["u1"] == ["u2", "u3", "u4"]
+    assert suggested["r1"] == ["r2", "r3"]
+    assert suggested["w1"] == ["w2"]
+    assert {"u5", "x1", "x2"}.isdisjoint(suggested)

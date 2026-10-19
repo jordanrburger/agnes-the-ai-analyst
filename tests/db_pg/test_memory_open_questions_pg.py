@@ -340,3 +340,20 @@ def test_a_group_carries_its_owning_domain(open_world):
         set_open_question_domain(question.question_id, domain_id="md_missing", actor_id="admin1")
     assert unknown.value.code == "unknown_domain"
     assert set_open_question_domain(question.question_id, domain_id=None, actor_id="admin1").domain_id is None
+
+
+def test_without_topics_similar_questions_are_suggested_never_merged_and_topics_win_when_present(open_world):
+    from src.corporate_memory.open_questions import list_open_questions
+
+    _signal(open_world, "Are trainee hours excluded from utilization?", "u1", "c1", 30)
+    _signal(open_world, "Do trainee hours count toward utilization?", "u2", "c2", 20)
+    _signal(open_world, "Which revenue measure is the official definition?", "u3", "c3", 10)
+    questions = {q.subject: q for q in list_open_questions(include_decided=False, limit=50)}
+    assert len(questions) == 3
+    excluded = questions["Are trainee hours excluded from utilization?"]
+    toward = questions["Do trainee hours count toward utilization?"]
+    assert excluded.suggested == [(toward.question_id, toward.subject)]
+    assert questions["Which revenue measure is the official definition?"].suggested == []
+
+    _topic_world({1: ["c1", "c3"], 2: ["c2"]})
+    assert all(q.suggested == [] for q in list_open_questions(include_decided=False, limit=50))

@@ -6,7 +6,8 @@
   every wording in it, and a later wording joins the closed question instead of opening a new row,
   unless someone asks it after the answer. Admins can split a wrongly grouped wording out, select several
   rows and merge them into one question, and set the group's domain, which a decision request filed from
-  it starts with. New endpoints `POST /api/memory/open-questions/merge`,
+  it starts with. Where no Conversation Topics exist to group by, questions worded alike are
+  suggested for merging (marked "similar", merged with one click, never automatically). New endpoints `POST /api/memory/open-questions/merge`,
   `PUT`/`DELETE /api/memory/open-questions/{question_id}/split` and
   `PUT /api/memory/open-questions/{question_id}/domain`, and CLI `agnes admin memory questions merge`,
   `split` and `domain`.

@@ -8328,7 +8328,8 @@ them, or because a closed group keeps the questions it closed. The response is
 `{questions: [{question_id, subject, status, reopened, signals,
 distinct_users, conversations, versions, topics, paraphrases, variants,
 group_id, split, domain, first_seen_at, last_seen_at, samples, decided_by,
-decided_at, answer_signal_id, note, decision_id, decision_title}]}`.
+decided_at, answer_signal_id, note, decision_id, decision_title,
+suggested_merges}]}`.
 `question_id` and `subject` are the most-asked variant's; `signals`,
 `distinct_users` and `conversations` count the whole group, each person and
 conversation once. `variants` lists every question in the group as
@@ -8339,7 +8340,14 @@ merged (`null` while it is only grouped by Topic and wording); `split` is
 `true` on a question an admin split out. `domain` is the group's owning domain
 as `{domain_id, name, owners: [{user_id, name}]}` (`owners` are the people
 with decision rights on it, empty when nobody has them yet, so admins decide),
-or `null`. History carries across signals prompt versions: each conversation
+or `null`. `suggested_merges` lists `{question_id, subject}` of other open
+groups worded alike, only between open groups none of whose conversations has
+a Conversation Topic (with Topics, the grouping above decides): two wordings
+are alike when they share at least two content words and those make up at
+least 60% of the shorter one's content words, after common question words are
+dropped and simple plural and tense endings stripped; suggestions chain, so
+one row may name several. Nothing is merged until an admin merges it; empty
+otherwise. History carries across signals prompt versions: each conversation
 counts with the signals of the newest prompt version that captured it, and
 `versions` maps a prompt version to the signals it contributes. `topics` lists
 `{topic_id, topic_name, conversations}` for the Conversation Topics the

@@ -24,6 +24,7 @@ export interface QuestionPanelHandlers {
   split: (variant: OpenQuestionVariant) => void
   unsplit: (variant: OpenQuestionVariant) => void
   setDomain: (question: OpenQuestion, domainId: string | null) => void
+  merge: (questionIds: string[]) => void
   close: () => void
 }
 
@@ -129,6 +130,56 @@ function VariantRow({
   )
 }
 
+function SimilarQuestions({
+  question,
+  handlers,
+}: {
+  question: OpenQuestion
+  handlers: QuestionPanelHandlers
+}) {
+  const similar = question.suggested_merges
+  if (question.status !== 'open' || similar.length === 0) return null
+  return (
+    <SidePanelSection
+      title="Similar questions"
+      description="Asked in similar words, so they may be the same question. Nothing is merged until you merge it."
+      end={
+        <Button
+          type="button"
+          variant="secondary"
+          size="small"
+          onClick={() =>
+            handlers.merge([question.question_id, ...similar.map((other) => other.question_id)])
+          }
+        >
+          {similar.length === 1 ? 'Merge' : `Merge all ${similar.length + 1}`}
+        </Button>
+      }
+    >
+      {similar.map((other) => (
+        <ListRow
+          key={other.question_id}
+          interactive={false}
+          clamp={20}
+          title={other.subject}
+          action={
+            similar.length > 1 ? (
+              <Button
+                type="button"
+                variant="secondary"
+                size="small"
+                onClick={() => handlers.merge([question.question_id, other.question_id])}
+              >
+                Merge
+              </Button>
+            ) : undefined
+          }
+        />
+      ))}
+    </SidePanelSection>
+  )
+}
+
 function bar(
   question: OpenQuestion,
   decisionsOn: boolean,
@@ -185,6 +236,7 @@ export function questionAside(
     content: question ? (
       <>
         <FactList layout="properties" facts={facts(question, domains, handlers)} />
+        <SimilarQuestions question={question} handlers={handlers} />
         <SidePanelSection
           title="Wordings"
           description={

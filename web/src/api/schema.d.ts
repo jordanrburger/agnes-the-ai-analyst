@@ -22671,8 +22671,10 @@ export interface paths {
          *     are the most-asked variant's. Answering, dismissing or deciding a group closes every question in it, and a
          *     later paraphrase joins the closed group. A closed group is open again (`reopened`) when a conversation no
          *     decision considered asks one of its questions after the decision. `domain` is the group's owning domain with
-         *     the people who hold decision rights on it. Pass `include_decided=true` to list answered, dismissed and decided
-         *     groups too. A decided group names the company decision that answered it (`decision_id`, `decision_title`).
+         *     the people who hold decision rights on it. On an open group none of whose conversations has a Conversation
+         *     Topic, `suggested_merges` names the other such open groups worded alike (sharing at least two content words
+         *     and 60% of the shorter wording's), for an admin to merge; nothing is merged until they do. Pass
+         *     `include_decided=true` to list answered, dismissed and decided groups too. A decided group names the company decision that answered it (`decision_id`, `decision_title`).
          *     Admin only.
          */
         get: operations["list_memory_open_questions_api_memory_open_questions_get"];
@@ -52230,6 +52232,8 @@ export interface components {
             status: "open" | "answered" | "dismissed" | "decided";
             /** Subject */
             subject: string;
+            /** Suggested Merges */
+            suggested_merges: components["schemas"]["OpenQuestionSuggestionOut"][];
             /** Topics */
             topics: components["schemas"]["OpenQuestionTopicOut"][];
             /** Variants */
@@ -52254,6 +52258,13 @@ export interface components {
             source: string;
             /** Thread Id */
             thread_id: string;
+        };
+        /** OpenQuestionSuggestionOut */
+        OpenQuestionSuggestionOut: {
+            /** Question Id */
+            question_id: string;
+            /** Subject */
+            subject: string;
         };
         /** OpenQuestionTopicOut */
         OpenQuestionTopicOut: {

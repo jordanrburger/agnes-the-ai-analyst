@@ -28,6 +28,7 @@ const QUESTION = {
   group_id: null,
   split: false,
   domain: null,
+  suggested_merges: [],
   variants: [
     {
       question_id: 'q1',

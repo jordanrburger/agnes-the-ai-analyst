@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+import re
 from collections import Counter
 from collections.abc import Iterable
 from dataclasses import dataclass, field
@@ -18,6 +19,64 @@ from src.session_analysis.record import SIGNALS_PROMPT_VERSION
 
 QUESTION_OPEN = "open"
 PARAPHRASE_SCORE = 0.5
+SUGGESTION_SCORE = 0.6
+SUGGESTION_SHARED_WORDS = 2
+_SUGGESTION_WORD = re.compile(r"[a-z0-9]{3,}")
+_SUGGESTION_STOP = frozenset(
+    {
+        "the",
+        "and",
+        "for",
+        "are",
+        "with",
+        "that",
+        "this",
+        "from",
+        "any",
+        "all",
+        "not",
+        "has",
+        "have",
+        "its",
+        "was",
+        "were",
+        "into",
+        "than",
+        "then",
+        "when",
+        "which",
+        "who",
+        "per",
+        "our",
+        "their",
+        "does",
+        "did",
+        "should",
+        "would",
+        "could",
+        "can",
+        "will",
+        "what",
+        "how",
+        "why",
+        "where",
+        "there",
+        "these",
+        "those",
+        "they",
+        "them",
+        "been",
+        "being",
+        "about",
+        "count",
+        "counts",
+        "counted",
+        "toward",
+        "towards",
+        "official",
+        "officially",
+    }
+)
 DETAIL_CONVERSATIONS = 200
 SAMPLES = 3
 
@@ -68,6 +127,8 @@ class OpenQuestion:
     split: bool = False
     domain_id: str | None = None
     threads: list[str] = field(default_factory=list)
+    has_topic: bool = False
+    suggested: list[tuple[str, str]] = field(default_factory=list)
 
     @property
     def member_keys(self) -> list[str]:
@@ -132,6 +193,49 @@ def group_questions(candidates: Iterable[ParaphraseCandidate]) -> list[list[Para
     for c in members:
         groups.setdefault(find(c.question_key), []).append(c)
     return list(groups.values())
+
+
+def _stem(word: str) -> str:
+    for suffix in ("ing", "ed", "es", "s"):
+        if word.endswith(suffix) and len(word) - len(suffix) >= 4:
+            return word[: -len(suffix)]
+    return word
+
+
+def suggestion_words(text: str) -> frozenset[str]:
+    return frozenset(_stem(w) for w in _SUGGESTION_WORD.findall(text.lower()) if w not in _SUGGESTION_STOP)
+
+
+def suggestion_score(a: str, b: str) -> float:
+    left, right = suggestion_words(a), suggestion_words(b)
+    shared = len(left & right)
+    if shared < SUGGESTION_SHARED_WORDS:
+        return 0.0
+    return shared / min(len(left), len(right))
+
+
+def suggest_merges(groups: dict[str, list[str]]) -> dict[str, list[str]]:
+    ids = sorted(groups)
+    parent = {group_id: group_id for group_id in ids}
+
+    def find(group_id: str) -> str:
+        while parent[group_id] != group_id:
+            parent[group_id] = parent[parent[group_id]]
+            group_id = parent[group_id]
+        return group_id
+
+    for i, left in enumerate(ids):
+        for right in ids[i + 1 :]:
+            if any(suggestion_score(a, b) >= SUGGESTION_SCORE for a in groups[left] for b in groups[right]):
+                parent[max(find(left), find(right))] = min(find(left), find(right))
+    clusters: dict[str, list[str]] = {}
+    for group_id in ids:
+        clusters.setdefault(find(group_id), []).append(group_id)
+    return {
+        group_id: [other for other in clusters[find(group_id)] if other != group_id]
+        for group_id in ids
+        if len(clusters[find(group_id)]) > 1
+    }
 
 
 def group_closure(
@@ -279,7 +383,21 @@ def _all_groups() -> list[OpenQuestion]:
     groups.sort(
         key=lambda g: (-g.distinct_users, -(g.last_seen_at.timestamp() if g.last_seen_at else 0), g.question_id)
     )
+    for group in groups:
+        group.has_topic = any(key in dominant for key in group.member_keys)
+    _attach_suggestions(groups)
     return groups
+
+
+def _attach_suggestions(groups: list[OpenQuestion]) -> None:
+    eligible = {
+        g.question_id: g
+        for g in groups
+        if g.status == QUESTION_OPEN and not g.has_topic and not any(v.split for v in g.variants)
+    }
+    suggested = suggest_merges({qid: [v.subject for v in g.variants] for qid, g in eligible.items()})
+    for question_id, others in suggested.items():
+        eligible[question_id].suggested = [(other, eligible[other].subject) for other in others]
 
 
 def list_open_questions(*, include_decided: bool, limit: int) -> list[OpenQuestion]:

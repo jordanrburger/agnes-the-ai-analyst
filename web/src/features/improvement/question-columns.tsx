@@ -31,6 +31,11 @@ export const QUESTION_COLUMNS: Column<OpenQuestion>[] = [
             {row.variants.length} wordings
           </Badge>
         )}{' '}
+        {row.suggested_merges.length > 0 && (
+          <Badge variant="pill" color="blue-inverse">
+            {row.suggested_merges.length} similar
+          </Badge>
+        )}{' '}
         {row.reopened && (
           <Badge variant="pill" color="orange-inverse" title="Asked again after it was decided">
             Reopened

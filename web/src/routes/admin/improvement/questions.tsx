@@ -244,6 +244,7 @@ function QuestionsRoute() {
           split: (variant) => split.mutate(variant),
           unsplit: (variant) => unsplit.mutate(variant),
           setDomain: (q, domainId) => setDomain.mutate({ id: q.question_id, domainId }),
+          merge: (ids) => merge.mutate(ids),
           close: () => openQuestion(undefined),
         },
       )}

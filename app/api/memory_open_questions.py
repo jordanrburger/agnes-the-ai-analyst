@@ -50,6 +50,11 @@ class OpenQuestionVariantOut(BaseModel):
     split: bool
 
 
+class OpenQuestionSuggestionOut(BaseModel):
+    question_id: str
+    subject: str
+
+
 class OpenQuestionOwnerOut(BaseModel):
     user_id: str
     name: str
@@ -85,6 +90,7 @@ class OpenQuestionOut(BaseModel):
     group_id: str | None
     split: bool
     domain: OpenQuestionDomainOut | None
+    suggested_merges: list[OpenQuestionSuggestionOut]
 
 
 class OpenQuestionListResponse(BaseModel):
@@ -198,6 +204,10 @@ def _out(
         group_id=question.group_id,
         split=question.split,
         domain=domains.get(question.domain_id) if question.domain_id else None,
+        suggested_merges=[
+            OpenQuestionSuggestionOut(question_id=question_id, subject=subject)
+            for question_id, subject in question.suggested
+        ],
     )
 
 
@@ -232,8 +242,10 @@ def list_memory_open_questions(
     are the most-asked variant's. Answering, dismissing or deciding a group closes every question in it, and a
     later paraphrase joins the closed group. A closed group is open again (`reopened`) when a conversation no
     decision considered asks one of its questions after the decision. `domain` is the group's owning domain with
-    the people who hold decision rights on it. Pass `include_decided=true` to list answered, dismissed and decided
-    groups too. A decided group names the company decision that answered it (`decision_id`, `decision_title`).
+    the people who hold decision rights on it. On an open group none of whose conversations has a Conversation
+    Topic, `suggested_merges` names the other such open groups worded alike (sharing at least two content words
+    and 60% of the shorter wording's), for an admin to merge; nothing is merged until they do. Pass
+    `include_decided=true` to list answered, dismissed and decided groups too. A decided group names the company decision that answered it (`decision_id`, `decision_title`).
     Admin only.
     """
     try:
