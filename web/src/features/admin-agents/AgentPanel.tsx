@@ -214,7 +214,9 @@ function eventSentence(e: AgentShareEvent, ownerName: string): string {
     case 'declined':
       return `${actor} declined sharing with ${group}`
     case 'withdrawn':
-      return `${actor} withdrew the request for ${group}`
+      return e.via === 'covered_by_everyone'
+        ? `The request for ${group} closed because Everyone already has access`
+        : `${actor} withdrew the request for ${group}`
     case 'removed':
       return e.actor ? `${e.actor} removed ${group}` : `${group} was removed`
   }
@@ -224,7 +226,11 @@ function HistoryItem({ event, ownerName }: { event: AgentShareEvent; ownerName: 
   const via = viaText(event.via)
   // Only a reason somebody typed is a quote; a system note for an Access-page
   // change is metadata.
-  const quote = event.note && event.via !== 'access_page' && event.via !== 'group_deleted'
+  const quote =
+    event.note &&
+    event.via !== 'access_page' &&
+    event.via !== 'group_deleted' &&
+    event.via !== 'covered_by_everyone'
   return (
     <li className="tw:flex tw:flex-col tw:gap-1 tw:border-l tw:border-border tw:pl-3">
       <span>
