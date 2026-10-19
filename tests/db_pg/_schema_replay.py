@@ -95,6 +95,10 @@ _FINGERPRINT_SQL = sa.text(
 )
 
 
+def url_string(engine: sa.Engine) -> str:
+    return engine.url.render_as_string(hide_password=False)
+
+
 def _pg_dump_bin() -> str:
     import pixeltable_pgserver
 
@@ -303,7 +307,7 @@ def _head_config(engine: sa.Engine):
 
     cfg = Config(str(REPO_ROOT / "alembic.ini"))
     cfg.set_main_option("script_location", str(REPO_ROOT / "migrations"))
-    cfg.attributes["sqlalchemy.url"] = str(engine.url)
+    cfg.attributes["sqlalchemy.url"] = url_string(engine)
     return cfg
 
 
