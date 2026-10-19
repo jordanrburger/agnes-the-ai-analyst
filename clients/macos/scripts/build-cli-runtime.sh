@@ -7,6 +7,9 @@ repo_dir="$(cd "$client_dir/../.." && pwd)"
 pin_file="$client_dir/cli-runtime.json"
 cache_dir="$client_dir/.build/cli-runtime-cache"
 
+excluded_distributions=(duckdb pyarrow numpy pillow anthropic openai)
+root_distribution="agnes-the-ai-analyst"
+
 out_dir=""
 app_version=""
 build_id=""
@@ -48,6 +51,13 @@ else:
 ' "$pin_file" "$@"
 }
 
+pinned_uv="$(pin uv_version)"
+actual_uv="$(uv --version | cut -d' ' -f2)"
+if [[ "$actual_uv" != "$pinned_uv" ]]; then
+  echo "error: uv $actual_uv is installed but $pin_file pins uv $pinned_uv" >&2
+  exit 1
+fi
+
 release="$(pin python_build_standalone_release)"
 python_version="$(pin python_version)"
 python_minor="${python_version%.*}"
@@ -62,7 +72,11 @@ restore_pyproject() {
 trap restore_pyproject EXIT
 
 requirements="$work_dir/requirements.txt"
-(cd "$repo_dir" && uv export --frozen --no-dev --no-emit-project --format requirements-txt --output-file "$requirements")
+prune_args=()
+for distribution in $excluded_distributions; do
+  prune_args+=(--prune "$distribution")
+done
+(cd "$repo_dir" && uv export --quiet --locked --no-default-groups --no-emit-project --format requirements-txt "${prune_args[@]}" --output-file "$requirements")
 if ! grep -q -- '--hash=sha256:' "$requirements"; then
   echo "error: the exported requirements carry no hashes" >&2
   exit 1
@@ -168,12 +182,16 @@ for arch in arm64 x86_64; do
 import json, sys
 path, app_version, build_id, arch = sys.argv[1:]
 with open(path, "w", encoding="utf-8") as handle:
-    json.dump({"app_version": app_version, "build_id": build_id, "arch": arch}, handle, indent=2)
+    json.dump({"app_version": app_version, "build_id": build_id, "arch": arch, "edition": "app"}, handle, indent=2)
     handle.write("\n")
 PY
 done
 
 native_python="$out_dir/$native_arch/bin/python3"
+for arch in arm64 x86_64; do
+  "$native_python" -I -B "$script_dir/check_closure.py" \
+    "$out_dir/$arch/lib/python$python_minor/site-packages" "$arch" "$python_version" "$root_distribution" "${excluded_distributions[@]}"
+done
 for arch in arm64 x86_64; do
   "$native_python" -I -B -m compileall -q -j 0 --invalidation-mode unchecked-hash -s "$out_dir/$arch" "$out_dir/$arch"
 done

@@ -111,7 +111,80 @@ run_as() {
   if [[ "$host_arch" == "arm64" ]]; then
     prefix=(arch "-$arch")
   fi
-  env AGNES_CONFIG_DIR="$smoke_dir/config-$arch" AGNES_NO_UPDATE_CHECK=1 NO_COLOR=1 "${prefix[@]}" "$@"
+  env AGNES_CONFIG_DIR="$smoke_dir/config-$arch" AGNES_NO_UPDATE_CHECK=1 NO_COLOR=1 "${scenario_env[@]}" "${prefix[@]}" "$@"
+}
+
+scenario_env=()
+
+expect_cli() {
+  local arch="$1" want_rc="$2" want_field="$3" want_value="$4"
+  shift 4
+  local out rc
+  if out="$(cd "$smoke_dir" && run_as "$arch" "$launcher" "$@" 2>"$smoke_dir/stderr")"; then rc=0; else rc=$?; fi
+  python3 -I -c '
+import json, sys
+arch, command, rc, want_rc, field, value, out, err = sys.argv[1:]
+def fail(reason):
+    sys.exit(f"error: {arch} `agnes {command}`: {reason}\nexit {rc}\nstdout: {out}\nstderr: {err}")
+if rc != want_rc:
+    fail(f"expected exit {want_rc}")
+for marker in ("Traceback", "ModuleNotFoundError", "ImportError", "No module named"):
+    if marker in out or marker in err:
+        fail(f"output contains {marker}")
+if field != "-":
+    try:
+        data = json.loads(out)
+    except ValueError:
+        fail("stdout is not JSON")
+    if field not in data:
+        fail(f"JSON has no {field}")
+    if value != "*" and json.dumps(data[field]) != value:
+        fail(f"{field} is {json.dumps(data[field])}, expected {value}")
+' "$arch" "$*" "$rc" "$want_rc" "$want_field" "$want_value" "$out" "$(cat "$smoke_dir/stderr")"
+}
+
+server_commands=(
+  "library list --json"
+  "agent list --json"
+  "notifications count --json"
+  "artifact list --json"
+  "channel rail --json"
+  "chat suggestions --json"
+  "chat conversations --json"
+)
+
+app_command_scenarios() {
+  local arch="$1" words
+
+  scenario_env=()
+  expect_cli "$arch" 0 signed_in false auth status --json
+  expect_cli "$arch" 0 signed_in false status --json
+  expect_cli "$arch" 1 error '"not_signed_in"' whoami --json
+  for words in "${server_commands[@]}"; do
+    expect_cli "$arch" 1 error '*' ${=words}
+  done
+  expect_cli "$arch" 1 - - search --limit 3 --json -- smoke
+  echo "smoke ok: $arch signed out: ${#server_commands[@]} server commands end in a typed error, auth status and status succeed"
+
+  scenario_env=(AGNES_SERVER=http://127.0.0.1:1 AGNES_TOKEN=smoke-placeholder-not-a-credential)
+  expect_cli "$arch" 0 signed_in true auth status --json
+  expect_cli "$arch" 0 signed_in true status --json
+  expect_cli "$arch" 1 - - whoami --json
+  for words in "${server_commands[@]}"; do
+    expect_cli "$arch" 1 error '"transport_error"' ${=words}
+  done
+  expect_cli "$arch" 1 - - search --limit 3 --json -- smoke
+  echo "smoke ok: $arch unreachable server: ${#server_commands[@]} server commands end in transport_error"
+
+  expect_cli "$arch" 1 error '"command_unavailable_in_app"' query "select 1" --json
+  expect_cli "$arch" 1 command '"query"' query "select 1" --json
+  expect_cli "$arch" 1 error '"command_unavailable_in_app"' pull --json
+  expect_cli "$arch" 1 error '"command_unavailable_in_app"' snapshot list --json
+  expect_cli "$arch" 1 error '"command_unavailable_in_app"' describe smoke_table --json
+
+  scenario_env=()
+  expect_cli "$arch" 1 error '"command_unavailable_in_app"' query "select 1" --json
+  echo "smoke ok: $arch query, pull, snapshot and describe answer command_unavailable_in_app"
 }
 
 before="$(fingerprint)"
@@ -136,13 +209,26 @@ assert payload["signed_in"] is False, payload
     echo "error: the $arch tree ran as $python_arch" >&2
     exit 1
   fi
-  run_as "$arch" "$tree/bin/python3" -I -B -c 'import ssl, cryptography, duckdb, numpy, pyarrow'
+  run_as "$arch" "$tree/bin/python3" -I -B -c 'import ssl, cryptography, httpx, rich, typer'
+  run_as "$arch" "$tree/bin/python3" -I -B -c '
+import importlib.util
+from cli.edition import OMITTED_PACKAGE_ROOTS
+present = sorted(root for root in OMITTED_PACKAGE_ROOTS if importlib.util.find_spec(root) is not None)
+assert not present, present
+'
 
   marker_arch="$(python3 -I -c 'import json, sys; print(json.load(open(sys.argv[1]))["arch"])' "$tree/agnes-app-bundle.json")"
   if [[ "$marker_arch" != "$arch" ]]; then
     echo "error: $tree/agnes-app-bundle.json says $marker_arch" >&2
     exit 1
   fi
+  marker_edition="$(python3 -I -c 'import json, sys; print(json.load(open(sys.argv[1]))["edition"])' "$tree/agnes-app-bundle.json")"
+  if [[ "$marker_edition" != "app" ]]; then
+    echo "error: $tree/agnes-app-bundle.json says edition $marker_edition" >&2
+    exit 1
+  fi
+
+  app_command_scenarios "$arch"
   echo "smoke ok: $arch"
 done
 
