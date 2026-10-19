@@ -15,7 +15,7 @@ import os
 import duckdb
 import pytest
 
-from tests.db_pg._schema_replay import migrate_to_head
+from tests.db_pg._schema_replay import migrate_to_head, url_string
 
 
 _FACTORY_NAMES = (
@@ -87,7 +87,7 @@ def test_factory_picks_duckdb_when_url_unset(tmp_path, monkeypatch):
 
 def test_factory_picks_pg_when_url_set(pg_engine, monkeypatch):
     """AGNES_DB_URL set → Postgres-backed repos."""
-    monkeypatch.setenv("AGNES_DB_URL", str(pg_engine.url))
+    monkeypatch.setenv("AGNES_DB_URL", url_string(pg_engine))
 
     # Run alembic so the PG side has the schema
     from pathlib import Path
@@ -96,7 +96,7 @@ def test_factory_picks_pg_when_url_set(pg_engine, monkeypatch):
     REPO_ROOT = Path(__file__).resolve().parents[2]
     cfg = Config(str(REPO_ROOT / "alembic.ini"))
     cfg.set_main_option("script_location", str(REPO_ROOT / "migrations"))
-    cfg.attributes["sqlalchemy.url"] = str(pg_engine.url)
+    cfg.attributes["sqlalchemy.url"] = url_string(pg_engine)
     migrate_to_head(cfg)
 
     import src.db_pg as db_pg
@@ -136,14 +136,14 @@ def test_factory_audit_repo_works_on_both_backends(pg_engine, tmp_path, monkeypa
     close_system_db()
 
     # --- Postgres path ---
-    monkeypatch.setenv("AGNES_DB_URL", str(pg_engine.url))
+    monkeypatch.setenv("AGNES_DB_URL", url_string(pg_engine))
     from pathlib import Path
     from alembic.config import Config
 
     REPO_ROOT = Path(__file__).resolve().parents[2]
     cfg = Config(str(REPO_ROOT / "alembic.ini"))
     cfg.set_main_option("script_location", str(REPO_ROOT / "migrations"))
-    cfg.attributes["sqlalchemy.url"] = str(pg_engine.url)
+    cfg.attributes["sqlalchemy.url"] = url_string(pg_engine)
     migrate_to_head(cfg)
 
     import src.db_pg as db_pg

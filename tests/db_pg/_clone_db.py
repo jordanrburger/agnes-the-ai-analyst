@@ -48,9 +48,15 @@ def _ensure_template(base: sa.Engine) -> str:
     return name
 
 
+def _server_version_num(base: sa.Engine) -> int:
+    with _admin(base).connect() as conn:
+        return int(conn.execute(sa.text("SHOW server_version_num")).scalar_one())
+
+
 def _create(base: sa.Engine, name: str, kind: str) -> None:
     source = _ensure_template(base) if kind == "head" else "template1"
-    _ddl(base, f'CREATE DATABASE "{name}" TEMPLATE "{source}" STRATEGY FILE_COPY')
+    strategy = " STRATEGY FILE_COPY" if _server_version_num(base) >= 150000 else ""
+    _ddl(base, f'CREATE DATABASE "{name}" TEMPLATE "{source}"{strategy}')
 
 
 def _drop_app_engines() -> None:

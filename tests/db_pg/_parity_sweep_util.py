@@ -36,7 +36,7 @@ from pathlib import Path
 # and the regression test this mechanism backs.
 from tests._backend_pin import reregister_requires_pg_handler as _reregister_requires_pg_handler
 from tests.db_pg import _clone_db
-from tests.db_pg._schema_replay import is_at_head, migrate_to_head
+from tests.db_pg._schema_replay import is_at_head, migrate_to_head, url_string
 
 
 def _alembic_upgrade(pg_engine) -> None:
@@ -47,7 +47,7 @@ def _alembic_upgrade(pg_engine) -> None:
     repo_root = Path(__file__).resolve().parents[2]
     cfg = Config(str(repo_root / "alembic.ini"))
     cfg.set_main_option("script_location", str(repo_root / "migrations"))
-    cfg.attributes["sqlalchemy.url"] = str(pg_engine.url)
+    cfg.attributes["sqlalchemy.url"] = url_string(pg_engine)
     migrate_to_head(cfg)
 
 
@@ -103,7 +103,7 @@ def build_seeded_client(backend, tmp_path, monkeypatch, pg_engine, *, fresh_app:
     if backend == "pg":
         _alembic_upgrade(pg_engine)
         _seed_pg_system_groups(pg_engine)
-        monkeypatch.setenv("AGNES_DB_URL", str(pg_engine.url))
+        monkeypatch.setenv("AGNES_DB_URL", url_string(pg_engine))
         import src.db_pg as db_pg
 
         db_pg.dispose()

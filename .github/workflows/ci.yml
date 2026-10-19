@@ -322,7 +322,7 @@ jobs:
             trace=(-p scripts.dev.feature_trace)
             export PYTHONPATH="$GITHUB_WORKSPACE${PYTHONPATH:+:$PYTHONPATH}"
           fi
-          pytest tests/ connectors/ --ignore=tests/db_pg --shard-files "$shard_list" -v --tb=short -n logical "${maxfail[@]}" --junitxml="$RUNNER_TEMP/junit.xml" "${trace[@]}"
+          pytest tests/ connectors/ --ignore=tests/db_pg --shard-files "$shard_list" -v --tb=short -n logical --dist worksteal "${maxfail[@]}" --junitxml="$RUNNER_TEMP/junit.xml" "${trace[@]}"
         env:
           TESTING: "1"
           SCOPE: ${{ needs.decide.outputs.scope }}
@@ -427,7 +427,7 @@ jobs:
             trace=(-p scripts.dev.feature_trace)
             export PYTHONPATH="$GITHUB_WORKSPACE${PYTHONPATH:+:$PYTHONPATH}"
           fi
-          pytest tests/db_pg/ --shard-files "$shard_list" -v --tb=short -n logical "${maxfail[@]}" --junitxml="$RUNNER_TEMP/junit.xml" "${trace[@]}"
+          pytest tests/db_pg/ --shard-files "$shard_list" -v --tb=short -n logical --dist worksteal "${maxfail[@]}" --junitxml="$RUNNER_TEMP/junit.xml" "${trace[@]}"
         env:
           TESTING: "1"
           SCOPE: ${{ needs.decide.outputs.scope }}
