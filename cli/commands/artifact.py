@@ -639,12 +639,23 @@ def list_artifacts(
     ),
     limit: int = typer.Option(50, "--limit"),
     offset: int = typer.Option(0, "--offset", help="Skip this many rows (page with --limit)"),
+    exclude_trashed: bool = typer.Option(
+        False, "--exclude-trashed", help="Leave out artifacts in the trash, as the web list does"
+    ),
+    envelope: bool = typer.Option(
+        False,
+        "--envelope",
+        help='With --json: print {"data", "total", "limit", "offset", "view", "source"} instead of the bare array',
+    ),
     as_json: bool = typer.Option(False, "--json"),
 ):
     """Artifacts you own and those shared with you. Server-only: artifacts are
     server app-state and are never pulled locally, so there is no --scope."""
     if view not in _VIEWS:
         typer.echo(f"Error: --view must be one of {', '.join(_VIEWS)}", err=True)
+        raise typer.Exit(2)
+    if envelope and not as_json:
+        typer.echo("Error: --envelope goes with --json", err=True)
         raise typer.Exit(2)
     if sort is not None and sort not in _SORTS:
         typer.echo(f"Error: --sort must be one of {', '.join(_SORTS)}", err=True)
@@ -672,11 +683,24 @@ def list_artifacts(
         params["made_by_agents"] = True
     if watching:
         params["watching"] = True
+    if exclude_trashed:
+        params["include_trashed"] = False
     resp = api_get(_BASE, params=params)
     if resp.status_code != 200:
         _fail(resp)
     body = resp.json()
     rows = body.get("data", [])
+    if as_json and envelope:
+        payload = {
+            "data": rows,
+            "total": body.get("total", len(rows)),
+            "limit": body.get("limit", limit),
+            "offset": body.get("offset", offset),
+            "view": body.get("view", view),
+            "source": "server",
+        }
+        typer.echo(json.dumps(payload, indent=2, default=str))
+        return
     if as_json:
         typer.echo(json.dumps(rows, indent=2, default=str))
         return

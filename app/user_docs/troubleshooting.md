@@ -14,8 +14,8 @@ Start with the question that matches what you're seeing.
 something is missing, it's usually for one of these reasons:
 
 1. **It's available, but you haven't added it yet.** Open the
-   [Library](/library) and search for it. Open **Filter** and choose **Not added
-   yet** to see things you could add, and use the row's **Add to my agents**
+   [Library](/library) and search for it. Open **Filter**, choose **Agents use it** and
+   then **Not added** to see things you could add, and use the row's **Add**
    button to add it to your stack.
 2. **You don't have access yet.** Open your [Profile](/me/profile) (also in
    the account menu). **Groups** lists the groups you belong to, and
@@ -85,6 +85,10 @@ your token is about to expire.
 Your tokens are listed under **Personal Authentication Tokens** on your
 [Profile](/me/profile#tokens), where you can create new ones and revoke old
 ones.
+
+If the sign-in page in your browser says the sign-in came from an older Agnes
+CLI, press Ctrl-C in the terminal, run `agnes self-upgrade`, then
+`agnes auth login` again. If the request came from the Agnes app, update the app.
 
 ## The CLI is broken or out of date
 
@@ -186,7 +190,10 @@ problem** in the **Help** menu (the **?** button beside your account, or press
 - **What happened:** what you were doing, what you expected and what
   happened instead.
 - **Include a screenshot of this page:** turned on by default. Turn it off if
-  the page shows something you don't want to share.
+  the page shows something you don't want to share. If your administrators
+  post new reports to a Google Chat channel, everyone in that channel can open
+  the screenshot from the post, through a link that works without signing in
+  for 30 days.
 
 {{ brand }} automatically attaches where you were (the page, and the chat if
 you were in one), the version you're on and any recent errors, so you don't

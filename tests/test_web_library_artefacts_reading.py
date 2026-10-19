@@ -90,7 +90,7 @@ def test_sections_outside_the_active_tab_render_hidden(seeded_app):
     on whichever row had moved into place."""
     tok = seeded_app["admin_token"]
     _folder(seeded_app, "Paint Folder", tok, 2)
-    text = seeded_app["client"].get("/library", headers=_auth(tok)).text
+    text = seeded_app["client"].get("/_legacy/library", headers=_auth(tok)).text
 
     secs = re.findall(r'<section class="fbar-group lib-group[^"]*" data-lib-sec="([^"]+)"([^>]*)>', text)
     assert secs, "no sections rendered"
@@ -107,7 +107,7 @@ def test_the_active_tab_paints_hidden_the_other_way_round(seeded_app):
     """The same guarantee on the other tab — ?tab= is the explicit form."""
     tok = seeded_app["admin_token"]
     _folder(seeded_app, "Other Tab Folder", tok, 2)
-    text = seeded_app["client"].get("/library?tab=capabilities", headers=_auth(tok)).text
+    text = seeded_app["client"].get("/_legacy/library?tab=capabilities", headers=_auth(tok)).text
 
     by_key = dict(re.findall(r'<section class="fbar-group lib-group[^"]*" data-lib-sec="([^"]+)"([^>]*)>', text))
     assert "hidden" in by_key["files"]
@@ -136,7 +136,7 @@ def test_the_saved_view_is_decided_before_first_paint(seeded_app):
     """
     tok = seeded_app["admin_token"]
     _folder(seeded_app, "Prepaint Folder", tok, 4)
-    text = seeded_app["client"].get("/library", headers=_auth(tok)).text
+    text = seeded_app["client"].get("/_legacy/library", headers=_auth(tok)).text
 
     head = text.split("</head>")[0]
     assert "localStorage.getItem('lib-view')" in head, "the view probe must run before the body paints"
@@ -160,7 +160,7 @@ def test_the_item_count_is_the_active_tabs_own_total(seeded_app):
     badge, which is what the page's own refreshItemCount() computes."""
     tok = seeded_app["admin_token"]
     _folder(seeded_app, "Count Folder", tok, 2)
-    text = seeded_app["client"].get("/library", headers=_auth(tok)).text
+    text = seeded_app["client"].get("/_legacy/library", headers=_auth(tok)).text
 
     count = re.search(r'id="lib-item-count">(\d+) item', text)
     badge = re.search(r'data-seg-count="knowledge">(\d+)<', text)
@@ -185,7 +185,7 @@ def test_a_big_folder_shows_a_way_through_with_no_files_fetched_up_front(seeded_
     alone. No child `<tr>` exists until the reader expands the row."""
     tok = seeded_app["admin_token"]
     col = _folder(seeded_app, "Peek Folder", tok, 25)
-    text = seeded_app["client"].get("/library", headers=_auth(tok)).text
+    text = seeded_app["client"].get("/_legacy/library", headers=_auth(tok)).text
 
     kids = _rows_of(text, col["id"])
     # Exactly the "Browse all" row — no peek rows pre-rendered.
@@ -205,7 +205,7 @@ def test_a_small_folder_also_shows_no_files_up_front_and_no_browse_all_row(seede
     was never taken)."""
     tok = seeded_app["admin_token"]
     col = _folder(seeded_app, "Whole Folder", tok, 3)
-    text = seeded_app["client"].get("/library", headers=_auth(tok)).text
+    text = seeded_app["client"].get("/_legacy/library", headers=_auth(tok)).text
 
     kids = _rows_of(text, col["id"])
     assert kids == []
@@ -245,7 +245,7 @@ def test_the_folder_row_carries_only_its_own_name_and_description_to_search_by(s
     by name now, not the index's own search box."""
     tok = seeded_app["admin_token"]
     col = _folder(seeded_app, "Search Text Folder", tok, 25)
-    text = seeded_app["client"].get("/library", headers=_auth(tok)).text
+    text = seeded_app["client"].get("/_legacy/library", headers=_auth(tok)).text
 
     row = next(m for m in re.findall(r"<tr[^>]*>", text) if f'data-item-id="{col["id"]}"' in m)
     search = re.search(r'data-search="([^"]*)"', row).group(1)
@@ -370,7 +370,7 @@ def test_the_page_carries_the_client_half_of_the_match_lookup(seeded_app):
     page are useless apart, and a rename on either side is silent otherwise."""
     tok = seeded_app["admin_token"]
     _folder(seeded_app, "Wiring Folder", tok, 25)
-    text = seeded_app["client"].get("/library", headers=_auth(tok)).text
+    text = seeded_app["client"].get("/_legacy/library", headers=_auth(tok)).text
 
     assert "/matching-files?q=" in text
     assert "data-match-row" in text  # how injected rows are found again
@@ -480,7 +480,7 @@ def test_grid_view_does_not_fetch_rows_it_cannot_show(seeded_app):
     keystroke. Both halves are asserted, since either alone is a bug."""
     tok = seeded_app["admin_token"]
     _folder(seeded_app, "Grid Folder", tok, 25)
-    text = seeded_app["client"].get("/library", headers=_auth(tok)).text
+    text = seeded_app["client"].get("/_legacy/library", headers=_auth(tok)).text
 
     assert '.fbar-view__btn.is-active[data-view="grid"]' in text, "no grid guard in syncMatches"
     assert "setTimeout(syncChildren, 0)" in text, "the view toggle does not re-sync"
@@ -501,7 +501,7 @@ def test_backing_out_reopens_the_folder_the_reader_left(seeded_app):
     text = seeded_app["client"].get(f"/library/{col['slug']}/f/{fid}", headers=_auth(tok)).text
     assert f"open={col['id']}" in text
 
-    lib = seeded_app["client"].get(f"/library?section=files&open={col['id']}", headers=_auth(tok)).text
+    lib = seeded_app["client"].get(f"/_legacy/library?section=files&open={col['id']}", headers=_auth(tok)).text
     assert f'const OPEN_FOLDER = "{col["id"]}"' in lib
 
 
@@ -512,7 +512,7 @@ def test_the_open_param_is_validated_against_the_dom_not_trusted(seeded_app):
     tok = seeded_app["admin_token"]
     _folder(seeded_app, "Injection Folder", tok, 3)
 
-    text = seeded_app["client"].get("/library?open=</script><script>alert(1)</script>", headers=_auth(tok)).text
+    text = seeded_app["client"].get("/_legacy/library?open=</script><script>alert(1)</script>", headers=_auth(tok)).text
     assert "<script>alert(1)</script>" not in text
     assert "const OPEN_FOLDER = " in text
 

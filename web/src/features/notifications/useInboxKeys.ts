@@ -54,7 +54,7 @@ export function useInboxKeys({ order, openId, rows, open, close, paused, actions
         close()
         return
       }
-      if (target.closest('[data-pane="detail"]') || target.closest('[role="tablist"]')) return
+      if (target.closest('[data-pane="detail"]')) return
       const idle = target === document.body || target === document.documentElement
       const row = target.closest<HTMLElement>('[data-inbox-row]')
       if (!idle && !row) return

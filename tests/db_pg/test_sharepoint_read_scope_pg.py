@@ -68,14 +68,15 @@ def world(state_backend, seeded_app_both, monkeypatch, tmp_path):
 
     from app.auth.jwt import create_access_token
     from app.resource_types import ResourceType
+    from src.corporate_memory.scope import MemoryReader
     from src.repositories import (
-        agent_memories_repo,
         corpus_chunks_repo,
         corpus_files_repo,
         file_corpora_repo,
         graph_repo,
         knowledge_digests_repo,
         memory_items_repo,
+        memory_notes_repo,
         resource_grants_repo,
         user_group_members_repo,
         user_groups_repo,
@@ -173,7 +174,7 @@ def world(state_backend, seeded_app_both, monkeypatch, tmp_path):
             title=item_id,
             statement=f"{item_id} statement",
             entities=[],
-            audience="all",
+            scope="all",
             domain_ids=[],
             provenance="proposal",
             proposal_id=None,
@@ -183,13 +184,13 @@ def world(state_backend, seeded_app_both, monkeypatch, tmp_path):
 
     notes = SimpleNamespace(norec="am_sp_norec", none="am_sp_none")
     for note_id in (notes.norec, notes.none):
-        agent_memories_repo().create(
+        memory_notes_repo().create(
             id=note_id,
-            agent_id="ag_sp",
-            owner_user_id="admin1",
+            scope="agent:ag_sp/user:admin1",
             content=f"{note_id} content",
-            source_session_id=None,
             status="active",
+            created_by="admin1",
+            reader=MemoryReader.notebook_of_agent("ag_sp"),
         )
     dependencies.record(SubjectKind.AGENT_MEMORY, notes.none, [])
 

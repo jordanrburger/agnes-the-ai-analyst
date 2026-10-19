@@ -50,12 +50,13 @@ class RecordClaimResolver:
 
     def _reached_and_visible(self) -> dict[str, list[tuple[datetime | None, int, str]]]:
         from src.corporate_memory.delivery import audience_for, delivery_enabled, select_items
+        from src.corporate_memory.scope import MemoryReader
         from src.corporate_memory.usage import CHAT_SOURCE
         from src.repositories import memory_item_usage_repo
 
         if not self._chat_id or not delivery_enabled():
             return {}
-        rows = memory_item_usage_repo().list_for_thread(CHAT_SOURCE, self._chat_id)
+        rows = memory_item_usage_repo().list_for_thread(CHAT_SOURCE, self._chat_id, reader=MemoryReader.organisation())
         if not rows:
             return {}
         visible = {item["id"]: str(item.get("title") or "") for item in select_items(audience_for(self._reader))}

@@ -102,6 +102,7 @@ import logging
 import os
 import re
 import time
+from datetime import datetime
 from typing import Any, Literal
 from urllib.parse import urlsplit
 from uuid import uuid4
@@ -110,7 +111,7 @@ import httpx
 import requests
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Response
 from fastapi.concurrency import run_in_threadpool
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict
 
 from app.auth.access import require_admin
 from app.keboola_identity import project_identity
@@ -259,6 +260,26 @@ class UpdateConnectionBody(BaseModel):
 class SecretBody(BaseModel):
     value: str
     kind: str = "storage"
+
+
+class SourceConnection(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+    id: str
+    name: str
+    source_type: str
+    config: dict[str, Any] | str
+    token_env: str | None = None
+    is_default: bool = False
+    created_by: str | None = None
+    created_at: datetime | None = None
+    has_secret: bool = False
+    has_master_secret: bool = False
+    has_passphrase_secret: bool = False
+    passphrase_state: str | None = None
+    has_chat_tools: bool = False
+    chat_tools_source_id: str | None = None
+    enforcement_mode: str | None = None
 
 
 # ---------------------------------------------------------------------------
@@ -1247,11 +1268,11 @@ def _create_connection_row(
     return mode_audit, projects_before
 
 
-@router.get("/{connection_id}")
-async def get_connection(
+@router.get("/{connection_id}", response_model=SourceConnection)
+def get_connection(
     connection_id: str,
     _user: dict = Depends(require_admin),
-):
+) -> dict[str, Any]:
     """Return a single source connection. 404 if not found."""
     row = source_connections_repo().get(connection_id)
     if row is None:
@@ -3105,7 +3126,37 @@ def _scoped_listing(client: KeboolaStorageClient, connection_id: str) -> tuple[l
     return buckets, tables
 
 
-@router.get("/{connection_id}/tables")
+class ConnectionTable(BaseModel):
+    """One Keboola table a connection's token can read."""
+
+    model_config = ConfigDict(extra="allow")
+
+    id: str
+    name: str | None = None
+    rows: int | None = None
+    size_bytes: int | None = None
+
+
+class ConnectionBucket(BaseModel):
+    """One Keboola bucket with the tables a connection's token can read in it."""
+
+    model_config = ConfigDict(extra="allow")
+
+    id: str
+    name: str | None = None
+    stage: str | None = None
+    description: str | None = None
+    tables: list[ConnectionTable]
+
+
+class ConnectionTablesListing(BaseModel):
+    """Buckets and tables reachable through one Keboola connection."""
+
+    buckets: list[ConnectionBucket]
+    scope: str
+
+
+@router.get("/{connection_id}/tables", response_model=ConnectionTablesListing)
 async def list_connection_tables(
     connection_id: str,
     _user: dict = Depends(require_admin),
@@ -3137,7 +3188,7 @@ async def list_connection_tables(
     {"id", "name", "rows", "size_bytes"}, ...]}, ...], "scope": "project" |
     "token_buckets"}``.
     """
-    row = source_connections_repo().get(connection_id)
+    row = await run_in_threadpool(lambda: source_connections_repo().get(connection_id))
     if row is None:
         raise HTTPException(status_code=404, detail="connection_not_found")
     if row.get("source_type") != "keboola":
@@ -3148,7 +3199,7 @@ async def list_connection_tables(
     _validate_stack_url(config, required=True)
     stack_url = (config.get("stack_url") or "").rstrip("/")
 
-    token = _resolve_token(connection_id, row)
+    token = await run_in_threadpool(_resolve_token, connection_id, row)
     if not token:
         raise HTTPException(
             status_code=400,

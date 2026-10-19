@@ -4594,6 +4594,7 @@ agnes artifact head <id> latest   # or a version number to pin
 agnes artifact list --status draft
 agnes artifact list "board pack" --view shared --tag q3 --sort opens [--live]
 agnes artifact list --made-by-agents          # also --agent <id>, --watching
+agnes artifact list --exclude-trashed --limit 24 --offset 24 --envelope --json   # {data, total, limit, offset, view, source}; plain --json stays the bare array
 agnes artifact facets [--json]             # sidebar counts under the same filters
 agnes artifact tag <id> --add q3 --add board --remove old
 agnes artifact tags

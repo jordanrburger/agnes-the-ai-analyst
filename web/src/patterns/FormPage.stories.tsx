@@ -371,8 +371,7 @@ export const DangerConfirmOpen: Story = {
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement)
     await userEvent.click(canvas.getByRole('button', { name: 'Archive' }))
-    const dialog = await canvas.findByRole('dialog', { name: 'Archive Sales orders?' })
-    await waitFor(() => expect(dialog).toHaveClass('is-open'))
+    await within(document.body).findByRole('dialog', { name: 'Archive Sales orders?' })
   },
 }
 

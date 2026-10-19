@@ -56,10 +56,12 @@ def _profile_ready() -> bool:
 def _stdio_server_fast_path() -> bool:
     if sys.argv[1:] not in (["mcp"], ["mcp", "serve"]):
         return False
-    if not _profile_ready():
-        return False
     import os
 
+    if os.path.isfile(os.path.join(sys.prefix, "agnes-app-bundle.json")):
+        return False
+    if not _profile_ready():
+        return False
     if os.path.basename(sys.argv[0]) not in ("agnes", "agnes.exe", "main.py", "__main__.py"):
         return False
     if not _fast_path_allowed():
@@ -105,16 +107,20 @@ from cli.commands.certification_request import certification_request_app
 from cli.commands.certified_query import certified_query_app
 from cli.commands.changelog import changelog_app
 from cli.commands.chat import chat_app
+from cli.commands.channel import channel_app
 from cli.commands.collections import collections_app
 from cli.commands.config import config_app
 from cli.commands.connectors import connectors_app
 from cli.commands.data_apps import data_apps_app
 from cli.commands.decision import decision_app
+from cli.commands.decision_request import decision_request_app
+from cli.commands.metrics import metrics_app
 from cli.commands.describe import describe
 from cli.commands.content_system import content_system_app
 from cli.commands.design_system import design_system_app
 from cli.commands.diagnose import diagnose_app
 from cli.commands.disk_info import disk_info_app
+from cli.commands.desktop import desktop_app
 from cli.commands.docs import docs_app
 from cli.commands.memory_user import memory_app
 from cli.commands.doctor import doctor_app
@@ -137,6 +143,7 @@ from cli.commands.personal_agent import personal_agent_app
 from cli.commands.profile import profile_app
 from cli.commands.pull import pull_app
 from cli.commands.push import push_app
+from cli.commands.push_devices import push_devices_app
 from cli.commands.query import query_command
 from cli.commands.refresh_marketplace import refresh_marketplace_app
 from cli.commands.sample import sample
@@ -157,6 +164,15 @@ from cli.commands.update_workspace import update_workspace_app
 from cli.commands.notifications import notifications_app
 from cli.commands.wallet import wallet_app
 from cli.commands.watch import watch_command
+from cli.edition import (
+    HELP_NOTICE,
+    is_app_edition,
+    is_supported_in_app,
+    refuse_in_app,
+    render_missing_module,
+    resolve_invocation,
+    wants_json,
+)
 
 
 def _cli_version() -> str:
@@ -231,9 +247,20 @@ def _version_callback(value: bool) -> None:
 
 app = typer.Typer(
     name="agnes",
-    help="Agnes — AI Harness CLI",
+    help="Agnes — AI Harness CLI" + (f"\n\n{HELP_NOTICE}" if is_app_edition() else ""),
     no_args_is_help=True,
 )
+
+
+def _enforce_app_edition(ctx: typer.Context) -> None:
+    if not is_app_edition():
+        return
+    argv = _argv_without_profile()
+    if "--help" in argv:
+        return
+    path, command, rest = resolve_invocation(ctx.command, argv)
+    if not is_supported_in_app(path):
+        refuse_in_app(path, as_json=wants_json(command, rest))
 
 
 @app.callback()
@@ -265,6 +292,7 @@ def _root(
     network never blocks a working `agnes` command. Disable with
     `AGNES_NO_UPDATE_CHECK=1`.
     """
+    _enforce_app_edition(ctx)
     _require_profile_exists()
     ctx.call_on_close(_root_pins_profile())
     _maybe_warn_outdated()
@@ -541,9 +569,11 @@ from cli.commands.auth import whoami as _whoami
 app.command("whoami", rich_help_panel=_PANEL_GETTING_STARTED)(_whoami)
 app.add_typer(status_app, name="status", rich_help_panel=_PANEL_GETTING_STARTED)
 app.add_typer(notifications_app, name="notifications", rich_help_panel=_PANEL_GETTING_STARTED)
+app.add_typer(push_devices_app, name="push-devices", rich_help_panel=_PANEL_GETTING_STARTED)
 app.add_typer(update_app, name="update", rich_help_panel=_PANEL_GETTING_STARTED)
 app.add_typer(changelog_app, name="changelog", rich_help_panel=_PANEL_GETTING_STARTED)
 app.add_typer(self_upgrade_app, name="self-upgrade", rich_help_panel=_PANEL_GETTING_STARTED)
+app.add_typer(desktop_app, name="desktop", rich_help_panel=_PANEL_GETTING_STARTED)
 # Hidden verb alias: `agnes self-update` resolves to the SAME callback as
 # `agnes self-upgrade` (issue #617 asked for `self-update`; `self-upgrade`
 # stays canonical and is what the out-of-date banner recommends). Both
@@ -587,11 +617,14 @@ app.add_typer(graph_app, name="facts", hidden=True)
 app.add_typer(docs_app, name="docs", rich_help_panel=_PANEL_SEMANTICS_KNOWLEDGE)
 app.add_typer(memory_app, name="memory", rich_help_panel=_PANEL_SEMANTICS_KNOWLEDGE)
 app.add_typer(decision_app, name="decision", rich_help_panel=_PANEL_SEMANTICS_KNOWLEDGE)
+app.add_typer(decision_request_app, name="decision-request", rich_help_panel=_PANEL_SEMANTICS_KNOWLEDGE)
+app.add_typer(metrics_app, name="metrics", rich_help_panel=_PANEL_SEMANTICS_KNOWLEDGE)
 app.add_typer(attachment_app, name="attachment", rich_help_panel=_PANEL_SEMANTICS_KNOWLEDGE)
 app.add_typer(skills_app, name="skills", rich_help_panel=_PANEL_SEMANTICS_KNOWLEDGE)
 
 # --- Agents & Tools ---
 app.add_typer(chat_app, name="chat", rich_help_panel=_PANEL_AGENTS_TOOLS)
+app.add_typer(channel_app, name="channel", rich_help_panel=_PANEL_AGENTS_TOOLS)
 app.add_typer(agent_app, name="agent", rich_help_panel=_PANEL_AGENTS_TOOLS)
 app.add_typer(wallet_app, name="wallet", rich_help_panel=_PANEL_AGENTS_TOOLS)
 # Visible: `connect` / `disconnect` / `my-secret` are supported user commands
@@ -744,6 +777,14 @@ def main() -> None:
     except (KeyboardInterrupt, SystemExit):
         raise
     except Exception as exc:  # last-resort net — escaped exceptions are bugs
+        if isinstance(exc, ModuleNotFoundError):
+            from typer.main import get_command
+
+            argv = _argv_without_profile()
+            path, command, rest = resolve_invocation(get_command(app), argv)
+            if render_missing_module(exc, path, as_json=wants_json(command, rest)):
+                _log_traceback(exc, context="omitted module needed in the app edition")
+                sys.exit(1)
         log = _log_traceback(exc, context="unhandled at CLI top-level")
         typer.echo(
             f"Error: internal CLI error ({type(exc).__name__}). Full traceback logged to {log}.",

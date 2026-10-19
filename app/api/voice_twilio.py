@@ -91,6 +91,10 @@ _TEXTS: dict[str, dict[str, str]] = {
         "cs": "Tento agent je pozastavený, protože účet jeho vlastníka je deaktivovaný. Na shledanou.",
         "en": "This agent is paused because its owner's account is deactivated. Goodbye.",
     },
+    "agent_paused": {
+        "cs": "Tento agent je pozastavený. Na shledanou.",
+        "en": "This agent is paused. Goodbye.",
+    },
     "agent_not_accessible": {
         "cs": "K tomuto agentovi nemáte přístup. Na shledanou.",
         "en": "You do not have access to this agent. Goodbye.",

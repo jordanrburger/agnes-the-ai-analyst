@@ -24,7 +24,7 @@ def _auth(token: str) -> dict:
 def test_the_builder_page_still_renders(seeded_app):
     """`/agents` (the page, not the API) is untouched — it now calls v1
     exclusively client-side."""
-    resp = seeded_app["client"].get("/agents", headers=_auth(seeded_app["admin_token"]))
+    resp = seeded_app["client"].get("/agents/build", headers=_auth(seeded_app["admin_token"]))
     assert resp.status_code == 200
     assert "ag-list-view" in resp.text or "ag-builder-view" in resp.text
 

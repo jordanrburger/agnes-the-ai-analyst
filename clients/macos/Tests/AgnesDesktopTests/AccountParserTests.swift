@@ -20,6 +20,19 @@ final class AccountParserTests: XCTestCase {
     XCTAssertFalse(me.isCachedTokenFallback)
   }
 
+  func testCapabilitiesAreOnOffOrUnknownWhenAnOlderServerOmitsTheKey() throws {
+    let me = try AgnesCLIOutputParser.parseWhoami(
+      CLIFixture.text("handauthored_whoami").replacingOccurrences(
+        of: "\"data_apps\": true}",
+        with: "\"data_apps\": true, \"can_artifacts\": false, \"can_wallet\": \"yes\"}"))
+    XCTAssertEqual(me.features.state(.canAgentProfiles), .on)
+    XCTAssertEqual(me.features.state(.canNews), .off)
+    XCTAssertEqual(me.features.state(.canArtifacts), .off)
+    XCTAssertEqual(me.features.state(.canNotifications), .unknown)
+    XCTAssertEqual(me.features.state(.canWallet), .unknown)
+    XCTAssertFalse(me.features.isOn(.canNotifications))
+  }
+
   func testBrandShortComesFromTheWireAndFallsBackToTheFullName() throws {
     let withShort = try AgnesCLIOutputParser.parseWhoami(
       CLIFixture.text("handauthored_whoami").replacingOccurrences(
@@ -68,6 +81,18 @@ final class AccountParserTests: XCTestCase {
     XCTAssertTrue(status.signedIn)
     XCTAssertEqual(status.accountId, "u_1")
     XCTAssertNil(status.expiresAt)
+  }
+
+  func testAuthStatusServerDistinguishesOldCLINoInstanceAndConfigured() throws {
+    let old = try AgnesCLIOutputParser.parseAuthStatus(#"{"signed_in": false}"#)
+    XCTAssertEqual(old.server, .unreported)
+    let none = try AgnesCLIOutputParser.parseAuthStatus(
+      #"{"signed_in": false, "server": null, "profile": "default"}"#)
+    XCTAssertEqual(none.server, .notConfigured)
+    XCTAssertEqual(none.profile, "default")
+    let configured = try AgnesCLIOutputParser.parseAuthStatus(
+      #"{"signed_in": true, "server": "https://agnes.example.com"}"#)
+    XCTAssertEqual(configured.server, .configured("https://agnes.example.com"))
   }
 
   func testParsesAgentCardsIncludingManagementAndNullSlug() throws {

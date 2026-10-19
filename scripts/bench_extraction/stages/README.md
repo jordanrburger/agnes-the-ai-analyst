@@ -104,7 +104,7 @@ price, at ~0.27 s p50 per call.
   (single linkage, 0.917) from one that did neither (complete linkage, 1.000).
   A correct merge *outside* the trap manifest still scores by exact id — the
   complete-linkage run merges the Osprey engagement into
-  `engagement:ai-value-backlog-osprey`, correct but not the answer key's
+  `engagement:ops-value-review-osprey`, correct but not the answer key's
   spelling — because the scorer only reads the stage's merges for ER, not for
   node and edge matching.
 - In the live run, adjudication also moved attributes (`price_usd` accuracy

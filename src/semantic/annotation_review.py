@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from src.corporate_memory.scope import MemoryReader
+
 import copy
 import logging
 from dataclasses import dataclass, field
@@ -121,6 +123,12 @@ def _submitted_target(
     return target
 
 
+def metric_id_for_address(row: dict, parsed: Address) -> str | None:
+    from src.semantic.metric_owner_routes import metric_id_for_address as resolve
+
+    return resolve(row, parsed)
+
+
 def submit_finding(
     *,
     actor_id: str,
@@ -165,7 +173,7 @@ def submit_finding(
     if (
         op == "replace_text"
         and action == "create"
-        and proposals.open_with_payload_value(target_kind=TARGET_KIND, key="address", value=str(parsed))
+        and proposals.open_with_payload_value(target_kind=TARGET_KIND, key="address", value=str(parsed), reader=MemoryReader.organisation())
     ):
         raise AnnotationReviewError("duplicate_open_proposal", 409)
     cleaned_statement = " ".join(str(statement or "").split())
@@ -188,6 +196,7 @@ def submit_finding(
         "probe_reason": "no_probe_runner",
         "supersedes_memory_item_ids": list(dict.fromkeys(supersedes_memory_item_ids)),
         "domain_ids": [],
+        "metric_id": metric_id_for_address(row, parsed),
     }
     return proposals.create(
         target_kind=TARGET_KIND,
@@ -328,7 +337,7 @@ def decide_locked(
     )
 
 
-def after_decision(outcome: SemanticOutcome, *, actor_id: str | None) -> None:
+def after_decision(outcome: SemanticOutcome, *, actor_id: str | None, decided_as: str | None = None) -> None:
     if outcome.annotation is None or outcome.scope is None or outcome.audit_action is None:
         return
     log_safe(
@@ -339,6 +348,7 @@ def after_decision(outcome: SemanticOutcome, *, actor_id: str | None) -> None:
             "model_id": outcome.annotation.get("model_id"),
             "address": outcome.annotation.get("address"),
             "proposal_id": outcome.proposal_id,
+            "as": decided_as,
         },
         result="success",
     )

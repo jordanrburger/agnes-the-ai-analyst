@@ -20,6 +20,14 @@ def curated_domain_ids(user: dict) -> set[str] | None:
     )
 
 
+def metric_owner_scope(user: dict) -> frozenset[str]:
+    if is_admin_session(user):
+        return frozenset()
+    from src.semantic.metric_owner_routes import owned_metric_ids
+
+    return owned_metric_ids(user.get("id"))
+
+
 def memory_reviewer_visible(user: dict) -> bool:
     curated = curated_domain_ids(user)
     return curated is None or bool(curated)

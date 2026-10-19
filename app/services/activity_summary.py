@@ -346,17 +346,13 @@ def _display_name(info: dict | None, fallback_id: str) -> str:
 
 
 def _ranked(rows: list[dict]) -> list[dict]:
-    """Competition ranking (1224-style) over rows already sorted descending
-    by ``active_days``: equal active_days share one rank, and the next
-    distinct value's rank is its 1-based position in the sequence — so a
-    3-way tie for 1st is followed by rank 4, never rank 2."""
     ranked = []
     rank = 0
     prev: Any = object()
     for position, row in enumerate(rows, start=1):
-        if row["active_days"] != prev:
+        if row["prompts"] != prev:
             rank = position
-            prev = row["active_days"]
+            prev = row["prompts"]
         ranked.append({**row, "rank": rank})
     return ranked
 
@@ -397,10 +393,7 @@ def _team_stats(name: str, member_ids: list[str], activity_by_user: dict[str, di
 
 
 def build_activity_leaderboard(current_user_id: str, period_days: int) -> dict | None:
-    """The "A little friendly competition" section: a top-10 leaderboard by
-    active days plus a per-team participation roll-up.
-
-    Returns ``None`` when the ``activity_leaderboard`` switch is off — the
+    """Returns ``None`` when the ``activity_leaderboard`` switch is off — the
     caller must not render the section at all in that case, not even a
     placeholder. Otherwise returns one of three states:
 
@@ -446,7 +439,7 @@ def build_activity_leaderboard(current_user_id: str, period_days: int) -> dict |
             teams_for_user.setdefault(m["id"], []).append(g["name"])
             grouped_user_ids.add(m["id"])
 
-    ranked_all = _ranked(rows)  # rows arrive sorted DESC by active_days from the repo
+    ranked_all = _ranked(rows)
     top = [r for r in ranked_all if r["rank"] <= _LEADERBOARD_TOP_N]
     top_ids = {r["user_id"] for r in top}
 
@@ -458,8 +451,9 @@ def build_activity_leaderboard(current_user_id: str, period_days: int) -> dict |
             "display_name": _display_name(info, r["user_id"]),
             "team_label": ", ".join(_team_display(name)[0] for name in teams_for_user.get(r["user_id"], []))
             or "No team",
+            "prompts": r["prompts"],
+            "tokens": r["tokens"],
             "active_days": r["active_days"],
-            "sessions": r["sessions"],
             "is_me": r["user_id"] == current_user_id,
         }
 

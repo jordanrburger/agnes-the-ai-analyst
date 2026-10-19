@@ -1,0 +1,2 @@
+### Changed
+- **Corporate memory files a team's own procedures in that team's domain.** When the improvement agent proposes a memory item about one team's procedure, approval rule, code or internal measure, it now chooses that team's memory domain, even when the statement mentions data the whole organisation uses. Definitions of headline figures such as revenue still go to the domain shared with everyone. An instance still using the built-in improvement policy picks this up automatically; an edited policy is left as it is.

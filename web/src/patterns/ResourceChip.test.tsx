@@ -11,6 +11,27 @@ describe('ResourceChip', () => {
     )
   })
 
+  it('downloads a file in place when asked to', () => {
+    render(<ResourceChip kind="data" name="close.csv" href="/files/close.csv" download />)
+    expect(screen.getByRole('link', { name: /close\.csv/ })).toHaveAttribute(
+      'download',
+      'close.csv',
+    )
+  })
+
+  it('wears a specific agent’s avatar instead of the agent glyph', () => {
+    const { container } = render(
+      <ResourceChip
+        kind="agent"
+        name="Finance helper"
+        avatarSeed="ag_1"
+        href="/agents?open=ag_1"
+      />,
+    )
+    expect(container.querySelector('[data-agent-avatar-family="agent"]')).not.toBeNull()
+    expect(container.querySelector('.resource-chip__glyph')).toBeNull()
+  })
+
   it('is plain text without a page', () => {
     const { container } = render(<ResourceChip kind="skill" name="Forecasting" />)
     expect(screen.queryByRole('link')).toBeNull()
@@ -110,6 +131,15 @@ describe('ResourceChip groups', () => {
     expect(screen.getByText('Finance')).toBeInTheDocument()
     expect(container.querySelector<HTMLElement>('.resource-chip__glyph')?.style.color).toBe(
       'var(--ds-text-secondary)',
+    )
+  })
+})
+
+describe('ResourceChip kind colour', () => {
+  it("draws the glyph in the kind's icon colour, falling back to its ink", () => {
+    const { container } = render(<ResourceChip kind="data" name="Finance ledger" />)
+    expect(container.querySelector<HTMLElement>('.resource-chip__glyph')?.style.color).toBe(
+      'var(--ds-kind-data-mark, var(--ds-kind-data))',
     )
   })
 })

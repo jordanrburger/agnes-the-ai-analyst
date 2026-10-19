@@ -12,7 +12,7 @@ def _h(token: str) -> dict:
     return {"Authorization": f"Bearer {token}"}
 
 
-def _enable(monkeypatch) -> None:
+def _enable(monkeypatch, enabled: bool = True) -> None:
     from app import instance_config
     from app.secrets import _state_dir
 
@@ -21,12 +21,16 @@ def _enable(monkeypatch) -> None:
     path = _state_dir() / "instance.yaml"
     path.parent.mkdir(parents=True, exist_ok=True)
     overlay = (yaml.safe_load(path.read_text()) if path.exists() else None) or {}
-    overlay.setdefault("company_decisions", {})["enabled"] = True
+    overlay.setdefault("company_decisions", {})["enabled"] = enabled
     path.write_text(yaml.safe_dump(overlay))
 
 
 @pytest.fixture
 def env(monkeypatch, seeded_app_both):
+    return decision_world(monkeypatch, seeded_app_both)
+
+
+def decision_world(monkeypatch, seeded_app_both):
     client, admin_token = seeded_app_both["client"], seeded_app_both["admin_token"]
     _enable(monkeypatch)
     from app.auth.jwt import create_access_token
@@ -297,3 +301,90 @@ def test_superseding_by_the_decider_replaces_the_old_decision_at_once(env):
     listed = client.get(BASE, headers=_h(tokens["owner"])).json()["items"]
     assert [i["supersedes"] for i in listed] == [{"id": original["id"], "title": "Travel policy"}]
 
+
+def test_bundle_carries_only_active_decisions_in_the_callers_audience(env):
+    client, tokens, finance = env
+    active = _record(client, tokens["owner"], finance).json()
+    _record(client, tokens["owner"], finance, title="Pending policy", decided_by_user_id="head1")
+    retired = _record(client, tokens["owner"], finance, title="Old policy").json()
+    client.post(f"{BASE}/{retired['id']}/retirement", json={"reason": "Gone."}, headers=_h(tokens["owner"]))
+    bundle = client.get(f"{BASE}/bundle", headers=_h(tokens["reader"]))
+    assert bundle.status_code == 200
+    body = bundle.json()
+    assert [d["id"] for d in body["decisions"]] == [active["id"]]
+    entry = body["decisions"][0]
+    assert entry["statement"] == "Economy class for flights under 6 hours."
+    assert entry["domain"] == "Finance"
+    assert entry["decided_by_name"]
+    assert body["index"] == [] and body["unlisted"] == 0
+    assert body["budget_tokens"] > 0
+    outsider = client.get(f"{BASE}/bundle", headers=_h(tokens["outsider"])).json()
+    assert outsider["decisions"] == [] and outsider["index"] == [] and outsider["unlisted"] == 0
+
+
+def test_bundle_is_404_while_the_switch_is_off(env, monkeypatch):
+    client, tokens, _ = env
+    _enable(monkeypatch, enabled=False)
+    refused = client.get(f"{BASE}/bundle", headers=_h(tokens["reader"]))
+    assert refused.status_code == 404
+    assert refused.json()["detail"]["code"] == "feature_disabled"
+
+
+def _decision_hits(client, token, query="economy flights"):
+    body = client.get("/api/knowledge/search", params={"q": query}, headers=_h(token)).json()
+    return [hit for hit in body["results"] if hit["type"] == "decision"]
+
+
+def test_knowledge_search_returns_active_decisions_only_as_decision_hits(env):
+    from datetime import UTC, datetime, timedelta
+
+    from src.repositories import company_decision_usage_repo
+
+    client, tokens, finance = env
+    active = _record(client, tokens["owner"], finance).json()
+    _record(
+        client,
+        tokens["owner"],
+        finance,
+        title="Pending economy flights",
+        statement="Economy flights need a manager.",
+        decided_by_user_id="head1",
+    )
+    since = datetime.now(UTC) - timedelta(days=1)
+
+    assert _decision_hits(client, tokens["outsider"]) == []
+    assert company_decision_usage_repo().retrieved_counts([active["id"]], since=since) == {}
+
+    hits = _decision_hits(client, tokens["reader"])
+    assert [hit["id"] for hit in hits] == [active["id"]]
+    assert hits[0]["status"] == "active"
+    assert hits[0]["domain"] == "Finance"
+    assert hits[0]["open"] == {"path": f"/decisions/{active['id']}"}
+    assert company_decision_usage_repo().retrieved_counts([active["id"]], since=since) == {active["id"]: 1}
+
+
+def test_a_decision_past_the_first_page_still_reaches_search(env, monkeypatch):
+    from src.company_decisions import delivery
+
+    client, tokens, finance = env
+    oldest = _record(client, tokens["owner"], finance, title="Rail travel", statement="Take the train under 4 hours.")
+    for n in range(2):
+        _record(client, tokens["owner"], finance, title=f"Policy {n}", statement=f"Rule number {n}.")
+    monkeypatch.setattr(delivery, "PAGE_SIZE", 2)
+    hits = _decision_hits(client, tokens["reader"], query="train")
+    assert [hit["id"] for hit in hits] == [oldest.json()["id"]]
+
+
+def test_deleting_a_user_erases_their_decision_usage_outside_any_thread(env):
+    from datetime import UTC, datetime, timedelta
+
+    from src.repositories import company_decision_usage_repo
+    from src.session_purge import purge_user
+
+    client, tokens, finance = env
+    decision = _record(client, tokens["owner"], finance).json()
+    client.get(f"{BASE}/{decision['id']}", headers=_h(tokens["reader"]))
+    since = datetime.now(UTC) - timedelta(days=1)
+    assert company_decision_usage_repo().retrieved_counts([decision["id"]], since=since) == {decision["id"]: 1}
+    purge_user("reader1", "reader@example.com", [])
+    assert company_decision_usage_repo().retrieved_counts([decision["id"]], since=since) == {}

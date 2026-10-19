@@ -61,6 +61,18 @@ Saved notes are used from your next conversation. A conversation that is already
 
 Your notes are never used where other people read the answers: not in a conversation you share with others, and not in a Slack channel, even when the channel is bound to your own agent.
 
+## Notes {{ brand }} takes from your conversations
+
+When your organization has turned it on, {{ brand }} also reads your finished conversations and writes a note when you said something about yourself, your work or the people you work with. When it looks for notes, {{ brand }} reads only what you typed: it leaves out tool results, the assistant's replies, quoted lines, code blocks and long pasted passages. It reads only conversations you typed yourself, in the chat or in a Slack direct message, and only those from the last 14 days; Claude Code sessions you upload, scheduled runs and conversations started through an API key are not read. With **Don't remember** chosen, or in a conversation started without memory, nothing is taken. Conversations you share with other people are never used.
+
+With **Save automatically** chosen, a note is saved on its own only when a separate check of the note alone finds that it is a fact about you, not an instruction to the assistant and not about anyone's health, beliefs or another sensitive topic. When the check says otherwise, or cannot answer, the note is not saved: it waits under **Waiting for you**. With **Ask before saving** chosen, every note waits there. A waiting note shows the date of the conversation it came from in its reason; **Save** keeps it and **Dismiss** throws it away, and {{ brand }} will not propose the same note again.
+
+You see what was saved for you in three places:
+
+- **When you start your next chat**, the new chat lists each note as **Remembered:** followed by the note, with **Undo** to take it out of use and **Edit** to change the wording. The notes stay there until you send a message in a chat; starting a chat without memory hides them.
+- **In your [Inbox](/inbox)**, one item says how many notes {{ brand }} remembered about you in the last week and how many notes are waiting for you, and opens your notes.
+- **On [What Agnes remembers about you](/me/memories)**, a note that was saved this way is marked **Saved automatically**. A note you saved yourself from **Waiting for you** carries no mark.
+
 ## Start a conversation without memory
 
 Before you send the first message of a new chat, press **Chat without memory**. The chat then shows **Memory off**: it does not use your saved notes and does not save or suggest new ones. Once the conversation has started, the choice cannot be changed, and the conversation is saved like any other.
@@ -75,7 +87,9 @@ The page **What Agnes remembers about you** lists every note in one place. Open 
 
 To write a note yourself, type it into the **Add a note** field and press **Add**. A note you add or edit applies from your next conversation, like any other.
 
-The setting **Remember things about me** offers **Ask before saving**, **Save automatically** and **Don't remember**; **Save automatically** is the default. With **Don't remember**, the chat does not use your saved notes and does not propose new ones, and your notes stay on the page until you choose one of the other two again.
+The setting **Remember things about me** offers **Ask before saving**, **Save automatically** and **Don't remember**; **Save automatically** is the default. With **Don't remember**, the chat does not use your saved notes and does not propose new ones, and your notes stay on the page until you choose one of the other two again. You can still suggest a fact for everyone from the line under an answer; only **Save for me** is refused.
+
+Your notes are yours alone. An admin cannot read them: they see only how many you have, and can erase them all, which is also what happens when your account is deleted.
 
 ## From Claude Code or Codex
 

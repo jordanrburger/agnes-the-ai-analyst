@@ -19,7 +19,7 @@ behaviors, breaking changes, security fixes.
 - Create `changelog.d/<slug>.md` (any unique name; the branch slug works) with
   `### <Group>` headings and bullets — the format is `changelog.d/README.md`.
   Never write the bullet under `## [Unreleased]` in `CHANGELOG.md`: that
-  section is assembled by the daily cut, and `tests/test_changelog_integrity.py`
+  section is assembled by the release cut, and `tests/test_changelog_integrity.py`
   rejects an inline bullet. One file per PR is what makes two PRs unable to
   conflict on the changelog (#2295: 34 of 37 conflicts across two long runs).
 - The cut folds every fragment into `[Unreleased]` in filename order, renames
@@ -44,9 +44,13 @@ logic.
 **Feature PRs never bump `pyproject.toml`, rename `## [Unreleased]`, edit
 `CHANGELOG.md`, or touch `server.json`'s version field. They only ever add a
 `changelog.d/` fragment** (see the Changelog discipline section above).
-The version bump + CHANGELOG rename is cut once a day by
-`.github/workflows/daily-cut.yml`, which opens a PR labeled `release-cut` for
-a human to review and merge. It never merges or tags anything itself. The cut
+The version bump + CHANGELOG rename is cut on demand by
+`.github/workflows/daily-cut.yml`, dispatched with the release's calendar
+version (§ The version: `YYYY.W.P`); it has no schedule. It opens a PR labeled
+`release-cut` for a human to review and merge, and never merges or tags
+anything itself. Starting a release and taking it to the instances is the
+`agnes-release` skill in keboola/agnes-fleet: it dispatches this workflow with
+the version, waits for the tag and its image, and rolls the release out. The cut
 rewrites `uv.lock`'s own version line in place, exactly as it does
 `pyproject.toml`'s — the image installs from the lock behind CI's blocking
 `lock-check`, and a cut PR that skipped this would fail its own checks. It
@@ -61,8 +65,7 @@ race to merge. Two PRs racing for the same version number produced a
 duplicated `## [X.Y.Z]` heading once merged (see § CHANGELOG merge hazards
 below, kept for the rare manual-cut case), a recurring failure mode across
 15–25 hand-cut releases/day. Centralizing the cut removes the race at the
-root: there is exactly one writer of the version number and the rename, once
-a day.
+root: there is exactly one writer of the version number and the rename.
 
 **One cut at a time, but never forever.** `daily-cut.yml` skips while any open
 PR carries the `release-cut` label, because two open cuts would fight over the
@@ -72,7 +75,7 @@ and `main` requires an approving review — so an unnoticed cut waits for a
 human click indefinitely and every following cut waits behind it (#2330 sat
 nine days with 137 fragments stacked up). A cut PR is disposable and
 regenerable, so one open longer than **three days** is now closed by the next
-scheduled run, which then cuts fresh on current `main`. Nothing is lost: the
+run, which then cuts fresh on current `main`. Nothing is lost: the
 fragments it carried are still in `changelog.d/` and ride the replacement.
 
 ### The build stamps its own version — the cut is not in that path
@@ -155,11 +158,11 @@ the merge queue:
 
 | Step | Who |
 |---|---|
-| Fold `changelog.d/` fragments, bump `pyproject.toml` + `server.json`, open the cut PR | `daily-cut.yml`, 05:00 UTC |
+| Fold `changelog.d/` fragments, bump `pyproject.toml` + `server.json`, open the cut PR | `daily-cut.yml`, dispatched with the version (by the fleet's `agnes-release` skill) |
 | Approve it against the commit verified, and start its parked CI run | `release-cut-approve.yml`, once `RELEASE_CUT_APPROVE_TOKEN` exists — a human until then |
 | Queue it | **a person** — `gh pr merge <N> --merge` once its checks are green and the approval names the current head |
 | Merge it | the merge queue, once the required checks pass on `main` + the cut |
-| Tag `vX.Y.Z`, create the GitHub Release, publish `server.json` to the MCP registry | `tag-release.yml`, fired by the version bump landing on `main` |
+| Tag `vX.Y.Z`, create the GitHub Release, publish `server.json` to the MCP registry, dispatch the `:vX.Y.Z` image build | `tag-release.yml`, fired by the version bump landing on `main` |
 
 `tag-release.yml` used to be dispatch-only, and at this repo's throughput
 nobody ran it: tags, Releases and registry publishes simply did not happen. It
@@ -285,19 +288,24 @@ bridge approve as that person, which then failed on that person's own PRs with
 "Can not approve your own pull request" — and because the failure was fatal,
 every PR after it in that run went unprocessed too.
 
-### The three version segments
+### The version: `YYYY.W.P`
 
-- **Minor (`X.Y+1.0`) — the daily batch.** `daily-cut.yml`'s default and its
-  scheduled (cron) run always use this. Every fragment accumulated under
-  `changelog.d/` since the last cut ships together.
-- **Patch (`X.Y.Z+1`) — emergency hotfix only.** Dispatch `daily-cut.yml`
-  manually with `bump: patch` (`gh workflow run daily-cut.yml -f bump=patch`)
-  to ship immediately, outside the daily cadence. It still ships *every*
-  pending fragment — if unrelated in-flight work has
-  already merged, prefer waiting for the next scheduled minor cut instead.
-- **Major (`X+1.0.0`) — milestone, human decision.** Dispatch with `bump:
-  major` only when the team has actually decided this cut is a milestone
-  boundary; never automatic.
+Agnes is versioned by the calendar. `YYYY.W` is the ISO year and week of the
+cut's date in Europe/Prague, without a leading zero; `P` counts the cuts in
+that week from 0. The first cut of week 42 of 2026 is `2026.42.0`, any further
+cut that week `2026.42.1`, `2026.42.2`. There is no minor, patch or major
+bump: a fix is simply the next cut. The version keeps three numeric parts, so
+everything that reads `X.Y.Z` (the CHANGELOG headings, `pyproject.toml`,
+`server.json`, `tag-release.yml`) still parses it, and `2026.42.0` sorts above
+`1.6.0`.
+
+The cut is dispatched with the exact version
+(`gh workflow run daily-cut.yml -f version=2026.42.0`; the fleet's
+`agnes-release` skill computes it from the cut date and the `v*` tags already
+in that week). `scripts/release_cut.py` refuses a version that is not
+`YYYY.W.P`, whose year and week are not today's in Europe/Prague, or that is
+not above the current `pyproject.toml` version. Every pending fragment ships
+in the cut.
 
 ### Landing PRs through the merge queue
 
@@ -361,7 +369,7 @@ most of `main` as `Train N: #…`; the hand-driven train is retired.
 - **The cut PR rides the same queue.** Queue it after the feature PRs you
   want in that version have landed. A fragment merged after the cut PR opened
   is a new file under `changelog.d/` and does not collide with the cut branch;
-  it rides the next day's cut. A cut PR that *does* conflict with `main` (one
+  it rides the next cut. A cut PR that *does* conflict with `main` (one
   cut before fragments existed, or a hand-edited `CHANGELOG.md`) is closed and
   `daily-cut.yml` re-dispatched — never hand-resolved, since a hand-resolved
   cut is exactly the collision class the cut PR exists to prevent.
@@ -386,7 +394,9 @@ most of `main` as `Train N: #…`; the hand-driven train is retired.
 ### Post-merge: tag + Release
 
 Merging the cut PR to `main` triggers `release.yml`'s ordinary push-to-main
-build (`:stable`, `:stable-YYYY.MM.N`) — no extra step needed for the image.
+build (`:stable`, `:stable-YYYY.MM.N`), and `tag-release.yml` dispatches the
+`:vX.Y.Z` build of the cut commit once it has created the tag — no extra step
+needed for either image.
 The semver tag + GitHub Release are created automatically as well:
 `tag-release.yml` fires on the push to `main` that changed
 `pyproject.toml`'s version (its `detect` job proves the version moved — see
@@ -397,6 +407,14 @@ the repair is the manual dispatch the cut PR's body also carries:
 gh workflow run tag-release.yml -f tag=vX.Y.Z \
   -f target=$(gh pr view <cut PR> --json mergeCommit --jq .mergeCommit.oid)
 ```
+
+A re-run for a Release that is already published dispatches no image build,
+so when only the image is missing (`build-image` failed, or no `release.yml`
+run on the tag started) the repair is `gh workflow run release.yml --ref vX.Y.Z`
+instead, for a tag whose own `release.yml` has the version tag build (any tag
+cut after it landed); check that its `smoke-test` passed. A version image is never
+replaced: `release.yml` refuses a tag whose `:vX.Y.Z` already exists, so the
+`vX.Y.Z` build tag names one image, and a broken one is fixed by the next cut.
 
 (Name the cut's merge commit. `target` defaults to `main`'s current HEAD,
 which is wrong whenever anything merged after the cut, including a PR the
@@ -421,9 +439,9 @@ same pure logic `daily-cut.yml` calls — run it directly when you need a cut
 from an environment that can push branches but can't dispatch a workflow:
 
 ```bash
-python3 scripts/release_cut.py --bump patch   # or --bump minor / --bump major
+python3 scripts/release_cut.py --version 2026.42.0   # this week's next YYYY.W.P
 git checkout -b release-cut/v<version>
-git add CHANGELOG.md pyproject.toml server.json
+git add CHANGELOG.md pyproject.toml server.json uv.lock
 git add -A changelog.d   # the cut deleted the shipped fragments — stage the deletions
 git commit -m "release: <version>"
 git push -u origin HEAD
@@ -432,8 +450,8 @@ gh pr create --label release-cut --title "release: <version>" --body "..."
 
 `--dry-run --json` prints the computed plan (next version, the bullets it
 would ship) without writing anything — use it to sanity-check before
-committing. Nothing pending (no fragment, empty `[Unreleased]`) is a no-op
-(exit 0, nothing written), so running it speculatively is always safe.
+committing. With a version that passes the checks, nothing pending (no
+fragment, empty `[Unreleased]`) is a no-op (exit 0, nothing written).
 
 ## Release workflow — concrete recipe
 
@@ -477,14 +495,13 @@ That's it for a feature PR — no version bump, no tag, no Release. The cut
 (and everything after it) is a separate PR; see § Release-cut is a dedicated
 cut PR above.
 
-### Picking the version segment for a cut
+### Picking the version for a cut
 
-See § The three version segments above: minor is the default for the daily
-batch, patch is emergency-hotfix-only, major is a human milestone decision.
+See § The version: `YYYY.W.P` above: this week's year and week, and `P` one
+above the highest `vYYYY.W.*` tag of the week (0 when there is none).
 `scripts/release_cut.py` reads the CURRENT version straight out of
-`pyproject.toml` and bumps from there — since only the cut PR itself ever
-writes that field, there is no drift to reconcile and no need to cross-check
-`git tag -l` before naming (the old failure mode this used to guard against).
+`pyproject.toml` and refuses one that is not above it — since only the cut PR
+itself ever writes that field, there is no drift to reconcile.
 
 ### Authoring expectations on the PR
 
@@ -630,10 +647,9 @@ re-run click, not a second push.
   conflict by hand (see § Landing PRs through the merge queue above).
   Closing the PR leaves its `release-cut/vX.Y.Z` branch behind on the
   remote; there is nothing to clean up first — the branch is workflow-owned,
-  and the re-dispatch force-pushes over it when it computes the same version.
-- **Wrong version number tagged?** `git tag -d vX.Y.Z && git push --delete
-  origin vX.Y.Z` then re-tag against the right SHA. Update the GitHub Release if
-  you already created it.
+  and the re-dispatch force-pushes over it when it is given the same version.
+- **Wrong version number tagged?** Release tags never move and a version
+  image is never replaced, so the version is spent: cut the next one.
 
 ### CHANGELOG merge hazards
 
@@ -749,6 +765,25 @@ an image.
 - Push to non-main `<prefix>/<branch>` → `:dev`, `:dev-YYYY.MM.N`,
   `:dev-<branch-slug>`, and (when prefix isn't a Git Flow convention)
   `:dev-<prefix>-latest` alias.
+- Dispatch on a `vX.Y.Z` tag → `:vX.Y.Z` only (in GHCR and, when it is
+  configured, in the Artifact Registry mirror, one push so both carry the same
+  digest), built from the commit the tag names. `tag-release.yml` dispatches it when it creates or publishes the tag,
+  never for a release that was already published, and only when the tag's own
+  `release.yml` has this path (an older tag would run its old workflow and
+  publish a dev image, so it gets a warning and no build). The run refuses a
+  tag whose `:vX.Y.Z` already exists in either registry, so the image is
+  never replaced (a run that landed the GHCR tag but not the mirror's is
+  therefore not re-runnable: cut the next version);
+  `gh workflow run release.yml --ref vX.Y.Z` only builds a missing one, and
+  only for a tag whose own `release.yml` has this path. Runs
+  on a version tag queue instead of cancelling each other. The image carries
+  `AGNES_BUILD_TAG=vX.Y.Z`, `AGNES_COMMIT_SHA=<that commit>` and
+  `AGNES_VERSION=X.Y.Z+<year>.<month>.<run id>`, and the run refuses a tag
+  whose `pyproject.toml` version differs. It claims no CalVer tag, moves no
+  `:stable`, `:rapid`, `:daily` or `:dev-*` tag, and runs `smoke-test` but never `rollback-on-smoke-fail` or
+  `e2e-bind-mount`. This is the image the fleet cuts a release from: it reads
+  those three values and requires the run's own `smoke-test` job to have
+  passed.
 
 VMs that pin to a floating tag (`:dev`, `:dev-<prefix>-latest`) auto-upgrade
 within ~5 min via the cron in `agnes-auto-upgrade.sh`. Convenient for
@@ -820,14 +855,21 @@ gh workflow run rollback.yml \
 
 Notes:
 - The workflow does NOT delete the failed git tag (CalVer immutability is
-  preserved) — only the GHCR `:stable` and `:rapid` aliases are re-pointed
-  (never `:daily`, and never the Artifact Registry mirror) and the failed
-  image gains a `:deprecated-*` audit alias.
+  preserved) — only the `:stable` and `:rapid` aliases are re-pointed (in
+  GHCR, and in the Artifact Registry mirror when it is configured; never
+  `:daily`) and the failed image gains a `:deprecated-*` audit alias in GHCR
+  and, when it is configured, in the mirror (copied by digest and verified).
 - Re-tag order is `:stable`/`:rapid` recovery first, then `:deprecated-*` audit, so
   a mid-step interruption leaves production healthy with at-worst missing
   audit metadata.
 - Concurrency: `cancel-in-progress: false` (overrides the caller workflow's
   cancellation policy) so a rollback is never killed mid-flight.
+- To keep a build out of every fleet cut without rolling anything back, mark
+  it by hand: `gh workflow run rollback.yml -f failed_image_tag=vX.Y.Z -f
+  mark_only=true` (a `stable-YYYY.MM.N` tag works too). It writes only
+  `:deprecated-vX.Y.Z` (or `:deprecated-YYYY.MM.N`), by digest, into GHCR and
+  the mirror, re-points nothing and opens no issue. Use the workflow rather
+  than a local `docker` push: only these workflows can write to the mirror.
 
 ### `promote-daily.yml` — the daily delivery channel
 
@@ -853,9 +895,23 @@ them carry the build's own digest, and the workflow verifies every one before
 reporting success. Keep it for instances already pinned to it; pin `daily` for
 anything new.
 
-`:rapid` exists in GHCR only. `rollback.yml` cannot re-point a tag in the
-Artifact Registry mirror, so a mirror-backed instance pins `daily` (or its
-older name `standard`) or a CalVer tag, never `rapid`.
+### Artifact Registry mirror
+
+`release.yml`, `promote-daily.yml` and `rollback.yml` also
+publish to a private Artifact Registry repository when all five repository
+variables are set: `AR_LOCATION`, `AR_PROJECT`, `AR_REPO`, `AR_WIF_PROVIDER`
+(the full Workload Identity provider resource name) and `AR_WRITER_SA` (the
+service account holding `roles/artifactregistry.writer` on that repository).
+With any of them unset, every workflow skips the mirror. The workflows
+authenticate through GitHub OIDC and Workload Identity Federation
+(`id-token: write`); no service-account key is stored in GitHub. The mirror
+carries the same channel tags as GHCR — `stable`, `rapid`, `daily`,
+`standard` — plus the `stable-YYYY.MM.N` CalVer tags of builds made while it
+was enabled, the branch (`dev`, `dev-YYYY.MM.N`) tags, and the
+`vX.Y.Z` version-tag images built while it was enabled, and the
+`deprecated-*` markers `rollback.yml` writes; `rollback.yml` re-points its
+`stable` and `rapid` together with GHCR's. GHCR alone carries `sha-*`,
+`dev-<slug>` and `dev-<prefix>-latest`.
 
 `promote-daily.yml` runs daily and re-points `:daily` and `:standard` (GHCR,
 plus the Artifact Registry mirror when configured) at the digest `:rapid` holds
@@ -965,6 +1021,48 @@ red instead of silently swallowing it. Local `git tag -d` is gated on
 successful remote push, so a refused delete leaves the local tag in place
 for retry on the next run.
 
+### `ci-cost-report.yml` — weekly Actions cost and quality report
+
+Cron `0 5 * * 1` (Mondays 05:00 UTC) + `workflow_dispatch`. It runs
+`scripts/ci/actions_cost.py`, which lists every workflow run created in the 7
+whole UTC days that ended at the start of yesterday (so every run in the window
+has finished, and consecutive weekly windows meet exactly), and the 7 before
+for the change, fetches each run's jobs (reruns included,
+`/actions/runs/{id}/attempts/{n}/jobs`), rounds each job up to a whole minute
+(skipped jobs cost nothing), prices it from its runner labels (Linux 2-core
+$0.006, macOS $0.062, Windows $0.010, larger Linux runners by core count) and
+reports total minutes and dollars, the monthly run-rate (7-day spend / 7 x 30),
+the split by workflow, event and job (matrix legs grouped), runs per merged PR
+and the change against the previous window. Quality comes from the same API
+data: merge-queue pass rate, median and p90 queue wall time, nightly green
+nights and runs that needed a rerun. Test-level numbers from the Keboola
+test-results tables are skipped with a notice while those tables are not
+configured.
+
+The estimate is the default figure. If the token can read the billing usage API
+(`/organizations/<org>/settings/billing/usage`, which `GITHUB_TOKEN` usually
+cannot) that figure is shown as the source of truth beside it. `GITHUB_TOKEN`
+is limited to about 1,000 API requests an hour, and the repository runs
+thousands of workflow runs a week, so the script spends a request budget
+(`--max-requests`): when fetching every run would exceed it, runs are sampled
+per (workflow, event, conclusion), extrapolated by stratum, and the report says
+so. Job results are cached per run id (`actions/cache`), so the previous
+window is free after the first week.
+
+The `report` job (`actions: read`) writes the step summary and uploads the
+report; the `publish` job (`issues: write` only) comments it on the issue
+`[ci] weekly cost and quality` (created if missing, assigned to the owner) and
+keeps the alarm issue `[ci] Actions spend above budget`: opened or updated with
+the top cost drivers while the run-rate exceeds the budget, closed by the first
+later week under it.
+
+Settings are repository variables, not `instance.yaml` keys, because they
+configure a workflow, not the app: `CI_MONTHLY_BUDGET_USD` (default 3000) and
+`CI_OWNER` (default `jhvlk-keb`). Change them under Settings, Secrets and
+variables, Actions, Variables; the next run reads them. Run it now with
+`gh workflow run ci-cost-report.yml`; run the script locally with
+`python3 -m scripts.ci.actions_cost --days 7` (needs a signed-in `gh`, Python 3.13).
+
 ### Module versioning
 
 The customer-instance Terraform module under `infra/modules/customer-instance/`
@@ -1040,7 +1138,7 @@ the Keep-a-Changelog order.
 - Refactors, test additions, dependency bumps with no behavior change.
 ```
 
-The daily cut PR (`.github/workflows/daily-cut.yml`) folds every
+The cut PR (`.github/workflows/daily-cut.yml`) folds every
 `changelog.d/` fragment into `## [Unreleased]`, renames it to
 `## [X.Y.Z] - YYYY-MM-DD`, deletes the fragments, and adds a fresh empty
 `## [Unreleased]` on top — never a feature PR. CI publishes the matching

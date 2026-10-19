@@ -99,3 +99,91 @@ public enum CLIRequirements {
     return version >= minimum
   }
 }
+
+public enum CLIFeature: String, CaseIterable, Sendable {
+  case agentConversations
+  case inbox
+  case standingInstructions
+  case newChatSession
+  case artifacts
+  case channels
+  case channelPostFile
+
+  public var probePath: [String] {
+    switch self {
+    case .agentConversations: ["chat", "conversations"]
+    case .inbox: ["notifications", "count"]
+    case .standingInstructions: ["agent", "instructions", "list"]
+    case .newChatSession: ["chat"]
+    case .artifacts: ["artifact", "list"]
+    case .channels: ["channel", "rail"]
+    case .channelPostFile: ["channel", "post"]
+    }
+  }
+
+  func probe(executable: URL, cli: any AgnesCLIProviding) async throws -> Bool {
+    switch self {
+    case .newChatSession:
+      return try await cli.chatHelpText(executable: executable).contains("--new")
+    case .artifacts:
+      return try await cli.commandHelpText(executable: executable, path: probePath)
+        .contains("--envelope")
+    case .channelPostFile:
+      return try await cli.commandHelpText(executable: executable, path: probePath)
+        .contains("--file")
+    case .agentConversations, .inbox, .standingInstructions, .channels:
+      return try await cli.commandAvailable(executable: executable, path: probePath)
+    }
+  }
+}
+
+public enum CLIFeatureAvailability: Equatable, Sendable {
+  case unknown
+  case available
+  case needsUpdate
+}
+
+@MainActor
+public final class CLIFeatureProbe {
+  public static let shared = CLIFeatureProbe()
+
+  private struct Key: Hashable {
+    let feature: CLIFeature
+    let executable: String
+    let modified: Date?
+  }
+
+  private var results: [Key: Bool] = [:]
+  private var inFlight: [Key: Task<Bool?, Never>] = [:]
+
+  public init() {}
+
+  public func availability(
+    _ feature: CLIFeature, executable: URL, cli: any AgnesCLIProviding
+  ) async -> CLIFeatureAvailability {
+    let key = Key(feature: feature, executable: executable.path, modified: Self.modified(executable))
+    if let known = results[key] { return known ? .available : .needsUpdate }
+    let task: Task<Bool?, Never>
+    if let running = inFlight[key] {
+      task = running
+    } else {
+      task = Task { try? await feature.probe(executable: executable, cli: cli) }
+      inFlight[key] = task
+    }
+    let result = await task.value
+    inFlight[key] = nil
+    guard let result else { return .unknown }
+    results[key] = result
+    return result ? .available : .needsUpdate
+  }
+
+  public func reset() {
+    results = [:]
+  }
+
+  private static func modified(_ executable: URL) -> Date? {
+    let resolved = executable.resolvingSymlinksInPath()
+    let attributes = try? FileManager.default.attributesOfItem(atPath: resolved.path)
+    return attributes?[.modificationDate] as? Date
+  }
+}

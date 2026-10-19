@@ -2,7 +2,7 @@ import { Badge, Tooltip, TooltipProvider } from '@keboola/design'
 import { useState, type ComponentProps, type ReactNode } from 'react'
 import { FactStrip, type StripFact } from './FactStrip'
 import { KindTile, type KindTileProps } from './KindTile'
-import { hueFor, monogram } from './LogoOrMonogram'
+import { hueFor, monogram, monogramInk } from './LogoOrMonogram'
 import { OverflowMenu, type OverflowMenuItem } from './OverflowMenu'
 import { usePaneHost } from './PaneHost'
 
@@ -10,7 +10,8 @@ export interface PageHeaderMedia {
   name: string
   src?: string | null
   seed?: string
-  shape?: 'cover' | 'avatar'
+  shape?: 'cover' | 'avatar' | 'logo'
+  node?: ReactNode
 }
 
 export interface PageHeaderProps {
@@ -62,8 +63,15 @@ function StatusBadge({ label, color = 'gray-inverse', hint }: PageHeaderStatus) 
   )
 }
 
-function HeaderMedia({ name, src, seed, shape = 'cover' }: PageHeaderMedia) {
+function HeaderMedia({ name, src, seed, shape = 'cover', node }: PageHeaderMedia) {
   const [failed, setFailed] = useState(false)
+  if (node) {
+    return (
+      <span className="page-header__media" data-media="node" aria-hidden>
+        {node}
+      </span>
+    )
+  }
   if (src && !failed) {
     return (
       <span className="page-header__media" data-media="image" data-shape={shape} aria-hidden>
@@ -78,7 +86,7 @@ function HeaderMedia({ name, src, seed, shape = 'cover' }: PageHeaderMedia) {
       data-media="monogram"
       data-shape={shape}
       aria-hidden
-      style={{ background: `var(--ds-kind-${hue}-soft)`, color: `var(--ds-kind-${hue})` }}
+      style={{ background: `var(--ds-kind-${hue}-soft)`, color: monogramInk(hue) }}
     >
       {monogram(name)}
     </span>

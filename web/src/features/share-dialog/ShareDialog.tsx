@@ -3,20 +3,25 @@ import { Lock, Search, Users } from '@keboola/design/icons'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode } from 'react'
 import type { ApiClient } from '../../api/client'
+import { agentsListApi } from '../agents-list/api'
 import { toast } from '../../patterns/toast'
 import {
   addGroup,
   applyAct,
+  audienceCount,
   availableGroups,
   buildRows,
   changeSummary,
+  clearedDeclines,
   desiredGroupIds,
   friendlySaveError,
   groupName,
   LEVELS,
+  needsMarkReady,
+  needsSharingSave,
   newModel,
   noteLines,
-  plural,
+  notReadyToPublish,
   savedToast,
   type Act,
   type Model,
@@ -62,6 +67,7 @@ export interface ShareDialogProps {
   onClose: () => void
   onSaved: (result: SavedResult) => void
   onDeclinesSeen: () => void
+  onMarkedReady?: () => void
   extra?: ReactNode
 }
 
@@ -71,6 +77,7 @@ export function ShareDialog({
   onClose,
   onSaved,
   onDeclinesSeen,
+  onMarkedReady,
   extra,
 }: ShareDialogProps) {
   const queryClient = useQueryClient()
@@ -108,6 +115,8 @@ export function ShareDialog({
   const [error, setError] = useState<string | null>(null)
   const [confirmDiscard, setConfirmDiscard] = useState(false)
   const [confirmBroad, setConfirmBroad] = useState<{ hint: string } | null>(null)
+  const [readied, setReadied] = useState(false)
+  const [notReady, setNotReady] = useState(false)
   const listRef = useRef<HTMLUListElement | null>(null)
   const focusAfter = useRef<string | null>(null)
 
@@ -141,34 +150,54 @@ export function ShareDialog({
 
   const act = (a: Act, r: Row) => {
     if (!model) return
-    if (a === 'dismiss') {
-      void dismiss(r.id)
-      return
-    }
     focusAfter.current = r.id
     setModel(applyAct(model, a, r.id))
   }
 
-  const dismiss = async (groupId: string) => {
-    setError(null)
-    const res = await api
-      .POST('/api/sharing/{resource_type}/{resource_id}/declines/seen', {
-        params: { path: { resource_type: type, resource_id: id } },
-        body: { group_id: groupId },
-      })
-      .catch(() => null)
-    if (!res?.response.ok) {
-      setError("Couldn't dismiss that. Try again.")
-      return
+  const clearDeclines = async (current: Model): Promise<boolean> => {
+    const clearing = clearedDeclines(current)
+    if (!clearing.length) return true
+    const done = new Set<string>()
+    for (const groupId of clearing) {
+      const res = await api
+        .POST('/api/sharing/{resource_type}/{resource_id}/declines/seen', {
+          params: { path: { resource_type: type, resource_id: id } },
+          body: { group_id: groupId },
+        })
+        .catch(() => null)
+      if (!res?.response.ok) break
+      done.add(groupId)
     }
-    focusAfter.current = ''
-    setModel((m) => (m ? { ...m, declined: m.declined.filter((d) => d.group_id !== groupId) } : m))
-    void queryClient.invalidateQueries({ queryKey: ['notifications'] })
-    onDeclinesSeen()
+    if (done.size) {
+      setModel((m) => {
+        if (!m) return m
+        const cleared = { ...m.cleared }
+        for (const g of done) delete cleared[g]
+        return { ...m, cleared, declined: m.declined.filter((d) => !done.has(d.group_id)) }
+      })
+      void queryClient.invalidateQueries({ queryKey: ['notifications'] })
+      onDeclinesSeen()
+    }
+    if (done.size < clearing.length) {
+      setError("Couldn't clear the decline. Try again.")
+      return false
+    }
+    return true
   }
 
   const save = async (confirmBroadShare = false) => {
     if (!model) return
+    if (!needsSharingSave(model)) {
+      setBusy(true)
+      setError(null)
+      const cleared = clearedDeclines(model).length
+      const ok = await clearDeclines(model)
+      setBusy(false)
+      if (!ok) return
+      toast(cleared === 1 ? 'Decline cleared.' : 'Declines cleared.', 'success')
+      onClose()
+      return
+    }
     const ids = desiredGroupIds(model)
     const levels = model.artifact
       ? Object.fromEntries(
@@ -179,6 +208,31 @@ export function ShareDialog({
       : undefined
     setBusy(true)
     setError(null)
+    setNotReady(false)
+    let justReadied = false
+    const undoReady = async () => {
+      if (!justReadied) return
+      await api
+        .PUT('/api/v1/agents/{agent_id}', {
+          params: { path: { agent_id: id } },
+          body: { status: 'draft' },
+        })
+        .catch(() => null)
+      setReadied(false)
+    }
+    if (!readied && needsMarkReady(request, model)) {
+      try {
+        await agentsListApi(api).markReady(id)
+      } catch (e) {
+        if (notReadyToPublish(e)) setNotReady(true)
+        else setError('Could not mark the agent ready: ' + (e instanceof Error ? e.message : ''))
+        setBusy(false)
+        return
+      }
+      justReadied = true
+      setReadied(true)
+      onMarkedReady?.()
+    }
     try {
       const {
         data: ok,
@@ -206,6 +260,7 @@ export function ShareDialog({
         return
       }
       if (!res.ok) {
+        await undoReady()
         setError(
           model.agent
             ? friendlySaveError(res.status, data.detail)
@@ -221,8 +276,12 @@ export function ShareDialog({
         savedToast(request, res.status === 202, data, added, removed, withdrawn, nameOf),
         'success',
       )
+      if (!(await clearDeclines(model))) {
+        toast("Shared, but the decline wasn't cleared. Open Share to clear it.", 'error')
+      }
       onSaved({ state: data, queued: res.status === 202 })
     } catch {
+      await undoReady()
       setError("Sharing couldn't be saved. Try again.")
     } finally {
       setBusy(false)
@@ -231,12 +290,9 @@ export function ShareDialog({
 
   const loadFailed = groups.isError || state.isError
   const noGroups = groups.isSuccess && groups.data.length === 0
-  const hasCount = model
-    ? model.granted.filter((g) => !model.removed[g]).length + model.locked.length
-    : 0
-  const waiting = model ? model.pending.filter((g) => !model.removed[g]).length : 0
-  const verb = request.resourceType === 'agent' ? 'use' : 'see'
-  const lines = noteLines(request)
+  const count = model ? audienceCount(model) : ''
+  const verb = model?.agent ? 'use' : 'see'
+  const lines = noteLines({ ...request, draft: request.draft && !readied })
 
   return (
     <>
@@ -356,10 +412,9 @@ export function ShareDialog({
                   >
                     Who can {verb} it
                   </h3>
-                  {(hasCount > 0 || waiting > 0) && (
+                  {count && (
                     <span className="tw:text-xs" style={{ color: C.textMuted }}>
-                      {plural(hasCount, 'group', 'groups')}
-                      {waiting ? ` · ${waiting} waiting` : ''}
+                      {count}
                     </span>
                   )}
                 </div>
@@ -396,6 +451,28 @@ export function ShareDialog({
                   ))}
                 </ul>
                 {extra}
+              </div>
+            )}
+            {notReady && (
+              <div className="tw:mt-3">
+                <Alert variant="warning">
+                  <span className="tw:flex tw:flex-wrap tw:items-center tw:gap-x-3 tw:gap-y-2">
+                    <span>
+                      Give “{request.title || 'this agent'}” a role in the builder before you share
+                      it.
+                    </span>
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      size="small"
+                      onClick={() =>
+                        window.location.assign(`/agents/build?open=${encodeURIComponent(id)}`)
+                      }
+                    >
+                      Open builder
+                    </Button>
+                  </span>
+                </Alert>
               </div>
             )}
             {error && (
@@ -544,7 +621,9 @@ function ShareRow({
             type="button"
             size="small"
             variant={a.quiet ? 'invisible' : 'secondary'}
-            aria-label={`${a.label} ${r.name}`}
+            aria-label={
+              a.act === 'dismiss' ? `Got it, keep ${r.name} declined` : `${a.label} ${r.name}`
+            }
             onClick={() => onAct(a.act)}
           >
             {a.label}

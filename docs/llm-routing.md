@@ -290,11 +290,10 @@ that covers: `src/store_guardrails/` (guardrails LLM review — see `llm_review.
 and the admin builder endpoints (`app/api/package_builder.py`,
 `app/api/mcp_builder.py`, `app/api/entity_builder.py`,
 `app/api/agent_builder.py`). `src/ingest/vision.py`
-(Tier-2 image OCR) and the offline eval harness's `--llm-assist` grading pass
-(`scripts/eval/grade.py::llm_assist_grade`) build a raw `AnthropicVertex`
+(Tier-2 image OCR) builds a raw `AnthropicVertex`
 client via `vertex_config_or_none()` + `connectors.llm.vertex_provider
 .create_vertex_client()` instead — same fallback, no `StructuredExtractor`
-involved because both need free-form `messages.create()` rather than
+involved because it needs free-form `messages.create()` rather than
 `extract_json()`.
 
 **Interactive chat and the agent-as-API runtime use a *separate* config

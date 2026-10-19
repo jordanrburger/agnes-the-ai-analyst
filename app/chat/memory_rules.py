@@ -23,11 +23,12 @@ memory for that session, never the session — the same posture as
 from __future__ import annotations
 
 import logging
+import re
 from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from src.memory_rules import WRITER_SANDBOX, render_rule_files, write_rule_files
+from src.memory_rules import DECISIONS_FILENAME, WRITER_SANDBOX, render_rule_files, write_rule_files
 
 if TYPE_CHECKING:
     from src.corporate_memory.overlay import CheckDelivery
@@ -104,14 +105,30 @@ def render_memory_rule_files(
                 return None
             subject = dict(user)
         bundle = build_agent_bundle(subject, conn, now=now, delivery=delivery)
-        return _rendered(bundle)
+        decisions = None if delivery is not None else _decisions_payload(subject, user_email, now)
+        return _rendered(bundle, decisions)
     except Exception:
         logger.exception("corporate memory render failed for %s — session continues without it", user_email)
         return None
 
 
-def _rendered(bundle: dict) -> dict[str, str]:
-    return render_rule_files(bundle.get("mandatory") or [], bundle.get("approved") or [], writer=WRITER_SANDBOX)
+def _decisions_payload(subject: Any, user_email: str, now: datetime | None) -> dict | None:
+    try:
+        from app.auth.system_users import is_check_runner
+        from src.company_decisions.delivery import bundle_for
+
+        if is_check_runner(user_email):
+            return None
+        return bundle_for(subject, now=now, writer=WRITER_SANDBOX).payload()
+    except Exception:
+        logger.exception("company decisions render failed for %s — session continues without them", user_email)
+        return None
+
+
+def _rendered(bundle: dict, decisions: dict | None = None) -> dict[str, str]:
+    return render_rule_files(
+        bundle.get("mandatory") or [], bundle.get("approved") or [], writer=WRITER_SANDBOX, decisions=decisions
+    )
 
 
 def render_check_session_rules(session: Any) -> dict[str, str] | None:
@@ -240,4 +257,49 @@ def record_session_memory_delivery(session: Any, *, owner: dict | None = None) -
         )
     except Exception:
         logger.exception("corporate memory delivery could not be recorded for session %s", getattr(session, "id", None))
+        return 0
+
+
+DECISION_ID_IN_TEXT_RE = re.compile(r"\bdec_[0-9a-f]{1,64}\b")
+
+
+def session_decisions_text(session_dir: Path | str) -> str | None:
+    try:
+        return (Path(session_dir) / RULES_SUBDIR / DECISIONS_FILENAME).read_text(encoding="utf-8", errors="replace")
+    except (OSError, TypeError, ValueError):
+        return None
+
+
+def record_session_decision_delivery(
+    session: Any, subject: Any, owner: dict | None = None, *, rendered: str | None
+) -> int:
+    try:
+        if session is None or getattr(session, "is_co_session", False) or not rendered:
+            return 0
+        in_file = set(DECISION_ID_IN_TEXT_RE.findall(rendered))
+        if not in_file:
+            return 0
+        from app.auth.system_users import is_check_runner
+        from src.company_decisions.delivery import bundle_for
+        from src.company_decisions.usage import record_delivered
+        from src.repositories import users_repo
+        from src.repositories.company_decision_usage_pg import SOURCE_CHAT
+
+        if is_check_runner(session.user_email):
+            return 0
+        person = owner or users_repo().get_by_email(session.user_email)
+        if not person:
+            return 0
+        ids = [
+            decision_id
+            for decision_id in bundle_for(
+                subject if subject is not None else dict(person),
+                now=getattr(session, "started_at", None),
+                writer=WRITER_SANDBOX,
+            ).ids()
+            if decision_id in in_file
+        ]
+        return record_delivered(ids, user_id=dict(person).get("id"), source=SOURCE_CHAT, thread_id=str(session.id))
+    except Exception:
+        logger.exception("company decision delivery could not be recorded for session %s", getattr(session, "id", None))
         return 0

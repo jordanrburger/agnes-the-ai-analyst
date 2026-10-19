@@ -197,7 +197,6 @@ __all__ = [
     "agent_webhooks_repo",
     "agent_artifacts_repo",
     # Agent memories (v102, agent-api V1c)
-    "agent_memories_repo",
     # Agent schedules (v119, agent schedules)
     "agent_schedules_repo",
     # Agent runs (0121_agent_runs) — Postgres-only
@@ -226,10 +225,15 @@ __all__ = [
     "memory_signals_repo",
     "semantic_annotations_repo",
     "memory_items_repo",
+    "memory_notes_repo",
+    "user_memory_settings_repo",
     "memory_item_usage_repo",
     "memory_checks_repo",
     "memory_open_questions_repo",
     "company_decisions_repo",
+    "company_decision_usage_repo",
+    "decision_requests_repo",
+    "rolling_notification_counts_repo",
     "sp_content_dependencies_repo",
     "sp_origin_repo",
     "sharepoint_acl_repo",
@@ -253,6 +257,7 @@ __all__ = [
     "llm_calls_repo",
     "chat_message_feedback_repo",
     "agent_conversation_repo",
+    "chat_channel_repo",
     "web_journeys_repo",
     # Admin-triggered process restarts (spec 2026-09-29) — Postgres-only
     "process_restart_requests_repo",
@@ -274,6 +279,7 @@ __all__ = [
     "data_app_tables_repo",
     # Artifacts (port of the KBC Artifact Hub, issue #2502) — Postgres-only
     "artifacts_repo",
+    "product_events_repo",
     "artifact_access_requests_repo",
     "artifact_comments_repo",
     "design_systems_repo",
@@ -293,6 +299,7 @@ __all__ = [
     "personal_agent_rules_repo",
     "standing_instructions_repo",
     "personal_agent_digests_repo",
+    "agent_notify_outbox_repo",
     "personal_agent_notices_repo",
     "artifact_decisions_repo",
     "report_action_runs_repo",
@@ -310,6 +317,9 @@ __all__ = [
     "mcp_source_status_repo",
     # Per-agent execution profiles (0151_agent_execution_profiles) — Postgres-only
     "agent_execution_profiles_repo",
+    "agent_pauses_repo",
+    "agent_questions_repo",
+    "agent_tasks_repo",
     # Credentials an agent holds in its own right (0148_agent_credentials) — Postgres-only
     "agent_credentials_repo",
     "agent_connection_sign_ins_repo",
@@ -321,9 +331,12 @@ __all__ = [
     # Session-analysis clustering (0146_session_topics) — Postgres-only
     "session_facet_embeddings_repo",
     "session_topics_repo",
+    "session_taxonomy_repo",
     "session_failure_issues_repo",
     "voice_calls_repo",
     "user_phone_numbers_repo",
+    "push_devices_repo",
+    "push_deliveries_repo",
     "agent_voice_settings_repo",
     "user_preferences_repo",
     "agent_voice_extensions_repo",
@@ -791,10 +804,6 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
         PG: ("src.repositories.agent_artifacts_pg", "AgentArtifactsPgRepository"),
     },
     # Agent memories (v102, agent-api V1c)
-    "agent_memories": {
-        DUCKDB: ("src.repositories.agent_memories", "AgentMemoriesRepository"),
-        PG: ("src.repositories.agent_memories_pg", "AgentMemoriesPgRepository"),
-    },
     # Agent schedules (v119, agent schedules)
     "agent_schedules": {
         DUCKDB: ("src.repositories.agent_schedules", "AgentSchedulesRepository"),
@@ -888,6 +897,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     "agent_conversation": {
         PG: ("src.repositories.agent_conversations_pg", "AgentConversationPgRepository"),
     },
+    "chat_channel": {
+        PG: ("src.repositories.chat_channels_pg", "ChatChannelsPgRepository"),
+    },
     # Client-side web-chat journey timings (#2951 phase 1) — POSTGRES-ONLY,
     # same reasoning as llm_calls above. The ingest route's PG gate
     # (app/api/web_telemetry.py) raises the typed 501 before ever resolving
@@ -920,6 +932,12 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     "memory_items": {
         PG: ("src.repositories.memory_items_pg", "MemoryItemsPgRepository"),
     },
+    "memory_notes": {
+        PG: ("src.repositories.memory_notes_pg", "MemoryNotesPgRepository"),
+    },
+    "user_memory_settings": {
+        PG: ("src.repositories.user_memory_settings_pg", "UserMemorySettingsPgRepository"),
+    },
     "memory_item_usage": {
         PG: ("src.repositories.memory_item_usage_pg", "MemoryItemUsagePgRepository"),
     },
@@ -931,6 +949,15 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     },
     "company_decisions": {
         PG: ("src.repositories.company_decisions_pg", "CompanyDecisionsPgRepository"),
+    },
+    "company_decision_usage": {
+        PG: ("src.repositories.company_decision_usage_pg", "CompanyDecisionUsagePgRepository"),
+    },
+    "decision_requests": {
+        PG: ("src.repositories.decision_requests_pg", "DecisionRequestsPgRepository"),
+    },
+    "rolling_notification_counts": {
+        PG: ("src.repositories.rolling_notification_counts_pg", "RollingNotificationCountsPgRepository"),
     },
     "sp_content_dependencies": {
         PG: ("src.repositories.sp_content_dependencies_pg", "SpContentDependenciesPgRepository"),
@@ -1056,6 +1083,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     "artifacts": {
         PG: ("src.repositories.artifacts_pg", "ArtifactsPgRepository"),
     },
+    "product_events": {
+        PG: ("src.repositories.product_events_pg", "ProductEventsPgRepository"),
+    },
     "artifact_comments": {
         PG: ("src.repositories.artifact_comments_pg", "ArtifactCommentsPgRepository"),
     },
@@ -1128,6 +1158,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     },
     "standing_instructions": {
         PG: ("src.repositories.standing_instructions_pg", "StandingInstructionsPgRepository"),
+    },
+    "agent_notify_outbox": {
+        PG: ("src.repositories.agent_notify_outbox_pg", "AgentNotifyOutboxPgRepository"),
     },
     "personal_agent_digests": {
         PG: ("src.repositories.personal_agent_digests_pg", "PersonalAgentDigestsPgRepository"),
@@ -1212,6 +1245,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     "session_topics": {
         PG: ("src.repositories.session_topics_pg", "SessionTopicsPgRepository"),
     },
+    "session_taxonomy": {
+        PG: ("src.repositories.session_taxonomy_pg", "SessionTaxonomyPgRepository"),
+    },
     "session_failure_issues": {
         PG: ("src.repositories.session_failure_issues_pg", "SessionFailureIssuesPgRepository"),
     },
@@ -1220,6 +1256,21 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     },
     "user_phone_numbers": {
         PG: ("src.repositories.user_phone_numbers_pg", "UserPhoneNumbersPgRepository"),
+    },
+    "push_devices": {
+        PG: ("src.repositories.push_devices_pg", "PushDevicesPgRepository"),
+    },
+    "push_deliveries": {
+        PG: ("src.repositories.push_deliveries_pg", "PushDeliveriesPgRepository"),
+    },
+    "agent_pauses": {
+        PG: ("src.repositories.agent_pauses_pg", "AgentPausesPgRepository"),
+    },
+    "agent_tasks": {
+        PG: ("src.repositories.agent_tasks_pg", "AgentTasksPgRepository"),
+    },
+    "agent_questions": {
+        PG: ("src.repositories.agent_questions_pg", "AgentQuestionsPgRepository"),
     },
     "agent_voice_settings": {
         PG: ("src.repositories.agent_voice_settings_pg", "AgentVoiceSettingsPgRepository"),
@@ -1698,9 +1749,6 @@ def agent_artifacts_repo() -> Any:
 
 
 # Agent memories (v102, agent-api V1c)
-def agent_memories_repo() -> Any:
-    return _build("agent_memories")
-
 
 # Agent schedules (v119, agent schedules)
 def agent_schedules_repo() -> Any:
@@ -1779,6 +1827,14 @@ def memory_items_repo() -> Any:
     return _build("memory_items")
 
 
+def memory_notes_repo() -> Any:
+    return _build("memory_notes")
+
+
+def user_memory_settings_repo() -> Any:
+    return _build("user_memory_settings")
+
+
 def memory_item_usage_repo() -> Any:
     return _build("memory_item_usage")
 
@@ -1793,6 +1849,18 @@ def memory_open_questions_repo() -> Any:
 
 def company_decisions_repo() -> Any:
     return _build("company_decisions")
+
+
+def company_decision_usage_repo() -> Any:
+    return _build("company_decision_usage")
+
+
+def decision_requests_repo() -> Any:
+    return _build("decision_requests")
+
+
+def rolling_notification_counts_repo() -> Any:
+    return _build("rolling_notification_counts")
 
 
 def sp_content_dependencies_repo() -> Any:
@@ -1887,6 +1955,10 @@ def agent_conversation_repo() -> Any:
     return _build("agent_conversation")
 
 
+def chat_channel_repo() -> Any:
+    return _build("chat_channel")
+
+
 # Client-side web-chat journey timings (#2951 phase 1) — POSTGRES-ONLY, same
 # posture as llm_calls_repo above.
 def web_journeys_repo() -> Any:
@@ -1965,6 +2037,10 @@ def data_app_collaborators_repo() -> Any:
 def artifacts_repo() -> Any:
     """Artifacts metadata (PG-only)."""
     return _build("artifacts")
+
+
+def product_events_repo() -> Any:
+    return _build("product_events")
 
 
 def artifact_access_requests_repo() -> Any:
@@ -2063,6 +2139,10 @@ def personal_agent_rules_repo() -> Any:
 
 def standing_instructions_repo() -> Any:
     return _build("standing_instructions")
+
+
+def agent_notify_outbox_repo() -> Any:
+    return _build("agent_notify_outbox")
 
 
 def personal_agent_digests_repo() -> Any:
@@ -2177,6 +2257,10 @@ def session_topics_repo() -> Any:
     return _build("session_topics")
 
 
+def session_taxonomy_repo() -> Any:
+    return _build("session_taxonomy")
+
+
 def session_failure_issues_repo() -> Any:
     return _build("session_failure_issues")
 
@@ -2187,6 +2271,26 @@ def voice_calls_repo() -> Any:
 
 def user_phone_numbers_repo() -> Any:
     return _build("user_phone_numbers")
+
+
+def push_devices_repo() -> Any:
+    return _build("push_devices")
+
+
+def push_deliveries_repo() -> Any:
+    return _build("push_deliveries")
+
+
+def agent_pauses_repo() -> Any:
+    return _build("agent_pauses")
+
+
+def agent_tasks_repo() -> Any:
+    return _build("agent_tasks")
+
+
+def agent_questions_repo() -> Any:
+    return _build("agent_questions")
 
 
 def agent_voice_settings_repo() -> Any:

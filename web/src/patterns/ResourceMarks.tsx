@@ -1,0 +1,102 @@
+import { Badge, Tooltip } from '@keboola/design'
+import { BadgeCheck } from '@keboola/design/icons'
+import type { ReactNode } from 'react'
+import { STATUS_INK, type StatusTone } from '../theme/status-ink'
+
+export type MarkStatus = StatusTone
+
+export interface StatusLabelProps {
+  status: MarkStatus
+  label?: string
+  size?: 'default' | 'large'
+}
+
+export function StatusLabel({ status, label, size = 'default' }: StatusLabelProps) {
+  const large = size === 'large'
+  if (label === undefined) return null
+  return (
+    <span
+      className={
+        large
+          ? 'tw:flex tw:items-center tw:gap-2 tw:whitespace-nowrap tw:text-sm'
+          : 'tw:inline-flex tw:items-center tw:gap-1.5'
+      }
+      style={STATUS_INK[status]}
+    >
+      {label}
+    </span>
+  )
+}
+
+export interface TagChipProps {
+  children: ReactNode
+  active?: boolean
+}
+
+export function TagChip({ children, active = false }: TagChipProps) {
+  return (
+    <Badge variant="tag" color={active ? 'blue-inverse' : 'gray-inverse'}>
+      {children}
+    </Badge>
+  )
+}
+
+export interface IconFlagProps {
+  tooltip: string
+  children: ReactNode
+}
+
+export function IconFlag({ tooltip, children }: IconFlagProps) {
+  return (
+    <Tooltip tooltip={tooltip} triggerAsChild>
+      <span
+        className="tw:inline-flex tw:shrink-0 tw:items-center tw:gap-1 tw:text-xs"
+        style={{ color: 'var(--ds-text-muted)' }}
+        aria-label={tooltip}
+        role="img"
+      >
+        {children}
+      </span>
+    </Tooltip>
+  )
+}
+
+export type TrustLevel = 'verified' | 'community'
+
+const TRUST = {
+  verified: {
+    color: 'blue-inverse',
+    label: 'Verified',
+    title: 'Verified: written by a user and checked by your organization',
+  },
+  community: {
+    color: 'gray-inverse',
+    label: 'Community',
+    title: 'Community: written by a user, not checked by your organization',
+  },
+} as const
+
+export function TrustBadge({ level }: { level: TrustLevel }) {
+  const trust = TRUST[level]
+  return (
+    <Badge variant="tag" color={trust.color} title={trust.title}>
+      {trust.label}
+    </Badge>
+  )
+}
+
+export function AuthorTrust({ level }: { level: TrustLevel }) {
+  const trust = TRUST[level]
+  return (
+    <Tooltip tooltip={trust.title} triggerAsChild>
+      <span
+        className="tw:inline-flex tw:shrink-0 tw:items-center tw:gap-1 tw:whitespace-nowrap"
+        style={{ color: level === 'verified' ? 'var(--ds-primary)' : 'var(--ds-text-muted)' }}
+        aria-label={trust.title}
+      >
+        {level === 'verified' ? <BadgeCheck aria-hidden size={14} /> : <span aria-hidden>·</span>}
+        <span>{trust.label}</span>
+      </span>
+    </Tooltip>
+  )
+}

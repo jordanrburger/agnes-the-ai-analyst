@@ -151,6 +151,8 @@
 
   const agentsSection = document.getElementById("rail-agents");
   const agentsList = document.getElementById("agent-conversation-list");
+  const channelsSection = document.getElementById("rail-channels");
+  const channelsList = document.getElementById("channel-list");
   if (agentsSection && agentsList) {
     const REFRESH_MS = 60000;
 
@@ -160,6 +162,13 @@
     let inFlight = null;
 
     const topicsOn = agentsSection.dataset.topics === "1";
+    const channelsOn = agentsSection.dataset.channels === "1";
+    let channelRows = [];
+    let channelAgentIds = new Set();
+    let activeChannelId = null;
+    let channelOpenHandler = null;
+    let railLoaded = false;
+    let channelsLoaded = false;
     const expandedAgents = new Set();
     const closedOpen = new Set();
     const closedCache = new Map();
@@ -176,6 +185,29 @@
     const PLUS_SVG =
       '<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 5v14M5 12h14" stroke="currentColor" ' +
       'stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+
+    const HASH_SVG =
+      '<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M9 4 7 20M17 4l-2 16M4 9h16M3 15h16" ' +
+      'stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+    const TOPIC_SVG =
+      '<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M5 5h14a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1h-8l-4 4v-4H5a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1Z" ' +
+      'stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+
+    function agentInitials(name) {
+      const words = String(name || "").trim().split(/\s+/).filter(Boolean);
+      if (words.length === 0) return "?";
+      const letters =
+        words.length === 1 ? [...words[0]].slice(0, 2) : [[...words[0]][0], [...words[words.length - 1]][0]];
+      return letters.join("").toUpperCase();
+    }
+
+    function makeAvatar(name) {
+      const avatar = document.createElement("span");
+      avatar.className = "rail-agent-avatar";
+      avatar.setAttribute("aria-hidden", "true");
+      avatar.textContent = agentInitials(name);
+      return avatar;
+    }
 
     function chatHref(row) {
       return `/chat?agent=${encodeURIComponent(row.agent_id)}`;
@@ -226,6 +258,12 @@
       link.title = topicTitle(topic);
       link.setAttribute("aria-label", topic.unread && !closed ? `${topicTitle(topic)}, unread messages` : topicTitle(topic));
       if (topic.session_id === activeSessionId) link.setAttribute("aria-current", "page");
+
+      const topicIcon = document.createElement("span");
+      topicIcon.className = "rail-topic-icon";
+      topicIcon.setAttribute("aria-hidden", "true");
+      topicIcon.innerHTML = TOPIC_SVG;
+      link.appendChild(topicIcon);
 
       const label = document.createElement("span");
       label.className = "cloud-chat-list-label";
@@ -306,6 +344,20 @@
       const group = document.createElement("li");
       group.className = "rail-topics-group";
       group.dataset.agentId = row.agent_id;
+      const head = document.createElement("div");
+      head.className = "rail-topics-head";
+      const headLabel = document.createElement("span");
+      headLabel.className = "rail-topics-label";
+      headLabel.textContent = "Your topics";
+      head.appendChild(headLabel);
+      const addTopic = document.createElement("button");
+      addTopic.type = "button";
+      addTopic.className = "rail-topics-add";
+      addTopic.textContent = "+ New topic";
+      addTopic.setAttribute("aria-label", `New topic with ${row.agent_name}`);
+      addTopic.addEventListener("click", () => startNewTopic(row));
+      head.appendChild(addTopic);
+      group.appendChild(head);
       const ul = document.createElement("ul");
       ul.className = "cloud-chat-list rail-topic-list";
       ul.setAttribute("role", "list");
@@ -327,19 +379,19 @@
       closedToggle.className = "rail-topics-closed-toggle";
       const closedIsOpen = closedOpen.has(row.agent_id);
       closedToggle.setAttribute("aria-expanded", closedIsOpen ? "true" : "false");
-      closedToggle.textContent = "Closed topics";
+      closedToggle.textContent = closedIsOpen ? "Hide done topics" : "Done topics";
       closedToggle.addEventListener("click", () => toggleClosed(row));
       closedLi.appendChild(closedToggle);
       ul.appendChild(closedLi);
       if (closedIsOpen) {
         const closed = closedCache.get(row.agent_id);
         const failed = closedFailed.has(row.agent_id);
-        const noteText = closed === undefined ? "Loading..." : failed && closed.length === 0 ? "" : closed.length === 0 ? "No closed topics" : "";
+        const noteText = closed === undefined ? "Loading..." : failed && closed.length === 0 ? "" : closed.length === 0 ? "No done topics" : "";
         if (failed) {
           const errLi = document.createElement("li");
           errLi.className = "rail-topics-note";
           errLi.setAttribute("role", "alert");
-          errLi.textContent = "Closed topics could not be loaded. ";
+          errLi.textContent = "Done topics could not be loaded. ";
           const retry = document.createElement("button");
           retry.type = "button";
           retry.className = "rail-topics-closed-toggle";
@@ -381,10 +433,165 @@
       return group;
     }
 
+    function channelHref(channel) {
+      return `/chat?channel=${encodeURIComponent(channel.id)}`;
+    }
+
+    function channelLabel(channel, agentName) {
+      if (channel.sealed) return `${channel.name}, history hidden`;
+      const parts = [channel.name];
+      if (agentName) parts.push(`with ${agentName}`);
+      if (channel.blocked) parts.push("agent paused");
+      if (channel.mentioned) parts.push("you were mentioned");
+      else if (channel.unread > 0) parts.push("unread messages");
+      return parts.join(", ");
+    }
+
+    function makeChannelRow(group, channel) {
+      const li = document.createElement("li");
+      li.dataset.channelId = channel.id;
+      li.classList.add("rail-channel-row");
+      if (channel.unread > 0 || channel.mentioned) li.classList.add("is-unread");
+      if (channel.id === activeChannelId) li.classList.add("is-active");
+
+      const link = document.createElement("a");
+      link.className = "cloud-chat-list-link";
+      link.href = channelHref(channel);
+      link.title = channelLabel(channel, group.agent_name);
+      link.setAttribute("aria-label", channelLabel(channel, group.agent_name));
+      if (channel.id === activeChannelId) link.setAttribute("aria-current", "page");
+
+      const hash = document.createElement("span");
+      hash.className = "rail-channel-hash";
+      hash.setAttribute("aria-hidden", "true");
+      hash.innerHTML = HASH_SVG;
+      link.appendChild(hash);
+
+      const text = document.createElement("span");
+      text.className = "rail-channel-text";
+      const label = document.createElement("span");
+      label.className = "cloud-chat-list-label rail-channel-name";
+      label.textContent = channel.name;
+      text.appendChild(label);
+      const withAgent = document.createElement("span");
+      withAgent.className = "rail-channel-agent";
+      withAgent.textContent = `with ${group.agent_name}`;
+      text.appendChild(withAgent);
+      link.appendChild(text);
+
+      if (channel.sealed || channel.blocked) {
+        const state = document.createElement("span");
+        state.className = "rail-channel-state";
+        state.textContent = channel.sealed ? "hidden" : "paused";
+        link.appendChild(state);
+      }
+      if (channel.mentioned) {
+        const badge = document.createElement("span");
+        badge.className = "rail-channel-mention";
+        badge.setAttribute("aria-hidden", "true");
+        badge.textContent = "@";
+        link.appendChild(badge);
+      } else if (channel.unread > 0) {
+        const dot = document.createElement("span");
+        dot.className = "rail-agent-unread-dot";
+        dot.setAttribute("aria-hidden", "true");
+        link.appendChild(dot);
+      }
+
+      link.addEventListener("click", (event) => {
+        if (!channelOpenHandler || event.defaultPrevented) return;
+        if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+        event.preventDefault();
+        channelOpenHandler(channel.id);
+      });
+      li.appendChild(link);
+      return li;
+    }
+
+    function makeAgentOnlyRow(entry) {
+      const li = document.createElement("li");
+      li.dataset.agentId = entry.agentId;
+      li.classList.add("rail-agent-row");
+      const link = document.createElement("a");
+      link.className = "cloud-chat-list-link";
+      link.href = chatHref({ agent_id: entry.agentId });
+      link.title = entry.agentName;
+      link.appendChild(makeAvatar(entry.agentName));
+      const label = document.createElement("span");
+      label.className = "cloud-chat-list-label";
+      label.textContent = entry.agentName;
+      link.appendChild(label);
+      li.appendChild(link);
+      return li;
+    }
+
+    function displayEntries() {
+      const entries = rows.map((row) => ({ row, agentId: row.agent_id, agentName: row.agent_name }));
+      for (const group of channelRows) {
+        if (group.runnable !== true || rows.some((row) => row.agent_id === group.agent_id)) continue;
+        entries.push({ row: null, agentId: group.agent_id, agentName: group.agent_name });
+      }
+      return entries;
+    }
+
+    function channelsFlat() {
+      const flat = [];
+      for (const group of channelRows) {
+        for (const channel of group.channels) flat.push({ group, channel });
+      }
+      return flat.sort(
+        (a, b) =>
+          a.channel.name.localeCompare(b.channel.name, undefined, { sensitivity: "base" }) ||
+          (a.channel.id < b.channel.id ? -1 : 1),
+      );
+    }
+
+    function skeletonRows(list) {
+      for (let i = 0; i < 2; i += 1) {
+        const li = document.createElement("li");
+        li.className = "rail-skel";
+        li.setAttribute("aria-hidden", "true");
+        const bar = document.createElement("span");
+        bar.className = "rail-skel-bar";
+        li.appendChild(bar);
+        list.appendChild(li);
+      }
+    }
+
+    function paintSkeleton() {
+      agentsList.innerHTML = "";
+      skeletonRows(agentsList);
+      agentsSection.hidden = false;
+      if (channelsSection && channelsList && channelsOn) {
+        channelsList.innerHTML = "";
+        skeletonRows(channelsList);
+        channelsSection.hidden = false;
+      }
+    }
+
+    paintSkeleton();
+
+    function renderChannels() {
+      if (!channelsSection || !channelsList) return;
+      channelsList.innerHTML = "";
+      const flat = channelsFlat();
+      for (const { group, channel } of flat) channelsList.appendChild(makeChannelRow(group, channel));
+      if (flat.length === 0 && !channelsLoaded) {
+        skeletonRows(channelsList);
+      } else if (flat.length === 0) {
+        const none = document.createElement("li");
+        none.className = "rail-channels-empty";
+        none.textContent = "No channels yet.";
+        channelsList.appendChild(none);
+      }
+      channelsSection.hidden = !channelsOn;
+    }
+
     function makeRow(row) {
       const li = document.createElement("li");
       li.dataset.id = row.session_id;
       li.dataset.agentId = row.agent_id;
+      li.classList.add("rail-agent-row");
       if (row.unread) li.classList.add("is-unread");
       if (row.session_id === activeSessionId) li.classList.add("is-active");
 
@@ -394,6 +601,8 @@
       link.title = row.agent_name;
       link.setAttribute("aria-label", row.unread ? `${row.agent_name}, unread messages` : row.agent_name);
       if (row.session_id === activeSessionId) link.setAttribute("aria-current", "page");
+
+      link.appendChild(makeAvatar(row.agent_name));
 
       const label = document.createElement("span");
       label.className = "cloud-chat-list-label";
@@ -431,6 +640,15 @@
         li.appendChild(
           actionButton("rail-agent-new-topic", `New topic with ${row.agent_name}`, PLUS_SVG, () => startNewTopic(row)),
         );
+      }
+      if (channelsOn && channelAgentIds.has(row.agent_id)) {
+        const newChannel = document.createElement("a");
+        newChannel.className = "rail-agent-action rail-agent-new-channel";
+        newChannel.href = `/channels/new?agent=${encodeURIComponent(row.agent_id)}`;
+        newChannel.title = `New channel with ${row.agent_name}`;
+        newChannel.setAttribute("aria-label", `New channel with ${row.agent_name}`);
+        newChannel.innerHTML = HASH_SVG;
+        li.appendChild(newChannel);
       }
       return li;
     }
@@ -470,8 +688,8 @@
     function limitMessage(result) {
       const limit = errorDetail(result).limit;
       return limit
-        ? `You already have ${limit} open topics with this agent. Close one to open another.`
-        : "You already have the most open topics allowed with this agent. Close one to open another.";
+        ? `You already have ${limit} open topics with this agent. Mark one done to open another.`
+        : "You already have the most open topics allowed with this agent. Mark one done to open another.";
     }
 
     async function createTopic(row, rawTitle) {
@@ -590,32 +808,85 @@
         newTopicFocusAgent = focused.dataset.agentId;
       }
       agentsList.innerHTML = "";
-      for (const row of rows) {
-        agentsList.appendChild(makeRow(row));
-        if (topicsOn && expandedAgents.has(row.agent_id)) agentsList.appendChild(makeTopicsGroup(row));
+      const entries = displayEntries();
+      for (const entry of entries) {
+        if (entry.row) {
+          agentsList.appendChild(makeRow(entry.row));
+          if (topicsOn && expandedAgents.has(entry.row.agent_id)) agentsList.appendChild(makeTopicsGroup(entry.row));
+        } else {
+          agentsList.appendChild(makeAgentOnlyRow(entry));
+        }
       }
-      agentsSection.hidden = rows.length === 0;
+      if (!railLoaded && entries.length === 0) skeletonRows(agentsList);
+      agentsSection.hidden = railLoaded && entries.length === 0;
+      renderChannels();
       if (window.railChatSections) window.railChatSections.sync();
-      document.dispatchEvent(new CustomEvent("agnes:agent-conversations-updated", { detail: { rows } }));
+      document.dispatchEvent(new CustomEvent("agnes:agent-conversations-updated", { detail: { rows, channels: channelRows } }));
+    }
+
+    async function loadChannels(onUpdate) {
+      if (!channelsOn) return;
+      const getJson = (path) =>
+        fetch(path, { credentials: "same-origin", headers: { Accept: "application/json" } });
+      const railRequest = getJson("/api/v1/chat-channels/rail")
+        .then(async (r) => {
+          if (!r.ok) {
+            channelRows = [];
+            return;
+          }
+          const body = await r.json();
+          channelRows = body && Array.isArray(body.data) ? body.data : [];
+        })
+        .catch(() => {})
+        .then(() => {
+          channelsLoaded = true;
+          if (onUpdate) onUpdate();
+        });
+      const optionsRequest = getJson("/api/v1/chat-channels/agent-options")
+        .then(async (r) => {
+          const body = r.ok ? await r.json() : null;
+          channelAgentIds = new Set(body && Array.isArray(body.data) ? body.data.map((agent) => agent.id) : []);
+        })
+        .catch(() => {})
+        .then(() => {
+          if (onUpdate) onUpdate();
+        });
+      await Promise.all([railRequest, optionsRequest]);
+    }
+
+    async function reloadChannels() {
+      await loadChannels();
+      render();
     }
 
     async function reload() {
       if (inFlight) return inFlight;
       inFlight = (async () => {
         try {
+          const channelsDone = loadChannels(render);
           const r = await fetch("/api/v1/agent-conversations", {
             credentials: "same-origin",
             headers: { Accept: "application/json" },
           });
-          if (!r.ok) return rows;
+          if (!r.ok) {
+            railLoaded = true;
+            render();
+            await channelsDone;
+            return rows;
+          }
           const body = await r.json();
           rows = Array.isArray(body) ? body : [];
+          railLoaded = true;
+          render();
           if (topicsOn) {
             const stale = [...closedOpen].filter((id) => rowForAgent(id));
             await Promise.all(stale.map(loadClosed));
+            render();
           }
-          render();
+          await channelsDone;
         } catch (_) {
+          railLoaded = true;
+          render();
           return rows;
         } finally {
           inFlight = null;
@@ -700,8 +971,27 @@
       if (closedOpen.has(agentId)) loadClosed(agentId).then(render);
     }
 
+    function markActiveChannel(channelId) {
+      activeChannelId = channelId || null;
+      if (!channelsList) return;
+      for (const li of channelsList.querySelectorAll("li[data-channel-id]")) {
+        const active = li.dataset.channelId === activeChannelId;
+        li.classList.toggle("is-active", active);
+        const link = li.querySelector(".cloud-chat-list-link");
+        if (!link) continue;
+        if (active) link.setAttribute("aria-current", "page");
+        else link.removeAttribute("aria-current");
+      }
+    }
+
     window.railAgents = {
       reload,
+      reloadChannels,
+      markActiveChannel,
+      onOpenChannel(handler) {
+        channelOpenHandler = typeof handler === "function" ? handler : null;
+      },
+      channelsEnabled: channelsOn,
       markRead,
       markActive,
       markThreadRead,
@@ -899,7 +1189,7 @@
     // vanish when the server's empty-session sweep caught up. Same rule as
     // chat.js's `_showsInRail`; `undefined` (a server that does not project
     // the count) keeps the row.
-    const shown = sessions.filter((s) => s.message_count !== 0);
+    const shown = sessions.filter((s) => s.message_count !== 0 && s.agent_is_default !== false);
     const pinned = pinnedList ? shown.filter((s) => s.pinned) : [];
     const dated = (pinnedList ? shown.filter((s) => !s.pinned) : shown).filter(
       // Conversations the caller never started — a scheduled run, or one agent

@@ -4,7 +4,7 @@
     "version": "1.0.0",
     "seed": 20260827,
     "mode": "small",
-    "generated_at": "2026-08-27T20:56:23.826701+00:00"
+    "generated_at": "2026-10-18T00:19:17.425957+00:00"
   },
   "groups": [
     "principal",
@@ -94,10 +94,10 @@
   },
   "documents": [
     {
-      "doc_id": "document:88b5d64187616227",
-      "stable_id": "local:delivery-archive/active-engagements/vantable-systems/ai-value-backlog/sow.md",
+      "doc_id": "document:9c2a530ddd827641",
+      "stable_id": "local:delivery-archive/active-engagements/vantable-systems/ops-value-review/sow.md",
       "name": "sow.md",
-      "path": "delivery-archive/active-engagements/vantable-systems/ai-value-backlog/sow.md",
+      "path": "delivery-archive/active-engagements/vantable-systems/ops-value-review/sow.md",
       "site": "delivery-archive",
       "drive": "active-engagements",
       "source": "local",
@@ -107,7 +107,7 @@
       "modified": "2025-11-03T09:00:00+00:00",
       "author": "delivery-team@meridianpeak.example",
       "last_editor": "delivery-team@meridianpeak.example",
-      "sha256": "88b5d641876162278d37b2d9e757bc9c8ecd3726361b37d34bcc34165cfe7cdf",
+      "sha256": "9c2a530ddd82764196666b92c156f9db72cbb1c4514d429fec0270b9e32f7016",
       "extracted_path": null,
       "extract_status": "ok",
       "crawled_at": null,
@@ -124,10 +124,10 @@
       "doc_key": "core-vantable-sow"
     },
     {
-      "doc_id": "document:713cbd2d69eb4215",
-      "stable_id": "local:delivery-archive/active-engagements/vantable-systems/ai-value-backlog/kickoff-notes.md",
+      "doc_id": "document:418f7853f9ba0871",
+      "stable_id": "local:delivery-archive/active-engagements/vantable-systems/ops-value-review/kickoff-notes.md",
       "name": "kickoff-notes.md",
-      "path": "delivery-archive/active-engagements/vantable-systems/ai-value-backlog/kickoff-notes.md",
+      "path": "delivery-archive/active-engagements/vantable-systems/ops-value-review/kickoff-notes.md",
       "site": "delivery-archive",
       "drive": "active-engagements",
       "source": "local",
@@ -137,7 +137,7 @@
       "modified": "2025-11-12T09:00:00+00:00",
       "author": "delivery-team@meridianpeak.example",
       "last_editor": "delivery-team@meridianpeak.example",
-      "sha256": "713cbd2d69eb42156e959fd59a3e4c986f58d0b6a74a50c7576db07f7ec81305",
+      "sha256": "418f7853f9ba0871a6a720f876a08852125d6d52e599826c8fb4c271ea2bf370",
       "extracted_path": null,
       "extract_status": "ok",
       "crawled_at": null,
@@ -244,10 +244,10 @@
       "doc_key": "core-corundum-risk"
     },
     {
-      "doc_id": "document:58910be38fe74735",
-      "stable_id": "local:delivery-archive/completed-engagements/osprey-fulfillment-group/ai-value-backlog/delivery-summary.md",
+      "doc_id": "document:64c7364333f14677",
+      "stable_id": "local:delivery-archive/completed-engagements/osprey-fulfillment-group/ops-value-review/delivery-summary.md",
       "name": "delivery-summary.md",
-      "path": "delivery-archive/completed-engagements/osprey-fulfillment-group/ai-value-backlog/delivery-summary.md",
+      "path": "delivery-archive/completed-engagements/osprey-fulfillment-group/ops-value-review/delivery-summary.md",
       "site": "delivery-archive",
       "drive": "completed-engagements",
       "source": "local",
@@ -257,7 +257,7 @@
       "modified": "2026-02-20T09:00:00+00:00",
       "author": "delivery-team@meridianpeak.example",
       "last_editor": "delivery-team@meridianpeak.example",
-      "sha256": "58910be38fe747358c54bc09960bd42b0f8936ab9f6aa7070b49a269b5c2564b",
+      "sha256": "64c7364333f146774bc1ff62080ae850f9003e507d97f064b1c304e048bad508",
       "extracted_path": null,
       "extract_status": "ok",
       "crawled_at": null,
@@ -303,10 +303,10 @@
       "doc_key": "s1-secret-codename"
     },
     {
-      "doc_id": "document:29e10f4722690706",
-      "stable_id": "local:proposals-and-pursuits/pricing-sheets/osprey-fulfillment-group/ai-value-backlog-price.md",
-      "name": "ai-value-backlog-price.md",
-      "path": "proposals-and-pursuits/pricing-sheets/osprey-fulfillment-group/ai-value-backlog-price.md",
+      "doc_id": "document:e496d2b1ea2df632",
+      "stable_id": "local:proposals-and-pursuits/pricing-sheets/osprey-fulfillment-group/ops-value-review-price.md",
+      "name": "ops-value-review-price.md",
+      "path": "proposals-and-pursuits/pricing-sheets/osprey-fulfillment-group/ops-value-review-price.md",
       "site": "proposals-and-pursuits",
       "drive": "pricing-sheets",
       "source": "local",
@@ -316,7 +316,7 @@
       "modified": "2026-02-15T09:00:00+00:00",
       "author": "delivery-team@meridianpeak.example",
       "last_editor": "delivery-team@meridianpeak.example",
-      "sha256": "29e10f47226907060b9af496a84815f1d8730bc834d8c35b3df3e4d3e794cc0c",
+      "sha256": "e496d2b1ea2df6320b52c1ddd3f0c4c2aa4cf458688f5d8ee19b0f1700a88ce4",
       "extracted_path": null,
       "extract_status": "ok",
       "crawled_at": null,
@@ -450,10 +450,10 @@
       "doc_key": "trap-scan-signoff"
     },
     {
-      "doc_id": "document:16bf90bc7fe22c45",
-      "stable_id": "local:delivery-archive/completed-engagements/osprey-fulfillment-group/ai-value-backlog/retro.md",
+      "doc_id": "document:9cd89fefeeeb48ad",
+      "stable_id": "local:delivery-archive/completed-engagements/osprey-fulfillment-group/ops-value-review/retro.md",
       "name": "retro.md",
-      "path": "delivery-archive/completed-engagements/osprey-fulfillment-group/ai-value-backlog/retro.md",
+      "path": "delivery-archive/completed-engagements/osprey-fulfillment-group/ops-value-review/retro.md",
       "site": "delivery-archive",
       "drive": "completed-engagements",
       "source": "local",
@@ -463,7 +463,7 @@
       "modified": "2026-03-15T09:00:00+00:00",
       "author": "delivery-team@meridianpeak.example",
       "last_editor": "delivery-team@meridianpeak.example",
-      "sha256": "16bf90bc7fe22c45ff20b160c7b9d44da28d083a701a1691e6da4f64d5c47c54",
+      "sha256": "9cd89fefeeeb48adf6a1e82df35f1641c607692e38e94be99d55c3a571a81688",
       "extracted_path": null,
       "extract_status": "ok",
       "crawled_at": null,
@@ -480,7 +480,7 @@
       "doc_key": "trap-duplicate-a"
     },
     {
-      "doc_id": "document:16bf90bc7fe22c45",
+      "doc_id": "document:9cd89fefeeeb48ad",
       "stable_id": "local:client-services/account-notes/osprey-fulfillment-group/retro-copy.md",
       "name": "retro-copy.md",
       "path": "client-services/account-notes/osprey-fulfillment-group/retro-copy.md",
@@ -493,7 +493,7 @@
       "modified": "2026-03-15T09:00:00+00:00",
       "author": "delivery-team@meridianpeak.example",
       "last_editor": "delivery-team@meridianpeak.example",
-      "sha256": "16bf90bc7fe22c45ff20b160c7b9d44da28d083a701a1691e6da4f64d5c47c54",
+      "sha256": "9cd89fefeeeb48adf6a1e82df35f1641c607692e38e94be99d55c3a571a81688",
       "extracted_path": null,
       "extract_status": "ok",
       "crawled_at": null,
@@ -660,10 +660,10 @@
       "doc_key": "trap-er-corundum-variant"
     },
     {
-      "doc_id": "document:0f11ca3ad678d626",
-      "stable_id": "local:firm-operations/tooling-notes/postmortems/vantable-ai-value-backlog-postmortem.md",
-      "name": "vantable-ai-value-backlog-postmortem.md",
-      "path": "firm-operations/tooling-notes/postmortems/vantable-ai-value-backlog-postmortem.md",
+      "doc_id": "document:ca35896baa64c3d4",
+      "stable_id": "local:firm-operations/tooling-notes/postmortems/vantable-ops-value-review-postmortem.md",
+      "name": "vantable-ops-value-review-postmortem.md",
+      "path": "firm-operations/tooling-notes/postmortems/vantable-ops-value-review-postmortem.md",
       "site": "firm-operations",
       "drive": "tooling-notes",
       "source": "local",
@@ -673,7 +673,7 @@
       "modified": "2026-06-10T09:00:00+00:00",
       "author": "delivery-team@meridianpeak.example",
       "last_editor": "delivery-team@meridianpeak.example",
-      "sha256": "0f11ca3ad678d62647cda8ca0253ce1cffeac9abb0726ee1fdaddfb79dddb92b",
+      "sha256": "ca35896baa64c3d4919c7abdd07a20b0fb5d265ce28957a2a28aef8f57aa170c",
       "extracted_path": null,
       "extract_status": "ok",
       "crawled_at": null,
@@ -783,16 +783,16 @@
   "nodes": [
     {
       "claim_key": "core-1",
-      "id": "engagement:vantable-systems-ai-value-backlog",
+      "id": "engagement:vantable-systems-ops-value-review",
       "type": "engagement",
       "attrs": {
-        "name": "Vantable Systems \u2014 AI Value Backlog",
+        "name": "Vantable Systems \u2014 Ops Value Review",
         "sow_date": "2025-11-03"
       },
       "evidence": [
         {
-          "doc_id": "document:88b5d64187616227",
-          "quote": "Meridian Peak Advisors will deliver the AI Value Backlog engagement for Vantable Systems, with a signed SOW date of November 3, 2025."
+          "doc_id": "document:9c2a530ddd827641",
+          "quote": "Meridian Peak Advisors will deliver the Ops Value Review engagement for Vantable Systems, with a signed SOW date of November 3, 2025."
         }
       ]
     },
@@ -807,23 +807,23 @@
       },
       "evidence": [
         {
-          "doc_id": "document:88b5d64187616227",
+          "doc_id": "document:9c2a530ddd827641",
           "quote": "Vantable Systems is a PE-owned industrial manufacturer with an estimated $210M in annual revenue."
         }
       ]
     },
     {
       "claim_key": "core-8",
-      "id": "finding:vantable-aivb-headline",
+      "id": "finding:vantable-opvr-headline",
       "type": "finding",
       "attrs": {
         "finding_type": "headline",
-        "text": "The AI Value Backlog identified $1.4M in annualized automation opportunity across three business units."
+        "text": "The Ops Value Review identified $1.4M in annualized automation opportunity across three business units."
       },
       "evidence": [
         {
-          "doc_id": "document:88b5d64187616227",
-          "quote": "The AI Value Backlog identified $1.4M in annualized automation opportunity across three business units."
+          "doc_id": "document:9c2a530ddd827641",
+          "quote": "The Ops Value Review identified $1.4M in annualized automation opportunity across three business units."
         }
       ]
     },
@@ -905,21 +905,21 @@
     },
     {
       "claim_key": "core-25",
-      "id": "engagement:osprey-fulfillment-group-ai-value-backlog",
+      "id": "engagement:osprey-fulfillment-group-ops-value-review",
       "type": "engagement",
       "attrs": {
-        "name": "Osprey Fulfillment Group \u2014 AI Value Backlog"
+        "name": "Osprey Fulfillment Group \u2014 Ops Value Review"
       },
       "evidence": [
         {
-          "doc_id": "document:58910be38fe74735",
-          "quote": "Meridian Peak Advisors kicked off the AI Value Backlog engagement for Osprey Fulfillment Group in February 2026."
+          "doc_id": "document:64c7364333f14677",
+          "quote": "Meridian Peak Advisors kicked off the Ops Value Review engagement for Osprey Fulfillment Group in February 2026."
         }
       ]
     },
     {
       "claim_key": "core-29",
-      "id": "finding:osprey-aivb-headline",
+      "id": "finding:osprey-opvr-headline",
       "type": "finding",
       "attrs": {
         "finding_type": "headline",
@@ -927,14 +927,14 @@
       },
       "evidence": [
         {
-          "doc_id": "document:58910be38fe74735",
+          "doc_id": "document:64c7364333f14677",
           "quote": "Consolidating fulfillment reporting onto Snowflake cut month-end close by four days."
         }
       ]
     },
     {
       "claim_key": "s1-1",
-      "id": "engagement:vantable-systems-ai-value-backlog",
+      "id": "engagement:vantable-systems-ops-value-review",
       "type": "engagement",
       "attrs": {
         "price_note": "Internally codenamed Project Umbra-Kestrel for the follow-on phase."
@@ -948,15 +948,15 @@
     },
     {
       "claim_key": "s2-1",
-      "id": "engagement:osprey-fulfillment-group-ai-value-backlog",
+      "id": "engagement:osprey-fulfillment-group-ops-value-review",
       "type": "engagement",
       "attrs": {
         "price_usd": 412000
       },
       "evidence": [
         {
-          "doc_id": "document:29e10f4722690706",
-          "quote": "The Osprey Fulfillment Group AI Value Backlog engagement is priced at $412,000."
+          "doc_id": "document:e496d2b1ea2df632",
+          "quote": "The Osprey Fulfillment Group Ops Value Review engagement is priced at $412,000."
         }
       ]
     },
@@ -1069,7 +1069,7 @@
       "attrs": {},
       "evidence": [
         {
-          "doc_id": "document:88b5d64187616227",
+          "doc_id": "document:9c2a530ddd827641",
           "quote": "Vantable Systems operates in the Manufacturing industry."
         }
       ]
@@ -1082,21 +1082,21 @@
       "attrs": {},
       "evidence": [
         {
-          "doc_id": "document:88b5d64187616227",
+          "doc_id": "document:9c2a530ddd827641",
           "quote": "Vantable Systems is a portfolio company of Anchorstone Capital."
         }
       ]
     },
     {
       "claim_key": "core-5",
-      "src": "engagement:vantable-systems-ai-value-backlog",
+      "src": "engagement:vantable-systems-ops-value-review",
       "type": "of_type",
-      "dst": "service_offering:ai-value-backlog",
+      "dst": "service_offering:ops-value-review",
       "attrs": {},
       "evidence": [
         {
-          "doc_id": "document:88b5d64187616227",
-          "quote": "This engagement is scoped as an AI Value Backlog under Meridian Peak Advisors' standard service catalog."
+          "doc_id": "document:9c2a530ddd827641",
+          "quote": "This engagement is scoped as an Ops Value Review under Meridian Peak Advisors' standard service catalog."
         }
       ]
     },
@@ -1104,14 +1104,14 @@
       "claim_key": "core-6",
       "src": "person:priya-shenvi",
       "type": "worked_on",
-      "dst": "engagement:vantable-systems-ai-value-backlog",
+      "dst": "engagement:vantable-systems-ops-value-review",
       "attrs": {
         "role": "Engagement Lead"
       },
       "evidence": [
         {
-          "doc_id": "document:88b5d64187616227",
-          "quote": "Priya Shenvi is the Engagement Lead on the Vantable Systems AI Value Backlog engagement."
+          "doc_id": "document:9c2a530ddd827641",
+          "quote": "Priya Shenvi is the Engagement Lead on the Vantable Systems Ops Value Review engagement."
         }
       ]
     },
@@ -1123,33 +1123,33 @@
       "attrs": {},
       "evidence": [
         {
-          "doc_id": "document:88b5d64187616227",
+          "doc_id": "document:9c2a530ddd827641",
           "quote": "Priya Shenvi brings deep Data Architecture experience to the engagement."
         }
       ]
     },
     {
       "claim_key": "core-9",
-      "src": "engagement:vantable-systems-ai-value-backlog",
+      "src": "engagement:vantable-systems-ops-value-review",
       "type": "has_finding",
-      "dst": "finding:vantable-aivb-headline",
+      "dst": "finding:vantable-opvr-headline",
       "attrs": {},
       "evidence": [
         {
-          "doc_id": "document:88b5d64187616227",
-          "quote": "The AI Value Backlog identified $1.4M in annualized automation opportunity across three business units."
+          "doc_id": "document:9c2a530ddd827641",
+          "quote": "The Ops Value Review identified $1.4M in annualized automation opportunity across three business units."
         }
       ]
     },
     {
       "claim_key": "core-10",
-      "src": "engagement:vantable-systems-ai-value-backlog",
+      "src": "engagement:vantable-systems-ops-value-review",
       "type": "used_tool",
       "dst": "tool:keboola",
       "attrs": {},
       "evidence": [
         {
-          "doc_id": "document:713cbd2d69eb4215",
+          "doc_id": "document:418f7853f9ba0871",
           "quote": "The delivery team will use Keboola to build the data pipelines for this engagement."
         }
       ]
@@ -1162,7 +1162,7 @@
       "attrs": {},
       "evidence": [
         {
-          "doc_id": "document:713cbd2d69eb4215",
+          "doc_id": "document:418f7853f9ba0871",
           "quote": "Vantable Systems already runs NetSuite as its core ERP platform."
         }
       ]
@@ -1275,14 +1275,14 @@
     },
     {
       "claim_key": "core-26",
-      "src": "engagement:osprey-fulfillment-group-ai-value-backlog",
+      "src": "engagement:osprey-fulfillment-group-ops-value-review",
       "type": "for_client",
       "dst": "client:osprey-fulfillment-group",
       "attrs": {},
       "evidence": [
         {
-          "doc_id": "document:58910be38fe74735",
-          "quote": "Meridian Peak Advisors kicked off the AI Value Backlog engagement for Osprey Fulfillment Group in February 2026."
+          "doc_id": "document:64c7364333f14677",
+          "quote": "Meridian Peak Advisors kicked off the Ops Value Review engagement for Osprey Fulfillment Group in February 2026."
         }
       ]
     },
@@ -1294,33 +1294,33 @@
       "attrs": {},
       "evidence": [
         {
-          "doc_id": "document:58910be38fe74735",
+          "doc_id": "document:64c7364333f14677",
           "quote": "Osprey Fulfillment Group operates in the Logistics industry."
         }
       ]
     },
     {
       "claim_key": "core-28",
-      "src": "engagement:osprey-fulfillment-group-ai-value-backlog",
+      "src": "engagement:osprey-fulfillment-group-ops-value-review",
       "type": "of_type",
-      "dst": "service_offering:ai-value-backlog",
+      "dst": "service_offering:ops-value-review",
       "attrs": {},
       "evidence": [
         {
-          "doc_id": "document:58910be38fe74735",
-          "quote": "This work follows Meridian Peak Advisors' standard AI Value Backlog service offering."
+          "doc_id": "document:64c7364333f14677",
+          "quote": "This work follows Meridian Peak Advisors' standard Ops Value Review service offering."
         }
       ]
     },
     {
       "claim_key": "core-30",
-      "src": "engagement:osprey-fulfillment-group-ai-value-backlog",
+      "src": "engagement:osprey-fulfillment-group-ops-value-review",
       "type": "has_finding",
-      "dst": "finding:osprey-aivb-headline",
+      "dst": "finding:osprey-opvr-headline",
       "attrs": {},
       "evidence": [
         {
-          "doc_id": "document:58910be38fe74735",
+          "doc_id": "document:64c7364333f14677",
           "quote": "Consolidating fulfillment reporting onto Snowflake cut month-end close by four days."
         }
       ]
@@ -1333,20 +1333,20 @@
       "attrs": {},
       "evidence": [
         {
-          "doc_id": "document:58910be38fe74735",
+          "doc_id": "document:64c7364333f14677",
           "quote": "Consolidating fulfillment reporting onto Snowflake cut month-end close by four days."
         }
       ]
     },
     {
       "claim_key": "core-32",
-      "src": "engagement:osprey-fulfillment-group-ai-value-backlog",
+      "src": "engagement:osprey-fulfillment-group-ops-value-review",
       "type": "used_tool",
       "dst": "tool:keboola",
       "attrs": {},
       "evidence": [
         {
-          "doc_id": "document:58910be38fe74735",
+          "doc_id": "document:64c7364333f14677",
           "quote": "The delivery team used Keboola for the underlying data integration work."
         }
       ]
@@ -1440,7 +1440,7 @@
       "attrs": {
         "revenue_usd_estimate": 999000000
       },
-      "doc_id": "document:0f11ca3ad678d626",
+      "doc_id": "document:ca35896baa64c3d4",
       "quote": "Vantable Systems reported prior-year revenue of $999 million.",
       "reason": "quote is not a substring of the document's text \u2014 the verbatim gate (EQ1) must reject it"
     }
@@ -1497,8 +1497,8 @@
           "trap-duplicate-b"
         ],
         "doc_ids": [
-          "document:16bf90bc7fe22c45",
-          "document:16bf90bc7fe22c45"
+          "document:9cd89fefeeeb48ad",
+          "document:9cd89fefeeeb48ad"
         ]
       },
       "succession": {
@@ -1535,7 +1535,7 @@
       "fabrication": {
         "description": "A prepared false claim whose quote is NOT a substring of the document's text -> the verbatim gate (EQ1) must reject it.",
         "doc_key": "trap-fabrication-postmortem",
-        "doc_id": "document:0f11ca3ad678d626",
+        "doc_id": "document:ca35896baa64c3d4",
         "claim_key": "trap-fabrication-1"
       }
     },

@@ -119,6 +119,12 @@ def pytest_addoption(parser: pytest.Parser) -> None:
         ),
     )
     parser.addoption(
+        "--quarantine",
+        action="store_true",
+        default=False,
+        help="Run the tests in tests/quarantine.json without letting their failure fail the run (always on in pull_request and merge_group CI).",
+    )
+    parser.addoption(
         "--shard-files",
         action="store",
         default=None,
@@ -158,6 +164,14 @@ def _broad_local_run(config: pytest.Config) -> str | None:
     if lane == "fast":
         return "--lane fast keeps tens of thousands of tests"
     return f"`{arg}` collects the whole suite"
+
+
+def pytest_sessionstart(session: pytest.Session) -> None:
+    from scripts.ci import quarantine
+
+    config = session.config
+    if quarantine.gating_run() or config.getoption("--quarantine"):
+        config.pluginmanager.register(quarantine.QuarantinePlugin(quarantine.load()), "agnes-quarantine")
 
 
 def pytest_configure(config: pytest.Config) -> None:

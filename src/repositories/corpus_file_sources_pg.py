@@ -17,10 +17,13 @@ that factory call raises ``RequiresPostgresBackend`` (translated to a
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import sqlalchemy as sa
 from sqlalchemy.engine import Engine
+
+if TYPE_CHECKING:
+    from src.sharepoint_access.scope import ReadScope
 
 
 class CorpusFileSourcesPgRepository:
@@ -57,6 +60,27 @@ class CorpusFileSourcesPgRepository:
                 .first()
             )
         return dict(row) if row else None
+
+    def source_urls_for_ids(self, scope: ReadScope, corpus_file_ids: list[str]) -> dict[str, str]:
+        if not corpus_file_ids:
+            return {}
+        readable = scope.readable_file_sources("cfs")
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text(
+                    f"SELECT cfs.corpus_file_id, cfs.source_url FROM {readable.text} "
+                    "WHERE cfs.corpus_file_id = ANY(:ids) AND cfs.source_url IS NOT NULL"
+                ),
+                {**readable.params, "ids": list(corpus_file_ids)},
+            ).all()
+        return {row[0]: row[1] for row in rows}
+
+    def set_source_url(self, corpus_file_id: str, source_url: str | None) -> None:
+        with self._engine.begin() as conn:
+            conn.execute(
+                sa.text("UPDATE corpus_file_sources SET source_url = :url WHERE corpus_file_id = :id"),
+                {"url": source_url, "id": corpus_file_id},
+            )
 
     def get_by_source_doc_id(self, source_doc_id: str) -> dict[str, Any] | None:
         """Look up the mapping row for a producer's ``source_doc_id`` (the

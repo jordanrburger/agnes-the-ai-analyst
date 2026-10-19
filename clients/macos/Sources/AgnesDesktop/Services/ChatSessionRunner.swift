@@ -1,3 +1,4 @@
+import AgnesCore
 import Foundation
 
 /// Named bounds for the bounded shutdown escalation `ChatShutdownGate` runs.
@@ -519,9 +520,11 @@ final class ChatRunnerState: @unchecked Sendable {
 /// Owns one `agnes chat --jsonl` child process.
 public actor ChatSessionRunner: ChatSessionRunning {
   private let stdoutLimits: ChatStdoutLimits
+  private let log: CLIInvocationLog
 
-  public init(stdoutLimits: ChatStdoutLimits = .standard) {
+  public init(stdoutLimits: ChatStdoutLimits = .standard, log: CLIInvocationLog = .shared) {
     self.stdoutLimits = stdoutLimits
+    self.log = log
   }
 
   public func start(launch: ChatLaunch) async throws -> ChatConnection {
@@ -578,8 +581,14 @@ public actor ChatSessionRunner: ChatSessionRunning {
       try? stdoutPipe.fileHandleForReading.close()
       try? stderrPipe.fileHandleForReading.close()
     }
+    let logToken = log.begin(arguments: launch.arguments)
+    let log = self.log
     process.terminationHandler = { finished in
-      state.processTerminated(status: Self.exitStatus(of: finished))
+      let status = Self.exitStatus(of: finished)
+      state.processTerminated(status: status)
+      log.finish(
+        logToken, outcome: status == 0 ? .ok : .failed, exitStatus: status,
+        standardOutputBytes: state.retainedStdoutBytes(), standardError: state.stderrTail())
     }
 
     // `stdin_line_bytes` is not known until HELLO; the writer is created with
@@ -594,6 +603,8 @@ public actor ChatSessionRunner: ChatSessionRunning {
     do {
       try process.run()
     } catch {
+      log.finish(
+        logToken, outcome: .failed, exitStatus: nil, standardError: error.localizedDescription)
       state.abort()
       stdoutPipe.fileHandleForReading.readabilityHandler = nil
       stderrPipe.fileHandleForReading.readabilityHandler = nil
