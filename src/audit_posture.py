@@ -2958,6 +2958,7 @@ JOB_POSTURE: dict[str, str] = {
     "sp-acl-refresh": "job.run",
     "sp-reconcile": "job.run",
     "sp-freshness-dispatch": "job.run",
+    "sp-directory-delta": "job.run",
     "sp-membership-part": "job.run",
     "wallet-catalog-sync": "job.run",
     "agent-job-deliveries": "job.run",

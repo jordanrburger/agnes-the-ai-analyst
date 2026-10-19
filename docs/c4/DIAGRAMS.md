@@ -2944,6 +2944,7 @@ flowchart LR
   e_wkSpFreshness -->|"Drive delta, item permissions and change subscriptions [Microsoft Graph]"| e_sharepoint
   e_wkSpFreshness -->|"Permission reads, mapper and the fenced commit of ACL Sets and ACL Bindings…"| e_wkSpPermissions
   e_wkSpFreshness -->|"Corpus ingest and purge of changed content, Graph transport [in-process]"| e_wkCrawler
+  e_wkSpFreshness -->|"Directory delta of groups and users (Membership Change Tracking), members of a…"| e_entra
   e_wkSpFreshness -->|"Drive generations, delta cursors, folder tree, ACL Sets, ACL Bindings and…"| e_appState
   e_wkSpPermissions -->|"Publishes sp-readability-invalidate after a walk or membership refresh; holds…"| e_coordination
   e_wkSpFreshness -->|"Publishes sp-readability-invalidate after a permission delta, refresh or…"| e_coordination

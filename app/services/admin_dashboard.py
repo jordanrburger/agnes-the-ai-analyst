@@ -33,6 +33,7 @@ from collections.abc import Iterator
 from dataclasses import dataclass
 from typing import Any
 
+from app.services.memory_queue_counts import invalidate_counts
 from app.web.admin_signals import (
     ADMIN_SIGNALS,
     ZONE_NEEDS_FIXING,
@@ -275,6 +276,7 @@ def invalidate_cache() -> None:
     """Drop the Zone-2 cache. Used by tests, which must not inherit a rollup
     computed against a previous fixture's data."""
     global _cache_value, _cache_at, _setup_rail_value, _setup_rail_at
+    invalidate_counts()
     with _cache_lock:
         _cache_value = None
         _cache_at = 0.0

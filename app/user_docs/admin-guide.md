@@ -14,7 +14,10 @@ access](/documentation/admin-access).
 ## Start at the admin overview
 
 Open the [admin overview](/admin). It shows what needs your attention now,
-such as failing syncs and items waiting for review. It also has a setup
+such as failing syncs, items waiting for review, and the corporate memory
+queues: proposals to review, conflicts, open questions and source gaps. Each
+count opens the queue it counts, and **Checks that couldn't run** opens Review
+filtered to the proposals whose checks errored. It also has a setup
 checklist that tracks the steps below and marks each one done as you go.
 The checklist's last step, **Check what they'll see**, is a good way to
 confirm the whole chain works. It is done once every earlier step is done and
@@ -630,10 +633,13 @@ above).
 registration needs read-only consent: Microsoft Graph `Sites.Selected` and
 SharePoint `Sites.Selected`, both with the site role `read` on every
 connected site (one grant serves both), plus Microsoft Graph
-`User.Read.All`. The connection must use a certificate: SharePoint does not
-accept a client secret for these reads. `agnes admin sharepoint access
-consent-check <connection-id>` tests each of these and shows which one
-answers; once the panel below is shown, *Check consent* on the connection's
+`User.Read.All`. For group changes to arrive within minutes (Membership
+Change Tracking, below) it also needs Microsoft Graph `GroupMember.Read.All`;
+if you granted it to the app of an Entra group source, grant it to the
+SharePoint app too, or use one app registration for both. The connection must
+use a certificate: SharePoint does not accept a client secret for these reads.
+`agnes admin sharepoint access consent-check <connection-id>` tests each of
+these and shows which one answers; once the panel below is shown, *Check consent* on the connection's
 card does the same.
 
 **Permission walk.** `agnes admin sharepoint access walk <connection-id>`
@@ -765,12 +771,23 @@ lapsed, delays a change by about 5 minutes instead of losing it. What the
 switch starts is described under
 [SharePoint read model](#sharepoint-read-model).
 
-**How membership changes arrive.** Microsoft sends no notification when
-someone joins or leaves an Entra or Microsoft 365 group, so such a change
-reaches {{ brand }} only when that person's snapshot is renewed: after at most
+**How membership changes arrive.** In the `document` read model,
+**Membership Change Tracking** reads Microsoft's list of directory changes
+every 5 minutes for each connection: people added to or removed from an Entra
+or Microsoft 365 group (as a member or an owner, also through a nested group),
+deleted and restored groups, and disabled or deleted accounts. Each person
+affected has their snapshot renewed 30 seconds later, so a change takes effect
+within about 5.5 minutes. The *Document permissions* panel and `agnes admin
+sharepoint access status <connection-id>` show it as *live* with the time of
+the last read, or *off* with the permission the app lacks. It is off when the
+app has no `GroupMember.Read.All`; it turns live by itself within an hour of
+the consent being granted, and while it is off every admin gets one
+notification, *Membership Change Tracking needs attention*. When it is off,
+and in the `collection` read model, a group change reaches {{ brand }} only
+when that person's snapshot is renewed: after at most
 `membership_refresh_interval_hours` plus about 15 minutes, which is about 2
-hours 15 minutes at the default settings, and about half of that on average. A
-grant and a removal take the same time. A change of a SharePoint site group's
+hours 15 minutes at the default settings. A grant and a removal take the same
+time. A change of a SharePoint site group's
 members arrives within about two minutes when the library has change
 notifications, and within about 15 minutes otherwise.
 
@@ -951,9 +968,9 @@ and `/api/admin/telemetry/identities`.
 - [Improvement](/admin/improvement): what {{ brand }} learned from
   conversations and proposes to change. Its Review tab lists each proposal
   with the proposed statement, where the evidence came from, who the
-  knowledge is shared with, the check result and the next step; opening a
+  knowledge reaches and its domain, the check result and the next step; opening a
   proposal shows each piece of evidence with the person and kind of source it
-  came from, who decided it, and the checks with what each expects; its
+  came from (a chat links to its session transcript for admins, which is audited), who decided it, and the checks with what each expects; its
   [Corporate memory](/admin/improvement/items) tab is the approved knowledge
   itself, with the conversations that used each item. The other tabs are
   conflicts between items, source gaps (data sources people found wrong or
@@ -962,7 +979,11 @@ and `/api/admin/telemetry/identities`.
   question, with the questions that ask the same thing in different words
   folded into it (same Conversation Topic and overlapping wording), and counts
   the people and conversations behind all of them together. Open a row to read
-  every wording in full, see who owns its domain and set the domain. Answer,
+  every wording in full, see who owns its domain, set the domain and see the
+  conversations it came from. On an open question, **Draft with Agnes** opens
+  the chat with the question already typed in, quoted as data, asking for a
+  draft answer with sources and whether it is really a decision; nothing is
+  sent or saved until you send it and answer the question yourself. Answer,
   Dismiss and Request a decision act on the whole group: one answer closes
   every wording, and a later wording joins the closed question instead of
   opening a new row, unless someone asks it again after the answer. A wording

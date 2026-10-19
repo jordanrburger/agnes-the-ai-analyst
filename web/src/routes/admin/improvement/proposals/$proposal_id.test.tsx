@@ -39,4 +39,34 @@ describe('/admin/improvement/proposals/$proposal_id', () => {
       }),
     )
   })
+
+  it('links the conversation only when the server gave a link, and renders the quote as Markdown', async () => {
+    const evidence = (id: string, conversation_url: string | null) => ({
+      id,
+      evidence_kind: 'signal',
+      source: 'chat',
+      thread_id: id,
+      user_id: 'u1',
+      user_name: 'Dana Novak',
+      signal_kind: null,
+      statement: 'Bench.',
+      evidence_quote: 'It is **the flag** with `is_bench` ![x](https://evil.example/p.png)',
+      conversation_end: null,
+      legacy_item_id: null,
+      conversation_url,
+    })
+    renderAt('/admin/improvement/proposals/prop_1', {
+      [`GET ${PATH}`]: () =>
+        json({
+          ...proposal(),
+          evidence: [evidence('c1', '/chat?session=c1'), evidence('c2', null)],
+          verification: null,
+        }),
+      'GET /api/memory/checks': () => json({ checks: [] }),
+    })
+    await screen.findAllByText('is_bench')
+    const hrefs = screen.getAllByRole('link').map((link) => link.getAttribute('href'))
+    expect(hrefs.filter((href) => href?.startsWith('/chat?session='))).toEqual(['/chat?session=c1'])
+    expect(document.querySelector('img')).toBeNull()
+  })
 })

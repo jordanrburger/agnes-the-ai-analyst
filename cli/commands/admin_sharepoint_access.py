@@ -81,6 +81,15 @@ def access_status(
     )
     typer.echo(f"site groups: {json.dumps(body.get('site_groups') or {})}")
     typer.echo(f"membership snapshots: {json.dumps(body.get('membership_snapshots') or {})}")
+    tracking = body.get("membership_change_tracking")
+    if tracking:
+        typer.echo(f"membership change tracking: {tracking['state']}, last read {tracking.get('last_ok_at') or 'never'}")
+        for resource in tracking.get("resources") or []:
+            if resource["state"] == "off":
+                typer.echo(
+                    f"  {resource['resource']}: no consent, next try after {resource.get('consent_denied_until')}"
+                    f" ({resource.get('last_error') or ''})"
+                )
     typer.echo(f"readiness: {json.dumps(body.get('readiness') or {})}")
 
 

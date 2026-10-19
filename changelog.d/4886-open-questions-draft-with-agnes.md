@@ -1,0 +1,2 @@
+### Added
+- **Draft an open question's answer with Agnes.** An open question's details panel on Improvement has a "Draft with Agnes" button for people who can chat. It opens the chat with the question already typed into the composer, quoted as data, and asks Agnes to research it with your own tools and return a draft answer with sources, say whether it is really a decision, and link back to the question. Nothing is sent or saved until you send it and then answer the question yourself. The panel also lists the conversations the question was asked in.
