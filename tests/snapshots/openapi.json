@@ -50239,6 +50239,45 @@
         "title": "MemoryCheckRunOut",
         "type": "object"
       },
+      "MemoryCheckWaitOut": {
+        "properties": {
+          "budget_spent": {
+            "description": "Today's memory check budget has no room for another check.",
+            "title": "Budget Spent",
+            "type": "boolean"
+          },
+          "budget_too_small": {
+            "description": "One check costs more than the whole daily budget, so the checks cannot run until it is raised.",
+            "title": "Budget Too Small",
+            "type": "boolean"
+          },
+          "position": {
+            "description": "The proposal's place among the memory proposals waiting for checks, from 1.",
+            "title": "Position",
+            "type": "integer"
+          },
+          "runs_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When the checks can run again because the daily budget resets; null when they run on the next check run.",
+            "title": "Runs At"
+          }
+        },
+        "required": [
+          "position",
+          "runs_at",
+          "budget_spent",
+          "budget_too_small"
+        ],
+        "title": "MemoryCheckWaitOut",
+        "type": "object"
+      },
       "MemoryCreateRequest": {
         "properties": {
           "content": {
@@ -51492,6 +51531,16 @@
             ],
             "title": "Audience Hint"
           },
+          "check_wait": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MemoryCheckWaitOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "conflict_item_ids": {
             "items": {
               "type": "string"
@@ -51782,6 +51831,16 @@
               }
             ],
             "title": "Audience Hint"
+          },
+          "check_wait": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MemoryCheckWaitOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "conflict_item_ids": {
             "items": {
@@ -59062,13 +59121,47 @@
           "captures": {
             "$ref": "#/components/schemas/CaptureHealthOut"
           },
+          "check_budget_resets_at": {
+            "description": "When the daily memory check budget starts again (UTC midnight).",
+            "format": "date-time",
+            "title": "Check Budget Resets At",
+            "type": "string"
+          },
+          "check_budget_state": {
+            "description": "off: the budget is 0; near: 80% of it is spent; spent: no further memory check can start today; over: today's spend passed the budget; too_small: one check costs more than the whole budget.",
+            "enum": [
+              "off",
+              "ok",
+              "near",
+              "spent",
+              "over",
+              "too_small"
+            ],
+            "title": "Check Budget State",
+            "type": "string"
+          },
+          "check_budget_too_small": {
+            "description": "One check costs more than the whole daily budget, so no reset lets checks run until it is raised.",
+            "title": "Check Budget Too Small",
+            "type": "boolean"
+          },
           "check_budget_usd": {
             "title": "Check Budget Usd",
+            "type": "number"
+          },
+          "check_estimate_usd": {
+            "description": "What one memory check attempt is expected to cost: the dearest recent attempt with its grading.",
+            "title": "Check Estimate Usd",
             "type": "number"
           },
           "check_spent_today_usd": {
             "title": "Check Spent Today Usd",
             "type": "number"
+          },
+          "checks_waiting": {
+            "description": "Memory proposals waiting for their checks, including those stopped by a spent budget.",
+            "title": "Checks Waiting",
+            "type": "integer"
           },
           "cost": {
             "items": {
@@ -59114,6 +59207,11 @@
           "cost",
           "check_budget_usd",
           "check_spent_today_usd",
+          "check_budget_state",
+          "check_budget_too_small",
+          "check_estimate_usd",
+          "check_budget_resets_at",
+          "checks_waiting",
           "signals",
           "judgement",
           "embeddings",

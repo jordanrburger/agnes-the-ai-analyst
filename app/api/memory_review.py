@@ -2,8 +2,9 @@ from __future__ import annotations
 
 from src.corporate_memory.scope import MemoryReader
 
+import logging
 from collections.abc import Collection, Mapping, Sequence
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -15,6 +16,8 @@ from app.auth.dependencies import require_person_credential
 from app.auth.elevation import elevation_paused
 from app.services.admin_queue_notify import refreshes_admin_queue
 from src.audit_helpers import log_safe
+from app.instance_config import get_memory_config
+from src.corporate_memory.checks import check_waits
 from src.corporate_memory.check_scoring import ROLE_PROPOSAL, ROLE_RECHECK
 from src.corporate_memory.check_summary import (
     ArmSummary,
@@ -53,6 +56,8 @@ from src.semantic.annotation_review import TARGET_KIND as SEMANTIC_TARGET_KIND
 from src.semantic.annotation_review import AnnotationReviewError
 from src.semantic.annotation_review import volatile_counts_for
 from src.semantic.metric_owner_routes import live_owners, owner_may_see
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/memory", tags=["memory"])
 
@@ -113,6 +118,18 @@ class MemoryEvaluationSummaryOut(BaseModel):
     finished_at: str | None
 
 
+class MemoryCheckWaitOut(BaseModel):
+    position: int = Field(description="The proposal's place among the memory proposals waiting for checks, from 1.")
+    runs_at: str | None = Field(
+        description="When the checks can run again because the daily budget resets; null when they run on the next "
+        "check run."
+    )
+    budget_spent: bool = Field(description="Today's memory check budget has no room for another check.")
+    budget_too_small: bool = Field(
+        description="One check costs more than the whole daily budget, so the checks cannot run until it is raised."
+    )
+
+
 class SourceGapRouteOut(BaseModel):
     to: Literal["metric_owner", "admins"] = Field(
         description="metric_owner when a fix the gap describes went to the owner of the metric it names; admins otherwise."
@@ -149,6 +166,7 @@ class MemoryProposalSummaryOut(BaseModel):
     created_at: str | None
     semantic: SemanticEditOut | None = None
     evaluation: MemoryEvaluationSummaryOut | None = None
+    check_wait: MemoryCheckWaitOut | None = None
     retargeted_from: str | None = None
     promoted_from_source_gap: bool = False
     gap_kind: Literal["fix", "knowledge"] | None = Field(
@@ -450,6 +468,7 @@ def _summary(
     evidence: Mapping[str, Any] | None = None,
     names: Mapping[str, str | None] | None = None,
     owners: Mapping[str, str] | None = None,
+    wait: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     payload = row.get("payload") or {}
     scope = str(payload.get("scope") or payload.get("audience") or "all")
@@ -484,6 +503,7 @@ def _summary(
         "created_at": _iso(row.get("created_at")),
         "semantic": _semantic(payload) if row["target_kind"] == SEMANTIC_TARGET_KIND else None,
         "evaluation": _evaluation(evaluation),
+        "check_wait": {**wait, "runs_at": _iso(wait["runs_at"])} if wait else None,
         "retargeted_from": payload.get("retargeted_from"),
         "promoted_from_source_gap": payload.get("promoted_from_source_gap") is True,
     }
@@ -545,14 +565,32 @@ def _evidence(row: dict[str, Any], names: Mapping[str, str | None]) -> MemoryEvi
     )
 
 
+def _check_waits(proposal_ids: Sequence[str]) -> dict[str, dict]:
+    config = get_memory_config()
+    if config is None or not proposal_ids:
+        return {}
+    try:
+        return check_waits(proposal_ids, config, datetime.now(UTC))
+    except Exception:
+        logger.warning("memory review: reading the memory check queue failed", exc_info=True)
+        return {}
+
+
 def _proposal(row: dict[str, Any], *, withhold_evidence: bool = False) -> MemoryProposalOut:
     latest = memory_checks_repo().latest_evaluation(row["id"], reader=MemoryReader.organisation())
+    wait = _check_waits([row["id"]]).get(row["id"])
     evidence = improvement_proposals_repo().evidence_summary([row["id"]], reader=MemoryReader.organisation()).get(row["id"])
     rows = row.get("evidence") or []
     owners = _gap_owners([row])
     if withhold_evidence:
         summary = _summary(
-            row, latest, DomainSharing.load(), evidence, _user_names([row.get("decided_by"), *owners.values()]), owners
+            row,
+            latest,
+            DomainSharing.load(),
+            evidence,
+            _user_names([row.get("decided_by"), *owners.values()]),
+            owners,
+            wait,
         )
         if summary["semantic"] is not None:
             summary["semantic"]["probe_reason"] = None
@@ -568,7 +606,7 @@ def _proposal(row: dict[str, Any], *, withhold_evidence: bool = False) -> Memory
     names = _user_names([*(e.get("user_id") for e in rows), row.get("decided_by"), *owners.values()])
     return MemoryProposalOut.model_validate(
         {
-            **_summary(row, latest, DomainSharing.load(), evidence, names, owners),
+            **_summary(row, latest, DomainSharing.load(), evidence, names, owners, wait),
             "evidence": [_evidence(e, names) for e in rows],
             "verification": _verification(latest),
         }
@@ -729,10 +767,11 @@ def list_memory_proposals(
     sharing = DomainSharing.load()
     owners = _gap_owners(rows)
     names = _user_names([*(r.get("decided_by") for r in rows), *owners.values()])
+    waits = _check_waits(ids) if target_kind == "memory" else {}
     return MemoryProposalListResponse(
         proposals=[
             MemoryProposalSummaryOut.model_validate(
-                _summary(r, evaluations.get(r["id"]), sharing, evidence.get(r["id"]), names, owners)
+                _summary(r, evaluations.get(r["id"]), sharing, evidence.get(r["id"]), names, owners, waits.get(r["id"]))
             )
             for r in rows
         ]
