@@ -1,16 +1,21 @@
+import pytest
+
 from scripts.ci.selection_recall import caught_nodes
 
 FAILING = {"tests/test_page.py::test_a", "tests/test_page.py::test_b[pg]"}
 
 
-def test_a_failing_node_next_to_a_selected_node_is_a_miss():
-    outcome = {"scope": "targeted", "files": [], "tests": ["tests/test_page.py::test_a"]}
-    assert caught_nodes(FAILING, outcome) == {"tests/test_page.py::test_a"}
-
-
-def test_a_parametrized_failure_is_caught_by_its_selected_test_id():
-    outcome = {"scope": "targeted", "files": [], "tests": ["tests/test_page.py::test_b"]}
-    assert caught_nodes(FAILING, outcome) == {"tests/test_page.py::test_b[pg]"}
+@pytest.mark.parametrize(
+    ("selected", "caught"),
+    [
+        ("tests/test_page.py::test_a", {"tests/test_page.py::test_a"}),
+        ("tests/test_page.py::test_b", {"tests/test_page.py::test_b[pg]"}),
+    ],
+    ids=["neighbour-of-a-selected-node-is-a-miss", "parametrized-failure-caught-by-its-test-id"],
+)
+def test_a_failing_node_is_caught_only_by_its_own_selected_test_id(selected, caught):
+    outcome = {"scope": "targeted", "files": [], "tests": [selected]}
+    assert caught_nodes(FAILING, outcome) == caught
 
 
 def test_a_whole_file_selection_catches_every_node_in_the_file():
