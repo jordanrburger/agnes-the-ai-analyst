@@ -234,6 +234,7 @@ function QuestionsRoute() {
         opened,
         domains.isError ? 'failed' : (domains.data ?? 'loading'),
         decisionsOn.data === true,
+        bootstrap.user.can_chat === true,
         {
           answer: setAnswering,
           dismiss: (q) => {

@@ -11,7 +11,10 @@ import {
 } from '../../patterns'
 import { newRequestPath } from '../decisions/requests'
 import { decisionPath } from '../decisions/types'
-import type { Domain, OpenQuestion, OpenQuestionWording } from './types'
+import { AskAgentLink } from '../wallet/assist/AskAgentLink'
+import { draftAnswerPrompt } from './draftPrompt'
+import { questionLink } from './paths'
+import type { Domain, OpenQuestion, OpenQuestionSample, OpenQuestionWording } from './types'
 
 const NO_DOMAIN = ''
 
@@ -180,6 +183,52 @@ function SimilarQuestions({
   )
 }
 
+function sourceLabel(source: string): string {
+  return source === ''
+    ? 'Conversation'
+    : `${source.charAt(0).toUpperCase()}${source.slice(1)} conversation`
+}
+
+function DraftWithAgnes({ question, canChat }: { question: OpenQuestion; canChat: boolean }) {
+  if (!canChat || question.status !== 'open') return null
+  return (
+    <SidePanelSection
+      title="Draft an answer"
+      description="Agnes researches it with your own tools and drafts an answer with its sources. Nothing is sent or saved until you send the chat and answer the question yourself."
+      end={
+        <AskAgentLink
+          prompt={draftAnswerPrompt(
+            question,
+            questionLink(window.location.origin, question.question_id),
+          )}
+          label="Draft with Agnes"
+          canChat={canChat}
+          size="small"
+        />
+      }
+    />
+  )
+}
+
+function ExampleConversations({ samples }: { samples: OpenQuestionSample[] }) {
+  if (samples.length === 0) return null
+  return (
+    <SidePanelSection
+      title="Where it was asked"
+      description="Recent conversations where people ran into this question."
+    >
+      {samples.map((sample) => (
+        <ListRow
+          key={`${sample.source}:${sample.thread_id}`}
+          interactive={false}
+          title={sourceLabel(sample.source)}
+          sub={<Timestamp value={sample.conversation_end} />}
+        />
+      ))}
+    </SidePanelSection>
+  )
+}
+
 function bar(
   question: OpenQuestion,
   decisionsOn: boolean,
@@ -221,6 +270,7 @@ export function questionAside(
   question: OpenQuestion | undefined,
   domains: DomainChoices,
   decisionsOn: boolean,
+  canChat: boolean,
   handlers: QuestionPanelHandlers,
 ): IndexAside {
   const grouped = (question?.wordings.length ?? 0) > 1
@@ -236,6 +286,8 @@ export function questionAside(
     content: question ? (
       <>
         <FactList layout="properties" facts={facts(question, domains, handlers)} />
+        <DraftWithAgnes question={question} canChat={canChat} />
+        <ExampleConversations samples={question.samples} />
         <SimilarQuestions question={question} handlers={handlers} />
         <SidePanelSection
           title="Wordings"
