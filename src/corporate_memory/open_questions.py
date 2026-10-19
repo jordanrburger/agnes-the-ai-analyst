@@ -21,6 +21,8 @@ QUESTION_OPEN = "open"
 PARAPHRASE_SCORE = 0.5
 SUGGESTION_SCORE = 0.6
 SUGGESTION_SHARED_WORDS = 2
+SUGGESTIONS_SHOWN = 6
+_NEGATION = re.compile(r"\b(?:not|no|never|without|none)\b|n't\b")
 _SUGGESTION_WORD = re.compile(r"[a-z0-9]{3,}")
 _SUGGESTION_STOP = frozenset(
     {
@@ -207,7 +209,13 @@ def suggestion_words(text: str) -> frozenset[str]:
 
 
 def suggestion_score(a: str, b: str) -> float:
+    if _negated(a) != _negated(b):
+        return 0.0
     return _overlap(suggestion_words(a), suggestion_words(b))
+
+
+def _negated(text: str) -> bool:
+    return bool(_NEGATION.search(text.lower()))
 
 
 def _overlap(left: frozenset[str], right: frozenset[str]) -> float:
@@ -227,16 +235,29 @@ def suggest_merges(groups: dict[str, list[str]]) -> dict[str, list[str]]:
             group_id = parent[group_id]
         return group_id
 
-    words = {group_id: [suggestion_words(text) for text in groups[group_id]] for group_id in ids}
+    words = {group_id: [(_negated(text), suggestion_words(text)) for text in groups[group_id]] for group_id in ids}
+
+    def score(left: str, right: str) -> float:
+        return max(
+            (_overlap(a, b) for neg_a, a in words[left] for neg_b, b in words[right] if neg_a == neg_b),
+            default=0.0,
+        )
+
+    scores: dict[tuple[str, str], float] = {}
     for i, left in enumerate(ids):
         for right in ids[i + 1 :]:
-            if any(_overlap(a, b) >= SUGGESTION_SCORE for a in words[left] for b in words[right]):
+            value = score(left, right)
+            if value >= SUGGESTION_SCORE:
+                scores[(left, right)] = scores[(right, left)] = value
                 parent[max(find(left), find(right))] = min(find(left), find(right))
     clusters: dict[str, list[str]] = {}
     for group_id in ids:
         clusters.setdefault(find(group_id), []).append(group_id)
     return {
-        group_id: [other for other in clusters[find(group_id)] if other != group_id]
+        group_id: sorted(
+            (other for other in clusters[find(group_id)] if other != group_id),
+            key=lambda other: (-scores.get((group_id, other), 0.0), other),
+        )[:SUGGESTIONS_SHOWN]
         for group_id in ids
         if len(clusters[find(group_id)]) > 1
     }

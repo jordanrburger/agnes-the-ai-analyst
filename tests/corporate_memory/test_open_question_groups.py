@@ -34,9 +34,11 @@ def test_lexical_suggestions_cluster_paraphrase_families_and_leave_unrelated_que
         "w2": ["Is a verbal win part of contracted value before signature?"],
         "x1": ["What does At risk mean on the pipeline report?"],
         "x2": ["Who approves travel above the policy limit?"],
+        "n1": ["Should trainee bonuses be paid quarterly?"],
+        "n2": ["Should trainee bonuses not be paid quarterly?"],
     }
     suggested = suggest_merges(asked)
     assert suggested["u1"] == ["u2", "u3", "u4"]
     assert suggested["r1"] == ["r2", "r3"]
     assert suggested["w1"] == ["w2"]
-    assert {"u5", "x1", "x2"}.isdisjoint(suggested)
+    assert {"u5", "x1", "x2", "n1", "n2"}.isdisjoint(suggested)
