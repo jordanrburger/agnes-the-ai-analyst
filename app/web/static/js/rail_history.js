@@ -1113,8 +1113,8 @@
     // /library and the row chat.js draws on /chat are the same row — which is
     // the whole reason the mark is a shared component and the monogram is
     // derived on the server (js/components/agent_mark.js).
-    const mark = window.agentMark && window.agentMark.el(s);
-    if (mark) link.appendChild(mark);
+    const kind = window.agentMark && window.agentMark.register(s);
+    if (kind === "named" || kind === "gone") link.appendChild(window.agentMark.el(s));
 
     const label = document.createElement("span");
     label.className = "cloud-chat-list-label";

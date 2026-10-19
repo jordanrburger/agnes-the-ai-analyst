@@ -5870,8 +5870,8 @@ function _makeSidebarItem(s) {
   // A conversation with no agent to name (one predating the column, a Preview's
   // scratch identity, an agent that no longer resolves) gets an EMPTY tile, so
   // that row's title still starts where every other row's does.
-  const mark = window.agentMark && window.agentMark.el(s);
-  if (mark) link.appendChild(mark);
+  const kind = window.agentMark && window.agentMark.register(s);
+  if (kind === "named" || kind === "gone") link.appendChild(window.agentMark.el(s));
 
   const label = document.createElement("span");
   label.className = "cloud-chat-list-label";

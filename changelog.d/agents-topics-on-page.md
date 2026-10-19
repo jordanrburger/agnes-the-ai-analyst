@@ -39,3 +39,5 @@
 - **An empty topic shows the agent's avatar, the topic's name and one line
   about what a topic is**, without the greeting and the generic lines meant for
   a new chat.
+- **Chats with Agnes in the sidebar no longer carry the Agnes icon.** Only a
+  chat with a named agent shows that agent's mark, so it stands out.
