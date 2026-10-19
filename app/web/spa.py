@@ -77,6 +77,7 @@ from app.web.admin_nav import resolve_section_tabs
 from app.web.page_registry import PAGES_DIR, fragment_name, routes_document
 from app.web.router import (
     _artifacts_enabled,
+    _artifacts_nav_enabled,
     _build_context,
     _company_decisions_available,
     _data_apps_nav_enabled,
@@ -243,7 +244,7 @@ def _connections_when_named(request: Request) -> str | None:
     if selected.startswith("mcp_source:"):
         params["source"] = selected.removeprefix("mcp_source:")
     params.update({key: query[key] for key in _CONNECT_RESULT_PARAMS if query.get(key)})
-    return "/me/connections" + (f"?{urlencode(params)}" if params else "")
+    return "/settings/connections" + (f"?{urlencode(params)}" if params else "")
 
 
 def _library_named_redirect(request: Request, _user: dict[str, Any] | None) -> str | None:
@@ -1294,14 +1295,17 @@ def _settings_flags(request: Request | None, user: dict[str, Any]) -> dict[str, 
 
     return {
         "memory": safe(lambda: _chat_user_memory_available() and _user_memory_page_visible(user)),
-        "watches": safe(_artifacts_available),
+        "watches": safe(_artifacts_nav_enabled),
         "personal_agent": safe(lambda: request is not None and _personal_agent_available(request, user)),
         "personal_agent_href": _personal_agent_href(user),
     }
 
 
 def _personal_agent_href(user: dict[str, Any]) -> str:
-    agent_id = _personal_agent_conversation_agent_id(user)
+    try:
+        agent_id = _personal_agent_conversation_agent_id(user)
+    except Exception:
+        agent_id = None
     return f"/chat?agent={quote(agent_id)}" if agent_id else "/me/personal-agent"
 
 

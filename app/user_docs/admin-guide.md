@@ -239,7 +239,7 @@ an owner may also be removed with `agnes admin metrics owner <id> --remove`.
   A server added by URL that signs people in through OAuth is registered
   without a connection check, because it answers only to a signed-in account.
   It is shared with **Everyone** as soon as it is registered: everyone sees it
-  under My connections, can sign in with their own account, and gets its tools
+  under Settings › Connections, can sign in with their own account, and gets its tools
   as they are added, except tools that change data, which stay off until you
   allow them. Pick groups before saving to share it with those groups
   instead, or change them later on its edit page. **Register and sign in**
@@ -258,7 +258,7 @@ an owner may also be removed with `agnes admin metrics owner <id> --remove`.
   project by hand, with the scopes filled in.
   To let groups use a server without choosing its tools first, give it
   **Member Access** with `agnes admin mcp source member-access set <source>
-  --group <group id>`: people in those groups see it under My connections
+  --group <group id>`: people in those groups see it under Settings › Connections
   and can sign in straight away, and the first person to connect makes its
   tools available to everyone in the groups. Tools that change data are
   included only with `--allow-writes`.

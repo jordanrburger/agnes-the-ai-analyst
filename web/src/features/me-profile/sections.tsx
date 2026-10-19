@@ -129,6 +129,7 @@ export function accessSections({
     sections.push({
       id: 'admin-mode',
       title: 'Admin mode',
+      meta: profile.elevation_paused ? 'Paused' : 'Active',
       body: <ElevationBody profile={profile} api={api} />,
     })
   sections.push(

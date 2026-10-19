@@ -24,7 +24,7 @@ user sees there, and when to send them.
   user's files, generated outputs, collections and hosted data apps; the
   other kinds live on the three named pages below, an old
   `/library?section=…` link forwards to the right one, and a connection link
-  (`/library?view=connections…`) opens My connections. Either way: the
+  (`/library?view=connections…`) opens Settings › Connections. Either way: the
   *Agents use it* filter (in the Filter menu) narrows the list to *Added*,
   *Always on* or *Not added*, and each row's *Add* button subscribes it. The *+ Add*
   menu is for creating things — build a skill or plugin, new
@@ -193,9 +193,9 @@ user sees there, and when to send them.
   (group memberships, effective access, table rules and, for admins, the
   admin-mode switch) and `/settings/api` (personal access tokens and
   session troubleshooting).
-- `/auth/password/change` — self-serve password change (user menu →
-  *Change password*); only present when password sign-in is enabled.
-- `/me/activity` — the Activity center (a rail row when
+- `/auth/password/change` — self-serve password change (Settings › Profile →
+  *Change password*); only for password accounts, not SSO.
+- `/me/activity` — the Activity center (user menu → *Your activity*; a rail row when
   `named_browse_destinations` is on): a "Your activity" strip — active days,
   sessions, tools per session, data read, 5/10/20-day milestones, their own
   prompt counts — over 7/30/90 days (`?days=`), then the Sessions, Token
@@ -203,10 +203,10 @@ user sees there, and when to send them.
   `activity_leaderboard`, a "friendly competition" section ranks people by
   active days with per-team participation; it never shows anyone's prompt
   text.
-- `/me/personal-agent` — Your artifact agent (account menu, when the personal artifact agent is on): whether the agent is waking or paused, this month's spend against its allowance, the standing rules it follows, its latest wakes, and the daily digests of what it parked and what it left alone, each with Report a missed change. Also the digest time, time zone, automatic following and pause or resume. `?digest=<id>` opens one digest.
+- `/me/personal-agent` — Your artifact agent (Settings › Notifications → *Open artifact agent* opens its conversation, or this page; when the personal artifact agent is on): whether the agent is waking or paused, this month's spend against its allowance, the standing rules it follows, its latest wakes, and the daily digests of what it parked and what it left alone, each with Report a missed change. Also the digest time, time zone, automatic following and pause or resume. `?digest=<id>` opens one digest.
 - `/inbox` — their Inbox: access requests on their artifacts, mentions, shares, watch answers, schedules that need them and similar, each with why they got it; selecting one opens the page where they act beside the list (newer pages render right there, others show a summary with Open page); filter by type; mark updates as read. Only on instances whose app state runs on Postgres.
-- `/me/issues` — the reports they've filed with "Report a problem" (rail foot
-  button or account menu): status, replies and age at a glance, and a detail
+- `/me/issues` — the reports they've filed with "Report a problem" (Help menu →
+  *My reports*): status, replies and age at a glance, and a detail
   view with the auto-captured context, the screenshot when there is one, and
   the comment thread to follow up on. "Where did my bug report go?" → here.
   Same gate as the button itself — only on a Postgres-backed instance.
@@ -224,7 +224,7 @@ user sees there, and when to send them.
   release's first 15 changes with the rest behind "Show more", breaking and
   removed changes labelled; changes not yet in a numbered release open the
   page as "This build". Linked from the version in the page footer and from
-  the account menu ("What's new"). Send anyone asking "what's new / what
+  the Help menu ("What's new"). Send anyone asking "what's new / what
   changed / did X ship yet" here.
 - `/features` — **Agnes features** (Help menu), shown only when the instance
   turned `features.agnes_features` on; otherwise it answers 404 and Help keeps
@@ -241,9 +241,9 @@ user sees there, and when to send them.
   explains it. Same switch as `/features`. `/whats-new` stays the formal
   changelog of the running build.
 - `/news` — in-app news and announcements. **Hidden by default**
-  (`features.news_enabled`) — it redirects home, and the account menu shows no
+  (`features.news_enabled`) — it redirects home, and the Help menu shows no
   News item, unless the instance turned it back on.
-- `/documentation` — the product's user documentation (account menu →
+- `/documentation` — the product's user documentation (Help menu →
   *Documentation*): getting started, asking good questions, finding data,
   metrics, connecting tools, the CLI, agents, skills, privacy,
   troubleshooting and an admin guide, with a search box. Each page lives at

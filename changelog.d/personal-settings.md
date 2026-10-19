@@ -26,3 +26,5 @@
 
 ### Removed
 - The Jinja copy of the Profile page (`/_legacy/me/profile`) and its templates.
+- The Profile page's "Your stack" link. It was navigation, not a setting, and the
+  Library offers the same filter.

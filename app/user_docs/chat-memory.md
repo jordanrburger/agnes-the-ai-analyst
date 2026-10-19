@@ -19,7 +19,7 @@ By default the chat saves a note about you without asking. The line under the an
 
 A note for everyone is never saved automatically: it still waits for **Suggest for everyone** and a reviewer.
 
-If you would rather decide on each note, choose **Ask before saving** on [What Agnes remembers about you](/settings/memory); see [When the chat asks first](#when-the-chat-asks-first). To stop the chat remembering anything, choose **Don't remember** there.
+If you would rather decide on each note, choose **Ask before saving** on [Settings › Memory](/settings/memory); see [When the chat asks first](#when-the-chat-asks-first). To stop the chat remembering anything, choose **Don't remember** there.
 
 If you used memory before automatic saving became the default and never changed the setting, it was switched to **Save automatically** once, and an item in your Inbox tells you so. A setting you had chosen yourself stays as it was.
 
@@ -63,7 +63,7 @@ Your notes are never used where other people read the answers: not in a conversa
 
 ## Notes {{ brand }} proposes from your conversations
 
-When your organization has turned it on, {{ brand }} also reads your finished conversations and proposes a note when you said something about yourself, your work or the people you work with. The proposal waits under **Waiting for you** on [What Agnes remembers about you](/me/memories), with the date of the conversation it came from in its reason. Nothing is saved until you press **Save**, even if you chose **Save automatically**; **Dismiss** throws it away, and {{ brand }} will not propose the same note again. When it looks for notes, {{ brand }} reads only what you typed: it leaves out tool results, the assistant's replies, quoted lines, code blocks and long pasted passages. It reads only conversations you typed yourself, in the chat or in a Slack direct message, and only those from the last 14 days; Claude Code sessions you upload, scheduled runs and conversations started through an API key are not read. With **Don't remember** chosen, or in a conversation started without memory, nothing is proposed. Conversations you share with other people are never used.
+When your organization has turned it on, {{ brand }} also reads your finished conversations and proposes a note when you said something about yourself, your work or the people you work with. The proposal waits under **Waiting for you** on [Settings › Memory](/settings/memory), with the date of the conversation it came from in its reason. Nothing is saved until you press **Save**, even if you chose **Save automatically**; **Dismiss** throws it away, and {{ brand }} will not propose the same note again. When it looks for notes, {{ brand }} reads only what you typed: it leaves out tool results, the assistant's replies, quoted lines, code blocks and long pasted passages. It reads only conversations you typed yourself, in the chat or in a Slack direct message, and only those from the last 14 days; Claude Code sessions you upload, scheduled runs and conversations started through an API key are not read. With **Don't remember** chosen, or in a conversation started without memory, nothing is proposed. Conversations you share with other people are never used.
 
 ## Start a conversation without memory
 
@@ -71,7 +71,7 @@ Before you send the first message of a new chat, press **Chat without memory**. 
 
 ## See and manage your notes
 
-The page **What Agnes remembers about you** lists every note in one place. Open it from the account menu entry **What Agnes remembers**, from the **See all notes** link under a note you just saved, or at [/settings/memory](/settings/memory). The notes sit in three groups:
+The **Memory** page in Settings lists every note in one place. Open it from **Settings** in the account menu, from the **See all notes** link under a note you just saved, or at [/settings/memory](/settings/memory). The notes sit in three groups:
 
 - **Waiting for you** holds proposals the chat made that you have not decided on yet. Press **Save** to keep one or **Dismiss** to drop it.
 - **Active** holds the notes in use. Press **Edit** to change the wording of a note or **Remove** to take it out of use.

@@ -1948,7 +1948,7 @@
   function loadMyConnections() {
     if (myConns !== null) return;
     myConns = 'loading';
-    fetch('/api/settings/connections', { credentials: 'same-origin' })
+    fetch('/api/me/connections', { credentials: 'same-origin' })
       .then(function (r) { return r.ok ? r.json() : { sources: [] }; })
       .then(function (d) { myConns = (d && d.sources) || []; })
       .catch(function () { myConns = []; })

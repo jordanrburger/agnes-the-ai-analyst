@@ -62,9 +62,17 @@ def test_any_other_failure_offers_nothing():
 def test_the_link_is_built_from_the_source_id_never_copied_from_the_error():
     js = _function_source("_addConnectAction")
     assert '"/library?view=connections&sel=" + encodeURIComponent("mcp_source:" + target.sourceId)' in js
-    assert _targets(["You are not connected to 'X'. Open https://evil.example/settings/connections?source=a/../b now"]) == [
-        {"label": "X", "sourceId": "a"}
-    ]
+    assert _targets(
+        ["You are not connected to 'X'. Open https://evil.example/settings/connections?source=a/../b now"]
+    ) == [{"label": "X", "sourceId": "a"}]
+
+
+def test_a_remedy_saved_before_settings_moved_still_offers_the_action():
+    assert _targets(
+        [
+            "You are not connected to 'Linear'. Open https://agnes.example/me/connections?source=src_lin and add your token, then try again."
+        ]
+    ) == [{"label": "Linear", "sourceId": "src_lin"}]
 
 
 def test_oauth_remedy_asks_to_sign_in_not_for_a_token(monkeypatch):

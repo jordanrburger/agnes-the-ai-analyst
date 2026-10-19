@@ -82,7 +82,7 @@ You can also repeat step 1 on [How it works](/how-it-works#cli). In a
 Claude Code workspace, {{ brand }} warns you at the start of a session when
 your token is about to expire.
 
-Your tokens are listed under **Personal Authentication Tokens** on your
+Your tokens are listed under **Personal access tokens** on your
 [Settings](/settings/api), where you can create new ones and revoke old
 ones.
 
