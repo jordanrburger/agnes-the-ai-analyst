@@ -223,12 +223,19 @@ def propose_schedule(
     return _view(row)
 
 
-def _owned(proposal_id: str, user: dict) -> dict[str, Any]:
+def owned_proposal(proposal_id: str, user_id: str) -> dict[str, Any] | None:
     row = agent_schedule_proposals_repo().get(proposal_id)
-    if row is None or str(row["owner_user_id"]) != str(user["id"]):
-        raise _err(404, "proposal_not_found")
+    if row is None or str(row["owner_user_id"]) != str(user_id):
+        return None
     agent = agents_repo().get_by_id(str(row["agent_id"]))
-    if agent is None or agent.get("deleted_at") is not None or str(agent.get("owner_user_id")) != str(user["id"]):
+    if agent is None or agent.get("deleted_at") is not None or str(agent.get("owner_user_id")) != str(user_id):
+        return None
+    return row
+
+
+def _owned(proposal_id: str, user: dict) -> dict[str, Any]:
+    row = owned_proposal(proposal_id, str(user["id"]))
+    if row is None:
         raise _err(404, "proposal_not_found")
     return row
 

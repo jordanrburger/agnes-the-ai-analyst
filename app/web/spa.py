@@ -687,13 +687,13 @@ def _decision_request_readable(request_id: str, user: dict[str, Any]) -> bool:
 
 
 def _schedule_proposal_owned(proposal_id: str, user: dict[str, Any]) -> bool:
-    from src.repositories import RequiresPostgresBackend, agent_schedule_proposals_repo
+    from app.api.agent_schedule_proposals import owned_proposal
+    from src.repositories import RequiresPostgresBackend
 
     try:
-        row = agent_schedule_proposals_repo().get(proposal_id)
+        return owned_proposal(proposal_id, str(user["id"])) is not None
     except RequiresPostgresBackend:
         return False
-    return row is not None and str(row["owner_user_id"]) == str(user["id"])
 
 
 def _semantic_object_exists(slug: str, object_id: str, user: dict[str, Any], query: Mapping[str, str]) -> bool:
