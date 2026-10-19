@@ -1,4 +1,5 @@
 import {
+  Fragment,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -146,6 +147,20 @@ export function ledger(entries: readonly Entry[]): LedgerColumn[] {
     },
   ]
   return out.filter((c) => c.count > 0 || (c.of ?? 0) > 0)
+}
+
+const SENTENCE_GROUPS: { verb: string; views: ViewId[] }[] = [
+  { verb: 'has access to', views: ['data', 'files'] },
+  { verb: 'can work with', views: ['skills', 'connections', 'apps'] },
+]
+
+export function sentenceGroups(
+  columns: readonly LedgerColumn[],
+): { verb: string; columns: LedgerColumn[] }[] {
+  return SENTENCE_GROUPS.map((group) => ({
+    verb: group.verb,
+    columns: columns.filter((c) => group.views.includes(c.view)),
+  })).filter((group) => group.columns.length > 0)
 }
 
 const FIRST_SENTENCE = /^(.+?[.!?])(\s|$)/
@@ -559,34 +574,40 @@ export function LibraryHome({
       )}
       <section className="library-home__hero" aria-label="Summary">
         <div className="library-home__lead" style={rise(1)}>
-          <h2 className="library-home__title">What {brand} can use</h2>
-          {said.length === 0 ? (
-            <p className="library-home__counts">
-              Nothing yet. Add data, documents or skills to get started.
-            </p>
-          ) : (
-            <p className="library-home__counts">
-              <span className="library-home__counts-row">
-                {said.map((c) => (
-                  <span key={c.view} className="library-home__count">
-                    <SummaryPhrase
-                      column={c}
-                      canHover={canHover}
-                      go={go}
-                      onFocusChange={(open) =>
-                        setFocusView((current) =>
-                          open ? c.view : current === c.view ? null : current,
-                        )
-                      }
-                      card={
-                        <SummaryCard column={c} look={lookOf(c.view)} onOpenEntry={open} go={go} />
-                      }
-                    />
-                  </span>
+          <p className="library-home__sentence">
+            {said.length === 0
+              ? `${brand} has nothing to work with yet. Add data, documents or skills to get started.`
+              : sentenceGroups(said).map((group, g) => (
+                  <Fragment key={group.verb}>
+                    {g === 0 ? `${brand} ` : ', and '}
+                    {group.verb}{' '}
+                    {group.columns.map((c, i) => (
+                      <Fragment key={c.view}>
+                        {i === 0 ? '' : i === group.columns.length - 1 ? ' and ' : ', '}
+                        <SummaryPhrase
+                          column={c}
+                          canHover={canHover}
+                          go={go}
+                          onFocusChange={(open) =>
+                            setFocusView((current) =>
+                              open ? c.view : current === c.view ? null : current,
+                            )
+                          }
+                          card={
+                            <SummaryCard
+                              column={c}
+                              look={lookOf(c.view)}
+                              onOpenEntry={open}
+                              go={go}
+                            />
+                          }
+                        />
+                      </Fragment>
+                    ))}
+                  </Fragment>
                 ))}
-              </span>
-            </p>
-          )}
+            {said.length > 0 ? '.' : null}
+          </p>
           {said.length > 0 && (
             <p className="library-home__scope">Each agent uses only what you attach to it.</p>
           )}

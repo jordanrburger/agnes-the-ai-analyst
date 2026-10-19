@@ -37,7 +37,12 @@ function OrbitCenter({ brand, logo }: { brand: string; logo?: BrandLogo }) {
       />
     )
   return (
-    <span className="library-orbit__core" aria-hidden>
+    <span
+      className={
+        logo.mark_src ? 'library-orbit__core library-orbit__core--mark' : 'library-orbit__core'
+      }
+      aria-hidden
+    >
       {logo.mark_src ? (
         <img className="library-orbit__core-mark" src={logo.mark_src} alt="" decoding="async" />
       ) : (

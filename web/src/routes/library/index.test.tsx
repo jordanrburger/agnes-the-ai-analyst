@@ -265,7 +265,7 @@ describe('Library page', () => {
     mount('/library')
     expect(await screen.findByRole('region', { name: 'Summary' })).toBeInTheDocument()
     const summary = screen.getByRole('region', { name: 'Summary' })
-    expect(within(summary).getByRole('heading', { name: 'What Agnes can use' })).toBeVisible()
+    expect(summary).toHaveTextContent(/^Agnes has access to /)
     expect(summary).not.toHaveTextContent(/Your agents can/)
     expect(within(summary).getByText('Each agent uses only what you attach to it.')).toBeVisible()
     expect(screen.queryByRole('table')).not.toBeInTheDocument()
