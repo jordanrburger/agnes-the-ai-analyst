@@ -42,7 +42,7 @@ files the Jinja twin loads. No second copy of the CSS in `web/`.
 
 **Answer:** Only when it is listed in `web/src/patterns/bespoke.json` with a
 reason. Every other page starts from an archetype in `web/src/patterns/`, and a
-layout no archetype can produce is a pattern change first.
+layout no archetype can produce follows the ladder in D47.
 **Why:** Agent-built pages stay consistent only when they share archetypes.
 **Source:** `.claude/rules/frontend-patterns.md`, keboola/agnes-the-ai-analyst#3131
 
@@ -405,3 +405,9 @@ A question is always answerable: Answer starts a new chat with the agent that qu
 **Answer:** One vocabulary (Private, Groups, Everyone, Public link), one field name (Sharing), one component (`AccessCell`, sizes `cell`/`inline`/`panel`/`header`). The words, tooltips and level mapping live in `web/src/patterns/sharing.ts`, mirrored server-side in `app/web/vocabulary.py`. "Shared with you" is provenance, not a state: show the item's real sharing state and say "shared with you" in the owner line. "Access" keeps meaning Library's grant tier. Jinja pages use the matching macro until they move to React; `sharing-vocabulary-guard.test.ts` keeps retired strings out of features and routes, with a baseline that only shrinks.
 **Why:** Library said "Specific groups", Artifacts said "Selected people", and the same record read "Only you" in one place and "Private" in another.
 **Source:** sharing vocabulary PR (Library + Artifacts)
+
+### D47: What does a page do when no pattern fits?
+
+**Answer:** It works down a ladder and stops at the first step that works: **use** a catalogue pattern as it is; **compose** the part in `web/src/features/<page>/` from patterns and `@keboola/design` components (a need only one page has stays there); **extend** the pattern nearest to the job with a prop, slot or variant, in the same PR as its first page if needed; **propose** a new pattern only when a second page needs it, as a written proposal the person approves; **ask** the person when nothing works for a one-page need (a `bespoke.json` entry, a design-system request, or a part in the feature they accept). An agent never creates a shared pattern, or a new shared status word, on its own: creating a component file in `web/src/patterns/` or changing `statusWords.ts` asks for the person's approval (`scripts/dev/ui_review_gate.py`). This replaces "a missing element is a pattern change" (D3, `frontend-patterns.md`).
+**Why:** "Nothing fits, add a pattern" made every agent that hit a gap add one: the folder went from nothing in late September to 64 components in three weeks, several used by one page or none.
+**Source:** `.claude/rules/frontend-patterns.md` → *When nothing fits*; UI review kit, keboola/agnes-the-ai-analyst#4580

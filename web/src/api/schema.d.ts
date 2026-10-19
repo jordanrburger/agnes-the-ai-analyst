@@ -15571,7 +15571,10 @@ export interface paths {
          * List Agent Conversation Runs
          * @description The owner's scheduled and Run now runs of an agent that belong to one of their
          *     conversations with it: those that finished (or started, while live) inside the
-         *     conversation's window. Anyone else the agent is shared with gets an empty list.
+         *     conversation's window. Without ``session_id``: the runs the first conversation will
+         *     hold once it starts, while the caller has no conversation with the agent yet (an
+         *     empty list once they have one). Anyone else the agent is shared with gets an
+         *     empty list.
          */
         get: operations["list_agent_conversation_runs_api_chat_agents__agent_ref__runs_get"];
         put?: never;
@@ -31767,11 +31770,7 @@ export interface paths {
         };
         /**
          * Setup Wizard
-         * @description First-time setup wizard. Redirects to login if users already exist.
-         *
-         *     Counts users through the repo factory, not a raw ``_get_db`` connection:
-         *     on a Postgres instance the users live in PG, so a raw DuckDB count returned
-         *     0 and the wizard stayed open forever even on a fully-provisioned instance.
+         * @description First-time setup wizard. Redirects to login once the instance is initialized.
          */
         get: operations["setup_wizard_first_time_setup_get"];
         put?: never;
@@ -35495,7 +35494,7 @@ export interface components {
             category?: string | null;
             /**
              * Declined For
-             * @description Groups an admin declined.
+             * @description Groups an admin declined. Empty while everyone can use it.
              */
             declined_for?: string[];
             /** Description */
@@ -35552,7 +35551,7 @@ export interface components {
             used_count: number;
             /**
              * Waiting For
-             * @description Groups whose share waits for an admin.
+             * @description Groups whose share waits for an admin. Empty while everyone can use it.
              */
             waiting_for?: string[];
         };
@@ -35567,7 +35566,7 @@ export interface components {
             category?: string | null;
             /**
              * Declined For
-             * @description Groups an admin declined.
+             * @description Groups an admin declined. Empty while everyone can use it.
              */
             declined_for?: string[];
             /** Description */
@@ -35601,7 +35600,7 @@ export interface components {
             used_count: number;
             /**
              * Waiting For
-             * @description Groups whose share waits for an admin.
+             * @description Groups whose share waits for an admin. Empty while everyone can use it.
              */
             waiting_for?: string[];
         };
@@ -40641,6 +40640,24 @@ export interface components {
             unbound_sharepoint_files: components["schemas"]["AccessUnboundFiles"];
         };
         /**
+         * ConnectionBucket
+         * @description One Keboola bucket with the tables a connection's token can read in it.
+         */
+        ConnectionBucket: {
+            /** Description */
+            description?: string | null;
+            /** Id */
+            id: string;
+            /** Name */
+            name?: string | null;
+            /** Stage */
+            stage?: string | null;
+            /** Tables */
+            tables: components["schemas"]["ConnectionTable"][];
+        } & {
+            [key: string]: unknown;
+        };
+        /**
          * ConnectionIssueOut
          * @description A per-user connection a schedule's agent reaches that would not pass
          *     `enforce_per_user_credential` right now, and the card that fixes it.
@@ -40656,6 +40673,32 @@ export interface components {
             kind: string;
             /** Name */
             name: string;
+        };
+        /**
+         * ConnectionTable
+         * @description One Keboola table a connection's token can read.
+         */
+        ConnectionTable: {
+            /** Id */
+            id: string;
+            /** Name */
+            name?: string | null;
+            /** Rows */
+            rows?: number | null;
+            /** Size Bytes */
+            size_bytes?: number | null;
+        } & {
+            [key: string]: unknown;
+        };
+        /**
+         * ConnectionTablesListing
+         * @description Buckets and tables reachable through one Keboola connection.
+         */
+        ConnectionTablesListing: {
+            /** Buckets */
+            buckets: components["schemas"]["ConnectionBucket"][];
+            /** Scope */
+            scope: string;
         };
         /**
          * ConnectionTestRecord
@@ -43759,6 +43802,18 @@ export interface components {
              */
             revoke_grants: boolean;
         };
+        /**
+         * DiscoveredDataset
+         * @description One BigQuery dataset the configured project offers for browsing.
+         */
+        DiscoveredDataset: {
+            /** Dataset Id */
+            dataset_id: string;
+            /** Full Id */
+            full_id?: string | null;
+        } & {
+            [key: string]: unknown;
+        };
         /** DiscoveredService */
         DiscoveredService: {
             /** Description */
@@ -43775,6 +43830,44 @@ export interface components {
             resource: string;
             /** Scheme */
             scheme: string;
+        };
+        /**
+         * DiscoveredTable
+         * @description One table or dataset the configured data source offers for registration.
+         */
+        DiscoveredTable: {
+            /** Bucket Id */
+            bucket_id?: string | null;
+            /** Bucket Name */
+            bucket_name?: string | null;
+            /** Id */
+            id?: string | null;
+            /** Name */
+            name?: string | null;
+            /** Row Count */
+            row_count?: number | null;
+        } & {
+            [key: string]: unknown;
+        };
+        /**
+         * DiscoveredTables
+         * @description What the instance's configured data source offers for registration.
+         */
+        DiscoveredTables: {
+            /** Count */
+            count: number;
+            /** Dataset */
+            dataset?: string | null;
+            /** Datasets */
+            datasets?: components["schemas"]["DiscoveredDataset"][] | null;
+            /** Error */
+            error?: string | null;
+            /** Source */
+            source?: string | null;
+            /** Tables */
+            tables?: components["schemas"]["DiscoveredTable"][] | null;
+        } & {
+            [key: string]: unknown;
         };
         /** DiscoveryView */
         DiscoveryView: {
@@ -47692,12 +47785,14 @@ export interface components {
             display_name: string;
             /** Is Me */
             is_me: boolean;
+            /** Prompts */
+            prompts: number;
             /** Rank */
             rank: number;
-            /** Sessions */
-            sessions: number;
             /** Team Label */
             team_label: string;
+            /** Tokens */
+            tokens: number;
         };
         /** LeaderboardTeam */
         LeaderboardTeam: {
@@ -54254,6 +54349,28 @@ export interface components {
             }[] | null;
         };
         /**
+         * RegisteredTable
+         * @description The registry row a registration created, and what happens to it next.
+         */
+        RegisteredTable: {
+            /** Detail */
+            detail?: string | null;
+            /** Id */
+            id: string;
+            /** Message */
+            message?: string | null;
+            /** Name */
+            name?: string | null;
+            /** Status */
+            status?: string | null;
+            /** View Name */
+            view_name?: string | null;
+            /** Warnings */
+            warnings?: unknown[] | null;
+        } & {
+            [key: string]: unknown;
+        };
+        /**
          * RegistryGotcha
          * @description One entry of a table's ``gotchas`` docs column (v56).
          */
@@ -54614,6 +54731,11 @@ export interface components {
              * @default false
              */
             can_cancel: boolean;
+            /**
+             * Cancel Requested
+             * @default false
+             */
+            cancel_requested: boolean;
             error?: components["schemas"]["RunCardError"] | null;
             /** Files */
             files: components["schemas"]["RunCardFile"][];
@@ -57788,6 +57910,58 @@ export interface components {
              * @default
              */
             title: string;
+        };
+        /** SourceConnection */
+        SourceConnection: {
+            /** Chat Tools Source Id */
+            chat_tools_source_id?: string | null;
+            /** Config */
+            config: {
+                [key: string]: unknown;
+            } | string;
+            /** Created At */
+            created_at?: string | null;
+            /** Created By */
+            created_by?: string | null;
+            /** Enforcement Mode */
+            enforcement_mode?: string | null;
+            /**
+             * Has Chat Tools
+             * @default false
+             */
+            has_chat_tools: boolean;
+            /**
+             * Has Master Secret
+             * @default false
+             */
+            has_master_secret: boolean;
+            /**
+             * Has Passphrase Secret
+             * @default false
+             */
+            has_passphrase_secret: boolean;
+            /**
+             * Has Secret
+             * @default false
+             */
+            has_secret: boolean;
+            /** Id */
+            id: string;
+            /**
+             * Is Default
+             * @default false
+             */
+            is_default: boolean;
+            /** Name */
+            name: string;
+            /** Passphrase State */
+            passphrase_state?: string | null;
+            /** Source Type */
+            source_type: string;
+            /** Token Env */
+            token_env?: string | null;
+        } & {
+            [key: string]: unknown;
         };
         /**
          * SourceCostCell
@@ -68627,7 +68801,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["DiscoveredTables"];
                 };
             };
             /** @description Not authenticated */
@@ -76161,7 +76335,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["RegisteredTable"];
                 };
             };
             /** @description Non-BigQuery row registered (no post-insert materialize) */
@@ -76169,14 +76343,18 @@ export interface operations {
                 headers: {
                     [name: string]: unknown;
                 };
-                content?: never;
+                content: {
+                    "application/json": components["schemas"]["RegisteredTable"];
+                };
             };
             /** @description BigQuery row registered; materialize continues in background */
             202: {
                 headers: {
                     [name: string]: unknown;
                 };
-                content?: never;
+                content: {
+                    "application/json": components["schemas"]["RegisteredTable"];
+                };
             };
             /** @description Not authenticated */
             401: {
@@ -83628,7 +83806,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["SourceConnection"];
                 };
             };
             /** @description Not authenticated */
@@ -83962,7 +84140,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["ConnectionTablesListing"];
                 };
             };
             /** @description Not authenticated */
@@ -93199,8 +93377,8 @@ export interface operations {
     };
     list_agent_conversation_runs_api_chat_agents__agent_ref__runs_get: {
         parameters: {
-            query: {
-                session_id: string;
+            query?: {
+                session_id?: string | null;
             };
             header?: {
                 authorization?: string | null;

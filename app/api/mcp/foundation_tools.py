@@ -7966,12 +7966,14 @@ def register_foundation_tools(
             return r.json()
 
     @tool(read_only=True)
-    async def agent_conversation_runs(agent: str, session_id: str) -> dict:
+    async def agent_conversation_runs(agent: str, session_id: str | None = None) -> dict:
         """List the scheduled and Run now results that landed in one conversation with an agent.
 
         Args:
             agent: Agent slug or id (from ``agent_list``).
-            session_id: A conversation id from ``agent_conversations_list``.
+            session_id: A conversation id from ``agent_conversations_list``. Leave
+                it out before the first conversation with the agent to get the runs
+                that conversation will start with.
 
         Returns ``{"items": [{run_id, schedule_id, schedule_name, status,
         report_kind, headline, summary, started_at, finished_at, error,
@@ -7983,7 +7985,7 @@ def register_foundation_tools(
         async with httpx.AsyncClient() as c:
             r = await c.get(
                 f"{base_url}/api/chat/agents/{_path_segment(agent)}/runs",
-                params={"session_id": session_id},
+                params={"session_id": session_id} if session_id else {},
                 headers=headers_fn(),
                 timeout=30,
             )

@@ -258,6 +258,50 @@ def _with_attrs(statement: sa.TextClause) -> sa.TextClause:
     return statement.bindparams(sa.bindparam("attrs", type_=JSONB))
 
 
+_ROW_COLUMNS = ("part", "session_id", "event_key", "source", "received_at", *_EVENT_COLUMNS)
+_INSERT_EVENT = _with_attrs(
+    sa.text(
+        f"insert into client_session_events ({', '.join(_ROW_COLUMNS)}) "
+        f"values ({', '.join(f':{c}' for c in _ROW_COLUMNS)}) "
+        "on conflict (part, session_id, event_key) do nothing"
+    )
+)
+_EXISTING_EVENT_KEYS = sa.text(
+    "select event_key from client_session_events "
+    "where part = :part and session_id = :session_id and event_key = any(cast(:keys as text[]))"
+)
+_LOCK_EVENT_SOURCE = sa.text(f"select source from client_session_events where {_ROW_KEY} for update")
+_REPLACE_EVENT = _with_attrs(
+    sa.text(
+        "update client_session_events set "
+        + ", ".join(f"{c} = :{c}" for c in (*_EVENT_COLUMNS, "source", "received_at"))
+        + f" where {_ROW_KEY}"
+    )
+)
+_FILL_EVENT = _with_attrs(
+    sa.text(
+        "update client_session_events set "
+        + ", ".join(f"{c} = coalesce({c}, :{c})" for c in _FILLABLE)
+        + f", attrs = :attrs || attrs where {_ROW_KEY} and ("
+        + " or ".join(f"coalesce({c}, :{c}) is distinct from {c}" for c in _FILLABLE)
+        + " or (:attrs || attrs) is distinct from attrs) returning 1"
+    )
+)
+
+
+def _event_row(event: SessionEvent, part: date, sid: str, source: str, now: datetime) -> dict[str, Any]:
+    row: dict[str, Any] = {
+        "part": part,
+        "session_id": sid,
+        "event_key": event.event_key,
+        "source": source,
+        "received_at": now,
+    }
+    row.update({c: getattr(event, c) for c in _EVENT_COLUMNS})
+    row["attrs"] = dict(event.attrs)
+    return row
+
+
 def _validate(events: Sequence[SessionEvent], source: str, replace_source: str | None) -> None:
     if source not in ("telemetry", "file"):
         raise ValueError(f"unknown source {source!r}")
@@ -453,18 +497,26 @@ class ClientSessionsPgRepository:
                 {"p": part, "sid": sid},
             ).rowcount
         inserted = replaced = filled = 0
-        for event in events:
-            row: dict[str, Any] = {
-                "part": part,
-                "session_id": sid,
-                "event_key": event.event_key,
-                "source": source,
-                "received_at": now,
-            }
-            row.update({c: getattr(event, c) for c in _EVENT_COLUMNS})
-            row["attrs"] = dict(event.attrs)
-            outcome = self._upsert_event(conn, row, source)
-            inserted += outcome == "inserted"
+        rows = [_event_row(event, part, sid, source, now) for event in events]
+        existing = {
+            key
+            for (key,) in conn.execute(
+                _EXISTING_EVENT_KEYS,
+                {"part": part, "session_id": sid, "keys": [row["event_key"] for row in rows]},
+            ).all()
+        }
+        fresh: list[dict[str, Any]] = []
+        for row in rows:
+            if row["event_key"] not in existing:
+                existing.add(row["event_key"])
+                fresh.append(row)
+        if fresh:
+            inserted = self._insert_events(conn, fresh)
+        fresh_ids = {id(row) for row in fresh}
+        for row in rows:
+            if id(row) in fresh_ids:
+                continue
+            outcome = self._merge_event(conn, row, source)
             replaced += outcome == "replaced"
             filled += outcome == "filled"
         refs = sorted({e.ref for e in events if e.ref})
@@ -509,41 +561,17 @@ class ClientSessionsPgRepository:
             private=private,
         )
 
-    def _upsert_event(self, conn: Connection, row: dict[str, Any], source: str) -> str:
-        columns = ", ".join(row)
-        values = ", ".join(f":{c}" for c in row)
-        statement = _with_attrs(
-            sa.text(
-                f"insert into client_session_events ({columns}) values ({values}) "
-                "on conflict (part, session_id, event_key) do nothing returning 1"
-            )
-        )
-        if conn.execute(statement, row).first() is not None:
-            return "inserted"
-        existing = conn.execute(
-            sa.text(f"select source from client_session_events where {_ROW_KEY} for update"),
-            row,
-        ).scalar_one()
+    def _insert_events(self, conn: Connection, rows: list[dict[str, Any]]) -> int:
+        return conn.execute(_INSERT_EVENT, rows).rowcount
+
+    def _merge_event(self, conn: Connection, row: dict[str, Any], source: str) -> str:
+        existing = conn.execute(_LOCK_EVENT_SOURCE, row).scalar_one()
         if source == "telemetry" and existing == "file":
             return "kept"
         if source == "file" and existing == "telemetry":
-            assignments = ", ".join(f"{c} = :{c}" for c in (*_EVENT_COLUMNS, "source", "received_at"))
-            conn.execute(
-                _with_attrs(sa.text(f"update client_session_events set {assignments} where {_ROW_KEY}")),
-                row,
-            )
+            conn.execute(_REPLACE_EVENT, row)
             return "replaced"
-        fills = ", ".join(f"{c} = coalesce({c}, :{c})" for c in _FILLABLE)
-        differs = " or ".join(f"coalesce({c}, :{c}) is distinct from {c}" for c in _FILLABLE)
-        filled = conn.execute(
-            _with_attrs(
-                sa.text(
-                    f"update client_session_events set {fills}, attrs = :attrs || attrs "
-                    f"where {_ROW_KEY} and ({differs} or (:attrs || attrs) is distinct from attrs) returning 1"
-                )
-            ),
-            row,
-        ).first()
+        filled = conn.execute(_FILL_EVENT, row).first()
         return "filled" if filled is not None else "kept"
 
     def _anchor(self, conn: Connection, part: date, sid: str, refs: list[str]) -> None:

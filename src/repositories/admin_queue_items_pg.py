@@ -9,6 +9,7 @@ from sqlalchemy.engine import Engine
 
 from src.repositories.certification_requests_pg import OPEN_PREDICATE as OPEN_CERTIFICATION_REQUEST
 from src.repositories.improvement_proposals_pg import OPEN_STATUSES
+from src.repositories.share_requests_pg import COVERED_NOTE
 
 
 def _actor(column: str) -> str:
@@ -78,7 +79,8 @@ _QUEUES: dict[str, _Queue] = {
         display="COALESCE(ag.name, NULLIF(se.title, ''), se.name, r.resource_id) AS resource_name, "
         "r.resource_type AS resource_type, ug.name AS group_name, "
         "COALESCE(NULLIF(ru.name, ''), ru.email, r.requested_by) AS requester",
-        state=f"r.status AS state, {_actor('r.decided_by')} AS actor, {_actor_id('r.decided_by')} AS actor_id",
+        state=f"CASE WHEN r.status = 'withdrawn' AND r.note = '{COVERED_NOTE}' THEN 'covered' ELSE r.status END AS state, "
+        f"{_actor('r.decided_by')} AS actor, {_actor_id('r.decided_by')} AS actor_id",
     ),
     "studio_suggestions": _Queue(
         source="authoring_suggestions a",

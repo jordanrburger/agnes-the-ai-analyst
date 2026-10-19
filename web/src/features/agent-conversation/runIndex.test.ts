@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { applyFacets } from '../../patterns/facets'
+import { FINISHED_WORD } from '../../patterns/statusWords'
 import { runFacets, runFoldKey, runHeadline, runTone, RUN_FACETS, type IndexRun } from './runIndex'
 
 const run = (id: string, over: Partial<IndexRun> = {}): IndexRun =>
@@ -31,6 +32,11 @@ describe('run index', () => {
       runTone(run('a', { status: 'running', started_at: new Date().toISOString() })).label,
     ).toBe('Running')
     expect(runTone(run('a')).label).toBe('Found something')
+    expect(runTone(run('a', { report_kind: null })).label).toBe(FINISHED_WORD)
+    const finished = applyFacets([run('old', { report_kind: null }), run('new')], RUN_FACETS, {
+      result: [FINISHED_WORD],
+    })
+    expect(finished.map((r) => r.id)).toEqual(['old'])
     const runs = [run('a'), run('b', { report_kind: 'none' })]
     expect(applyFacets(runs, RUN_FACETS, { result: ['Nothing new'] }).map((r) => r.id)).toEqual([
       'b',

@@ -25,6 +25,8 @@ logger = logging.getLogger(__name__)
 # message.
 SANDBOX_CONTEXT_RESTORE = "/tmp/agnes-context.md"
 
+SANDBOX_CONTEXT_HISTORY = "/tmp/agnes-history.md"
+
 # Directory the runner pip-installs the agnes CLI wheel from at boot
 # (app/chat/runner.py::_install_agnes_cli). Deliberately OUTSIDE the
 # workspace (/work): the workspace is the user's bind-mounted / engine-owned

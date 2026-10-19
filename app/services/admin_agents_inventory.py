@@ -769,6 +769,7 @@ def _iso(value: Any) -> str | None:
 
 
 def build_share_history(agent_id: str) -> Dict[str, Any]:
+    from app.services.library_sharing import COVERED_BY_EVERYONE, closed_as_covered
     from src.grant_scopes import EVERYONE_TARGET_LABEL, carrier_group_id
     from src.repositories import audit_repo, share_requests_repo, use_pg, user_groups_repo, users_repo
 
@@ -833,6 +834,7 @@ def build_share_history(agent_id: str) -> Dict[str, Any]:
                         "_actor_id": r.get("decided_by"),
                         "note": r.get("note"),
                         **({"via": approval_via[r["id"]]} if kind == "approved" and r["id"] in approval_via else {}),
+                        **({"via": COVERED_BY_EVERYONE} if closed_as_covered(r) else {}),
                     }
                 )
     for kind, action in (("removed", "agent.share_removed"), ("added", "agent.share_added")):
