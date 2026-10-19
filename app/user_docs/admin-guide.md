@@ -785,11 +785,14 @@ secret and a public HTTPS address for the instance; without them only the
 them when the `document` read model is switched off or the connection is
 deleted. The *Document permissions* panel and `agnes admin sharepoint access
 status <connection-id>` show it as *live* with the time of the last read and
-until when change notifications are set up, or *off* with the permission the
-app lacks. It is off when the
-app has no `GroupMember.Read.All`; it turns live by itself within an hour of
-the consent being granted, and while it is off every admin gets one
-notification, *Membership Change Tracking needs attention*. When it is off,
+until when change notifications are set up, *delayed* when a read has not
+finished for 5 minutes, or *off* with the permission the app lacks. It is off
+when the app has no `GroupMember.Read.All`; it turns live by itself within an
+hour of the consent being granted, or at once when you run the consent check
+afterwards. When it is delayed, {{ brand }} renews every linked person's
+snapshot once, so a missed change still takes effect. While it is delayed or
+off every admin gets one notification, *Membership Change Tracking needs
+attention*, which goes away by itself once it is live again. When it is off,
 and in the `collection` read model, a group change reaches {{ brand }} only
 when that person's snapshot is renewed: after at most
 `membership_refresh_interval_hours` plus about 15 minutes, which is about 2

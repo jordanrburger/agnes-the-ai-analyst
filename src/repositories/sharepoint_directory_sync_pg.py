@@ -207,6 +207,44 @@ class SharePointDirectorySyncPgRepository:
         with self._engine.begin() as conn:
             conn.execute(sa.update(self._rows).where(self._key(connection_id, resource)).values(**values))
 
+    def escalate(self, connection_id: str, resources: Iterable[str], *, tenant_id: str, now: datetime) -> int | None:
+        t = self._rows
+        wanted = sorted(set(resources) & set(DIRECTORY_RESOURCES))
+        if not wanted:
+            return None
+        with self._engine.begin() as conn:
+            escalated = (
+                conn.execute(
+                    sa.update(t)
+                    .where(
+                        t.c.connection_id == connection_id,
+                        t.c.resource.in_(wanted),
+                        t.c.escalated_gen < t.c.requested_gen,
+                    )
+                    .values(escalated_gen=t.c.requested_gen)
+                    .returning(t.c.resource)
+                )
+                .scalars()
+                .all()
+            )
+            if not escalated:
+                return None
+            return int(conn.execute(mark_due_statement(tenant_id, None, now)).rowcount or 0)
+
+    def end_consent_backoff(self, connection_id: str, resources: Iterable[str], now: datetime) -> list[str]:
+        t = self._rows
+        wanted = sorted(set(resources) & set(DIRECTORY_RESOURCES))
+        if not wanted:
+            return []
+        with self._engine.begin() as conn:
+            ended = conn.execute(
+                sa.update(t)
+                .where(t.c.connection_id == connection_id, t.c.resource.in_(wanted), t.c.consent_denied_until > now)
+                .values(consent_denied_until=now)
+                .returning(t.c.resource)
+            ).scalars()
+            return sorted(str(r) for r in ended)
+
     def delete_connection(self, connection_id: str) -> None:
         t = self._rows
         with self._engine.begin() as conn:

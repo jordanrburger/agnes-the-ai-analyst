@@ -264,15 +264,25 @@ changes in between are unknown. A stale page link (`400` or `410` on a stored
 `next_link`) is dropped and the read resumes from the last complete cursor.
 A `403` means the app lacks the consent: tracking for that feed is **off** and
 retried after an hour, and it turns live again by itself once the consent is
-granted. The groups feed needs Graph application `GroupMember.Read.All` (new
+granted. An admin's `consent-check` whose delta probe succeeds ends that hour
+at once and queues a read, so tracking is live again within seconds of the
+grant. The groups feed needs Graph application `GroupMember.Read.All` (new
 for this feature); the users feed needs `User.Read.All`, which the document
 model already has. Each connection reads its own feeds, also when several
 connections share a tenant. The state is per connection and feed in
 `sp_directory_sync`, and `access status` shows it as
-`membership_change_tracking` (`live` or `off`, last successful read). While a
-connection's tracking is off, admins get one Notification, *Membership Change
-Tracking needs attention on N connections*, which resolves itself once every
-connection is live; it is sent only while the `document` read model is on. In
+`membership_change_tracking` (`live`, `delayed` or `off`, last successful
+read). A feed is **delayed** when a read it was asked for (by a notification or
+the 5-minute dispatcher) has not finished within 5 minutes, also the first
+read of a new connection, or when its last successful read is older than 15
+minutes; a feed coming back from `off` is not delayed for its old last read.
+The next 5-minute dispatch after a feed turns delayed marks every linked
+person of the tenant due once, since the changes it missed are unknown, and
+queues the read and the users part again; it does not mark everyone again for
+the same unfinished request. While a connection's tracking is delayed or off,
+admins get one Notification, *Membership Change Tracking needs attention on N
+connections*, which resolves itself once every connection is live; it is sent
+only while the `document` read model is on. In
 the `collection` read model tracking does not run. Cost on an idle tenant: two
 delta reads per connection every 5 minutes, about 24 Graph requests (48 resource units) an hour.
 
