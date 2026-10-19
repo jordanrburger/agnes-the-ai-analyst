@@ -6520,7 +6520,8 @@
       name: (schedForm.name || '').trim(),
       schedule: (schedForm.schedule || '').trim(),
       prompt: (schedForm.prompt || '').trim(),
-      enabled: !!schedForm.enabled
+      enabled: !!schedForm.enabled,
+      timezone: schedForm.tz || null
     };
     if (!next.name || !next.schedule || !next.prompt) {
       setSchedErr(!(schedForm.schedule || '').trim() && schedForm.cad && schedForm.cad.kind !== 'custom'
@@ -6529,7 +6530,7 @@
       return;
     }
     var body = {};
-    Object.keys(next).forEach(function (k) { if (next[k] !== o[k]) body[k] = next[k]; });
+    Object.keys(next).forEach(function (k) { if (next[k] !== (k === 'timezone' ? (o[k] || null) : o[k])) body[k] = next[k]; });
     if (!Object.keys(body).length) { schedForm = blankSchedForm(); renderBuilder(); return; }
     schedForm.busy = true;
     btn.disabled = true;
