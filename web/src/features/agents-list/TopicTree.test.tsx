@@ -1,7 +1,7 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { TopicItem } from '../agent-conversation/model'
 import { TopicTree } from './TopicTree'
 
@@ -31,6 +31,13 @@ function mount(onOpen = vi.fn(), onNew = vi.fn()) {
 }
 
 describe('TopicTree', () => {
+  beforeEach(() => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => new Response(JSON.stringify({ data: [] }), { status: 200 })),
+    )
+  })
+
   it('lists open topics under the agent and marks the open one', () => {
     mount()
     const group = screen.getByRole('group', { name: 'Topics with Cost watch' })
