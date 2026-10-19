@@ -1434,9 +1434,11 @@
       if (saveBtn) saveBtn.addEventListener("click", async function () {
         clearErr(errEl);
         const saved = [];
-        const pwPublic = pwOnBox && currentReach() === "public";
+        const reach = currentReach();
+        const pwPublic = pwOnBox && reach === "public";
+        const pwOn = pwOnBox ? pwOnBox.checked : false;
         const pwNew = pwInput ? pwInput.value : "";
-        if (pwPublic && pwOnBox.checked && (pwNew ? !pwNew.trim() : !initial.passwordOn)) {
+        if (pwPublic && pwOn && (pwNew ? !pwNew.trim() : !initial.passwordOn)) {
           showErr(errEl, "Enter a password, or untick Require a password.");
           if (pwInput) pwInput.focus();
           return;
@@ -1476,8 +1478,7 @@
             groupsDirty = false;
             peopleDirty = false;
           }
-          const reach = currentReach();
-          let pwToSet = pwPublic && pwOnBox.checked && pwNew ? pwNew : null;
+          let pwToSet = pwPublic && pwOn && pwNew ? pwNew : null;
           if (editGroups && reach !== initial.reach) {
             if (reach !== "public") {
               const aud = await patchJSON(base, { instance_audience: reach === "everyone" ? "everyone" : "shared" });
@@ -1504,7 +1505,7 @@
             pwInput.value = "";
             initial.passwordOn = true;
             saved.push("the password");
-          } else if (pwOnBox && !pwOnBox.checked && initial.passwordOn) {
+          } else if (pwOnBox && !pwOn && initial.passwordOn) {
             const pw = await del(base + "/password");
             if (!pw.ok) { fail("the password", await refusal(pw, "Request failed")); return; }
             initial.passwordOn = false;
