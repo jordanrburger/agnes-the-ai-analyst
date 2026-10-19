@@ -308,9 +308,7 @@ class SessionFacetsPgRepository:
         with self._engine.connect() as conn:
             return {r.thread_id: dict(r._mapping) for r in conn.execute(stmt)}
 
-    def get_cache_keys(
-        self, source: str, thread_ids: list[str]
-    ) -> dict[str, tuple[datetime | None, int | None]]:
+    def get_cache_keys(self, source: str, thread_ids: list[str]) -> dict[str, tuple[datetime | None, int | None]]:
         """``{thread_id: (conversation_end, prompt_version)}`` for the given threads of one corpus.
 
         ``prompt_version`` is part of the key, not decoration. Bumping the
@@ -325,7 +323,7 @@ class SessionFacetsPgRepository:
             return {}
         table = SessionFacet.__table__
         stmt = sa.select(table.c.thread_id, table.c.conversation_end, table.c.prompt_version).where(
-            sa.and_(table.c.source == source, table.c.thread_id.in_(list(thread_ids)))
+            table.c.source == source, table.c.thread_id.in_(thread_ids)
         )
         with self._engine.connect() as conn:
             return {r.thread_id: (r.conversation_end, r.prompt_version) for r in conn.execute(stmt)}
