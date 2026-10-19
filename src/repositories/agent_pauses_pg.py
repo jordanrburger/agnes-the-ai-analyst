@@ -81,7 +81,7 @@ class AgentPausesPgRepository:
             chat_turns = (
                 conn.execute(
                     sa.text(
-                        "SELECT session_id, turn_id FROM agent_runs "
+                        "SELECT agent_id, session_id, turn_id FROM agent_runs "
                         f"WHERE agent_id = :a AND {_ACTIVE_RUNS} AND trigger_kind = 'chat' "
                         "AND session_id IS NOT NULL AND turn_id IS NOT NULL"
                     ),
