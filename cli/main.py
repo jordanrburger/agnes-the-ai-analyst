@@ -56,10 +56,12 @@ def _profile_ready() -> bool:
 def _stdio_server_fast_path() -> bool:
     if sys.argv[1:] not in (["mcp"], ["mcp", "serve"]):
         return False
-    if not _profile_ready():
-        return False
     import os
 
+    if os.path.isfile(os.path.join(sys.prefix, "agnes-app-bundle.json")):
+        return False
+    if not _profile_ready():
+        return False
     if os.path.basename(sys.argv[0]) not in ("agnes", "agnes.exe", "main.py", "__main__.py"):
         return False
     if not _fast_path_allowed():

@@ -83,6 +83,21 @@ def test_a_command_outside_the_app_cli_fails_with_a_typed_error_before_it_runs(
     assert body["command"] == command
 
 
+def test_the_stdio_mcp_fast_path_never_serves_from_the_app_cli(app_bundle, monkeypatch):
+    import cli.mcp.server  # noqa: F401
+    from cli import main as cli_main
+
+    monkeypatch.setattr(sys, "platform", "linux")
+    monkeypatch.setattr(sys, "argv", ["agnes", "mcp"])
+    monkeypatch.setattr(cli_main, "_profile_ready", lambda: True)
+    monkeypatch.setattr(cli_main, "_fast_path_allowed", lambda: True)
+    served: list[int] = []
+    monkeypatch.setattr("cli.mcp.server.run", lambda: served.append(1))
+
+    assert cli_main._stdio_server_fast_path() is False
+    assert served == []
+
+
 def test_the_commands_the_app_runs_and_every_help_page_are_not_refused(app_bundle, monkeypatch, capsys):
     monkeypatch.setattr(
         "cli.commands.status._identity_for_status",
