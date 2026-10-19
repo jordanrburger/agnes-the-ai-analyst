@@ -12,6 +12,7 @@ _COLUMNS = "id, kind, title, body, url, target_type, target_id, event_key, creat
 
 _ACTIVITY_AT = "COALESCE(resolved_at, created_at)"
 _NEEDS_YOU = "(kind = ANY(CAST(:nyk AS text[])) AND resolved_at IS NULL)"
+_OFF_INBOX = "kind NOT IN ('agent_schedule_attention')"
 _SECTIONS = {"needs_you": _NEEDS_YOU, "updates": f"NOT {_NEEDS_YOU}"}
 
 
@@ -260,7 +261,7 @@ class NotificationsInboxPgRepository:
         section: str | None = None,
         needs_you_kinds: Sequence[str] = (),
     ) -> list[dict[str, Any]]:
-        clauses = ["user_id = :uid"]
+        clauses = ["user_id = :uid", _OFF_INBOX]
         params: dict[str, Any] = {"uid": user_id, "limit": limit, "nyk": list(needs_you_kinds)}
         if unread_only:
             clauses.append("read_at IS NULL AND resolved_at IS NULL")
@@ -282,7 +283,7 @@ class NotificationsInboxPgRepository:
                 conn.execute(
                     sa.text(
                         "SELECT count(*) FROM notifications "
-                        "WHERE user_id = :uid AND read_at IS NULL AND resolved_at IS NULL"
+                        f"WHERE user_id = :uid AND {_OFF_INBOX} AND read_at IS NULL AND resolved_at IS NULL"
                     ),
                     {"uid": user_id},
                 ).scalar()
@@ -313,7 +314,7 @@ class NotificationsInboxPgRepository:
                         f"AS needs_you_new, "
                         f"count(*) FILTER (WHERE NOT ({_NEEDS_YOU}) AND read_at IS NULL AND resolved_at IS NULL) "
                         f"AS updates_unread "
-                        f"FROM notifications WHERE user_id = :uid"
+                        f"FROM notifications WHERE user_id = :uid AND {_OFF_INBOX}"
                     ),
                     {"uid": user_id, "nyk": list(needs_you_kinds), "rolled": list(rolled_up_queues)},
                 )
@@ -360,13 +361,15 @@ class NotificationsInboxPgRepository:
     def delete_read_updates(self, user_id: str, needs_you_kinds: Sequence[str]) -> int:
         with self._engine.begin() as conn:
             result = conn.execute(
-                sa.text(f"DELETE FROM notifications WHERE user_id = :uid AND read_at IS NOT NULL AND NOT {_NEEDS_YOU}"),
+                sa.text(
+                    f"DELETE FROM notifications WHERE user_id = :uid AND {_OFF_INBOX} AND read_at IS NOT NULL AND NOT {_NEEDS_YOU}"
+                ),
                 {"uid": user_id, "nyk": list(needs_you_kinds)},
             )
             return int(result.rowcount or 0)
 
     def mark_all_read(self, user_id: str, *, section: str | None = None, needs_you_kinds: Sequence[str] = ()) -> int:
-        where = "user_id = :uid AND read_at IS NULL AND resolved_at IS NULL AND created_at <= now()"
+        where = f"user_id = :uid AND {_OFF_INBOX} AND read_at IS NULL AND resolved_at IS NULL AND created_at <= now()"
         if section is not None:
             where += f" AND {_section_clause(section)}"
         with self._engine.begin() as conn:
@@ -409,6 +412,21 @@ class NotificationsInboxPgRepository:
                 ),
                 {"uid": user_id},
             )
+
+    def resolve_targets_on(
+        self, conn: Connection, kind: str, target_type: str, target_ids: list[str], resolution: str | None = None
+    ) -> int:
+        if not target_ids:
+            return 0
+        result = conn.execute(
+            sa.text(
+                "UPDATE notifications SET resolved_at = now(), resolution = CAST(:res AS text) "
+                "WHERE kind = :kind AND target_type = :tt AND target_id = ANY(CAST(:tids AS text[])) "
+                "AND resolved_at IS NULL"
+            ),
+            {"kind": kind, "tt": target_type, "tids": list(target_ids), "res": resolution},
+        )
+        return int(result.rowcount or 0)
 
     def resolve_target(
         self,

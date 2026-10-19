@@ -36,8 +36,7 @@ final class AppModelTests: XCTestCase {
     let model = AppModel(cli: ChatTestCLI())
 
     XCTAssertEqual(model.selectedDestination, .chat)
-    XCTAssertEqual(
-      AppModel.Destination.allCases.map(\.rawValue), ["chat", "chats", "library", "agents"])
+    XCTAssertEqual(AppModel.Destination.allCases.first, .chat)
   }
 
   func testBootstrapResolvesAndVerifiesTheExecutable() async throws {

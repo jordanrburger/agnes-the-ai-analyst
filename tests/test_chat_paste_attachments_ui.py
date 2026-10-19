@@ -508,15 +508,8 @@ def test_refuse_if_full_checks_capacity_before_a_dialog_uploads():
 
 
 def test_dialog_upload_name_survives_the_server_filename_rule():
-    """The reported file: a 2.8 MB PDF called "AI Value Backlog_Report_v1.pdf".
-
-    Pasting it worked; picking it in *Add Image/Document* was refused with
-    "contains disallowed characters", because the dialog forwarded the OS's
-    name while the paste path rebuilt it. ``uploadName`` is that derivation,
-    made reachable from outside the paste path.
-    """
     out = _run("""
-      const f = { name: "AI Value Backlog_Report_v1.pdf", type: "application/pdf" };
+      const f = { name: "Ops Value Review_Report_v1.pdf", type: "application/pdf" };
       const d = new Date(2026, 8, 1, 10, 15, 30);
       console.log(JSON.stringify({
         reported: ChatAttachments.uploadName(f, d),
@@ -530,7 +523,7 @@ def test_dialog_upload_name_survives_the_server_filename_rule():
     server_re = r"^[A-Za-z0-9][A-Za-z0-9._\-]{0,199}$"
     for label, name in out.items():
         assert re.match(server_re, name), f"{label}={name!r} would be rejected by the endpoint"
-    assert out["reported"].startswith("AI_Value_Backlog_Report_v1-")
+    assert out["reported"].startswith("Ops_Value_Review_Report_v1-")
     assert out["reported"].endswith(".pdf")
     # Same file picked twice in one second must not overwrite itself, and the
     # counter is shared with the paste path rather than a second one.

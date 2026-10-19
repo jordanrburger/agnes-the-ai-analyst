@@ -130,7 +130,7 @@ function DisplayMenuBody({
           )}
           {ordering && (
             <Row id="display-ordering" label="Ordering">
-              <span className="tw:w-40">
+              <span style={{ width: '12rem' }}>
                 <Select
                   aria-labelledby="display-ordering"
                   sizing="small"
@@ -146,7 +146,7 @@ function DisplayMenuBody({
           )}
           {grouping && (
             <Row id="display-grouping" label="Grouping">
-              <span className="tw:w-40">
+              <span style={{ width: '12rem' }}>
                 <Select
                   aria-labelledby="display-grouping"
                   sizing="small"

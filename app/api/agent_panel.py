@@ -3,7 +3,7 @@ from __future__ import annotations
 from typing import Any, Literal
 
 import duckdb
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 
 from app.agents_model import is_admin_manageable_system_agent, may_manage_agent
@@ -14,12 +14,23 @@ from app.auth.dependencies import _get_db, require_person_credential
 from app.services.agent_recipient_reach import build_recipient_reach
 from src.personal_agent.provisioning import is_personal_agent
 from src.repositories import RequiresPostgresBackend, chat_channel_repo, use_pg
+from src.request_memo import request_memo_scope
 from src.standing_instructions import settings as standing_settings
+
+DISABLED_CODE = "agent_panel_disabled"
+
+
+def require_agent_panel_enabled() -> None:
+    from app.switches import switch_value
+
+    if not bool(switch_value("agent_panel")):
+        raise HTTPException(status_code=404, detail={"code": DISABLED_CODE})
+
 
 router = APIRouter(
     prefix="/api/v1/agents",
     tags=["agents"],
-    dependencies=[Depends(require_agent_profiles_enabled)],
+    dependencies=[Depends(require_agent_profiles_enabled), Depends(require_agent_panel_enabled)],
 )
 
 PanelTab = Literal["about", "schedules", "instructions"]
@@ -89,8 +100,8 @@ def panel_tabs(relation: str, kind: str) -> list[PanelTab]:
     return tabs
 
 
-@router.get("/{agent_id}/panel", response_model=AgentPanelOut)
-async def get_agent_panel(
+@router.get("/{agent_id}/panel", response_model=AgentPanelOut, dependencies=[Depends(request_memo_scope)])
+def get_agent_panel(
     agent_id: str,
     user: dict = Depends(require_person_credential),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
@@ -119,7 +130,7 @@ async def get_agent_panel(
         "description": agent.get("description"),
         "owner_name": owner_name,
         "can_manage": can_manage,
-        "builder_path": f"/agents?open={agent['id']}" if can_manage else None,
+        "builder_path": f"/agents/build?open={agent['id']}" if can_manage else None,
         "personal_settings_path": "/me/personal-agent" if owner and kind == "personal" else None,
         "reach": reach,
         "channels": channels,

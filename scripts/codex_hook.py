@@ -21,8 +21,9 @@ PR_NEXT_STEP_TIMEOUT_SECONDS = 55
 PR_COMMAND_PATTERN = r"\b(?:git\s+push|gh\s+pr\s+(?:create|ready|merge))\b"
 VENV_PYTHON = os.path.join(".venv", "bin", "python")
 RULES_DIR = os.path.join(".claude", "rules")
+UI_GATE_SCRIPT = os.path.join("scripts", "dev", "ui_review_gate.py")
 STATE_DIR = Path(tempfile.gettempdir()) / "agnes-codex-rules"
-_EVENTS = ("post-tool-use", "pre-tool-use")
+_EVENTS = ("post-tool-use", "pre-tool-use", "stop", "subagent-stop")
 MAX_FEEDBACK_CHARS = 8000
 _MIN_CLIPPED_CHARS = 200
 _SEPARATOR = "\n\n"
@@ -246,9 +247,22 @@ def pre_tool_use(payload: dict, root: str, state_dir: Path = STATE_DIR) -> str |
     return json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse", "additionalContext": "\n\n".join(blocks)}})
 
 
+def ui_gate(root: str, event: str, payload: dict) -> str:
+    spec = importlib.util.spec_from_file_location("ui_review_gate", os.path.join(root, UI_GATE_SCRIPT))
+    if spec is None or spec.loader is None:
+        return ""
+    module = importlib.util.module_from_spec(spec)
+    try:
+        spec.loader.exec_module(module)
+        decision = module.handle(event, payload)
+    except (OSError, ValueError, TypeError, AttributeError):
+        return ""
+    return json.dumps(decision) + "\n" if decision else ""
+
+
 def main(argv: list[str]) -> int:
     if len(argv) != 2 or argv[1] not in _EVENTS:
-        sys.stderr.write("usage: codex_hook.py post-tool-use|pre-tool-use < hook-input.json\n")
+        sys.stderr.write("usage: codex_hook.py post-tool-use|pre-tool-use|stop|subagent-stop < hook-input.json\n")
         return 1
     try:
         payload = json.load(sys.stdin)
@@ -259,7 +273,11 @@ def main(argv: list[str]) -> int:
     root = git_toplevel(_cwd_of(payload, os.getcwd()))
     if root is None:
         return 0
+    if argv[1] in ("stop", "subagent-stop"):
+        sys.stdout.write(ui_gate(root, argv[1], payload))
+        return 0
     if argv[1] == "post-tool-use" and payload.get("tool_name") == "Bash":
+        ui_gate(root, "post-shell", payload)
         sys.stdout.write(pr_next_step_output(payload, root))
         return 0
     if argv[1] == "post-tool-use":
@@ -270,6 +288,10 @@ def main(argv: list[str]) -> int:
         elif message:
             sys.stderr.write(message + "\n")
         return code
+    denied = ui_gate(root, "codex-pre-edit", payload)
+    if denied:
+        sys.stdout.write(denied)
+        return 0
     output = pre_tool_use(payload, root)
     if output:
         sys.stdout.write(output + "\n")

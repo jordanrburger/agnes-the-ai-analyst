@@ -402,8 +402,9 @@ const leaderboardColumns: Column<ActivityLeaderboard['rows'][number]>[] = [
       </div>
     ),
   },
+  { id: 'prompts', header: 'Prompts', cell: (row) => number.format(row.prompts) },
+  { id: 'tokens', header: 'Tokens', cell: (row) => number.format(row.tokens) },
   { id: 'active_days', header: 'Active days', cell: (row) => number.format(row.active_days) },
-  { id: 'sessions', header: 'Sessions', cell: (row) => number.format(row.sessions) },
 ]
 
 const teamColumns: Column<ActivityLeaderboard['teams'][number]>[] = [
@@ -471,7 +472,7 @@ function leaderboardSections(board: ActivityLeaderboard, days: number): DetailSe
             {topCount > 10 ? `The top 10 · ${topCount} people, ties share a rank` : 'The top 10'}
           </h3>
           <p className="tw:m-0 tw:mb-3 tw:text-sm tw:text-neutral-500">
-            A little consistency goes a long way. Ranked by active days; ties share a rank.
+            Prompts are the work you asked for. Ranked by prompts; ties share a rank.
           </p>
           <IndexBody
             columns={leaderboardColumns}
@@ -483,7 +484,7 @@ function leaderboardSections(board: ActivityLeaderboard, days: number): DetailSe
           />
         </>
       ),
-      footer: `Ranked by active days. Equal totals share a rank. This celebrates showing up, not output.${onBoard ? '' : ' You are not on the board yet — one session in this period puts you here.'}`,
+      footer: `Ranked by prompts you typed in the period. Equal totals share a rank. Tokens show how much work those prompts set in motion.${onBoard ? '' : ' You are not on the board yet — one session in this period puts you here.'}`,
     },
     {
       id: 'teams',

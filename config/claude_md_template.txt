@@ -507,6 +507,11 @@ appear here as a `document:` line, however you reached it** — by
 `collection_file_read`, `collections_search`, or the fact graph. The tool
 that found the file does not change whether it counts as a source.
 
+When a `collections_search` hit or a `collection_get` file carries a
+`source_url`, name that file in the prose as a markdown link to it, so the
+reader can open it where it lives, and keep its `document:` line the bare
+filename.
+
 This block is not decoration. In the Agnes web chat it is lifted out of your
 reply and rendered as provenance next to the answer, and **each `table:`,
 `metric:`, `glossary:` and `document:` is checked against the tools you

@@ -36,6 +36,14 @@ agnes chat revenue-analyst --new
 Where agent conversations are not turned on, `agnes chat <agent>` opens a new
 session each time, as it always has.
 
+`agnes chat conversations` lists your main conversation with each agent, with
+its open topics under it, and marks with a `*` what has something you have not
+read. `agnes chat conversation read <agent> --seq N` marks the conversation read
+up to the agent's post number `N`; it never marks a topic. A program that shows
+your conversation takes `N` from `agent_post_seq` in what it displayed, for
+example in `agnes chat transcript <id> --json`, so nothing you have not seen is
+marked read. Add `--json` to either command for the raw data.
+
 Where your administrator has also turned on topics, you can keep several topics with an agent next to the main conversation, see [Topics with an agent](/documentation/agent-topics).
 
 ## Long conversations
@@ -56,20 +64,9 @@ You can reach a conversation from:
 - the Agents section in the navigation;
 - the **Chat** button on an agent in [Agents](/agents), which opens your main conversation with that agent;
 - a link of the form `/chat?agent=<agent>`;
-- your artifact agent entry in the account menu, when you have one, which opens its conversation. Its settings stay at [Your artifact agent](/me/personal-agent), which also has an **Open conversation** button; the conversation's menu item **Agent settings** opens the agent panel, which links on to that page.
+- your artifact agent entry in the account menu, when you have one, which opens its conversation. Its settings stay at [Your artifact agent](/me/personal-agent), which also has an **Open conversation** button; the conversation's menu item **Agent settings** opens the agent panel, where it is turned on, which links on to that page. When the agent panel is off, **Agent settings** opens that settings page directly.
 
 Open the conversation's menu in the header and choose **Open as a separate chat** to start a fresh chat with the same agent that is listed among your chats. When you open a long conversation you see its latest messages first; scroll up to load earlier ones.
-
-## The agent panel
-
-Choose the agent's name in the conversation header, or the conversation menu item **Agent panel**, to open the agent panel beside the conversation. You can also open it without a conversation, from the menu of an agent's card in [Agents](/agents). Its **About** tab shows what the agent does, who owns it and what it can reach. What you see depends on your relation to the agent:
-
-- If it is your agent, you also get a link to the agent builder and the names of the team channels you belong to with it; any other channels are only counted. For your artifact agent there is a link to its settings page too.
-- If it is your agent, a **Schedules** tab lists the agent's schedules with their cadence and next run. Switch a schedule on or off and choose **Run now** there; adding or editing a schedule stays in the agent builder and `agnes agent schedule`. Nobody an agent is shared with sees its schedules.
-- Where standing instructions are turned on, an **Instructions** tab holds your own instructions for this agent: add, edit and remove them, undo a change, and, for the agent's owner, share one with everyone who uses the agent or stop sharing it. A shared instruction shows when its shared wording is older than yours. They are not used in team channels.
-- If the agent was shared with you, you see its details and what it can reach, and nothing of the owner's schedules, notes or other people's activity.
-- If you only know the agent from a team channel, there is no panel: being in the channel does not give you the agent itself.
-- An admin sees what admins can already inspect, and nothing more.
 
 ## Your artifact agent writes to you here
 

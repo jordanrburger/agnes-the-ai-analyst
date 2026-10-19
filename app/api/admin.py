@@ -2949,6 +2949,7 @@ _STATIC_EDITABLE_SECTIONS: tuple[str, ...] = (
     "agents",
     "personal_agent",
     "agent_conversations",
+    "autonomous_agent",
     "chat_channels",
     "standing_instructions",
 )
@@ -3208,6 +3209,7 @@ _SECTION_BASELINE_EFFECT: dict[str, str] = {
     "agents": "live",
     "personal_agent": "live",
     "agent_conversations": "live",
+    "autonomous_agent": "live",
     "chat_channels": "live",
     "standing_instructions": "live",
     "graph": "live",  # both switches (enabled/visibility_mode) are read per-call — feature_enabled()/switch_value(), no cached object
@@ -4148,6 +4150,42 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "Most messages one agent run, or one interactive turn, may post into a person's conversations "
                 "with its post_to_conversation tool. Read on every call."
             ),
+        },
+    },
+    "autonomous_agent": {
+        "task_max_attempts": {
+            "kind": "int",
+            "default": 3,
+            "hint": (
+                "How many times an agent task may fail with a confirmed outcome before it is marked failed and "
+                "its owner is told. A run whose outcome is unknown is never retried. Read on every call."
+            ),
+        },
+        "task_retry_after_minutes": {
+            "kind": "int",
+            "default": 30,
+            "hint": "Minutes to wait before a task whose run failed with a confirmed outcome starts again. Read on every call.",
+        },
+        "question_reminder_working_days": {
+            "kind": "int",
+            "default": 1,
+            "hint": (
+                "Working days (Monday to Friday in the addressee's time zone, no holidays) after which a person "
+                "who has not answered an agent's question gets one reminder. Read on every call."
+            ),
+        },
+        "question_expiry_working_days": {
+            "kind": "int",
+            "default": 3,
+            "hint": (
+                "Working days after which an unanswered agent question expires: the agent's owner is told and the "
+                "task continues without the answer. Read on every call."
+            ),
+        },
+        "max_questions_per_task": {
+            "kind": "int",
+            "default": 3,
+            "hint": "Most questions an agent may ask about one task. Read on every call.",
         },
     },
     "chat_channels": {
@@ -5863,6 +5901,16 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "API process and worker runs a release that carries it."
             ),
         },
+        "agent_panel_enabled": {
+            "kind": "bool",
+            "default": _flag_default("features", "agent_panel_enabled", False),
+            "hint": (
+                "Agent panel: the side panel that shows one agent, opened from the agent's name in a "
+                "conversation and from an agent's card on the agents page. Needs agent profiles. OFF by "
+                "default. OFF: no opener is shown, the panel is not loaded and "
+                "GET /api/v1/agents/{id}/panel answers 404 agent_panel_disabled. Read on every request."
+            ),
+        },
         "chat_channels_enabled": {
             "kind": "bool",
             "default": _flag_default("features", "chat_channels_enabled", False),
@@ -5881,6 +5929,19 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "agent's post_to_conversation tool. Needs agent conversations. OFF hides existing topics, "
                 "refuses writes to them and the topic routes answer 409 agent_topics_disabled. Turn on only "
                 "once every gateway, API process and worker runs a release that carries it."
+            ),
+        },
+        "autonomous_agent_enabled": {
+            "kind": "bool",
+            "default": _flag_default("features", "autonomous_agent_enabled", False),
+            "hint": (
+                "Autonomous agent: an agent's owner can pause an agent, and a paused agent starts "
+                "no schedule, run or chat turn; a message an unattended run posts to its owner also sends one "
+                "Slack direct message with the conversation title and a link, when Slack is set up and linked. "
+                "Needs agent conversations, agent topics and durable agent runs. OFF: pausing answers 409 "
+                "autonomous_agent_disabled, an existing pause stays in force and can be resumed, and no Slack "
+                "message is sent. Turn on only once every gateway, API process and worker runs a release that "
+                "carries it."
             ),
         },
         "standing_instructions_enabled": {
@@ -5982,6 +6043,17 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "Agnes features: the pages that explain what Agnes can do and what is "
                 "new, reached from the Help menu, plus their API (/api/agnes-features*). "
                 "OFF by default. Off: the pages and the API answer 404."
+            ),
+        },
+        "desktop_app_download": {
+            "kind": "bool",
+            "default": _flag_default("features", "desktop_app_download", False),
+            "hint": (
+                "macOS app download: signed-in people can download the prebuilt Agnes "
+                "app for macOS that ships in this image, from How it works, "
+                "`agnes desktop download` and /api/desktop/macos/latest. OFF by default. "
+                "Off: the section is hidden and the API and the download answer 404. "
+                "Read on every request."
             ),
         },
         "chat_stream_block_sealing": {

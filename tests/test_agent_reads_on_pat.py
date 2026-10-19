@@ -162,11 +162,11 @@ def test_list_schedules_returns_200(env, mint):
     assert r.json() == {"data": [], "has_more": False, "next_cursor": None, "runs_available": False}
 
 
-def test_list_memories_with_user_pat_returns_200(env):
+def test_list_memories_with_user_pat_reaches_the_notebook(env):
     token = _mint_user_pat(env["user"])
     r = env["client"].get(f"/api/v1/agents/{env['agent_id']}/memories", headers=_auth(token))
-    assert r.status_code == 200
-    assert r.json() == {"data": [], "has_more": False, "next_cursor": None}
+    assert r.status_code == 501
+    assert r.json()["error"] == "requires_postgres_backend"
 
 
 @pytest.mark.parametrize("mint", [_SANDBOX_SHAPED, _MCP_OAUTH_SHAPED, _STACK_PAT])

@@ -430,6 +430,10 @@ def _agent_uses_git_broker(agent_id: object) -> bool:
     return agent_has_git_credential(agent_id)
 
 
+_ENGINE_RETIRE_MAX_FAILURES = 3
+_ENGINE_TOOL_FINGERPRINTS_MAX = 10_000
+
+
 #: Sentinel for ``LiveSession.native_exec_fingerprint`` before the first
 #: turn boundary has established a baseline — distinct from every real
 #: fingerprint (``None`` included, which means "no profile / no override").
@@ -1520,6 +1524,8 @@ class ChatManager:
         # ``chat_sessions.relay_protocol_version`` column, kept around as
         # belt-and-suspenders (AC-G-resume-legacy).
         self._known_protocol_sessions: set[str] = set()
+        self._engine_retire_failures: dict[str, int] = {}
+        self._engine_tool_fingerprint: dict[str, str | None] = {}
         self._revocation_checked: dict[str, float] = {}
         # Per-chat_id session lock (Critical-1 fix, wave-2F task 5
         # hardening) — one per chat_id, created on first use. Guards
@@ -3280,6 +3286,20 @@ class ChatManager:
                         )
                         return False
                     await asyncio.to_thread(self._repo.clear_sandbox_ref, chat_id)
+            retire = getattr(self._provider, "retire_sandbox", None)
+            if retire is not None:
+                try:
+                    await retire(chat_id=chat_id)
+                    self._engine_retire_failures.pop(chat_id, None)
+                    self._remember_engine_tools(chat_id, _current_tool_fingerprint())
+                except Exception:
+                    failures = self._engine_retire_failures.get(chat_id, 0) + 1
+                    logger.warning("segment renewal: retiring the engine sandbox of %s failed", chat_id, exc_info=True)
+                    if failures >= _ENGINE_RETIRE_MAX_FAILURES:
+                        logger.warning("segment renewal: giving up retiring the engine sandbox of %s", chat_id)
+                        self._engine_retire_failures.pop(chat_id, None)
+                    else:
+                        self._engine_retire_failures[chat_id] = failures
             await asyncio.to_thread(agent_conversation_repo().start_segment, chat_id, total)
             write_audit(
                 user_email=session.user_email,
@@ -4318,6 +4338,13 @@ class ChatManager:
             return None
         return msgs[0].turn_id or msgs[0].id
 
+    def _remember_engine_tools(self, chat_id: str, fingerprint: str | None) -> None:
+        known = self._engine_tool_fingerprint
+        known.pop(chat_id, None)
+        while len(known) >= _ENGINE_TOOL_FINGERPRINTS_MAX:
+            known.pop(next(iter(known)))
+        known[chat_id] = fingerprint
+
     async def _spawn_live(self, session: ChatSession) -> LiveSession:
         """Spawn a fresh sandbox, register refs, start pump/wait tasks.
 
@@ -4526,7 +4553,16 @@ class ChatManager:
             # "never turned" — see _last_turn_marker's docstring.
             live.turn_id = self._last_turn_marker(chat_id)
             live.standing_instructions_version = standing_version
-            live.tool_set_fingerprint = tool_fingerprint
+            recorded = tool_fingerprint
+            if (
+                getattr(self._provider, "sandbox_outlives_handle", False) is True
+                and live.turn_id is not None
+            ):
+                recorded = self._engine_tool_fingerprint.get(chat_id)
+            if chat_id in self._engine_retire_failures:
+                recorded = None
+            self._remember_engine_tools(chat_id, recorded)
+            live.tool_set_fingerprint = recorded
             if not channel_seat:
                 await turn_record.on_spawn(live, session, materialized=True)
             await self._durable.adopt(live)
@@ -9015,20 +9051,22 @@ class ChatManager:
         except SourceAccessRefusal:
             return self._private_delegation_denied(chat_id, target_slug, caller_email)
 
-        from app.auth.run_identity import agent_owner_paused
+        from app.auth.run_identity import AGENT_PAUSED, agent_run_block
 
-        if agent_owner_paused(target, caller_user_id):
+        block = agent_run_block(target, caller_user_id)
+        if block:
             write_audit(
                 user_email=caller_email,
                 action="chat.delegation_denied",
-                details={"session_id": chat_id, "target_slug": target_slug, "reason": "agent_owner_deactivated"},
+                details={"session_id": chat_id, "target_slug": target_slug, "reason": block},
             )
+            reason_text = "it has been paused" if block == AGENT_PAUSED else "its owner's account is deactivated"
             return {
                 "status": "denied",
-                "reason": "agent_owner_deactivated",
+                "reason": block,
                 "agent_slug": target_slug,
                 "answer": None,
-                "message": f"Agent '{target_slug}' is paused: its owner's account is deactivated.",
+                "message": f"Agent '{target_slug}' is paused: {reason_text}.",
             }
 
         from app.api.broker_agent_policy import check_budget

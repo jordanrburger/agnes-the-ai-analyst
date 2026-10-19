@@ -296,7 +296,7 @@ SCENARIOS: dict[str, list[dict]] = {
         _tool_error("call_w2", "Error executing tool graph_search: 404: facts_disabled"),
         _tool_call("call_w3", "knowledge_search", {"query": "AI roadmap building products", "k": 10}),
         _tool_output("call_w3", _mcp_envelope({"hits": 3})),
-        _tool_call("call_w4", "knowledge_search", {"query": "AI Value Backlog manufacturing", "k": 10}),
+        _tool_call("call_w4", "knowledge_search", {"query": "Ops Value Review manufacturing", "k": 10}),
         _tool_output("call_w4", _mcp_envelope({"hits": 5})),
         _tool_call("call_w5", "Bash", {"command": 'agnes query "SELECT COUNT(*) FROM engagements"'}),
         _tool_error(

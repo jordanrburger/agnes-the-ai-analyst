@@ -29,7 +29,7 @@ cliKnowledge -> apiOnboarding "Documentation and the connector manifest" "HTTPS"
 cliKnowledge -> apiManifest "Connector attachments" "HTTPS"
 cliKnowledge -> apiSourceConnections "Per-user data-source credentials" "HTTPS"
 
-cliConverge -> apiOnboarding "Server-rendered CLAUDE.md, the initial workspace template, connector params, the CLI wheel" "HTTPS"
+cliConverge -> apiOnboarding "Server-rendered CLAUDE.md, the initial workspace template, connector params, the CLI wheel, the macOS app" "HTTPS"
 cliConverge -> claudeCode "Workspace hooks, status line, slash commands and the CLAUDE.md profile block" "File"
 cliConverge -> codex "Re-converges the Codex workspace configuration" "File"
 cliConverge -> cliPull "Runs the data pull step" "in-process"

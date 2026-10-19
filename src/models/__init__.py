@@ -11,8 +11,12 @@ from __future__ import annotations
 
 from src.models.access_policy_revisions import AccessPolicyRevision
 from src.models.admin_queue_notification_state import AdminQueueNotificationState
+from src.models.agent_notify_outbox import AgentNotifyOutbox
 from src.models.agent_credentials import AgentCredential
 from src.models.agent_execution_profiles import AgentExecutionProfile
+from src.models.agent_pauses import AgentPause
+from src.models.agent_questions import AgentContact, AgentQuestion
+from src.models.agent_tasks import AgentTask, AgentTaskRun
 from src.models.agent_job_protocol import AgentJobBinding, AgentJobDelivery, AgentTurnOutcome
 from src.models.agent_tool_approvals import AgentToolApproval
 from src.models.agent_triggers import AgentTrigger, AgentTriggerDelivery
@@ -230,6 +234,7 @@ from src.models.telemetry import (
     UserObservabilityView,
 )
 from src.models.user_journey import UserJourneyState
+from src.models.user_memory_settings import UserMemorySetting
 from src.models.user_preferences import UserPreference
 from src.models.voice import (
     AgentInstructionArtifact,
@@ -275,6 +280,11 @@ __all__ = [
     "AgentArtifact",
     "AgentCredential",
     "AgentExecutionProfile",
+    "AgentContact",
+    "AgentPause",
+    "AgentQuestion",
+    "AgentTask",
+    "AgentTaskRun",
     "AgentJobBinding",
     "AgentJobDelivery",
     "AgentTurnOutcome",
@@ -418,6 +428,7 @@ __all__ = [
     "Notification",
     "NotificationInboxSeen",
     "AdminQueueNotificationState",
+    "AgentNotifyOutbox",
     "OAuthAccessToken",
     "OAuthAuthCode",
     "OAuthClient",
@@ -502,6 +513,7 @@ __all__ = [
     "UsageTurn",
     "User",
     "UserExternalIdentity",
+    "UserMemorySetting",
     "UserGroup",
     "UserGroupMember",
     "UserJourneyState",

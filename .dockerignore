@@ -43,3 +43,5 @@ web/storybook-static/
 web/gates/output/
 app/web/static/spa/
 web/src/routeTree.gen.ts
+clients/macos/.build/
+clients/macos/dist/

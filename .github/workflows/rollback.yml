@@ -16,6 +16,11 @@ on:
         description: 'Override the rollback target. Defaults to the second-most-recent stable-* tag.'
         type: string
         required: false
+      mark_only:
+        description: 'Only write the deprecated-* marker for failed_image_tag (a vX.Y.Z or stable-YYYY.MM.N build) in GHCR and the mirror; re-point nothing.'
+        type: boolean
+        required: false
+        default: false
   workflow_dispatch:
     inputs:
       failed_image_tag:
@@ -26,6 +31,11 @@ on:
         description: 'Rollback target. Defaults to the second-most-recent stable-* tag.'
         type: string
         required: false
+      mark_only:
+        description: 'Only write the deprecated-* marker for failed_image_tag (a vX.Y.Z or stable-YYYY.MM.N build) in GHCR and the mirror; re-point nothing.'
+        type: boolean
+        required: false
+        default: false
 
 # NOTE: This top-level block has dual semantics:
 #   - On `workflow_dispatch` (manual operator trigger): governs the
@@ -73,6 +83,7 @@ jobs:
 
       - name: Resolve target image
         id: target
+        if: ${{ !inputs.mark_only }}
         # Inputs are passed via env to keep them out of the shell-script
         # source — `${{ ... }}` is textual substitution, so an attacker with
         # workflow_dispatch privilege could otherwise close a quote and
@@ -167,9 +178,10 @@ jobs:
           AR_ENABLED: ${{ steps.armirror.outputs.enabled }}
           AR_REPO: ${{ steps.armirror.outputs.repo }}
           AR_LOGIN: ${{ steps.ar_login.outcome }}
+          MARK_ONLY: ${{ inputs.mark_only }}
         run: |
           REPO="ghcr.io/${{ github.repository }}"
-          if [[ "$FAILED" != stable-* ]]; then
+          if [ "$MARK_ONLY" != "true" ] && [[ "$FAILED" != stable-* ]]; then
             echo "::warning::failed_image_tag '$FAILED' is not a stable-* tag — this workflow rolls back the :stable channel; the deprecated-* tag name may be non-standard."
           fi
           # Strip the channel prefix for a backward-compatible deprecated tag name
@@ -205,47 +217,73 @@ jobs:
             for alias in "$@"; do
               got=$(digest_of "$alias" || echo "unresolved")
               if [ "$got" != "$want" ]; then
-                echo "::error::$alias is $got, not the rollback target $TARGET ($want) — re-run this workflow with the same inputs"
+                echo "::error::$alias is $got, not $want — re-run this workflow with the same inputs"
                 status=1
               fi
             done
             return "$status"
           }
 
-          WANT=$(digest_of "$REPO:$TARGET")
           GHCR_STATUS=0
-          copy_with_retry "$REPO:stable" "$REPO@$WANT" || GHCR_STATUS=1
-          copy_with_retry "$REPO:rapid" "$REPO@$WANT" || GHCR_STATUS=1
-          verify_aliases "$WANT" "$REPO:stable" "$REPO:rapid" || GHCR_STATUS=1
-          if [ "$GHCR_STATUS" = "0" ]; then
-            echo "ghcr=rolled back" >> "$GITHUB_OUTPUT"
-          else
-            echo "ghcr=FAILED" >> "$GITHUB_OUTPUT"
+          AR_STATUS=0
+          if [ "$AR_ENABLED" = "true" ] && [ "$AR_LOGIN" != "success" ]; then
+            echo "::error::Artifact Registry authentication failed — nothing was written to the mirror"
+            AR_STATUS=1
           fi
 
-          AR_STATUS=0
-          if [ "$AR_ENABLED" != "true" ]; then
-            echo "ar=not configured" >> "$GITHUB_OUTPUT"
-          elif [ "$AR_LOGIN" != "success" ]; then
-            echo "::error::Artifact Registry authentication failed — the mirror's :stable and :rapid were NOT rolled back"
-            AR_STATUS=1
+          if [ "$MARK_ONLY" = "true" ]; then
+            if [[ ! "$FAILED" =~ ^(v[0-9]+\.[0-9]+\.[0-9]+|stable-[0-9]{4}\.[0-9]{2}\.[0-9]+)$ ]]; then
+              echo "::error::mark_only needs a vX.Y.Z or stable-YYYY.MM.N tag, got '$FAILED'"
+              exit 1
+            fi
+            DONE=":$DEPRECATED written"
           else
-            copy_with_retry "$AR_REPO:stable" "$REPO@$WANT" || AR_STATUS=1
-            copy_with_retry "$AR_REPO:rapid" "$REPO@$WANT" || AR_STATUS=1
-            verify_aliases "$WANT" "$AR_REPO:stable" "$AR_REPO:rapid" || AR_STATUS=1
+            WANT=$(digest_of "$REPO:$TARGET")
+            copy_with_retry "$REPO:stable" "$REPO@$WANT" || GHCR_STATUS=1
+            copy_with_retry "$REPO:rapid" "$REPO@$WANT" || GHCR_STATUS=1
+            verify_aliases "$WANT" "$REPO:stable" "$REPO:rapid" || GHCR_STATUS=1
+            if [ "$AR_ENABLED" = "true" ] && [ "$AR_STATUS" = "0" ]; then
+              copy_with_retry "$AR_REPO:stable" "$REPO@$WANT" || AR_STATUS=1
+              copy_with_retry "$AR_REPO:rapid" "$REPO@$WANT" || AR_STATUS=1
+              verify_aliases "$WANT" "$AR_REPO:stable" "$AR_REPO:rapid" || AR_STATUS=1
+            fi
+            DONE="rolled back, :$DEPRECATED written"
           fi
-          if [ "$AR_ENABLED" = "true" ]; then
-            if [ "$AR_STATUS" = "0" ]; then
-              echo "ar=rolled back" >> "$GITHUB_OUTPUT"
-            else
-              echo "ar=FAILED" >> "$GITHUB_OUTPUT"
+
+          mark_deprecated() {
+            local ref="$1" broken="$2"
+            copy_with_retry "$ref" "$REPO@$broken" && verify_aliases "$broken" "$ref"
+          }
+          BROKEN=$(digest_of "$REPO:$FAILED" || echo "")
+          if [ -z "$BROKEN" ]; then
+            echo "::error::could not resolve $REPO:$FAILED — :$DEPRECATED was NOT written"
+            GHCR_STATUS=1
+            if [ "$AR_ENABLED" = "true" ]; then
+              AR_STATUS=1
+            fi
+          else
+            if [ "$GHCR_STATUS" = "0" ]; then
+              mark_deprecated "$REPO:$DEPRECATED" "$BROKEN" || GHCR_STATUS=1
+            fi
+            if [ "$AR_ENABLED" = "true" ] && [ "$AR_LOGIN" = "success" ]; then
+              mark_deprecated "$AR_REPO:$DEPRECATED" "$BROKEN" || AR_STATUS=1
             fi
           fi
 
+          if [ "$GHCR_STATUS" = "0" ]; then
+            echo "ghcr=$DONE" >> "$GITHUB_OUTPUT"
+          else
+            echo "ghcr=FAILED" >> "$GITHUB_OUTPUT"
+          fi
+          if [ "$AR_ENABLED" != "true" ]; then
+            echo "ar=not configured" >> "$GITHUB_OUTPUT"
+          elif [ "$AR_STATUS" = "0" ]; then
+            echo "ar=$DONE" >> "$GITHUB_OUTPUT"
+          else
+            echo "ar=FAILED" >> "$GITHUB_OUTPUT"
+          fi
+
           [ "$GHCR_STATUS" = "0" ] || exit 1
-          docker pull "$REPO:$FAILED"
-          docker tag "$REPO:$FAILED" "$REPO:$DEPRECATED"
-          docker push "$REPO:$DEPRECATED"
           [ "$AR_STATUS" = "0" ] || exit 1
 
       - name: Open tracking issue
@@ -279,8 +317,8 @@ jobs:
             TITLE="Rollback INCOMPLETE: $FAILED -> $TARGET did not finish"
             STATE="- Intended target: \`ghcr.io/${REPO_SLUG}:${TARGET}\`
           - **The re-tag step failed.** \`:stable\` and \`:rapid\` may still point at the failed build, or at different builds, and \`:${DEPRECATED}\` may not exist. The run log names which alias did not move.
-          - GHCR \`:stable\`/\`:rapid\`: ${GHCR_RESULT}
-          - Artifact Registry mirror \`:stable\`/\`:rapid\`: ${AR_RESULT}"
+          - GHCR \`:stable\`/\`:rapid\` and \`:${DEPRECATED}\`: ${GHCR_RESULT}
+          - Artifact Registry mirror \`:stable\`/\`:rapid\` and \`:${DEPRECATED}\`: ${AR_RESULT}"
             NEXT="Re-run this workflow with the same inputs; instances following :stable or :rapid in either registry may still be on the failed build until every alias verifies."
           fi
           gh issue create \

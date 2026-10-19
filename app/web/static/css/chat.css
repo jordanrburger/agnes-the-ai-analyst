@@ -699,6 +699,9 @@ html[data-ui-layout="rail"] .cloud-chat-main:has(#chat-capabilities:not([hidden]
   height: 32px;
   border-radius: 16px;
 }
+html[data-agent-loading] #chat-form {
+  visibility: hidden;
+}
 /* Announced by #chat-messages' aria-live="polite"; the shimmer bars are
    aria-hidden decoration, this is the actual content (Devin Review on
    #2814). Standard visually-hidden recipe — same shape as
@@ -3010,6 +3013,21 @@ summary.cloud-chat-tool-head::-webkit-details-marker { display: none; }
   overflow-wrap: anywhere;
 }
 .chat-standing .cloud-chat-note-error { margin: 0; }
+.cloud-chat-note.chat-question {
+  max-width: 80%;
+  box-sizing: border-box;
+  margin: var(--space-1) 0 var(--space-2) calc(32px + var(--space-3));
+}
+.chat-question .cloud-chat-note-outcome {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.chat-question .cloud-chat-note-input {
+  width: 100%;
+  margin-top: var(--space-2);
+  box-sizing: border-box;
+}
+.chat-question .cloud-chat-note-error { margin: var(--space-2) 0 0; }
 .cloud-chat-note.chat-standing.is-editing {
   width: 32rem;
   align-items: flex-start;
@@ -4594,6 +4612,29 @@ button.cloud-chat-file-chip-open:focus-visible {
 }
 .cloud-chat-attachments[hidden] { display: none; }
 
+.cloud-chat-composer-reach {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-1);
+  margin: 0 0 var(--space-1);
+  color: var(--ds-text-secondary, var(--text-secondary));
+  font-size: 13px;
+}
+.cloud-chat-composer-reach[hidden] { display: none; }
+html[data-ui-layout="rail"] .cloud-chat-shell.has-thread .cloud-chat-composer-reach {
+  margin: 0;
+  padding: var(--space-2) var(--space-3);
+  background: var(--ds-surface);
+  box-shadow: 0 calc(-1 * var(--space-3)) var(--space-3) var(--ds-surface);
+}
+.cloud-chat-composer-reach .cld-reach-act::before {
+  content: "·";
+  margin-right: var(--space-1);
+  color: var(--ds-text-muted, var(--text-muted));
+}
+
 /* Dragging a file over the conversation — chat.js toggles `is-dragover` on
    the FORM (not the pill) so the cue reads the same in both layouts: under
    rail the pill is the bordered element, in the default layout the form is.
@@ -4876,6 +4917,26 @@ html[data-ui-layout="rail"] .cloud-chat-status.is-error { border-color: var(--ds
    the answer flows like a document; user turns stay solid agnes-green
    bubbles pinned right — matching the paper-theme reference. */
 html[data-ui-layout="rail"] .msg-avatar { display: none; }
+
+.msg-assistant .msg-agent-avatar {
+  flex: 0 0 28px;
+  width: 28px;
+  height: 28px;
+  background: none;
+  border-radius: 0;
+}
+html[data-ui-layout="rail"] .msg-assistant { position: relative; }
+html[data-ui-layout="rail"] .msg-assistant > .msg-agent-avatar {
+  display: block;
+  position: absolute;
+  top: 0;
+  left: -44px;
+}
+@media (max-width: 900px) {
+  html[data-ui-layout="rail"] .msg-assistant > .msg-agent-avatar {
+    position: static;
+  }
+}
 html[data-ui-layout="rail"] .cloud-chat-messages { gap: var(--space-5); }
 
 html[data-ui-layout="rail"] .msg-assistant .msg-bubble {
@@ -5040,7 +5101,7 @@ html[data-ui-layout="rail"] .cloud-chat-shell.has-thread .cloud-chat-main > .clo
   position: relative; z-index: 3;
 }
 html[data-ui-layout="rail"] .cloud-chat-shell.has-thread .cloud-chat-main::after {
-  bottom: 0; height: min(120px, 17vh);
+  bottom: 0; height: max(min(120px, 17vh), calc(var(--chat-composer-h, 56px) + var(--space-8)));
   background: linear-gradient(
     to top,
     var(--ds-surface) 0%,
@@ -5418,6 +5479,27 @@ html[data-ui-layout="rail"] .cloud-chat-shell.has-thread .cloud-chat-main::after
 .cloud-chat-shell > [data-agnes-island="agent-panel"] { min-width: 0; min-height: 0; overflow: hidden; }
 .cloud-chat-thread-agent[role="button"] { cursor: pointer; }
 .cloud-chat-thread-agent[role="button"]:hover { background: var(--ds-state-hover); }
+.cloud-chat-agent-panel-btn {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: var(--ds-radius-btn);
+  background: transparent;
+  color: var(--ds-text-secondary);
+  cursor: pointer;
+}
+.cloud-chat-agent-panel-btn[hidden] { display: none; }
+.cloud-chat-agent-panel-btn svg { width: 16px; height: 16px; }
+.cloud-chat-agent-panel-btn:hover { background: var(--ds-state-hover); color: var(--ds-text-primary); }
+.cloud-chat-agent-panel-btn:focus-visible { outline: var(--ds-focus-outline); outline-offset: var(--ds-focus-outline-offset); }
+@media (max-width: 640px) {
+  html[data-ui-layout="rail"] .cloud-chat-thread-header .cloud-chat-agent-panel-btn { display: none; }
+}
 .cloud-chat-thread-title[role="button"] { cursor: pointer; }
 .cloud-chat-thread-title[role="button"]:hover { text-decoration: underline; }
 .cloud-chat-thread-title[role="button"]:focus-visible { outline: var(--ds-focus-outline); outline-offset: var(--ds-focus-outline-offset); }
@@ -6323,7 +6405,7 @@ html[data-ui-layout="rail"] .cloud-chat-agent-select {
      middle. */
   align-items: flex-start;
   border-radius: var(--ds-radius-btn);
-  border: 1px solid transparent;
+  border: 0;
   background: transparent;
   color: var(--ds-text-primary);
   font-family: var(--ds-font);
@@ -6332,14 +6414,14 @@ html[data-ui-layout="rail"] .cloud-chat-agent-select {
   font-weight: 700;
   letter-spacing: -0.025em;
   cursor: pointer;
-  transition:
-    background var(--ds-motion-fast, 120ms) var(--ds-ease-standard, ease),
-    border-color var(--ds-motion-fast, 120ms) var(--ds-ease-standard, ease);
+  transition: background var(--ds-motion-fast, 120ms) var(--ds-ease-standard, ease);
 }
-.cloud-chat-agent-select-btn:hover,
-.cloud-chat-agent-select-btn.is-open {
-  background: var(--ds-surface);
-  border-color: var(--ds-border);
+.cloud-chat-agent-select-btn:hover {
+  background: var(--ds-state-hover);
+}
+.cloud-chat-agent-select-btn.is-open,
+.cloud-chat-agent-select-btn:active {
+  background: var(--ds-state-pressed);
 }
 .cloud-chat-agent-select-btn:focus-visible {
   outline: var(--ds-focus-outline);
@@ -6354,7 +6436,6 @@ html[data-ui-layout="rail"] .cloud-chat-agent-select {
   cursor: default;
   margin-left: 0;
   background: transparent;
-  border-color: transparent;
 }
 .cloud-chat-agent-select.is-static .cloud-chat-agent-select-caret { display: none; }
 /* The caret turns over when the panel opens — the cheapest possible "this is
@@ -6501,6 +6582,22 @@ html[data-ui-layout="rail"] .cloud-chat-agent-select {
   overflow-y: auto;
   scrollbar-width: thin;
 }
+.cloud-chat-agent-select-avatar {
+  display: inline-grid;
+  flex: 0 0 auto;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+}
+
+.cloud-chat-agent-select-item:is(:hover, :focus-visible, .is-current) .cloud-chat-agent-select-avatar .aav-wrap.is-idle > :is(.aav, .aav-sheen) {
+  transform: translateY(-4%) scale(1.07);
+}
+
+.cloud-chat-agent-select-item:is(:hover, :focus-visible) .cloud-chat-agent-select-avatar .aav-wrap.is-idle > .aav-sheen {
+  animation: aav-sheen 1s ease-out 1 forwards;
+}
+
 .cloud-chat-agent-select-item {
   display: flex;
   align-items: flex-start;
@@ -6627,7 +6724,6 @@ html[data-ui-layout="rail"] .cloud-chat-agent-select {
   text-transform: uppercase;
 }
 .cloud-chat-agent-select-group-list { list-style: none; margin: 0; padding: 0; }
-.cloud-chat-agent-select-own-head { list-style: none; border-top: 0; margin-top: 4px; }
 
 /* Second line for an agent someone else built: "Dana's agent · via Sales Ops ·
    About", plus a warning chip when tools are unavailable. Used under the hero
@@ -7201,6 +7297,8 @@ span.cloud-chat-cite-ref.is-dead {
      link in the foot, which read as a call to action rather than the way
      out it is. */
   display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
   margin: 0;
   padding: var(--space-2) 0 0;
   text-align: left;
@@ -7365,6 +7463,76 @@ span.cloud-chat-cite-ref.is-dead {
 .msg-image-link { overflow-wrap: anywhere; }
 .chat-page-body .vc-bar { top: 16px; bottom: auto; }
 
+#agent-conv-header:empty { display: none; }
+body[data-agent-conversation] .cloud-chat-thread-header { display: none; }
+html[data-ui-layout="rail"] .cloud-chat-shell.has-thread #agent-conv-header {
+  position: absolute; top: 0; left: 0; right: var(--chat-side-panel-w, 0px); z-index: 3;
+}
+
+html[data-ui-layout="rail"] body[data-agent-conversation] .cloud-chat-shell.has-thread #agent-conv-header {
+  background: var(--ds-surface);
+}
+html[data-ui-layout="rail"] body[data-agent-conversation] .cloud-chat-shell.has-thread .cloud-chat-messages {
+  top: var(--agent-conv-header-h, 72px);
+  padding-top: var(--space-6);
+}
+
+.cloud-chat-readonly-bar { display: none; }
+.cloud-chat-shell.is-read-only #chat-form { display: none; }
+.cloud-chat-shell.is-read-only .cloud-chat-readonly-bar {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-3);
+  flex: 0 0 auto;
+  margin: auto auto 0;
+  padding: var(--space-3) var(--space-6);
+  width: 100%;
+  box-sizing: border-box;
+  color: var(--ds-text-muted);
+  background: var(--ds-surface);
+}
+html[data-ui-layout="rail"] .cloud-chat-shell.has-thread.is-read-only .cloud-chat-main > .cloud-chat-readonly-bar {
+  position: absolute; left: 0; right: var(--chat-side-panel-w, 0px); bottom: 0; z-index: 3;
+  margin: 0;
+}
+html[data-ui-layout="rail"] .cloud-chat-shell.has-thread.is-read-only .cloud-chat-messages {
+  padding-bottom: calc(56px + var(--space-12));
+}
+
+.run-card-slot { scroll-margin: var(--space-6); }
+.run-reply-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  max-width: 100%;
+  padding: 2px var(--space-3);
+  border-radius: var(--ds-radius-pill);
+  background: var(--ds-surface-dim);
+  color: var(--ds-text-secondary);
+  font-size: var(--text-sm);
+}
+.run-reply-chip-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.run-reply-chip-remove {
+  flex: 0 0 auto;
+  padding: 0 2px;
+  border: none;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+.msg-run-about {
+  display: block;
+  margin: 0 0 6px;
+  color: var(--ds-text-muted);
+  font-size: var(--ds-text-xs, 0.78rem);
+}
 .cloud-chat-tool-result th.is-number,
 .cloud-chat-tool-result td.is-number {
   text-align: right;

@@ -29,29 +29,6 @@ def _auth(token: str) -> dict:
     return {"Authorization": f"Bearer {token}"}
 
 
-class TestBuilderCopy:
-    """/skills — one template, every layout."""
-
-    def test_builder_calls_it_an_agent_template(self, seeded_app):
-        resp = seeded_app["client"].get("/skills?type=agent", headers=_auth(seeded_app["analyst_token"]))
-        assert resp.status_code == 200
-        assert "Agent Template" in resp.text or "agent template" in resp.text.lower()
-
-    def test_the_old_name_is_gone_from_the_builder(self, seeded_app):
-        resp = seeded_app["client"].get("/skills?type=agent", headers=_auth(seeded_app["analyst_token"]))
-        assert "shareable agent" not in resp.text.lower()
-
-    def test_the_callout_no_longer_argues_with_the_other_agent(self, seeded_app):
-        """The callout used to spend a sentence on what this is NOT.
-
-        That sentence existed because the two things shared a name. They no
-        longer do, so the callout explains the template instead of disowning
-        the personal agent.
-        """
-        resp = seeded_app["client"].get("/skills?type=agent", headers=_auth(seeded_app["analyst_token"]))
-        assert "not one of your" not in resp.text.lower()
-
-
 class TestRailCapabilityPicker:
     """/agents under the rail layout — where the bare `agent` tag rendered."""
 
@@ -61,7 +38,7 @@ class TestRailCapabilityPicker:
         return seeded_app["client"]
 
     def test_capability_type_tag_is_labelled_not_raw(self, rail_client, seeded_app):
-        resp = rail_client.get("/agents", headers=_auth(seeded_app["analyst_token"]))
+        resp = rail_client.get("/agents/build", headers=_auth(seeded_app["analyst_token"]))
         assert resp.status_code == 200
         assert "TYPE_LABEL" in resp.text, (
             "the capability row still renders the raw store `type`; a Library "

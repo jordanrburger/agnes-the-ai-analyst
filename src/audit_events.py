@@ -963,6 +963,39 @@ CATALOG: dict[str, AuditEvent] = {
         "chat.copresence.leave", "mutation", "A participant left a co-presence chat session."
     ),
     # Task 4 (F2b — agent invocation + worker/job execution + silent scheduler jobs)
+    "agent.paused": AuditEvent(
+        "agent.paused",
+        "mutation",
+        "An agent was paused by its owner or an admin: it starts no schedule, run or chat turn until resumed.",
+    ),
+    "agent.resumed": AuditEvent("agent.resumed", "mutation", "A paused agent was resumed by its owner or an admin."),
+    "agent.task.continue": AuditEvent(
+        "agent.task.continue",
+        "mutation",
+        "A running unattended agent opened or continued the task for one subject, or was told another run holds it.",
+    ),
+    "agent.task.cancel": AuditEvent(
+        "agent.task.cancel", "mutation", "An agent's owner or an admin cancelled an agent task and stopped its run."
+    ),
+    "agent.task.retry": AuditEvent(
+        "agent.task.retry", "mutation", "An agent's owner queued a failed agent task again with its failures reset."
+    ),
+    "agent.question.ask": AuditEvent(
+        "agent.question.ask",
+        "mutation",
+        "A running unattended agent asked one of its contacts a question about a task and went to wait for the answer.",
+    ),
+    "agent.question.answer": AuditEvent(
+        "agent.question.answer", "mutation", "A person answered a question an agent asked them."
+    ),
+    "agent.contact.add": AuditEvent(
+        "agent.contact.add",
+        "mutation",
+        "An agent's owner let the agent ask a person questions and agreed it may share what it worked on with them.",
+    ),
+    "agent.contact.remove": AuditEvent(
+        "agent.contact.remove", "mutation", "An agent's owner stopped letting the agent ask a person questions."
+    ),
     "agent.invoke": AuditEvent(
         "agent.invoke", "mutation", "An agent was invoked via POST /api/v1/agents/{slug}/responses."
     ),
@@ -1613,10 +1646,28 @@ CATALOG: dict[str, AuditEvent] = {
     "agent.admin_delete": AuditEvent(
         "agent.admin_delete", "mutation", "An admin deleted another user's agent profile (/admin/agents)."
     ),
+    "agent.admin_transfer": AuditEvent(
+        "agent.admin_transfer", "mutation", "An admin moved another user's agent profile to a new owner."
+    ),
     "agent.admin_tokens_revoke": AuditEvent(
         "agent.admin_tokens_revoke", "mutation", "An admin revoked every live agent token of another user's agent."
     ),
     "agent.update": AuditEvent("agent.update", "mutation", "An agent profile's configuration was updated."),
+    "agent.save_template": AuditEvent(
+        "agent.save_template", "mutation", "An agent profile was saved as a reusable agent template."
+    ),
+    "agent.duplicate": AuditEvent(
+        "agent.duplicate", "mutation", "A user made their own copy of an agent profile they can use."
+    ),
+    "agent_template.edit": AuditEvent(
+        "agent_template.edit", "mutation", "An owner edited an agent template's name, description or content."
+    ),
+    "agent_template.update_from_agent": AuditEvent(
+        "agent_template.update_from_agent",
+        "mutation",
+        "An owner copied an agent's current behaviour into the template saved from it.",
+    ),
+    "agent_template.delete": AuditEvent("agent_template.delete", "mutation", "An owner deleted an agent template."),
     "agent.tool_approvals.update": AuditEvent(
         "agent.tool_approvals.update",
         "mutation",
@@ -2226,6 +2277,12 @@ CATALOG: dict[str, AuditEvent] = {
         "memory.proposals_browse",
         "read",
         "A reviewer read memory proposals, including cross-user conversation quotes as evidence.",
+    ),
+    "memory.user_summary_read": AuditEvent(
+        "memory.user_summary_read", "read", "An admin read the counts of one person's personal memory."
+    ),
+    "memory.user_erase": AuditEvent(
+        "memory.user_erase", "mutation", "An admin erased one person's personal memory."
     ),
     "memory.items_browse": AuditEvent(
         "memory.items_browse",
@@ -2948,6 +3005,11 @@ CATALOG: dict[str, AuditEvent] = {
         "issue.file_link_download",
         "read",
         "A reporter's file was downloaded through the signed link its comment carried to support",
+    ),
+    "issue.screenshot_link_view": AuditEvent(
+        "issue.screenshot_link_view",
+        "read",
+        "A report's screenshot was viewed through the signed link its chat mirror carried",
     ),
     # -- 2026-09-08 LLM observability design §3.6 — the effective content-export
     # policy is written once at startup so the decision is in the trail.

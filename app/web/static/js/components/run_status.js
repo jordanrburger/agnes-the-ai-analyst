@@ -8,7 +8,6 @@
  * other's count stale. Both pages load this file and draw through it.
  *
  *   runStatus.badgeHtml("failed")   -> '<span class="badge badge--danger">Failed</span>'
- *   runStatus.badgeEl("needs_input") -> <span class="badge badge--warn">Needs input</span>
  *   runStatus.setAttentionCount(3)  -> the rail badge, the Schedules tab's count
  *                                      and the Agents row's spoken label, all 3
  *   runStatus.refreshAttentionCount() -> re-read the count from the server, then set it
@@ -31,7 +30,14 @@
     expired: "warn",
   };
 
+  var WORDS = {
+    needs_input: "Needs you",
+    needs_attention: "Needs you",
+    cancelled: "Stopped",
+  };
+
   function label(status) {
+    if (WORDS[status]) return WORDS[status];
     return String(status || "").replace(/_/g, " ").replace(/^./, function (c) {
       return c.toUpperCase();
     });

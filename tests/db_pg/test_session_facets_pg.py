@@ -81,8 +81,9 @@ def _row(thread_id: str, **overrides):
 def test_upsert_then_read_cache_keys(pg_engine, monkeypatch):
     repo = _make_repo(pg_engine, monkeypatch)
     repo.upsert(_row("t1"))
-    keys = repo.get_cache_keys("chat")
-    assert "t1" in keys
+    repo.upsert(_row("t2"))
+    keys = repo.get_cache_keys("chat", ["t1", "missing"])
+    assert set(keys) == {"t1"}
     # (conversation_end, prompt_version) — the version half is what makes a
     # deliberate prompt-version bump reprocess instead of silently matching.
     assert keys["t1"] == (datetime(2026, 9, 1, 10, 5, tzinfo=UTC), 1)
@@ -91,9 +92,9 @@ def test_upsert_then_read_cache_keys(pg_engine, monkeypatch):
 def test_cache_key_carries_the_prompt_version_so_a_bump_reprocesses(pg_engine, monkeypatch):
     repo = _make_repo(pg_engine, monkeypatch)
     repo.upsert(_row("t1", prompt_version=1))
-    assert repo.get_cache_keys("chat")["t1"][1] == 1
+    assert repo.get_cache_keys("chat", ["t1"])["t1"][1] == 1
     repo.upsert(_row("t1", prompt_version=2))
-    assert repo.get_cache_keys("chat")["t1"][1] == 2
+    assert repo.get_cache_keys("chat", ["t1"])["t1"][1] == 2
 
 
 def test_upsert_is_idempotent_on_source_and_thread(pg_engine, monkeypatch):
@@ -293,7 +294,7 @@ def test_a_prompt_version_bump_still_rewrites_at_the_same_conversation_end(pg_en
     repo.upsert(_row("t1", conversation_end=end, prompt_version=1, task_label="v1"))
 
     assert repo.upsert(_row("t1", conversation_end=end, prompt_version=2, task_label="v2")) is True
-    assert repo.get_cache_keys("chat")["t1"][1] == 2
+    assert repo.get_cache_keys("chat", ["t1"])["t1"][1] == 2
     rows = repo.list_facets(source="chat", category=None, succeeded=None, limit=10, offset=0)
     assert rows[0]["task_label"] == "v2"
 
@@ -342,7 +343,7 @@ def test_an_older_prompt_generation_cannot_replace_a_newer_one_at_the_same_end(p
 
     rows = repo.list_facets(source="chat", category=None, succeeded=None, limit=10, offset=0)
     assert rows[0]["task_label"] == "v2"
-    assert repo.get_cache_keys("chat")["t1"][1] == 2
+    assert repo.get_cache_keys("chat", ["t1"])["t1"][1] == 2
 
 
 def test_a_newer_conversation_state_wins_over_a_newer_prompt_version(pg_engine, monkeypatch):

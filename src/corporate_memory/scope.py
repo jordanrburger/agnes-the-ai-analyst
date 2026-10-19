@@ -75,6 +75,10 @@ class Scope:
         }
 
 
+def _like_escape(value: str) -> str:
+    return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+
 def _parse_or_none(value: str) -> Scope | None:
     try:
         return Scope.parse(value)
@@ -90,6 +94,10 @@ class MemoryReader:
     personal_signals_of: str | None = None
     agent_signals_of: str | None = None
     personal_dispatch: bool = False
+    user_id: str | None = None
+    agent_callers: tuple[tuple[str, frozenset[str] | None], ...] = ()
+    export_sessions: frozenset[str] = frozenset()
+    export_only: bool = False
 
     @classmethod
     def organisation(cls) -> MemoryReader:
@@ -111,6 +119,28 @@ class MemoryReader:
     def personal_dispatcher(cls) -> MemoryReader:
         return cls(everyone=False, personal_dispatch=True)
 
+    @classmethod
+    def notebook_of_user(cls, user_id: str) -> MemoryReader:
+        return cls(everyone=False, user_id=user_id)
+
+    @classmethod
+    def notebook_of_agent(cls, agent_id: str) -> MemoryReader:
+        return cls(everyone=False, agent_callers=((agent_id, None),))
+
+    @classmethod
+    def agent_shared(cls, agent_id: str) -> MemoryReader:
+        return cls(everyone=False, agent_callers=((agent_id, frozenset()),))
+
+    @classmethod
+    def agent_run(cls, agent_id: str, reader_ids: Iterable[str]) -> MemoryReader:
+        readers = frozenset(str(reader) for reader in reader_ids)
+        callers = readers if len(readers) == 1 else frozenset()
+        return cls(everyone=False, agent_callers=((agent_id, callers),))
+
+    @classmethod
+    def export_metadata(cls, session_ids: Iterable[str]) -> MemoryReader:
+        return cls(everyone=False, export_sessions=frozenset(session_ids), export_only=True)
+
     @property
     def is_organisation(self) -> bool:
         return self == MemoryReader.organisation()
@@ -131,6 +161,23 @@ class MemoryReader:
         if self.agent_signals_of is None or self.agent_signals_of != agent_id:
             raise ValueError("this memory read serves the agent's router only")
 
+    def require_notebook(self) -> None:
+        if self.export_only:
+            raise ValueError("an export reader reads note metadata only")
+
+    def require_export(self, session_ids: Iterable[str]) -> None:
+        if not self.export_only or not set(session_ids) <= self.export_sessions:
+            raise ValueError("this memory read serves the conversation export of its own sessions only")
+
+    def _agent_admits(self, agent_id: str | None, caller: str | None) -> bool:
+        for allowed_agent, callers in self.agent_callers:
+            if allowed_agent != agent_id:
+                continue
+            if caller is None or callers is None:
+                return True
+            return caller in callers
+        return False
+
     def admits(self, scope: str) -> bool:
         parsed = _parse_or_none(scope)
         if parsed is None:
@@ -139,6 +186,12 @@ class MemoryReader:
             return self.everyone
         if parsed.kind == KIND_GROUP:
             return self.all_groups or parsed.group_id in self.group_ids
+        if parsed.kind == KIND_USER:
+            return self.user_id is not None and parsed.user_id == self.user_id
+        if parsed.kind == KIND_AGENT:
+            return self._agent_admits(parsed.agent_id, None)
+        if parsed.kind == KIND_AGENT_USER:
+            return self._agent_admits(parsed.agent_id, parsed.user_id)
         return False
 
     def _string_clause(self, column: ColumnElement[str]) -> ColumnElement[bool]:
@@ -149,6 +202,16 @@ class MemoryReader:
             clauses.append(column.op("~")(GROUP_SCOPE_SQL))
         elif self.group_ids:
             clauses.append(column.in_(sorted(f"group:{gid}" for gid in self.group_ids)))
+        if self.user_id is not None and _parse_or_none(f"user:{self.user_id}") is not None:
+            clauses.append(column == f"user:{self.user_id}")
+        for agent_id, callers in self.agent_callers:
+            if _parse_or_none(f"agent:{agent_id}") is None:
+                continue
+            clauses.append(column == f"agent:{agent_id}")
+            if callers is None:
+                clauses.append(column.like(f"agent:{_like_escape(agent_id)}/user:%", escape="\\"))
+            elif callers:
+                clauses.append(column.in_(sorted(f"agent:{agent_id}/user:{caller}" for caller in callers)))
         return sa.or_(*clauses) if clauses else sa.false()
 
     def item_clause(self, items: sa.Table) -> ColumnElement[bool]:
@@ -161,6 +224,15 @@ class MemoryReader:
             clauses.append(
                 sa.and_(items.c.scope_kind == KIND_GROUP, items.c.scope_group_id.in_(sorted(self.group_ids)))
             )
+        if self.user_id is not None:
+            clauses.append(sa.and_(items.c.scope_kind == KIND_USER, items.c.scope_user_id == self.user_id))
+        for agent_id, callers in self.agent_callers:
+            clauses.append(sa.and_(items.c.scope_kind == KIND_AGENT, items.c.scope_agent_id == agent_id))
+            on_agent = sa.and_(items.c.scope_kind == KIND_AGENT_USER, items.c.scope_agent_id == agent_id)
+            if callers is None:
+                clauses.append(on_agent)
+            elif callers:
+                clauses.append(sa.and_(on_agent, items.c.scope_user_id.in_(sorted(callers))))
         return sa.or_(*clauses) if clauses else sa.false()
 
     def revision_clause(self, revisions: sa.Table) -> ColumnElement[bool]:

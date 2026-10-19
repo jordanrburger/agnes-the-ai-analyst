@@ -22,9 +22,11 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 _SHARED_FILE_LINK_PATH = re.compile(r"(/api/v1/files/shared/)[^/?#\s]+")
+_ISSUE_LINK_SIGNATURE = re.compile(r"(/api/issue-(?:file|screenshot)-links/[^?#\s]*/)[^/?#\s]+")
 
 
 def redact_secret_path(path: str) -> str:
+    path = _ISSUE_LINK_SIGNATURE.sub(r"\1{signature}", path)
     return _SHARED_FILE_LINK_PATH.sub(r"\1{token}", path)
 
 

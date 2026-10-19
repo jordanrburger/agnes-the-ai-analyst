@@ -111,14 +111,14 @@ def test_an_agents_lessons_wait_in_its_notebook_shared_and_never_name_the_caller
     from app.api.agents_admin import _record_personal_decline
     from src.corporate_memory import agent_capture
     from src.db_pg import get_engine
-    from src.repositories import agent_memories_repo, agents_repo
+    from src.repositories import agents_repo, memory_notes_repo
+    from tests._notebook import notes as notebook
+    from tests._notebook import reader_of
 
     named = world["named"]
     _store(named["id"], "t1", "Churn counts accounts with no order in 90 days.", "Revenue excludes test orders.")
     assert route_agent(named["id"]) == {"written": 2, "duplicate": 0, "declined": 0, "refused": 0, "deferred": 0}
-    notes = [
-        agent_memories_repo().get(n["id"]) for n in agent_memories_repo().list_for_agent(named["id"], status="pending")
-    ]
+    notes = notebook(named, status="pending")
     assert {note["written_by_user_id"] for note in notes} == {"owner"}
     assert all(note["shared_at"] is not None and note["source_session_id"] is None for note in notes)
     assert all(END.date().isoformat() in note["reason"] for note in notes)
@@ -129,7 +129,7 @@ def test_an_agents_lessons_wait_in_its_notebook_shared_and_never_name_the_caller
     assert len(_agent_rows()) == 2
 
     dismissed = next(note for note in notes if "Revenue" in note["content"])
-    agent_memories_repo().delete(dismissed["id"])
+    memory_notes_repo().erase(dismissed["id"], reader=reader_of(named))
     _record_personal_decline(named["id"], dismissed)
     assert [row.statement for row in _agent_rows()] == ["Churn counts accounts with no order in 90 days."]
     _store(named["id"], "t3", dismissed["content"])
@@ -165,27 +165,28 @@ def test_an_agents_lessons_wait_in_its_notebook_shared_and_never_name_the_caller
     route_agent(named["id"])
     erase_agent_lessons_from("caller")
     assert _agent_rows() == []
-    remaining = {n["content"] for n in agent_memories_repo().list_for_agent(named["id"], status="pending")}
+    remaining = {n["content"] for n in notebook(named, status="pending")}
     assert remaining == set()
 
 
 def test_erasing_a_caller_or_deleting_the_agent_removes_what_their_lessons_left(world):
     from src.corporate_memory.agent_capture import erase_lessons_of_agent, route_agent
-    from src.repositories import agent_memories_repo, users_repo
+    from src.repositories import users_repo
     from src.session_purge import purge_user
+    from tests._notebook import notes as notebook
 
     named = world["named"]
     _store(named["id"], "chat-from-caller", "Churn counts accounts with no order in 90 days.")
     route_agent(named["id"])
-    assert len(agent_memories_repo().list_for_agent(named["id"], status="pending")) == 1
+    assert len(notebook(named, status="pending")) == 1
     purge_user("caller", "caller@example.com", ["chat-from-caller"])
-    assert agent_memories_repo().list_for_agent(named["id"], status="pending") == []
+    assert notebook(named, status="pending") == []
     assert _agent_rows() == []
 
     users_repo().delete("caller")
     _store(named["id"], "chat-from-caller", "Bookings count signed orders only.")
     assert route_agent(named["id"])["written"] == 0
-    assert agent_memories_repo().list_for_agent(named["id"], status="pending") == []
+    assert notebook(named, status="pending") == []
     assert _agent_rows() == []
 
     _store(named["id"], "chat-two", "Revenue excludes test orders.", user_id="owner")

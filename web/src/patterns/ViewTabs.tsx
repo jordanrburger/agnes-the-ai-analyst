@@ -24,6 +24,7 @@ export interface ViewTab {
 export interface ViewPlace {
   id: string
   label: string
+  hint?: string
   icon: ReactNode
   href: string
 }
@@ -69,7 +70,7 @@ function ViewLabel({ view }: { view: ViewTab }) {
         {view.label}
       </span>
       {view.count !== undefined && (
-        <span className="tab-strip__count" data-tone={view.countTone}>
+        <span className="tab-strip__n" data-tone={view.countTone}>
           {view.count}
         </span>
       )}
@@ -83,6 +84,7 @@ function Tab({
   active,
   icon,
   label,
+  hint,
   children,
   onOpen,
 }: {
@@ -90,6 +92,7 @@ function Tab({
   active: boolean
   icon?: ReactNode
   label?: string
+  hint?: string
   children?: ReactNode
   onOpen?: () => void
 }) {
@@ -101,7 +104,7 @@ function Tab({
         href={href}
         className={className}
         aria-label={label}
-        title={label}
+        title={label ?? hint}
         aria-current={current}
       >
         {icon}
@@ -112,7 +115,7 @@ function Tab({
     <a
       href={href}
       aria-label={label}
-      title={label}
+      title={label ?? hint}
       className={className}
       aria-current={current}
       onClick={(event) => {
@@ -399,6 +402,7 @@ function ViewTabsBody({
             active={activeId === null && place.id === activePlaceId}
             icon={place.icon}
             label={compact ? place.label : undefined}
+            hint={place.hint}
             onOpen={placeOpener(place)}
           >
             {compact ? null : place.label}

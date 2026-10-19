@@ -479,6 +479,10 @@ html[data-ui-layout="rail"] .rail-i svg {
 
 /* Hover — NEUTRAL, see `--rail-hover-bg`. The accent belongs to the active row;
    hover only has to be perceptible. */
+html[data-ui-layout="rail"] .rail-i.on .agnes-icon-body {
+    fill-opacity: 0.16;
+}
+
 html[data-ui-layout="rail"] .rail-i:hover {
     background: var(--rail-hover-bg);
     color: var(--ds-text-primary);
@@ -3201,6 +3205,13 @@ html[data-ui-layout="rail"] .rail-i-dot {
            rather than beside it, whatever the icon underneath is doing. */
         box-shadow: 0 0 0 2px var(--ds-surface);
     }
+    html[data-ui-layout="rail"] .rail.rail-icon-mode .rail-i-dot {
+        position: absolute;
+        top: 5px;
+        left: 26px;
+        margin-left: 0;
+        box-shadow: 0 0 0 2px var(--ds-surface);
+    }
 }
 
 /* ── Third rail presentation: the horizontal topbar ──────────────────────
@@ -4599,6 +4610,21 @@ html[data-ui-layout="rail"] .rail-channel-state {
     color: var(--ds-text-muted);
 }
 
+html[data-ui-layout="rail"] .rail-channel-mention {
+    flex: 0 0 auto;
+    min-width: 16px;
+    height: 16px;
+    padding: 0 4px;
+    box-sizing: border-box;
+    border-radius: var(--ds-radius-pill);
+    background: var(--ds-primary);
+    color: var(--ds-text-inverse);
+    font-size: 11px;
+    font-weight: 600;
+    line-height: 16px;
+    text-align: center;
+}
+
 html[data-ui-layout="rail"] .rail-agent-unread-dot {
     flex: 0 0 auto;
     width: 8px;
@@ -4625,4 +4651,30 @@ html[data-ui-layout="rail"] .rail-collapse-toggle.has-agent-unread:not(.has-unre
 
 html[data-ui-layout="rail"] .rail-collapse-toggle.has-agent-unread[aria-expanded="true"]::after {
     display: none;
+}
+
+html[data-ui-layout="rail"] .rail-skel {
+    list-style: none;
+    display: flex;
+    align-items: center;
+    min-height: var(--rail-row-h);
+    padding: 0 var(--rail-row-pad-x) 0 calc(var(--rail-content-x) + 4px);
+}
+
+html[data-ui-layout="rail"] .rail-skel-bar {
+    display: block;
+    height: 10px;
+    width: 62%;
+    border-radius: 5px;
+    background: var(--ds-border);
+    opacity: 0.6;
+    animation: rail-skel-pulse 1.2s ease-in-out infinite;
+}
+
+@keyframes rail-skel-pulse {
+    50% { opacity: 0.25; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    html[data-ui-layout="rail"] .rail-skel-bar { animation: none; }
 }

@@ -59,10 +59,10 @@ describe('StatusMark', () => {
     expect(container.querySelector('.status-mark')).toHaveAttribute('data-colour', status)
   })
 
-  it('keeps the word when compact has no mark for the state', () => {
+  it('keeps an empty box and the word as tooltip when compact has no mark for the state', () => {
     const paused = render(<StatusMark tone="paused" compact />)
-    expect(paused.container).toHaveTextContent('Paused')
-    expect(shapeOf(paused.container)).toBeUndefined()
+    expect(paused.container.querySelector('.status-mark__box')?.children).toHaveLength(0)
+    expect(paused.container.firstElementChild).toHaveAttribute('title', 'Paused')
   })
 
   it('draws a spinner for running, a dot for found, and an empty box for nothing new', () => {
@@ -107,7 +107,7 @@ describe('status words', () => {
       'needs-you': 'Needs you',
       failed: 'Failed',
       running: 'Running',
-      draft: 'Not published yet',
+      draft: 'Draft',
       stopped: 'Stopped',
     })
   })

@@ -96,11 +96,12 @@ from app.auth.pat_resolver import agent_id_from_request, session_revoked
 from app.auth.public_url import shareable_origin
 from app.auth.session_binding import request_chat_session_id
 from app.auth.session_principal import PRINCIPAL_TYPES
-from app.chat.artifact_delegation_guard import deny_in_artifact_conversation
 from app.chat import agent_jobs, agent_outcome
+from app.chat.agent_run_cards import run_fix
 from app.chat.agent_run_close import close_run_with_outcome_fallback, measured_cost_usd, reconcile_run_with_job
 from app.chat.agent_start_deadline import START_DEADLINE_ERROR_PREFIX
 from app.chat.agent_usage import agent_config_hash, usage_for_session
+from app.chat.artifact_delegation_guard import deny_in_artifact_conversation
 from app.chat.conversation_link import ConversationLinks, viewer_email
 from app.chat.headless import run_one_shot
 from app.chat.manager import ConcurrencyCapHit, get_current_chat_manager
@@ -119,6 +120,7 @@ from app.services.agent_attention_notify import resolve_if_settled, resolve_sche
 from app.worker.registry import job_max_attempts
 from src import transcript_parts
 from src.agent_runs import (
+    ACTIVE_STATUSES,
     RUN_STATUSES,
     TERMINAL_STATUSES,
     TRIGGER_KINDS,
@@ -127,9 +129,9 @@ from src.agent_runs import (
     completion_verified,
     end_reason,
     failure_attention_reason,
-    fix_for,
     needs_attention,
     public_end_detail,
+    run_report,
     summarize_answer,
     unattended_denial_outcome,
     unattended_denied_tool,
@@ -326,10 +328,11 @@ def require_agent_runtime_principal(
 
 
 def refuse_paused_agent(agent: dict | None, caller_id: Any = None) -> None:
-    from app.auth.run_identity import agent_owner_paused
+    from app.auth.run_identity import agent_run_block
 
-    if agent_owner_paused(agent, caller_id):
-        raise HTTPException(status_code=403, detail={"code": "agent_owner_deactivated"})
+    block = agent_run_block(agent, caller_id)
+    if block:
+        raise HTTPException(status_code=403, detail={"code": block})
 
 
 def _is_agent_not_found(exc: HTTPException) -> bool:
@@ -1544,6 +1547,7 @@ def _serialize_run(
     `src.agent_runs.needs_attention` for why a boolean column would be a
     second source of truth.
     """
+    report_kind, headline = run_report(row)
     return {
         "id": row["id"],
         "agent_id": row["agent_id"],
@@ -1557,6 +1561,8 @@ def _serialize_run(
         "asks_owner": asks_owner(row),
         "attention_reason": row.get("attention_reason"),
         "summary": row.get("summary"),
+        "report_kind": report_kind,
+        "headline": headline,
         "session_id": row.get("session_id"),
         "url": links.url_for(row.get("session_id")) if links is not None else None,
         "job_id": row.get("job_id"),
@@ -1573,17 +1579,19 @@ def _serialize_run(
         "finished_at": row["finished_at"].isoformat() if row.get("finished_at") else None,
         "duration_ms": row.get("duration_ms"),
         "acknowledged_at": row["acknowledged_at"].isoformat() if row.get("acknowledged_at") else None,
+        "stuck_dismissed_at": row["stuck_dismissed_at"].isoformat() if row.get("stuck_dismissed_at") else None,
         # Who stopped it asking — a person, or a later successful run of the
         # same schedule (`src.agent_runs.cleared_by`). Never the raw user id.
         "cleared_by": cleared_by(row),
         # The one next step for a failed or waiting run (`src.agent_runs.fix_for`).
-        "fix": fix_for(row),
+        "fix": run_fix(row),
         "end_reason": end_reason(row),
         "compactions": row.get("compactions"),
         "end_detail": public_end_detail(row.get("end_detail")),
         "cancel_status": run_cancel_status(row),
         "can_cancel": run_can_cancel(row, viewer),
         "content_withheld": False,
+        "started_by": _started_by(row, viewer.user_id) if viewer is not None else None,
     }
 
 
@@ -1592,6 +1600,8 @@ _WITHHELD_RUN_FIELDS = (
     "triggered_by_user_id",
     "attention_reason",
     "summary",
+    "report_kind",
+    "headline",
     "session_id",
     "job_id",
     "error_message",
@@ -1612,6 +1622,20 @@ def _withhold_content(serialized: dict[str, Any]) -> dict[str, Any]:
         "usage": dict.fromkeys(("input", "output", "cache_read", "cache_creation")),
         "content_withheld": True,
     }
+
+
+def _started_by(run: dict[str, Any], caller_id: str) -> str:
+    by = run.get("triggered_by_user_id")
+    if by and by == caller_id:
+        return "you"
+    if run.get("trigger_kind") == "schedule" and (not by or by == run.get("owner_user_id")):
+        return "owner"
+    return "someone"
+
+
+def _owner_name(owner_id: str) -> str | None:
+    info = users_repo().get_info_by_ids([owner_id]).get(owner_id) or {}
+    return info.get("name") or info.get("email")
 
 
 def _caller_sees_all_runs(principal: AgentRuntimePrincipal, conn: duckdb.DuckDBPyConnection) -> bool:
@@ -1712,6 +1736,8 @@ class AgentRunOut(BaseModel):
     asks_owner: bool = False
     attention_reason: str | None = None
     summary: str | None = None
+    report_kind: Literal["none", "findings", "question", "problem"] | None = None
+    headline: str | None = Field(default=None, max_length=140)
     session_id: str | None = None
     url: str | None = None
     job_id: str | None = None
@@ -1723,6 +1749,7 @@ class AgentRunOut(BaseModel):
     finished_at: str | None = None
     duration_ms: int | None = None
     acknowledged_at: str | None = None
+    stuck_dismissed_at: str | None = None
     cleared_by: Literal["person", "later_success"] | None = None
     fix: RunFixOut | None = None
     end_reason: EndReasonName | None = None
@@ -1731,6 +1758,10 @@ class AgentRunOut(BaseModel):
     cancel_status: Literal["requested", "stopped"] | None = None
     can_cancel: bool = False
     content_withheld: bool = False
+    started_by: Literal["you", "owner", "someone"] | None = Field(
+        default=None,
+        description="Who started the run, from the caller's side: the caller, the agent's owner (scheduled runs), or anyone else.",
+    )
 
 
 class AgentRunListOut(BaseModel):
@@ -1739,6 +1770,9 @@ class AgentRunListOut(BaseModel):
     data: list[AgentRunOut]
     has_more: bool
     next_cursor: str | None = None
+    owner_name: str | None = Field(
+        default=None, description="The agent owner's display name, for callers the agent is shared with."
+    )
 
 
 class AgentRunDetailOut(AgentRunOut):
@@ -1757,6 +1791,7 @@ async def list_agent_runs(
     trigger_ref: str | None = None,
     limit: int = 50,
     cursor: str | None = None,
+    mine: bool = False,
     *,
     request: Request,
     principal: AgentRuntimePrincipal = Depends(require_agent_runtime_principal),
@@ -1776,7 +1811,7 @@ async def list_agent_runs(
     runs a single schedule produced, which is what the activity view asks for
     when a row is opened. Deliberately unvalidated: it is a foreign id, so an
     unknown one is an empty page rather than a 400, the same way an unknown
-    agent id would be.
+    agent id would be. `mine=true` keeps only the runs the caller started.
 
     Keyset-paginated (`cursor` from `next_cursor`) rather than OFFSET, so a
     run opened mid-scroll cannot shift the page boundary and hide a row.
@@ -1804,6 +1839,7 @@ async def list_agent_runs(
         status=status,
         trigger_kind=trigger_kind,
         trigger_ref=trigger_ref,
+        triggered_by_user_id=principal.user["id"] if mine else None,
         limit=page_size + 1,
         before_started_at=before_started_at,
         before_id=before_id,
@@ -1814,6 +1850,7 @@ async def list_agent_runs(
     sees_all = _caller_sees_all_runs(principal, conn)
     cache: dict[str, str | None] = {}
     viewer = run_viewer(principal.user, is_user_admin(principal.user["id"], conn), request)
+    owner_id = principal.agent.get("owner_user_id")
     return {
         "data": [
             _serialize_run(r, links, viewer)
@@ -1821,6 +1858,7 @@ async def list_agent_runs(
             else _withhold_content(_serialize_run(r, links, viewer))
             for r in rows
         ],
+        "owner_name": _owner_name(owner_id) if owner_id and owner_id != principal.user["id"] else None,
         "has_more": has_more,
         # Only meaningful when `has_more`; None once the list is exhausted so
         # a caller paging on a non-null cursor terminates.
@@ -2058,6 +2096,10 @@ async def acknowledge_agent_run(
     rewriting what the run did, so a failed run stays failed and simply
     stops asking. Idempotent — a second call is not a second event.
 
+    A run still queued or running past the stuck threshold is dismissed as
+    stuck instead: it stops counting as needing you, and how it ends still
+    reaches you.
+
     Owner only: the owner's session or PAT, or this agent's own agent PAT. A
     run asks its owner, so only its owner may say it has been seen; a grantee
     who may RUN a shared agent, admin included, may not silence the owner's
@@ -2070,8 +2112,11 @@ async def acknowledge_agent_run(
             raise HTTPException(status_code=404, detail={"code": "run_not_found"})
         raise HTTPException(status_code=403, detail={"code": "agent_run_acknowledge_owner_only"})
     repo = agent_runs_repo()
-    repo.acknowledge(row["id"], principal.user["id"])
-    if row.get("trigger_kind") == "schedule":
+    if row.get("status") in ACTIVE_STATUSES:
+        repo.dismiss_stuck(row["id"], principal.user["id"], principal.user["id"])
+    else:
+        repo.acknowledge(row["id"], principal.user["id"])
+    if row.get("trigger_kind") == "schedule" and row.get("status") not in ACTIVE_STATUSES:
         resolve_if_settled(
             row.get("trigger_ref"),
             principal.user["id"],
@@ -2099,6 +2144,7 @@ class ScheduleRunOut(BaseModel):
     started_at: str | None = None
     finished_at: str | None = None
     acknowledged_at: str | None = None
+    stuck_dismissed_at: str | None = None
     needs_attention: bool
     asks_owner: bool = False
     fix: RunFixOut | None = None
