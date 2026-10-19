@@ -10,7 +10,7 @@ const GROUP_PREFIX = 'group:'
 interface Draft {
   title: string
   statement: string
-  audience: string
+  scope: string
   domainIds: string[]
   newText: string
   note: string
@@ -20,20 +20,20 @@ function draftOf(proposal: Proposal): Draft {
   return {
     title: proposal.title,
     statement: proposal.statement,
-    audience: proposal.audience,
+    scope: proposal.scope,
     domainIds: [...proposal.domain_ids],
     newText: proposal.semantic?.new_text ?? '',
     note: '',
   }
 }
 
-function audienceItems(targets: ShareTarget[], current: string) {
+function scopeItems(targets: ShareTarget[], current: string) {
   const items = [{ value: EVERYONE, label: 'Everyone' }]
   for (const target of targets) {
     if (!target.is_everyone) items.push({ value: GROUP_PREFIX + target.id, label: target.name })
   }
   if (!items.some((item) => item.value === current))
-    items.push({ value: current, label: current.replace(GROUP_PREFIX, 'Group ') })
+    items.push({ value: current, label: current.startsWith(GROUP_PREFIX) ? 'Group' : current })
   return items
 }
 
@@ -46,7 +46,7 @@ export function decisionBody(proposal: Proposal, draft: Draft): DecisionBody {
     decision: 'approve',
     title: draft.title,
     statement: draft.statement,
-    audience: draft.audience,
+    scope: draft.scope,
     domain_ids: draft.domainIds,
     note,
   }
@@ -135,13 +135,13 @@ export function DecisionDialog({
             />
           </FormGroup>
           <FormGroup>
-            <Label htmlFor="imp-audience">Audience</Label>
+            <Label htmlFor="imp-scope">Scope</Label>
             <Select
-              id="imp-audience"
+              id="imp-scope"
               sizing="medium"
-              items={audienceItems(audiences, draft.audience)}
-              value={draft.audience}
-              onValueChange={(value) => set({ audience: String(value) })}
+              items={scopeItems(audiences, draft.scope)}
+              value={draft.scope}
+              onValueChange={(value) => set({ scope: String(value) })}
             />
           </FormGroup>
           <DomainPicker

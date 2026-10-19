@@ -110,6 +110,19 @@ Shows when the data is as of, the status of the query, the metric name and
 who approved it when it is verified, and a "Check numbers" link to the
 trusted page at `/p/{share_id}/numbers`.
 
+## `<agnes-action>`
+
+```html
+<agnes-action action="file-issue" label="File an issue"></agnes-action>
+```
+
+A button for an action the version declares (`--actions`). It only opens
+Agnes' own action page in a new tab, where the reader prepares, confirms and
+follows the run; it shows no status and carries no numbers. `results` is
+optional and hands over opaque result ids by input alias, for example
+`results="revenue=<result id>"`; without it the page uses the report's current
+numbers.
+
 ## Verified is not on track
 
 Two different things sit side by side on a KPI, and they must not be read

@@ -112,3 +112,38 @@ def test_env_beats_config(monkeypatch):
     monkeypatch.setenv("AGNES_ISSUES_WEBHOOK_URL", "https://env.example.com/h")
     monkeypatch.setattr(n, "_config_value", lambda: "https://cfg.example.com/h")
     assert n.issues_webhook_url() == "https://env.example.com/h"
+
+
+def test_google_chat_gets_a_card_with_a_signed_screenshot_button(monkeypatch):
+    from urllib.parse import urlsplit
+
+    from app.services import issue_file_links
+
+    monkeypatch.setenv("AGNES_ISSUES_WEBHOOK_URL", "https://chat.googleapis.com/v1/spaces/S1/messages?key=k&token=t")
+    monkeypatch.setattr("app.instance_config.get_public_url", lambda: "https://agnes.example.com")
+    monkeypatch.setattr(n, "_issue_reporting_page_available", lambda: True)
+    seen = {}
+    monkeypatch.setattr(n, "post_webhook", lambda url, payload, **kw: seen.update(payload=payload) or True)
+
+    row = _row(body="<a href='https://evil.example'>click</a> & more")
+    assert n.notify_issue_filed(row, public_base_url="https://agnes.example.com") is True
+
+    payload = seen["payload"]
+    assert payload["text"] == "New issue #42 from analyst@example.com"
+    card = payload["cardsV2"][0]["card"]
+    assert card["header"]["title"] == "#42 Tables render raw while streaming"
+    widgets = card["sections"][0]["widgets"]
+    assert widgets[0]["textParagraph"]["text"] == "&lt;a href='https://evil.example'&gt;click&lt;/a&gt; &amp; more"
+    buttons = {
+        b["text"]: b["onClick"]["openLink"]["url"]
+        for w in widgets
+        if "buttonList" in w
+        for b in w["buttonList"]["buttons"]
+    }
+    assert buttons["Open in Agnes (admin)"] == "https://agnes.example.com/admin/issues?report=42"
+    shot = urlsplit(buttons["Screenshot"])
+    assert shot.netloc == "agnes.example.com"
+    prefix, issue_id, expires, signature = shot.path.rsplit("/", 3)
+    assert (prefix, issue_id) == (issue_file_links.SCREENSHOT_LINK_PATH_PREFIX, "iss_abc")
+    assert issue_file_links.verify_screenshot(issue_id, expires, signature)
+    assert not issue_file_links.verify("iss_abc", "screenshot", expires, signature)

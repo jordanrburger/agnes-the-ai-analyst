@@ -138,6 +138,8 @@ let _currentTurnToolCards = [];
 const _updateToolGroupSummary = () => {};
 const _endToolGroup = () => {};
 const _resetFactsTurnEvidence = () => {};
+const _syncThreadAgentState = () => {};
+const _paintMessageAvatars = () => {};
 /** A tool card real enough for the collapse pass: status class, icon slot,
  *  meta line. */
 const startTool = (id) => {

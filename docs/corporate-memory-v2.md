@@ -18,7 +18,8 @@ and [`archive/ADR-corporate-memory-v1.md`](archive/ADR-corporate-memory-v1.md).
 ## What M2a ships
 
 - **`memory_items`** — approved organizational knowledge, one row per item,
-  with a status (`active` / `retired`), an audience, a set of domains, and an
+  with a status (`active` / `retired`), a Memory Scope (`scope`: `all` or
+  `group:<group id>`; `audience` is its deprecated name), a set of domains, and an
   append-only revision history where every revision traces back to the
   proposal that produced it.
 - **`improvement_proposals`** — proposed creates, updates, retires and
@@ -33,7 +34,7 @@ and [`archive/ADR-corporate-memory-v1.md`](archive/ADR-corporate-memory-v1.md).
   memory proposals ...`) where an admin, or a curator holding the
   `memory_domain_curation` grant for every domain the decision touches (see
   [Who can decide a proposal](#who-can-decide-a-proposal)), approves
-  (optionally editing the title, statement, entities, audience or domains
+  (optionally editing the title, statement, entities, scope or domains
   first) or rejects it. Approving applies the proposal to the item store in
   one step.
 - **Item browsing and retirement** (`GET /api/memory/items`, `agnes admin
@@ -117,7 +118,7 @@ account or scheduler credential gets `403`.
 - The grant exposes content, not just decisions: a curator reads every
   proposal and item touching their domains, including other users' verbatim
   conversation quotes with their user and thread ids in proposal evidence,
-  and items whose audience is a group the curator is not in.
+  and items whose scope is a group the curator is not in.
 - The `memory_domain_curation` grant is one of the withheld resource types:
   it can never be given to the `Everyone` group, only to a named group.
 
@@ -277,12 +278,12 @@ descriptions that say what each team owns sharpen the choice. Domains
 shared with no group are not offered at all, so a domain the model names that
 no one receives is dropped like an unknown id.
 
-The agent cannot choose a group, so every proposal it writes has `audience:
+The agent cannot choose a group, so every proposal it writes has `scope:
 all` and carries the signal's `audience_hint` in its payload (`org-wide`,
 `team` or `personal`; signals captured before 2026-10 may also carry
 `engagement`, which is treated like `team`). A lesson whose hint is anything
 but `org-wide` is never auto-applied, whatever the approval
-policy: the reviewer narrows its audience to the right `group:<id>` when
+policy: the reviewer narrows its scope to the right `group:<id>` when
 approving it, or rejects it.
 
 An identical lesson already recorded in an open proposal is attached to it as
@@ -375,12 +376,14 @@ happened before it and deleted the version-3 signals, and the evidence keeps
 only their statement, which version 4 re-extracted, so that transition cannot
 be reconciled after the fact. Before an instance moves to
 `approval_policy: auto`, an admin should look at open proposals whose live
-`signal` evidence no longer matches any stored signal of its conversation:
+`signal` evidence no longer matches any stored signal of its conversation.
+*Loop health* lists them under *Open memory proposals whose evidence no stored
+signal backs* (`unbacked_evidence` on `GET /api/memory/pipeline`), from this query:
 
 ```sql
 SELECT p.id, p.subject, p.status, p.support_distinct_users
 FROM improvement_proposals p
-WHERE p.status IN ('drafted', 'evaluating', 'unverified', 'verified')
+WHERE p.target_kind = 'memory' AND p.status IN ('drafted', 'evaluating', 'unverified', 'verified')
   AND EXISTS (
     SELECT 1 FROM improvement_proposal_evidence e
     WHERE e.proposal_id = p.id AND e.evidence_kind = 'signal' AND e.withdrawn_at IS NULL
@@ -430,7 +433,7 @@ deletes the capture. Direct signals carry `prompt_version = 0` and
 `0258_memory_explicit_capture`).
 
 **The line path.** `remember` with `scope: "organization"` and a confirm line
-writes the same pending row in `agent_memories` that the personal line writes
+writes the same pending note in the person's own scope that the personal line writes
 (forced to `pending` in `auto` notebook mode) and no signal. The chat line then
 offers **Save for me** and **Suggest for everyone**. Suggest for everyone calls
 `PATCH /api/v1/agents/{agent_id}/memories/{memory_id}` with
@@ -640,11 +643,12 @@ off, or on the DuckDB backend, nothing is delivered — the bundle is empty,
 the per-domain bundles carry no items and `knowledge_search` returns no
 memory hits.
 
-**Who receives an item.** Every active item whose audience includes the
-caller: its audience is `all` or a group the caller belongs to, and it sits in
+**Who receives an item.** Every active item whose scope includes the
+caller: its scope is `all` or a group the caller belongs to (matched by
+group id, so a renamed group keeps receiving it), and it sits in
 at least one memory domain the caller is granted. Admins are granted every
-domain but still need group membership for a group audience. An item with no
-domain reaches every unrestricted caller in its audience. A scoped agent or a
+domain but still need group membership for a group scope. An item with no
+domain reaches every unrestricted caller in its scope. A scoped agent or a
 co-session receives only items in its own domain scope (never a domainless
 item), with the groups shared by every person it acts for. There is no vote,
 no "required" flag and no `distribution_mode`: approved means delivered, except
@@ -676,7 +680,7 @@ sandbox). Analyst sessions on a laptop are not attributed yet.
 **Domain views and counts.** `/memory/d/<slug>`, `GET
 /api/memory/domains/{slug}` and `GET /api/library/memory_domain/{id}` list the
 active items in the domain that reach the caller (an admin sees every active
-item), each as `{id, title, content, status, revision, audience}`; `GET
+item), each as `{id, title, content, status, revision, scope, audience}`; `GET
 /api/memory/overview` counts the same per domain. The Library's and the
 agent builder's domain counts are every active item in the domain. All of
 them read `src/corporate_memory/domain_items.py`, which is empty while the
@@ -1003,9 +1007,14 @@ proposal, and an item's evidence list leaves it out for curators.
 
 ### Open knowledge questions
 
-An open knowledge question gathers the `knowledge_missing` memory signals of
-the current signals prompt version whose subject is the same once case and
-spacing are ignored. Signals are read by kind, never by the improvement
+An open knowledge question gathers the `knowledge_missing` memory signals
+whose subject is the same once case and spacing are ignored. Its history
+carries across signals prompt versions: each conversation counts with the
+signals of the newest prompt version that captured it (the highest complete
+`memory_signal_captures` version), so a prompt bump neither resets a question
+nor counts a re-read conversation twice, and a re-read that no longer finds
+the question drops that conversation from it. Each question reports its
+signals per prompt version (`versions`). Signals are read by kind, never by the improvement
 agent's consumption watermark, so a conversation the agent already processed
 still counts. A question has no state until it is decided:
 
@@ -1014,23 +1023,44 @@ still counts. A question has no state until it is decided:
   queues a direct improvement run. The answer reaches Review as an
   improvement proposal like any taught fact; nothing is written to memory
   until a reviewer approves it.
-- **Dismiss** takes an optional note.
+- **Dismiss** takes an optional note. A question answered by a company
+  decision cannot be dismissed.
+- **Request a decision** files a decision request from the question
+  (`POST /api/decision-requests` with `open_question_id`, behind the
+  `company_decisions` switch). The request goes to the decision owners of its
+  domain. When it is decided, the question is marked `decided` with the
+  `decision_id`, and no memory signal is written: the decision reaches agents
+  through `km_decisions.md` and the `decision` result of `knowledge_search`.
+  See [Company decisions](../app/user_docs/company-decisions.md).
 - **Reopen** clears the decision.
 
 A decision stores the conversations it considered. The question is open again
-(`reopened`) as soon as a conversation outside that set asks it; re-analysing
-a conversation the decision already saw does not reopen it, even though its
-signals are rewritten. There is no grouping by meaning: two different
-wordings of one question show as two rows.
+(`reopened`) as soon as a conversation outside that set asks it in a signal
+recorded after the decision; re-analysing a conversation the decision already
+saw does not reopen it, even though its signals are rewritten, and older
+history that joins a question on a prompt bump does not either.
+
+Questions are not merged by meaning, but they are related through
+Conversation Topics (`session_conversation_paths`). Each question lists the
+Conversation Topics its conversations fall in, with the number of
+conversations in each (`topics`, most first), so a question that keeps coming
+back in one Topic shows it. Two questions are **paraphrases** when their
+conversations share a dominant Conversation Topic and their subjects overlap
+on content words (`lexical_score` of at least 0.5); paraphrases form groups,
+and each question lists the others (`paraphrases`). Each question keeps its
+own key and decision: the group is for reading, never a rewrite. With no
+taxonomy yet, `topics` and `paraphrases` are empty.
 
 Routes (admin only, person credential, Postgres-only):
-`GET /api/memory/open-questions`, `POST /api/memory/open-questions/{id}/answer`,
+`GET /api/memory/open-questions`, `GET /api/memory/open-questions/{id}` (one
+question with its 200 most recent conversations and its paraphrase group's
+counts), `POST /api/memory/open-questions/{id}/answer`,
 `PUT /api/memory/open-questions/{id}/dismissal` and `DELETE` on the same path.
-CLI: `agnes admin memory questions list [--all] | answer <id> --answer "…" |
+CLI: `agnes admin memory questions list [--all] | show <id> | answer <id> --answer "…" |
 dismiss <id> [--note …] | reopen <id>`. Audit actions:
 `memory.open_question_answered`, `memory.open_question_dismissed`,
-`memory.open_question_reopened`; the list is audited as
-`memory.signals_browse`.
+`memory.open_question_reopened`; the list and the single question are
+audited as `memory.signals_browse`.
 
 ### Other additions
 
@@ -1123,12 +1153,27 @@ never applies `retire`, so a person decides each one.
 - **Cost** of the `corporate_memory` LLM workload per purpose, and today's
   check spend against the budget;
 - **Signals** by kind and origin;
-- **Memory signals from conversations**: the knowledge-signal references session analysis found
-  in conversations captured in the window against the signals stored from them,
-  the references dropped by reason, and the captures still waiting for a retry
-  (`pending`) or given up after three failures (`abandoned`). A gap between
-  references found and signals stored that the drops and pending captures do
-  not explain is a leak to report;
+- **Memory signals from conversations**: every knowledge-signal reference
+  session analysis found in conversations captured in the window (`refs`),
+  split into buckets that add up to it: stored as a memory signal (`stored`),
+  a `knowledge_missing` reference stored as an Open Knowledge Question
+  (`questions`), dropped by the signal pass, by reason (`dropped`), on a
+  capture waiting for a retry (`pending`) or given up after three failures
+  (`abandoned`), and on a capture stored before each reference's outcome was
+  recorded (`untracked`, which drains as those captures leave the window).
+  All of these count references; `pending_conversations` and
+  `abandoned_conversations` count the captures themselves. A failed store
+  whose cause is a Postgres deadlock, a serialization failure or a dropped
+  connection (`src/db_transient.py`) leaves the capture pending without
+  spending one of its three attempts; any other failure spends one;
+- **Open memory proposals whose evidence no stored signal backs**
+  (`unbacked_evidence`): the count of open memory proposals (source gaps never auto-apply, so they are left out) with live `signal`
+  evidence that matches no stored signal of its conversation by kind and
+  normalized statement, and the oldest hundred of them by id, subject and
+  status. This is the review list for evidence the signals prompt 3 → 4
+  re-read orphaned (see *Evidence a new prompt version no longer supports*);
+  look at every proposal on it before an instance moves to
+  `approval_policy: auto`;
 - **Reviewer judgement** per signal kind: memory proposals approved as they
   were, approved with edits and rejected in the window, and those still open;
 - **Embeddings**: on, or the lexical fallback (spec §10 criterion 8);

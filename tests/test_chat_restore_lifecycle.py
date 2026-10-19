@@ -1163,7 +1163,8 @@ class TestSubmitCarriesAnIdempotencyKey:
         js = _chat_js()
         assert (
             'ws.send(JSON.stringify({ type: "user_msg", text, client_msg_id: submitId, '
-            "..._artifactsField(picker, pendingArtifacts), ...(pendingSelection ? { selection: pendingSelection.wire } : {}) }));"
+            "..._artifactsField(picker, pendingArtifacts), ...(pendingSelection ? { selection: pendingSelection.wire } : {}), "
+            "...(replyRun ? { reply_to_run_id: replyRun.runId } : {}) }));"
             in js
         )
         submit = _slice(js, "async function submitUserMessage(", "/** Resize the composer textarea")

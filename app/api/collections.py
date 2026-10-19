@@ -79,6 +79,7 @@ from src.repositories import (
 )
 from src.sharepoint_access import turn_marks
 from src.sharepoint_access.scope import ReadScope, read_scope_for_request
+from src.source_links import source_urls_for_files
 from src.sql_ident import quote_ident
 
 #: What this module is, to `resource_grants.source` (src/grant_sources.py).
@@ -171,6 +172,7 @@ class CollectionFileOut(BaseModel):
     processing_status: str
     processing_detail: dict[str, Any] | None = None
     created_at: str | None = None
+    source_url: str | None = None
 
 
 class CollectionFileListOut(BaseModel):
@@ -238,7 +240,12 @@ def _collection_out(row: dict, *, sources: dict[str, dict] | None = None) -> dic
     }
 
 
-def _file_out(row: dict) -> dict:
+def _files_out(rows: list[dict], scope: ReadScope) -> list[dict]:
+    urls = source_urls_for_files(scope, (row["id"] for row in rows))
+    return [_file_out(row, source_url=urls.get(row["id"])) for row in rows]
+
+
+def _file_out(row: dict, source_url: str | None = None) -> dict:
     turn_marks.note_files([row["id"]])
     return {
         "file_id": row["id"],
@@ -252,6 +259,7 @@ def _file_out(row: dict) -> dict:
         "processing_status": row["processing_status"],
         "processing_detail": row.get("processing_detail"),
         "created_at": str(row["created_at"]) if row.get("created_at") else None,
+        "source_url": source_url,
     }
 
 
@@ -689,7 +697,7 @@ def collection_detail_payload(collection_id: str, user: dict, conn) -> dict | No
     files_total = cf_repo.count_for_corpus(collection_id, scope=scope)
     return {
         **_collection_out(row),
-        "files": [_file_out(f) for f in files],
+        "files": _files_out(files, scope),
         "files_total": files_total,
         "files_truncated": files_total > len(files),
     }
@@ -1877,6 +1885,7 @@ async def upload_files(
     sources_repo = corpus_file_sources_repo() if source_stable_ids is not None else None
 
     cf_repo = corpus_files_repo()
+    upload_scope = read_scope_for_request(user)
     if sources_repo is not None:
         _preflight_source_anchored_batch(
             collection_id,
@@ -1991,7 +2000,7 @@ async def upload_files(
                 detail={"reason": "unsupported_type", "filename": fname},
             )
             row = cf_repo.get(file_id)
-            results.append({**_file_out(row), "claims_purged": claims_purged})
+            results.append({**_files_out([row], upload_scope)[0], "claims_purged": claims_purged})
             any_rejected = True
 
         else:
@@ -2015,7 +2024,7 @@ async def upload_files(
                     detail={"reason": f"storage_error:{exc.detail}"},
                 )
                 row = cf_repo.get(file_id)
-                results.append({**_file_out(row), "claims_purged": 0})
+                results.append({**_files_out([row], upload_scope)[0], "claims_purged": 0})
                 any_rejected = True
                 continue
 
@@ -2037,7 +2046,7 @@ async def upload_files(
                 defer_row_purge=_defer_purge_to_ordered_job,
             )
             row = cf_repo.get(file_id)
-            results.append({**_file_out(row), "claims_purged": claims_purged})
+            results.append({**_files_out([row], upload_scope)[0], "claims_purged": claims_purged})
             if needs_processing:
                 _to_ingest.append(file_id)
             logger.info(
@@ -2134,7 +2143,7 @@ def list_files(
         scope=scope,
     )
     return {
-        "files": [_file_out(f) for f in files],
+        "files": _files_out(files, scope),
         "total": total,
         "limit": limit,
         "offset": offset,
@@ -2465,10 +2474,11 @@ async def reingest_file(
     _refuse_reingest_of_policied_file(collection_id, file_id)
 
     from app.roles import Role, role_enabled
+    from src.ingest.runner import mark_reingest_requested
 
     if role_enabled(Role.WORKER):
         _purge_derived_tabular_row_for_file(collection_id, file_id)
-        cf_repo.set_status(file_id, status="pending", detail={"reason": "reingest requested"})
+        mark_reingest_requested(file_id, row.get("processing_detail"))
 
         from src.ingest.runner import ingest_file
 
@@ -2476,14 +2486,22 @@ async def reingest_file(
     else:
         from src.repositories import jobs_repo
 
-        jobs_repo().enqueue(
-            "collections-purge",
-            payload={"corpus_id": collection_id, "file_id": file_id, "reingest_after_purge": True},
-            idempotency_key=f"collections-purge:{collection_id}:{file_id}",
-        )
-        cf_repo.set_status(file_id, status="pending", detail={"reason": "reingest requested"})
+        pending_detail = mark_reingest_requested(file_id, row.get("processing_detail"))
+        try:
+            jobs_repo().enqueue(
+                "collections-purge",
+                payload={"corpus_id": collection_id, "file_id": file_id, "reingest_after_purge": True},
+                idempotency_key=f"collections-purge:{collection_id}:{file_id}",
+            )
+        except Exception:
+            current = cf_repo.get(file_id) or {}
+            if current.get("processing_status") == "pending" and current.get("processing_detail") == pending_detail:
+                cf_repo.set_status(
+                    file_id, status=row.get("processing_status") or "pending", detail=row.get("processing_detail")
+                )
+            raise
 
-    return {**_file_out(cf_repo.get(file_id))}
+    return _files_out([cf_repo.get(file_id)], read_scope_for_request(user))[0]
 
 
 # ---------------------------------------------------------------------------

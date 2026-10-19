@@ -87,6 +87,7 @@ from typing import TYPE_CHECKING, Any
 
 from src.ingest.embeddings import embed_query, embedding_capability
 from src.repositories import corpus_chunks_repo, corpus_files_repo
+from src.source_links import source_urls_for_files
 
 if TYPE_CHECKING:
     from src.sharepoint_access.scope import ReadScope
@@ -947,6 +948,7 @@ def _search_with_meta(
         fallback_pool, query, _filename, top, confidence, k=k, prepare=_load_pool_names
     )
 
+    source_urls = source_urls_for_files(scope, (ch.get("file_id") for _score, ch in top))
     results: list[dict[str, Any]] = []
     for score, ch in top:
         results.append(
@@ -955,6 +957,7 @@ def _search_with_meta(
                 "corpus_id": ch.get("corpus_id"),
                 "file_id": ch.get("file_id"),
                 "filename": _filename(ch.get("file_id")),
+                "source_url": source_urls.get(ch.get("file_id") or ""),
                 "ordinal": ch.get("ordinal"),
                 "section_path": ch.get("section_path"),
                 "text": ch.get("text"),

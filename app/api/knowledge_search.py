@@ -67,6 +67,11 @@ _MEMORY_LEG_DEGRADED_NOTE = (
     "are unaffected. Retry shortly."
 )
 
+_DECISION_LEG_DEGRADED_NOTE = (
+    "Company decision search is temporarily unavailable for this query; other results below "
+    "are unaffected. Retry shortly."
+)
+
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/knowledge", tags=["knowledge"])
@@ -126,6 +131,8 @@ def _result_web_path(result: dict, corpus_slugs: dict[str, str] | None = None) -
         return "/semantic-layer?tab=all_glossary"
     if result_type == "knowledge":
         return "/corporate-memory"
+    if result_type == "decision":
+        return f"/decisions/{quote(str(result.get('id') or ''), safe='')}"
     if result_type == "chunk":
         # A document passage's own Library file page (spec §5.9 example),
         # via the ONE shared path builder (`app.library_model`) — never a
@@ -293,7 +300,8 @@ async def knowledge_search(
 ):
     """One query across documents, the knowledge base, and the table catalog.
 
-    Results are typed (``chunk | knowledge | table | metric | glossary | plugin``); table hits carry a
+    Results are typed (``chunk | knowledge | decision | table | metric | glossary | plugin``); a ``decision`` hit is a
+    binding company decision, and the full record is read with ``GET /api/decisions/{id}``. Table hits carry a
     pivot hint (query via SQL) instead of rows. Everything is filtered to the
     caller's grants, fail-closed per source.
 
@@ -436,6 +444,20 @@ async def knowledge_search(
             memory_hits = []
             memory_degraded = True
 
+    decision_hits: list[dict[str, Any]] | None = None
+    decision_degraded = False
+    if not check_runner:
+        from src.company_decisions.delivery import delivery_active
+        from src.company_decisions.search import search_decisions
+
+        if delivery_active():
+            try:
+                decision_hits = await asyncio.to_thread(search_decisions, user, q, k=k)
+            except Exception:
+                logger.exception("knowledge search: decision leg unavailable, degrading to empty")
+                decision_hits = []
+                decision_degraded = True
+
     results = unified_search(
         q,
         scope=scope,
@@ -445,6 +467,7 @@ async def knowledge_search(
         chunk_hits=chunk_hits,
         glossary_visible=glossary_term_filter(user),
         knowledge_hits=memory_hits,
+        decision_hits=decision_hits,
         k=k,
     )
     bearer = request.headers.get("authorization", "").lower().startswith("bearer ")
@@ -457,6 +480,21 @@ async def knowledge_search(
         caller_id, _email = identity_for_audit(user)
         source, thread_id = usage_thread
         await asyncio.to_thread(record_retrieved, thread_id, list(results), user_id=caller_id, source=source)
+    decision_ids = [hit["id"] for hit in results if hit.get("type") == "decision"]
+    if decision_ids:
+        from src.audit_helpers import identity_for_audit
+        from src.company_decisions.usage import record_retrieved as record_decisions_retrieved
+        from src.repositories.company_decision_usage_pg import SOURCE_API
+
+        decision_user_id, _decision_email = identity_for_audit(user)
+        decision_source, decision_thread = usage_thread if usage_thread[1] else (SOURCE_API, "")
+        await asyncio.to_thread(
+            record_decisions_retrieved,
+            decision_ids,
+            user_id=decision_user_id,
+            source=decision_source,
+            thread_id=decision_thread,
+        )
     # §5.9: every hit carries `open`, whether it opens natively (desktop) or
     # in the browser. A chunk hit's browser path needs its corpus's slug —
     # resolved ONCE per response (never per hit) over `corpus_ids`, which is
@@ -488,6 +526,9 @@ async def knowledge_search(
     if memory_degraded:
         degraded["memory"] = "search_unavailable"
         degraded_notes.append(_MEMORY_LEG_DEGRADED_NOTE)
+    if decision_degraded:
+        degraded["decision"] = "search_unavailable"
+        degraded_notes.append(_DECISION_LEG_DEGRADED_NOTE)
     if degraded:
         payload["degraded"] = degraded
         payload["degraded_note"] = " ".join(degraded_notes)

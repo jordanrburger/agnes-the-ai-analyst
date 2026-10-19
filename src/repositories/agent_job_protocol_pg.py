@@ -254,6 +254,8 @@ class AgentJobProtocolPgRepository:
         require_sql: str | None = None,
         require_params: dict | None = None,
         lock_key: str | None = None,
+        lock_shared: bool = False,
+        in_txn: Callable[[Connection, dict[str, Any]], None] | None = None,
         bind: bool = True,
     ) -> dict[str, Any] | None:
         if job_kind == DURABLE_AGENT_JOB_KIND and run is None and run_id is None:
@@ -266,7 +268,8 @@ class AgentJobProtocolPgRepository:
         now = _now()
         with self._engine.begin() as conn:
             if lock_key is not None:
-                conn.execute(sa.text("SELECT pg_advisory_xact_lock(hashtext(:k))"), {"k": lock_key})
+                lock_fn = "pg_advisory_xact_lock_shared" if lock_shared else "pg_advisory_xact_lock"
+                conn.execute(sa.text(f"SELECT {lock_fn}(hashtext(:k))"), {"k": lock_key})
             row = None
             deduped = False
             for _ in range(_CREATE_ATTEMPTS):
@@ -320,6 +323,8 @@ class AgentJobProtocolPgRepository:
                         ),
                         {"job_id": job["id"], "run_id": bound_run_id, "now": now},
                     )
+                if in_txn is not None:
+                    in_txn(conn, {**job, "run_id": bound_run_id})
         if not deduped:
             notify_job_waiters(self._engine)
         job["deduped"] = deduped

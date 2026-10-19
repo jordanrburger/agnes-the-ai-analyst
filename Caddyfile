@@ -32,7 +32,10 @@
 	# deploy/caddy/Caddyfile.mtier and Caddyfile.apps-subdomain.
 	log {
 		output stdout
-		format json
+		format filter {
+			wrap json
+			request>uri regexp `(/api/(?:issue-(?:file|screenshot)-links/[^?]*/|v1/files/shared/))[^/?]+` ${1}REDACTED
+		}
 	}
 
 	# Security headers
@@ -283,7 +286,10 @@
 	# counted to know when the old DNS record can go.
 	log {
 		output stdout
-		format json
+		format filter {
+			wrap json
+			request>uri regexp `(/api/(?:issue-(?:file|screenshot)-links/[^?]*/|v1/files/shared/))[^/?]+` ${1}REDACTED
+		}
 	}
 
 	# NO `tls` directive here, deliberately — do not "fix" this by mirroring

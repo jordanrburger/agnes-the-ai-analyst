@@ -51,7 +51,7 @@ The flow offers:
 | Databricks | Live queries and materialized results, Unity Catalog |
 | SharePoint | Documents become Library collections, scoped per folder. A change notification from the drive starts a crawl only when the change can touch a scoped folder, and crawls started this way are spaced at least `extraction.webhook_min_interval_s` seconds apart (default 300, `0` for no spacing), set in [Instance settings](/admin/server-config). A crawl that lists a folder from scratch (the first crawl, a resync) also removes the documents whose files were deleted in SharePoint. Every reader of a collection can also reindex one of its folders from the Library; that runs apart from the background sync and never interferes with it, so a stuck sync still needs an admin. Under the Document read model only a reader who can also open the folder in SharePoint may reindex it, and reindexed files stay hidden until the next permission check. Once a permission walk has been started for the connection, a reindex's Graph calls share the connection's rate budget with the permission walk and refresh. Each folder's access mode is **manual**: you grant the collection to groups. The **mirrored** mode, which copied SharePoint permissions, can no longer be chosen for a folder, because switching to it removed the folder's documents; a folder that is already mirrored keeps working and can be switched to manual. Removing a SharePoint connection also removes its document permission data and the collection grants the permission sync created. Its collections that hold documents stay in the Library: under the Collection read model the groups you granted them to keep reading them, under the Document read model only admins do. Delete them in the Library when you no longer need them. Its empty collections are deleted. A collection another SharePoint connection still uses is left as it is |
 | Jira | Real-time updates via webhooks. Site, account, project and refreshed fields in [Instance settings](/admin/server-config), API token and webhook secret in its Jira secrets card |
-| CSV and other files | No connector; people upload files through the [Library](/library) |
+| CSV and other files | No connector. Upload the file in the [Library](/library) (**+ Add**, **Upload a file**) or from **CSV / files** in **Add data**. A CSV or Excel file becomes a table you can add to a data package |
 
 Each source card on [Data sources](/admin/data-sources) shows the source's
 sync status. The **Sync** cell links to the run log. Credentials for data
@@ -323,6 +323,10 @@ A setting you have never changed follows the instance default; to go back
 to it through the API, send `null` for the key; that removes your saved value
 instead of storing an empty one.
 
+**Square logo mark (SVG)** takes the code of an SVG file. A web address is
+refused: open the file in a text editor and paste everything in it. Before you
+save, long SVG code shows as its size, for example "SVG, 55 KB".
+
 The overview's **Chat** line names the model the most recent chat turn ran
 on and warns when that model is not a current one. The model itself is set
 where the chat engine is deployed, not in Instance settings, so pass the warning
@@ -337,7 +341,7 @@ uses the same provider selection as scanned-PDF OCR.
 
 When a reader opens a report that shows each reader their own data, its
 queries run in parallel on the server under two limits in
-[Server config](/admin/server-config), both applied from the next refresh
+[Instance settings](/admin/server-config), both applied from the next refresh
 without a restart. **Parallel live-data queries per reader**
 (`artifacts.limits.viewer_query_concurrency_per_reader`, default 4) caps one
 reader across everything they have open, and always leaves them one of their
@@ -428,6 +432,32 @@ multi-regions serve only Claude 4.7 and newer, so an instance whose region is
 transcription, scan OCR, auto-titles and the store's security review fail.
 A key matches every snapshot of the model, and the change applies to the next
 call. To remove a mapping, send `null` for it through the API.
+
+If you host data apps, the files those apps let people upload (pictures,
+PDFs) go to a store of their own, chosen by **Backend** under the **Data apps**
+section here. The apps never hold a storage credential: they ask {{ brand }},
+which is the only client of the store.
+
+- **s3** (the default): any S3-compatible bucket. Enter the bucket name,
+  optional folder prefix, endpoint and region, and store the access key and
+  secret key with `agnes admin data-app-files-secret set access_key` and `...
+  set secret_key` (with neither stored, the server's own ambient credentials
+  are used).
+- **gcs**: a Google Cloud Storage bucket, reached with the instance's own
+  service account, so there is no key to store. Enter the bucket name and an
+  optional prefix; the service account needs object access on that bucket.
+  Endpoint and region do not apply and are refused.
+- **local**: a folder on the instance's data disk, for single-host instances.
+  The folder defaults to `data-apps-files` inside the data directory; a
+  different **Root** must also be inside the data directory.
+
+Each app's files sit under their own folder named after the app's id. The
+store is separate from the artifacts and distribution stores, a save takes
+effect without a restart, and with no bucket set (s3 or gcs) apps report that
+file storage is not available. Once any app has files, the backend, bucket,
+prefix, endpoint and root cannot be changed, because the files would be left
+behind. The same section holds the per-app caps on file size, count and total
+size.
 
 Corporate memory uses Claude Haiku 5.5 (`claude-haiku-5-5`) on such an
 instance unless **Corporate memory → Memory model** names another model, so
@@ -903,18 +933,29 @@ and `/api/admin/telemetry/identities`.
 - [Improvement](/admin/improvement): what {{ brand }} learned from
   conversations and proposes to change. Its Review tab lists each proposal
   with the proposed statement, where the evidence came from, who the
-  knowledge is shared with, the check result and the next step; its
+  knowledge is shared with, the check result and the next step; opening a
+  proposal shows each piece of evidence with the person and kind of source it
+  came from, who decided it, and the checks with what each expects; its
   [Corporate memory](/admin/improvement/items) tab is the approved knowledge
   itself, with the conversations that used each item. The other tabs are
   conflicts between items, source gaps (data sources people found wrong or
   silent in conversation, which enter Review only when you promote one) and open
-  knowledge questions you can answer; the same review is in the CLI as `agnes admin
+  knowledge questions you can answer. An open knowledge question keeps its
+  history when {{ brand }} changes how it reads conversations, lists the
+  Conversation Topics it keeps coming back in, and names the other questions
+  that ask the same thing in different words (same Topic, overlapping
+  wording); `agnes admin memory questions show <id>` prints one question with
+  its 200 most recent conversations and says when there are more. The same review is in the CLI as `agnes admin
   memory proposals`. Its [Loop health](/admin/improvement/health) tab shows
   whether each memory job runs, what memory costs, and what became of the
   memory signals session analysis found in conversations: the ones
-  stored, the ones dropped with the reason (for example a quote that is not
-  the person's own words), and the ones waiting for a retry or given up after
-  repeated failures (`agnes admin memory pipeline`). Memory domains are shared with groups on
+  stored as signals or as open knowledge questions, the ones dropped with the
+  reason (for example a quote that is not the person's own words), the ones
+  waiting for a retry or given up after repeated failures, and those captured
+  before each one's outcome was recorded, which together add up to the number
+  found. It also lists the open memory proposals whose conversation evidence no stored
+  signal backs any more; review them before you set the memory approval policy
+  to `auto` (`agnes admin memory pipeline`). Memory domains are shared with groups on
   [Access](/admin/access) and created, renamed, deleted and restored with
   `agnes admin memory-domain`. See
   [Knowledge and memory](/documentation/corporate-memory).

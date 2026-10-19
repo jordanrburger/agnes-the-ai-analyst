@@ -349,20 +349,20 @@ describe('KnowledgeDigestsPage', () => {
         }),
     })
     await screen.findByText('Operations')
-    const confirm = screen.getByRole('dialog', { name: 'Delete digest?' })
+    const confirm = () => screen.getByRole('dialog', { name: 'Delete digest?' })
     await userEvent.click(within(rowOf('Operations')).getByRole('button', { name: 'Delete' }))
-    await userEvent.click(within(confirm).getByRole('button', { name: 'Delete' }))
+    await userEvent.click(within(confirm()).getByRole('button', { name: 'Delete' }))
     await waitFor(() =>
-      expect(within(confirm).getByRole('button', { name: 'Delete' })).toBeDisabled(),
+      expect(within(confirm()).getByRole('button', { name: 'Delete' })).toBeDisabled(),
     )
-    await userEvent.click(within(confirm).getByRole('button', { name: 'Cancel' }))
+    await userEvent.click(within(confirm()).getByRole('button', { name: 'Cancel' }))
     await userEvent.click(within(rowOf('Security')).getByRole('button', { name: 'Delete' }))
     expect(screen.getByText(/Remove "Security"/)).toBeInTheDocument()
 
     finishFirst?.(new Response(null, { status: 204 }))
     await screen.findByText('Digest deleted')
 
-    expect(confirm).toHaveClass('is-open')
+    expect(confirm()).toBeInTheDocument()
     expect(screen.getByText(/Remove "Security"/)).toBeInTheDocument()
   })
 
@@ -375,17 +375,17 @@ describe('KnowledgeDigestsPage', () => {
         }),
     })
     await screen.findByText('Operations')
-    const confirm = screen.getByRole('dialog', { name: 'Delete digest?' })
+    const confirm = () => screen.getByRole('dialog', { name: 'Delete digest?' })
     await userEvent.click(within(rowOf('Operations')).getByRole('button', { name: 'Delete' }))
-    await userEvent.click(within(confirm).getByRole('button', { name: 'Delete' }))
+    await userEvent.click(within(confirm()).getByRole('button', { name: 'Delete' }))
     await waitFor(() =>
-      expect(within(confirm).getByRole('button', { name: 'Delete' })).toBeDisabled(),
+      expect(within(confirm()).getByRole('button', { name: 'Delete' })).toBeDisabled(),
     )
-    await userEvent.click(within(confirm).getByRole('button', { name: 'Cancel' }))
+    await userEvent.click(within(confirm()).getByRole('button', { name: 'Cancel' }))
     await userEvent.click(within(rowOf('Security')).getByRole('button', { name: 'Delete' }))
 
     // The request still running is Operations'; it says nothing about Security.
-    expect(within(confirm).getByRole('button', { name: 'Delete' })).toBeEnabled()
+    expect(within(confirm()).getByRole('button', { name: 'Delete' })).toBeEnabled()
     finishFirst?.(new Response(null, { status: 204 }))
     await screen.findByText('Digest deleted')
   })
@@ -466,16 +466,14 @@ describe('KnowledgeDigestsPage', () => {
     await waitFor(() => expect(editDialog('New digest')).toBeNull())
   })
 
-  it('closes the delete confirmation on a backdrop click but not on a click inside the card', async () => {
+  it('closes the delete confirmation on Escape but not on a click inside it', async () => {
     mount()
     await screen.findByText('Architecture')
-    const confirm = screen.getByRole('dialog', { name: 'Delete digest?' })
     await userEvent.click(within(rowOf('Operations')).getByRole('button', { name: 'Delete' }))
-    expect(confirm).toHaveClass('is-open')
-    await userEvent.click(confirm.querySelector('.modal-card') as HTMLElement)
-    expect(confirm).toHaveClass('is-open')
-    await userEvent.click(confirm)
-    expect(confirm).not.toHaveClass('is-open')
+    await userEvent.click(screen.getByText(/Remove "Operations"/))
+    expect(screen.getByRole('dialog', { name: 'Delete digest?' })).toBeInTheDocument()
+    await userEvent.keyboard('{Escape}')
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Delete digest?' })).toBeNull())
   })
 
   it('keeps a newer form open when an earlier save finishes', async () => {

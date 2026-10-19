@@ -23,6 +23,11 @@ from sqlalchemy.engine import Engine
 from app.chat.types import ChatMessage, DuplicateClientMessage
 
 
+class TopicClosedOnAdmission(RuntimeError):
+    pass
+
+
+
 def _gen_id(prefix: str) -> str:
     return f"{prefix}_{secrets.token_hex(6)}"
 
@@ -204,6 +209,8 @@ class ChatMessagePgRepository:
         client_msg_id: Optional[str],
     ) -> None:
         with self._engine.begin() as conn:
+            if role == "user":
+                self._refuse_closed_topic(conn, session_id)
             insert_message_on(
                 conn,
                 msg_id=msg_id,
@@ -225,6 +232,17 @@ class ChatMessagePgRepository:
                 turn_id=turn_id,
                 client_msg_id=client_msg_id,
             )
+
+    @staticmethod
+    def _refuse_closed_topic(conn, session_id: str) -> None:
+        kind = conn.execute(sa.text("SELECT agent_thread FROM chat_sessions WHERE id = :id"), {"id": session_id}).scalar()
+        if kind != "topic":
+            return
+        closed = conn.execute(
+            sa.text("SELECT thread_closed_at FROM chat_sessions WHERE id = :id FOR UPDATE"), {"id": session_id}
+        ).scalar()
+        if closed is not None:
+            raise TopicClosedOnAdmission("topic_closed")
 
     def list_messages(self, session_id: str, *, after_id: Optional[str] = None, limit: int = 500) -> list[ChatMessage]:
         return self._select_page(session_id, turn_id=None, after_id=after_id, limit=limit)
@@ -451,7 +469,9 @@ class ChatMessagePgRepository:
                     "COALESCE(SUM(m.tokens_out), 0) "
                     "FROM chat_messages m "
                     "JOIN chat_sessions s ON m.session_id = s.id "
-                    "WHERE s.user_email = :ue "
+                    "WHERE (s.user_email = :ue OR (s.channel_thread_id IS NOT NULL AND EXISTS ("
+                    "SELECT 1 FROM chat_channel_turns t JOIN users u ON u.id = t.actor_user_id "
+                    "WHERE t.id = m.turn_id AND lower(u.email) = lower(:ue)))) "
                     "AND DATE_TRUNC('day', m.created_at) = "
                     "DATE_TRUNC('day', CURRENT_TIMESTAMP)"
                 ),
@@ -549,17 +569,20 @@ class ChatMessagePgRepository:
             )
         return [dict(r) for r in rows]
 
-    def has_message(self, session_id: str, message_id: str) -> bool:
+    def has_message(self, session_id: str, message_id: str, *, sender_email: str | None = None) -> bool:
         """Whether ``message_id`` is a message of ``session_id`` — the paged
         messages route's cursor check (see the DuckDB sibling
-        ``ChatRepository.has_message``)."""
+        ``ChatRepository.has_message``). ``sender_email`` narrows it to a
+        message that person sent."""
         if not session_id or not message_id:
             return False
+        sql = "SELECT 1 FROM chat_messages WHERE id = :id AND session_id = :session_id"
+        params = {"id": message_id, "session_id": session_id}
+        if sender_email is not None:
+            sql += " AND lower(sender_email) = lower(:sender)"
+            params["sender"] = sender_email
         with self._engine.connect() as conn:
-            row = conn.execute(
-                sa.text("SELECT 1 FROM chat_messages WHERE id = :id AND session_id = :session_id LIMIT 1"),
-                {"id": message_id, "session_id": session_id},
-            ).first()
+            row = conn.execute(sa.text(sql + " LIMIT 1"), params).first()
         return row is not None
 
     def has_turn(self, session_id: str, turn_id: str) -> bool:

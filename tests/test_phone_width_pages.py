@@ -35,7 +35,7 @@ def _collection(client, token: str, name: str, description: str | None = None) -
 def test_library_list_fits_a_phone_without_sideways_scroll(open_page, seeded_app):
     _collection(seeded_app["client"], seeded_app["analyst_token"], LONG_COLLECTION, LONG_DESCRIPTION)
 
-    page = open_page("/library", PHONE, seeded_app["analyst_token"])
+    page = open_page("/_legacy/library", PHONE, seeded_app["analyst_token"])
     page.wait_for_selector(".lib-table")
     page.wait_for_load_state("networkidle")
 
@@ -86,7 +86,7 @@ def test_library_list_fits_a_phone_without_sideways_scroll(open_page, seeded_app
 def test_library_list_keeps_its_columns_on_a_tablet(open_page, seeded_app):
     _collection(seeded_app["client"], seeded_app["analyst_token"], "Tablet columns")
 
-    page = open_page("/library", TABLET, seeded_app["analyst_token"])
+    page = open_page("/_legacy/library", TABLET, seeded_app["analyst_token"])
     page.wait_for_selector(".lib-table")
     page.wait_for_load_state("networkidle")
 

@@ -182,8 +182,9 @@ def _agent_scope_rows(
     caller now needs the granter to resolve a row per D-C2.
     """
     from src.repositories import agents_repo
+    from src.request_memo import memoized
 
-    items = agents_repo().get_scope(agent_id)
+    items = memoized(("agent_scope", agent_id), lambda: agents_repo().get_scope(agent_id))
     return [
         {"item_id": item.get("item_id"), "granted_by": item.get("granted_by")}
         for item in items
@@ -364,20 +365,24 @@ identity_ids_for_type = _owner_ids_for_type
 def reach_resolver(
     conn: Optional[duckdb.DuckDBPyConnection] = None,
 ) -> Callable[[str, str], frozenset[str]]:
+    from src.request_memo import memoized
+
     pkgs: dict[str, frozenset[str]] = {}
     reach: dict[tuple[str, str], frozenset[str]] = {}
+
+    def compute(user_id: str, rt_value: str) -> frozenset[str]:
+        if user_id not in pkgs:
+            pkgs[user_id] = _owner_package_ids(user_id, conn)
+        collections = resolve(user_id, ResourceType.COLLECTION.value) if rt_value == ResourceType.TABLE.value else None
+        return _owner_ids_for_type(user_id, rt_value, conn, owner_pkgs=pkgs[user_id], owner_collections=collections)
 
     def resolve(user_id: str, rt_value: str) -> frozenset[str]:
         key = (user_id, rt_value)
         if key not in reach:
-            if user_id not in pkgs:
-                pkgs[user_id] = _owner_package_ids(user_id, conn)
-            collections = (
-                resolve(user_id, ResourceType.COLLECTION.value) if rt_value == ResourceType.TABLE.value else None
-            )
-            reach[key] = _owner_ids_for_type(
-                user_id, rt_value, conn, owner_pkgs=pkgs[user_id], owner_collections=collections
-            )
+            if conn is None:
+                reach[key] = memoized(("reach", user_id, rt_value), lambda: compute(user_id, rt_value))
+            else:
+                reach[key] = compute(user_id, rt_value)
         return reach[key]
 
     return resolve
@@ -423,8 +428,10 @@ def agent_scope_filter(
 
     if not agent_id:
         return frozenset()
+    from src.request_memo import memoized
+
     repo = agents_repo()
-    agent = repo.get_by_id(agent_id)
+    agent = memoized(("agent_row", agent_id), lambda: repo.get_by_id(agent_id))
     if not agent or agent.get("deleted_at") is not None:
         return frozenset()
     mode = agent.get(mode_field)
@@ -466,6 +473,7 @@ def resolve_agent_authority(
     agent_row: Optional[dict] = None,
     scope_by_agent: Optional[dict[str, list[dict]]] = None,
     reach: Optional[Callable[[str, str], frozenset[str]]] = None,
+    only: Optional[frozenset[str]] = None,
 ) -> AgentAuthority:
     """An agent's own resolved authority, per ``ResourceType`` — C2.2's
     replacement for ``compute_agent_intersection``. See the module docstring
@@ -484,7 +492,9 @@ def resolve_agent_authority(
     from src.repositories import agents_repo
 
     if agent_row is None:
-        agent_row = agents_repo().get_by_id(agent_id)
+        from src.request_memo import memoized
+
+        agent_row = memoized(("agent_row", agent_id), lambda: agents_repo().get_by_id(agent_id))
     elif agent_row.get("id") != agent_id:
         return {}
     if not agent_row or agent_row.get("deleted_at") is not None:
@@ -535,6 +545,8 @@ def resolve_agent_authority(
 
     result: dict[str, frozenset[str]] = {}
     for rt in ResourceType:
+        if only is not None and rt.value not in only:
+            continue
         axis = _RT_TO_AXIS.get(rt.value)
         if axis is None:
             # Resource type the agent does not model at all -> pass through

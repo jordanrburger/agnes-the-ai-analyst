@@ -28475,7 +28475,7 @@
     "tests/test_chat_auto_title.py::test_fallback_title[- **Draft** the precedent section.\\nCite prior work.-Draft the precedent section]": 0.0014636980001796474,
     "tests/test_chat_auto_title.py::test_fallback_title[-None]": 0.0014368390002346132,
     "tests/test_chat_auto_title.py::test_fallback_title[Compare cloud costs, e.g. AWS vs. Azure, for Q3. Then summarize.-Compare cloud costs, e.g. AWS vs. Azure, for Q3]": 0.0014881959998547245,
-    "tests/test_chat_auto_title.py::test_fallback_title[Have we done AI value backlog work for automotive businesses? For each one, tell me the client.-Have we done AI value backlog work for automotive businesses]": 0.0014429280001877487,
+    "tests/test_chat_auto_title.py::test_fallback_title[Have we done ops value review work for automotive businesses? For each one, tell me the client.-Have we done ops value review work for automotive businesses]": 0.0014429280001877487,
     "tests/test_chat_auto_title.py::test_fallback_title[Is Acme Widgets the same thing as A.B. Holdings? Walk me through it.-Is Acme Widgets the same thing as A.B. Holdings]": 0.0014576800001577794,
     "tests/test_chat_auto_title.py::test_fallback_title[List regions, i.e. EU and US, etc. Then rank them.-List regions, i.e. EU and US, etc]": 0.0014701580000746617,
     "tests/test_chat_auto_title.py::test_fallback_title[Search SharePoint for our 2024 engagement letters with the client and summarize the scope of each-Search SharePoint for our 2024 engagement letters with the\\u2026]": 0.0014959160000671545,

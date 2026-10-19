@@ -25,6 +25,8 @@ guarantee this module makes.
 
 from __future__ import annotations
 
+import hashlib
+import json
 import logging
 import shutil
 import threading
@@ -95,6 +97,10 @@ class TableIdTaken(Exception):
     def __init__(self, view: str) -> None:
         self.view = view
         super().__init__(f"table id already registered to another app: {view!r}")
+
+
+class IdempotencyKeyConflict(Exception):
+    pass
 
 
 class QuotaExceeded(Exception):
@@ -696,6 +702,11 @@ def resync_stats(decl_id: str, source_dir: Path, view: str, *, compacted: bool) 
     return row_count, size_bytes, part_count
 
 
+def _payload_digest(rows: list) -> str:
+    canonical = json.dumps(rows, sort_keys=True, separators=(",", ":"), default=str, ensure_ascii=False)
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()[:8]
+
+
 def append_rows(
     app_row: dict,
     table: str,
@@ -736,7 +747,8 @@ def append_rows(
     if decl is None:
         raise TableNotDeclared(table)
     key = tables.validate_idempotency_key(idempotency_key)
-    part_tag = tables.idempotency_part_tag(key) if key else None
+    key_tag = tables.idempotency_part_tag(key) if key else None
+    part_tag = f"{key_tag}p{_payload_digest(rows)}" if key_tag else None
 
     # Cheap, lock-free validation first so an obviously bad request never
     # touches the locks; it is re-run below against the declaration as it is
@@ -774,8 +786,11 @@ def append_rows(
         )
 
         if part_tag is not None:
-            earlier = tables_store.find_part_by_tag(source_dir, view, part_tag)
+            earlier = tables_store.find_keyed_part(source_dir, view, key_tag)
             if earlier is not None:
+                earlier_digest = earlier.stem.rsplit("-", 1)[-1][len(key_tag) + 1 :]
+                if earlier_digest and earlier_digest != part_tag[len(key_tag) + 1 :]:
+                    raise IdempotencyKeyConflict()
                 n = tables_store.part_row_count(earlier)
                 _audit_append(
                     app_row, table, n=n, size=0, via=via, submitted_by=submitted_by, actor_id=actor_id, replayed=True

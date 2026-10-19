@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from src.corporate_memory.scope import MemoryReader
+
 from dataclasses import dataclass
 from typing import Any
 
@@ -58,7 +60,7 @@ def promote_to_memory(
             conn=conn,
         )
     request_memory_checks([proposal_id])
-    return proposals.get(proposal_id) or {}
+    return proposals.get(proposal_id, reader=MemoryReader.organisation()) or {}
 
 
 def promote_to_semantic_model(proposal_id: str, *, actor_id: str, edit: SemanticEdit) -> dict[str, Any]:
@@ -77,7 +79,7 @@ def promote_to_semantic_model(proposal_id: str, *, actor_id: str, edit: Semantic
             supersedes_memory_item_ids=[],
         )
         proposals.add_evidence(
-            created["id"], copied_evidence(proposals.evidence_rows(proposal_id, conn=conn)), conn=conn
+            created["id"], copied_evidence(proposals.evidence_rows(proposal_id, conn=conn, reader=MemoryReader.organisation())), conn=conn
         )
         proposals.mark_decided(
             proposal_id,
@@ -89,4 +91,4 @@ def promote_to_semantic_model(proposal_id: str, *, actor_id: str, edit: Semantic
             directive_findings=list(gap.get("directive_findings") or []),
             conn=conn,
         )
-    return proposals.get(created["id"]) or created
+    return proposals.get(created["id"], reader=MemoryReader.organisation()) or created

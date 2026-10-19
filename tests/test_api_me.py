@@ -87,7 +87,17 @@ def test_body_is_the_spec_shape(client):
         "can_agnes_features",
         "password_auth",
         "data_apps",
+        "can_agent_conversations",
+        "can_agent_topics",
+        "can_chat_channels",
+        "can_agent_panel",
+        "can_notifications",
+        "can_personal_agent",
+        "can_artifacts",
+        "can_wallet",
+        "can_user_memory",
     }
+    assert all(isinstance(value, bool) for value in body["features"].values())
     assert set(body["brand"]) == {"name", "short"}
     assert set(body["instance"]) == {"id", "web_url"}
     assert set(body["journey"]) == {"started", "completed_steps", "total_steps"}

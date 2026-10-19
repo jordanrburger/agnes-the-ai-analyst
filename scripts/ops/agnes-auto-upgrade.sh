@@ -245,6 +245,117 @@ fi
 docker image prune -f >/dev/null 2>&1 || true
 docker builder prune -f --filter until=168h >/dev/null 2>&1 || true
 
+_image_repo() {
+    local ref="${1%@*}"
+    case "${ref##*/}" in
+        *:*) ref="${ref%:*}" ;;
+    esac
+    printf '%s' "$ref"
+}
+
+_normalize_image_ref() {
+    local ref="${1#index.docker.io/}"
+    ref="${ref#docker.io/}"
+    ref="${ref#library/}"
+    case "$ref" in
+        *@*) printf '%s@%s' "$(_image_repo "$ref")" "${ref##*@}" ;;
+        *)
+            case "${ref##*/}" in
+                *:*) printf '%s' "$ref" ;;
+                *) printf '%s:latest' "$ref" ;;
+            esac
+            ;;
+    esac
+}
+
+_local_image_id() {
+    local ref="$1"
+    case "$ref" in
+        *@*)
+            docker image ls --digests --no-trunc --format '{{.Repository}}@{{.Digest}} {{.ID}}' "$(_image_repo "$ref")" \
+              | awk -v r="$ref" '$1 == r {print $2}'
+            ;;
+        *)
+            docker image ls -q --no-trunc "$ref"
+            ;;
+    esac
+}
+
+_env_snapshot_values() {
+    sed -n -E "s/^[[:space:]]*(export[[:space:]]+)?($1)[[:space:]]*=[[:space:]]*//p" \
+      | sed -E -e 's/[[:space:]]+$//' -e 's/^"(.*)"$/\1/' -e "s/^'(.*)'\$/\1/"
+}
+
+_snapshot_app_images() {
+    local snapshot repos tags repo tag
+    snapshot="$(cat)" || return 1
+    repos="$(_env_snapshot_values 'AGNES_IMAGE_REPO' <<< "$snapshot" | sed 's|^$|ghcr.io/keboola/agnes-the-ai-analyst|')" || return 1
+    tags="$(_env_snapshot_values 'AGNES_TAG' <<< "$snapshot" | sed 's|^$|stable|')" || return 1
+    [ -n "$repos" ] || repos="ghcr.io/keboola/agnes-the-ai-analyst"
+    [ -n "$tags" ] || tags="stable"
+    while IFS= read -r repo; do
+        while IFS= read -r tag; do
+            printf '%s:%s\n' "$repo" "$tag"
+        done <<< "$tags"
+    done <<< "$repos"
+}
+
+_mentions_image_ref() {
+    local escaped
+    escaped="$(printf '%s' "$1" | sed 's/[][\.*^$(){}?+|/]/\\&/g')"
+    grep -qE "(^|[^A-Za-z0-9._/:@-])${escaped}([^A-Za-z0-9._-]|$)"
+}
+
+remove_superseded_images() {
+    local env_snapshot active_env configured gc_targets in_use keep_ids protected ref id repo line img_ref img_id
+    local -a configured_refs gc_refs
+    env_snapshot="$(cat /opt/agnes/.env 2>/dev/null)" || return 0
+    active_env="$(grep -v '^[[:space:]]*#' <<< "$env_snapshot" || true)"
+    [ -z "$(_env_snapshot_values 'KAI_SANDBOX_IMAGES' <<< "$active_env" | tr -d '{}[:space:]')" ] || return 0
+    grep -qE '^[[:space:]]*(export[[:space:]]+)?[A-Z0-9_]+_IMAGES?[[:space:]]*:' <<< "$env_snapshot" && return 0
+    configured="$(_env_snapshot_values '[A-Z0-9_]+_IMAGE' <<< "$env_snapshot" \
+      && _snapshot_app_images <<< "$env_snapshot")" || return 0
+    gc_targets="$(_env_snapshot_values 'KAI_AGENT_IMAGE|DISPATCHER_IMAGE' <<< "$env_snapshot")" || return 0
+    mapfile -t configured_refs <<< "$IMAGE"$'\n'"$configured"
+    mapfile -t gc_refs <<< "$IMAGE"$'\n'"$gc_targets"
+    in_use="$(docker ps -a -q | xargs -r docker inspect -f '{{.Image}}')" || return 0
+    keep_ids=""
+    protected=""
+    for ref in "${configured_refs[@]}" "${gc_refs[@]}"; do
+        case "$ref" in *'$'* | *'#'* | *[[:space:]]*) return 0 ;; esac
+    done
+    for ref in "${configured_refs[@]}"; do
+        [ -n "$ref" ] || continue
+        if id="$(docker image inspect -f '{{.Id}}' "$ref" 2>&1)"; then
+            keep_ids+="$id"$'\n'
+        else
+            case "$id" in *"No such image"*) ;; *) return 0 ;; esac
+        fi
+        ref="$(_normalize_image_ref "$ref")"
+        protected+="$ref"$'\n'
+        id="$(_local_image_id "$ref")" || return 0
+        keep_ids+="$id"$'\n'
+    done
+    for ref in "${gc_refs[@]}"; do
+        [ -n "$ref" ] || continue
+        repo="$(_image_repo "$ref")"
+        while IFS= read -r line; do
+            img_ref="${line% *}"
+            img_id="${line##* }"
+            case "$img_ref" in *"<none>"*) continue ;; esac
+            grep -qxF "$img_ref" <<< "$protected" && continue
+            _mentions_image_ref "$img_ref" <<< "$active_env" && continue
+            grep -qxF "$img_id" <<< "$in_use" && continue
+            grep -qxF "$img_id" <<< "$keep_ids" && continue
+            [ "$(docker image inspect -f '{{len .RepoTags}}' "$img_id" 2>/dev/null)" = 1 ] || continue
+            docker image rm "$img_id" >/dev/null 2>&1 \
+              && logger -t agnes-auto-upgrade "removed superseded image $img_ref"
+        done < <(docker image ls --no-trunc --format '{{.Repository}}:{{.Tag}} {{.ID}}' "$repo")
+    done
+}
+
+remove_superseded_images || true
+
 # Refresh the bind-mounted config files (compose overlays + Caddyfile) on
 # every tick. Without this, an image-only change is fine, but a change to
 # the Caddyfile or any compose overlay (e.g. a new bind mount, a route,

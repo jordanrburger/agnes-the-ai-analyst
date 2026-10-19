@@ -41,12 +41,14 @@ function ShareRow({ share, isFrom }: { share: OverviewShare; isFrom: boolean }) 
 }
 
 function tableCell(t: OverviewTable) {
+  const label = t.display_name || t.name
+  const code = label === t.name ? t.bucket : t.id
   return (
     <>
-      <strong>{t.name}</strong>
-      {t.bucket && (
+      <strong>{label}</strong>
+      {code && (
         <div className="apd-bucket">
-          <code>{t.bucket}</code>
+          <code>{code}</code>
         </div>
       )}
       {t.missing && <div className="apd-missing">no longer in the table registry</div>}

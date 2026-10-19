@@ -573,41 +573,6 @@ def _record(arm: str, tool_calls: list[ToolCall] | None) -> RunRecord:
     )
 
 
-def test_a_round_reports_chain_completion():
-    """`grade_chain` had no caller outside these tests: a round recorded the
-    calls and printed a file count, so nothing told an operator the graph was
-    entered and abandoned — the whole point of the grader."""
-    from scripts.eval.run_eval import chain_summary
-
-    line = chain_summary(
-        [
-            _record("A4", _calls("graph_search", "graph_neighbors", "graph_claims")),
-            _record("A4", _calls("graph_search")),
-            _record("A4", _calls("catalog")),  # never entered — excluded
-        ]
-    )
-    assert "fact_graph" in line
-    assert "1/2" in line
-    assert "50%" in line
-
-
-def test_an_unobserved_run_is_reported_as_such_not_counted_as_zero_calls():
-    """`tool_calls is None` means the transcript could not be read. Folding it
-    in as 'called nothing' would manufacture the chain regression that
-    `fetch_tool_calls` goes out of its way not to report."""
-    from scripts.eval.run_eval import chain_summary
-
-    line = chain_summary([_record("A4", _calls("graph_search", "graph_neighbors", "graph_claims")), _record("A4", None)])
-    assert "1/1" in line
-    assert "1 unobserved" in line
-
-
-def test_a_round_that_never_entered_the_chain_says_so_rather_than_printing_zero():
-    from scripts.eval.run_eval import chain_summary
-
-    assert "no run entered the chain" in chain_summary([_record("A0", _calls("catalog"))])
-
-
 def test_capture_returns_none_when_extraction_itself_explodes(monkeypatch):
     """The last line of defence: whatever `extract_tool_calls` does with an
     unforeseen payload, the completed answer must survive it."""

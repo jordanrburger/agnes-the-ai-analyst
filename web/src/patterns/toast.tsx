@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react'
+import { useEffect, type ReactNode } from 'react'
 import { toast as designToast, Toaster } from '@keboola/design'
 
 export type ToastKind = 'success' | 'warning' | 'error' | 'info' | ''
@@ -26,8 +26,16 @@ export interface Toast {
   info: KindToast
 }
 
+const shownErrors = new Set<string | number>()
+
+function dismissShownErrors(): void {
+  shownErrors.forEach((id) => designToast.dismiss(id))
+  shownErrors.clear()
+}
+
 function show(text: string, kind: ToastKind = '', options: ToastOptions = {}): Dismiss {
   const { action, timeout, id, description } = options
+  if (kind === 'success' || kind === 'error') dismissShownErrors()
   const shown = designToast({
     title: text,
     variant: kind || 'default',
@@ -36,7 +44,9 @@ function show(text: string, kind: ToastKind = '', options: ToastOptions = {}): D
     ...(timeout !== undefined ? { duration: timeout } : {}),
     ...(action ? { action: { label: action.label, onClick: () => action.onClick() } } : {}),
   })
+  if (kind === 'error') shownErrors.add(shown)
   return () => {
+    shownErrors.delete(shown)
     designToast.dismiss(shown)
   }
 }
@@ -48,6 +58,37 @@ export const toast: Toast = Object.assign(show, {
   info: (text: string, options?: ToastOptions) => show(text, 'info', options),
 })
 
+const FLASH_KEY = 'agnes.flash.toast'
+const FLASH_KINDS: readonly ToastKind[] = ['success', 'warning', 'error', 'info']
+
+export function flashToast(text: string, kind: ToastKind = 'success'): void {
+  try {
+    sessionStorage.setItem(FLASH_KEY, JSON.stringify({ kind, msg: text }))
+  } catch {
+    return
+  }
+}
+
+function takeFlash(): { text: string; kind: ToastKind } | null {
+  try {
+    const raw = sessionStorage.getItem(FLASH_KEY)
+    if (!raw) return null
+    sessionStorage.removeItem(FLASH_KEY)
+    const parsed: unknown = JSON.parse(raw)
+    if (!parsed || typeof parsed !== 'object') return null
+    const { kind, msg } = parsed as { kind?: unknown; msg?: unknown }
+    if (typeof msg !== 'string' || !msg) return null
+    const known = FLASH_KINDS.find((k) => k === kind)
+    return { text: msg, kind: known ?? '' }
+  } catch {
+    return null
+  }
+}
+
 export function ToastHost() {
+  useEffect(() => {
+    const flash = takeFlash()
+    if (flash) show(flash.text, flash.kind)
+  }, [])
   return <Toaster />
 }

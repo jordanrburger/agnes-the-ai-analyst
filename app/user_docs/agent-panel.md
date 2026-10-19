@@ -1,0 +1,18 @@
+---
+title: The agent panel
+summary: A side panel that shows one agent, what it can reach and who owns it, opened from the agent's name in a conversation or from its card in Agents.
+section: Building with Agnes
+order: 13
+requires: agent_panel
+---
+
+## Opening the agent panel
+
+Choose the **Agent panel** icon next to the agent's name in the conversation header (the name itself works too), or the conversation menu item **Agent panel**, to open the agent panel beside the conversation. You can also open it without a conversation, from the menu of an agent's card in [Agents](/agents). Its **About** tab shows what the agent does, who owns it and what it can reach. What you see depends on your relation to the agent:
+
+- If it is your agent, the panel header has a **Settings** button that opens the agent builder, and the **About** tab names the team channels you belong to with it; any other channels are only counted. For your artifact agent the button reads **Agent settings** and opens its settings page. Nobody an agent is shared with sees the button.
+- If it is your agent, a **Schedules** tab lists the agent's schedules with their cadence and next run. Each schedule shows its last run with its outcome and a **View result** link to the conversation the run produced. Switch a schedule on or off and choose **Run now** there: the row then shows the run as queued, running and finished, and its result is in the run's own conversation, not in your main chat; adding or editing a schedule stays in the agent builder and `agnes agent schedule`. Nobody an agent is shared with sees its schedules.
+- Where standing instructions are turned on, an **Instructions** tab holds your own instructions for this agent: add, edit and remove them, undo a change, and, for the agent's owner, share one with everyone who uses the agent or stop sharing it. A shared instruction shows when its shared wording is older than yours. They are not used in team channels.
+- If the agent was shared with you, you see its details and what it can reach, and nothing of the owner's schedules, notes or other people's activity.
+- If you only know the agent from a team channel, there is no panel: being in the channel does not give you the agent itself.
+- An admin sees what admins can already inspect, and nothing more.

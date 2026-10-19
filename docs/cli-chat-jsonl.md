@@ -37,7 +37,9 @@ new `agnes chat <slug> --jsonl`. Every client must support that path.
 ## Command surface
 
 ```text
-agnes chat <slug> --jsonl [--protocol N]        new session with agent <slug>, machine mode
+agnes chat <slug> --jsonl [--protocol N] [--new]   machine mode: the main conversation with agent <slug> where agent
+                                                  conversations are on (`SESSION.resumed` is true, `delete` answers
+                                                  `409 main_conversation`), else a new session; `--new` always opens a new one
 agnes chat --agent <slug> --jsonl               same, unambiguous when <slug> collides with a subcommand
 agnes chat --session <id> --jsonl               resume an existing session, machine mode
 agnes chat --session <id>                       resume in the human REPL
@@ -107,7 +109,7 @@ new protocol major is cut only for a breaking change.
 |---|---|---|
 | `stdin_line_bytes` | 1 MiB | measured on the line's **payload**, excluding its `\n` or `\r\n` terminator; over it: `bad_request reason=line_too_long` and the rest of the line is discarded |
 | `op_id_bytes` | 128 | `bad_request reason=op_id_too_long` (uncorrelated, `op_id: null`); the id is not remembered |
-| `history_messages` | 200 | most recent kept, `history_truncated: true` |
+| `history_messages` | 200 | most recent kept, `history_truncated: true`; also the largest `limit` a paged `history` accepts |
 | `message_content_bytes` | 256 KiB | per history message, `content` cut, `content_truncated: true` on that message |
 | `event_payload_bytes` | 4 MiB | a single SSE payload above this is not emitted; replaced by `EVENT{event:{type:"<original type>", truncated:true, bytes:N}}` and counted in `TURN_END.dropped_records` |
 
@@ -140,7 +142,9 @@ Responses to different commands may arrive in any order; only records of one
    out entirely.
 2. Then exactly one of:
    - `SESSION` (`session_id`, `agent_id`, `agent_slug`, `state`, `resumed`,
-     `messages`, `history_truncated`) on success.
+     `messages`, `history_truncated`, and when known `agent_post_seq` and
+     `before` — see [History watermark and paging](#history-watermark-and-paging))
+     on success.
    - `FATAL code=startup_failed|protocol_unsupported` followed by `CLI_EXIT
      reason=fatal`. `session_id` is set when the POST created a session but
      the following GET failed, so the client can resume it later instead of
@@ -176,7 +180,7 @@ Responses to different commands may arrive in any order; only records of one
 | `send` | `input` (non-empty str), `interactive` (bool, default `false`) | one turn: `POST /sessions/{id}/messages`, streamed |
 | `cancel` | `target_op_id` (str, the `send` to cancel) | see [Cancel](#cancel) |
 | `upload` | `path` (str), `kind` (`data`\|`image`\|`document`, default `data`), `as_table` (str, optional) | `POST /api/chat/uploads` |
-| `history` | none | `GET /sessions/{id}` |
+| `history` | `before`? (string), `limit`? (int 1–200) | `GET /sessions/{id}`; with either field, one page read backward — see [History watermark and paging](#history-watermark-and-paging) |
 | `approve` | `request_id` (str), `decision` (`allow`\|`allow_session`\|`deny`) | answer a pending approval card: `POST /sessions/{id}/approvals/{request_id}` |
 | `answer` | `request_id` (str), exactly one of `answers` (non-empty object) or `dismissed: true` | answer or dismiss a pending question card: `POST /sessions/{id}/questions/{request_id}` |
 | `artifacts` | `cursor`? (string), `limit`? (int 1–200) | `GET /sessions/{id}/artifacts` |
@@ -289,7 +293,7 @@ command, not a failed HTTP call.
 | type | Fields beyond `op_id` | When |
 |---|---|---|
 | `HELLO` | `protocol`, `cli_version`, `capabilities`, `limits` | first line |
-| `SESSION` | `session_id`, `agent_id`, `agent_slug`, `state`, `resumed`, `messages`, `history_truncated` | second line on success |
+| `SESSION` | `session_id`, `agent_id`, `agent_slug`, `state`, `resumed`, `messages`, `history_truncated`, `agent_post_seq`?, `before`? | second line on success |
 | `EVENT` | `sse_id` (str or null), `event` (the server's AG-UI object, verbatim) | one per SSE record of an admitted `send` |
 | `TURN_END` | `outcome`, `request_state`, `remote_state`, `stream_complete`, `dropped_records`, `error` (object or null) | exactly once per admitted `send`, always its last record |
 | `OP_RESULT` | `op`, `ok: true`, `result` (object) | `cancel`, `upload`, `history`, `approve`, `answer`, `artifacts`, `delete` success |
@@ -306,7 +310,9 @@ previous record's value.
 `OP_RESULT.result` schemas:
 
 - `history`: `{state, agent_id, messages:[…], history_truncated}` (same item
-  shape and caps as `SESSION`).
+  shape and caps as `SESSION`), plus `agent_post_seq` when the snapshot includes the newest message and the server reports
+  it, plus `has_more` (bool) and `before` (string or null) when the op asked
+  for a page.
 - `upload`: the server's JSON body verbatim.
 - `cancel`: `{request_sent: bool, applied: bool|null}` (`applied` is `null`
   when the CLI cannot tell — see Cancel).
@@ -485,6 +491,37 @@ trigger won is authoritative regardless, and a client must not wait on the
 | `sigint` | 130 |
 | `sigterm` | 143 |
 | `fatal` | 1 for `FATAL.code` in `startup_failed`, `broken_pipe`, `internal`; 2 for `FATAL.code` in `protocol_unsupported`, `version_floor`, `redirect_hard_stop` |
+
+## History watermark and paging
+
+`agent_post_seq` is the agent-post counter of the conversation or topic as
+the server read it before it read the messages, so it never covers a post
+that is not in the record. To mark what the user saw as read, send that
+value: `agnes chat conversation read <agent> --seq N` for a main
+conversation, `agnes chat topic read <topic-id> --seq N` for a topic.
+Acknowledging the main conversation never clears a topic. A post can arrive
+between the counter and the messages; it then shows in `messages` while the
+counter still predates it, and it stays unread until a later snapshot is
+acknowledged. The field is present only when the record includes the
+newest message of the conversation: the most recent page, or a whole history
+the server did not cut. An older page (`history` with `before`) and a history
+cut at the server's row limit carry none, because acknowledging the latest
+counter there could mark a post the record does not hold. It is also absent
+from an older server, and `0` for a session that is not an agent conversation.
+
+A long conversation is read backward one page at a time. A `SESSION` that
+opened an agent's main conversation carries its most recent messages and,
+when older ones exist, `before`: send it back as `before` on a `history` op
+to get the page just older. A `history` op with `before` or `limit` reads
+one page of up to `limit` messages (default and maximum 200), oldest first
+within the page, and answers `has_more` and the next `before`; `before:
+null` means the start of the conversation was reached. Without either field
+`history` keeps its original behavior: the whole history, the most recent
+200 messages kept, `history_truncated: true` when older ones were cut.
+Paging needs the Postgres app-state backend; on the frozen DuckDB backend a
+paged `history` ends in `CLI_ERROR code=http_error status=501`. A CLI that
+predates paging ignores the two fields and answers the whole history with
+no `has_more`, which is how a client can tell.
 
 ## Resume
 

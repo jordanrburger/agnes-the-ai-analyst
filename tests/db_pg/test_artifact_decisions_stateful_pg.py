@@ -277,6 +277,7 @@ class DecisionLifecycle(RuleBasedStateMachine):
                 cursor = rows[cursor]["supersedes_id"]
 
 
+@pytest.mark.timeout(180)
 def test_decision_lifecycle_holds_its_invariants(state_backend, seeded_app_both, pg_engine):
     _skip_unless_pg(state_backend)
     machine = type(

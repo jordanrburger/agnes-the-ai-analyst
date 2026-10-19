@@ -24,6 +24,7 @@ class ChatRow(BaseModel):
     id: str
     title: str
     href: str
+    agent_id: str | None = None
     agent_label: str
     agent_key: str
     agent_initials: str
@@ -78,7 +79,7 @@ def build_chat_rows(app: Any, user: dict) -> list[dict]:
 
     email = user.get("email") or ""
     try:
-        own = repo.list_sessions(email, include_archived=True)
+        own = repo.list_sessions(email, include_archived=True, hide_agent_threads=("topic",))
     except Exception:
         logger.exception("/chats: listing own sessions failed")
         own = []
@@ -102,6 +103,11 @@ def build_chat_rows(app: Any, user: dict) -> list[dict]:
     if hidden:
         own = [s for s in own if s.agent_id not in hidden]
         shared_with_me = [s for s in shared_with_me if s.agent_id not in hidden]
+    from app.chat.agent_conversations import conversations_enabled, is_main_conversation, is_topic
+
+    own = [s for s in own if not is_topic(s)]
+    if conversations_enabled():
+        own = [s for s in own if not is_main_conversation(s)]
     own = [s for s in own if not session_audience.hidden_under_view_as(s, user)]
     shared_with_me = [s for s in shared_with_me if not session_audience.hidden_under_view_as(s, user)]
 
@@ -121,7 +127,11 @@ def build_chat_rows(app: Any, user: dict) -> list[dict]:
         pinned = owned and s.pinned_at is not None and not archived
         shared = bool(s.is_co_session) or not owned
         status = ["all", "archived" if archived else "active"]
+        if s.agent_id and s.agent_id not in agent_display:
+            continue
         agent_label, agent_initials, agent_kind = _agent_identity(agent_display.get(s.agent_id or ""), brand_short)
+        if agent_kind != "default":
+            continue
         updated = s.last_message_at or s.started_at
         title = (s.title or "").strip() or "Untitled chat"
         surface_label = SURFACE_LABELS.get(s.surface.value, "Web")
@@ -130,6 +140,7 @@ def build_chat_rows(app: Any, user: dict) -> list[dict]:
                 "id": s.id,
                 "title": title,
                 "href": f"/chat?session={quote(s.id, safe='')}",
+                "agent_id": s.agent_id if agent_kind in ("named", "gone") else None,
                 "agent_label": agent_label,
                 "agent_key": agent_label.lower(),
                 "agent_initials": agent_initials,
