@@ -228,13 +228,19 @@ def _agents_builder_redirect(request: Request, _user: dict[str, Any] | None) -> 
     return None
 
 
+_CONNECT_RESULT_PARAMS: Final = ("connected", "connect_error", "retry")
+
+
 def _connections_when_named(request: Request) -> str | None:
-    if request.query_params.get("view") != "connections":
+    query = request.query_params
+    if query.get("view") != "connections":
         return None
-    selected = request.query_params.get("sel") or ""
-    if not selected.startswith("mcp_source:"):
-        return "/me/connections"
-    return "/me/connections?" + urlencode({"source": selected.removeprefix("mcp_source:")})
+    params: dict[str, str] = {}
+    selected = query.get("sel") or ""
+    if selected.startswith("mcp_source:"):
+        params["source"] = selected.removeprefix("mcp_source:")
+    params.update({key: query[key] for key in _CONNECT_RESULT_PARAMS if query.get(key)})
+    return "/me/connections" + (f"?{urlencode(params)}" if params else "")
 
 
 def _library_named_redirect(request: Request, _user: dict[str, Any] | None) -> str | None:

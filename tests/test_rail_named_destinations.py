@@ -203,6 +203,9 @@ class TestRedirectsOn:
             "/library?scope=available": "/marketplace",
             "/library?view=connections&sel=mcp_source%3Alinear": "/me/connections?source=linear",
             "/library?view=connections": "/me/connections",
+            "/library?view=connections&sel=mcp_source%3Alinear&connect_error=as_denied&retry=linear": (
+                "/me/connections?source=linear&connect_error=as_denied&retry=linear"
+            ),
         }
         for src, dest in cases.items():
             r = _get(seeded_app, src, follow_redirects=False)
