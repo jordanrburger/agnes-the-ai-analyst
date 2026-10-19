@@ -1033,7 +1033,7 @@ _Avoid_: Desktop client, Mac client, Agnes Desktop (as the user-facing name), in
 
 **Light version** (of the macOS app):
 The macOS app download without its own copy of the `agnes` command-line tool, for a Mac where that tool is already installed; it uses the installed one. One download for Apple Silicon and Intel.
-_Avoid_: Lite, slim app, thin client, light edition
+_Avoid_: Slim app, thin client, light edition (`lite` stays only as the `--lite` flag and the API variant id)
 
 ## Background Jobs
 
