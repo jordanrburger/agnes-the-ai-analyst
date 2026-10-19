@@ -36,6 +36,7 @@ def _pinned_stack_url() -> str:
 
 
 _SETUP_TOKEN_ENV = "KEBOOLA_STORAGE_TOKEN"
+_STACK_BOUND_KEYS = ("project_id", "project_name")
 
 
 def _create_default_keboola(repo, stack_url: str) -> None:
@@ -64,7 +65,8 @@ def point_setup_keboola_connection(stack_url: str) -> None:
     for row in rows:
         same_stack = str(row["config"].get("stack_url", "")).rstrip("/") == stack_url.rstrip("/")
         if row.get("token_env") == _SETUP_TOKEN_ENV and not same_stack:
-            repo.update(row["id"], config=validate_connection_config("keboola", {"stack_url": stack_url}))
+            kept = {k: v for k, v in row["config"].items() if k not in _STACK_BOUND_KEYS}
+            repo.update(row["id"], config=validate_connection_config("keboola", {**kept, "stack_url": stack_url}))
 
 
 def seed_default_connections() -> None:

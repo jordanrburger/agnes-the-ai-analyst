@@ -186,7 +186,13 @@ class TestAdminConfigure:
 
         with patch.dict("os.environ"):
             assert configure("https://connection.example.com") == ["https://connection.example.com"]
+            repo = source_connections_repo()
+            row = repo.list(source_type="keboola")[0]
+            repo.update(row["id"], config={**row["config"], "project_id": 7, "workspace_schema": "WS_1"})
             assert configure("https://connection.eu.example.com") == ["https://connection.eu.example.com"]
+        config = source_connections_repo().list(source_type="keboola")[0]["config"]
+        assert "project_id" not in config
+        assert config.get("workspace_schema") == "WS_1"
 
 
 class TestAdminConfigureSSRF:
