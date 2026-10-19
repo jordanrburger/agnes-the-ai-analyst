@@ -237,6 +237,7 @@ function MyConnectionsRoute() {
         holdFocus: Boolean(search.source),
         content: selected ? (
           <ToolPanel
+            key={selected.key}
             item={selected}
             brand={brand}
             isAdmin={list.data?.is_admin ?? false}

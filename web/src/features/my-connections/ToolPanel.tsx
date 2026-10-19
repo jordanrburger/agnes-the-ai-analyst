@@ -37,12 +37,10 @@ export function TryInChat({ question }: { question: string }) {
   )
 }
 
-function CanDo({ source, brand }: { source: ConnectionSource; brand: string }) {
-  const access = accessText(source.access_level ?? null)
-  if (!access) return null
+function Capabilities({ source }: { source: ConnectionSource }) {
   const lines = source.can_do ?? []
   return (
-    <SidePanelSection title={`What ${brand} can do`} description={access}>
+    <>
       {lines.length > 0 && (
         <ul className="tw:list-disc tw:pl-5 tw:text-sm">
           {lines.map((line) => (
@@ -53,6 +51,16 @@ function CanDo({ source, brand }: { source: ConnectionSource; brand: string }) {
       {source.access_level === 'view' && source.cannot_do && (
         <p className="tw:text-sm tw:text-muted-foreground">{source.cannot_do}</p>
       )}
+    </>
+  )
+}
+
+function CanDo({ source, brand }: { source: ConnectionSource; brand: string }) {
+  const access = accessText(source.access_level ?? null)
+  if (!access) return null
+  return (
+    <SidePanelSection title={`What ${brand} can do`} description={access}>
+      <Capabilities source={source} />
     </SidePanelSection>
   )
 }
@@ -73,7 +81,7 @@ function MemberSignIn({ source }: { source: ConnectionSource }) {
 function SignIn({ source, ...rest }: SignInProps) {
   return (
     <div id={`source-${source.id}`} className="tw:flex tw:flex-col tw:gap-2">
-      <ConnectionSignIn source={source} {...rest} />
+      <ConnectionSignIn key={source.id} source={source} {...rest} />
       {source.auth_kind === 'secret' && source.can_act && (
         <p className="tw:text-xs tw:text-muted-foreground">
           Your token is encrypted and used only for your own requests. Admins cannot see it.
@@ -89,7 +97,7 @@ function SourceSections({ item, ...rest }: Omit<ToolPanelProps, 'focusSource'>) 
   const anyStored = item.members.some((m) => m.stored)
   return (
     <>
-      <CanDo source={described} brand={rest.brand} />
+      {item.kind !== 'family' && <CanDo source={described} brand={rest.brand} />}
       {described.example_question && (
         <SidePanelSection title="Try asking">
           <p className="tw:text-sm">“{described.example_question}”</p>
@@ -103,9 +111,11 @@ function SourceSections({ item, ...rest }: Omit<ToolPanelProps, 'focusSource'>) 
           <SidePanelSection
             key={member.id}
             title={member.family_label || sourceName(member)}
+            description={accessText(member.access_level ?? null) ?? undefined}
             end={<MemberSignIn source={member} />}
           >
-            <SignIn source={member} {...rest} />
+            <Capabilities source={member} />
+            <SignIn key={member.id} source={member} {...rest} />
           </SidePanelSection>
         ))
       ) : (
@@ -120,6 +130,18 @@ function SourceSections({ item, ...rest }: Omit<ToolPanelProps, 'focusSource'>) 
   )
 }
 
+const NO_ACCESS = 'No actions enabled yet'
+
+function accessFact(item: ToolItem): string {
+  if (item.kind !== 'family') return accessText(item.access) ?? NO_ACCESS
+  return item.members
+    .map(
+      (m) =>
+        `${m.family_label || sourceName(m)}: ${accessText(m.access_level ?? null) ?? NO_ACCESS}`,
+    )
+    .join(', ')
+}
+
 function technicalFacts(item: ToolItem): Fact[] {
   if (item.kind === 'credential') return [{ label: 'Sign-in method', value: 'Google account' }]
   const first = item.members[0]
@@ -130,7 +152,7 @@ function technicalFacts(item: ToolItem): Fact[] {
       value: first.auth_kind === 'oauth' ? 'Your own account (OAuth)' : 'Token',
     },
     { label: 'Internal name', value: item.members.map((m) => m.name).join(', ') },
-    { label: 'Access', value: accessText(item.access) ?? 'No actions enabled yet' },
+    { label: 'Access', value: accessFact(item) },
   ]
 }
 

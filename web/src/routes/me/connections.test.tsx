@@ -1,6 +1,6 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { createMemoryHistory, RouterProvider } from '@tanstack/react-router'
-import { render, screen, waitFor, within } from '@testing-library/react'
+import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createApiClient } from '../../api/client'
@@ -19,6 +19,7 @@ const LIST = '/api/me/connections'
 type Handler = (req: Request) => Response | Promise<Response>
 
 const handlers = new Map<string, Handler>()
+const mounted: { router?: ReturnType<typeof createAppRouter> } = {}
 const calls: { method: string; path: string; search: string; body: unknown }[] = []
 
 function json(body: unknown, status = 200) {
@@ -137,6 +138,7 @@ function mount({
     routes: [{ path: PAGE, spa: true }],
   }
   const router = createAppRouter(bootstrap, api, createMemoryHistory({ initialEntries: [entry] }))
+  mounted.router = router
   render(
     <QueryClientProvider client={queryClient}>
       <RouterProvider router={router} />
@@ -270,6 +272,20 @@ describe('/me/connections', () => {
     )
     await userEvent.type(screen.getByRole('searchbox'), 'jira')
     await waitFor(() => expect(document.getElementById('not-offered')).toBeNull())
+  })
+
+  it('clears a typed token when the panel switches to another connection', async () => {
+    mount({
+      entry: `${PAGE}?tool=${encodeURIComponent('source:alpha')}`,
+      sources: [source('alpha'), source('beta')],
+    })
+    const alpha = await card('alpha')
+    await userEvent.type(alpha.getByPlaceholderText('Paste your token'), 'tok-alpha')
+    await act(() => mounted.router?.navigate({ to: PAGE, search: { tool: 'source:beta' } }))
+    const beta = await card('beta')
+    expect(beta.getByPlaceholderText('Paste your token')).toHaveValue('')
+    await userEvent.click(beta.getByRole('button', { name: 'Connect' }))
+    expect(calls.some((c) => c.method === 'PUT')).toBe(false)
   })
 
   it('asks for a token before saving, then saves and refreshes', async () => {
