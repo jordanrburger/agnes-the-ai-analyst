@@ -1436,7 +1436,7 @@
         const saved = [];
         const pwPublic = pwOnBox && currentReach() === "public";
         const pwNew = pwInput ? pwInput.value : "";
-        if (pwPublic && pwOnBox.checked && !initial.passwordOn && !pwNew) {
+        if (pwPublic && pwOnBox.checked && (pwNew ? !pwNew.trim() : !initial.passwordOn)) {
           showErr(errEl, "Enter a password, or untick Require a password.");
           if (pwInput) pwInput.focus();
           return;
@@ -1455,6 +1455,9 @@
             const res = await patchJSON(base, rules);
             if (!res.ok) { fail("the comment settings", await refusal(res, "Request failed")); return; }
             saved.push("the comment settings");
+            if ("comments_open" in rules) initial.commentsOpen = rules.comments_open;
+            if ("comments_visible" in rules) initial.commentsVisible = rules.comments_visible;
+            if ("form_responses" in rules) initial.formResponses = rules.form_responses;
           }
           if (editGroups && (groupsDirty || peopleDirty)) {
             // One PUT carrying only the sides that actually changed, so the
@@ -1470,27 +1473,41 @@
               return;
             }
             saved.push(groupsDirty && peopleDirty ? "the groups and people" : groupsDirty ? "the groups" : "the people");
+            groupsDirty = false;
+            peopleDirty = false;
           }
           const reach = currentReach();
+          let pwToSet = pwPublic && pwOnBox.checked && pwNew ? pwNew : null;
           if (editGroups && reach !== initial.reach) {
             if (reach !== "public") {
               const aud = await patchJSON(base, { instance_audience: reach === "everyone" ? "everyone" : "shared" });
               if (!aud.ok) { fail("who can open the link", await refusal(aud, "Request failed")); return; }
             }
             if (reach === "public" || initial.reach === "public") {
-              const vis = await putJSON(base + "/visibility", { visibility: reach === "public" ? "public" : "instance" });
-              if (!vis.ok) { fail("who can open the link", await refusal(vis, "Request failed")); return; }
+              const visBody = { visibility: reach === "public" ? "public" : "instance" };
+              if (pwToSet !== null) visBody.password = pwToSet;
+              const vis = await putJSON(base + "/visibility", visBody);
+              if (!vis.ok) { fail(pwToSet !== null ? "the link and its password" : "who can open the link", await refusal(vis, "Request failed")); return; }
+              if (pwToSet !== null) {
+                pwToSet = null;
+                pwInput.value = "";
+                initial.passwordOn = true;
+                saved.push("the password");
+              }
             }
+            initial.reach = reach;
             saved.push("the link");
           }
-          if (pwPublic && pwOnBox.checked && pwNew) {
-            const pw = await putJSON(base + "/password", { password: pwNew });
+          if (pwToSet !== null) {
+            const pw = await putJSON(base + "/password", { password: pwToSet });
             if (!pw.ok) { fail("the password", await refusal(pw, "Request failed")); return; }
             pwInput.value = "";
+            initial.passwordOn = true;
             saved.push("the password");
-          } else if (pwPublic && !pwOnBox.checked && initial.passwordOn) {
+          } else if (pwOnBox && !pwOnBox.checked && initial.passwordOn) {
             const pw = await del(base + "/password");
             if (!pw.ok) { fail("the password", await refusal(pw, "Request failed")); return; }
+            initial.passwordOn = false;
             saved.push("the password");
           }
           toast("success", saved.length ? "Access saved" : "Nothing to save");
