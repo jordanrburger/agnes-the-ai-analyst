@@ -16,6 +16,7 @@ import {
   nextStep,
   proposalChange,
   SharedWithCell,
+  SIGNAL_LABELS,
   STATUS_LABELS,
   statusColor,
   WAITING_STATUSES,
@@ -56,7 +57,9 @@ export function proposalHeader(proposal: Proposal, handlers: ProposalHandlers): 
     subtitle: proposalChange(proposal, true),
     back: gap
       ? { href: SOURCE_GAPS_PATH, label: 'Source gaps' }
-      : { href: IMPROVEMENT_PATH, label: 'Review' },
+      : proposal.evidence_withheld
+        ? { href: '/metric-catalog', label: 'Metrics' }
+        : { href: IMPROVEMENT_PATH, label: 'Review' },
     status: { label: label(STATUS_LABELS, proposal.status), color: statusColor(proposal.status) },
     facts: [
       { label: 'Why', value: whyText(proposal) },
@@ -186,15 +189,47 @@ export function proposalSections(
   const sections: (DetailSection | null)[] = [
     statementSection(proposal, ctx.current),
     semanticSection(proposal),
-    {
-      id: 'evidence',
-      title: 'Evidence',
-      meta: `${proposal.evidence.length} row${proposal.evidence.length === 1 ? '' : 's'}`,
-      body: <EvidenceTable rows={proposal.evidence} empty="No evidence recorded." />,
-    },
+    evidenceSection(proposal),
     checksSection(proposal, ctx.client),
   ]
   return sections.filter((s): s is DetailSection => s !== null)
+}
+
+function evidenceSection(proposal: Proposal): DetailSection {
+  const summary = proposal.evidence_summary
+  if (proposal.evidence_withheld && summary) {
+    const signals = Object.entries(summary.signal_kinds)
+      .map(([kind, count]) => `${label(SIGNAL_LABELS, kind)} ${count}`)
+      .join(', ')
+    return {
+      id: 'evidence',
+      title: 'Evidence',
+      meta: `${summary.conversations} conversation${summary.conversations === 1 ? '' : 's'}`,
+      body: (
+        <>
+          <Note tone="neutral">
+            The evidence quotes other people's conversations, so you see a summary of it. Admins see
+            the conversations.
+          </Note>
+          <FactList
+            facts={[
+              { label: 'Conversations', value: summary.conversations },
+              { label: 'People', value: summary.people },
+              { label: 'First', value: <Timestamp value={summary.first_at ?? null} /> },
+              { label: 'Latest', value: <Timestamp value={summary.last_at ?? null} /> },
+              { label: 'Signals', value: signals || '—' },
+            ]}
+          />
+        </>
+      ),
+    }
+  }
+  return {
+    id: 'evidence',
+    title: 'Evidence',
+    meta: `${proposal.evidence.length} row${proposal.evidence.length === 1 ? '' : 's'}`,
+    body: <EvidenceTable rows={proposal.evidence} empty="No evidence recorded." />,
+  }
 }
 
 export function proposalAside(proposal: Proposal, domains: Domain[]): DetailSection[] {

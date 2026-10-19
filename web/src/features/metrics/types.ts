@@ -6,6 +6,7 @@ export type MetricRow = components['schemas']['MetricCatalogRow']
 export type ApprovalPreview = components['schemas']['ApprovalPreview']
 export type ApprovalFinding = components['schemas']['ApprovalFinding']
 export type Capabilities = components['schemas']['ApprovalCapabilities']
+export type MetricWaiting = components['schemas']['MetricWaitingOut']
 
 export type ContractFields = {
   time_column: string
