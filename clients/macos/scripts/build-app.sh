@@ -34,7 +34,7 @@ if (( with_cli_runtime )) && [[ -z "$build_id" && -z "$runtime_from" ]]; then
   echo "error: --build-id is required to bundle the CLI runtime; pass --no-cli-runtime for a fast build without it" >&2
   exit 2
 fi
-if [[ -z "$bundle_dir" || "$bundle_dir" != */Agnes.app ]]; then
+if [[ -z "$bundle_dir" || "${bundle_dir:t}" != "Agnes.app" ]]; then
   echo "error: --bundle-dir must name a folder called Agnes.app" >&2
   exit 2
 fi
