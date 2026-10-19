@@ -1,5 +1,15 @@
-import { Fragment, type MouseEvent, type ReactNode, type RefObject } from 'react'
-import { Avatar, Button } from '@keboola/design'
+import {
+  Fragment,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type MouseEvent,
+  type ReactNode,
+  type RefObject,
+} from 'react'
+import { Avatar, Button, ButtonInline, HoverCard, Popover } from '@keboola/design'
 import { AppLink, DebouncedSearchInput, KindTile, type QuietRowActions } from '../../patterns'
 import { ResourceChip, type ResourceKind } from '../../patterns/ResourceChip'
 import { agentsState } from './AgentsUseIt'
@@ -12,10 +22,12 @@ import {
   type ColumnContext,
 } from './columns'
 import { displayName, isOrganizationOwner } from './display'
+import { LibraryOrbit, orbitItems, prefersReducedMotion } from './LibraryOrbit'
 import { tabOfSection } from './state'
 import { isChild, isFolder, IN_STACK, type Entry, type ViewId } from './types'
 
 const PICKS = 3
+const CARD_NAMES = 5
 
 export interface LibraryHomeProps {
   entries: readonly Entry[]
@@ -78,7 +90,8 @@ const CHIP_KIND: Partial<Record<LedgerColumn['view'], ResourceKind>> = {
 export function ledger(entries: readonly Entry[]): LedgerColumn[] {
   const top = entries.filter((e) => !isChild(e))
   const inView = (view: ViewId) => top.filter((e) => tabOfSection(e.section.key) === view)
-  const names = (rows: Entry[]) => rows.slice(0, 3).map((e) => ({ name: displayName(e), entry: e }))
+  const names = (rows: Entry[]) =>
+    rows.slice(0, CARD_NAMES).map((e) => ({ name: displayName(e), entry: e }))
   const skills = inView('skills').filter(
     (e) => e.page.stack_state === IN_STACK && e.page.requirement !== 'required',
   )
@@ -120,7 +133,7 @@ export function ledger(entries: readonly Entry[]): LedgerColumn[] {
       lead: 'work in',
       link: `${plural(ready.length, 'tool', 'tools')}`,
       items: [...ready, ...connections.filter((e) => !ready.includes(e))]
-        .slice(0, 3)
+        .slice(0, CARD_NAMES)
         .map((e) => ({ name: displayName(e), ready: ready.includes(e), entry: e })),
     },
     {
@@ -194,15 +207,19 @@ function SectionHead({
   title,
   hint,
   action,
+  headingRef,
 }: {
   title: string
   hint?: string
   action?: ReactNode
+  headingRef?: RefObject<HTMLHeadingElement | null>
 }) {
   return (
     <div className="library-home__head">
       <div>
-        <h2>{title}</h2>
+        <h2 ref={headingRef} tabIndex={headingRef ? -1 : undefined}>
+          {title}
+        </h2>
         {hint && <p>{hint}</p>}
       </div>
       {action}
@@ -230,6 +247,230 @@ function authorOf(entry: Entry): string | null {
   return owner
 }
 
+function SummaryCard({
+  column: c,
+  look,
+  onOpenEntry,
+  go,
+}: {
+  column: LedgerColumn
+  look: { kind: ReturnType<typeof glyphOf>; tone: string | undefined } | null
+  onOpenEntry: (entry: Entry) => (event: MouseEvent) => void
+  go: (view: ViewId) => (event: MouseEvent) => void
+}) {
+  const total = c.of ?? c.count
+  return (
+    <div className="library-home__card-body">
+      <div className="library-home__card-head">
+        {look ? <KindTile kind={look.kind} tone={look.tone} size={32} /> : null}
+        <span>
+          <span className="library-home__card-number">
+            {c.count}
+            {c.of !== undefined && c.of !== c.count ? (
+              <span className="library-home__of"> of {c.of}</span>
+            ) : null}
+          </span>
+          <span className="library-home__label">{c.label}</span>
+        </span>
+      </div>
+      {c.items.length > 0 && (
+        <ul className="library-home__names">
+          {c.items.map((item) => (
+            <li key={item.name}>
+              <ResourceChip
+                kind={CHIP_KIND[c.view] ?? 'data'}
+                glyph={item.entry ? glyphOf(item.entry) : undefined}
+                logo={item.entry ? connectionLogo(item.entry) : undefined}
+                name={item.name}
+                size="sm"
+                neutral
+                state={item.ready === false ? 'warning' : 'ok'}
+                stateLabel={
+                  item.ready === false && item.entry
+                    ? cardAttention(item.entry) || undefined
+                    : undefined
+                }
+                href={item.entry ? `/library?sel=${encodeURIComponent(item.entry.key)}` : undefined}
+                onClick={item.entry ? onOpenEntry(item.entry) : undefined}
+              />
+            </li>
+          ))}
+        </ul>
+      )}
+      <AppLink
+        href={`/library?view=${c.view}`}
+        className="library-home__card-link"
+        onClick={go(c.view)}
+      >
+        See all {total} →
+      </AppLink>
+    </div>
+  )
+}
+
+const ARRIVED_KEY = 'agnes.library-home.arrived'
+const LEAVE_MS = 700
+
+function useFirstVisit(ready: boolean): boolean {
+  const [first] = useState(() => {
+    try {
+      return !prefersReducedMotion() && window.sessionStorage.getItem(ARRIVED_KEY) === null
+    } catch {
+      return false
+    }
+  })
+  useEffect(() => {
+    if (!ready) return
+    try {
+      window.sessionStorage.setItem(ARRIVED_KEY, '1')
+    } catch {
+      return
+    }
+  }, [ready])
+  return first && ready
+}
+
+function useCanHover(): boolean {
+  const [can] = useState(
+    () =>
+      typeof window === 'undefined' ||
+      typeof window.matchMedia !== 'function' ||
+      window.matchMedia('(hover: hover) and (pointer: fine)').matches,
+  )
+  return can
+}
+
+function Count({ value }: { value: number }) {
+  const [changes, setChanges] = useState(0)
+  const previous = useRef(value)
+  useEffect(() => {
+    if (previous.current === value) return
+    previous.current = value
+    setChanges((n) => n + 1)
+  }, [value])
+  return (
+    <span key={changes} className={changes > 0 ? 'library-home__count--roll' : undefined}>
+      {value}
+    </span>
+  )
+}
+
+interface Shown {
+  entry: Entry
+  leaving: boolean
+}
+
+function useLeaving(
+  list: readonly Entry[],
+  current: readonly Entry[],
+  onGone: () => void,
+): Shown[] {
+  const previous = useRef(list)
+  const timers = useRef<number[]>([])
+  const gone = useRef(onGone)
+  useEffect(() => {
+    gone.current = onGone
+  })
+  const [leaving, setLeaving] = useState<ReadonlyMap<string, number>>(() => new Map())
+  useLayoutEffect(() => {
+    const now = new Set(list.map((e) => e.key))
+    const left = previous.current
+      .map((entry, index) => ({ key: entry.key, index }))
+      .filter(({ key }) => !now.has(key))
+    previous.current = list
+    if (left.length === 0) return
+    gone.current()
+    if (prefersReducedMotion()) return
+    setLeaving((m) => new Map([...m, ...left.map((g) => [g.key, g.index] as const)]))
+    timers.current.push(
+      window.setTimeout(() => {
+        setLeaving((m) => {
+          const next = new Map(m)
+          left.forEach((g) => next.delete(g.key))
+          return next
+        })
+      }, LEAVE_MS),
+    )
+  }, [list])
+  useEffect(() => () => timers.current.forEach((t) => window.clearTimeout(t)), [])
+  const out: Shown[] = list.map((entry) => ({ entry, leaving: false }))
+  ;[...leaving]
+    .filter(([key]) => !list.some((e) => e.key === key))
+    .sort((a, b) => a[1] - b[1])
+    .forEach(([key, index]) => {
+      const entry = current.find((e) => e.key === key)
+      if (entry) out.splice(index, 0, { entry, leaving: true })
+    })
+  return out
+}
+
+function SummaryPhrase({
+  column: c,
+  canHover,
+  card,
+  onFocusChange,
+  go,
+}: {
+  column: LedgerColumn
+  canHover: boolean
+  card: ReactNode
+  onFocusChange: (open: boolean) => void
+  go: (view: ViewId) => (event: MouseEvent) => void
+}) {
+  const phrase = (
+    <>
+      <Count value={c.count} />
+      {c.link.replace(/^\d+/, '')}
+    </>
+  )
+  if (!canHover)
+    return (
+      <Popover onOpenChange={onFocusChange}>
+        <Popover.Trigger asChild>
+          <ButtonInline
+            type="button"
+            variant="custom"
+            color="custom"
+            className="library-home__link library-home__phrase"
+          >
+            {phrase}
+          </ButtonInline>
+        </Popover.Trigger>
+        <Popover.Content
+          align="start"
+          sideOffset={8}
+          collisionPadding={16}
+          className="library-home__card library-home__card--tap"
+        >
+          {card}
+        </Popover.Content>
+      </Popover>
+    )
+  return (
+    <HoverCard openDelay={120} closeDelay={120} onOpenChange={onFocusChange}>
+      <HoverCard.Trigger asChild>
+        <AppLink
+          href={`/library?view=${c.view}`}
+          className="library-home__link"
+          onClick={go(c.view)}
+        >
+          {phrase}
+        </AppLink>
+      </HoverCard.Trigger>
+      <HoverCard.Content
+        align="start"
+        sideOffset={10}
+        collisionPadding={16}
+        className="library-home__card"
+      >
+        {card}
+      </HoverCard.Content>
+    </HoverCard>
+  )
+}
+
+const rise = (i: number) => ({ ['--i' as string]: i })
+
 export function LibraryHome({
   entries,
   brand,
@@ -240,11 +481,19 @@ export function LibraryHome({
   onDetails,
   onOpenView,
 }: LibraryHomeProps) {
+  const arrive = useFirstVisit(entries.length > 0)
+  const canHover = useCanHover()
+  const picksHead = useRef<HTMLHeadingElement>(null)
+  const [focusView, setFocusView] = useState<ViewId | null>(null)
   const signIn = needsSignIn(entries)
   const columns = ledger(entries)
   const said = columns.filter((c) => c.count > 0)
-  const popular = skillsToAdd(entries, 4)
+  const popular = useLeaving(skillsToAdd(entries, 4), entries, () => {
+    const active = document.activeElement
+    if (!active || active === document.body) picksHead.current?.focus()
+  })
   const recent = recentFromTeam(entries, Date.now(), 4)
+  const orbit = useMemo(() => orbitItems(entries), [entries])
   const top = entries.filter((e) => !isChild(e))
   const lookOf = (view: ViewId) => {
     const first = top.find((e) => tabOfSection(e.section.key) === view)
@@ -261,8 +510,11 @@ export function LibraryHome({
     event.preventDefault()
     onDetails(entry)
   }
+  const orbitLabel = `${brand} and ${plural(orbit.length, 'thing', 'things')} it can use${
+    signIn.length > 0 ? `, ${plural(signIn.length, 'tool', 'tools')} waiting for your sign-in` : ''
+  }`
   return (
-    <div className="library-home">
+    <div className={arrive ? 'library-home library-home--arrive' : 'library-home'}>
       <div className="library-home__search">
         <DebouncedSearchInput
           q={q}
@@ -273,7 +525,7 @@ export function LibraryHome({
         />
       </div>
       <section className="library-home__hero" aria-label="Summary">
-        <div className="library-home__lead">
+        <div className="library-home__lead" style={rise(0)}>
           <p className="library-home__sentence">
             {said.length === 0 ? (
               `You and ${brand} have nothing to work with yet. Add data, documents or skills to get started.`
@@ -284,13 +536,19 @@ export function LibraryHome({
                   <Fragment key={c.view}>
                     {i === 0 ? '' : i === said.length - 1 ? ' and ' : ', '}
                     {c.lead}{' '}
-                    <AppLink
-                      href={`/library?view=${c.view}`}
-                      className="library-home__link"
-                      onClick={go(c.view)}
-                    >
-                      {c.link}
-                    </AppLink>
+                    <SummaryPhrase
+                      column={c}
+                      canHover={canHover}
+                      go={go}
+                      onFocusChange={(open) =>
+                        setFocusView((current) =>
+                          open ? c.view : current === c.view ? null : current,
+                        )
+                      }
+                      card={
+                        <SummaryCard column={c} look={lookOf(c.view)} onOpenEntry={open} go={go} />
+                      }
+                    />
                   </Fragment>
                 ))}
                 .
@@ -300,113 +558,43 @@ export function LibraryHome({
           {said.length > 0 && (
             <p className="library-home__scope">Each agent uses only what you attach to it.</p>
           )}
+          {signIn.length > 0 && (
+            <div className="library-home__attention">
+              <span className="library-home__attention-text">
+                <span className="library-home__dot" aria-hidden />
+                <span>
+                  <strong>
+                    {signIn.length === 1
+                      ? `${displayName(signIn[0]!)} needs your sign-in.`
+                      : `${signIn.length} tools need your sign-in.`}
+                  </strong>{' '}
+                  Agents can&apos;t use {signIn.length === 1 ? 'it' : 'them'} until you do.
+                </span>
+              </span>
+              <span className="library-home__actions">
+                {signIn.map((entry) => (
+                  <Button
+                    key={entry.key}
+                    variant="secondary"
+                    size="small"
+                    onClick={() => onDetails(entry)}
+                  >
+                    Sign in to {displayName(entry)}
+                  </Button>
+                ))}
+              </span>
+            </div>
+          )}
         </div>
-        {signIn.length > 0 && (
-          <div className="library-home__attention">
-            <span className="library-home__attention-text">
-              <span className="library-home__dot" aria-hidden />
-              <strong>
-                {signIn.length === 1
-                  ? `${displayName(signIn[0]!)} needs your sign-in.`
-                  : `${signIn.length} tools need your sign-in.`}
-              </strong>
-              <span>Agents can&apos;t use {signIn.length === 1 ? 'it' : 'them'} until you do.</span>
-            </span>
-            <span className="library-home__actions">
-              {signIn.map((entry) => (
-                <Button
-                  key={entry.key}
-                  variant="secondary"
-                  size="small"
-                  onClick={() => onDetails(entry)}
-                >
-                  Sign in to {displayName(entry)}
-                </Button>
-              ))}
-            </span>
+        {orbit.length > 0 && (
+          <div className="library-home__visual" style={rise(1)}>
+            <LibraryOrbit items={orbit} label={orbitLabel} highlight={focusView} />
           </div>
         )}
       </section>
 
-      {columns.length > 0 && (
-        <section
-          className="library-home__tiles"
-          aria-label={`What you and ${brand} can use`}
-          style={{ ['--tiles' as string]: columns.length }}
-        >
-          {columns.map((c) => {
-            const look = lookOf(c.view)
-            const total = c.of ?? c.count
-            const shown = c.items.slice(0, 3)
-            const rest = total - shown.length
-            return (
-              <div key={c.view} className="library-home__tile">
-                <AppLink
-                  href={`/library?view=${c.view}`}
-                  className="library-home__tile-head"
-                  onClick={go(c.view)}
-                >
-                  <span className="library-home__tile-top">
-                    {look ? <KindTile kind={look.kind} tone={look.tone} size={32} /> : <span />}
-                    <span className="library-home__tile-arrow" aria-hidden>
-                      →
-                    </span>
-                  </span>
-                  <span>
-                    <span className="library-home__number">
-                      {c.count}
-                      {c.of !== undefined && c.of !== c.count ? (
-                        <span className="library-home__of"> of {c.of}</span>
-                      ) : null}
-                    </span>
-                    <span className="library-home__label">{c.label}</span>
-                  </span>
-                </AppLink>
-                {shown.length > 0 && (
-                  <ul className="library-home__names">
-                    {shown.map((item) => (
-                      <li key={item.name}>
-                        <ResourceChip
-                          kind={CHIP_KIND[c.view] ?? 'data'}
-                          glyph={item.entry ? glyphOf(item.entry) : undefined}
-                          logo={item.entry ? connectionLogo(item.entry) : undefined}
-                          name={item.name}
-                          size="sm"
-                          neutral
-                          state={item.ready === false ? 'warning' : 'ok'}
-                          stateLabel={
-                            item.ready === false && item.entry
-                              ? cardAttention(item.entry) || undefined
-                              : undefined
-                          }
-                          href={
-                            item.entry
-                              ? `/library?sel=${encodeURIComponent(item.entry.key)}`
-                              : undefined
-                          }
-                          onClick={item.entry ? open(item.entry) : undefined}
-                        />
-                      </li>
-                    ))}
-                    {rest > 0 && (
-                      <li>
-                        <ResourceChip.More
-                          count={rest}
-                          size="sm"
-                          onClick={() => onOpenView(c.view)}
-                        />
-                      </li>
-                    )}
-                  </ul>
-                )}
-              </div>
-            )
-          })}
-        </section>
-      )}
-
       {(popular.length > 0 || recent.length > 0) && (
-        <div className="library-home__lower">
+        <div className="library-home__lower" style={rise(2)}>
           {popular.length > 0 && (
             <section
               className="library-home__block library-home__block--wide"
@@ -414,6 +602,7 @@ export function LibraryHome({
             >
               <SectionHead
                 title="Popular with your team"
+                headingRef={picksHead}
                 hint="Skills colleagues rely on that your agents don't have yet."
                 action={
                   <AppLink
@@ -425,8 +614,8 @@ export function LibraryHome({
                   </AppLink>
                 }
               />
-              <ul className="library-home__rows">
-                {popular.map((entry) => {
+              <ul className="library-home__picks">
+                {popular.map(({ entry, leaving }) => {
                   const used = people(entry)
                   const author = authorOf(entry)
                   const by = author
@@ -439,9 +628,17 @@ export function LibraryHome({
                       ? `${used} ${used === 1 ? 'person uses' : 'people use'} it`
                       : 'New to your team'
                   return (
-                    <li key={entry.key} className="library-home__row">
-                      <EntryMark entry={entry} size={40} />
-                      <span className="library-home__row-main">
+                    <li
+                      key={entry.key}
+                      className={
+                        leaving
+                          ? 'library-home__pick library-home__pick--leaving'
+                          : 'library-home__pick'
+                      }
+                      inert={leaving || undefined}
+                    >
+                      <span className="library-home__pick-top">
+                        <EntryMark entry={entry} size={32} />
                         <span className="library-home__row-title">
                           <AppLink
                             href={`/library?view=skills&sel=${encodeURIComponent(entry.key)}`}
@@ -452,7 +649,9 @@ export function LibraryHome({
                           </AppLink>
                           <span className="library-home__kind">{kindName(entry)}</span>
                         </span>
-                        <span className="library-home__row-text">{whatItDoes(entry)}</span>
+                      </span>
+                      <span className="library-home__row-text">{whatItDoes(entry)}</span>
+                      <span className="library-home__pick-foot">
                         <span className="library-home__row-meta">
                           {author ? (
                             <Avatar user={{ name: author, email: undefined }} size={16} />
@@ -461,9 +660,9 @@ export function LibraryHome({
                             {by} · {usage}
                           </span>
                         </span>
-                      </span>
-                      <span data-row-activate-ignore="true">
-                        {cardActions.quick?.(entry, 'cards')}
+                        <span data-row-activate-ignore="true">
+                          {cardActions.quick?.(entry, 'cards')}
+                        </span>
                       </span>
                     </li>
                   )
