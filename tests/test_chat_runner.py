@@ -1131,6 +1131,7 @@ def test_idle_watchdog_interrupts_a_wedged_turn(monkeypatch):
 
     mod = _make_fake_sdk(monkeypatch, with_stream_event=True)
     monkeypatch.setenv("AGNES_TURN_IDLE_SECONDS", "0.2")
+    monkeypatch.setattr(runner, "_WEDGE_DRAIN_SECONDS", 0.2)
 
     emitted: list = []
     monkeypatch.setattr(runner, "_emit", emitted.append)

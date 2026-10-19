@@ -4108,6 +4108,27 @@ of the feature: `docs/CONFIGURATION.md` → *Voice calls to agents*.
 - /api/admin/voice-secrets
 - /api/admin/voice-secrets/{name}
 
+### `/api/admin/push-secrets` - Apple push signing keys
+
+Admin-only, write-only vault for the APNs signing key (.p8, an EC P-256 PEM)
+of each environment, stored as `system_secrets` rows
+`push/apns/<environment>/signing_key`. `<environment>` is `sandbox`
+(development builds) or `production` (App Store and TestFlight builds).
+`GET` returns `{"secrets": [{environment, has_value}]}` (never a value); `PUT
+{environment}` with `{"value": "<PEM>"}` stores or rotates it and answers
+`{environment, has_value}` (400 `unknown_push_environment`, 400 for an empty
+value, 400 `invalid_signing_key` when the value is not an EC P-256 private key,
+409 `vault_key_not_configured` without `AGNES_VAULT_KEY`); `DELETE
+{environment}` clears it (204). Read on every send, so a write applies to the
+next alert without a restart. The team ID, topic and key IDs are settings in the
+`push.apns` section of `/admin/server-config`. CLI: `agnes admin push-secret
+status|set|clear` (the key comes from a hidden prompt or `--value-stdin`).
+Audit actions `push.secret.set|clear|read`, params always empty. Deliberately
+not MCP-exposed.
+
+- /api/admin/push-secrets
+- /api/admin/push-secrets/{environment}
+
 ### `/api/admin/sso` — External SSO login (runtime-configured OIDC: Entra ID, Okta, generic)
 
 Singleton runtime config for the optional external-identity login (`sso`
@@ -4452,6 +4473,8 @@ CLI: `agnes admin semantic mute <scope> [--reason …] [--expires <ISO8601>]`,
 - /api/semantic-feedback
 - /api/admin/semantic-feedback
 - /api/admin/semantic-feedback/{feedback_id}/resolve
+- /api/semantic-feedback/{feedback_id}/resolution
+- /api/metric-catalog/{metric_id}/waiting
 
 The one report channel coverage and health structurally cannot cover: they say
 what is undocumented and what is broken, not the case where the layer looked
@@ -4476,7 +4499,19 @@ a typo. `POST /api/admin/semantic-feedback/{id}/resolve` (admin,
 somebody already resolved it — the transition is guarded, so a second admin
 never overwrites who actually fixed it.
 
-**Postgres-only.** All three routes read `semantic_feedback`, which exists on
+With metric governance on, a report about a metric that has an owner goes to
+that owner, not the admin queue. `POST /api/semantic-feedback/{id}/resolution`
+(`{resolution_note?}`) is the same close for the metric's owner or an admin:
+`404` for anyone else, so a report's existence never leaks, and `409` when it
+was already resolved. `GET /api/metric-catalog/{metric_id}/waiting` lists what
+waits on the owner: open organisation-wide semantic-layer findings about the
+metric (`findings`: id, title, address, created) and open reports
+(`reports`: id, question, comment, created). It answers the owner or an admin,
+and `404` for anyone else and while metric governance is off. The owner decides
+a finding through `PATCH /api/memory/proposals/{id}` and sees an evidence
+summary in place of the evidence (`evidence_withheld`, `evidence_summary`).
+
+**Postgres-only.** All these routes read `semantic_feedback`, which exists on
 Postgres only (see `docs/migrations.md` → "Adding a PG-only feature"); on an
 instance still running the frozen DuckDB app-state backend they answer `501`
 with `error: "requires_postgres_backend"`.
@@ -4484,7 +4519,9 @@ with `error: "requires_postgres_backend"`.
 CLI: `agnes semantic-model feedback submit "<question>" [--sql …] [--metric …]
 [--comment …]` (any signed-in caller), `agnes admin semantic feedback list
 [--status open] [--json]` and `agnes admin semantic feedback resolve <id>
-[--note …]` (admin — the queue follows the endpoint's authority). MCP: `flag_semantic_issue` (the tool a
+[--note …]` (admin — the queue follows the endpoint's authority), `agnes metrics waiting
+<metric_id>` and `agnes metrics reports resolve <id> [--note …]` (metric owner or admin; no
+MCP tool, deciding is a person's). MCP: `flag_semantic_issue` (the tool a
 chat agent offers to call when it cannot support its own answer),
 `semantic_feedback_list`, `semantic_feedback_resolve`. UI:
 `/admin/semantic-layer?tab=feedback`.
@@ -6952,6 +6989,23 @@ the `403` as "skip the `.env`", and the connector-gws skill falls back to
 its interactive setup. `POST /cli/auth/rescope-surface` applies the same
 rule.
 
+### `POST /cli/auth/start` and `POST /cli/auth/exchange` — browser sign-in
+
+`GET /cli/auth/start` is the page that asks the signed-in person to approve a
+sign-in; `POST /cli/auth/start` (browser session required) mints a 120-second
+single-use code bound to a PKCE S256 `code_challenge` and returns
+`{"redirect_url": ...}` carrying `code`, `state` and `iss`. The request names
+its destination with exactly one of `port` (the CLI's loopback listener,
+1024-65535, answered as `http://127.0.0.1:<port>/callback`) or `redirect`
+(`"ios"`, the Agnes iPhone app, answered as
+`com.keboola.agnes.ios:/auth/callback`). Both, neither or any other `redirect`
+value is `400`; the page takes the same two query parameters.
+
+`POST /cli/auth/exchange` with `{"code", "code_verifier", "name"}` trades the
+code for a 90-day personal access token and returns `{"token", "email",
+"expires_at", "token_id"}`. `token_id` is the token's id, so a client can
+revoke its own token with `DELETE /auth/tokens/{token_id}`.
+
 ### `POST /auth/tokens/telemetry` — telemetry-only token
 
 `POST /auth/tokens/telemetry` with `{"device": "<1-60 printable ASCII characters>"}`
@@ -8154,6 +8208,40 @@ surface in this release; the page is `/me/profile`.
 - /api/me/phone-calls
 - /api/me/phone-calls/{call_id}/report
 - /api/me/phone-pin
+
+### `/api/v1/me/push-devices` - iPhone push registrations
+
+The iPhones that receive a person's push notifications (an answer is ready, an approval or a
+question is waiting). Postgres-only (`501 requires_postgres_backend` on
+DuckDB); errors are `{"error": ...}`.
+
+`PUT /api/v1/me/push-devices` with `{"device_token": "<hex, 64 to 200
+characters, an even number>", "environment": "sandbox" | "production"}` → `200 {id}`. Needs the
+signed-in person's own personal access token: a browser session, an agent PAT,
+the scheduler token and a chat-session credential answer `403 user_pat_required`.
+The caller and the registering token are taken from the credential, the bundle ID
+(topic) from the `push.apns.topic` setting. Registering the same token again
+returns the same `id`; a token already bound to another account is rebound to the
+caller and the earlier account stops receiving its alerts. `409
+push_device_limit` (`push.max_devices_per_user`, default 10 active per person),
+`429 push_registration_rate_limited` (`push.registrations_per_hour`, default 30),
+`503 push_not_enabled` (`push.apns.enabled` is off). Revoking the registering
+token, by its owner or an admin, disables its devices at once.
+
+`GET /api/v1/me/push-devices` → `200 {devices: [{id, environment, topic,
+created_at, last_seen_at}]}`, the caller's active devices; never a device token.
+
+`DELETE /api/v1/me/push-devices/{device_id}` → `204`; another person's device
+answers `404 push_device_not_found`.
+
+An alert carries the agent's name and one of "Answered", "Needs your approval",
+"Needs your answer", plus `session_id`, `kind`, `registration_id` and `registration_generation` for the app;
+never message content. Audit actions `push.device.register` (environment, whether
+it rebound, binding generation) and `push.device.remove`. CLI: `agnes push-devices
+list|remove`. Deliberately not MCP-exposed.
+
+- /api/v1/me/push-devices
+- /api/v1/me/push-devices/{device_id}
 
 ### `/api/me/preferences/language` — Preferred language
 

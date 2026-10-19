@@ -1,3 +1,4 @@
+import AgnesCore
 import Foundation
 
 public struct ChannelRailRow: Identifiable, Equatable, Sendable {

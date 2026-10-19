@@ -45,6 +45,7 @@ from cli.commands.admin_support import admin_support_secret_app
 from cli.commands.admin_ui_preview import admin_ui_preview_app
 from cli.commands.admin_usage import app as admin_usage_app
 from cli.commands.admin_user_memory import admin_user_app
+from cli.commands.admin_push import admin_push_secret_app
 from cli.commands.admin_voice import admin_voice_secret_app
 from cli.commands.admin_wallet import admin_wallet_app
 from cli.commands.db import db_app as admin_db_app
@@ -124,6 +125,11 @@ admin_app.add_typer(
     admin_voice_secret_app,
     name="voice-secret",
     help="Voice-call secrets: Gemini API key and Twilio credentials (write-only, vault-backed)",
+)
+admin_app.add_typer(
+    admin_push_secret_app,
+    name="push-secret",
+    help="Apple push signing keys for iPhone alerts (write-only, vault-backed)",
 )
 admin_app.add_typer(
     admin_service_account_app,

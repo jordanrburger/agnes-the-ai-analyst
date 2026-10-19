@@ -2,6 +2,7 @@ import AppKit
 import SwiftUI
 import XCTest
 
+@testable import AgnesCore
 @testable import AgnesDesktop
 
 final class AgnesThemeTests: XCTestCase {
@@ -44,8 +45,8 @@ final class AgnesThemeTests: XCTestCase {
     XCTAssertEqual(AgnesTheme.railWidth, 240)
     XCTAssertEqual(AgnesTheme.railCollapsedWidth, 56)
     XCTAssertEqual(AgnesTheme.railRowHeight, 30)
-    XCTAssertEqual(AgnesTheme.primaryHex, "0369a1")
-    XCTAssertEqual(AgnesTheme.primaryLightHex, "e0f2fe")
+    XCTAssertEqual(AgnesPalette.primaryHex, "0369a1")
+    XCTAssertEqual(AgnesPalette.primaryLightHex, "e0f2fe")
   }
 
   /// Spec 6: kind colours map to the web's `--ds-kind-*` family; an unknown
@@ -55,10 +56,10 @@ final class AgnesThemeTests: XCTestCase {
       "files", "data_package", "data_app", "recipe", "memory_domain", "skill", "plugin",
       "agent_template",
     ] {
-      XCTAssertNotNil(AgnesTheme.kindColorHex(for: kind), "\(kind) needs a --ds-kind-* colour")
+      XCTAssertNotNil(AgnesPalette.kindColorHex(for: kind), "\(kind) needs a --ds-kind-* colour")
     }
     XCTAssertEqual(
-      AgnesTheme.kindColorHex(for: "something_new_the_server_added"), AgnesTheme.kindFallbackHex)
+      AgnesPalette.kindColorHex(for: "something_new_the_server_added"), AgnesPalette.kindFallbackHex)
   }
 
   /// The vacuous `XCTAssertNotNil` above cannot catch a typo in any of the
@@ -80,30 +81,22 @@ final class AgnesThemeTests: XCTestCase {
       "agent_template": "4338ca",
     ]
     for (kind, hex) in expected {
-      XCTAssertEqual(AgnesTheme.kindColorHex(for: kind), hex, "\(kind) hex drifted")
+      XCTAssertEqual(AgnesPalette.kindColorHex(for: kind), hex, "\(kind) hex drifted")
     }
-    XCTAssertEqual(Set(AgnesTheme.kindKeys), Set(expected.keys))
+    XCTAssertEqual(Set(AgnesPalette.kindKeys), Set(expected.keys))
   }
 
-  /// `kindColor(for:)` (colour) and `systemImage(forKind:)` (glyph) are the
-  /// two consumers of `LibraryRow.kind` and must recognise the identical key
-  /// set — the colour switch used to know `"files"`
-  /// while the old icon switch knew `"file"`/`"artifact"`/ `"collection"`
-  /// instead, so a real kind lost either its colour or its glyph identity
-  /// depending on which the server actually sends. Both now read
-  /// `AgnesTheme.kindKeys`, so this test also protects against the two
-  /// switches drifting apart again.
   func testKindColorAndIconAgreeOnEveryKnownKind() {
-    for kind in AgnesTheme.kindKeys {
+    for kind in AgnesPalette.kindKeys {
       XCTAssertNotEqual(
-        AgnesTheme.kindColorHex(for: kind), AgnesTheme.kindFallbackHex,
+        AgnesPalette.kindColorHex(for: kind), AgnesPalette.kindFallbackHex,
         "\(kind) is a known kind and must not resolve to the neutral fallback colour")
       XCTAssertNotEqual(
         AgnesTheme.systemImage(forKind: kind), "questionmark.circle",
         "\(kind) is a known kind and must not resolve to the neutral fallback glyph")
     }
     let unknown = "something_new_the_server_added"
-    XCTAssertEqual(AgnesTheme.kindColorHex(for: unknown), AgnesTheme.kindFallbackHex)
+    XCTAssertEqual(AgnesPalette.kindColorHex(for: unknown), AgnesPalette.kindFallbackHex)
     XCTAssertEqual(AgnesTheme.systemImage(forKind: unknown), "questionmark.circle")
   }
 
@@ -121,8 +114,8 @@ final class AgnesThemeTests: XCTestCase {
       ("canvas", "f3f6fa"),
     ]
     for background in backgrounds {
-      for kind in AgnesTheme.kindKeys {
-        let hex = AgnesTheme.kindColorHex(for: kind)
+      for kind in AgnesPalette.kindKeys {
+        let hex = AgnesPalette.kindColorHex(for: kind)
         let ratio = Self.contrastRatio(hex, background.hex)
         XCTAssertGreaterThanOrEqual(
           ratio, 4.5, "\(kind) (#\(hex)) on \(background.name) (#\(background.hex)) is only \(ratio)"
@@ -133,9 +126,9 @@ final class AgnesThemeTests: XCTestCase {
 
   func testPrimaryClearsNonTextContrastOnBothSurfaces() {
     for (name, hex) in [("surface", "ffffff"), ("canvas", "f3f6fa")] {
-      let ratio = Self.contrastRatio(AgnesTheme.primaryHex, hex)
+      let ratio = Self.contrastRatio(AgnesPalette.primaryHex, hex)
       XCTAssertGreaterThanOrEqual(
-        ratio, 3.0, "primary (#\(AgnesTheme.primaryHex)) on \(name) (#\(hex)) is only \(ratio)")
+        ratio, 3.0, "primary (#\(AgnesPalette.primaryHex)) on \(name) (#\(hex)) is only \(ratio)")
     }
   }
 

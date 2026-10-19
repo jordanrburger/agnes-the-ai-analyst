@@ -118,6 +118,10 @@ twilio = softwareSystem "Twilio" "Phone calls: signed webhooks and media streams
     tags "Vendor" "Messaging"
 }
 
+apns = softwareSystem "Apple Push Notification service" "Delivers push notifications to the Agnes iPhone app: a fixed line and the agent's name, never message content." {
+    tags "Vendor" "Messaging"
+}
+
 smtpRelay = softwareSystem "SMTP relay" "Magic links, invites and mention, expiry and grant emails." {
     tags "Vendor" "Messaging"
 }
@@ -151,6 +155,10 @@ e2b = softwareSystem "E2B" "Remote microVM sandboxes the kai-agent engine can ru
 }
 
 clientApp = softwareSystem "Client application" "Calls a named agent profile with a PAT, or fires a signed trigger webhook, and gets a one-shot or streamed answer." {
+    tags "Vendor"
+}
+
+iphoneApp = softwareSystem "iPhone app" "The native Agnes app for an iPhone: signs in through the browser approval with PKCE, holds its own PAT and chats with the user's agents." {
     tags "Vendor"
 }
 

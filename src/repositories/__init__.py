@@ -233,6 +233,7 @@ __all__ = [
     "company_decisions_repo",
     "company_decision_usage_repo",
     "decision_requests_repo",
+    "rolling_notification_counts_repo",
     "sp_content_dependencies_repo",
     "sp_origin_repo",
     "sharepoint_acl_repo",
@@ -334,6 +335,8 @@ __all__ = [
     "session_failure_issues_repo",
     "voice_calls_repo",
     "user_phone_numbers_repo",
+    "push_devices_repo",
+    "push_deliveries_repo",
     "agent_voice_settings_repo",
     "user_preferences_repo",
     "agent_voice_extensions_repo",
@@ -953,6 +956,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     "decision_requests": {
         PG: ("src.repositories.decision_requests_pg", "DecisionRequestsPgRepository"),
     },
+    "rolling_notification_counts": {
+        PG: ("src.repositories.rolling_notification_counts_pg", "RollingNotificationCountsPgRepository"),
+    },
     "sp_content_dependencies": {
         PG: ("src.repositories.sp_content_dependencies_pg", "SpContentDependenciesPgRepository"),
     },
@@ -1250,6 +1256,12 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     },
     "user_phone_numbers": {
         PG: ("src.repositories.user_phone_numbers_pg", "UserPhoneNumbersPgRepository"),
+    },
+    "push_devices": {
+        PG: ("src.repositories.push_devices_pg", "PushDevicesPgRepository"),
+    },
+    "push_deliveries": {
+        PG: ("src.repositories.push_deliveries_pg", "PushDeliveriesPgRepository"),
     },
     "agent_pauses": {
         PG: ("src.repositories.agent_pauses_pg", "AgentPausesPgRepository"),
@@ -1847,6 +1859,10 @@ def decision_requests_repo() -> Any:
     return _build("decision_requests")
 
 
+def rolling_notification_counts_repo() -> Any:
+    return _build("rolling_notification_counts")
+
+
 def sp_content_dependencies_repo() -> Any:
     return _build("sp_content_dependencies")
 
@@ -2255,6 +2271,14 @@ def voice_calls_repo() -> Any:
 
 def user_phone_numbers_repo() -> Any:
     return _build("user_phone_numbers")
+
+
+def push_devices_repo() -> Any:
+    return _build("push_devices")
+
+
+def push_deliveries_repo() -> Any:
+    return _build("push_deliveries")
 
 
 def agent_pauses_repo() -> Any:

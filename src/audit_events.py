@@ -762,6 +762,23 @@ CATALOG: dict[str, AuditEvent] = {
         "A voice-call secret (Gemini API key or Twilio credential) was cleared from the vault.",
     ),
     "voice.secret.read": AuditEvent("voice.secret.read", "read", "The voice-call secrets' presence status was read."),
+    "push.secret.set": AuditEvent(
+        "push.secret.set", "mutation", "An APNs signing key for push notifications was set/rotated in the vault."
+    ),
+    "push.secret.clear": AuditEvent(
+        "push.secret.clear", "mutation", "An APNs signing key for push notifications was cleared from the vault."
+    ),
+    "push.secret.read": AuditEvent(
+        "push.secret.read", "read", "The presence status of the APNs signing keys was read."
+    ),
+    "push.device.register": AuditEvent(
+        "push.device.register",
+        "mutation",
+        "A user registered an iPhone for push notifications, or a device token moved to a different account.",
+    ),
+    "push.device.remove": AuditEvent(
+        "push.device.remove", "mutation", "A user removed one of their push notification devices."
+    ),
     "phone.enrolment.start": AuditEvent(
         "phone.enrolment.start",
         "mutation",
@@ -1266,7 +1283,7 @@ CATALOG: dict[str, AuditEvent] = {
     "semantic_finding.reject": AuditEvent(
         "semantic_finding.reject",
         "mutation",
-        "A reviewer rejected a semantic-layer finding; no annotation changed.",
+        "A reviewer rejected a semantic-layer finding; no annotation changed. params.as is admin or metric_owner.",
     ),
     "semantic_annotations.browse": AuditEvent(
         "semantic_annotations.browse",
@@ -1346,7 +1363,7 @@ CATALOG: dict[str, AuditEvent] = {
     "semantic_feedback.resolved": AuditEvent(
         "semantic_feedback.resolved",
         "mutation",
-        "An admin resolved a semantic-layer feedback report.",
+        "An admin or the metric's owner resolved a semantic-layer feedback report; params.as says which.",
     ),
     # -- Wave 2 -- Task 1: declarative action emission -----------------------
     # 127 actions minted while flipping the 135 mutating routes that were

@@ -53,6 +53,7 @@ const KINDS: Record<string, KindStyle> = {
   template_share_declined: { label: 'Template sharing', glyph: 'agent', tone: 'agent' },
   template_shared_with_you: { label: 'Template sharing', glyph: 'agent', tone: 'agent' },
   memory_auto_default: { label: 'What Agnes remembers', glyph: 'memory', tone: 'memory' },
+  memory_capture: { label: 'What Agnes remembers', glyph: 'memory', tone: 'memory' },
 }
 
 const ADMIN_QUEUES: Record<string, KindStyle> = {

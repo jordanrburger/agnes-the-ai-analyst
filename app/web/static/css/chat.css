@@ -6354,6 +6354,8 @@ html[data-ui-layout="rail"] .cloud-chat-memory-toggle:hover {
   color: var(--ds-text-muted);
 }
 .cloud-chat-memory-hint[hidden] { display: none; }
+.cloud-chat-auto-noted[hidden] { display: none; }
+.cloud-chat-auto-noted .cloud-chat-memory-hint { margin: 0; }
 
 /* ── The agent switcher — the page's IDENTITY ──────────────────────────────
    The agent's name is the heading and the control that changes it. One

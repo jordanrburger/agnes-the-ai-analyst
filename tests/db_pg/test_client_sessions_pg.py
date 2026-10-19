@@ -777,14 +777,16 @@ def test_purge_owner_forgets_the_account_as_the_assigner_of_other_identities(rep
     assert identity["user_id"] == "u-stays" and identity["assigned_by"] is None
 
 
-def test_a_busy_partition_is_skipped_and_dropped_on_the_next_run(repo, pg_engine_with_schema):
+def test_a_busy_partition_is_skipped_and_dropped_on_the_next_run(repo, pg_engine_with_schema, monkeypatch):
     old = T0 - timedelta(days=10)
     repo.drop_batches_before(T0.date() + timedelta(days=1))
     repo.ensure_day(old)
     with pg_engine_with_schema.connect() as holder:
         holder.exec_driver_sql("begin")
         holder.exec_driver_sql("select count(*) from telemetry_batches_2026_09_23")
-        assert repo.drop_batches_before(T0.date()) == 0
+        with monkeypatch.context() as short_wait:
+            short_wait.setattr("src.repositories.client_sessions_pg._DROP_LOCK_TIMEOUT", "100ms")
+            assert repo.drop_batches_before(T0.date()) == 0
         holder.exec_driver_sql("rollback")
     assert _partition_exists(pg_engine_with_schema, "telemetry_batches_2026_09_23")
     assert repo.drop_batches_before(T0.date()) == 1

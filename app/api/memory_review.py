@@ -15,7 +15,7 @@ from app.auth.dependencies import require_person_credential
 from app.auth.elevation import elevation_paused
 from app.services.admin_queue_notify import refreshes_admin_queue
 from src.audit_helpers import log_safe
-from src.corporate_memory.curation import curated_domain_ids, sees_domains, sees_proposal
+from src.corporate_memory.curation import curated_domain_ids, metric_owner_scope, sees_domains, sees_proposal
 from src.corporate_memory.retarget import retarget_to_memory
 from src.corporate_memory.source_gap_promotion import (
     TO_MEMORY,
@@ -36,6 +36,7 @@ from src.repositories.improvement_proposals_pg import STATUS_UNVERIFIED, STATUS_
 from src.semantic.annotation_review import TARGET_KIND as SEMANTIC_TARGET_KIND
 from src.semantic.annotation_review import AnnotationReviewError
 from src.semantic.annotation_review import volatile_counts_for
+from src.semantic.metric_owner_routes import owner_may_see
 
 router = APIRouter(prefix="/api/memory", tags=["memory"])
 
@@ -138,8 +139,22 @@ class MemoryVerificationOut(BaseModel):
     finished_at: str | None
 
 
+class MemoryEvidenceSummaryOut(BaseModel):
+    conversations: int
+    people: int
+    first_at: str | None
+    last_at: str | None
+    signal_kinds: dict[str, int]
+
+
 class MemoryProposalOut(MemoryProposalSummaryOut):
     evidence: list[MemoryEvidenceOut]
+    evidence_withheld: bool = Field(
+        False,
+        description="True when the caller reviews this finding as its metric owner: `evidence` is empty and "
+        "`evidence_summary` says how much evidence there is, from how many people and when.",
+    )
+    evidence_summary: MemoryEvidenceSummaryOut | None = None
     verification: MemoryVerificationOut | None = None
 
 
@@ -302,9 +317,10 @@ class MemorySourceGapPromotionIn(BaseModel):
 
 
 class _Reviewer:
-    def __init__(self, user: dict, curated: set[str] | None) -> None:
+    def __init__(self, user: dict, curated: set[str] | None, owned: frozenset[str] = frozenset()) -> None:
         self.user = user
         self.curated = curated
+        self.owned = owned
 
     @property
     def id(self) -> str:
@@ -314,7 +330,10 @@ class _Reviewer:
         return sees_domains(self.curated, domain_ids)
 
     def sees_proposal(self, row: dict[str, Any]) -> bool:
-        return sees_proposal(self.curated, row)
+        return sees_proposal(self.curated, row) or owner_may_see(self.owned, row)
+
+    def owns_only(self, row: dict[str, Any]) -> bool:
+        return not sees_proposal(self.curated, row) and owner_may_see(self.owned, row)
 
 
 def _forbidden() -> HTTPException:
@@ -328,6 +347,16 @@ def _reviewer(user: dict = Depends(require_person_credential)) -> _Reviewer:
             raise HTTPException(status_code=403, detail={"error": "admin_elevation_paused"})
         raise _forbidden()
     return _Reviewer(user, curated)
+
+
+def _proposal_reviewer(user: dict = Depends(require_person_credential)) -> _Reviewer:
+    curated = curated_domain_ids(user)
+    owned = frozenset() if curated is None else metric_owner_scope(user)
+    if curated is not None and not curated and not owned:
+        if elevation_paused(user["id"]) and is_user_admin(user["id"]):
+            raise HTTPException(status_code=403, detail={"error": "admin_elevation_paused"})
+        raise _forbidden()
+    return _Reviewer(user, curated, owned)
 
 
 def _iso(value: Any) -> str | None:
@@ -444,10 +473,23 @@ def _evidence(row: dict[str, Any], names: Mapping[str, str | None]) -> MemoryEvi
     )
 
 
-def _proposal(row: dict[str, Any]) -> MemoryProposalOut:
+def _proposal(row: dict[str, Any], *, withhold_evidence: bool = False) -> MemoryProposalOut:
     latest = memory_checks_repo().latest_evaluation(row["id"], reader=MemoryReader.organisation())
     evidence = improvement_proposals_repo().evidence_summary([row["id"]], reader=MemoryReader.organisation()).get(row["id"])
     rows = row.get("evidence") or []
+    if withhold_evidence:
+        summary = _summary(row, latest, DomainSharing.load(), evidence, _user_names([row.get("decided_by")]))
+        if summary["semantic"] is not None:
+            summary["semantic"]["probe_reason"] = None
+        return MemoryProposalOut.model_validate(
+            {
+                **summary,
+                "evidence": [],
+                "evidence_withheld": True,
+                "evidence_summary": _evidence_summary(rows, summary["signal_kinds"]),
+                "verification": _verification(latest),
+            }
+        )
     names = _user_names([*(e.get("user_id") for e in rows), row.get("decided_by")])
     return MemoryProposalOut.model_validate(
         {
@@ -455,6 +497,18 @@ def _proposal(row: dict[str, Any]) -> MemoryProposalOut:
             "evidence": [_evidence(e, names) for e in rows],
             "verification": _verification(latest),
         }
+    )
+
+
+def _evidence_summary(rows: Sequence[dict[str, Any]], signal_kinds: Mapping[str, int]) -> MemoryEvidenceSummaryOut:
+    live = [e for e in rows if not e.get("withdrawn_at")]
+    moments = sorted(m for m in (e.get("conversation_end") or e.get("created_at") for e in live) if m is not None)
+    return MemoryEvidenceSummaryOut(
+        conversations=len({e["thread_id"] for e in live if e.get("thread_id")}),
+        people=len({e["user_id"] for e in live if e.get("user_id")}),
+        first_at=_iso(moments[0]) if moments else None,
+        last_at=_iso(moments[-1]) if moments else None,
+        signal_kinds=dict(signal_kinds),
     )
 
 
@@ -538,7 +592,7 @@ def _curated_items(curated: set[str], domain_id: str | None, status: str | None,
 def list_memory_proposals(
     status: ProposalStatus | None = Query(None),
     limit: int = Query(50, ge=1, le=200),
-    reviewer: _Reviewer = Depends(_reviewer),
+    reviewer: _Reviewer = Depends(_proposal_reviewer),
     target_kind: TargetKind = Query("memory"),
     action: ProposalAction | None = Query(None),
 ) -> MemoryProposalListResponse:
@@ -547,18 +601,25 @@ def list_memory_proposals(
     Admins see all; a domain curator sees memory proposals in their domains, except one an admin moved over from
     the semantic layer, whose evidence stays admin-only. `target_kind=semantic_model` lists semantic-layer findings
     instead, and `target_kind=source_gap` lists the source gaps found in conversations, which never enter Review;
-    both are admin-only. `action` narrows the list to one proposal action, e.g. `resolve_conflict`.
+    both are admin-only, except that a metric owner sees the organisation-wide semantic-layer findings on the metrics
+    they own. `action` narrows the list to one proposal action, e.g. `resolve_conflict`.
     """
-    if target_kind != "memory" and reviewer.curated is not None:
+    owner_list = target_kind == SEMANTIC_TARGET_KIND and reviewer.curated is not None and bool(reviewer.owned)
+    if target_kind != "memory" and reviewer.curated is not None and not owner_list:
         raise _forbidden()
     rows = improvement_proposals_repo().list(
         target_kind=target_kind,
         status=status,
-        domain_ids=None if reviewer.curated is None else sorted(reviewer.curated),
+        domain_ids=None if reviewer.curated is None or owner_list else sorted(reviewer.curated),
         include_unassigned=reviewer.curated is None,
         limit=limit,
         action=action,
-        include_admin_only=reviewer.curated is None, reader=MemoryReader.organisation())
+        include_admin_only=reviewer.curated is None,
+        metric_ids=sorted(reviewer.owned) if owner_list else None,
+        reader=MemoryReader.organisation(),
+    )
+    if owner_list:
+        rows = [r for r in rows if owner_may_see(reviewer.owned, r)]
     ids = [r["id"] for r in rows]
     evaluations = memory_checks_repo().latest_evaluations(ids, reader=MemoryReader.organisation())
     evidence = improvement_proposals_repo().evidence_summary(ids, reader=MemoryReader.organisation())
@@ -575,18 +636,22 @@ def list_memory_proposals(
 
 
 @router.get("/proposals/{proposal_id}", response_model=MemoryProposalOut)
-def get_memory_proposal(proposal_id: str, reviewer: _Reviewer = Depends(_reviewer)) -> MemoryProposalOut:
-    """One memory proposal with its evidence. Admins, or a curator of one of its domains."""
+def get_memory_proposal(proposal_id: str, reviewer: _Reviewer = Depends(_proposal_reviewer)) -> MemoryProposalOut:
+    """One memory proposal with its evidence. Admins, or a curator of one of its domains.
+
+    The owner of the metric an organisation-wide semantic-layer finding is about may open it too; they get an
+    evidence summary in place of the evidence, which quotes other people's conversations.
+    """
     row = _proposal_or_404(proposal_id)
     if not reviewer.sees_proposal(row):
         raise _forbidden()
-    return _proposal(row)
+    return _proposal(row, withhold_evidence=reviewer.owns_only(row))
 
 
 @router.patch("/proposals/{proposal_id}", response_model=MemoryDecisionOut)
 @refreshes_admin_queue
 def decide_memory_proposal(
-    proposal_id: str, body: MemoryProposalDecisionIn, reviewer: _Reviewer = Depends(_reviewer)
+    proposal_id: str, body: MemoryProposalDecisionIn, reviewer: _Reviewer = Depends(_proposal_reviewer)
 ) -> MemoryDecisionOut:
     """Approve (optionally with edits) or reject a memory proposal. Approval applies it to the item store.
 
@@ -594,8 +659,9 @@ def decide_memory_proposal(
     also curate every domain the approval touches: the domains after any edit, and the current domains of the
     item it updates or retires and of every item a conflict resolution retires. A reject ignores edits.
 
-    A semantic-layer finding (`target_kind=semantic_model`) is decided by an admin only: approving it writes a
-    semantic annotation, returned as `annotation`, and `new_text` is the one field an approval may edit.
+    A semantic-layer finding (`target_kind=semantic_model`) is decided by an admin, or by the owner of the metric
+    it is about when it is organisation-wide: approving it writes a semantic annotation, returned as `annotation`,
+    and `new_text` is the one field an approval may edit.
     """
     edits = body.model_dump(exclude={"decision", "note"}, exclude_none=True) if body.decision == "approve" else {}
     try:
@@ -606,6 +672,7 @@ def decide_memory_proposal(
             note=body.note,
             edits=edits,
             curated=reviewer.curated,
+            owned_metric_ids=reviewer.owned,
         )
     except ReviewError as exc:
         if exc.code == "volatile_count":
@@ -614,7 +681,7 @@ def decide_memory_proposal(
     item = result["item"]
     annotation = result.get("annotation")
     response = MemoryDecisionOut(
-        proposal=_proposal(result["proposal"]),
+        proposal=_proposal(result["proposal"], withhold_evidence=result.get("decided_as") == "metric_owner"),
         item=_item(item, frozenset(), DomainSharing.load()) if item else None,
         annotation=SemanticAnnotationAdminOut.model_validate(annotation) if annotation else None,
     )
@@ -624,7 +691,7 @@ def decide_memory_proposal(
                 user_id=reviewer.id,
                 action="semantic_finding.reject",
                 resource=f"improvement_proposal:{proposal_id}",
-                params={"note": body.note},
+                params={"note": body.note, "as": result.get("decided_as")},
                 result="success",
             )
         return response
