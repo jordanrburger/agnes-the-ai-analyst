@@ -74,6 +74,7 @@ _REASONS: dict[str, str] = {
     "template_shared_with_you": "You're in a group it was shared with",
     "folder_reindex": "You asked to reindex this folder",
     "memory_auto_default": "Your memory setting changed",
+    "memory_capture": "You keep notes about yourself",
     "decision_confirmation_requested": "A decision was recorded in your name",
     "decision_rejected": "You decided or recorded this decision",
     "decision_retired": "You decided or recorded this decision",
@@ -348,3 +349,15 @@ def publish_notification(user: str, payload: dict, *, inbox: bool = True, reopen
             "notification dropped for %s: coordination backend unavailable",
             user,
         )
+
+
+def enqueue_push(user_id: str, intent: Any) -> int:
+    from src.push.service import enqueue
+
+    return enqueue(user_id, intent)
+
+
+def enqueue_push_for_email(email: str | None, intent: Any) -> int:
+    from src.push.service import enqueue_for_email
+
+    return enqueue_for_email(email, intent)

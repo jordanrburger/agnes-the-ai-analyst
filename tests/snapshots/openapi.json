@@ -23546,6 +23546,33 @@
         "title": "ConfirmOut",
         "type": "object"
       },
+      "ConfirmScheduleProposalOut": {
+        "properties": {
+          "created": {
+            "title": "Created",
+            "type": "boolean"
+          },
+          "proposal": {
+            "$ref": "#/components/schemas/ScheduleProposalOut"
+          },
+          "schedule": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ScheduleOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "proposal",
+          "created"
+        ],
+        "title": "ConfirmScheduleProposalOut",
+        "type": "object"
+      },
       "ConfirmScopeBody": {
         "properties": {
           "access_mode": {
@@ -26744,6 +26771,17 @@
           "schedule": {
             "title": "Schedule",
             "type": "string"
+          },
+          "timezone": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Timezone"
           }
         },
         "required": [
@@ -30350,6 +30388,11 @@
       "DataSourcesOverview": {
         "description": "Every source on this instance, connection rows first, derived ones last.",
         "properties": {
+          "admin_uploads_shared": {
+            "default": false,
+            "title": "Admin Uploads Shared",
+            "type": "boolean"
+          },
           "can_store_secrets": {
             "title": "Can Store Secrets",
             "type": "boolean"
@@ -41253,6 +41296,200 @@
         "title": "HistoryTotals",
         "type": "object"
       },
+      "HomeAgent": {
+        "properties": {
+          "capability": {
+            "enum": [
+              "commands",
+              "connector"
+            ],
+            "title": "Capability",
+            "type": "string"
+          },
+          "hint": {
+            "title": "Hint",
+            "type": "string"
+          },
+          "icon_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Icon Url"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "label",
+          "capability",
+          "hint",
+          "icon_url"
+        ],
+        "title": "HomeAgent",
+        "type": "object"
+      },
+      "HomePage": {
+        "properties": {
+          "agents": {
+            "items": {
+              "$ref": "#/components/schemas/HomeAgent"
+            },
+            "title": "Agents",
+            "type": "array"
+          },
+          "automode": {
+            "title": "Automode",
+            "type": "boolean"
+          },
+          "example_prompts": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Example Prompts",
+            "type": "array"
+          },
+          "is_admin": {
+            "title": "Is Admin",
+            "type": "boolean"
+          },
+          "news_intro_html": {
+            "title": "News Intro Html",
+            "type": "string"
+          },
+          "onboarded": {
+            "title": "Onboarded",
+            "type": "boolean"
+          },
+          "overview_html": {
+            "title": "Overview Html",
+            "type": "string"
+          },
+          "setup_script": {
+            "title": "Setup Script",
+            "type": "string"
+          },
+          "status_frame": {
+            "title": "Status Frame",
+            "type": "boolean"
+          },
+          "workspace_dir": {
+            "title": "Workspace Dir",
+            "type": "string"
+          },
+          "workspace_launcher_word": {
+            "title": "Workspace Launcher Word",
+            "type": "string"
+          }
+        },
+        "required": [
+          "onboarded",
+          "is_admin",
+          "workspace_dir",
+          "workspace_launcher_word",
+          "automode",
+          "status_frame",
+          "overview_html",
+          "news_intro_html",
+          "agents",
+          "example_prompts",
+          "setup_script"
+        ],
+        "title": "HomePage",
+        "type": "object"
+      },
+      "HomeStatsResponse": {
+        "properties": {
+          "last_pull_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Pull At"
+          },
+          "projects": {
+            "title": "Projects",
+            "type": "integer"
+          },
+          "prompts": {
+            "title": "Prompts",
+            "type": "integer"
+          },
+          "sessions": {
+            "title": "Sessions",
+            "type": "integer"
+          },
+          "tokens": {
+            "$ref": "#/components/schemas/HomeStatsTokens"
+          },
+          "window": {
+            "enum": [
+              "24h",
+              "7d"
+            ],
+            "title": "Window",
+            "type": "string"
+          }
+        },
+        "required": [
+          "window",
+          "last_pull_at",
+          "sessions",
+          "prompts",
+          "tokens",
+          "projects"
+        ],
+        "title": "HomeStatsResponse",
+        "type": "object"
+      },
+      "HomeStatsTokens": {
+        "properties": {
+          "cache_creation": {
+            "title": "Cache Creation",
+            "type": "integer"
+          },
+          "cache_read": {
+            "title": "Cache Read",
+            "type": "integer"
+          },
+          "input": {
+            "title": "Input",
+            "type": "integer"
+          },
+          "output": {
+            "title": "Output",
+            "type": "integer"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "input",
+          "output",
+          "cache_read",
+          "cache_creation",
+          "total"
+        ],
+        "title": "HomeStatsTokens",
+        "type": "object"
+      },
       "HookEntry": {
         "properties": {
           "description": {
@@ -49649,6 +49886,48 @@
         "title": "MemoryActionRequest",
         "type": "object"
       },
+      "MemoryCheckAnswerOut": {
+        "properties": {
+          "answer": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Answer"
+          },
+          "answer_right": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Whether the answer shown was graded right.",
+            "title": "Answer Right"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "outcome": {
+            "title": "Outcome",
+            "type": "string"
+          }
+        },
+        "required": [
+          "label",
+          "outcome",
+          "answer"
+        ],
+        "title": "MemoryCheckAnswerOut",
+        "type": "object"
+      },
       "MemoryCheckDetailOut": {
         "properties": {
           "created_at": {
@@ -49667,6 +49946,18 @@
             "title": "Expectations",
             "type": "object"
           },
+          "expected_answer": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "What a right answer must say, in plain words.",
+            "title": "Expected Answer"
+          },
           "id": {
             "title": "Id",
             "type": "string"
@@ -49681,6 +49972,24 @@
               }
             ],
             "title": "Item Id"
+          },
+          "latest": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MemoryCheckLatestOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "must_not_say": {
+            "description": "Phrases only a wrong answer would assert.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Must Not Say",
+            "type": "array"
           },
           "origin": {
             "title": "Origin",
@@ -49737,6 +50046,33 @@
         "title": "MemoryCheckDetailOut",
         "type": "object"
       },
+      "MemoryCheckLatestOut": {
+        "properties": {
+          "answers": {
+            "items": {
+              "$ref": "#/components/schemas/MemoryCheckAnswerOut"
+            },
+            "title": "Answers",
+            "type": "array"
+          },
+          "evaluation_id": {
+            "title": "Evaluation Id",
+            "type": "string"
+          },
+          "verdict": {
+            "description": "One sentence on whether the change made the answers right.",
+            "title": "Verdict",
+            "type": "string"
+          }
+        },
+        "required": [
+          "evaluation_id",
+          "verdict",
+          "answers"
+        ],
+        "title": "MemoryCheckLatestOut",
+        "type": "object"
+      },
       "MemoryCheckListResponse": {
         "properties": {
           "checks": {
@@ -49771,6 +50107,18 @@
             "title": "Expectations",
             "type": "object"
           },
+          "expected_answer": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "What a right answer must say, in plain words.",
+            "title": "Expected Answer"
+          },
           "id": {
             "title": "Id",
             "type": "string"
@@ -49785,6 +50133,14 @@
               }
             ],
             "title": "Item Id"
+          },
+          "must_not_say": {
+            "description": "Phrases only a wrong answer would assert.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Must Not Say",
+            "type": "array"
           },
           "origin": {
             "title": "Origin",
@@ -49867,9 +50223,29 @@
             "title": "Evaluation Id",
             "type": "string"
           },
+          "label": {
+            "default": "",
+            "description": "Which side of the comparison this run is, in plain words.",
+            "title": "Label",
+            "type": "string"
+          },
+          "outcome": {
+            "default": "",
+            "description": "How the run's attempts went, or what failed.",
+            "title": "Outcome",
+            "type": "string"
+          },
           "passes": {
             "title": "Passes",
             "type": "integer"
+          },
+          "problems": {
+            "description": "What failed in the run's attempts, in plain words.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Problems",
+            "type": "array"
           },
           "role": {
             "title": "Role",
@@ -49899,6 +50275,45 @@
           "evaluation_id"
         ],
         "title": "MemoryCheckRunOut",
+        "type": "object"
+      },
+      "MemoryCheckWaitOut": {
+        "properties": {
+          "budget_spent": {
+            "description": "Today's memory check budget has no room for another check.",
+            "title": "Budget Spent",
+            "type": "boolean"
+          },
+          "budget_too_small": {
+            "description": "One check costs more than the whole daily budget, so the checks cannot run until it is raised.",
+            "title": "Budget Too Small",
+            "type": "boolean"
+          },
+          "position": {
+            "description": "The proposal's place among the memory proposals waiting for checks, from 1.",
+            "title": "Position",
+            "type": "integer"
+          },
+          "runs_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When the checks can run again because the daily budget resets; null when they run on the next check run.",
+            "title": "Runs At"
+          }
+        },
+        "required": [
+          "position",
+          "runs_at",
+          "budget_spent",
+          "budget_too_small"
+        ],
+        "title": "MemoryCheckWaitOut",
         "type": "object"
       },
       "MemoryCreateRequest": {
@@ -51154,6 +51569,16 @@
             ],
             "title": "Audience Hint"
           },
+          "check_wait": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MemoryCheckWaitOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "conflict_item_ids": {
             "items": {
               "type": "string"
@@ -51269,6 +51694,22 @@
             "title": "Evidence Withheld",
             "type": "boolean"
           },
+          "gap_kind": {
+            "anyOf": [
+              {
+                "enum": [
+                  "fix",
+                  "knowledge"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "For a source gap: fix when it describes something someone must correct in the data or documents, knowledge when it states lasting knowledge that may be promoted to memory.",
+            "title": "Gap Kind"
+          },
           "id": {
             "title": "Id",
             "type": "string"
@@ -51299,6 +51740,17 @@
               }
             ],
             "title": "Retargeted From"
+          },
+          "routed_to": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SourceGapRouteOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "For an open source gap: where it went. Absent once the gap is decided."
           },
           "scope": {
             "title": "Scope",
@@ -51418,6 +51870,16 @@
             ],
             "title": "Audience Hint"
           },
+          "check_wait": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MemoryCheckWaitOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "conflict_item_ids": {
             "items": {
               "type": "string"
@@ -51510,6 +51972,22 @@
             "title": "Evidence Count",
             "type": "integer"
           },
+          "gap_kind": {
+            "anyOf": [
+              {
+                "enum": [
+                  "fix",
+                  "knowledge"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "For a source gap: fix when it describes something someone must correct in the data or documents, knowledge when it states lasting knowledge that may be promoted to memory.",
+            "title": "Gap Kind"
+          },
           "id": {
             "title": "Id",
             "type": "string"
@@ -51540,6 +52018,17 @@
               }
             ],
             "title": "Retargeted From"
+          },
+          "routed_to": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SourceGapRouteOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "For an open source gap: where it went. Absent once the gap is decided."
           },
           "scope": {
             "title": "Scope",
@@ -51763,6 +52252,11 @@
               }
             ],
             "title": "Activated At"
+          },
+          "added_automatically": {
+            "default": false,
+            "title": "Added Automatically",
+            "type": "boolean"
           },
           "agent_id": {
             "title": "Agent Id",
@@ -53589,6 +54083,37 @@
       },
       "MyConnectionSource": {
         "properties": {
+          "access_level": {
+            "anyOf": [
+              {
+                "enum": [
+                  "view",
+                  "change"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Access Level"
+          },
+          "attention": {
+            "anyOf": [
+              {
+                "enum": [
+                  "sign_in_again",
+                  "setup_incomplete",
+                  "no_longer_available"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Attention"
+          },
           "auth_kind": {
             "enum": [
               "oauth",
@@ -53601,9 +54126,47 @@
             "title": "Can Act",
             "type": "boolean"
           },
+          "can_do": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Can Do",
+            "type": "array"
+          },
+          "cannot_do": {
+            "default": "",
+            "title": "Cannot Do",
+            "type": "string"
+          },
+          "catalog_slug": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Catalog Slug"
+          },
+          "category": {
+            "default": "Other",
+            "title": "Category",
+            "type": "string"
+          },
           "connect_hint": {
             "default": "",
             "title": "Connect Hint",
+            "type": "string"
+          },
+          "display_name": {
+            "default": "",
+            "title": "Display Name",
+            "type": "string"
+          },
+          "example_question": {
+            "default": "",
+            "title": "Example Question",
             "type": "string"
           },
           "expires_at": {
@@ -53616,6 +54179,33 @@
               }
             ],
             "title": "Expires At"
+          },
+          "family": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Family"
+          },
+          "family_label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Family Label"
+          },
+          "has_icon": {
+            "default": false,
+            "title": "Has Icon",
+            "type": "boolean"
           },
           "has_secret": {
             "title": "Has Secret",
@@ -53633,6 +54223,16 @@
             "title": "Name",
             "type": "string"
           },
+          "offered": {
+            "default": true,
+            "title": "Offered",
+            "type": "boolean"
+          },
+          "popular": {
+            "default": false,
+            "title": "Popular",
+            "type": "boolean"
+          },
           "source_has_tools": {
             "title": "Source Has Tools",
             "type": "boolean"
@@ -53640,6 +54240,11 @@
           "stored": {
             "title": "Stored",
             "type": "boolean"
+          },
+          "summary": {
+            "default": "",
+            "title": "Summary",
+            "type": "string"
           },
           "transport": {
             "anyOf": [
@@ -53662,6 +54267,17 @@
               }
             ],
             "title": "Updated At"
+          },
+          "user_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "User Count"
           }
         },
         "required": [
@@ -53812,6 +54428,11 @@
       },
       "MySourceCredential": {
         "properties": {
+          "category": {
+            "default": "Data",
+            "title": "Category",
+            "type": "string"
+          },
           "connected": {
             "title": "Connected",
             "type": "boolean"
@@ -53831,9 +54452,19 @@
             ],
             "title": "Display Key"
           },
+          "display_name": {
+            "default": "",
+            "title": "Display Name",
+            "type": "string"
+          },
           "label": {
             "title": "Label",
             "type": "string"
+          },
+          "popular": {
+            "default": false,
+            "title": "Popular",
+            "type": "boolean"
           },
           "required": {
             "title": "Required",
@@ -53847,6 +54478,11 @@
             "title": "Stored",
             "type": "boolean"
           },
+          "summary": {
+            "default": "",
+            "title": "Summary",
+            "type": "string"
+          },
           "updated_at": {
             "anyOf": [
               {
@@ -53857,6 +54493,17 @@
               }
             ],
             "title": "Updated At"
+          },
+          "user_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "User Count"
           }
         },
         "required": [
@@ -55615,6 +56262,25 @@
         "title": "OnboardedRequest",
         "type": "object"
       },
+      "OnboardedResponse": {
+        "properties": {
+          "onboarded": {
+            "title": "Onboarded",
+            "type": "boolean"
+          },
+          "status": {
+            "const": "ok",
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status",
+          "onboarded"
+        ],
+        "title": "OnboardedResponse",
+        "type": "object"
+      },
       "OnboardingStatusResponse": {
         "properties": {
           "last_pull_at": {
@@ -56187,6 +56853,53 @@
         "title": "OpenQuestionDismissIn",
         "type": "object"
       },
+      "OpenQuestionDomainIn": {
+        "additionalProperties": false,
+        "properties": {
+          "domain_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Domain Id"
+          }
+        },
+        "required": [
+          "domain_id"
+        ],
+        "title": "OpenQuestionDomainIn",
+        "type": "object"
+      },
+      "OpenQuestionDomainOut": {
+        "properties": {
+          "domain_id": {
+            "title": "Domain Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "owners": {
+            "items": {
+              "$ref": "#/components/schemas/OpenQuestionOwnerOut"
+            },
+            "title": "Owners",
+            "type": "array"
+          }
+        },
+        "required": [
+          "domain_id",
+          "name",
+          "owners"
+        ],
+        "title": "OpenQuestionDomainOut",
+        "type": "object"
+      },
       "OpenQuestionGroupOut": {
         "properties": {
           "conversations": {
@@ -56232,6 +56945,25 @@
           "questions"
         ],
         "title": "OpenQuestionListResponse",
+        "type": "object"
+      },
+      "OpenQuestionMergeIn": {
+        "additionalProperties": false,
+        "properties": {
+          "question_ids": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 200,
+            "minItems": 2,
+            "title": "Question Ids",
+            "type": "array"
+          }
+        },
+        "required": [
+          "question_ids"
+        ],
+        "title": "OpenQuestionMergeIn",
         "type": "object"
       },
       "OpenQuestionOut": {
@@ -56299,6 +57031,16 @@
             "title": "Distinct Users",
             "type": "integer"
           },
+          "domain": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/OpenQuestionDomainOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "first_seen_at": {
             "anyOf": [
               {
@@ -56309,6 +57051,17 @@
               }
             ],
             "title": "First Seen At"
+          },
+          "group_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Group Id"
           },
           "last_seen_at": {
             "anyOf": [
@@ -56358,6 +57111,10 @@
             "title": "Signals",
             "type": "integer"
           },
+          "split": {
+            "title": "Split",
+            "type": "boolean"
+          },
           "status": {
             "enum": [
               "open",
@@ -56372,6 +57129,13 @@
             "title": "Subject",
             "type": "string"
           },
+          "suggested_merges": {
+            "items": {
+              "$ref": "#/components/schemas/OpenQuestionSuggestionOut"
+            },
+            "title": "Suggested Merges",
+            "type": "array"
+          },
           "topics": {
             "items": {
               "$ref": "#/components/schemas/OpenQuestionTopicOut"
@@ -56385,6 +57149,13 @@
             },
             "title": "Versions",
             "type": "object"
+          },
+          "wordings": {
+            "items": {
+              "$ref": "#/components/schemas/OpenQuestionWordingOut"
+            },
+            "title": "Wordings",
+            "type": "array"
           }
         },
         "required": [
@@ -56406,9 +57177,32 @@
           "answer_signal_id",
           "note",
           "decision_id",
-          "decision_title"
+          "decision_title",
+          "wordings",
+          "group_id",
+          "split",
+          "domain",
+          "suggested_merges"
         ],
         "title": "OpenQuestionOut",
+        "type": "object"
+      },
+      "OpenQuestionOwnerOut": {
+        "properties": {
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "user_id": {
+            "title": "User Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "user_id",
+          "name"
+        ],
+        "title": "OpenQuestionOwnerOut",
         "type": "object"
       },
       "OpenQuestionSampleOut": {
@@ -56441,6 +57235,24 @@
         "title": "OpenQuestionSampleOut",
         "type": "object"
       },
+      "OpenQuestionSuggestionOut": {
+        "properties": {
+          "question_id": {
+            "title": "Question Id",
+            "type": "string"
+          },
+          "subject": {
+            "title": "Subject",
+            "type": "string"
+          }
+        },
+        "required": [
+          "question_id",
+          "subject"
+        ],
+        "title": "OpenQuestionSuggestionOut",
+        "type": "object"
+      },
       "OpenQuestionTopicOut": {
         "properties": {
           "conversations": {
@@ -56469,6 +57281,67 @@
           "conversations"
         ],
         "title": "OpenQuestionTopicOut",
+        "type": "object"
+      },
+      "OpenQuestionWordingOut": {
+        "properties": {
+          "conversations": {
+            "title": "Conversations",
+            "type": "integer"
+          },
+          "distinct_users": {
+            "title": "Distinct Users",
+            "type": "integer"
+          },
+          "last_seen_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Seen At"
+          },
+          "question_id": {
+            "title": "Question Id",
+            "type": "string"
+          },
+          "signals": {
+            "title": "Signals",
+            "type": "integer"
+          },
+          "split": {
+            "title": "Split",
+            "type": "boolean"
+          },
+          "status": {
+            "enum": [
+              "open",
+              "answered",
+              "dismissed",
+              "decided"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "subject": {
+            "title": "Subject",
+            "type": "string"
+          }
+        },
+        "required": [
+          "question_id",
+          "subject",
+          "status",
+          "signals",
+          "distinct_users",
+          "conversations",
+          "last_seen_at",
+          "split"
+        ],
+        "title": "OpenQuestionWordingOut",
         "type": "object"
       },
       "OtlpExportStatus": {
@@ -58286,13 +59159,47 @@
           "captures": {
             "$ref": "#/components/schemas/CaptureHealthOut"
           },
+          "check_budget_resets_at": {
+            "description": "When the daily memory check budget starts again (UTC midnight).",
+            "format": "date-time",
+            "title": "Check Budget Resets At",
+            "type": "string"
+          },
+          "check_budget_state": {
+            "description": "off: the budget is 0; near: 80% of it is spent; spent: no further memory check can start today; over: today's spend passed the budget; too_small: one check costs more than the whole budget.",
+            "enum": [
+              "off",
+              "ok",
+              "near",
+              "spent",
+              "over",
+              "too_small"
+            ],
+            "title": "Check Budget State",
+            "type": "string"
+          },
+          "check_budget_too_small": {
+            "description": "One check costs more than the whole daily budget, so no reset lets checks run until it is raised.",
+            "title": "Check Budget Too Small",
+            "type": "boolean"
+          },
           "check_budget_usd": {
             "title": "Check Budget Usd",
+            "type": "number"
+          },
+          "check_estimate_usd": {
+            "description": "What one memory check attempt is expected to cost: the dearest recent attempt with its grading.",
+            "title": "Check Estimate Usd",
             "type": "number"
           },
           "check_spent_today_usd": {
             "title": "Check Spent Today Usd",
             "type": "number"
+          },
+          "checks_waiting": {
+            "description": "Memory proposals waiting for their checks, including those stopped by a spent budget.",
+            "title": "Checks Waiting",
+            "type": "integer"
           },
           "cost": {
             "items": {
@@ -58338,6 +59245,11 @@
           "cost",
           "check_budget_usd",
           "check_spent_today_usd",
+          "check_budget_state",
+          "check_budget_too_small",
+          "check_estimate_usd",
+          "check_budget_resets_at",
+          "checks_waiting",
           "signals",
           "judgement",
           "embeddings",
@@ -60195,6 +61107,11 @@
               }
             ]
           },
+          "sharepoint_access_refresh": {
+            "default": false,
+            "title": "Sharepoint Access Refresh",
+            "type": "boolean"
+          },
           "telegram": {
             "$ref": "#/components/schemas/ProfileTelegram"
           },
@@ -60512,6 +61429,40 @@
           "content"
         ],
         "title": "PromptPutRequest",
+        "type": "object"
+      },
+      "ProposeScheduleRequest": {
+        "properties": {
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "prompt": {
+            "title": "Prompt",
+            "type": "string"
+          },
+          "schedule": {
+            "title": "Schedule",
+            "type": "string"
+          },
+          "timezone": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Timezone"
+          }
+        },
+        "required": [
+          "name",
+          "schedule",
+          "prompt"
+        ],
+        "title": "ProposeScheduleRequest",
         "type": "object"
       },
       "PublishFileBody": {
@@ -61168,6 +62119,154 @@
           "send_attempts"
         ],
         "title": "PurchaseTechnicalView",
+        "type": "object"
+      },
+      "PushDeviceItem": {
+        "properties": {
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "environment": {
+            "title": "Environment",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "last_seen_at": {
+            "format": "date-time",
+            "title": "Last Seen At",
+            "type": "string"
+          },
+          "registration_generation": {
+            "title": "Registration Generation",
+            "type": "integer"
+          },
+          "topic": {
+            "title": "Topic",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "environment",
+          "topic",
+          "registration_generation",
+          "created_at",
+          "last_seen_at"
+        ],
+        "title": "PushDeviceItem",
+        "type": "object"
+      },
+      "PushDeviceList": {
+        "description": "The caller's active push devices. Never a device token.",
+        "properties": {
+          "devices": {
+            "items": {
+              "$ref": "#/components/schemas/PushDeviceItem"
+            },
+            "title": "Devices",
+            "type": "array"
+          }
+        },
+        "required": [
+          "devices"
+        ],
+        "title": "PushDeviceList",
+        "type": "object"
+      },
+      "PushDeviceRegistered": {
+        "description": "A push device registered to the caller. Registering the same token again returns the same id.",
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "registration_generation": {
+            "title": "Registration Generation",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "registration_generation"
+        ],
+        "title": "PushDeviceRegistered",
+        "type": "object"
+      },
+      "PushDeviceRegistration": {
+        "properties": {
+          "device_token": {
+            "pattern": "^[0-9a-fA-F]{64,200}$",
+            "title": "Device Token",
+            "type": "string"
+          },
+          "environment": {
+            "enum": [
+              "sandbox",
+              "production"
+            ],
+            "title": "Environment",
+            "type": "string"
+          }
+        },
+        "required": [
+          "device_token",
+          "environment"
+        ],
+        "title": "PushDeviceRegistration",
+        "type": "object"
+      },
+      "PushSecretBody": {
+        "properties": {
+          "value": {
+            "title": "Value",
+            "type": "string"
+          }
+        },
+        "required": [
+          "value"
+        ],
+        "title": "PushSecretBody",
+        "type": "object"
+      },
+      "PushSecretStatus": {
+        "description": "One APNs signing key's presence for an environment. Never its value.",
+        "properties": {
+          "environment": {
+            "title": "Environment",
+            "type": "string"
+          },
+          "has_value": {
+            "title": "Has Value",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "environment",
+          "has_value"
+        ],
+        "title": "PushSecretStatus",
+        "type": "object"
+      },
+      "PushSecretsStatus": {
+        "description": "What `GET /api/admin/push-secrets` answers.",
+        "properties": {
+          "secrets": {
+            "items": {
+              "$ref": "#/components/schemas/PushSecretStatus"
+            },
+            "title": "Secrets",
+            "type": "array"
+          }
+        },
+        "required": [
+          "secrets"
+        ],
+        "title": "PushSecretsStatus",
         "type": "object"
       },
       "QueryDryRunResponse": {
@@ -65563,6 +66662,17 @@
             ],
             "title": "Schedule Label"
           },
+          "timezone": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Timezone"
+          },
           "updated_at": {
             "anyOf": [
               {
@@ -65584,6 +66694,133 @@
           "enabled"
         ],
         "title": "ScheduleOut",
+        "type": "object"
+      },
+      "ScheduleProposalOut": {
+        "properties": {
+          "agent_id": {
+            "title": "Agent Id",
+            "type": "string"
+          },
+          "agent_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Agent Name"
+          },
+          "agent_slug": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Agent Slug"
+          },
+          "confirm_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Confirm Url"
+          },
+          "created_at": {
+            "title": "Created At",
+            "type": "string"
+          },
+          "decided_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Decided At"
+          },
+          "expires_at": {
+            "title": "Expires At",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "next_runs": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Next Runs",
+            "type": "array"
+          },
+          "prompt": {
+            "title": "Prompt",
+            "type": "string"
+          },
+          "schedule": {
+            "title": "Schedule",
+            "type": "string"
+          },
+          "schedule_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Schedule Id"
+          },
+          "schedule_label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Schedule Label"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "timezone": {
+            "title": "Timezone",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "agent_id",
+          "name",
+          "schedule",
+          "timezone",
+          "prompt",
+          "status",
+          "created_at",
+          "expires_at"
+        ],
+        "title": "ScheduleProposalOut",
         "type": "object"
       },
       "ScheduleRowOut": {
@@ -65751,6 +66988,17 @@
               }
             ],
             "title": "Schedule Label"
+          },
+          "timezone": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Timezone"
           }
         },
         "required": [
@@ -73028,6 +74276,52 @@
         "title": "SetupTokenItem",
         "type": "object"
       },
+      "SharePointAccessRefreshJob": {
+        "properties": {
+          "connection_id": {
+            "title": "Connection Id",
+            "type": "string"
+          },
+          "deduped": {
+            "title": "Deduped",
+            "type": "boolean"
+          },
+          "job_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Job Id"
+          }
+        },
+        "required": [
+          "connection_id",
+          "job_id",
+          "deduped"
+        ],
+        "title": "SharePointAccessRefreshJob",
+        "type": "object"
+      },
+      "SharePointAccessRefreshStarted": {
+        "properties": {
+          "jobs": {
+            "items": {
+              "$ref": "#/components/schemas/SharePointAccessRefreshJob"
+            },
+            "title": "Jobs",
+            "type": "array"
+          }
+        },
+        "required": [
+          "jobs"
+        ],
+        "title": "SharePointAccessRefreshStarted",
+        "type": "object"
+      },
       "SharePreview": {
         "properties": {
           "agent_id": {
@@ -74167,6 +75461,74 @@
         "title": "SourceConnection",
         "type": "object"
       },
+      "SourceConnectionTestResult": {
+        "properties": {
+          "detail": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Detail"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "ok": {
+            "title": "Ok",
+            "type": "boolean"
+          },
+          "project_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Project Name"
+          },
+          "status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status"
+          },
+          "wait": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Wait"
+          }
+        },
+        "required": [
+          "ok"
+        ],
+        "title": "SourceConnectionTestResult",
+        "type": "object"
+      },
       "SourceCostCell": {
         "description": "BigQuery / Snowflake / Databricks query caps, as the operator wrote them.",
         "properties": {
@@ -74259,6 +75621,28 @@
               }
             ],
             "title": "Auth Kind"
+          },
+          "catalog_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Catalog Name"
+          },
+          "catalog_slug": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Catalog Slug"
           },
           "id": {
             "title": "Id",
@@ -74370,6 +75754,57 @@
           "collections_no_group"
         ],
         "title": "SourceFileCell",
+        "type": "object"
+      },
+      "SourceGapRouteOut": {
+        "properties": {
+          "metric_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Metric Id"
+          },
+          "owner_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Owner Name"
+          },
+          "owner_user_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Owner User Id"
+          },
+          "to": {
+            "description": "metric_owner when a fix the gap describes went to the owner of the metric it names; admins otherwise.",
+            "enum": [
+              "metric_owner",
+              "admins"
+            ],
+            "title": "To",
+            "type": "string"
+          }
+        },
+        "required": [
+          "to"
+        ],
+        "title": "SourceGapRouteOut",
         "type": "object"
       },
       "SourceNextStep": {
@@ -83589,6 +85024,17 @@
               }
             ],
             "title": "Schedule"
+          },
+          "timezone": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Timezone"
           }
         },
         "title": "UpdateScheduleRequest",
@@ -84665,6 +86111,57 @@
           "action"
         ],
         "title": "UserActivityRow",
+        "type": "object"
+      },
+      "UserMembershipRefreshJob": {
+        "properties": {
+          "connection_id": {
+            "title": "Connection Id",
+            "type": "string"
+          },
+          "deduped": {
+            "title": "Deduped",
+            "type": "boolean"
+          },
+          "job_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Job Id"
+          }
+        },
+        "required": [
+          "connection_id",
+          "job_id",
+          "deduped"
+        ],
+        "title": "UserMembershipRefreshJob",
+        "type": "object"
+      },
+      "UserMembershipRefreshStarted": {
+        "properties": {
+          "jobs": {
+            "items": {
+              "$ref": "#/components/schemas/UserMembershipRefreshJob"
+            },
+            "title": "Jobs",
+            "type": "array"
+          },
+          "user_id": {
+            "title": "User Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "user_id",
+          "jobs"
+        ],
+        "title": "UserMembershipRefreshStarted",
         "type": "object"
       },
       "UserMembershipResponse": {
@@ -85886,6 +87383,11 @@
             "title": "Id",
             "type": "string"
           },
+          "target_kind": {
+            "description": "semantic_model for a proposed change to the metric's definition, source_gap for a fix someone must make to the data or documents behind it.",
+            "title": "Target Kind",
+            "type": "string"
+          },
           "title": {
             "title": "Title",
             "type": "string"
@@ -85893,6 +87395,7 @@
         },
         "required": [
           "id",
+          "target_kind",
           "title",
           "address",
           "created_at"
@@ -88762,7 +90265,7 @@
   "info": {
     "description": "Self-hosted AI harness: governed data access, skills marketplace, corporate memory, and agent workspaces",
     "title": "AI Harness",
-    "version": "1.5.0"
+    "version": "1.6.0"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -108322,6 +109825,193 @@
         ]
       }
     },
+    "/api/admin/push-secrets": {
+      "get": {
+        "description": "Presence of the APNs signing keys, one per environment. Never a value.",
+        "operationId": "list_push_secrets_api_admin_push_secrets_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PushSecretsStatus"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Push Secrets",
+        "tags": [
+          "admin-push-secrets"
+        ]
+      }
+    },
+    "/api/admin/push-secrets/{environment}": {
+      "delete": {
+        "description": "Clear the APNs signing key of one environment from the vault. Devices registered for it stop receiving push notifications.",
+        "operationId": "delete_push_secret_api_admin_push_secrets__environment__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "environment",
+            "required": true,
+            "schema": {
+              "title": "Environment",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Delete Push Secret",
+        "tags": [
+          "admin-push-secrets"
+        ]
+      },
+      "put": {
+        "description": "Store or rotate the APNs signing key (.p8 PEM) of one environment in the vault. Write-only; the next send uses it.",
+        "operationId": "set_push_secret_api_admin_push_secrets__environment__put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "environment",
+            "required": true,
+            "schema": {
+              "title": "Environment",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PushSecretBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PushSecretStatus"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Set Push Secret",
+        "tags": [
+          "admin-push-secrets"
+        ]
+      }
+    },
     "/api/admin/recipes": {
       "get": {
         "operationId": "admin_list_recipes_api_admin_recipes_get",
@@ -116333,7 +118023,7 @@
     },
     "/api/admin/sharepoint/connections/{connection_id}/access/membership-refresh": {
       "post": {
-        "description": "Refresh the connection's site-group snapshots and every due user's membership snapshot now,\nonce, without waiting for the next run of the refresh chain.",
+        "description": "Refresh the connection's site-group snapshots now, and mark the membership snapshot of every linked\nuser of the connection's tenant due now, so each is refreshed at once instead of on its schedule.",
         "operationId": "refresh_memberships_now_api_admin_sharepoint_connections__connection_id__access_membership_refresh_post",
         "parameters": [
           {
@@ -119818,6 +121508,71 @@
         ]
       }
     },
+    "/api/admin/sharepoint/users/{user_id}/membership-refresh": {
+      "post": {
+        "description": "Refresh one user's membership snapshot now: mark it due and start the users refresh of every SharePoint\nconnection in the tenant of the user's linked Entra identity. `409 no_linked_entra_identity` when the user\nhas none, `409 no_sharepoint_connection_for_tenant` when no SharePoint connection reads that tenant.",
+        "operationId": "refresh_user_membership_now_api_admin_sharepoint_users__user_id__membership_refresh_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "user_id",
+            "required": true,
+            "schema": {
+              "title": "User Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UserMembershipRefreshStarted"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Refresh User Membership Now",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
     "/api/admin/slack-secrets": {
       "get": {
         "description": "Presence/source status for the three Slack tokens. Never leaks values.",
@@ -120040,7 +121795,13 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/SourceConnection"
+                  },
+                  "title": "Response List Connections Api Admin Source Connections Get",
+                  "type": "array"
+                }
               }
             },
             "description": "Successful Response"
@@ -120102,7 +121863,9 @@
           "201": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/SourceConnection"
+                }
               }
             },
             "description": "Successful Response"
@@ -120314,7 +122077,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/SourceConnection"
+                }
               }
             },
             "description": "Successful Response"
@@ -120695,7 +122460,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/SourceConnectionTestResult"
+                }
               }
             },
             "description": "Successful Response"
@@ -145425,6 +147192,62 @@
         ]
       }
     },
+    "/api/home": {
+      "get": {
+        "description": "What the `/home` page shows the caller: whether they finished setup,\nthe agents the setup prompt can target, example prompts built from the\ndata they can query, the setup script for Claude Code, and the operator's\noverview and news intro as sanitized HTML.",
+        "operationId": "get_home_api_home_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HomePage"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Home",
+        "tags": [
+          "home"
+        ]
+      }
+    },
     "/api/initial-workspace": {
       "get": {
         "description": "Status probe consumed by ``agnes init``. Always 200.\n\nReturns ``configured: false`` when no template is registered (CLI then\nfalls through to the existing default flow). Returns ``configured:\ntrue, synced: false`` when registered but never synced (or last sync\nfailed); CLI shows a typed error pointing at /admin/server-config.\nReturns full metadata + manifest when configured + synced.",
@@ -151510,7 +153333,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/HomeStatsResponse"
+                }
               }
             },
             "description": "Successful Response"
@@ -151770,7 +153595,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/OnboardedResponse"
+                }
               }
             },
             "description": "Successful Response"
@@ -153393,6 +155220,62 @@
         ]
       }
     },
+    "/api/me/sharepoint-access/membership-refresh": {
+      "post": {
+        "description": "Refresh the calling user's SharePoint membership snapshot now, so a group change in Microsoft Entra ID\nreaches the documents they can read in seconds. Once a minute per person: `429` with\n`retry_after_seconds` otherwise. `409 feature_disabled` when SharePoint is off,\n`409 document_read_model_off` when SharePoint documents are not filtered per person,\n`409 no_linked_entra_identity` without a linked Entra identity, and\n`409 no_sharepoint_connection_for_tenant` when no SharePoint connection reads that tenant.",
+        "operationId": "refresh_my_sharepoint_access_api_me_sharepoint_access_membership_refresh_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SharePointAccessRefreshStarted"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Refresh My Sharepoint Access",
+        "tags": [
+          "me"
+        ]
+      }
+    },
     "/api/me/stats/queries": {
       "get": {
         "description": "Audit-log rows where ``action LIKE 'query.%'`` for the caller.\n\nCovers query.local (DuckDB on parquet), query.hybrid (BQ + local\njoin), query.remote (BQ direct), and query.internal (admin\ninternal queries that get attributed to the actor). Cursor\npagination on (timestamp, id) so streams under concurrent\nwrites don't double-render rows.",
@@ -154849,7 +156732,7 @@
     },
     "/api/memory/open-questions": {
       "get": {
-        "description": "Open knowledge questions: what people needed the organisation to have decided, and it had not.\n\nEach question gathers the `knowledge_missing` memory signals whose wording matches once case and spacing are\nignored, most-asked first. An answered, dismissed or decided\nquestion is open again (`reopened`) when a conversation the decision did not consider asks it. Pass\n`include_decided=true` to list answered, dismissed and decided questions too. A decided question names the\ncompany decision that answered it (`decision_id`, `decision_title`). Admin only.",
+        "description": "Open knowledge questions: what people needed the organisation to have decided, and it had not.\n\nOne row per group of paraphrased questions, most people first. A question gathers the `knowledge_missing`\nmemory signals whose wording matches once case and spacing are ignored; questions join one group when their\nconversations share a dominant Conversation Topic and their wording overlaps, or when an admin merged them, and\nleave it when an admin splits one out. `wordings` lists every question in the group with its own counts; the\ngroup's `signals`, `distinct_users` and `conversations` count them together, and `question_id` and `subject`\nare the most-asked wording's. Answering, dismissing or deciding a group closes every question in it, and a\nlater paraphrase joins the closed group. A closed group is open again (`reopened`) when a conversation no\ndecision considered asks one of its questions after the decision. `domain` is the group's owning domain with\nthe people who hold decision rights on it. On an open group none of whose conversations has a Conversation\nTopic, `suggested_merges` names the other such open groups worded alike (sharing at least two content words\nand 60% of the shorter wording's, and neither negated where the other is not), at most six, closest\nfirst, for an admin to merge; nothing is merged until they do. Pass\n`include_decided=true` to list answered, dismissed and decided groups too. A decided group names the company decision that answered it (`decision_id`, `decision_title`).\nAdmin only.",
         "operationId": "list_memory_open_questions_api_memory_open_questions_get",
         "parameters": [
           {
@@ -154925,9 +156808,75 @@
         ]
       }
     },
+    "/api/memory/open-questions/merge": {
+      "post": {
+        "description": "Merge the groups of the listed open knowledge questions into one group. Admin only.\n\nThe group keeps the most-asked question's id. A question split out earlier joins the group. Every question\nkeeps its own decision; the group's status follows its latest decision, so merging an open question into an\nanswered group closes it unless it was asked after the answer. `422 nothing_to_merge` when the ids name fewer\nthan two groups, `404 question_not_found` for an unknown id.",
+        "operationId": "merge_memory_open_questions_api_memory_open_questions_merge_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OpenQuestionMergeIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OpenQuestionOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Merge Memory Open Questions",
+        "tags": [
+          "memory"
+        ]
+      }
+    },
     "/api/memory/open-questions/{question_id}": {
       "get": {
-        "description": "One open knowledge question with its history: its most recent conversations across signals prompt versions\n(newest first, at most 200; `question.conversations` is the full count) with the prompt version that read\neach and its Conversation Topic, the\nConversation Topics it recurs in, and the paraphrases it is merged with. Paraphrases are questions whose\nconversations share a dominant Conversation Topic and whose wording overlaps; `paraphrase_group` counts the\nwhole group. Admin only; `404 question_not_found` for an unknown id.",
+        "description": "One open knowledge question's group with its history: the most recent conversations of every question in the\ngroup across signals prompt versions (newest first, at most 200; `question.conversations` is the full count)\nwith the prompt version that read each and its Conversation Topic, and the Conversation Topics it recurs in.\nAny wording's id finds its group. `paraphrase_group` repeats the group's ids and counts. Admin only;\n`404 question_not_found` for an unknown id.",
         "operationId": "get_memory_open_question_api_memory_open_questions__question_id__get",
         "parameters": [
           {
@@ -155191,6 +157140,202 @@
           }
         },
         "summary": "Dismiss Memory Open Question",
+        "tags": [
+          "memory"
+        ]
+      }
+    },
+    "/api/memory/open-questions/{question_id}/domain": {
+      "put": {
+        "description": "Set the owning domain of an open knowledge question's group, or clear it with `null`. Admin only.\n\nThe domain's decision-rights holders are shown as the group's owners, and a decision requested from the group\ngoes to them. `422 unknown_domain` for a domain that does not exist.",
+        "operationId": "set_memory_open_question_domain_api_memory_open_questions__question_id__domain_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "question_id",
+            "required": true,
+            "schema": {
+              "title": "Question Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OpenQuestionDomainIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OpenQuestionOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Set Memory Open Question Domain",
+        "tags": [
+          "memory"
+        ]
+      }
+    },
+    "/api/memory/open-questions/{question_id}/split": {
+      "delete": {
+        "description": "Undo a split: the question may be grouped with its paraphrases again. Admin only.",
+        "operationId": "unsplit_memory_open_question_api_memory_open_questions__question_id__split_delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "question_id",
+            "required": true,
+            "schema": {
+              "title": "Question Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Unsplit Memory Open Question",
+        "tags": [
+          "memory"
+        ]
+      },
+      "put": {
+        "description": "Split one question out of its group, so it stands alone and is never grouped automatically again. Admin only.\n\nA question split out of a closed group is open again on its own. Returns the question on its own.",
+        "operationId": "split_memory_open_question_api_memory_open_questions__question_id__split_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "question_id",
+            "required": true,
+            "schema": {
+              "title": "Question Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OpenQuestionOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Split Memory Open Question",
         "tags": [
           "memory"
         ]
@@ -165989,6 +168134,72 @@
         ]
       }
     },
+    "/api/v1/agent-schedule-proposals": {
+      "post": {
+        "description": "Record a recurring run the agent proposes for its owner, from inside the owner's live web chat. Nothing is scheduled: the proposal is inert until the owner opens `confirm_url` in a browser and presses Create schedule. The agent and the owner come from the session, never from the body. The time zone is the one given, else the owner's, else the instance default, and is frozen into the proposal. `403 not_your_agent` for anyone but the agent's owner, `403 human_turn_required` for a scheduled, triggered, delegated, API or channel run, `409 agent_is_draft` / `agent_paused` / `default_agent`, `429 too_many_pending_proposals`.",
+        "operationId": "propose_schedule_api_v1_agent_schedule_proposals_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProposeScheduleRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScheduleProposalOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Propose Schedule",
+        "tags": [
+          "agent-schedule-proposals"
+        ]
+      }
+    },
     "/api/v1/agent-schedules": {
       "get": {
         "description": "Every schedule you own, across every agent \u2014 the activity view's read.\n\nNot `/api/v1/agents/schedules`, for the reason the module note above gives\nabout `/agents/attention`: `agents_admin` owns that prefix and declares\n`GET /{agent_id}`, so the path would resolve as `agent_id=\"schedules\"` and\n404. This sits beside `/agent-runs/attention`, which spans an owner's\nagents the same way.\n\nThe row shape, and why `last_dispatch_status` and `last_run` are two\nseparate fields rather than one, live in `app.services.agent_activity` \u2014\nthe `/agents/schedules` page server-renders from the same assembly, and the\ntwo must not be able to drift.",
@@ -174378,6 +176589,409 @@
         "summary": "Download Agent Job File",
         "tags": [
           "agent-runtime"
+        ]
+      }
+    },
+    "/api/v1/me/push-devices": {
+      "get": {
+        "description": "The caller's active push devices.",
+        "operationId": "list_push_devices_api_v1_me_push_devices_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PushDeviceList"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Push Devices",
+        "tags": [
+          "push-devices"
+        ]
+      },
+      "put": {
+        "description": "Register the caller's iPhone for push notifications.\n\nBinds the device token to the caller and to the personal access token that registered it. A token already\nbound to another account is rebound to the caller, so the earlier account stops receiving its push notifications.",
+        "operationId": "register_push_device_api_v1_me_push_devices_put",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PushDeviceRegistration"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PushDeviceRegistered"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "user_pat_required"
+          },
+          "409": {
+            "description": "push_device_limit"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "429": {
+            "description": "push_registration_rate_limited"
+          },
+          "503": {
+            "description": "push_not_enabled: push is off or not set up for the requested environment"
+          }
+        },
+        "summary": "Register Push Device",
+        "tags": [
+          "push-devices"
+        ]
+      }
+    },
+    "/api/v1/me/push-devices/{device_id}": {
+      "delete": {
+        "description": "Remove one of the caller's push devices.\n\nAllowed for the personal access token that registered the device, or for any of the caller's credentials that\nnames the device's current registration_generation. A token that was replaced by a newer registration removes\nnothing. Another account's device answers 404.",
+        "operationId": "remove_push_device_api_v1_me_push_devices__device_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "device_id",
+            "required": true,
+            "schema": {
+              "title": "Device Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The device's current registration_generation, to remove it with a credential other than the one that registered it.",
+            "in": "query",
+            "name": "registration_generation",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The device's current registration_generation, to remove it with a credential other than the one that registered it.",
+              "title": "Registration Generation"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "404": {
+            "description": "push_device_not_found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Remove Push Device",
+        "tags": [
+          "push-devices"
+        ]
+      }
+    },
+    "/api/v1/schedule-proposals/{proposal_id}": {
+      "get": {
+        "description": "One schedule proposal an agent made for the caller, with its exact terms, the next run times in its time zone and its state (`pending`, `created`, `declined` or `expired`). Anyone but the owner gets `404 proposal_not_found`.",
+        "operationId": "get_schedule_proposal_api_v1_schedule_proposals__proposal_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "proposal_id",
+            "required": true,
+            "schema": {
+              "title": "Proposal Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScheduleProposalOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Schedule Proposal",
+        "tags": [
+          "agent-schedule-proposals"
+        ]
+      }
+    },
+    "/api/v1/schedule-proposals/{proposal_id}/confirm": {
+      "post": {
+        "description": "Create the schedule a proposal describes, running unattended as the caller. Only the owner's own browser session can do this: a chat or agent sandbox credential, a personal access token and an MCP connector token are all refused. Confirming twice returns the same schedule without creating another. `409 proposal_expired` / `proposal_declined` / `schedule_name_taken`, `400 schedule_limit`.",
+        "operationId": "confirm_schedule_proposal_api_v1_schedule_proposals__proposal_id__confirm_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "proposal_id",
+            "required": true,
+            "schema": {
+              "title": "Proposal Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConfirmScheduleProposalOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Confirm Schedule Proposal",
+        "tags": [
+          "agent-schedule-proposals"
+        ]
+      }
+    },
+    "/api/v1/schedule-proposals/{proposal_id}/decline": {
+      "post": {
+        "description": "Decline a schedule proposal; nothing is scheduled. Only the owner's own browser session can do this. Declining twice is harmless; `409 proposal_already_created` once the schedule exists.",
+        "operationId": "decline_schedule_proposal_api_v1_schedule_proposals__proposal_id__decline_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "proposal_id",
+            "required": true,
+            "schema": {
+              "title": "Proposal Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScheduleProposalOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Decline Schedule Proposal",
+        "tags": [
+          "agent-schedule-proposals"
         ]
       }
     },

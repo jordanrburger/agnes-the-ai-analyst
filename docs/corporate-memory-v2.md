@@ -765,8 +765,8 @@ A check has a question and an expectation block with these keys:
 | Key | Matched how |
 |---|---|
 | `must_state` | One sentence, the claim a correct answer states. A model judge reads the question, the claim and the answer and decides whether the answer states the claim in substance, in any wording; an answer that leaves out the claim's key value, contradicts it, offers it as one possibility among others or says it does not know fails. A judge call that keeps failing makes the attempt an error, never a pass or a fail. |
-| `must_contain` | Each phrase must appear in the answer. Comparison is case-insensitive over NFKC-normalised text with whitespace collapsed. |
-| `must_not_contain` | Each phrase must not appear in the answer, compared the same way. A hit fails the attempt whatever the judge says. |
+| `must_contain` | When the check has no `must_state`, its phrases, joined, are the claim the judge reads, so an answer passes when it says the same thing in other words ("don't name them" for "anonymous"). Next to a `must_state` they decide nothing. Either way, whether each phrase appears word for word (case-insensitive over NFKC-normalised text with whitespace collapsed) is recorded on the attempt as a literal match, never as the verdict. |
+| `must_not_contain` | A phrase only a wrong answer would assert. When it appears word for word, the judge decides whether the answer asserts it; only then does it fail the attempt, so "not when it is sold" passes a check that forbids "when it is sold". A phrase that does not appear costs no judge call and fails nothing. |
 | `tables` | Each table id must be touched by one of the run's tool calls (as a whole word in the call's arguments). |
 | `metrics` | Each metric id must be looked up through a metric or semantic tool call or a shell call naming it. |
 | `expected_source` | One mapping naming the item (`{"memory_item": "<id>"}`) or the semantic annotation (`{"annotation": "<address>"}`) the answer should rest on. It is recorded as grounding on every attempt and never decides the verdict. |
@@ -786,8 +786,16 @@ the job drafted for it carries no `must_state` (it was drafted before the
 judge existed), new ones are drafted and replace them, so re-queuing an older
 proposal tests it with a judged claim; a redraft that yields no check keeps the
 old ones. An item's adopted checks and
-checks a person wrote keep their `must_contain` phrases and are graded
-literally, as before.
+checks a person wrote keep their `must_contain` phrases, which the judge now
+reads as the claim; a literal match alone never decides an attempt.
+
+Each attempt records the answer it graded (contact details redacted, at most
+4,000 characters) and its literal matches. The Checks panel on a proposal and
+an item shows, for each check, the question, what a right answer says, what a
+wrong answer says, a one-sentence verdict, and the latest answers with and
+without the change; an arm whose attempts all failed says what failed (the
+assistant timed out, the chat engine failed, the budget ran out) instead of a
+count of zero.
 
 ### The lifecycle
 
@@ -844,7 +852,8 @@ Drafting and attempts record their calls in the `llm_calls` ledger under the
 workload `corporate_memory` with purpose `memory_check_draft`,
 `memory_check_grade` (the judge) or `memory_check_run`. The judge runs on the
 corporate-memory model (`corporate_memory_v2.model`), once per attempt of a
-check with a `must_state`, and its calls are booked to the attempt's session,
+check with a `must_state` or `must_contain`, and once more for each
+`must_not_contain` phrase that appears word for word in the answer; its calls are booked to the attempt's session,
 so an attempt's and an evaluation's cost include them. The judge reads the
 whole answer; an answer over 60,000 characters is not judged and makes the
 attempt an error. The day's budget counts those rows and also any `llm_calls`

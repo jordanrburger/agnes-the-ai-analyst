@@ -667,6 +667,7 @@ from app.api.admin_usage_summary import router as admin_usage_summary_router
 from app.api.admin_user_memory import router as admin_user_memory_router
 from app.api.admin_user_sessions import router as admin_user_sessions_router
 from app.api.admin_voice_secrets import router as admin_voice_secrets_router
+from app.api.admin_push_secrets import router as admin_push_secrets_router
 from app.api.admin_wallet_secrets import router as admin_wallet_secrets_router
 from app.api.agent_builder import router as agent_builder_router
 from app.api.agent_conversations import router as agent_conversations_router
@@ -679,6 +680,7 @@ from app.api.agent_panel import router as agent_panel_router
 from app.api.agent_pause import router as agent_pause_router
 from app.api.agent_questions import router as agent_questions_router
 from app.api.agent_runtime import router as agent_runtime_router
+from app.api.agent_schedule_proposals import router as agent_schedule_proposals_router
 from app.api.agent_schedules import router as agent_schedules_router
 from app.api.agent_sessions import router as agent_sessions_router
 from app.api.agent_tasks import router as agent_tasks_router
@@ -789,6 +791,7 @@ from app.api.mcp_user_secrets import router as mcp_user_secrets_router
 from app.api.me import router as me_router
 from app.api.me_memory import router as me_memory_router
 from app.api.me_phone_numbers import router as me_phone_numbers_router
+from app.api.push_devices import router as push_devices_router
 from app.api.me_preferences import router as me_preferences_router
 from app.api.me_product_events import router as me_product_events_router
 from app.api.me_stats import router as me_stats_router
@@ -836,6 +839,7 @@ from app.api.semantic_sources_refresh import router as semantic_sources_refresh_
 from app.api.settings import router as settings_router
 from app.api.setup_advanced import router as setup_advanced_router
 from app.api.setup_install import router as setup_install_router
+from app.api.home import router as home_api_router
 from app.api.share_requests_admin import router as share_requests_admin_router  # C6: agent-share approval queue
 from app.api.sharepoint_webhooks import router as sharepoint_webhooks_router
 from app.api.sharing import router as sharing_router
@@ -3748,6 +3752,7 @@ def create_app() -> FastAPI:
     app.include_router(cli_auth_router)
     app.include_router(login_options_router)
     app.include_router(setup_install_router)
+    app.include_router(home_api_router)
     app.include_router(tokens_router)
     app.include_router(tokens_admin_router)
     app.include_router(admin_service_accounts_router)
@@ -3776,6 +3781,7 @@ def create_app() -> FastAPI:
     app.include_router(agent_webhooks_router)
     app.include_router(agent_memory_router)
     app.include_router(agent_schedules_router)
+    app.include_router(agent_schedule_proposals_router)
     app.include_router(agent_tool_approvals_router)
     app.include_router(agent_triggers_router)
     app.include_router(agent_triggers_public_router)
@@ -3805,7 +3811,9 @@ def create_app() -> FastAPI:
     app.include_router(admin_data_app_files_secrets_router)
     app.include_router(admin_ai_key_router)
     app.include_router(admin_voice_secrets_router)
+    app.include_router(admin_push_secrets_router)
     app.include_router(me_phone_numbers_router)
+    app.include_router(push_devices_router)
     app.include_router(me_preferences_router)
     app.include_router(me_memory_router)
     app.include_router(admin_jira_secrets_router)

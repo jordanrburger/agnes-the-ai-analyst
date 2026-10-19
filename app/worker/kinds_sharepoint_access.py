@@ -146,9 +146,10 @@ def run_sp_membership_refresh(payload: dict) -> dict | Deferred:
     connection_id = str(payload["connection_id"])
     try:
         parts = [{"kind": "site", "site_id": site_id} for site_id in sorted(connection_sites(connection_id))]
-        parts.append({"kind": "users"})
         for part in parts:
             enqueue_membership_part(connection_id, part)
+        enqueue_users_refresh(connection_id)
+        parts.append({"kind": "users"})
     except Exception:
         if payload.get("once"):
             raise
@@ -179,7 +180,7 @@ def run_sp_membership_part(payload: dict) -> dict:
 
 def membership_part_key(connection_id: str, part: dict) -> str:
     target = part.get("site_id") or "users"
-    cursor = part.get("after_group") if part["kind"] == "site" else part.get("after_user")
+    cursor = part.get("after_group") if part["kind"] == "site" else part.get("slice")
     return f"{MEMBERSHIP_PART_KIND}:{connection_id}:{part['kind']}:{target}:{cursor if cursor is not None else 'start'}"
 
 
@@ -192,6 +193,24 @@ def enqueue_membership_part(connection_id: str, part: dict) -> dict | None:
         idempotency_key=membership_part_key(connection_id, part),
     )
     return result
+
+
+def enqueue_users_refresh(connection_id: str) -> dict | None:
+    from src.repositories import jobs_repo
+
+    part = {"kind": "users"}
+    key = membership_part_key(connection_id, part)
+    queued = jobs_repo().list_by_idempotency_prefix(
+        f"{MEMBERSHIP_PART_KIND}:{connection_id}:users:", statuses=["queued"]
+    )
+    if queued:
+        return {**queued[0], "deduped": True}
+    job = enqueue_membership_part(connection_id, part)
+    if job is not None and job.get("deduped") and job.get("status") == "running":
+        job = jobs_repo().enqueue(
+            MEMBERSHIP_PART_KIND, {"connection_id": connection_id, "part": part}, idempotency_key=f"{key}:again"
+        )
+    return job
 
 
 def enqueue_membership_refresh(connection_id: str, *, once: bool = False) -> dict | None:

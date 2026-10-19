@@ -185,13 +185,30 @@ can also call an agent. See [Calling an agent](/documentation/voice-calls).
   chat, or use **Chat** on its card at [Agents](/agents).
 - **On a schedule:** in **Schedules**, add a run with a name, a cadence and
   a prompt. Cadences are `every 30m` / `every 2h`, `daily 07:00` (several
-  times comma-separated) or `cron 0 7 * * 1-5` — all times are UTC. You can
+  times comma-separated) or `cron 0 7 * * 1-5`. Daily and cron times are in
+  the schedule's time zone, so "weekdays at 09:00" in `Europe/Prague` stays
+  09:00 there before and after a daylight-saving change; the builder uses
+  your browser's time zone for a new schedule, and `agnes agent schedule add
+  --timezone Europe/Prague` sets it from the CLI. A schedule created before
+  time zones existed has none and keeps running in UTC until you give it one
+  with `agnes agent schedule edit <agent> <schedule> --timezone <zone>`
+  (write its times in that zone). Time zones need the Postgres app-state backend. You can
   pick a skill to draft the prompt for you. A new schedule does not fire
   immediately; its first run is the next tick. Each run executes on your
   identity with the agent's usual scope. An agent can have up to 20
   schedules. **Edit** changes a schedule without losing its history (a new
   cadence counts from the edit, so it never fires a catch-up run), and
   **Run now** tests it once without moving its next run.
+
+- **Ask your agent for one:** in a web chat with your own agent, say what
+  you want and when, for example "warn me every working day at 9:00". The
+  agent writes a proposal in your time zone and gives you a link. Open it to
+  see the exact cadence, the next run times and the full prompt, then press
+  **Create schedule**, or **Decline**. Nothing is scheduled until you press
+  Create, only you can do it, and a proposal expires after a day. The agent
+  must be ready (not a draft or paused), and proposals work in a web chat
+  only, not in Slack or Teams. Your time zone is the one in your personal
+  agent settings, else the instance default.
 
 **When a schedule needs you.** A scheduled run that failed, asked a question
 or had a tool call refused while nobody was watching adds to the count beside
@@ -548,13 +565,22 @@ on [What Agnes remembers about you](/me/memories). See
 **What your agents are taught.** When your organization has turned it on,
 {{ brand }} also learns from conversations with the agents you own and keeps
 what it learns with that agent: a correction someone made, a definition someone
-taught it. Each one waits as a note in the agent's notebook for you to approve,
-with the date of the conversation it came from, and once approved every run of
-the agent uses it. It waits even when the agent's mode is `auto`, for now. You
-see the note itself, never who said it. A note meant for the whole
+taught it. Each one becomes a note in the agent's notebook, with the date of
+the conversation it came from, and every run of the agent uses it once it is
+active. With the agent's mode on `propose`, every note waits for you to
+approve it. With `auto`, a note is saved on its own only when a separate check
+of the note alone finds that it describes the work (a definition, where data
+lives, how a figure is computed), is not an instruction, is not about a
+specific person and touches no sensitive topic; any other answer, or a check
+that fails or cannot answer, leaves the note waiting for you. One item in your
+[Inbox](/inbox) per agent says how many lessons it learned in the last week
+and how many wait, with the `agnes agent memory list` command that shows
+them, and a note saved this way is listed as saved automatically. You see the note itself, never who said it. A note meant for the whole
 organization, with no personal details in it, also goes to your organization's
 review, marked with the agent it came from, so a note nobody approves here is
-not lost. Delete a note and it is not proposed again. Conversations
+not lost. Delete a note and it is not proposed again. When someone's data is
+erased, every note from their conversations that you did not approve yourself
+goes with it, including one saved automatically. Conversations
 with your own default chat are not affected, a Slack channel thread teaches the
 agent nothing, and an agent whose mode is `off` keeps nothing.
 
@@ -606,6 +632,7 @@ agnes agent memory share <slug> <memory-id>     # let everyone who runs the agen
 agnes agent memory unshare <slug> <memory-id>
 agnes agent schedule list [<slug>]        # every schedule you own when no slug is given
 agnes agent schedule edit <slug> <name> --prompt "…"
+agnes agent schedule edit <slug> <name> --timezone Europe/Prague   # or --clear-timezone for UTC
 agnes agent schedule run <slug> <name>    # Run now
 agnes agent runs <slug>                   # recent runs, their status and a link to each conversation
 agnes agent run show <slug> <run-id>      # one run: status, prompt, summary

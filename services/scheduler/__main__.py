@@ -697,6 +697,18 @@ def _wallet_reconcile_schedule() -> "str | None":
     return "every 1m"
 
 
+def _push_maintenance_schedule() -> "str | None":
+    try:
+        from src.repositories import use_pg
+
+        if not use_pg():
+            return None
+    except Exception:
+        logger.exception("scheduler: could not tell the app-state backend; no push-maintenance row")
+        return None
+    return "every 5m"
+
+
 def _admin_queue_notifications_schedule() -> "str | None":
     try:
         from src.repositories import use_pg
@@ -1124,6 +1136,10 @@ _ENQUEUE_BODIES: dict[str, dict[str, str]] = {
     "wallet-reconcile": {
         "kind": "wallet-reconcile",
         "idempotency_key": "wallet-reconcile",
+    },
+    "push-maintenance": {
+        "kind": "push-maintenance",
+        "idempotency_key": "push-maintenance",
     },
     "admin-queue-notifications": {
         "kind": "admin-queue-notifications",
@@ -1788,6 +1804,19 @@ def build_jobs() -> list[JobRow | EnqueueJobRow]:
                 "POST",
                 _ENQUEUE_TIMEOUT_SEC,
                 _ENQUEUE_BODIES["wallet-reconcile"],
+            )
+        )
+
+    push_maintenance_sched = _push_maintenance_schedule()
+    if push_maintenance_sched is not None:
+        jobs.append(
+            (
+                "push-maintenance",
+                push_maintenance_sched,
+                "/api/jobs",
+                "POST",
+                _ENQUEUE_TIMEOUT_SEC,
+                _ENQUEUE_BODIES["push-maintenance"],
             )
         )
 

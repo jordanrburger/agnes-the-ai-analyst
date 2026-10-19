@@ -2182,6 +2182,13 @@ def _cascade_delete_agent_resources(agent_id: str) -> None:
             agent_id,
         )
 
+    from src.repositories import agent_schedule_proposals_repo
+
+    try:
+        agent_schedule_proposals_repo().delete_for_agent(agent_id)
+    except RequiresPostgresBackend:
+        pass
+
     # Unattended tool approvals die with the agent (§B, 2026-09-23 autonomous
     # coding agents). The FK cascade never fires — the agent row is soft-
     # deleted — so this is explicit. Same one-condition tolerance as
@@ -2481,6 +2488,7 @@ class MemoryRow(BaseModel):
     shared_at: str | None = None
     client: str | None = None
     client_session_id: str | None = None
+    added_automatically: bool = False
     flags: list[dict[str, Any]] = []
     in_budget: bool | None = None
 
@@ -2552,6 +2560,7 @@ def _serialize_memory(row: dict[str, Any], in_budget_ids: set) -> dict[str, Any]
         "shared_at": str(row["shared_at"]) if row.get("shared_at") is not None else None,
         "client": row.get("client"),
         "client_session_id": row.get("client_session_id"),
+        "added_automatically": row.get("auto_applied_at") is not None,
         "flags": note_flags(row["content"]),
     }
     # Only meaningful for active rows — pending/archived memories never
@@ -2562,7 +2571,19 @@ def _serialize_memory(row: dict[str, Any], in_budget_ids: set) -> dict[str, Any]
     return out
 
 
+def _refresh_capture_notice(agent: dict[str, Any], note: dict[str, Any]) -> None:
+    if not (note.get("captured_signal_id") or note.get("auto_applied_at")):
+        return
+    from app.services.memory_capture_notify import refresh_agent_capture_notice, refresh_memory_capture_notice
+
+    if agent.get("is_default"):
+        refresh_memory_capture_notice(str(agent["owner_user_id"]))
+    else:
+        refresh_agent_capture_notice(agent)
+
+
 def _erase_agent_lessons(agent_id: str) -> None:
+    from app.services.memory_capture_notify import resolve_agent_capture_notice
     from src.corporate_memory.agent_capture import erase_lessons_of_agent
 
     try:
@@ -2571,6 +2592,7 @@ def _erase_agent_lessons(agent_id: str) -> None:
         return
     except Exception:
         logger.exception("agent memory: captured lessons not erased for deleted agent %s", agent_id)
+    resolve_agent_capture_notice(agent_id)
 
 
 def _record_personal_decline(agent_id: str, note: dict) -> None:
@@ -2747,6 +2769,7 @@ async def update_agent_memory(
         repo.archive(memory_id, reader=reader)
         _record_personal_decline(agent_id, target)
     _audit(user["id"], f"agent.memory.{payload.action}", memory_id, audit_params)
+    _refresh_capture_notice(agent, target)
     if payload.action == "approve" and target["status"] == "pending":
         product_events.record(
             "agent.proposal_decided",
@@ -2776,6 +2799,7 @@ async def delete_agent_memory(
     _record_personal_decline(agent_id, note)
     memory_notes_repo().erase(memory_id, reader=reader)
     _audit(user["id"], "agent.memory.delete", memory_id, {"agent_id": agent_id})
+    _refresh_capture_notice(agent, note)
     if note["status"] == "pending":
         product_events.record(
             "agent.proposal_decided",

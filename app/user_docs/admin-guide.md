@@ -51,7 +51,7 @@ The flow offers:
 | Databricks | Live queries and materialized results, Unity Catalog |
 | SharePoint | Documents become Library collections, scoped per folder. A change notification from the drive starts a crawl only when the change can touch a scoped folder, and crawls started this way are spaced at least `extraction.webhook_min_interval_s` seconds apart (default 300, `0` for no spacing), set in [Instance settings](/admin/server-config). A crawl that lists a folder from scratch (the first crawl, a resync) also removes the documents whose files were deleted in SharePoint. Every reader of a collection can also reindex one of its folders from the Library; that runs apart from the background sync and never interferes with it, so a stuck sync still needs an admin. Under the Document read model only a reader who can also open the folder in SharePoint may reindex it, and reindexed files stay hidden until the next permission check. Once a permission walk has been started for the connection, a reindex's Graph calls share the connection's rate budget with the permission walk and refresh. Each folder's access mode is **manual**: you grant the collection to groups. The **mirrored** mode, which copied SharePoint permissions, can no longer be chosen for a folder, because switching to it removed the folder's documents; a folder that is already mirrored keeps working and can be switched to manual. Removing a SharePoint connection also removes its document permission data and the collection grants the permission sync created. Its collections that hold documents stay in the Library: under the Collection read model the groups you granted them to keep reading them, under the Document read model only admins do. Delete them in the Library when you no longer need them. Its empty collections are deleted. A collection another SharePoint connection still uses is left as it is |
 | Jira | Real-time updates via webhooks. Site, account, project and refreshed fields in [Instance settings](/admin/server-config), API token and webhook secret in its Jira secrets card |
-| CSV and other files | No connector. Upload the file in the [Library](/library) (**+ Add**, **Upload a file**) or from **CSV / files** in **Add data**. A CSV or Excel file becomes a table you can add to a data package |
+| CSV and other files | No connector. Upload the file in the [Library](/library) (**Add**, **Upload files**) or from **CSV / files** in **Add data**. A CSV or Excel file becomes a table you can add to a data package |
 
 Each source card on [Data sources](/admin/data-sources) shows the source's
 sync status. The **Sync** cell links to the run log. Credentials for data
@@ -653,10 +653,14 @@ it stopped.
 **Membership Snapshot** of every person who has signed in with their
 Microsoft account through the SSO sign-in: their Entra groups, the Microsoft
 365 groups they own and whether their account is enabled. It also keeps the
-members of each SharePoint site group. A new person gets a snapshot within
-about 15 minutes of their first sign-in. Each person's snapshot is renewed
-once it is older than `sharepoint.access.refresh_interval_hours`, and site
-group members are read again every 15 minutes. In the `document` read model, a
+members of each SharePoint site group. In the `document` read model a new
+person gets a snapshot seconds after their first sign-in, and a sign-in with
+a snapshot older than `sharepoint.access.membership_refresh_interval_hours`
+renews it; otherwise a new person gets one within about 15 minutes. Each person's snapshot is renewed
+once it is older than `sharepoint.access.membership_refresh_interval_hours`,
+and site group members are read again every 15 minutes. A person whose
+Microsoft account was deleted gets an empty snapshot at the next renewal and
+reads nothing. In the `document` read model, a
 library with change notifications also refreshes the site groups of its site
 when a notification arrives, at most once per site every 30 seconds, so adding
 a person to a SharePoint site group or removing one takes effect within about
@@ -666,7 +670,7 @@ Microsoft cannot be reached at all, the last complete snapshot is kept and the
 failure is shown as `last_attempt_failed` under site groups and membership
 snapshots.
 
-**When the panel appears.** The *Document permissions* panel and its two
+**When the panel appears.** The *Document permissions* panel and its
 buttons are on a SharePoint connection's card in
 [Data sources](/admin/data-sources) only once a walk of the connection has
 started (it is running or has finished) or the `document` read model is on. Until
@@ -764,15 +768,27 @@ switch starts is described under
 **How membership changes arrive.** Microsoft sends no notification when
 someone joins or leaves an Entra or Microsoft 365 group, so such a change
 reaches {{ brand }} only when that person's snapshot is renewed: after at most
-`refresh_interval_hours` plus about 15 minutes, which is about 2 hours 15
-minutes at the default settings, and about half of that on average. A grant
-and a removal take the same time. A change of a SharePoint site group's
+`membership_refresh_interval_hours` plus about 15 minutes, which is about 2
+hours 15 minutes at the default settings, and about half of that on average. A
+grant and a removal take the same time. A change of a SharePoint site group's
 members arrives within about two minutes when the library has change
 notifications, and within about 15 minutes otherwise.
-`agnes admin sharepoint access membership-refresh <connection-id>` re-reads
-all site groups at once, but renews only the snapshots that are already due,
-so it does not speed up a group change in Entra. To cut someone's access at
-once, deactivate them in {{ brand }} (`agnes admin deactivate <email>`).
+
+**Refreshing memberships now.** To apply a group change at once, renew the
+snapshot by hand. For one person, run `agnes admin sharepoint access
+membership-refresh --user <user-id>`; for everyone the connection reads,
+*Refresh memberships now* in the connection's *Document permissions* panel or
+`agnes admin sharepoint access membership-refresh <connection-id>`, which also
+re-reads all site groups. People refreshed by hand go before everyone whose
+snapshot is only due on schedule, and the refresh does not wait for a running
+permission walk: in the `document` read model a tenth of
+`sharepoint.access.rate_limit_ru_per_minute` is kept for membership refreshes,
+so the person reads by their current groups within seconds.
+People can also refresh their own snapshot, once a minute, with *Refresh my
+access* on their profile page (`/me/profile`) or `agnes auth
+sharepoint-refresh`.
+To also cut sign-in and existing tokens at once, deactivate them in
+{{ brand }} (`agnes admin deactivate <email>`).
 
 **When Microsoft forgets the position.** If Microsoft answers that
 {{ brand }}'s place in a library's change list is gone (for example after a
@@ -800,12 +816,14 @@ of the tenant's Microsoft Graph budget {{ brand }} uses per minute, and is
 lowered automatically for a while after Microsoft answers "too many
 requests" — across every process only when the instance runs Redis
 coordination, otherwise per process; `refresh_interval_hours` (default 2)
-is how often a snapshot and the permissions of the known ACL Sets are
-renewed; `reconcile_interval_hours` (default 3) is how often a full
-reconcile runs; `max_age_hours` (default 24) is how old permission data may
-be before it counts as stale. A save is refused when
-`refresh_interval_hours` plus 20 % jitter and the 5-minute check is not less
-than `max_age_hours`.
+is how often the permissions of the known ACL Sets are renewed;
+`membership_refresh_interval_hours` (default 2) is how often each person's
+membership snapshot is renewed on schedule; `reconcile_interval_hours`
+(default 3) is how often a full reconcile runs; `max_age_hours` (default 24)
+is how old permission data may be before it counts as stale. A save is
+refused when `refresh_interval_hours` or
+`membership_refresh_interval_hours`, plus 20 % jitter and the 5-minute check,
+is not less than `max_age_hours`.
 
 **Relinking a Microsoft identity.** A person's account is linked to one
 Microsoft identity at their first SSO sign-in. A sign-in to the same account
@@ -940,12 +958,25 @@ and `/api/admin/telemetry/identities`.
   itself, with the conversations that used each item. The other tabs are
   conflicts between items, source gaps (data sources people found wrong or
   silent in conversation, which enter Review only when you promote one) and open
-  knowledge questions you can answer. An open knowledge question keeps its
-  history when {{ brand }} changes how it reads conversations, lists the
-  Conversation Topics it keeps coming back in, and names the other questions
-  that ask the same thing in different words (same Topic, overlapping
-  wording); `agnes admin memory questions show <id>` prints one question with
-  its 200 most recent conversations and says when there are more. The same review is in the CLI as `agnes admin
+  knowledge questions you can answer. Open questions shows one row per
+  question, with the questions that ask the same thing in different words
+  folded into it (same Conversation Topic and overlapping wording), and counts
+  the people and conversations behind all of them together. Open a row to read
+  every wording in full, see who owns its domain and set the domain. Answer,
+  Dismiss and Request a decision act on the whole group: one answer closes
+  every wording, and a later wording joins the closed question instead of
+  opening a new row, unless someone asks it again after the answer. A wording
+  that does not belong there can be split out from the row's panel; to put
+  questions together that were not grouped, select them and choose **Merge
+  into one question**. When {{ brand }} has no Conversation Topics to group by,
+  a row marked **similar** has look-alike questions; its panel lists them
+  under Similar questions with **Merge** and **Merge all**, and nothing is
+  merged until you choose to. An open knowledge question keeps its history when
+  {{ brand }} changes how it reads conversations and lists the Conversation
+  Topics it keeps coming back in; `agnes admin memory questions show <id>`
+  prints one question with its 200 most recent conversations and says when
+  there are more, and `agnes admin memory questions merge`, `split` and
+  `domain` do the same grouping from the CLI. The same review is in the CLI as `agnes admin
   memory proposals`. Its [Loop health](/admin/improvement/health) tab shows
   whether each memory job runs, what memory costs, and what became of the
   memory signals session analysis found in conversations: the ones

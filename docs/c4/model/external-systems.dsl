@@ -118,6 +118,10 @@ twilio = softwareSystem "Twilio" "Phone calls: signed webhooks and media streams
     tags "Vendor" "Messaging"
 }
 
+apns = softwareSystem "Apple Push Notification service" "Delivers push notifications to the Agnes iPhone app: a fixed line and the agent's name, never message content." {
+    tags "Vendor" "Messaging"
+}
+
 smtpRelay = softwareSystem "SMTP relay" "Magic links, invites and mention, expiry and grant emails." {
     tags "Vendor" "Messaging"
 }
@@ -154,7 +158,7 @@ clientApp = softwareSystem "Client application" "Calls a named agent profile wit
     tags "Vendor"
 }
 
-iphoneApp = softwareSystem "iPhone app" "The native Agnes app for an iPhone: signs in through the browser approval with PKCE, holds its own PAT and chats with the user's agents." {
+iphoneApp = softwareSystem "iPhone app" "The native Agnes app for an iPhone: signs in through the browser approval with PKCE, holds its own PAT, chats with the user's agents and registers its APNs device token to receive push notifications." {
     tags "Vendor"
 }
 

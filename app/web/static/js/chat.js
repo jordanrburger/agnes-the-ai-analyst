@@ -646,6 +646,8 @@ function _syncMemoryControl() {
     hint.hidden = !text;
   }
   if (label) label.hidden = !(_userMemoryOn && _sessionHasTurns && !!row && row.memory_off === true);
+  const noted = $("chat-auto-noted");
+  if (noted) noted.hidden = !(inPlay && !_pendingMemoryOff);
 }
 
 const _memoryToggle = $("chat-memory-toggle");
@@ -1396,7 +1398,7 @@ function _hideCapabilitiesUnderTranscript() {
   if (panel && !panel.hidden && first && !first.classList.contains("cloud-chat-history-loading")) panel.hidden = true;
 }
 function showCapabilities() {
-  if (_openTopicClosed) return;
+  if (_openTopicClosed && document.documentElement.dataset.embedded !== "pane") return;
   if (_agentLoading) {
     _heroOwed = true;
     return;
@@ -4213,6 +4215,47 @@ let _turnUserNotes = [];
 let _userNoteCount =
   Number.parseInt((document.body && document.body.dataset && document.body.dataset.userMemoryNotes) || "0", 10) || 0;
 
+function _autoNotedFromPage() {
+  const data = document.body && document.body.dataset;
+  const agentId = (data && data.userMemoryAgent) || "";
+  if (!_userMemoryOn || !_isUserNoteId(agentId)) return [];
+  let rows;
+  try {
+    rows = JSON.parse((data && data.userMemoryAutoNoted) || "[]");
+  } catch (_err) {
+    return [];
+  }
+  if (!Array.isArray(rows)) return [];
+  return rows
+    .filter((row) => row && _isUserNoteId(row.id) && typeof row.content === "string")
+    .map((row) => ({ id: row.id, agentId, content: row.content, status: "active", origin: "observed" }));
+}
+
+function _showAutoNoted() {
+  const notes = _autoNotedFromPage();
+  const hint = $("chat-memory-hint");
+  if (!notes.length || !hint || !hint.parentNode) return;
+  const box = document.createElement("div");
+  box.id = "chat-auto-noted";
+  box.className = "cloud-chat-notes cloud-chat-auto-noted";
+  box.setAttribute("role", "region");
+  box.setAttribute("aria-label", "Saved automatically");
+  box.appendChild(
+    _userNoteLine(
+      "cloud-chat-memory-hint",
+      notes.length === 1
+        ? "1 note saved automatically from your recent conversations:"
+        : `${notes.length} notes saved automatically from your recent conversations:`,
+    ),
+  );
+  for (const note of notes) {
+    _userNoteCounted.add(note.id);
+    box.appendChild(_buildUserNote(note, false));
+  }
+  hint.parentNode.insertBefore(box, hint.nextSibling);
+  _syncMemoryControl();
+}
+
 if (typeof window !== "undefined" && window.addEventListener) {
   window.addEventListener("pagehide", () => _userNoteBeaconDismissals());
   window.addEventListener("pageshow", (event) => _userNotePageShow(event));
@@ -5827,8 +5870,8 @@ function _makeSidebarItem(s) {
   // A conversation with no agent to name (one predating the column, a Preview's
   // scratch identity, an agent that no longer resolves) gets an EMPTY tile, so
   // that row's title still starts where every other row's does.
-  const mark = window.agentMark && window.agentMark.el(s);
-  if (mark) link.appendChild(mark);
+  const kind = window.agentMark && window.agentMark.register(s);
+  if (kind === "named" || kind === "gone") link.appendChild(window.agentMark.el(s));
 
   const label = document.createElement("span");
   label.className = "cloud-chat-list-label";
@@ -6092,7 +6135,8 @@ async function archiveSession(chatId) {
  *  conversation currently visible in the main panel. Safe to call when
  *  ``chatId`` is null — clears every highlight. */
 function markActiveSidebar(chatId) {
-  if (window.railAgents) window.railAgents.markActive(chatId);
+  const rail = _hostRail();
+  if (rail) rail.markActive(chatId);
   // Both lists: under rail the open conversation may be a pinned one, living in
   // the rail's Pinned section rather than in #chat-list (see loadSidebar).
   for (const li of _sidebarRows()) {
@@ -6368,7 +6412,8 @@ function _composerPlaceholder(ta) {
 }
 
 function _setComposerPlaceholder(ta, text) {
-  if ("decisionPlaceholderSaved" in ta.dataset) ta.dataset.decisionPlaceholderSaved = text;
+  if ("topicPlaceholderSaved" in ta.dataset) ta.dataset.topicPlaceholderSaved = text;
+  else if ("decisionPlaceholderSaved" in ta.dataset) ta.dataset.decisionPlaceholderSaved = text;
   else ta.placeholder = text;
 }
 
@@ -7031,6 +7076,25 @@ function _onAgentListKey(e) {
  * Hidden unless the caller has at least one agent they BUILT — a control whose
  * only entry is the agent the composer already talks to cannot change
  * anything, which is most instances on day one. */
+function _paintTopicDescription(desc, agent) {
+  const topic = _agentConvDetail && _agentConvDetail.topic;
+  if (topic) document.body.dataset.agentTopic = "1";
+  else delete document.body.dataset.agentTopic;
+  if (!desc) return;
+  if (!topic) {
+    if (desc.dataset.topic === "1") {
+      delete desc.dataset.topic;
+      desc.textContent = (agent && agent.role) || desc.dataset.fallback || "";
+    }
+    return;
+  }
+  const who = agent ? _agentLabel(agent) : "this agent";
+  desc.dataset.topic = "1";
+  desc.textContent = topic.closed
+    ? `This topic with ${who} is done. Reopen it to write here again.`
+    : `Your own thread with ${who}, kept apart from the main conversation. Start it with a question or a task.`;
+}
+
 function _syncAgentSelect() {
   const wrap = $("chat-agent-select");
   const label = $("chat-agent-select-label");
@@ -7049,7 +7113,7 @@ function _syncAgentSelect() {
   // it never offers a menu of one.
   wrap.hidden = false;
   const rows = _agentSelectRows();
-  const canChoose = rows.length > 1;
+  const canChoose = rows.length > 1 && !_agentConvDetail;
   wrap.classList.toggle("is-static", !canChoose);
   const btn = $("chat-agent-select-btn");
   if (btn) {
@@ -7060,7 +7124,8 @@ function _syncAgentSelect() {
   if (!canChoose) _closeAgentSelect();
   const brand = wrap.dataset.brand || "Agnes";
   const current = _selectedAgent();
-  label.textContent = current ? _agentLabel(current) : brand;
+  const topic = _agentConvDetail && _agentConvDetail.topic;
+  label.textContent = topic ? topic.title : current ? _agentLabel(current) : brand;
   if (btn) {
     btn.title = canChoose ? "Choose which agent to chat with" : "";
   }
@@ -7764,6 +7829,7 @@ function _renderAgentHero({ animate = false } = {}) {
       // product's own description and there is no `role` behind it.
       if (agent) desc.textContent = agent.role || desc.dataset.fallback || "";
       else if (desc.dataset.fallback) desc.textContent = desc.dataset.fallback;
+      _paintTopicDescription(desc, agent);
     }
     if (reach) {
       // `source`, not `reachData`: an unscoped agent reaches whatever its
@@ -8593,6 +8659,7 @@ function _createRunCards({ api: runApi, getHost, getSlot, getComposer, giveUpScr
     const host = getHost();
     if (host) _scrollIntoClearBand(host, target, reducedMotion() ? "auto" : "smooth");
     pulse(target);
+    if (state.detail) state.landedFor = keyOf(state.detail);
   }
 
   function endPending() {
@@ -8758,7 +8825,11 @@ function _openRunConversation(sessionId, live) {
 }
 
 function _showRun(runId) {
-  if (runId) _runCards.showRun(runId, _openRunConversation);
+  if (!runId) return;
+  const detail = _agentConvDetail;
+  const agent = detail && detail.topic ? _agentById(detail.agentId) : null;
+  _runCards.showRun(runId, _openRunConversation);
+  if (agent) _openAgentConversationOrFail(_agentPostKey(agent));
 }
 
 window.addEventListener("agnes:show-run", (e) => _showRun(e.detail && e.detail.runId));
@@ -8802,13 +8873,19 @@ window.addEventListener("message", (e) => {
   if (data.type === "agnes:open-agent-conversation" && typeof data.agentRef === "string" && data.agentRef) {
     _switchAgentConversation({ agentRef: data.agentRef });
   } else if (data.type === "agnes:open-session" && typeof data.sessionId === "string" && data.sessionId) {
+    if (data.topic === true && typeof data.agentId === "string" && data.agentId) {
+      _journeyStart("chat_open");
+      openTopicConversation({ session_id: data.sessionId, agent_id: data.agentId, title: null, message_count: null })
+        .catch((err) => console.error("chat: could not open the topic", err));
+      return;
+    }
     _switchAgentConversation({ sessionId: data.sessionId, agentId: typeof data.agentId === "string" ? data.agentId : null });
   }
 });
 
 function _publishAgentConversation(detail) {
   _agentConvDetail = detail;
-  _runCards.setConversation(detail);
+  _runCards.setConversation(detail && !detail.topic ? detail : null);
   window.__agnesAgentConversation = detail;
   if (detail) document.body.dataset.agentConversation = detail.agentId;
   else delete document.body.dataset.agentConversation;
@@ -8817,6 +8894,10 @@ function _publishAgentConversation(detail) {
   const readonlyBar = document.getElementById("chat-readonly-bar");
   if (readonlyBar) readonlyBar.hidden = !(detail && detail.readOnly);
   _syncAgentUrl(detail);
+  _syncAgentSelect();
+  _paintTopicDescription($("chat-agent-desc"), _selectedAgent());
+  const hero = $("chat-hero");
+  if (hero && detail && detail.topic) _paintHeroAvatar(hero, _agentById(detail.agentId));
   window.dispatchEvent(new CustomEvent("agnes:agent-conversation", { detail }));
   if (detail) _endAgentLoad();
 }
@@ -8874,16 +8955,41 @@ async function _syncAgentConversation(chatId) {
   if (prev && prev.agentId !== _currentAgentId) {
     _publishAgentConversation(null);
   } else if (prev && !prev.sessionId) {
-    _publishAgentConversation({ ...prev, sessionId: chatId, readOnly: false, liveSessionId: chatId });
+    const cached = _sessionsCache.find(s => s.id === chatId);
+    const topic = _isTopicMeta(cached) ? { title: cached.title || "Untitled topic", closed: !!cached.closed_at } : null;
+    _publishAgentConversation({
+      ...prev,
+      sessionId: chatId,
+      readOnly: false,
+      liveSessionId: topic ? prev.liveSessionId || null : chatId,
+      topic,
+    });
   } else if (prev && prev.sessionId !== chatId) {
     const cached = _sessionsCache.find(s => s.id === chatId);
-    _publishAgentConversation({ ...prev, sessionId: chatId, readOnly: !!(cached && cached.archived) || chatId !== prev.liveSessionId });
+    const topic = _isTopicMeta(cached) ? { title: cached.title || "Untitled topic", closed: !!cached.closed_at } : null;
+    _publishAgentConversation({
+      ...prev,
+      sessionId: chatId,
+      readOnly: !topic && (!!(cached && cached.archived) || (!!prev.liveSessionId && chatId !== prev.liveSessionId)),
+      topic,
+    });
   }
   await _agentsLoaded;
   if (stale()) return;
   if (!_sessionsCache.some(s => s.id === chatId)) {
     await _ensureSessionAgent(chatId);
     if (stale()) return;
+    if (!_sessionsCache.some(s => s.id === chatId) && _agentTopicsOn()) {
+      const view = await _fetchThread(chatId);
+      if (stale()) return;
+      if (view && view.kind === "topic") {
+        _agentConversationRowsFor(chatId, view.agent_id, {
+          agent_thread: "topic",
+          title: view.title,
+          message_count: view.message_count,
+        });
+      }
+    }
     const found = _sessionsCache.find(s => s.id === chatId);
     if (found && found.agent_id && !_currentAgentId) {
       _currentAgentId = found.agent_id;
@@ -8896,7 +9002,24 @@ async function _syncAgentConversation(chatId) {
     _endAgentLoad();
     return;
   }
-  const base = { agentId: agent.id, agentSlug: agent.slug || agent.id };
+  const base = { agentId: agent.id, agentSlug: agent.slug || agent.id, topic: null };
+  if (_isTopicMeta(_sessionsCache.find(s => s.id === chatId))) {
+    const view = await _fetchThread(chatId);
+    if (stale()) return;
+    if (!view || view.kind !== "topic" || view.agent_id !== agent.id) {
+      _publishAgentConversation(null);
+      _endAgentLoad();
+      return;
+    }
+    _publishAgentConversation({
+      ...base,
+      sessionId: chatId,
+      readOnly: false,
+      liveSessionId: _agentConvDetail && _agentConvDetail.agentId === agent.id ? _agentConvDetail.liveSessionId : null,
+      topic: { title: view.title || "Untitled topic", closed: !!view.closed_at },
+    });
+    return;
+  }
   const hint = _agentConvHint;
   if (hint && hint.sessionId === chatId && hint.agentId === agent.id) {
     _agentConvHint = null;
@@ -8916,6 +9039,21 @@ async function _syncAgentConversation(chatId) {
   if (stale()) return;
   const row = ((data && data.items) || []).find(i => i.id === chatId);
   if (!row) {
+    const view = _agentTopicsOn() ? await _fetchThread(chatId) : null;
+    if (stale()) return;
+    if (view && view.kind === "topic" && view.agent_id === agent.id) {
+      const meta = _sessionsCache.find(s => s.id === chatId);
+      if (meta) meta.agent_thread = "topic";
+      _publishAgentConversation({
+        ...base,
+        sessionId: chatId,
+        readOnly: false,
+        liveSessionId: data.live_session_id || null,
+        topic: { title: view.title || "Untitled topic", closed: !!view.closed_at },
+      });
+      _syncTopicChrome(chatId);
+      return;
+    }
     _publishAgentConversation(null);
     _endAgentLoad();
     return;
@@ -9028,7 +9166,7 @@ function _startMainConversationFromLanding() {
 
 function _agentFromRef(ref) {
   if (!ref) return null;
-  const pool = [..._agentsCache, ..._runnableAgents];
+  const pool = [..._agentsCache, ..._runnableAgents, ..._knownAgents];
   return pool.find(a => a.id === ref) || pool.find(a => a.slug === ref) || null;
 }
 
@@ -9064,6 +9202,34 @@ window.addEventListener("agnes:open-session", (e) => {
   openSession(id);
 });
 
+window.addEventListener("agnes:open-topic", (e) => {
+  const d = e.detail;
+  if (!d || !d.sessionId || !d.agentId) return;
+  _journeyStart("chat_open");
+  openTopicConversation({
+    session_id: d.sessionId,
+    agent_id: d.agentId,
+    title: d.title || null,
+    message_count: typeof d.messageCount === "number" ? d.messageCount : null,
+  })
+    .then(() => {
+      const rail = _hostRail();
+      if (rail) rail.reload();
+    })
+    .catch((err) => {
+      console.error("chat: could not open the topic", err);
+      if (window.appToast) window.appToast({ kind: requestErrorTone(err.status, err.code || err.message), msg: "The topic could not be opened. Try again." });
+    });
+});
+
+window.addEventListener("agnes:topic-action", async (e) => {
+  const action = e.detail && e.detail.action;
+  if (!_openTopicIsCurrent() && currentChatId) await _syncTopicChrome(currentChatId);
+  if (action === "close") closeOpenTopic();
+  else if (action === "reopen") reopenOpenTopic();
+  else if (action === "rename") renameOpenTopic();
+});
+
 window.addEventListener("agnes:open-agent-conversation", (e) => {
   const ref = e.detail && e.detail.agentRef;
   if (ref) _openAgentConversationOrFail(ref);
@@ -9090,7 +9256,8 @@ function _applyMainConversationTitles() {
 function _currentMainConversation() {
   const meta = currentChatId ? _sessionsCache.find(s => s.id === currentChatId) : null;
   if (!meta || meta.agent_thread !== "main") return null;
-  const row = window.railAgents ? window.railAgents.rowForSession(meta.id) : null;
+  const rail = _hostRail();
+  const row = rail ? rail.rowForSession(meta.id) : null;
   return { meta, row };
 }
 
@@ -9107,7 +9274,7 @@ function _paintTopicBanner(closed) {
   const ta = $("chat-input");
   const send = document.querySelector("#chat-form .cloud-chat-send-btn");
   if (closed) {
-    hideCapabilities();
+    if (document.documentElement.dataset.embedded !== "pane") hideCapabilities();
     if (ta) {
       if (!("topicPlaceholderSaved" in ta.dataset)) ta.dataset.topicPlaceholderSaved = ta.placeholder;
       ta.disabled = true;
@@ -9141,6 +9308,7 @@ async function _syncTopicChrome(chatId) {
     return;
   }
   _openTopic = view;
+  if (meta) meta.closed_at = view.closed_at || null;
   if (!meta) {
     _sessionsCache.unshift({
       id: view.session_id,
@@ -9159,9 +9327,16 @@ async function _syncTopicChrome(chatId) {
       artifact_chat: null,
       memory_off: false,
     });
+    _syncAgentIdentity();
   }
   setThreadTitle(view.title || "Untitled topic");
   _paintTopicBanner(!!view.closed_at);
+  if (_agentConvDetail && _agentConvDetail.sessionId === view.session_id) {
+    _publishAgentConversation({
+      ..._agentConvDetail,
+      topic: { title: view.title || "Untitled topic", closed: !!view.closed_at },
+    });
+  }
   if (!view.closed_at) _markTopicRead(view);
 }
 
@@ -9173,23 +9348,33 @@ async function _fetchThread(sessionId) {
   }
 }
 
-function _markTopicRead(view) {
-  const rail = window.railAgents;
+async function _markTopicRead(view) {
+  const rail = await _hostRailReady();
   if (!rail || document.visibilityState !== "visible" || !view.unread) return;
   rail.markThreadRead(view.session_id, view.agent_post_seq);
 }
 
 function _applyTopicState(view) {
   const meta = _sessionsCache.find(s => s.id === view.session_id);
-  if (meta) meta.title = view.title;
+  if (meta) {
+    meta.title = view.title;
+    meta.closed_at = view.closed_at || null;
+  }
   if (view.session_id === currentChatId) {
     _openTopic = view;
     setThreadTitle(view.title || "Untitled topic");
     _paintTopicBanner(!!view.closed_at);
+    if (_agentConvDetail && _agentConvDetail.sessionId === view.session_id) {
+      _publishAgentConversation({
+        ..._agentConvDetail,
+        topic: { title: view.title || "Untitled topic", closed: !!view.closed_at },
+      });
+    }
   }
-  if (window.railAgents) {
-    window.railAgents.invalidateClosed(view.agent_id);
-    window.railAgents.reload();
+  const rail = _hostRail();
+  if (rail) {
+    rail.invalidateClosed(view.agent_id);
+    rail.reload();
   }
 }
 
@@ -9278,8 +9463,32 @@ document.addEventListener("click", (event) => {
   if (reopen && _openTopicIsCurrent()) reopenOpenTopic();
 });
 
+function _hostRail() {
+  if (window.railAgents) return window.railAgents;
+  if (!window.parent || window.parent === window) return null;
+  try {
+    return window.parent.railAgents || null;
+  } catch (_) {
+    return null;
+  }
+}
+
+function _hostRailReady() {
+  if (_hostRail() || !window.parent || window.parent === window) {
+    return Promise.resolve(_hostRail());
+  }
+  return new Promise((resolve) => {
+    try {
+      if (window.parent.document.readyState === "complete") return resolve(null);
+      window.parent.addEventListener("load", () => resolve(_hostRail()), { once: true });
+    } catch (_) {
+      resolve(null);
+    }
+  });
+}
+
 async function _markMainConversationRead(chatId) {
-  const rail = window.railAgents;
+  const rail = await _hostRailReady();
   if (!rail || document.visibilityState !== "visible") return;
   let row = rail.rowForSession(chatId);
   if (!row) {
@@ -9339,27 +9548,15 @@ async function openMainConversation(agentRef, { create = false } = {}) {
   return view.session_id;
 }
 
-if (window.railAgents) {
-  window.railAgents.onOpen((row, topic) => {
-    const opening = topic
-      ? openTopicConversation({ ...topic, agent_id: row.agent_id })
-      : openMainConversation(row.agent_id);
-    opening.catch((err) => {
-      console.error("chat: could not open the agent conversation", err);
-      if (!handleExpiredSession(err) && window.appToast) {
-        window.appToast({ kind: requestErrorTone(err.status, err.code || err.message), msg: _agentStartMessage(err) });
-      }
-    });
-  });
-}
 
 async function _reconcileOpenTopicWithRail(meta) {
-  const rail = window.railAgents;
+  const rail = _hostRail();
   if (!rail || !_agentTopicsOn()) return;
   const chatId = meta.id;
   const listed = rail.topicForSession(chatId);
   const closedHere = _openTopicClosed;
-  if ((listed && closedHere) || (!listed && !closedHere && _openTopicIsCurrent())) {
+  const renamed = !!(listed && _openTopicIsCurrent() && (listed.title || null) !== (_openTopic.title || null));
+  if (renamed || (listed && closedHere) || (!listed && !closedHere && _openTopicIsCurrent())) {
     await _syncTopicChrome(chatId);
     return;
   }
@@ -9370,7 +9567,7 @@ async function _reconcileOpenTopicWithRail(meta) {
   }
 }
 
-document.addEventListener("agnes:agent-conversations-updated", async () => {
+async function _onAgentConversationsUpdated() {
   _applyMainConversationTitles();
   const openTopicMeta = _currentTopicMeta();
   if (openTopicMeta) {
@@ -9385,7 +9582,18 @@ document.addEventListener("agnes:agent-conversations-updated", async () => {
   const chatId = current.meta.id;
   const reconciled = await reconcileHistory(chatId).catch(() => null);
   if (reconciled && reconciled.ok && !reconciled.superseded) _markMainConversationRead(chatId);
-});
+}
+
+document.addEventListener("agnes:agent-conversations-updated", _onAgentConversationsUpdated);
+if (document.documentElement.dataset.embedded === "pane" && window.parent !== window) {
+  try {
+    const hostDocument = window.parent.document;
+    hostDocument.addEventListener("agnes:agent-conversations-updated", _onAgentConversationsUpdated);
+    window.addEventListener("pagehide", () => {
+      hostDocument.removeEventListener("agnes:agent-conversations-updated", _onAgentConversationsUpdated);
+    });
+  } catch (_) {}
+}
 
 async function newChat(agentSlug, artifactId, { ask = false, dockVersion = null, attachUploadIds = [], onAttached = null } = {}) {
   _flushUserNoteDismissals();
@@ -9758,7 +9966,7 @@ function _readsNewestFirst(chatId) {
 function _afterHistoryRendered(chatId) {
   _armOlderHistory(chatId);
   _syncTopicChrome(chatId);
-  if (_historyPaging.has(chatId)) _markMainConversationRead(chatId);
+  if (_historyPaging.has(chatId) || _readsNewestFirst(chatId)) _markMainConversationRead(chatId);
 }
 
 function _armOlderHistory(chatId) {
@@ -9958,7 +10166,8 @@ async function loadAndRenderHistory(chatId, { prefetched = null, switching = fal
     // rename does not need a turn.
     _syncArtifactStarterChips(_sessionsCache.find(s => s.id === chatId) || null);
     const agent = _agentById(_currentAgentId);
-    if (agent && agent.greeting) {
+    const topic = _isTopicMeta(_sessionsCache.find(s => s.id === chatId));
+    if (agent && agent.greeting && !topic) {
       hideCapabilities();
       renderMessage({ role: "assistant", content: agent.greeting });
     } else {
@@ -10132,8 +10341,23 @@ function _renderAccessDeniedRestore() {
   showToast("You do not have access to that conversation.", "error", { durationMs: 6000 });
 }
 
+const _EMBEDDED_AGENT_AT_LOAD = document.documentElement.dataset.embedded === "pane"
+  ? new URLSearchParams(window.location.search).get("agent")
+  : null;
+
+function _embeddedAgentRef() {
+  if (document.documentElement.dataset.embedded !== "pane") return null;
+  return (_agentConvDetail && _agentConvDetail.agentId) || _EMBEDDED_AGENT_AT_LOAD;
+}
+
 function _renderRestoreFailure(detail) {
+  const agentRef = _embeddedAgentRef();
   _clearInaccessibleRestore();
+  if (agentRef) {
+    showToast("That conversation isn't available to you, so this is your conversation with the agent instead.", "error", { durationMs: 6000 });
+    _openAgentConversationOrFail(agentRef);
+    return;
+  }
   renderSystemNote(
     "That conversation could not be opened — it may have been deleted, or it " +
       "belongs to someone else. Nothing was lost from it; this is a new chat." +
@@ -21860,6 +22084,7 @@ if (_recoveredDraftAttachments.length) {
   // the restore awaits it (an empty session's greeting is read from it) rather
   // than the resolved placeholder.
   initAgentSelect();
+  _showAutoNoted();
   _syncMemoryControl();
   // #1973: a `?session=` deep link (which is also what a refresh of an open
   // conversation is) starts restoring HERE — before the sidebar fetch, before

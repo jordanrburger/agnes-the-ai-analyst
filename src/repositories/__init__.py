@@ -199,6 +199,7 @@ __all__ = [
     # Agent memories (v102, agent-api V1c)
     # Agent schedules (v119, agent schedules)
     "agent_schedules_repo",
+    "agent_schedule_proposals_repo",
     # Agent runs (0121_agent_runs) — Postgres-only
     "agent_runs_repo",
     "agent_job_protocol_repo",
@@ -335,6 +336,8 @@ __all__ = [
     "session_failure_issues_repo",
     "voice_calls_repo",
     "user_phone_numbers_repo",
+    "push_devices_repo",
+    "push_deliveries_repo",
     "agent_voice_settings_repo",
     "user_preferences_repo",
     "agent_voice_extensions_repo",
@@ -807,6 +810,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
         DUCKDB: ("src.repositories.agent_schedules", "AgentSchedulesRepository"),
         PG: ("src.repositories.agent_schedules_pg", "AgentSchedulesPgRepository"),
     },
+    "agent_schedule_proposals": {
+        PG: ("src.repositories.agent_schedule_proposals_pg", "AgentScheduleProposalsPgRepository"),
+    },
     # Agent runs (0121_agent_runs) — POSTGRES-ONLY under the A3 ratchet. No
     # DUCKDB key by design: a brand-new app-state table gets no DuckDB
     # sibling, so resolving this on a DuckDB instance raises
@@ -1254,6 +1260,12 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     },
     "user_phone_numbers": {
         PG: ("src.repositories.user_phone_numbers_pg", "UserPhoneNumbersPgRepository"),
+    },
+    "push_devices": {
+        PG: ("src.repositories.push_devices_pg", "PushDevicesPgRepository"),
+    },
+    "push_deliveries": {
+        PG: ("src.repositories.push_deliveries_pg", "PushDeliveriesPgRepository"),
     },
     "agent_pauses": {
         PG: ("src.repositories.agent_pauses_pg", "AgentPausesPgRepository"),
@@ -1745,6 +1757,10 @@ def agent_artifacts_repo() -> Any:
 # Agent schedules (v119, agent schedules)
 def agent_schedules_repo() -> Any:
     return _build("agent_schedules")
+
+
+def agent_schedule_proposals_repo() -> Any:
+    return _build("agent_schedule_proposals")
 
 
 # Agent runs (0121_agent_runs) — POSTGRES-ONLY. Raises
@@ -2263,6 +2279,14 @@ def voice_calls_repo() -> Any:
 
 def user_phone_numbers_repo() -> Any:
     return _build("user_phone_numbers")
+
+
+def push_devices_repo() -> Any:
+    return _build("push_devices")
+
+
+def push_deliveries_repo() -> Any:
+    return _build("push_deliveries")
 
 
 def agent_pauses_repo() -> Any:

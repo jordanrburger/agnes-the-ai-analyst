@@ -2,8 +2,9 @@ from __future__ import annotations
 
 from src.corporate_memory.scope import MemoryReader
 
+import logging
 from collections.abc import Collection, Mapping, Sequence
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -15,6 +16,18 @@ from app.auth.dependencies import require_person_credential
 from app.auth.elevation import elevation_paused
 from app.services.admin_queue_notify import refreshes_admin_queue
 from src.audit_helpers import log_safe
+from app.instance_config import get_memory_config
+from src.corporate_memory.checks import check_waits
+from src.corporate_memory.check_scoring import ROLE_PROPOSAL, ROLE_RECHECK
+from src.corporate_memory.check_summary import (
+    ArmSummary,
+    arm_label,
+    expectation_text,
+    latest_arms,
+    outcome_text,
+    summarise_run,
+    verdict_text,
+)
 from src.corporate_memory.curation import curated_domain_ids, metric_owner_scope, sees_domains, sees_proposal
 from src.corporate_memory.retarget import retarget_to_memory
 from src.corporate_memory.source_gap_promotion import (
@@ -25,6 +38,7 @@ from src.corporate_memory.source_gap_promotion import (
 )
 from src.corporate_memory.review import ReviewError, decide, retire_item
 from src.corporate_memory.sharing import DomainSharing
+from src.corporate_memory.source_gaps import GAP_FIX, gap_kind
 from src.repositories import (
     improvement_proposals_repo,
     memory_checks_repo,
@@ -32,11 +46,18 @@ from src.repositories import (
     memory_items_repo,
     users_repo,
 )
-from src.repositories.improvement_proposals_pg import STATUS_UNVERIFIED, STATUS_VERIFIED
+from src.repositories.improvement_proposals_pg import (
+    OPEN_STATUSES,
+    STATUS_UNVERIFIED,
+    STATUS_VERIFIED,
+    TARGET_KIND_SOURCE_GAP,
+)
 from src.semantic.annotation_review import TARGET_KIND as SEMANTIC_TARGET_KIND
 from src.semantic.annotation_review import AnnotationReviewError
 from src.semantic.annotation_review import volatile_counts_for
-from src.semantic.metric_owner_routes import owner_may_see
+from src.semantic.metric_owner_routes import live_owners, owner_may_see
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/memory", tags=["memory"])
 
@@ -45,6 +66,8 @@ ItemStatus = Literal["active", "retired"]
 CheckStatus = Literal["active", "superseded", "retired"]
 REEVALUABLE_STATUSES = (STATUS_UNVERIFIED, STATUS_VERIFIED)
 CHECK_RUNS_SHOWN = 20
+LATEST_COMPARED_RUNS = 4
+COMPARED_ROLES = (ROLE_PROPOSAL, ROLE_RECHECK)
 TargetKind = Literal["memory", "semantic_model", "source_gap"]
 ProposalAction = Literal["create", "update", "retire", "resolve_conflict"]
 ITEM_EVIDENCE_SHOWN = 50
@@ -95,6 +118,27 @@ class MemoryEvaluationSummaryOut(BaseModel):
     finished_at: str | None
 
 
+class MemoryCheckWaitOut(BaseModel):
+    position: int = Field(description="The proposal's place among the memory proposals waiting for checks, from 1.")
+    runs_at: str | None = Field(
+        description="When the checks can run again because the daily budget resets; null when they run on the next "
+        "check run."
+    )
+    budget_spent: bool = Field(description="Today's memory check budget has no room for another check.")
+    budget_too_small: bool = Field(
+        description="One check costs more than the whole daily budget, so the checks cannot run until it is raised."
+    )
+
+
+class SourceGapRouteOut(BaseModel):
+    to: Literal["metric_owner", "admins"] = Field(
+        description="metric_owner when a fix the gap describes went to the owner of the metric it names; admins otherwise."
+    )
+    metric_id: str | None = None
+    owner_user_id: str | None = None
+    owner_name: str | None = None
+
+
 class MemoryProposalSummaryOut(BaseModel):
     id: str
     target_kind: str
@@ -122,8 +166,17 @@ class MemoryProposalSummaryOut(BaseModel):
     created_at: str | None
     semantic: SemanticEditOut | None = None
     evaluation: MemoryEvaluationSummaryOut | None = None
+    check_wait: MemoryCheckWaitOut | None = None
     retargeted_from: str | None = None
     promoted_from_source_gap: bool = False
+    gap_kind: Literal["fix", "knowledge"] | None = Field(
+        None,
+        description="For a source gap: fix when it describes something someone must correct in the data or documents, "
+        "knowledge when it states lasting knowledge that may be promoted to memory.",
+    )
+    routed_to: SourceGapRouteOut | None = Field(
+        None, description="For an open source gap: where it went. Absent once the gap is decided."
+    )
 
 
 class MemoryVerificationOut(BaseModel):
@@ -235,6 +288,8 @@ class MemoryCheckOut(BaseModel):
     title: str
     question: str
     expectations: dict[str, Any]
+    expected_answer: str | None = Field(None, description="What a right answer must say, in plain words.")
+    must_not_say: list[str] = Field(default_factory=list, description="Phrases only a wrong answer would assert.")
     origin: str
     proposal_id: str | None
     item_id: str | None
@@ -253,10 +308,27 @@ class MemoryCheckRunOut(BaseModel):
     cost_usd: float
     created_at: str | None
     evaluation_id: str
+    label: str = Field("", description="Which side of the comparison this run is, in plain words.")
+    outcome: str = Field("", description="How the run's attempts went, or what failed.")
+    problems: list[str] = Field(default_factory=list, description="What failed in the run's attempts, in plain words.")
+
+
+class MemoryCheckAnswerOut(BaseModel):
+    label: str
+    outcome: str
+    answer: str | None
+    answer_right: bool | None = Field(None, description="Whether the answer shown was graded right.")
+
+
+class MemoryCheckLatestOut(BaseModel):
+    evaluation_id: str
+    verdict: str = Field(description="One sentence on whether the change made the answers right.")
+    answers: list[MemoryCheckAnswerOut]
 
 
 class MemoryCheckDetailOut(MemoryCheckOut):
     runs: list[MemoryCheckRunOut]
+    latest: MemoryCheckLatestOut | None = None
 
 
 class MemoryCheckListResponse(BaseModel):
@@ -375,17 +447,36 @@ def _evaluation(row: dict[str, Any] | None) -> dict[str, Any] | None:
     }
 
 
+def _gap_owners(rows: Sequence[dict[str, Any]]) -> dict[str, str]:
+    if not any(r.get("target_kind") == TARGET_KIND_SOURCE_GAP for r in rows):
+        return {}
+    return live_owners()
+
+
+def _gap_route(payload: Mapping[str, Any], owners: Mapping[str, str], names: Mapping[str, str | None]) -> dict:
+    metric_id = payload.get("metric_id") if gap_kind(payload) == GAP_FIX else None
+    owner = owners.get(str(metric_id)) if metric_id else None
+    if owner and str(payload.get("scope") or "all") == "all" and payload.get("admin_only") is not True:
+        return {"to": "metric_owner", "metric_id": metric_id, "owner_user_id": owner, "owner_name": names.get(owner)}
+    return {"to": "admins", "metric_id": metric_id, "owner_user_id": None, "owner_name": None}
+
+
 def _summary(
     row: dict[str, Any],
     evaluation: dict[str, Any] | None,
     sharing: DomainSharing,
     evidence: Mapping[str, Any] | None = None,
     names: Mapping[str, str | None] | None = None,
+    owners: Mapping[str, str] | None = None,
+    wait: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     payload = row.get("payload") or {}
     scope = str(payload.get("scope") or payload.get("audience") or "all")
     domain_ids = list(payload.get("domain_ids") or [])
+    gap = row["target_kind"] == TARGET_KIND_SOURCE_GAP
     return {
+        "gap_kind": gap_kind(payload) if gap else None,
+        "routed_to": _gap_route(payload, owners or {}, names or {}) if gap and row["status"] in OPEN_STATUSES else None,
         "id": row["id"],
         "target_kind": row["target_kind"],
         "action": row["action"],
@@ -412,6 +503,7 @@ def _summary(
         "created_at": _iso(row.get("created_at")),
         "semantic": _semantic(payload) if row["target_kind"] == SEMANTIC_TARGET_KIND else None,
         "evaluation": _evaluation(evaluation),
+        "check_wait": {**wait, "runs_at": _iso(wait["runs_at"])} if wait else None,
         "retargeted_from": payload.get("retargeted_from"),
         "promoted_from_source_gap": payload.get("promoted_from_source_gap") is True,
     }
@@ -473,12 +565,33 @@ def _evidence(row: dict[str, Any], names: Mapping[str, str | None]) -> MemoryEvi
     )
 
 
+def _check_waits(proposal_ids: Sequence[str]) -> dict[str, dict]:
+    config = get_memory_config()
+    if config is None or not proposal_ids:
+        return {}
+    try:
+        return check_waits(proposal_ids, config, datetime.now(UTC))
+    except Exception:
+        logger.warning("memory review: reading the memory check queue failed", exc_info=True)
+        return {}
+
+
 def _proposal(row: dict[str, Any], *, withhold_evidence: bool = False) -> MemoryProposalOut:
     latest = memory_checks_repo().latest_evaluation(row["id"], reader=MemoryReader.organisation())
+    wait = _check_waits([row["id"]]).get(row["id"])
     evidence = improvement_proposals_repo().evidence_summary([row["id"]], reader=MemoryReader.organisation()).get(row["id"])
     rows = row.get("evidence") or []
+    owners = _gap_owners([row])
     if withhold_evidence:
-        summary = _summary(row, latest, DomainSharing.load(), evidence, _user_names([row.get("decided_by")]))
+        summary = _summary(
+            row,
+            latest,
+            DomainSharing.load(),
+            evidence,
+            _user_names([row.get("decided_by"), *owners.values()]),
+            owners,
+            wait,
+        )
         if summary["semantic"] is not None:
             summary["semantic"]["probe_reason"] = None
         return MemoryProposalOut.model_validate(
@@ -490,10 +603,10 @@ def _proposal(row: dict[str, Any], *, withhold_evidence: bool = False) -> Memory
                 "verification": _verification(latest),
             }
         )
-    names = _user_names([*(e.get("user_id") for e in rows), row.get("decided_by")])
+    names = _user_names([*(e.get("user_id") for e in rows), row.get("decided_by"), *owners.values()])
     return MemoryProposalOut.model_validate(
         {
-            **_summary(row, latest, DomainSharing.load(), evidence, names),
+            **_summary(row, latest, DomainSharing.load(), evidence, names, owners, wait),
             "evidence": [_evidence(e, names) for e in rows],
             "verification": _verification(latest),
         }
@@ -513,11 +626,39 @@ def _evidence_summary(rows: Sequence[dict[str, Any]], signal_kinds: Mapping[str,
 
 
 def _check(row: dict[str, Any]) -> MemoryCheckOut:
-    return MemoryCheckOut.model_validate(_fields(MemoryCheckOut, row, "created_at"))
+    expected, forbidden = expectation_text(row.get("expectations") or {})
+    fields = {**_fields(MemoryCheckOut, row, "created_at"), "expected_answer": expected, "must_not_say": forbidden}
+    return MemoryCheckOut.model_validate(fields)
 
 
 def _check_run(row: dict[str, Any]) -> MemoryCheckRunOut:
-    return MemoryCheckRunOut.model_validate(_fields(MemoryCheckRunOut, row, "created_at"))
+    summary: ArmSummary = row["summary"]
+    fields = {
+        **_fields(MemoryCheckRunOut, row, "created_at"),
+        "passes": summary.passes,
+        "attempts": summary.attempts,
+        "label": arm_label(row["role"], row["arm"]),
+        "outcome": outcome_text(summary),
+        "problems": summary.problems,
+    }
+    return MemoryCheckRunOut.model_validate(fields)
+
+
+def _latest_check_run(runs: list[dict[str, Any]], reader: MemoryReader) -> MemoryCheckLatestOut | None:
+    latest = latest_arms(runs)
+    if latest is None:
+        return None
+    evaluation_id, role, with_item, without_item = latest
+    evaluation = memory_checks_repo().get_evaluation(evaluation_id, reader=reader) or {}
+    answers = [
+        MemoryCheckAnswerOut(
+            label=arm_label(role, s.arm), outcome=outcome_text(s), answer=s.answer, answer_right=s.answer_right
+        )
+        for s in (with_item, without_item)
+        if s is not None
+    ]
+    verdict = verdict_text(role, with_item, without_item, margin=float(evaluation.get("margin") or 0.0))
+    return MemoryCheckLatestOut(evaluation_id=evaluation_id, verdict=verdict, answers=answers)
 
 
 def _sees_check(reviewer: _Reviewer, row: dict[str, Any]) -> bool:
@@ -624,11 +765,13 @@ def list_memory_proposals(
     evaluations = memory_checks_repo().latest_evaluations(ids, reader=MemoryReader.organisation())
     evidence = improvement_proposals_repo().evidence_summary(ids, reader=MemoryReader.organisation())
     sharing = DomainSharing.load()
-    names = _user_names([r.get("decided_by") for r in rows])
+    owners = _gap_owners(rows)
+    names = _user_names([*(r.get("decided_by") for r in rows), *owners.values()])
+    waits = _check_waits(ids) if target_kind == "memory" else {}
     return MemoryProposalListResponse(
         proposals=[
             MemoryProposalSummaryOut.model_validate(
-                _summary(r, evaluations.get(r["id"]), sharing, evidence.get(r["id"]), names)
+                _summary(r, evaluations.get(r["id"]), sharing, evidence.get(r["id"]), names, owners, waits.get(r["id"]))
             )
             for r in rows
         ]
@@ -837,8 +980,22 @@ def get_memory_check(check_id: str, reviewer: _Reviewer = Depends(_reviewer)) ->
         raise HTTPException(status_code=404, detail={"error": "check_not_found"})
     if not _sees_check(reviewer, row):
         raise _forbidden()
-    runs = [_check_run(r) for r in repo.runs_for_check(check_id, limit=CHECK_RUNS_SHOWN, reader=MemoryReader.organisation())]
-    return MemoryCheckDetailOut.model_validate({**_check(row).model_dump(), "runs": runs})
+    reader = MemoryReader.organisation()
+
+    def summarised(runs: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        return [{**r, "summary": summarise_run(r, repo.attempts_for_run(r["id"], reader=reader))} for r in runs]
+
+    rows = summarised(repo.runs_for_check(check_id, limit=CHECK_RUNS_SHOWN, reader=reader))
+    compared = summarised(
+        repo.runs_for_check(check_id, limit=LATEST_COMPARED_RUNS, roles=COMPARED_ROLES, reader=reader)
+    )
+    return MemoryCheckDetailOut.model_validate(
+        {
+            **_check(row).model_dump(),
+            "runs": [_check_run(r) for r in rows],
+            "latest": _latest_check_run(compared, reader),
+        }
+    )
 
 
 @router.post("/proposals/{proposal_id}/evaluations", response_model=MemoryEvaluationQueuedOut, status_code=202)

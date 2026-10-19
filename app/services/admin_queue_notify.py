@@ -64,14 +64,22 @@ def _open_proposals(target_kind: str) -> Callable[[], int | None]:
     return count
 
 
+def _unrouted_source_gaps() -> int | None:
+    total = _open_proposals("source_gap")()
+    if total is None:
+        return None
+    from src.repositories import admin_queue_items_repo
+    from src.semantic.metric_owner_routes import live_owners
+
+    return max(0, total - admin_queue_items_repo().routed_fix_gap_count(list(live_owners())))
+
+
 def _open_questions() -> int | None:
     if not _memory_enabled():
         return None
-    from src.corporate_memory.scope import MemoryReader
-    from src.repositories import memory_open_questions_repo
-    from src.session_analysis.record import SIGNALS_PROMPT_VERSION
+    from src.corporate_memory.open_questions import count_open_questions
 
-    return memory_open_questions_repo().count_open(SIGNALS_PROMPT_VERSION, reader=MemoryReader.organisation())
+    return count_open_questions()
 
 
 def _counted(one: str, many: str) -> Callable[[int], str]:
@@ -80,7 +88,7 @@ def _counted(one: str, many: str) -> Callable[[int], str]:
 
 ROLLED_UP_QUEUES: dict[str, RolledUpQueue] = {
     "source_gaps": RolledUpQueue(
-        count=_open_proposals("source_gap"),
+        count=_unrouted_source_gaps,
         title=_counted("source gap found in conversations", "source gaps found in conversations"),
         url="/admin/improvement/source-gaps",
     ),

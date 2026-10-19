@@ -18,6 +18,8 @@ why (the older parametrized-fixture + module-dict pattern was dead under
 
 from __future__ import annotations
 
+import pytest
+
 from ._parity_sweep_util import (
     assert_no_server_errors,
     assert_pg_only_exemptions_fail_clean,
@@ -264,6 +266,7 @@ _PG_ONLY_ROUTE_EXEMPTIONS: dict[str, str] = {
 _HARNESS_SERVER_ERRORS: dict[str, tuple[int, str]] = {}
 
 
+@pytest.mark.timeout(180)
 def test_mutation_status_is_identical_across_backends(tmp_path, monkeypatch, pg_engine):
     # graph.enabled defaults OFF (the router-level 404 gate would otherwise
     # make BOTH backends answer 404 identically, hiding the PG-only

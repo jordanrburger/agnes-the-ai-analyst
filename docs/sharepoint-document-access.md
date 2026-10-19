@@ -86,7 +86,7 @@ admin with the `all` surface, see below) when:
 | the person has no Entra SSO link | no snapshot exists for them, so they are not counted in `membership_snapshots` |
 | their snapshot never completed | `membership_snapshots.never_complete` |
 | their snapshot is older than `max_age_hours` | `membership_snapshots.stale` |
-| their Entra account is disabled | `membership_snapshots.disabled` |
+| their Entra account is disabled or deleted | `membership_snapshots.disabled` |
 | the document has no binding, or only an `unverified` one | `unbound_sharepoint_files`, `readiness.files_not_ready` |
 | its ACL Set failed to read (`partial`) or is older than `max_age_hours` | `acl_sets` by status per drive |
 | its library was never walked, or its permission data is older than `max_age_hours` | drive `not ready`, `not_walked_scopes` |
@@ -152,8 +152,8 @@ change.
 | file permission changed, file moved under other permissions | drive security webhook → `sp-delta` | within about a minute of the notification | 5-minute dispatch if the notification is lost |
 | folder, library or site permission changed | webhook → `sp-delta`, change log or path re-read, re-walk as fallback | minutes | the re-walk: about 45 minutes per million items |
 | person added to or removed from a SharePoint **site group** | drive security webhook → site-group refresh of that site; 15-minute site-group refresh as backstop | about 1–2 minutes | notification delay + 30 s + job pickup; 15 minutes without a subscription |
-| person added to or removed from an **Entra or Microsoft 365 group**, account disabled | per-user membership refresh | about half of the bound | `refresh_interval_hours` + one 15-minute tick: about **2 h 15 min** |
-| new person signs in through SSO for the first time | first snapshot on the next membership run (#4671) | up to 15 minutes | 15 minutes |
+| person added to or removed from an **Entra or Microsoft 365 group**, account disabled or deleted | per-user membership refresh; an admin Refresh Now or the person's own *Refresh my access* applies it at once | about half of the bound; seconds after a refresh by hand | `membership_refresh_interval_hours` + one 15-minute tick: about **2 h 15 min** |
+| new person signs in through SSO for the first time, or signs in with a missing or stale snapshot | the sign-in marks the snapshot due and starts the users refresh (#4671, `document` read model) | seconds | 15 minutes in the `collection` read model |
 | content edited, added, deleted | webhook → `sp-content-delta` | `extraction.webhook_min_interval_s` (300 s) + about 15 s | 5-minute dispatch |
 | anything missed | ACL Set refresh (`refresh_interval_hours`), reconcile (`reconcile_interval_hours`), daily re-walk | — | — |
 
@@ -190,34 +190,89 @@ part for users (`app/worker/kinds_sharepoint_access.py`):
 
 - the **site** parts re-read every SharePoint site group of the site on every
   run;
-- the **users** part re-reads only the people whose snapshot is older than
-  `sharepoint.access.refresh_interval_hours` (default 2), or who have none
-  (`refresh_due_users` in `connectors/sharepoint/access/memberships.py`). A
-  failed person is tried again after 10 minutes.
+- the **users** part re-reads the people who are due
+  (`refresh_due_users` in `connectors/sharepoint/access/memberships.py`).
 
-So an Entra or Microsoft 365 group change is applied at that person's next
-due refresh: after up to `refresh_interval_hours` plus one 15-minute tick.
-Measured on a dev instance in the R1 rehearsal (2026-10-15): a removal from a
-Microsoft 365 group took **58 minutes**, a grant back **83 minutes**; the
-users part ran every 2 h 0–15 min, so the worst case is about **2 h 15 min**.
-A grant and a removal take the same path and the same time.
+A person is **due** when their snapshot is older than
+`sharepoint.access.membership_refresh_interval_hours` (default 2), when they
+have none, when their last attempt failed more than 10 minutes ago, or when
+someone **marked them due now** (`refresh_requested_at` on
+`sp_membership_snapshots`) after their last attempt started. Marked people go
+first, the newest mark first; then people with no complete snapshot; then the
+oldest snapshot. The users part asks for the next due person again before each
+person, so a mark that lands while it runs is picked up at its next step. It
+records the start of each attempt (`attempt_started_at`) before its Graph
+calls: a mark that lands during a person's refresh is newer than that start,
+so the person is refreshed once more. Only the people actually tried are
+recorded as failed when a part fails. A part stops after 45 seconds and queues
+its continuation.
 
-**There is no forced refresh yet.** `agnes admin sharepoint access
-membership-refresh` re-reads all site groups at once, but its users part still
-takes only people whose snapshot is due, so it usually refreshes nobody
-(#4617). For an urgent cut, deactivate the person in Agnes
-(`agnes admin deactivate <email>`): this blocks sign-in and rejects their
-existing tokens at once. The only other lever is a lower
-`refresh_interval_hours`, which costs more Graph calls for every person.
+The users part of a connection runs one at a time under its own lease
+(`sp-membership-users:<connection>`), not under the slot shared with
+permission walks and ACL refreshes, so it does not wait for a walk. Graph load
+stays capped by `rate_limit_ru_per_minute`. In the `document` read model,
+walks, ACL refreshes, deltas and site-group reads may use 90 % of it and the
+users part the whole budget, so the last 10 % is always left for membership
+snapshots; in the `collection` model, where snapshots are not read, every
+caller may use the whole budget, as before. A request the limiter
+turns away gives its units back, so callers waiting for the next minute do not
+use up that reserve. Measured on the test tenant with the budget lowered to
+120 resource units per minute so a walk ran for two minutes: before the
+reserve, a Refresh Now during the walk took 116 seconds; with it, 1.9 seconds.
+Site parts still share the slot.
+
+A person whose Entra account was deleted (Graph answers `404` for
+`/users/{id}`) gets an empty snapshot with `account_enabled = false` at their
+next refresh, so they read nothing; before, the old snapshot was kept until
+`max_age_hours`.
+
+So, without a Refresh Now, an Entra or Microsoft 365 group change is applied
+at that person's next due refresh: after up to
+`membership_refresh_interval_hours` plus one 15-minute tick. Measured on a dev
+instance in the R1 rehearsal (2026-10-15), at the default 2 hours: a removal from a Microsoft 365 group took **58 minutes**, a grant
+back **83 minutes**, worst case about **2 h 15 min**. A grant and a removal
+take the same path and the same time.
+
+**Refresh Now** (#4617) marks people due now. For one person:
+`agnes admin sharepoint access membership-refresh --user <user-id>` (`POST
+/api/admin/sharepoint/users/{user_id}/membership-refresh`); it starts the users
+part of every SharePoint connection in that person's tenant. For everyone:
+`agnes admin sharepoint access membership-refresh <connection-id>`, or
+**Refresh memberships now** in the connection's **Document permissions**
+drawer on the data sources page; it marks every linked person of the
+connection's tenant due and re-reads the site groups. A person refreshed this
+way reads by the new snapshot within seconds; the read-time cache of who may
+read what is cleared after each part. Deactivating the person in Agnes
+(`agnes admin deactivate <email>`) still cuts sign-in and existing tokens at
+once.
+
+**At sign-in** (#4671), in the `document` read model, an Entra SSO sign-in
+whose Membership Snapshot is missing (first sign-in, a relink to another
+Entra account) or due on schedule (older than
+`membership_refresh_interval_hours`) marks it due and starts the users part of
+every SharePoint connection in the person's tenant, so the person reads their
+documents seconds after the first sign-in. A fresh snapshot is left alone.
+The sign-in never waits for it and never fails because of it. The audit record
+is `sharepoint.membership_refresh_sign_in`. In the `collection` read model
+nothing changes: the first snapshot comes with the next 15-minute run.
+
+**Refresh my access** lets a person do the same for themselves, once a minute:
+the *SharePoint documents* section of `/me/profile` (shown in the `document`
+read model to a person with a linked Entra identity whose tenant a SharePoint
+connection reads), `agnes auth sharepoint-refresh`, or `POST
+/api/me/sharepoint-access/membership-refresh`. A second request within a minute gets
+`429` with `retry_after_seconds`. The limit is a coordination lease per person,
+so it holds across replicas; without a coordination backend it falls back to a
+per-process limit. The audit record is `sharepoint.membership_refresh_self`.
+
 Planned improvements:
 
-- #4639 ("pick up Entra group membership changes within minutes"): a
-  tenant-wide `/groups/delta` read with a `/groups` webhook as the trigger.
-  Measured on a test tenant, changes appear within 12–67 seconds. It needs the
-  Graph application permission `GroupMember.Read.All`, a new consent.
-- #4671 ("first SSO sign-in waits up to ~15 min for the first membership
-  snapshot"): today nothing starts a snapshot at sign-in, so a new person
-  reads no SharePoint document until the next 15-minute membership run.
+- #4639 ("pick up Entra group membership changes within minutes"), next
+  slices: a tenant-wide `/groups/delta` and `/users/delta` read with
+  `/groups` and `/users` webhooks as the trigger, which marks the changed
+  people due. Measured on a test tenant, changes appear within 12–67 seconds.
+  It needs the Graph application permission `GroupMember.Read.All`, a new
+  consent.
 
 Background research on push and delta for group membership is in issue #4639.
 
@@ -228,14 +283,16 @@ every use, no restart.
 
 | Key | Default | Range | Meaning |
 |---|---|---|---|
-| `refresh_interval_hours` | 2 | 1–24 | how old a person's snapshot or an ACL Set may get before it is read again |
+| `refresh_interval_hours` | 2 | 1–24 | how old an ACL Set may get before it is read again |
+| `membership_refresh_interval_hours` | 2 | 1–24 | how old a person's membership snapshot may get before it is read again on schedule |
 | `max_age_hours` | 24 | 1–72 | permission data older than this hides the content (fail closed) |
 | `reconcile_interval_hours` | 3 | 1–24 | how often each library is fully reconciled |
 | `rate_limit_ru_per_minute` | 1000 | 60–100000 | Graph resource units Agnes may use per minute per tenant |
 
 A save is refused with `sharepoint_access_invalid` unless
 `refresh_interval_hours × 1.2 + 5 minutes < max_age_hours` (20 % jitter on
-the ACL Set refresh, plus the 5-minute dispatch). The older `acl_sync.*`
+the ACL Set refresh, plus the 5-minute dispatch), and the same holds for
+`membership_refresh_interval_hours`. The older `acl_sync.*`
 settings drive the legacy mirrored-scope sync and play no role in the document
 model.
 
@@ -396,8 +453,9 @@ admin credential with the `all` surface.
 
 1. Did they sign in through Entra SSO? Without the link there is no snapshot.
 2. `membership_snapshots` in `access status`: is theirs `complete`, or
-   `never_complete` / `stale` / `disabled`? A new person gets one within about
-   15 minutes of the first SSO sign-in.
+   `never_complete` / `stale` / `disabled`? In the `document` read model a new
+   person gets one seconds after the first SSO sign-in; otherwise within about
+   15 minutes.
 3. Do they use web chat as an admin? Web chat is filtered even for admins.
 4. Is the collection granted to them (or to Everyone)? The collection grant
    still applies on top of SharePoint.
@@ -407,8 +465,11 @@ admin credential with the `all` surface.
 **One user sees too much or too little after a group change.** Group changes
 in Entra or Microsoft 365 take up to about 2 h 15 min at default settings.
 Site group changes take about 1–2 minutes when the library has a security
-subscription, and up to 15 minutes without one. There is no forced refresh (#4617). To
-cut access now, `agnes admin deactivate <email>`.
+subscription, and up to 15 minutes without one. To apply a change now, run
+`agnes admin sharepoint access membership-refresh --user <user-id>`; the
+person's snapshot is read again within seconds, also while a permission walk
+runs. The person can do it themselves with *Refresh my access* on
+`/me/profile` or `agnes auth sharepoint-refresh`. To cut sign-in and tokens too, `agnes admin deactivate <email>`.
 
 **A library shows `not ready`.** It was never walked, or its permission data
 is older than `max_age_hours`. Run `agnes admin sharepoint access walk
@@ -418,7 +479,8 @@ failing, check consent with `consent-check` and the drive's `last error`.
 **Snapshots are stale or show `last_attempt_failed`.** The last complete
 snapshot is still used until it is older than `max_age_hours`. Check that the
 worker runs and that Graph `User.Read.All` is consented. Fix the cause; the
-next 15-minute run retries.
+next 15-minute run retries, or run `agnes admin sharepoint access
+membership-refresh <connection-id>` to retry everyone now.
 
 **Many documents are hidden after the switch.** Look at
 `unbound_sharepoint_files` and `not_walked_scopes`, and walk every connection,
