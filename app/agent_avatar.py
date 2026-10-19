@@ -5,13 +5,15 @@ from collections import Counter
 from collections.abc import Iterable
 
 AGENT_COLORS: tuple[str, ...] = (
-    "mint",
-    "aqua",
+    "lime",
+    "green",
+    "teal",
     "sky",
-    "cobalt",
-    "navy",
+    "slate",
     "violet",
     "orchid",
+    "pink",
+    "peach",
     "amber",
 )
 
@@ -30,8 +32,15 @@ def avatar_hash(seed: str) -> int:
     return h
 
 
+_FROM_EIGHT: tuple[str, ...] = ("green", "teal", "sky", "slate", "pink", "violet", "orchid", "amber")
+_EXTRA: tuple[str, ...] = ("lime", "peach")
+
+
 def avatar_colour(seed: str) -> str:
-    return AGENT_COLORS[avatar_hash(seed) % len(AGENT_COLORS)]
+    h = avatar_hash(seed)
+    if (h >> 3) % 5 == 0:
+        return _EXTRA[(h >> 6) % 2]
+    return _FROM_EIGHT[h % 8]
 
 
 def new_agent_id(own_ids: Iterable[str], other_ids: Iterable[str] = (), *, attempts: int = 200) -> str:

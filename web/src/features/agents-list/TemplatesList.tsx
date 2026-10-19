@@ -134,6 +134,7 @@ export function TemplatesList({
                 tabIndex={t.id === focusId ? 0 : -1}
                 data-agent-row={t.id}
                 data-template-row={t.id}
+                data-two-line={t.description ? true : undefined}
                 title={t.description ?? undefined}
                 onClick={(e) => {
                   if (!plainClick(e)) return
@@ -141,8 +142,11 @@ export function TemplatesList({
                   onOpen(t)
                 }}
               >
-                <AgentAvatar seed={t.id} size={24} flat />
-                <span className="agents-row__name">{t.name}</span>
+                <AgentAvatar seed={t.id} size={28} flat />
+                <span className="agents-row__text">
+                  <span className="agents-row__name">{t.name}</span>
+                  {t.description ? <span className="agents-row__sub">{t.description}</span> : null}
+                </span>
                 {share ? <ShareMark share={share} /> : null}
                 {section.key === 'mine' ? (
                   <span className="agents-row__end agents-template__access">

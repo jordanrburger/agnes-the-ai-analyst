@@ -2,7 +2,7 @@
   {
     "seed": "",
     "hash": 4261097152,
-    "colour": "mint"
+    "colour": "green"
   },
   {
     "seed": "\u017dlu\u0165ou\u010dk\u00fd k\u016f\u0148",
@@ -17,42 +17,42 @@
   {
     "seed": "agent-1",
     "hash": 1825743899,
-    "colour": "cobalt"
+    "colour": "slate"
   },
   {
     "seed": "agent-2",
     "hash": 1477534113,
-    "colour": "aqua"
+    "colour": "teal"
   },
   {
     "seed": "agent-3",
     "hash": 3095664323,
-    "colour": "cobalt"
+    "colour": "peach"
   },
   {
     "seed": "agent-4",
     "hash": 2445528713,
-    "colour": "aqua"
+    "colour": "teal"
   },
   {
     "seed": "agent-5",
     "hash": 3665167124,
-    "colour": "navy"
+    "colour": "lime"
   },
   {
     "seed": "agent-6",
     "hash": 1366145956,
-    "colour": "navy"
+    "colour": "pink"
   },
   {
     "seed": "agent-7",
     "hash": 893828488,
-    "colour": "mint"
+    "colour": "green"
   },
   {
     "seed": "agent-8",
     "hash": 1083360940,
-    "colour": "navy"
+    "colour": "pink"
   },
   {
     "seed": "agent-9",
@@ -72,7 +72,7 @@
   {
     "seed": "agent-12",
     "hash": 4103771632,
-    "colour": "mint"
+    "colour": "green"
   },
   {
     "seed": "agent-13",
@@ -82,22 +82,22 @@
   {
     "seed": "agent-14",
     "hash": 1524256993,
-    "colour": "aqua"
+    "colour": "teal"
   },
   {
     "seed": "agent-15",
     "hash": 960090928,
-    "colour": "mint"
+    "colour": "green"
   },
   {
     "seed": "agent-16",
     "hash": 491198828,
-    "colour": "navy"
+    "colour": "pink"
   },
   {
     "seed": "agent-17",
     "hash": 1986849033,
-    "colour": "aqua"
+    "colour": "teal"
   },
   {
     "seed": "agent-18",
@@ -117,7 +117,7 @@
   {
     "seed": "agent-21",
     "hash": 1301392435,
-    "colour": "cobalt"
+    "colour": "slate"
   },
   {
     "seed": "agent-22",
@@ -137,12 +137,12 @@
   {
     "seed": "agent-25",
     "hash": 1255733045,
-    "colour": "violet"
+    "colour": "lime"
   },
   {
     "seed": "agent-26",
     "hash": 1218636140,
-    "colour": "navy"
+    "colour": "pink"
   },
   {
     "seed": "agent-27",
@@ -162,12 +162,12 @@
   {
     "seed": "agent-30",
     "hash": 2204811682,
-    "colour": "sky"
+    "colour": "lime"
   },
   {
     "seed": "agent-31",
     "hash": 1190872025,
-    "colour": "aqua"
+    "colour": "teal"
   },
   {
     "seed": "agent-32",
@@ -177,17 +177,17 @@
   {
     "seed": "agent-33",
     "hash": 2892777419,
-    "colour": "cobalt"
+    "colour": "slate"
   },
   {
     "seed": "agent-34",
     "hash": 2793489764,
-    "colour": "navy"
+    "colour": "peach"
   },
   {
     "seed": "agent-35",
     "hash": 1405184516,
-    "colour": "navy"
+    "colour": "pink"
   },
   {
     "seed": "agent-36",
@@ -202,17 +202,17 @@
   {
     "seed": "agent-38",
     "hash": 1212918651,
-    "colour": "cobalt"
+    "colour": "slate"
   },
   {
     "seed": "agent-39",
     "hash": 2451973928,
-    "colour": "mint"
+    "colour": "green"
   },
   {
     "seed": "agent-40",
     "hash": 3844197908,
-    "colour": "navy"
+    "colour": "pink"
   },
   {
     "seed": "agent-41",
@@ -227,7 +227,7 @@
   {
     "seed": "agent-43",
     "hash": 506002192,
-    "colour": "mint"
+    "colour": "green"
   },
   {
     "seed": "agent-44",
@@ -242,17 +242,17 @@
   {
     "seed": "agent-46",
     "hash": 750465260,
-    "colour": "navy"
+    "colour": "pink"
   },
   {
     "seed": "agent-47",
     "hash": 2093997835,
-    "colour": "cobalt"
+    "colour": "slate"
   },
   {
     "seed": "agent-48",
     "hash": 4030457272,
-    "colour": "mint"
+    "colour": "green"
   },
   {
     "seed": "agent-49",
@@ -262,6 +262,6 @@
   {
     "seed": "agent-50",
     "hash": 1898671704,
-    "colour": "mint"
+    "colour": "green"
   }
 ]
