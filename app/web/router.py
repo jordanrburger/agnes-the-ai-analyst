@@ -1890,7 +1890,7 @@ def _time_of_day_greeting(hour: int | None = None) -> str:
 
 @router.get(f"{LEGACY_MIRROR_PREFIX}/home", response_class=HTMLResponse, include_in_schema=False)
 @router.get("/home", response_class=HTMLResponse)
-async def home_page(
+def home_page(
     request: Request,
     user: dict = Depends(get_current_user),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
