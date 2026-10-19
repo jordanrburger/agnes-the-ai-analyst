@@ -4342,6 +4342,10 @@ html[data-ui-layout="rail"] .rail-agent-row.is-active .rail-agent-avatar {
     color: var(--ds-primary-dark);
 }
 
+html[data-ui-layout="rail"] .rail-agent-row .rail-agent-avatar.has-agent-avatar {
+    background: none;
+}
+
 html[data-ui-layout="rail"] .rail-agentsec li.rail-agent-row > .cloud-chat-list-link {
     gap: 8px;
 }

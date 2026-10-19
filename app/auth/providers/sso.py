@@ -733,10 +733,6 @@ async def sso_callback(request: Request, user: dict | None = Depends(get_optiona
         if _entra_group_sync_on(cfg):
             await run_in_threadpool(_mirror_entra_groups, bound_user["id"], email, str(token.get("access_token") or ""))
 
-        from src.sharepoint_access.sign_in import on_identity_bound
-
-        await run_in_threadpool(on_identity_bound, bound_user["id"], provider_type)
-
         from app.auth.login_audit import audit_login_success
 
         audit_login_success(bound_user["id"], provider="sso", request=request)
@@ -747,10 +743,17 @@ async def sso_callback(request: Request, user: dict | None = Depends(get_optiona
 
         target = await sign_in_landing(request, bound_user["id"], target, provider="sso")
 
+        from starlette.background import BackgroundTask
+
         from app.auth.public_url import cookie_secure
         from app.instance_config import session_cookie_domain
+        from src.sharepoint_access.sign_in import on_identity_bound
 
-        response = RedirectResponse(url=target, status_code=302)
+        response = RedirectResponse(
+            url=target,
+            status_code=302,
+            background=BackgroundTask(on_identity_bound, bound_user["id"], provider_type),
+        )
         response.set_cookie(
             key="access_token",
             value=jwt_token,

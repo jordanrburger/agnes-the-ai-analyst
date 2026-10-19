@@ -314,7 +314,7 @@ nothing changes: the first snapshot comes with the next 15-minute run.
 the *SharePoint documents* section of `/me/profile` (shown in the `document`
 read model to a person with a linked Entra identity whose tenant a SharePoint
 connection reads), `agnes auth sharepoint-refresh`, or `POST
-/api/me/sharepoint-access/refresh`. A second request within a minute gets
+/api/me/sharepoint-access/membership-refresh`. A second request within a minute gets
 `429` with `retry_after_seconds`. The limit is a coordination lease per person,
 so it holds across replicas; without a coordination backend it falls back to a
 per-process limit. The audit record is `sharepoint.membership_refresh_self`.

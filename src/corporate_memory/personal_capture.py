@@ -10,7 +10,7 @@ from app.services.memory_capture_notify import notify_memory_capture
 from app.switches import switch_value
 from connectors.llm.base import StructuredExtractor
 from src.audit_helpers import log_safe
-from src.corporate_memory.capture_gate import gate_extractor, note_may_apply
+from src.corporate_memory.capture_gate import Gate
 from src.corporate_memory.retrieval import lexical_score
 from src.repositories import agents_repo, chat_session_repo, memory_notes_repo, memory_signals_repo
 from src.repositories.improvement_proposals_pg import normalise_statement
@@ -87,26 +87,14 @@ def _duplicate(statement: str, owner_user_id: str) -> bool:
     return False
 
 
-class _Gate:
-    def __init__(self, extractor: StructuredExtractor | None) -> None:
-        self._extractor = extractor
-        self._built = extractor is not None
-
-    def passes(self, statement: str, signal_id: str) -> bool:
-        if not self._built:
-            self._extractor = gate_extractor()
-            self._built = True
-        return note_may_apply(statement, self._extractor, subject_id=f"personal_signal/{signal_id}")
-
-
 def route_personal(owner_user_id: str, *, extractor: StructuredExtractor | None = None) -> dict[str, int]:
-    counts = _route_personal(owner_user_id, _Gate(extractor))
+    counts = _route_personal(owner_user_id, Gate(extractor))
     if counts["written"]:
         notify_memory_capture(owner_user_id)
     return counts
 
 
-def _route_personal(owner_user_id: str, gate: _Gate) -> dict[str, int]:
+def _route_personal(owner_user_id: str, gate: Gate) -> dict[str, int]:
     from app.api.agent_memory import current_memory_config
 
     counts = {"written": 0, "duplicate": 0, "declined": 0, "refused": 0, "deferred": 0}
@@ -128,7 +116,7 @@ def _route_personal(owner_user_id: str, gate: _Gate) -> dict[str, int]:
 
 
 def route_pending_personal(*, extractor: StructuredExtractor | None = None) -> dict[str, int]:
-    gate = _Gate(extractor)
+    gate = Gate(extractor)
     totals = {"written": 0, "duplicate": 0, "declined": 0, "refused": 0, "deferred": 0}
     if not personal_capture_on():
         return totals
@@ -152,7 +140,7 @@ def route_pending_personal(*, extractor: StructuredExtractor | None = None) -> d
     return totals
 
 
-def _route_batch(signals, pending, agent, cfg, owner_user_id, counts, gate: _Gate) -> bool:
+def _route_batch(signals, pending, agent, cfg, owner_user_id, counts, gate: Gate) -> bool:
     from app.api.agent_memory import MemoryWriteRefused, write_memory
     for row in pending:
         statement = str(row.get("statement") or "")
@@ -180,7 +168,9 @@ def _route_batch(signals, pending, agent, cfg, owner_user_id, counts, gate: _Gat
                 origin="observed",
                 reason=f"From your conversation on {when}",
                 captured_signal_id=row["id"],
-                apply_check=lambda statement=statement, signal_id=row["id"]: gate.passes(statement, signal_id),
+                apply_check=lambda statement=statement, signal_id=row["id"]: gate.passes(
+                    statement, f"personal_signal/{signal_id}"
+                ),
             )
         except MemoryWriteRefused as refusal:
             if refusal.code in TEMPORARY_REFUSALS:

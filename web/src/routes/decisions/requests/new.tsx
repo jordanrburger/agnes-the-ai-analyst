@@ -75,7 +75,8 @@ function NewDecisionRequestRoute() {
         memory.domains(),
         openQuestionId ? memory.openQuestions(true) : Promise.resolve([]),
       ])
-      const question = questions.find((q) => q.question_id === openQuestionId) ?? null
+      const question =
+        questions.find((q) => q.wordings.some((v) => v.question_id === openQuestionId)) ?? null
       return { domains: domains.map((d) => ({ id: d.id, name: d.name })), question }
     },
     retry: false,
@@ -163,7 +164,12 @@ function NewDecisionRequestRoute() {
         help: 'The people with decision rights on this domain are asked. Without one, admins are.',
       },
     ],
-    values: { question: '', context: '', readings: '', domain_id: NO_DOMAIN },
+    values: {
+      question: '',
+      context: '',
+      readings: '',
+      domain_id: data.question?.domain?.domain_id ?? NO_DOMAIN,
+    },
     submitLabel: 'Ask for a decision',
     onSubmit: submit,
   })

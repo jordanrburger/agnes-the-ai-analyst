@@ -295,8 +295,10 @@ SWITCHES: tuple[Switch, ...] = (
         category="product",
         editable=True,
         description=(
-            "What session analysis finds people teaching a named agent in its conversations also waits as a "
-            "note in that agent's notebook for its owner to approve; a note meant for everyone still goes to "
+            "What session analysis finds people teaching a named agent in its conversations also becomes a "
+            "note in that agent's notebook: under the agent's auto memory mode it is saved when a model check "
+            "of the note alone finds a fact about the work, not an instruction, not about a person and not "
+            "sensitive; otherwise it waits for the owner to approve. A note meant for everyone still goes to "
             "the organisation's review, marked with the agent it came from. Requires corporate memory and agent "
             "profiles, and a Postgres-backed instance. Off: what people teach named agents goes only to the "
             "organisation's review, as before."

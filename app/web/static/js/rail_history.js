@@ -201,11 +201,16 @@
       return letters.join("").toUpperCase();
     }
 
-    function makeAvatar(name) {
+    function makeAvatar(agentId, name) {
       const avatar = document.createElement("span");
       avatar.className = "rail-agent-avatar";
       avatar.setAttribute("aria-hidden", "true");
-      avatar.textContent = agentInitials(name);
+      if (agentId) {
+        avatar.dataset.agentAvatarSize = "20";
+        avatar.dataset.agentAvatar = agentId;
+      } else {
+        avatar.textContent = agentInitials(name);
+      }
       return avatar;
     }
 
@@ -516,7 +521,7 @@
       link.className = "cloud-chat-list-link";
       link.href = chatHref({ agent_id: entry.agentId });
       link.title = entry.agentName;
-      link.appendChild(makeAvatar(entry.agentName));
+      link.appendChild(makeAvatar(entry.agentId, entry.agentName));
       const label = document.createElement("span");
       label.className = "cloud-chat-list-label";
       label.textContent = entry.agentName;
@@ -602,7 +607,7 @@
       link.setAttribute("aria-label", row.unread ? `${row.agent_name}, unread messages` : row.agent_name);
       if (row.session_id === activeSessionId) link.setAttribute("aria-current", "page");
 
-      link.appendChild(makeAvatar(row.agent_name));
+      link.appendChild(makeAvatar(row.agent_id, row.agent_name));
 
       const label = document.createElement("span");
       label.className = "cloud-chat-list-label";

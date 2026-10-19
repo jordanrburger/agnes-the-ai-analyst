@@ -94,7 +94,7 @@ glossary instead.
 | "Where do I get an API token?" | `/me/profile` |
 | "Is there documentation / a user guide?" | `/documentation` — account menu → *Documentation*; search it with `documentation_search` and answer from the page |
 | "How do I connect Claude Code / an MCP client?" | `/how-it-works` — its `#cli` tab for the CLI + login token, its `#connect` tab for an editor; `/mcp-connect` for a token-only editor setup |
-| "How do I install a skill or plugin?" | `/library` — the row's *Add to my agents* button (the *+ Add* menu is for building/uploading your own) |
+| "How do I install a skill or plugin?" | `/library` — the row's *Add to my agents* button (the *Add* menu is for building/uploading your own) |
 | "How do I change my password?" | user menu → *Change password* (`/auth/password/change`; only with password sign-in enabled) |
 | "How do I write and publish my own skill?" | `/skills` (the Builder), upload at `/store/new` |
 | "What are the canonical metric definitions?" | `/semantic-layer` — the *All metrics* tab (or `agnes catalog --metrics` here) |

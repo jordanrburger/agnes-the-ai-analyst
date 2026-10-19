@@ -191,7 +191,10 @@ class SharePointMembershipsPgRepository:
         provider_type: str,
         retry_failed_before: datetime,
     ) -> bool:
-        sql = sa.text(f"SELECT s.user_id AS snapshot_user {_LINKED_IDENTITIES} AND i.user_id = :uid AND {_SCHEDULED}")
+        sql = sa.text(
+            f"SELECT s.user_id AS snapshot_user {_LINKED_IDENTITIES} AND i.user_id = :uid AND {_SCHEDULED} "
+            "AND NOT (s.last_attempt_status IS NOT DISTINCT FROM 'failed' AND s.last_attempt_at >= :retry)"
+        )
         params = {
             "pt": provider_type,
             "tid": tenant_id,

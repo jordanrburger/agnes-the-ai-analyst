@@ -855,7 +855,7 @@ def sharepoint_refresh(as_json: bool = typer.Option(False, "--json", help="Machi
     After you are added to or removed from a group, run this instead of waiting for
     the next scheduled update. Works once a minute.
     """
-    resp = api_post("/api/me/sharepoint-access/refresh")
+    resp = api_post("/api/me/sharepoint-access/membership-refresh")
     if resp.status_code != 202:
         detail = error_detail_object(resp)
         code = detail.get("error") if isinstance(detail, dict) else None
