@@ -236,7 +236,10 @@ author, not by the product owner, unless marked otherwise.
    to you" are plain reason text. `Popular` is the only badge. There is no
    `New` badge: a tool below the popularity threshold says "Be one of the
    first to try it". A pasted credential is called a **token** everywhere. The
-   view tab for problems is **Needs you**. No new status word is added to
+   view tab for problems is **Needs you** and holds only what the viewer can
+   fix themselves (Sign-in expired); Setup incomplete and No longer available
+   to you stay out of it. UI copy calls each item a **connection** (GLOSSARY.md
+   MCP Source), and keeps "tools" for the actions a connection offers. No new status word is added to
    `statusWords.ts`, and the popularity line is composed in
    `web/src/features/my-connections/`, not added to `web/src/patterns/`.
    (Changed after the UI review, which found the first version invented a
