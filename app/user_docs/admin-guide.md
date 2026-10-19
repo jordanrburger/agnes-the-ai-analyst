@@ -766,7 +766,7 @@ switch starts is described under
 **How membership changes arrive.** Microsoft sends no notification when
 someone joins or leaves an Entra or Microsoft 365 group, so such a change
 reaches {{ brand }} only when that person's snapshot is renewed: after at most
-`membership_refresh_interval_hours` plus about 15 minutes, which is about 4
+`membership_refresh_interval_hours` plus about 15 minutes, which is about 2
 hours 15 minutes at the default settings, and about half of that on average. A
 grant and a removal take the same time. A change of a SharePoint site group's
 members arrives within about two minutes when the library has change
@@ -779,9 +779,9 @@ membership-refresh --user <user-id>`; for everyone the connection reads,
 `agnes admin sharepoint access membership-refresh <connection-id>`, which also
 re-reads all site groups. People refreshed by hand go before everyone whose
 snapshot is only due on schedule, and the refresh does not wait for a running
-permission walk: a tenth of `sharepoint.access.rate_limit_ru_per_minute` is
-kept for membership refreshes, so the person reads by their current groups
-within seconds.
+permission walk: in the `document` read model a tenth of
+`sharepoint.access.rate_limit_ru_per_minute` is kept for membership refreshes,
+so the person reads by their current groups within seconds.
 To also cut sign-in and existing tokens at once, deactivate them in
 {{ brand }} (`agnes admin deactivate <email>`).
 
@@ -812,7 +812,7 @@ lowered automatically for a while after Microsoft answers "too many
 requests" — across every process only when the instance runs Redis
 coordination, otherwise per process; `refresh_interval_hours` (default 2)
 is how often the permissions of the known ACL Sets are renewed;
-`membership_refresh_interval_hours` (default 4) is how often each person's
+`membership_refresh_interval_hours` (default 2) is how often each person's
 membership snapshot is renewed on schedule; `reconcile_interval_hours`
 (default 3) is how often a full reconcile runs; `max_age_hours` (default 24)
 is how old permission data may be before it counts as stale. A save is

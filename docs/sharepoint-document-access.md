@@ -152,7 +152,7 @@ change.
 | file permission changed, file moved under other permissions | drive security webhook → `sp-delta` | within about a minute of the notification | 5-minute dispatch if the notification is lost |
 | folder, library or site permission changed | webhook → `sp-delta`, change log or path re-read, re-walk as fallback | minutes | the re-walk: about 45 minutes per million items |
 | person added to or removed from a SharePoint **site group** | drive security webhook → site-group refresh of that site; 15-minute site-group refresh as backstop | about 1–2 minutes | notification delay + 30 s + job pickup; 15 minutes without a subscription |
-| person added to or removed from an **Entra or Microsoft 365 group**, account disabled or deleted | per-user membership refresh; an admin Refresh Now applies it at once | about half of the bound; seconds after a Refresh Now | `membership_refresh_interval_hours` + one 15-minute tick: about **4 h 15 min** |
+| person added to or removed from an **Entra or Microsoft 365 group**, account disabled or deleted | per-user membership refresh; an admin Refresh Now applies it at once | about half of the bound; seconds after a Refresh Now | `membership_refresh_interval_hours` + one 15-minute tick: about **2 h 15 min** |
 | new person signs in through SSO for the first time | first snapshot on the next membership run (#4671) | up to 15 minutes | 15 minutes |
 | content edited, added, deleted | webhook → `sp-content-delta` | `extraction.webhook_min_interval_s` (300 s) + about 15 s | 5-minute dispatch |
 | anything missed | ACL Set refresh (`refresh_interval_hours`), reconcile (`reconcile_interval_hours`), daily re-walk | — | — |
@@ -194,7 +194,7 @@ part for users (`app/worker/kinds_sharepoint_access.py`):
   (`refresh_due_users` in `connectors/sharepoint/access/memberships.py`).
 
 A person is **due** when their snapshot is older than
-`sharepoint.access.membership_refresh_interval_hours` (default 4), when they
+`sharepoint.access.membership_refresh_interval_hours` (default 2), when they
 have none, when their last attempt failed more than 10 minutes ago, or when
 someone **marked them due now** (`refresh_requested_at` on
 `sp_membership_snapshots`) after their last attempt started. Marked people go
@@ -210,9 +210,11 @@ its continuation.
 The users part of a connection runs one at a time under its own lease
 (`sp-membership-users:<connection>`), not under the slot shared with
 permission walks and ACL refreshes, so it does not wait for a walk. Graph load
-stays capped by `rate_limit_ru_per_minute`: walks, ACL refreshes, deltas and
-site-group reads may use 90 % of it, and the users part the whole budget, so
-the last 10 % is always left for membership snapshots. A request the limiter
+stays capped by `rate_limit_ru_per_minute`. In the `document` read model,
+walks, ACL refreshes, deltas and site-group reads may use 90 % of it and the
+users part the whole budget, so the last 10 % is always left for membership
+snapshots; in the `collection` model, where snapshots are not read, every
+caller may use the whole budget, as before. A request the limiter
 turns away gives its units back, so callers waiting for the next minute do not
 use up that reserve. Measured on the test tenant with the budget lowered to
 120 resource units per minute so a walk ran for two minutes: before the
@@ -227,8 +229,7 @@ next refresh, so they read nothing; before, the old snapshot was kept until
 So, without a Refresh Now, an Entra or Microsoft 365 group change is applied
 at that person's next due refresh: after up to
 `membership_refresh_interval_hours` plus one 15-minute tick. Measured on a dev
-instance in the R1 rehearsal (2026-10-15), with the interval at its old 2-hour
-default: a removal from a Microsoft 365 group took **58 minutes**, a grant
+instance in the R1 rehearsal (2026-10-15), at the default 2 hours: a removal from a Microsoft 365 group took **58 minutes**, a grant
 back **83 minutes**, worst case about **2 h 15 min**. A grant and a removal
 take the same path and the same time.
 
@@ -267,7 +268,7 @@ every use, no restart.
 | Key | Default | Range | Meaning |
 |---|---|---|---|
 | `refresh_interval_hours` | 2 | 1–24 | how old an ACL Set may get before it is read again |
-| `membership_refresh_interval_hours` | 4 | 1–24 | how old a person's membership snapshot may get before it is read again on schedule |
+| `membership_refresh_interval_hours` | 2 | 1–24 | how old a person's membership snapshot may get before it is read again on schedule |
 | `max_age_hours` | 24 | 1–72 | permission data older than this hides the content (fail closed) |
 | `reconcile_interval_hours` | 3 | 1–24 | how often each library is fully reconciled |
 | `rate_limit_ru_per_minute` | 1000 | 60–100000 | Graph resource units Agnes may use per minute per tenant |
@@ -445,7 +446,7 @@ admin credential with the `all` surface.
    older than `max_age_hours`, is hidden from everyone.
 
 **One user sees too much or too little after a group change.** Group changes
-in Entra or Microsoft 365 take up to about 4 h 15 min at default settings.
+in Entra or Microsoft 365 take up to about 2 h 15 min at default settings.
 Site group changes take about 1–2 minutes when the library has a security
 subscription, and up to 15 minutes without one. To apply a change now, run
 `agnes admin sharepoint access membership-refresh --user <user-id>`; the

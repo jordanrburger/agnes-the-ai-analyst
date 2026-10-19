@@ -3943,7 +3943,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 },
                 "membership_refresh_interval_hours": {
                     "kind": "int",
-                    "default": 4,
+                    "default": 2,
                     "hint": (
                         "Hours between scheduled refreshes of each person's group memberships (1 to 24). "
                         "With 20% jitter it must stay below max_age_hours."

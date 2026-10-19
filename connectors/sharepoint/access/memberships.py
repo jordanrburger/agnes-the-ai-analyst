@@ -8,7 +8,7 @@ from urllib.parse import quote
 
 from connectors.sharepoint.access.http import AccessHttp
 from connectors.sharepoint.access.principals import map_site_group_members
-from connectors.sharepoint.access.walk import ACCESS_SHARE, SNAPSHOT_SHARE, access_http, load_connection
+from connectors.sharepoint.access.walk import ACCESS_SHARE, FULL_SHARE, access_http, load_connection
 from connectors.sharepoint.graph_client import GRAPH_BASE, SharePointGraphError
 from connectors.sharepoint.settings import resolve_sharepoint_settings
 from connectors.sharepoint.sp_rest import Forbidden, SpRest, levels_without_open_items
@@ -230,7 +230,7 @@ async def refresh_part(connection_id: str, part: dict[str, Any]) -> tuple[dict[s
 async def _refresh_part(
     connection_id: str, part: dict[str, Any], settings: Any, tenant_id: str, repo: Any, deadline: float
 ) -> tuple[dict[str, Any], dict[str, Any] | None]:
-    async with access_http(settings, share=SNAPSHOT_SHARE if part["kind"] == "users" else ACCESS_SHARE) as http:
+    async with access_http(settings, share=FULL_SHARE if part["kind"] == "users" else ACCESS_SHARE) as http:
         if part["kind"] == "site":
             site_id = str(part["site_id"])
             site_url = connection_sites(connection_id).get(site_id)

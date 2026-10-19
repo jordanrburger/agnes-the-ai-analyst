@@ -9,7 +9,7 @@ from app.instance_config import get_value
 _SPECS: dict[str, tuple[int, int, int]] = {
     "rate_limit_ru_per_minute": (1000, 60, 100000),
     "refresh_interval_hours": (2, 1, 24),
-    "membership_refresh_interval_hours": (4, 1, 24),
+    "membership_refresh_interval_hours": (2, 1, 24),
     "max_age_hours": (24, 1, 72),
     "reconcile_interval_hours": (3, 1, 24),
 }
