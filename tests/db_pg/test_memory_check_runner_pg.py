@@ -326,6 +326,23 @@ def test_budget_running_out_mid_evaluation_stops_it_unverified(world):
     assert latest["cost_usd"] == pytest.approx(5.01)
 
 
+def test_a_budget_stop_after_every_arm_has_enough_answers_scores_the_evaluation(world, monkeypatch):
+    use_check_config(world, monkeypatch, check_runs_per_arm=3, check_parallel_attempts=1)
+    proposal, _ = _update_proposal(world)
+
+    def overspend(call, session_id):
+        if call == 5:
+            _seed_llm_call(cost_usd=5.01, created_at=datetime.now(UTC), session_id=session_id)
+
+    executor = _executor(errors={5: "turn_failed"}, on_call=overspend)
+    stats = _run(executor)
+    latest = _latest(proposal["id"])
+    assert executor.calls == 5
+    assert (latest["status"], latest["reason"]) == ("verified", "verified")
+    assert _status(proposal["id"]) == "verified"
+    assert stats["finished"] == 1
+
+
 def test_parallel_attempts_stop_where_the_budget_would_be_crossed(world, monkeypatch):
     from src.corporate_memory import check_budget
 
@@ -338,7 +355,7 @@ def test_parallel_attempts_stop_where_the_budget_would_be_crossed(world, monkeyp
     latest = _latest(proposal["id"])
     assert flight["peak"] == 4
     assert executor.calls == 4
-    assert (latest["status"], latest["reason"]) == ("unverified", "budget_exhausted")
+    assert (latest["status"], latest["reason"]) == ("verified", "verified")
 
 
 def test_a_proposal_the_budget_stopped_is_checked_once_the_budget_has_room(world):

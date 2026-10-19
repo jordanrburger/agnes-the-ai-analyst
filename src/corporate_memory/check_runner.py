@@ -648,6 +648,16 @@ def _run_positions(
     return {reason for future in futures if (reason := future.result()) is not None}
 
 
+def _scorable(evaluation: Mapping, runs: Mapping[tuple[str, str], dict]) -> bool:
+    repo = memory_checks_repo()
+    needed = required_attempts(int(evaluation["runs_per_arm"]))
+    return all(
+        sum(1 for a in repo.attempts_for_run(run["id"], reader=MemoryReader.organisation()) if a["status"] in RESULT_STATUSES)
+        >= needed
+        for run in runs.values()
+    )
+
+
 def _execute(
     evaluation: Mapping,
     proposal_id: str,
@@ -678,7 +688,10 @@ def _execute(
     if reason == _DECIDED:
         return _abandon(evaluation)
     if reason == _BUDGET:
-        return _exhaust(evaluation, proposal_id)
+        if not _scorable(evaluation, runs):
+            return _exhaust(evaluation, proposal_id)
+        _close(evaluation, proposal_id, plan, runs, positions_failed=_POSITION_FAILED in reasons)
+        return EXHAUSTED
     if reason == _ERROR:
         return _finish(evaluation, proposal_id, "error")
     return _close(evaluation, proposal_id, plan, runs, positions_failed=_POSITION_FAILED in reasons)

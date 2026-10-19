@@ -878,9 +878,11 @@ by up to `check_parallel_attempts` attempts, since that many can pass the check
 together before any of their costs are recorded.
 
 When either cap is reached the job claims no new proposals; they stay
-`drafted` for the next day. The evaluation running when a cap is reached ends
-`unverified` with `budget_exhausted`, and the run stops there rather than
-moving on to the next proposal.
+`drafted` for the next day. The evaluation running when a cap is reached is
+scored from the attempts it finished when every arm already has the completed
+attempts a result needs (two of three); otherwise it ends `unverified` with
+`budget_exhausted`. Either way the run stops there rather than moving on to
+the next proposal.
 
 ### The runner
 

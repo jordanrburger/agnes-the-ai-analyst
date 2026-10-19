@@ -9,3 +9,8 @@
   often $0.00. Every check tick now re-reads the ledger for attempts that finished in the last 7 days
   and corrects their runs and evaluations; this also fills in the ones already stored as $0.00. The
   daily check budget was never affected.
+- **A memory check the daily budget stops is scored when it already has enough answers.** When every
+  arm already had the completed attempts a result needs (two of three), a budget stop used to end the
+  evaluation "budget exhausted" anyway, so the proposal was re-queued and every attempt was paid for
+  again the next time. It is now scored from those attempts; only an evaluation without enough of them
+  waits for the budget.
