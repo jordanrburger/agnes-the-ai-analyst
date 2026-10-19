@@ -493,17 +493,24 @@ final class ExecutableLocatorTests: XCTestCase {
     )
   }
 
-  private func makeBundle(complete: Bool) throws -> BundledCLI {
+  private func makeBundle(
+    complete: Bool,
+    trees: [String] = ["arm64"],
+    process: String = "arm64",
+    translated: Bool = false
+  ) throws -> BundledCLI {
     let cli = root.appendingPathComponent("Resources/cli")
     let bin = cli.appendingPathComponent("bin")
     try FileManager.default.createDirectory(at: bin, withIntermediateDirectories: true)
     let launcher = try makeExecutable(named: "agnes", in: bin)
     if complete {
-      let interpreterDirectory = cli.appendingPathComponent("arm64/bin")
-      try FileManager.default.createDirectory(at: interpreterDirectory, withIntermediateDirectories: true)
-      _ = try makeExecutable(named: "python3", in: interpreterDirectory)
+      for tree in trees {
+        let interpreterDirectory = cli.appendingPathComponent("\(tree)/bin")
+        try FileManager.default.createDirectory(at: interpreterDirectory, withIntermediateDirectories: true)
+        _ = try makeExecutable(named: "python3", in: interpreterDirectory)
+      }
     }
-    return .shipped(launcher: launcher, architecture: "arm64")
+    return .shipped(launcher: launcher, architecture: process, translated: translated)
   }
 
   func testAnInvalidSettingsPathIsAnErrorNotAFallthrough() throws {
@@ -535,7 +542,7 @@ final class ExecutableLocatorTests: XCTestCase {
     _ = try makeExecutable(named: "agnes", in: pathDirectory)
 
     let complete = try makeBundle(complete: true)
-    guard case .shipped(let launcher, _) = complete else { return XCTFail("expected a bundle") }
+    guard case .shipped(let launcher, _, _) = complete else { return XCTFail("expected a bundle") }
     XCTAssertEqual(try resolve(bundled: complete, pathDirectory: pathDirectory).get().path, launcher.path)
 
     try FileManager.default.removeItem(at: root.appendingPathComponent("Resources/cli/arm64"))
@@ -543,6 +550,32 @@ final class ExecutableLocatorTests: XCTestCase {
       return XCTFail("a damaged bundle must not fall back to PATH")
     }
     XCTAssertEqual(error.message, Vocabulary.desktopCliDamaged)
+  }
+
+  func testAPackageForTheOtherChipSaysWhichVersionToDownloadAndRosettaSaysToOpenWithoutIt() throws {
+    func failure(_ bundle: BundledCLI) -> String? {
+      guard case .failure(let error) = resolve(bundled: bundle) else { return nil }
+      return error.message
+    }
+
+    let intelPackageOnAppleSilicon = try makeBundle(complete: true, trees: ["x86_64"], process: "arm64")
+    XCTAssertEqual(failure(intelPackageOnAppleSilicon), Vocabulary.desktopCliForIntel)
+
+    try FileManager.default.removeItem(at: root.appendingPathComponent("Resources"))
+    let appleSiliconPackageOnIntel = try makeBundle(complete: true, trees: ["arm64"], process: "x86_64")
+    XCTAssertEqual(failure(appleSiliconPackageOnIntel), Vocabulary.desktopCliForAppleSilicon)
+
+    let appleSiliconPackageUnderRosetta = try makeBundle(
+      complete: true, trees: ["arm64"], process: "x86_64", translated: true)
+    XCTAssertEqual(failure(appleSiliconPackageUnderRosetta), Vocabulary.desktopCliOpenWithoutRosetta)
+
+    try FileManager.default.removeItem(at: root.appendingPathComponent("Resources"))
+    let bothTrees = try makeBundle(complete: true, trees: ["arm64", "x86_64"], process: "x86_64", translated: true)
+    XCTAssertNotNil(try? resolve(bundled: bothTrees).get())
+
+    try FileManager.default.removeItem(at: root.appendingPathComponent("Resources"))
+    let neither = try makeBundle(complete: false, process: "x86_64", translated: true)
+    XCTAssertEqual(failure(neither), Vocabulary.desktopCliDamaged)
   }
 
   func testPathIsSearchedOnlyWhenTheBuildShipsNoCLI() throws {
@@ -559,7 +592,7 @@ final class ExecutableLocatorTests: XCTestCase {
   func testTheBundleIsOnlyAssumedWhenInfoPlistSaysSo() {
     let resources = URL(fileURLWithPath: "/Applications/Agnes.app/Contents/Resources")
     XCTAssertEqual(BundledCLI.current(infoDictionary: [:], resourceURL: resources), .notShipped)
-    guard case .shipped(let launcher, _) = BundledCLI.current(
+    guard case .shipped(let launcher, _, _) = BundledCLI.current(
       infoDictionary: ["AgnesBundledCLI": true], resourceURL: resources)
     else { return XCTFail("expected a bundle") }
     XCTAssertEqual(launcher.path, "/Applications/Agnes.app/Contents/Resources/cli/bin/agnes")

@@ -126,7 +126,11 @@ A packaged app resolves its CLI in this order (`Services/ExecutableLocator.swift
 2. the bundled launcher `Contents/Resources/cli/bin/agnes`, when `Info.plist`
    has `AgnesBundledCLI = true`. A launcher or interpreter that is missing is
    reported as a damaged installation (download the app again), never replaced
-   by a `PATH` lookup;
+   by a `PATH` lookup. An Apple Silicon or Intel package carries one runtime
+   tree, so a tree missing for the architecture the app process runs as is told
+   apart from damage: the app names the version to download, and for an Apple
+   Silicon package started under Rosetta (`sysctl.proc_translated`) it says to
+   open the app without Rosetta;
 3. a search of `PATH` and the usual directories, only for builds without a
    bundled runtime.
 
@@ -906,6 +910,12 @@ architecture and ad-hoc signs the finished bundle. `--universal` builds arm64
 and x86_64 into one binary; `--version X.Y.Z` and `--bundle-version N[.N[.N]]`
 set `CFBundleShortVersionString` and `CFBundleVersion`.
 
+`--bundle-dir PATH` (a folder called `Agnes.app`) chooses where it is built,
+`--cli-runtime-from DIR` bundles a runtime already built by
+`build-cli-runtime.sh` instead of building one, `--cli-arch arm64|x86_64|both`
+chooses which of its trees to copy and `--skip-signing` leaves the signing to
+the caller (`sign-adhoc.sh` is the ad-hoc step).
+
 By default it also bundles the CLI runtime and so needs `uv`, network access
 (the first run downloads the two pinned Python archives into
 `.build/cli-runtime-cache`) and `--build-id YYYY.MM.RUN_ID`, the build id the
@@ -918,28 +928,48 @@ installed CLI.
 Every official server image (a push to `main`, a version tag, a manual run of
 `release.yml`, and every `image-rich.yml` build) carries the app. The
 reusable workflow `.github/workflows/macos-app.yml` runs
-`scripts/package-app.sh` on `macos-15`, which builds the universal bundle,
-checks both architectures with `lipo`, zips it with
-`ditto -c -k --keepParent` into `Agnes-macOS.zip` and writes
-`Agnes-macOS.json`:
+`scripts/package-app.sh` on `macos-15`. It builds the Swift app (one universal
+binary, arm64 and x86_64, checked with `lipo`) and the two CLI runtime trees
+once, assembles three bundles from them and signs, smoke-tests and zips each on
+its own with `ditto -c -k --keepParent`:
+
+| File | Contents | `architectures` | `bundled_cli` |
+|---|---|---|---|
+| `Agnes-macOS-arm64.zip` | app + the arm64 runtime tree | `["arm64"]` | `true` |
+| `Agnes-macOS-x86_64.zip` | app + the x86_64 runtime tree | `["x86_64"]` | `true` |
+| `Agnes-macOS-lite.zip` | app, no runtime and no `AgnesBundledCLI` key; uses the CLI from Settings or `PATH` | `["arm64", "x86_64"]` | `false` |
+
+The Swift binary stays universal in all three, so a wrong download still
+launches and can explain itself. `architectures` lists the Macs a package is
+meant to run on, not the slices of its executable. `Agnes-macOS.json` describes
+them; each variant's `sha256` and `size` are those of its final zip:
 
 ```json
 {"version": "1.6.0", "build_id": "2026.10.18765432109", "bundle_version": "18765.432109",
- "source_sha": "<commit>", "sha256": "<zip digest>", "size": 6015082,
- "architectures": ["arm64", "x86_64"], "min_macos": "14.0"}
+ "source_sha": "<commit>", "min_macos": "14.0",
+ "variants": {
+   "arm64": {"file": "Agnes-macOS-arm64.zip", "sha256": "<digest>", "size": 0,
+             "architectures": ["arm64"], "bundled_cli": true},
+   "x86_64": {"file": "Agnes-macOS-x86_64.zip", "sha256": "<digest>", "size": 0,
+              "architectures": ["x86_64"], "bundled_cli": true},
+   "lite": {"file": "Agnes-macOS-lite.zip", "sha256": "<digest>", "size": 0,
+            "architectures": ["arm64", "x86_64"], "bundled_cli": false}}}
 ```
 
 `version` is the release version from `pyproject.toml`. `CFBundleVersion` is
 the Actions run id split into two integers (run id div 1,000,000 and mod
 1,000,000), so it grows with every build of every publishing workflow and
 each component stays small. The image build downloads both files into
-`desktop-dist/` at the repository root, the image's `COPY . .` places them at
-`/app/desktop-dist/`. A failed, cancelled or timed-out macOS build (the job
+`desktop-dist/` at the repository root (the metadata and the three zips), the
+image's `COPY . .` places them at `/app/desktop-dist/`. A failed, cancelled or timed-out macOS build (the job
 stops after 45 minutes) never blocks the image: it is published without the
 app, the metadata endpoint reports `available: false`, and the run carries a
 `::warning::` plus the job-summary line "Official image published WITHOUT the
 macOS app (macos-app: <result>)". `scripts/ci/check_desktop_dist.sh` makes that
-call, also dropping a zip that does not match its metadata. A feature-branch image, a local `docker build` and an `image-rich.yml` build of a ref older than `scripts/package-app.sh` carry no app.
+call and hashes all three zips against their metadata there, once, in the build
+gate; the server checks only the metadata's shape and the zips' sizes when it
+renders a page, never their digests. It drops the whole app if any zip is
+missing or does not match. A feature-branch image, a local `docker build` and an `image-rich.yml` build of a ref older than `scripts/package-app.sh` carry no app.
 
 #### The bundled CLI runtime
 
@@ -967,21 +997,33 @@ call, also dropping a zip that does not match its metadata. A feature-branch ima
   marker (`app_version`, `build_id`, `arch`) that the CLI reads to know it ships
   inside the app and must not upgrade itself. `bin/agnes` is a `/bin/sh`
   launcher (`App/agnes-launcher.sh`) choosing the tree by `uname -m` and running
-  the interpreter isolated (`-I -B`).
+  the interpreter isolated (`-I -B`); when that tree is not in this package it
+  prints which version to download (or to open the app without Rosetta) and
+  exits 1.
 - Signing is inside-out and ad hoc: every Mach-O file under the bundle is
   signed first, then the app, then `codesign --verify --deep --strict` runs.
-- `scripts/smoke-cli.sh` runs after packaging, natively and under Rosetta:
-  `agnes --version`, `agnes auth status --json` against a throwaway
-  `AGNES_CONFIG_DIR`, a native import check (`ssl`, `cryptography`, `duckdb`,
-  `numpy`, `pyarrow`) per tree, and then proves nothing inside the bundle
-  changed and the signature still verifies. `macos-desktop.yml` runs the whole
-  packaging on every change under `clients/macos/` and to `pyproject.toml` or
-  `uv.lock`, so a dependency that loses a macOS wheel is found on the pull
-  request.
+- Signing is one step per package (`sign_variant` in `package-app.sh`, which
+  calls `sign-adhoc.sh`), run on each finished bundle before it is zipped.
+- `scripts/smoke-cli.sh <app> --expect arm64|x86_64|both|lite` runs on each
+  final package: it checks the app executable carries both slices and that
+  exactly the expected trees (none for `lite`, which also must not declare
+  `AgnesBundledCLI`) are present; for a package with a CLI it runs, natively and
+  under Rosetta, `agnes --version`, `agnes auth status --json` against a
+  throwaway `AGNES_CONFIG_DIR`, a native import check (`ssl`, `cryptography`,
+  `duckdb`, `numpy`, `pyarrow`) per tree, runs the launcher as each absent
+  architecture and requires the wrong-architecture explanation, and then proves
+  nothing inside the bundle changed and the signature still verifies.
+  `macos-desktop.yml` runs the whole packaging on every change under
+  `clients/macos/` and to `pyproject.toml` or `uv.lock`, so a dependency that
+  loses a macOS wheel is found on the pull request.
 
-Size: the zip is about 365 MB and the unpacked app about 1.0 GB, roughly 480 MB
-per architecture, dominated by `pyarrow`, DuckDB and NumPy and by the server
-packages the CLI wheel carries. The job timeout is 45 minutes.
+Size, measured on a packaging run: the Apple Silicon zip is about 183 MB (547 MB
+unpacked), the Intel zip about 191 MB (565 MB unpacked) and the light zip about
+9 MB (33 MB unpacked), against one 365 MB zip (about 1.0 GB unpacked) before the
+split. Together the three zips add about 5% to the image, because the app shell
+is duplicated; a person downloads one of them. The page renders the sizes from
+the metadata. The runtime is dominated by `pyarrow`, DuckDB and NumPy and by the
+server packages the CLI wheel carries. The job timeout is 45 minutes.
 
 Developer ID signing and notarization remain the operator's distribution step.
 They need hardened-runtime signing with only the entitlements the dependency
@@ -994,9 +1036,24 @@ Downloading is off until an admin turns on the `desktop_app_download` switch
 in `/admin/server-config`. Then a signed-in person gets it from the
 **macOS app** block on `/how-it-works#cli` or with `agnes desktop download`,
 which checks the SHA-256 and size before saving. `GET
-/api/desktop/macos/latest` describes the build and `GET
-/desktop/macos/{sha256}/Agnes-<version>-macOS.zip` serves only that digest.
-An image without the app reports `available: false`.
+/api/desktop/macos/latest` describes the build (`variants`; the top-level
+digest, size and path are the light package's, for CLIs that predate
+`variants`) and `GET /desktop/macos/{sha256}/{filename}` serves only a pair of
+digest and file name that belongs to that build:
+`Agnes-<version>-macOS-arm64.zip`, `-x86_64.zip`, `-lite.zip`, and the legacy
+`Agnes-<version>-macOS.zip`, which serves the light zip. An image without the
+app, or with metadata that is not exactly the three valid variants, reports
+`available: false`.
+
+On the page, both full buttons are rendered as plain links and a small script
+promotes one only when `navigator.userAgentData.platform` is `macOS` and
+`getHighEntropyValues(['architecture'])` answers `arm` or `x86`; a missing API,
+a rejection or an empty answer leaves two equal buttons, and no option is ever
+hidden. `agnes desktop download` selects `arm64` or `x86_64` from
+`platform.machine()`, treating a translated x86_64 process
+(`sysctl.proc_translated`) as Apple Silicon, `--lite` selects the light one,
+and against a server with no `variants` it uses the top-level fields, saying so
+when `--lite` was asked for.
 
 The app is ad-hoc signed only: it is not Developer ID signed or notarized, so
 macOS asks the person to allow it once in System Settings → Privacy &

@@ -234,6 +234,10 @@
 .hiw-macos-steps { margin: 14px 0; padding-left: 20px; display: grid; gap: 6px; font-size: 14px; color: var(--ds-text-primary); }
 a.aic-oneclick { text-decoration: none; }
 .hiw-macos-sha { word-break: break-all; }
+.hiw-macos-downloads { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+.hiw-macos-downloads a.aic-oneclick { margin-top: 0; }
+a.aic-oneclick.hiw-macos-demoted { color: var(--ds-primary); background: transparent; border: 1px solid var(--ds-primary); font-weight: 500; }
+a.aic-oneclick.hiw-macos-demoted:hover { background: transparent; transform: none; text-decoration: underline; }
 /* Neutral pointer to the token fallback (/mcp-connect) — deliberately muted,
    not a callout: warning colours would over-signal an ordinary alternative
    path. */
@@ -1180,10 +1184,19 @@ a.cowork-plugin-row:hover { border-color: var(--ds-primary); background: var(--d
       <div class="aic-card" id="macos-app" aria-label="The macOS app">
         <div class="aic-sec-head">
           <h2 class="aic-sec-title">macOS app</h2>
-          <p class="aic-sec-desc">A native {{ instance_brand_short }} app for your Mac. It comes with its own copy of the {{ instance_brand_short }} CLI, so there is nothing else to install. Version {{ macos_app.version }} &middot; {{ "%.1f"|format(macos_app.size / 1048576) }}&nbsp;MB &middot; Apple Silicon and Intel &middot; macOS {{ macos_app.min_macos }} or later.</p>
+          <p class="aic-sec-desc">A native {{ instance_brand_short }} app for your Mac. The Apple Silicon and Intel downloads come with their own copy of the {{ instance_brand_short }} CLI, so there is nothing else to install. Version {{ macos_app.version }} &middot; Apple Silicon and Intel &middot; macOS {{ macos_app.min_macos }} or later.</p>
         </div>
         <div class="aic-step-body">
-          <a class="aic-oneclick" href="{{ macos_app.download_path }}" download>{{ ico.icon('package', 16) }} Download the macOS app</a>
+          {% set apple_silicon = macos_app.variants|selectattr('id', 'equalto', 'arm64')|first %}
+          {% set intel = macos_app.variants|selectattr('id', 'equalto', 'x86_64')|first %}
+          {% set light = macos_app.variants|selectattr('id', 'equalto', 'lite')|first %}
+          <div class="hiw-macos-downloads" id="hiw-macos-downloads">
+            <a class="aic-oneclick" data-macos-arch="arm64" href="{{ apple_silicon.download_path }}" download>{{ ico.icon('package', 16) }} Apple Silicon (M1 and later) &middot; {{ "%.0f"|format(apple_silicon.size / 1048576) }}&nbsp;MB</a>
+            <a class="aic-oneclick" data-macos-arch="x86_64" href="{{ intel.download_path }}" download>{{ ico.icon('package', 16) }} Intel &middot; {{ "%.0f"|format(intel.size / 1048576) }}&nbsp;MB</a>
+          </div>
+          <p class="aic-preview-sub" id="hiw-macos-picked" hidden></p>
+          <p class="aic-preview-sub">Not sure which Mac you have? Choose the Apple menu &rarr; <strong>About This Mac</strong>. A Mac that lists a <strong>Chip</strong> (Apple M1, M2 and later) is Apple Silicon; a Mac that lists a <strong>Processor</strong> (Intel Core) is Intel.</p>
+          <p class="aic-preview-sub">Already have the {{ instance_brand_short }} CLI? <a href="{{ light.download_path }}" download>Download the light version</a> ({{ "%.0f"|format(light.size / 1048576) }}&nbsp;MB, Apple Silicon and Intel). It does not include the CLI and uses the one you installed.</p>
           <ol class="hiw-macos-steps">
             <li>Unzip the download and move <span class="aic-code">Agnes.app</span> to your Applications folder.</li>
             <li>Open the app once. If macOS blocks it because Apple cannot verify it, open <strong>System Settings &rarr; Privacy &amp; Security</strong>, find the message about the app, choose <strong>Open Anyway</strong> and confirm. The button stays there for about an hour after you tried to open the app.</li>
@@ -1193,8 +1206,13 @@ a.cowork-plugin-row:hover { border-color: var(--ds-primary); background: var(--d
           {% if macos_app_connect_url %}
           <p class="aic-preview-sub">Already installed? <a href="{{ macos_app_connect_url }}">Open in the Agnes app</a> to sign in to this instance. The link only names this instance; the app asks you to confirm before it does anything.</p>
           {% endif %}
-          <p class="aic-preview-sub">From a terminal instead: <span class="aic-code">agnes desktop download</span> saves it and checks it for you.</p>
-          <p class="aic-preview-sub">SHA-256: <span class="aic-code hiw-macos-sha">{{ macos_app.sha256 }}</span></p>
+          <p class="aic-preview-sub">From a terminal instead: <span class="aic-code">agnes desktop download</span> picks the right one for this computer, saves it and checks it for you (<span class="aic-code">--lite</span> for the light version).</p>
+          <p class="aic-preview-sub">SHA-256 checksums:</p>
+          <ul class="hiw-macos-steps">
+            <li>Apple Silicon: <span class="aic-code hiw-macos-sha">{{ apple_silicon.sha256 }}</span></li>
+            <li>Intel: <span class="aic-code hiw-macos-sha">{{ intel.sha256 }}</span></li>
+            <li>Light: <span class="aic-code hiw-macos-sha">{{ light.sha256 }}</span></li>
+          </ul>
         </div>
       </div>
       {% endif %}
@@ -1620,6 +1638,37 @@ Thanks!</pre>
 {% endblock %}
 
 {% block scripts %}
+{% if macos_app %}
+<script>
+(function () {
+  var box = document.getElementById('hiw-macos-downloads');
+  var hints = navigator.userAgentData;
+  if (!box || !hints || hints.platform !== 'macOS' || typeof hints.getHighEntropyValues !== 'function') return;
+  var names = { arm64: 'Apple Silicon', x86_64: 'Intel' };
+  var detected;
+  try {
+    detected = hints.getHighEntropyValues(['architecture']);
+  } catch (error) {
+    return;
+  }
+  detected.then(function (values) {
+    var reported = values && values.architecture;
+    var pick = reported === 'arm' ? 'arm64' : reported === 'x86' ? 'x86_64' : null;
+    var picked = pick && box.querySelector('[data-macos-arch="' + pick + '"]');
+    if (!picked) return;
+    box.querySelectorAll('[data-macos-arch]').forEach(function (link) {
+      link.classList.toggle('hiw-macos-demoted', link !== picked);
+    });
+    box.insertBefore(picked, box.firstChild);
+    var note = document.getElementById('hiw-macos-picked');
+    if (note) {
+      note.textContent = 'This looks like an ' + names[pick] + ' Mac, so that download comes first. The other one is still here if you need it.';
+      note.hidden = false;
+    }
+  }).catch(function () {});
+})();
+</script>
+{% endif %}
 <script>
 (function () {
   // ── Copy helpers ─────────────────────────────────────────────────
