@@ -31036,7 +31036,10 @@ export interface paths {
          * @description Trade a single-use code for a real Personal Access Token.
          *
          *     No session required — the code itself is the bearer of authority, and it
-         *     was minted only after an authenticated browser confirmation.
+         *     was minted only after an authenticated browser confirmation. A browser
+         *     login code is redeemable only together with the PKCE ``code_verifier``
+         *     whose S256 challenge it was minted for; a setup code is redeemable only
+         *     without one.
          */
         post: operations["exchange_cli_auth_exchange_post"];
         delete?: never;
@@ -31096,7 +31099,7 @@ export interface paths {
         put?: never;
         /**
          * Confirm
-         * @description Mint a single-use code and return the CLI loopback URL that carries it.
+         * @description Mint a single-use code bound to a PKCE challenge and return the CLI loopback URL that carries it.
          */
         post: operations["confirm_cli_auth_start_post"];
         delete?: never;
@@ -37521,6 +37524,10 @@ export interface components {
         };
         /** AuthorizeLoopbackRequest */
         AuthorizeLoopbackRequest: {
+            /** Code Challenge */
+            code_challenge?: string | null;
+            /** Code Challenge Method */
+            code_challenge_method?: string | null;
             /** Port */
             port: number;
             /** State */
@@ -61473,6 +61480,8 @@ export interface components {
         app__api__cli_auth__ExchangeRequest: {
             /** Code */
             code: string;
+            /** Code Verifier */
+            code_verifier?: string | null;
             /** Name */
             name?: string | null;
         };
