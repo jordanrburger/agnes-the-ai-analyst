@@ -55,6 +55,7 @@
       "jinja": [
         "app/web/templates/me_activity.html",
         "app/web/static/css/catalog_card.css",
+        "app/web/static/css/filter_toolbar.css",
         "app/web/static/css/section_card.css"
       ],
       "react": [
