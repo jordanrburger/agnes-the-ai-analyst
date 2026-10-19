@@ -72,10 +72,19 @@ export function AgentConversation({ api, brand = 'Agnes' }: { api: ApiClient; br
 
   const reportedAgent = detail?.agentId
   const reportedSession = detail?.sessionId ?? null
+  const reportedPinned = Boolean(
+    detail &&
+    (detail.topic !== null || (detail.sessionId && detail.sessionId !== detail.liveSessionId)),
+  )
   useEffect(() => {
     if (reportedAgent)
-      tellParent({ type: SESSION_MESSAGE, agentId: reportedAgent, sessionId: reportedSession })
-  }, [reportedAgent, reportedSession])
+      tellParent({
+        type: SESSION_MESSAGE,
+        agentId: reportedAgent,
+        sessionId: reportedSession,
+        pinned: reportedPinned,
+      })
+  }, [reportedAgent, reportedSession, reportedPinned])
 
   const headerSlot = useSlot('agent-conv-header', detail !== null)
 

@@ -4409,35 +4409,9 @@ html[data-ui-layout="rail"] .rail-topics-group {
     list-style: none;
 }
 
-html[data-ui-layout="rail"] .rail-topics-head {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 8px;
-    padding: 2px var(--rail-row-pad-x) 2px 4px;
-}
 
-html[data-ui-layout="rail"] .rail-topics-label {
-    font-size: 11px;
-    font-weight: 600;
-    color: var(--ds-text-muted);
-}
 
-html[data-ui-layout="rail"] .rail-topics-add {
-    border: none;
-    background: none;
-    padding: 1px 6px;
-    font: inherit;
-    font-size: 11px;
-    color: var(--ds-text-muted);
-    cursor: pointer;
-    border-radius: 6px;
-}
 
-html[data-ui-layout="rail"] .rail-topics-add:hover {
-    color: var(--ds-text-primary);
-    background: var(--ds-state-pressed);
-}
 
 html[data-ui-layout="rail"] .rail-topic-list {
     margin: 0;
@@ -4681,4 +4655,19 @@ html[data-ui-layout="rail"] .rail-skel-bar {
 
 @media (prefers-reduced-motion: reduce) {
     html[data-ui-layout="rail"] .rail-skel-bar { animation: none; }
+}
+
+html[data-ui-layout="rail"] .rail-agent-topic-count {
+    flex: 0 0 auto;
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    font-size: 12px;
+    color: var(--ds-text-muted);
+    font-variant-numeric: tabular-nums;
+}
+
+html[data-ui-layout="rail"] .rail-agent-topic-count svg {
+    width: 13px;
+    height: 13px;
 }

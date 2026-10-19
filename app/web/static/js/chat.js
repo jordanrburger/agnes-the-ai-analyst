@@ -8852,7 +8852,7 @@ window.addEventListener("message", (e) => {
 
 function _publishAgentConversation(detail) {
   _agentConvDetail = detail;
-  _runCards.setConversation(detail);
+  _runCards.setConversation(detail && !detail.topic ? detail : null);
   window.__agnesAgentConversation = detail;
   if (detail) document.body.dataset.agentConversation = detail.agentId;
   else delete document.body.dataset.agentConversation;
@@ -8918,16 +8918,33 @@ async function _syncAgentConversation(chatId) {
   if (prev && prev.agentId !== _currentAgentId) {
     _publishAgentConversation(null);
   } else if (prev && !prev.sessionId) {
-    _publishAgentConversation({ ...prev, sessionId: chatId, readOnly: false, liveSessionId: chatId });
+    _publishAgentConversation({ ...prev, sessionId: chatId, readOnly: false, liveSessionId: chatId, topic: null });
   } else if (prev && prev.sessionId !== chatId) {
     const cached = _sessionsCache.find(s => s.id === chatId);
-    _publishAgentConversation({ ...prev, sessionId: chatId, readOnly: !!(cached && cached.archived) || chatId !== prev.liveSessionId });
+    const topic = _isTopicMeta(cached) ? { title: cached.title || "Untitled topic", closed: false } : null;
+    _publishAgentConversation({
+      ...prev,
+      sessionId: chatId,
+      readOnly: !topic && (!!(cached && cached.archived) || chatId !== prev.liveSessionId),
+      topic,
+    });
   }
   await _agentsLoaded;
   if (stale()) return;
   if (!_sessionsCache.some(s => s.id === chatId)) {
     await _ensureSessionAgent(chatId);
     if (stale()) return;
+    if (!_sessionsCache.some(s => s.id === chatId) && _agentTopicsOn()) {
+      const view = await _fetchThread(chatId);
+      if (stale()) return;
+      if (view && view.kind === "topic") {
+        _agentConversationRowsFor(chatId, view.agent_id, {
+          agent_thread: "topic",
+          title: view.title,
+          message_count: view.message_count,
+        });
+      }
+    }
     const found = _sessionsCache.find(s => s.id === chatId);
     if (found && found.agent_id && !_currentAgentId) {
       _currentAgentId = found.agent_id;
@@ -8940,7 +8957,24 @@ async function _syncAgentConversation(chatId) {
     _endAgentLoad();
     return;
   }
-  const base = { agentId: agent.id, agentSlug: agent.slug || agent.id };
+  const base = { agentId: agent.id, agentSlug: agent.slug || agent.id, topic: null };
+  if (_isTopicMeta(_sessionsCache.find(s => s.id === chatId))) {
+    const view = await _fetchThread(chatId);
+    if (stale()) return;
+    if (!view || view.kind !== "topic" || view.agent_id !== agent.id) {
+      _publishAgentConversation(null);
+      _endAgentLoad();
+      return;
+    }
+    _publishAgentConversation({
+      ...base,
+      sessionId: chatId,
+      readOnly: false,
+      liveSessionId: _agentConvDetail && _agentConvDetail.agentId === agent.id ? _agentConvDetail.liveSessionId : null,
+      topic: { title: view.title || "Untitled topic", closed: !!view.closed_at },
+    });
+    return;
+  }
   const hint = _agentConvHint;
   if (hint && hint.sessionId === chatId && hint.agentId === agent.id) {
     _agentConvHint = null;
@@ -9108,6 +9142,25 @@ window.addEventListener("agnes:open-session", (e) => {
   openSession(id);
 });
 
+window.addEventListener("agnes:open-topic", (e) => {
+  const d = e.detail;
+  if (!d || !d.sessionId || !d.agentId) return;
+  _journeyStart("chat_open");
+  openTopicConversation({
+    session_id: d.sessionId,
+    agent_id: d.agentId,
+    title: d.title || null,
+    message_count: typeof d.messageCount === "number" ? d.messageCount : null,
+  }).catch((err) => console.error("chat: could not open the topic", err));
+});
+
+window.addEventListener("agnes:topic-action", (e) => {
+  const action = e.detail && e.detail.action;
+  if (action === "close") closeOpenTopic();
+  else if (action === "reopen") reopenOpenTopic();
+  else if (action === "rename") renameOpenTopic();
+});
+
 window.addEventListener("agnes:open-agent-conversation", (e) => {
   const ref = e.detail && e.detail.agentRef;
   if (ref) _openAgentConversationOrFail(ref);
@@ -9219,7 +9272,7 @@ async function _fetchThread(sessionId) {
 }
 
 function _markTopicRead(view) {
-  const rail = window.railAgents;
+  const rail = _hostRail();
   if (!rail || document.visibilityState !== "visible" || !view.unread) return;
   rail.markThreadRead(view.session_id, view.agent_post_seq);
 }
@@ -9231,10 +9284,17 @@ function _applyTopicState(view) {
     _openTopic = view;
     setThreadTitle(view.title || "Untitled topic");
     _paintTopicBanner(!!view.closed_at);
+    if (_agentConvDetail && _agentConvDetail.sessionId === view.session_id) {
+      _publishAgentConversation({
+        ..._agentConvDetail,
+        topic: { title: view.title || "Untitled topic", closed: !!view.closed_at },
+      });
+    }
   }
-  if (window.railAgents) {
-    window.railAgents.invalidateClosed(view.agent_id);
-    window.railAgents.reload();
+  const rail = _hostRail();
+  if (rail) {
+    rail.invalidateClosed(view.agent_id);
+    rail.reload();
   }
 }
 
@@ -9408,19 +9468,6 @@ async function openMainConversation(agentRef, { create = false } = {}) {
   return view.session_id;
 }
 
-if (window.railAgents) {
-  window.railAgents.onOpen((row, topic) => {
-    const opening = topic
-      ? openTopicConversation({ ...topic, agent_id: row.agent_id })
-      : openMainConversation(row.agent_id);
-    opening.catch((err) => {
-      console.error("chat: could not open the agent conversation", err);
-      if (!handleExpiredSession(err) && window.appToast) {
-        window.appToast({ kind: requestErrorTone(err.status, err.code || err.message), msg: _agentStartMessage(err) });
-      }
-    });
-  });
-}
 
 async function _reconcileOpenTopicWithRail(meta) {
   const rail = window.railAgents;

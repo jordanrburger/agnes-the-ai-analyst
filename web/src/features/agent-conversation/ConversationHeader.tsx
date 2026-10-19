@@ -1,7 +1,9 @@
 import { Button, DropdownMenu } from '@keboola/design'
 import { CheckIcon, ChevronDownIcon, PanelRightIcon } from '@keboola/design/icons'
-import { useQuery } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { OverflowMenu, useNarrow, type OverflowMenuItem } from '../../patterns'
+import { toast } from '../../patterns/toast'
+import { ApiError } from '../../api/errors'
 import { AgentAvatar } from '../../patterns/AgentAvatar'
 import {
   agentDisplayName,
@@ -17,12 +19,132 @@ import {
   historyLabel,
   openLive,
   openSession,
+  openTopic,
   statusLine,
+  topicAction,
+  topicsEnabled,
   type ConversationDetail,
   type ConversationListItem,
+  type TopicItem,
 } from './model'
 
 export const HISTORY_KEY = 'agent-conversations'
+export const TOPICS_KEY = 'agent-topics'
+
+function topicLimitWords(err: unknown): string {
+  const detail =
+    err instanceof ApiError
+      ? (err.detail as { code?: string; limit?: number } | undefined)
+      : undefined
+  if (detail?.code === 'topic_limit_reached')
+    return detail.limit
+      ? `You already have ${detail.limit} open topics with this agent. Mark one done to start another.`
+      : 'You already have the most open topics allowed with this agent. Mark one done to start another.'
+  return 'The topic could not be started. Try again.'
+}
+
+async function startTopic(agentId: string, onDone: () => void) {
+  const prompt = (
+    window as unknown as {
+      promptModal?: (o: Record<string, string>) => Promise<string | null>
+    }
+  ).promptModal
+  if (typeof prompt !== 'function') return
+  const raw = await prompt({
+    title: 'New topic',
+    message: 'A topic keeps its own history next to your main conversation with this agent.',
+    placeholder: 'Topic title',
+    confirmText: 'Start topic',
+  })
+  const title = raw?.trim()
+  if (!title) return
+  try {
+    const topic = await conversationApi.newTopic(agentId, title)
+    onDone()
+    openTopic(agentId, topic)
+  } catch (err) {
+    toast(topicLimitWords(err), 'error')
+  }
+}
+
+function Switcher({
+  detail,
+  topics,
+  history,
+  onTopicsChanged,
+}: {
+  detail: ConversationDetail
+  topics: TopicItem[] | null
+  history: ConversationListItem[]
+  onTopicsChanged: () => void
+}) {
+  const topic = detail.topic
+  const open = (topics ?? []).filter((t) => !t.closed_at)
+  const earlier = history.filter((item) => !item.live)
+  const label = topic ? topic.title : detail.readOnly ? 'Earlier chat' : 'Main conversation'
+  return (
+    <DropdownMenu>
+      <DropdownMenu.Trigger asChild>
+        <Button type="button" variant="invisible" size="small" className="agent-conv-switch">
+          <span className="agent-conv-switch__label">{label}</span>
+          {topics && open.length > 0 && !topic ? (
+            <span className="agent-conv-switch__count">
+              {open.length === 1 ? '1 topic' : `${open.length} topics`}
+            </span>
+          ) : null}
+          <ChevronDownIcon aria-hidden size={14} />
+        </Button>
+      </DropdownMenu.Trigger>
+      <DropdownMenu.Content align="start">
+        <DropdownMenu.Item onSelect={() => openLive(detail.agentId)}>
+          <span className="agent-conv-menu__row">
+            Main conversation
+            {!topic && !detail.readOnly ? <CheckIcon aria-hidden size={14} /> : null}
+          </span>
+        </DropdownMenu.Item>
+        {open.map((t) => (
+          <DropdownMenu.Item key={t.session_id} onSelect={() => openTopic(detail.agentId, t)}>
+            <span className="agent-conv-menu__row">
+              <span className={t.unread ? 'agent-conv-menu__unread' : undefined}>
+                {t.title || 'Untitled topic'}
+              </span>
+              {t.session_id === detail.sessionId ? <CheckIcon aria-hidden size={14} /> : null}
+            </span>
+          </DropdownMenu.Item>
+        ))}
+        {topics ? (
+          <DropdownMenu.Item onSelect={() => void startTopic(detail.agentId, onTopicsChanged)}>
+            New topic…
+          </DropdownMenu.Item>
+        ) : null}
+        {topic ? (
+          <>
+            <DropdownMenu.Separator />
+            <DropdownMenu.Item onSelect={() => topicAction('rename')}>
+              Rename topic…
+            </DropdownMenu.Item>
+            <DropdownMenu.Item onSelect={() => topicAction(topic.closed ? 'reopen' : 'close')}>
+              {topic.closed ? 'Reopen topic' : 'Mark topic done'}
+            </DropdownMenu.Item>
+          </>
+        ) : null}
+        {earlier.length > 0 ? (
+          <>
+            <DropdownMenu.Separator />
+            {earlier.map((item) => (
+              <DropdownMenu.Item key={item.id} onSelect={() => pickConversation(detail, item)}>
+                <span className="agent-conv-menu__row">
+                  {historyLabel(item)}
+                  {item.id === detail.sessionId ? <CheckIcon aria-hidden size={14} /> : null}
+                </span>
+              </DropdownMenu.Item>
+            ))}
+          </>
+        ) : null}
+      </DropdownMenu.Content>
+    </DropdownMenu>
+  )
+}
 
 function History({ detail, items }: { detail: ConversationDetail; items: ConversationListItem[] }) {
   const current = detail.sessionId
@@ -85,7 +207,17 @@ export function ConversationHeader({
     retry: false,
   })
   const conversations: ConversationListItem[] = list.data?.items ?? []
+  const withTopics = topicsEnabled()
+  const queryClient = useQueryClient()
+  const topicsQuery = useQuery({
+    queryKey: [TOPICS_KEY, detail.agentId, detail.sessionId, detail.topic?.closed ?? null],
+    queryFn: () => conversationApi.topics(detail.agentId),
+    enabled: withTopics,
+    retry: false,
+  })
+  const topics = withTopics ? (topicsQuery.data ?? []) : null
   const hasHistory = conversations.length > 1
+  const showSwitcher = withTopics || hasHistory
 
   const named = !agent.is_default
   const items: OverflowMenuItem[] = [
@@ -94,7 +226,7 @@ export function ConversationHeader({
       : []),
     ...(owner && named ? [{ label: 'Save as template…', onSelect: onSaveTemplate }] : []),
     ...(named ? [{ label: 'Duplicate', onSelect: onDuplicate }] : []),
-    ...(phone && hasHistory
+    ...(phone && hasHistory && !showSwitcher
       ? conversations
           .filter((item) => item.id !== detail.sessionId)
           .map((item) => ({
@@ -121,13 +253,29 @@ export function ConversationHeader({
       />
       <div className="agent-conv-header__who">
         <h2 className="agent-conv-header__name">{name}</h2>
-        {line ? <p className="agent-conv-header__line">{line}</p> : null}
+        {showSwitcher ? (
+          <div className="agent-conv-header__sub">
+            <Switcher
+              detail={detail}
+              topics={topics}
+              history={conversations}
+              onTopicsChanged={() =>
+                void queryClient.invalidateQueries({ queryKey: [TOPICS_KEY, detail.agentId] })
+              }
+            />
+            {line ? <p className="agent-conv-header__line">{line}</p> : null}
+          </div>
+        ) : line ? (
+          <p className="agent-conv-header__line">{line}</p>
+        ) : null}
       </div>
-      {detail.readOnly ? (
+      {detail.readOnly && !showSwitcher ? (
         <span className="agent-conv-header__earlier">Earlier conversation</span>
       ) : null}
       <div className="agent-conv-header__actions">
-        {hasHistory && !phone ? <History detail={detail} items={conversations} /> : null}
+        {hasHistory && !phone && !showSwitcher ? (
+          <History detail={detail} items={conversations} />
+        ) : null}
         {owner && named ? (
           <Button type="button" variant="secondary" size="small" onClick={onShare}>
             Share…

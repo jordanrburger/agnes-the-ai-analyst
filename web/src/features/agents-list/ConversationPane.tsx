@@ -55,7 +55,7 @@ export function ConversationPane({
   onClose: () => void
   show?: { id: string; n: number } | null
   onRunDetails?: (runId: string) => void
-  onSession?: (sessionId: string | null) => void
+  onSession?: (sessionId: string | null, pinned: boolean) => void
   onSaveTemplate?: () => void
   onShare?: () => void
   onDuplicate?: () => void
@@ -137,8 +137,12 @@ export function ConversationPane({
       } else if (message.type === RUN_DETAILS_MESSAGE) {
         if (typeof message.runId === 'string' && message.runId) onRunDetails?.(message.runId)
       } else if (message.type === SESSION_MESSAGE) {
-        if (message.agentId === agentId)
-          onSession?.(typeof message.sessionId === 'string' ? message.sessionId : null)
+        if (message.agentId === agentId) {
+          const reported = typeof message.sessionId === 'string' ? message.sessionId : null
+          const pinned = message.pinned === true
+          shown.current = `${agentId}:${pinned ? (reported ?? '') : ''}`
+          onSession?.(reported, pinned)
+        }
       } else if (message.type === SAVE_TEMPLATE_MESSAGE) {
         if (message.agentId === agentId) onSaveTemplate?.()
       } else if (message.type === SHARE_MESSAGE) {

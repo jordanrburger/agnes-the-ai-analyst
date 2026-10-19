@@ -1,5 +1,5 @@
 import { ApiError } from '../../api/errors'
-import type { ConversationList } from './model'
+import type { ConversationList, TopicItem } from './model'
 import type { RunCardItem } from './runCardModel'
 
 async function call<T>(method: 'GET' | 'POST', path: string, body?: unknown): Promise<T> {
@@ -12,7 +12,10 @@ async function call<T>(method: 'GET' | 'POST', path: string, body?: unknown): Pr
     },
     body: body === undefined ? undefined : JSON.stringify(body),
   })
-  if (!res.ok) throw new ApiError(`${res.status}`, res.status)
+  if (!res.ok) {
+    const body = (await res.json().catch(() => null)) as { detail?: unknown } | null
+    throw new ApiError(`${res.status}`, res.status, [], body?.detail)
+  }
   return (await res.json()) as T
 }
 
@@ -46,6 +49,15 @@ export const conversationApi = {
     call('GET', `/api/chat/sessions/${encodeURIComponent(sessionId)}/files`),
   conversationRuns: (ref: string, sessionId: string): Promise<{ items: RunCardItem[] }> =>
     call('GET', `${base(ref)}/runs?session_id=${encodeURIComponent(sessionId)}`),
+  topics: async (agentId: string): Promise<TopicItem[]> => {
+    const page = await call<{ data: TopicItem[] }>(
+      'GET',
+      `/api/v1/agents/${encodeURIComponent(agentId)}/threads?limit=50`,
+    )
+    return page.data.filter((t) => t.kind === 'topic')
+  },
+  newTopic: (agentId: string, title: string): Promise<TopicItem> =>
+    call('POST', `/api/v1/agents/${encodeURIComponent(agentId)}/topics`, { title }),
   instructions: async (agentId: string): Promise<string> => {
     const agent = await call<{ instructions?: string | null }>(
       'GET',
