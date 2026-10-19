@@ -105,6 +105,7 @@ COPY . .
 RUN mkdir -p /opt/agnes-host/static /opt/agnes-host/scripts/ops && \
     cp /app/scripts/ops/agnes-compose-file.sh \
        /app/scripts/ops/agnes-chat-sandbox-image.sh \
+       /app/scripts/ops/agnes-native-runtime-bundle.py \
        /app/scripts/ops/agnes-metadata-harden.sh \
        /app/scripts/ops/agnes-kai-e2b-key-sync.sh \
        /opt/agnes-host/scripts/ops/ && \
