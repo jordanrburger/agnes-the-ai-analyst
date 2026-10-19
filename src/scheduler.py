@@ -327,8 +327,6 @@ def is_table_due(
         schedule: Schedule string from table config (e.g., "every 1h", "daily 05:00")
         last_sync_iso: ISO timestamp of last sync, or None if never synced
         now: Current time (UTC). Defaults to datetime.now(timezone.utc).
-        tz: Optional IANA zone in which ``daily`` and ``cron`` times are
-            written. ``None`` keeps every time in UTC.
 
     Returns:
         True if the table should be synced now.
@@ -934,8 +932,7 @@ def describe_schedule(schedule: str | None, tz: str | None = None) -> str:
     Covers the shapes a schedule is almost always written in; anything else,
     and anything that does not parse, comes back as the raw expression rather
     than a guess — a wrong plain-English sentence is worse than an honest
-    cron line. Times are UTC unless ``tz`` names the IANA zone they are written
-    in; the UI adds the reader's own local time next to UTC ones.
+    cron line.
     """
     raw = (schedule or "").strip()
     if not raw or not is_valid_schedule(raw):
