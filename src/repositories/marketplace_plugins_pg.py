@@ -265,7 +265,8 @@ class MarketplacePluginsPgRepository:
         plugins: Iterable[dict[str, Any]],
     ) -> int:
         plugins_list = list(plugins)
-        valid_names = {(p.get("name") or "").strip() for p in plugins_list if (p.get("name") or "").strip()}
+        canonical = {(p.get("name") or "").strip(): p for p in plugins_list if (p.get("name") or "").strip()}
+        valid_names = set(canonical)
 
         with self._engine.begin() as conn:
             registry = conn.execute(
@@ -283,6 +284,8 @@ class MarketplacePluginsPgRepository:
                     ),
                     {"mid": marketplace_id, "now": now},
                 )
+                for name, plugin in canonical.items():
+                    self._record_contribution(conn, marketplace_id, name, plugin, now)
             if valid_names:
                 vn_keys = [f":vn_{i}" for i in range(len(valid_names))]
                 params: dict[str, Any] = {"mid": marketplace_id}
@@ -305,8 +308,6 @@ class MarketplacePluginsPgRepository:
                 name = (p.get("name") or "").strip()
                 if not name:
                     continue
-                if registry:
-                    self._record_contribution(conn, marketplace_id, name, p, now)
                 source_spec = p.get("source")
                 source_type = _classify_source(source_spec)
                 author = p.get("author") or {}

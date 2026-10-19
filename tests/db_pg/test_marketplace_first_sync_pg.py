@@ -102,6 +102,7 @@ def test_removal_readd_and_repeat_sync_preserve_weekly_history(history_repos):
     plugins.clear_for_marketplace("history")
     result = build_activity_skills(90)
     assert result["state"] == "ready"
+
     def week(moment):
         return (moment.date() - timedelta(days=moment.weekday())).isoformat()
 
@@ -141,14 +142,18 @@ def test_existing_first_sync_gets_no_fabricated_history_and_builtin_is_excluded(
     assert history.list_since(first) == []
 
 
-def test_concurrent_same_version_sync_records_one_update(history_repos):
+@pytest.mark.parametrize("duplicate", [False, True], ids=["unique", "duplicate-last-entry-wins"])
+def test_concurrent_same_version_sync_records_one_update(history_repos, duplicate):
     _, plugins, history, clock = history_repos
     first = clock[0]
     plugins.replace_for_marketplace("history", [{"name": "a", "version": "1"}])
     clock[0] += timedelta(days=7)
+    manifest = [{"name": "a", "version": "2"}]
+    if duplicate:
+        manifest.insert(0, {"name": " a ", "version": "0"})
     with ThreadPoolExecutor(max_workers=2) as pool:
-        results = list(
-            pool.map(lambda _: plugins.replace_for_marketplace("history", [{"name": "a", "version": "2"}]), range(2))
-        )
-    assert results == [1, 1]
+        results = list(pool.map(lambda _: plugins.replace_for_marketplace("history", manifest), range(2)))
+    assert results == [len(manifest), len(manifest)]
+    for _ in range(2):
+        plugins.replace_for_marketplace("history", manifest)
     assert [(f["name"], f["kind"], f["occurred_at"]) for f in history.list_since(first)] == [("a", "updates", clock[0])]
