@@ -1,5 +1,5 @@
 import { Table } from '@keboola/design'
-import type { ReactNode } from 'react'
+import { useEffect, type ReactNode } from 'react'
 import { StateView } from './StateView'
 
 export type ResultCell = unknown
@@ -55,6 +55,9 @@ export function ResultTable({
   changed,
   changedLabel = 'changed',
 }: ResultTableProps) {
+  useEffect(() => {
+    window.AgnesTableScrollCue?.scan()
+  }, [columns, rows])
   return (
     <div className="result-table">
       {caption && <p className="result-table__caption">{caption}</p>}
