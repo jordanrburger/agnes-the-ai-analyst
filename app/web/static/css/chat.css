@@ -7566,3 +7566,11 @@ html[data-ui-layout="rail"] .cloud-chat-shell.has-thread.is-read-only .cloud-cha
 html[data-embedded="pane"] body[data-agent-conversation] .cloud-chat-topic-banner {
   display: none;
 }
+
+body[data-agent-topic] .cld-greet,
+body[data-agent-topic] #chat-lede,
+body[data-agent-topic] #chat-trust,
+body[data-agent-topic] #chat-agent-reach,
+body[data-agent-topic] #chat-agent-skills {
+  display: none;
+}

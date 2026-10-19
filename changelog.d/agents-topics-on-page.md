@@ -30,3 +30,12 @@
   the header menu (also on phones), an empty topic always shows its own empty
   state, and clicking an agent or topic in the sidebar while on the Agents
   page switches in place instead of reloading the page.
+- **The agent panel slides open and closed beside the conversation** instead
+  of reloading the conversation. `SplitView` keeps its side column in place
+  and takes `asideOpen` to slide it.
+- **On a wide screen the conversation header names the open topic as plain
+  text**, with Rename and Mark done in its ⋯ menu, since the list beside it
+  already switches topics; the switcher menu stays where the list is hidden.
+- **An empty topic shows the agent's avatar, the topic's name and one line
+  about what a topic is**, without the greeting and the generic lines meant for
+  a new chat.

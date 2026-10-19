@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { StateView } from '../../patterns'
 import {
   DELETE_MESSAGE,
+  LIST_SHOWN_MESSAGE,
   DUPLICATE_MESSAGE,
   OPEN_AGENT_EVENT,
   OPEN_SESSION_EVENT,
@@ -99,6 +100,12 @@ export function ConversationPane({
   }, [])
 
   useEffect(() => tell(frameWindow.current, panelOpen), [panelOpen, tell])
+  useEffect(() => {
+    ;(frameWindow.current as Window | null)?.postMessage(
+      { type: LIST_SHOWN_MESSAGE, shown: !fullScreen },
+      window.location.origin,
+    )
+  }, [fullScreen])
 
   const root = useRef<HTMLDivElement>(null)
   const wasOpen = useRef(panelOpen)
@@ -135,6 +142,10 @@ export function ConversationPane({
       if (message.type === PANEL_READY_MESSAGE) {
         frameWindow.current = source
         tell(source, panelOpen)
+        ;(source as Window | null)?.postMessage(
+          { type: LIST_SHOWN_MESSAGE, shown: !fullScreen },
+          window.location.origin,
+        )
         if (showRef.current) showRun(source, showRef.current.id)
       } else if (message.type === RUN_DETAILS_MESSAGE) {
         if (typeof message.runId === 'string' && message.runId) onRunDetails?.(message.runId)
@@ -160,6 +171,7 @@ export function ConversationPane({
     },
     [
       agentId,
+      fullScreen,
       onDelete,
       onDuplicate,
       onPanel,

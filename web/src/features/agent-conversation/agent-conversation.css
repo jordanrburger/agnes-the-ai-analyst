@@ -59,6 +59,9 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.agent-conv-header__topic {
+  color: var(--ds-text-secondary);
+}
 .agent-conv-menu__done {
   color: var(--ds-text-muted);
 }

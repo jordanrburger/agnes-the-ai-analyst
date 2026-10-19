@@ -205,6 +205,7 @@ export function ConversationHeader({
   brand,
   schedules,
   detail,
+  listShown = false,
   panelOpen,
   onShare,
   onSaveTemplate,
@@ -216,6 +217,7 @@ export function ConversationHeader({
   brand: string
   schedules: ScheduleRow[]
   detail: ConversationDetail
+  listShown?: boolean
   panelOpen: boolean
   onShare: () => void
   onSaveTemplate: () => void
@@ -265,10 +267,21 @@ export function ConversationHeader({
         ? undefined
         : null
   const hasHistory = conversations.length > 1
-  const showSwitcher = withTopics || hasHistory
+  const showSwitcher = (withTopics || hasHistory) && !listShown
+  const topic = detail.topic
 
   const named = !agent.is_default
+  const topicItems: OverflowMenuItem[] =
+    listShown && topic
+      ? [
+          { label: 'Rename topic…', onSelect: () => topicAction('rename') },
+          topic.closed
+            ? { label: 'Reopen topic', onSelect: () => topicAction('reopen') }
+            : { label: 'Mark topic done', onSelect: () => topicAction('close') },
+        ]
+      : []
   const items: OverflowMenuItem[] = [
+    ...topicItems,
     ...(owner && named && agent.editable
       ? [{ label: 'Edit agent', href: builderHref(agent) }]
       : []),
@@ -286,6 +299,8 @@ export function ConversationHeader({
       ? [{ label: 'Delete…', danger: true, onSelect: onDelete }]
       : []),
   ]
+  if (topicItems.length > 0 && items.length > topicItems.length)
+    items[topicItems.length] = { ...items[topicItems.length]!, separator: true }
 
   const name = agentDisplayName(agent, brand)
   const line = statusLine(agent, schedules, new Date(), phone)
@@ -314,6 +329,10 @@ export function ConversationHeader({
             />
             {line && !detail.topic ? <p className="agent-conv-header__line">{line}</p> : null}
           </div>
+        ) : topic ? (
+          <p className="agent-conv-header__line agent-conv-header__topic">
+            {topic.closed ? `${topic.title} · Done` : topic.title}
+          </p>
         ) : line ? (
           <p className="agent-conv-header__line">{line}</p>
         ) : null}

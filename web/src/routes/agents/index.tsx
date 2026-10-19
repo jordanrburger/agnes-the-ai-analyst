@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { createFileRoute, useRouter } from '@tanstack/react-router'
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { toast } from '../../patterns/toast'
 import { agentsListApi, type AgentTemplate } from '../../features/agents-list/api'
 import {
@@ -1183,16 +1183,9 @@ function AgentsRoute() {
     ) : null
 
   const dockedPanel =
-    conversationOpen && agentPanel.docked && agentPanel.open ? panel('docked') : null
-  const withDockedPanel = (main: ReactNode) =>
-    main && dockedPanel ? (
-      <div className="agents-pane">
-        <div className="agents-pane__main">{main}</div>
-        <div className="agents-pane__aside">{dockedPanel}</div>
-      </div>
-    ) : (
-      main
-    )
+    conversationOpen && agentPanel.docked ? (
+      <div className="agents-pane__aside">{panel('docked')}</div>
+    ) : undefined
 
   return (
     <>
@@ -1210,9 +1203,11 @@ function AgentsRoute() {
                 ? templatePane
                 : null
               : search.open || scheduleAgent || !narrow
-                ? withDockedPanel(pane)
+                ? pane
                 : null
           }
+          aside={templatesView ? undefined : dockedPanel}
+          asideOpen={agentPanel.open}
           empty={
             templatesView ? (
               <StateView

@@ -7077,8 +7077,10 @@ function _onAgentListKey(e) {
  * only entry is the agent the composer already talks to cannot change
  * anything, which is most instances on day one. */
 function _paintTopicDescription(desc, agent) {
-  if (!desc) return;
   const topic = _agentConvDetail && _agentConvDetail.topic;
+  if (topic) document.body.dataset.agentTopic = "1";
+  else delete document.body.dataset.agentTopic;
+  if (!desc) return;
   if (!topic) {
     if (desc.dataset.topic === "1") {
       delete desc.dataset.topic;
@@ -7090,7 +7092,7 @@ function _paintTopicDescription(desc, agent) {
   desc.dataset.topic = "1";
   desc.textContent = topic.closed
     ? `This topic with ${who} is done. Reopen it to write here again.`
-    : `A topic with ${who}. It keeps its own history; your main conversation stays as it is.`;
+    : `Your own thread with ${who}, kept apart from the main conversation. Start it with a question or a task.`;
 }
 
 function _syncAgentSelect() {
@@ -8894,6 +8896,8 @@ function _publishAgentConversation(detail) {
   _syncAgentUrl(detail);
   _syncAgentSelect();
   _paintTopicDescription($("chat-agent-desc"), _selectedAgent());
+  const hero = $("chat-hero");
+  if (hero && detail && detail.topic) _paintHeroAvatar(hero, _agentById(detail.agentId));
   window.dispatchEvent(new CustomEvent("agnes:agent-conversation", { detail }));
   if (detail) _endAgentLoad();
 }
