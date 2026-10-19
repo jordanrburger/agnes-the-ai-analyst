@@ -10,6 +10,8 @@ order the work happens — the shape decided by the admin redesign
     People                       accounts · groups · tokens
     Data                         sources · tables · packages · semantics
     Access                       who can use what · simulate a person
+    Improvement                  review what the memory loop proposes (only
+                                 with corporate memory on)
     ── maintain ──
     Library                      what analysts can find: curation, moderation,
                                  and the sources it arrives from (marketplaces,
@@ -18,7 +20,8 @@ order the work happens — the shape decided by the admin redesign
     Activity                     what's happening: audit, telemetry, adoption
 
 Three intent sections under MANAGE (get people in, get data in, get the data
-to the people), three maintenance sections under MAINTAIN. Overview sits above
+to the people) plus Improvement, the review queue worked daily, and three
+maintenance sections under MAINTAIN. Overview sits above
 both labels — it is a peer of the whole column, not a member of either half.
 
 ── TWO TIERS, NOT ONE LONG LIST ──────────────────────────────────────────
@@ -60,6 +63,7 @@ Each section:
             it would silently reset every browser's stored preference.
     label — sidebar row text (destination) or section heading (group).
     icon  — name passed to `macros/_icon.html`'s `icon()` macro.
+    when  — optional context flag; a falsey flag drops the whole section.
     href  — DESTINATION ONLY: where the sidebar row goes. Must equal the
             first tab's href, so clicking the row and clicking its first tab
             land in the same place.
@@ -296,6 +300,52 @@ ADMIN_NAV_SECTIONS: list[dict] = [
         "match": ["/admin/access", "/admin/grants", "/admin/groups"],
     },
     {
+        # DESTINATION in the MANAGE half: the review queue is daily work, not
+        # upkeep. A section-level `when` hides it whole when memory is off.
+        "key": "improvement",
+        "label": "Improvement",
+        "icon": "memory",
+        "href": IMPROVEMENT_PATH,
+        "when": "can_corporate_memory",
+        "tabs": [
+            {
+                "label": "Review",
+                "href": IMPROVEMENT_PATH,
+                "match": [IMPROVEMENT_PATH, f"{IMPROVEMENT_PATH}/proposals"],
+            },
+            {
+                "label": "Corporate memory",
+                "href": f"{IMPROVEMENT_PATH}/items",
+                "match": [f"{IMPROVEMENT_PATH}/items"],
+            },
+            {
+                "label": "Conflicts",
+                "href": f"{IMPROVEMENT_PATH}/conflicts",
+                "match": [f"{IMPROVEMENT_PATH}/conflicts"],
+            },
+            {
+                "label": "Source gaps",
+                "href": f"{IMPROVEMENT_PATH}/source-gaps",
+                "match": [f"{IMPROVEMENT_PATH}/source-gaps"],
+            },
+            {
+                "label": "Open questions",
+                "href": f"{IMPROVEMENT_PATH}/questions",
+                "match": [f"{IMPROVEMENT_PATH}/questions"],
+            },
+            {
+                "label": "Loop health",
+                "href": f"{IMPROVEMENT_PATH}/health",
+                "match": [f"{IMPROVEMENT_PATH}/health"],
+            },
+            {
+                "label": "Impact",
+                "href": f"{IMPROVEMENT_PATH}/impact",
+                "match": [f"{IMPROVEMENT_PATH}/impact"],
+            },
+        ],
+    },
+    {
         # Key stays `library` (it is the localStorage collapse key and the
         # active-section anchor — renaming it would forget every browser's
         # disclosure state); only the LABEL changes. "Library" here collided
@@ -403,50 +453,6 @@ ADMIN_NAV_SECTIONS: list[dict] = [
                 "gloss": "Proposals submitted by non-admins",
                 "match": ["/admin/studio/suggestions"],
                 "when": "can_studio",
-            },
-            {
-                "label": "Improvement",
-                "href": IMPROVEMENT_PATH,
-                "gloss": "Review proposed changes to corporate memory and the semantic layer",
-                "match": [IMPROVEMENT_PATH],
-                "when": "can_corporate_memory",
-                "tabs": [
-                    {
-                        "label": "Review",
-                        "href": IMPROVEMENT_PATH,
-                        "match": [IMPROVEMENT_PATH, f"{IMPROVEMENT_PATH}/proposals"],
-                    },
-                    {
-                        "label": "Corporate memory",
-                        "href": f"{IMPROVEMENT_PATH}/items",
-                        "match": [f"{IMPROVEMENT_PATH}/items"],
-                    },
-                    {
-                        "label": "Conflicts",
-                        "href": f"{IMPROVEMENT_PATH}/conflicts",
-                        "match": [f"{IMPROVEMENT_PATH}/conflicts"],
-                    },
-                    {
-                        "label": "Source gaps",
-                        "href": f"{IMPROVEMENT_PATH}/source-gaps",
-                        "match": [f"{IMPROVEMENT_PATH}/source-gaps"],
-                    },
-                    {
-                        "label": "Open questions",
-                        "href": f"{IMPROVEMENT_PATH}/questions",
-                        "match": [f"{IMPROVEMENT_PATH}/questions"],
-                    },
-                    {
-                        "label": "Loop health",
-                        "href": f"{IMPROVEMENT_PATH}/health",
-                        "match": [f"{IMPROVEMENT_PATH}/health"],
-                    },
-                    {
-                        "label": "Impact",
-                        "href": f"{IMPROVEMENT_PATH}/impact",
-                        "match": [f"{IMPROVEMENT_PATH}/impact"],
-                    },
-                ],
             },
             {
                 "label": "Knowledge digests",
@@ -896,11 +902,18 @@ def resolve_home_active(path: str) -> bool:
 
 def visible_sections(is_enabled: Callable[[str], bool]) -> list[dict]:
     out: list[dict] = []
+    pending_divider: str | None = None
     for section in ADMIN_NAV_SECTIONS:
-        key = "items" if section.get("items") else "tabs" if section.get("tabs") else None
-        if key is None:
-            out.append(section)
+        if section.get("when") and not is_enabled(section["when"]):
+            pending_divider = pending_divider or section.get("divider_before")
             continue
-        entries = [entry for entry in section[key] if not entry.get("when") or is_enabled(entry["when"])]
-        out.append({**section, key: entries})
+        key = "items" if section.get("items") else "tabs" if section.get("tabs") else None
+        shown = section
+        if key is not None:
+            entries = [entry for entry in section[key] if not entry.get("when") or is_enabled(entry["when"])]
+            shown = {**section, key: entries}
+        if pending_divider and not shown.get("divider_before"):
+            shown = {**shown, "divider_before": pending_divider}
+        pending_divider = None
+        out.append(shown)
     return out
