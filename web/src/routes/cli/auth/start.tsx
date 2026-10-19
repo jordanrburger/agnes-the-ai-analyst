@@ -23,10 +23,17 @@ function CliAuthStartRoute() {
       ? { data: parsed.request, isPending: false, isError: false }
       : { isPending: false, isError: true }
 
+  const native = parsed.kind === 'ready' && parsed.request.redirect === 'ios'
+
   const authorize = (loopback: LoopbackRequest): FormSection => ({
     id: 'authorize',
-    title: 'Command-line sign-in',
-    description: (
+    title: native ? 'iPhone app sign-in' : 'Command-line sign-in',
+    description: native ? (
+      <>
+        Approving creates a personal access token (valid 90 days) and hands it back to the Agnes
+        iPhone app automatically. Only continue if you just pressed Sign in in the Agnes iPhone app.
+      </>
+    ) : (
       <>
         Approving creates a personal access token (valid 90 days) and hands it back to the terminal
         automatically. Only continue if you just ran <code>agnes auth login</code> on this machine
@@ -54,14 +61,25 @@ function CliAuthStartRoute() {
     <FormPage<LoopbackRequest>
       query={query}
       header={() => ({
-        eyebrow: 'CLI',
-        title: `Authorize the ${brand} CLI`,
-        subtitle: `A command-line login on this computer is requesting access to ${bootstrap.instance.name}.`,
+        eyebrow: native ? 'iPhone' : 'CLI',
+        title: native ? `Authorize the ${brand} iPhone app` : `Authorize the ${brand} CLI`,
+        subtitle: native
+          ? `The Agnes iPhone app is requesting access to ${bootstrap.instance.name}.`
+          : `A command-line login on this computer is requesting access to ${bootstrap.instance.name}.`,
       })}
       notes={() => (
         <Note tone="neutral" action={{ label: 'Cancel', href: '/' }}>
-          Didn&rsquo;t just run <code>agnes auth login</code> or press Sign in in the Agnes app?
-          Cancel and nothing is created.
+          {native ? (
+            <>
+              Didn&rsquo;t just press Sign in in the Agnes iPhone app? Cancel and nothing is
+              created.
+            </>
+          ) : (
+            <>
+              Didn&rsquo;t just run <code>agnes auth login</code> or press Sign in in the Agnes app?
+              Cancel and nothing is created.
+            </>
+          )}
         </Note>
       )}
       sections={(loopback) => [authorize(loopback)]}
