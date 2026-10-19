@@ -34,6 +34,7 @@ function actionLabel(item: ToolItem): string {
 }
 
 function ToolAction({ item, onOpen }: { item: ToolItem; onOpen: () => void }) {
+  if (item.signIn === 'connected' && !item.reason) return null
   const link = directLink(item)
   if (link)
     return (
@@ -63,7 +64,7 @@ function CardStatus({ item }: { item: ToolItem }) {
   const projects = item.kind === 'family' ? connectedMembers(item) : 0
   return (
     <span className="tw:flex tw:min-w-0 tw:flex-wrap tw:items-center tw:gap-1.5">
-      <SignInStatus state={item.signIn} quiet />
+      {item.signIn === 'expired' && <SignInStatus state="expired" />}
       {item.reason && <span>{item.reason}</span>}
       {projects > 0 && (
         <span>
@@ -102,10 +103,8 @@ export function toolCard(open: (key: string) => void, max: number) {
         pinDetail
         detail={
           <span className="tw:flex tw:flex-col tw:gap-2 tw:text-sm">
-            <span className="tw:flex tw:flex-wrap tw:items-center tw:gap-x-2">
-              <Popularity count={item.userCount} max={max} />
-              {access && <span>· {access}</span>}
-            </span>
+            <Popularity count={item.userCount} max={max} />
+            {access && <span>{access}</span>}
             <span className="tw:flex tw:items-center tw:justify-between tw:gap-3">
               <CardStatus item={item} />
               <ToolAction item={item} onOpen={() => open(item.key)} />

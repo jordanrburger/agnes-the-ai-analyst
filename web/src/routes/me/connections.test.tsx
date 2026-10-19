@@ -182,7 +182,8 @@ describe('/me/connections', () => {
       ],
     })
     const gmail = await tile('Gmail')
-    expect(gmail.getByText('Sign in needed')).toBeTruthy()
+    expect(gmail.queryByText('Sign in needed')).toBeNull()
+    expect(gmail.getByRole('link', { name: 'Connect Gmail' })).toBeTruthy()
     expect(screen.getAllByRole('link', { name: 'Keboola projects' })).toHaveLength(1)
     const keboola = await tile('Keboola projects')
     expect(keboola.getByText('2 projects connected')).toBeTruthy()
@@ -200,7 +201,7 @@ describe('/me/connections', () => {
     })
     const jira = await tile('JIRA')
     expect(jira.queryByText('Connected')).toBeNull()
-    expect(jira.getByRole('button', { name: 'Manage JIRA' })).toBeTruthy()
+    expect(jira.queryByRole('button')).toBeNull()
 
     const gh = await tile('GH')
     expect(gh.getByText('Sign-in expired')).toBeTruthy()
@@ -214,7 +215,6 @@ describe('/me/connections', () => {
     )
 
     const notes = await tile('NOTES')
-    expect(notes.getByText('Sign in needed')).toBeTruthy()
     await userEvent.click(notes.getByRole('button', { name: 'Set up NOTES' }))
     expect(await screen.findByPlaceholderText('Paste your token')).toBeTruthy()
   })
@@ -229,11 +229,11 @@ describe('/me/connections', () => {
     const jira = await tile('JIRA')
     expect(jira.getByText('Used by 3 colleagues')).toBeTruthy()
     expect(jira.getByText('Popular')).toBeTruthy()
-    expect(jira.getByText(/Can make changes/)).toBeTruthy()
+    expect(jira.getByText('Can make changes')).toBeTruthy()
     const wiki = await tile('WIKI')
     expect(wiki.getByText('Be one of the first to try it')).toBeTruthy()
     expect(wiki.queryByText(/Used by/)).toBeNull()
-    expect(wiki.getByText(/View only/)).toBeTruthy()
+    expect(wiki.getByText('View only')).toBeTruthy()
   })
 
   it('counts the tools that need you on their tab', async () => {

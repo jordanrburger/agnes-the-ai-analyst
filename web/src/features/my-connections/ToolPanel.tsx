@@ -1,9 +1,8 @@
-import { Button } from '@keboola/design'
+import { Button, ButtonInline, Collapsible } from '@keboola/design'
 import { useEffect } from 'react'
 import {
   AppLink,
   chatHref,
-  CollapsibleList,
   FactList,
   SidePanelSection,
   SignInStatus,
@@ -154,16 +153,14 @@ export function ToolPanel({ focusSource, ...props }: ToolPanelProps) {
       ) : (
         <SourceSections {...props} />
       )}
-      <CollapsibleList
-        label="Technical details"
-        items={[
-          {
-            id: 'technical',
-            summary: 'Technical details',
-            detail: <FactList facts={technicalFacts(item)} layout="columns" />,
-          },
-        ]}
-      />
+      <Collapsible>
+        <Collapsible.Trigger asChild>
+          <ButtonInline color="link">Technical details</ButtonInline>
+        </Collapsible.Trigger>
+        <Collapsible.Content>
+          <FactList facts={technicalFacts(item)} layout="columns" />
+        </Collapsible.Content>
+      </Collapsible>
     </div>
   )
 }
