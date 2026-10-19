@@ -26024,6 +26024,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/agent-questions/{question_id}/answer": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Answer Agent Question
+         * @description Answer a question an agent asked you. Only the person the question was addressed to can answer, with their own sign-in or personal access token; an agent's or sandbox's credential is refused and any other person gets `404 question_not_found`. The question's state decides: an open question takes the answer (`accepted`) and its task continues; an expired one keeps the answer and shows it to the owner without reopening the task (`late`); an answered one ignores a second answer (`ignored`, `reason: already_answered`). The answer is shared with the agent's owner.
+         */
+        post: operations["answer_agent_question_api_v1_agent_questions__question_id__answer_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/agent-runs/attention": {
         parameters: {
             query?: never;
@@ -26161,6 +26181,26 @@ export interface paths {
         get: operations["list_session_agent_tasks_api_v1_agent_tasks_get"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/agent-tasks/ask": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Ask Agent Contact
+         * @description Ask one of the agent's contacts a question about the task this run holds, from inside a running unattended agent session. `tried` says what the agent already tried and is required. The task then waits for the answer and this run yields: every further tool and model call of the run is refused. One open question per task (`409 question_limit_reached` past the per-task cap), the contact must be on the agent's contact list and still able to run the agent (`403 contact_not_allowed`), `409 ask_requires_task` without a held task, `409 task_not_running`, `403 agent_paused`, `422 question_required|tried_required|question_too_long|tried_too_long`. A repeat from the same run returns the same question with `replayed: true`. The contact sees the question and what was tried, and nothing else from the owner's data.
+         */
+        post: operations["ask_agent_contact_api_v1_agent_tasks_ask_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -26508,6 +26548,50 @@ export interface paths {
         put?: never;
         post?: never;
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/agents/{agent_id}/contacts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Agent Contacts
+         * @description The people this agent may ask questions: `{data}`. The agent's owner or an admin; anyone else gets `404 agent_not_found`.
+         */
+        get: operations["list_agent_contacts_api_v1_agents__agent_id__contacts_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/agents/{agent_id}/contacts/{email}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Add Agent Contact
+         * @description Let the agent ask a person questions. Send `{"consent": true}` to record that you agree the agent may share what it worked on with this person: the contact sees each question and what the agent already tried. The person must be able to run the agent (`409 contact_cannot_run_agent`), cannot be you (`422 contact_is_owner`) and must be an active user (`404 contact_user_not_found`). Adding a contact twice is harmless (`created: false`). The agent's owner only; anyone else gets `404 agent_not_found`.
+         */
+        put: operations["add_agent_contact_api_v1_agents__agent_id__contacts__email__put"];
+        post?: never;
+        /**
+         * Remove Agent Contact
+         * @description Stop letting the agent ask this person. Questions already open stay open and can still be answered. `404 contact_not_found` when the person is not a contact. The agent's owner only.
+         */
+        delete: operations["remove_agent_contact_api_v1_agents__agent_id__contacts__email__delete"];
         options?: never;
         head?: never;
         patch?: never;
@@ -35577,6 +35661,21 @@ export interface components {
             /** Text */
             text: string;
         };
+        /** AnswerBody */
+        AnswerBody: {
+            /** Text */
+            text: string;
+        };
+        /** AnswerOut */
+        AnswerOut: {
+            /** Reason */
+            reason?: string | null;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "accepted" | "late" | "ignored";
+        };
         /** AppliedPurchaseFilters */
         AppliedPurchaseFilters: {
             /** Agent Id */
@@ -37490,6 +37589,32 @@ export interface components {
              * @description queued | skipped
              */
             status: string;
+        };
+        /** AskBody */
+        AskBody: {
+            /** Contact Email */
+            contact_email: string;
+            /** Question */
+            question: string;
+            /** Tried */
+            tried: string;
+        };
+        /** AskOut */
+        AskOut: {
+            /** Asked Of */
+            asked_of: string;
+            /** Expires At */
+            expires_at: string;
+            /** Message */
+            message: string;
+            /** Question Id */
+            question_id: string;
+            /** Replayed */
+            replayed: boolean;
+            /** State */
+            state: string;
+            /** Task State */
+            task_state: string;
         };
         /** AssignIdentityRequest */
         AssignIdentityRequest: {
@@ -40578,6 +40703,57 @@ export interface components {
             /** Name */
             name: string;
         };
+        /** ContactAddedOut */
+        ContactAddedOut: {
+            /**
+             * Added At
+             * Format: date-time
+             */
+            added_at: string;
+            /** Added By User Id */
+            added_by_user_id: string;
+            /** Agent Id */
+            agent_id: string;
+            /** Created */
+            created: boolean;
+            /** Email */
+            email: string;
+            /** Name */
+            name?: string | null;
+            /** User Id */
+            user_id: string;
+        };
+        /** ContactBody */
+        ContactBody: {
+            /**
+             * Consent
+             * @default false
+             */
+            consent: boolean;
+        };
+        /** ContactListOut */
+        ContactListOut: {
+            /** Data */
+            data: components["schemas"]["ContactOut"][];
+        };
+        /** ContactOut */
+        ContactOut: {
+            /**
+             * Added At
+             * Format: date-time
+             */
+            added_at: string;
+            /** Added By User Id */
+            added_by_user_id: string;
+            /** Agent Id */
+            agent_id: string;
+            /** Email */
+            email: string;
+            /** Name */
+            name?: string | null;
+            /** User Id */
+            user_id: string;
+        };
         /** ContentExportSummary */
         ContentExportSummary: {
             /** Approved At */
@@ -40769,6 +40945,8 @@ export interface components {
             attempt: number;
             /** Bound */
             bound: boolean;
+            /** Contacts */
+            contacts?: components["schemas"]["TaskContact"][];
             /** Failures */
             failures: number;
             /** History */
@@ -40777,6 +40955,7 @@ export interface components {
             label: string;
             /** Message */
             message: string;
+            question?: components["schemas"]["TaskQuestion"] | null;
             /** State */
             state: string;
             /** Subject Id */
@@ -58732,6 +58911,13 @@ export interface components {
             /** Tags */
             tags?: string[] | null;
         };
+        /** TaskContact */
+        TaskContact: {
+            /** Email */
+            email: string;
+            /** Name */
+            name?: string | null;
+        };
         /** TaskHistoryItem */
         TaskHistoryItem: {
             /** End Code */
@@ -58786,6 +58972,27 @@ export interface components {
             subject_id: string;
             /** Topic Id */
             topic_id: string;
+        };
+        /** TaskQuestion */
+        TaskQuestion: {
+            /** Answer */
+            answer?: string | null;
+            /** Asked At */
+            asked_at: string;
+            /** Asked Of */
+            asked_of?: string | null;
+            /** Expires At */
+            expires_at: string;
+            /** Note */
+            note?: string | null;
+            /** Question */
+            question: string;
+            /** Question Id */
+            question_id: string;
+            /** State */
+            state: string;
+            /** Tried */
+            tried: string;
         };
         /** TelegramStatusResponse */
         TelegramStatusResponse: {
@@ -113631,6 +113838,57 @@ export interface operations {
             };
         };
     };
+    answer_agent_question_api_v1_agent_questions__question_id__answer_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                question_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AnswerBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AnswerOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     list_agent_run_attention_api_v1_agent_runs_attention_get: {
         parameters: {
             query?: {
@@ -113851,6 +114109,55 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["TaskListOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    ask_agent_contact_api_v1_agent_tasks_ask_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AskBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AskOut"];
                 };
             };
             /** @description Not authenticated */
@@ -114760,6 +115067,151 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["ActionToolsResponse"];
                 };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_agent_contacts_api_v1_agents__agent_id__contacts_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                agent_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContactListOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    add_agent_contact_api_v1_agents__agent_id__contacts__email__put: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                agent_id: string;
+                email: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ContactBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContactAddedOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    remove_agent_contact_api_v1_agents__agent_id__contacts__email__delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                agent_id: string;
+                email: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Not authenticated */
             401: {

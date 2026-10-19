@@ -3013,6 +3013,21 @@ summary.cloud-chat-tool-head::-webkit-details-marker { display: none; }
   overflow-wrap: anywhere;
 }
 .chat-standing .cloud-chat-note-error { margin: 0; }
+.cloud-chat-note.chat-question {
+  max-width: 80%;
+  box-sizing: border-box;
+  margin: var(--space-1) 0 var(--space-2) calc(32px + var(--space-3));
+}
+.chat-question .cloud-chat-note-outcome {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.chat-question .cloud-chat-note-input {
+  width: 100%;
+  margin-top: var(--space-2);
+  box-sizing: border-box;
+}
+.chat-question .cloud-chat-note-error { margin: var(--space-2) 0 0; }
 .cloud-chat-note.chat-standing.is-editing {
   width: 32rem;
   align-items: flex-start;

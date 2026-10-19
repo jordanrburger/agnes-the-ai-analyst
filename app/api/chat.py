@@ -3283,6 +3283,39 @@ def _standing_instruction_events(rows: list[Any]) -> dict[str, list[dict]]:
         return {}
 
 
+def _agent_question_cards(rows: list[Any], user: dict) -> dict[str, dict]:
+    from src.agent_tasks.questions import CARD_KEY
+    from src.repositories import agent_questions_repo, use_pg
+    from src.repositories.agent_conversations_pg import AGENT_POST_KEY_PREFIX
+
+    if not use_pg():
+        return {}
+    prefix = f"{AGENT_POST_KEY_PREFIX}{CARD_KEY}:"
+    ids = [
+        m.id
+        for m in rows
+        if getattr(m, "role", None) == "assistant" and str(getattr(m, "client_msg_id", None) or "").startswith(prefix)
+    ]
+    if not ids:
+        return {}
+    try:
+        found = agent_questions_repo().for_messages(ids, addressee_user_id=str(user["id"]))
+    except Exception:
+        logger.warning("agent question cards could not be read", exc_info=True)
+        return {}
+    return {
+        message_id: {
+            "question_id": q["id"],
+            "state": q["state"],
+            "paused": bool(q["paused"]),
+            "expires_at": q["expires_at"],
+            "answered": q["answered_at"] is not None,
+            "answered_late": q["late_answer_at"] is not None,
+        }
+        for message_id, q in found.items()
+    }
+
+
 def _message_rows(
     rows: list[Any],
     user: dict,
@@ -3334,6 +3367,7 @@ def _message_rows(
     prior_uses: list[Any] = list(seed_artifact_uses or [])
     user_text: str | None = None
     instruction_events = _standing_instruction_events(rows)
+    question_cards = _agent_question_cards(rows, user)
     for m in rows:
         out.append(
             _message_row(
@@ -3351,6 +3385,8 @@ def _message_rows(
         )
         if m.role == "user" and m.id in instruction_events:
             out[-1]["standing_instruction_events"] = instruction_events[m.id]
+        if m.id in question_cards:
+            out[-1]["agent_question"] = question_cards[m.id]
         extend_tool_history(m, prior_tool_calls, prior_tool_results)
         if m.role == "user":
             user_text = m.content

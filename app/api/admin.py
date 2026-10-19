@@ -4166,6 +4166,27 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "default": 30,
             "hint": "Minutes to wait before a task whose run failed with a confirmed outcome starts again. Read on every call.",
         },
+        "question_reminder_working_days": {
+            "kind": "int",
+            "default": 1,
+            "hint": (
+                "Working days (Monday to Friday in the addressee's time zone, no holidays) after which a person "
+                "who has not answered an agent's question gets one reminder. Read on every call."
+            ),
+        },
+        "question_expiry_working_days": {
+            "kind": "int",
+            "default": 3,
+            "hint": (
+                "Working days after which an unanswered agent question expires: the agent's owner is told and the "
+                "task continues without the answer. Read on every call."
+            ),
+        },
+        "max_questions_per_task": {
+            "kind": "int",
+            "default": 3,
+            "hint": "Most questions an agent may ask about one task. Read on every call.",
+        },
     },
     "chat_channels": {
         "max_members": {

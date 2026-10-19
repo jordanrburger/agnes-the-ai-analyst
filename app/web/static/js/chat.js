@@ -4921,6 +4921,141 @@ function _pushStandingEvents(nodes, rawEvents, messageId) {
   nodes.push(box);
 }
 
+const _QUESTION_FAILURES = {
+  answer_required: "Write your answer first.",
+  answer_too_long: "That answer is too long. Shorten it.",
+  question_not_found: "That question is no longer available.",
+};
+
+function _pushQuestionCard(nodes, raw) {
+  if (!raw || typeof raw.question_id !== "string") return;
+  const box = document.createElement("div");
+  box.className = "cloud-chat-note chat-question";
+  box.dataset.questionId = raw.question_id;
+  const q = {
+    id: raw.question_id,
+    state: String(raw.state || "open"),
+    paused: raw.paused === true,
+    answeredLate: raw.answered_late === true,
+    writing: false,
+    busy: false,
+    draft: "",
+    error: "",
+  };
+  _renderQuestionCard(box, q);
+  nodes.push(box);
+}
+
+function _questionStatusText(q) {
+  if (q.state === "open") {
+    return q.paused
+      ? "Waiting for your answer. The agent is paused, so the time you have is on hold."
+      : "Waiting for your answer. It is shared with the owner of this agent.";
+  }
+  if (q.state === "answered") return "You answered. Your answer was shared with the owner of this agent.";
+  if (q.state === "expired" && q.answeredLate) {
+    return "This question expired. Your late answer was shared with the owner; the task was not reopened.";
+  }
+  if (q.state === "expired") {
+    return "This question expired. You can still answer: the owner will see it, but the task is not reopened.";
+  }
+  return "This question was withdrawn.";
+}
+
+function _renderQuestionCard(el, q) {
+  el.classList.toggle("is-busy", q.busy);
+  const main = document.createElement("div");
+  main.className = "cloud-chat-note-main";
+  const line = document.createElement("p");
+  line.className = "cloud-chat-note-outcome";
+  line.textContent = _questionStatusText(q);
+  main.appendChild(line);
+  const canAnswer = q.state === "open" || (q.state === "expired" && !q.answeredLate);
+  if (canAnswer && q.writing) {
+    const input = document.createElement("textarea");
+    input.className = "cloud-chat-note-input";
+    input.rows = 4;
+    input.maxLength = 4000;
+    input.setAttribute("aria-label", "Your answer");
+    input.value = q.draft;
+    input.disabled = q.busy;
+    input.addEventListener("input", () => {
+      q.draft = input.value;
+    });
+    main.appendChild(input);
+  }
+  const actions = document.createElement("div");
+  actions.className = "cloud-chat-note-actions";
+  if (canAnswer && q.writing) {
+    const send = document.createElement("button");
+    send.type = "button";
+    send.className = "cloud-chat-note-save";
+    send.textContent = "Send answer";
+    send.disabled = q.busy;
+    send.addEventListener("click", () => _questionSubmit(el, q));
+    actions.appendChild(send);
+    actions.appendChild(
+      _standingLink(
+        "Cancel",
+        () => {
+          q.writing = false;
+          q.error = "";
+          _renderQuestionCard(el, q);
+        },
+        q.busy,
+      ),
+    );
+  } else if (canAnswer) {
+    actions.appendChild(
+      _standingLink(
+        "Answer",
+        () => {
+          q.writing = true;
+          _renderQuestionCard(el, q);
+          const field = el.querySelector("textarea");
+          if (field) field.focus();
+        },
+        q.busy,
+      ),
+    );
+  }
+  if (actions.children.length) main.appendChild(actions);
+  const error = document.createElement("p");
+  error.className = "cloud-chat-note-error";
+  error.setAttribute("role", "status");
+  error.textContent = q.error;
+  error.hidden = !q.error;
+  main.appendChild(error);
+  el.replaceChildren(iconEl("notebook", "cloud-chat-note-icon"), main);
+}
+
+async function _questionSubmit(el, q) {
+  const text = q.draft.trim();
+  if (!text) {
+    q.error = _QUESTION_FAILURES.answer_required;
+    _renderQuestionCard(el, q);
+    return;
+  }
+  q.busy = true;
+  q.error = "";
+  _renderQuestionCard(el, q);
+  try {
+    const result = await api(`/api/v1/agent-questions/${encodeURIComponent(q.id)}/answer`, {
+      method: "POST",
+      body: JSON.stringify({ text }),
+    });
+    q.writing = false;
+    if (result.status === "accepted") q.state = "answered";
+    else if (result.status === "late") q.answeredLate = true;
+    else if (result.reason === "question_cancelled") q.state = "cancelled";
+    else q.state = "answered";
+  } catch (err) {
+    q.error = _QUESTION_FAILURES[err && err.code] || "Something went wrong. Try again.";
+  }
+  q.busy = false;
+  _renderQuestionCard(el, q);
+}
+
 function _buildStandingEvent(ev) {
   const el = document.createElement("div");
   el.className = "cloud-chat-note is-collapsed chat-standing";
@@ -11637,6 +11772,7 @@ function renderMessage(m) {
   const idCarrier = primary || nodes[0] || null;
   if (m.id && idCarrier && idCarrier.dataset) idCarrier.dataset.messageId = String(m.id);
   if (m.role === "user") _pushStandingEvents(nodes, m.standing_instruction_events, m.id);
+  if (m.role === "assistant") _pushQuestionCard(nodes, m.agent_question);
   for (const node of _groupConsecutiveToolCards(nodes)) $("chat-messages").appendChild(node);
   _renderReloadedUserNotes(tailBubble, reloadedNotes);
   if (m.role === "assistant") _markLatestAssistant(tailArticle);
