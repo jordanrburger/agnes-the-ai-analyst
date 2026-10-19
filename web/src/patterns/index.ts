@@ -278,6 +278,7 @@ export {
   type ResourceState,
 } from './ResourceChip'
 export { ResultDialog, type ResultDialogProps } from './ResultDialog'
+export { ResultTable, resultCellText, type ResultCell, type ResultTableProps } from './ResultTable'
 export {
   ListRow,
   type ListRowButtonProps,
