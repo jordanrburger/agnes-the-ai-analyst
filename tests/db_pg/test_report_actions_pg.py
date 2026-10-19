@@ -7,7 +7,7 @@ from types import SimpleNamespace
 import pytest
 import sqlalchemy as sa
 
-from src.artifacts import action_runs, actions
+from src.artifacts import action_inputs, action_runs, actions
 from src.artifacts.errors import ArtifactError
 from tests.db_pg.test_artifacts_data_reader_pg import OWNER, READER, SERVICE, stack  # noqa: F401
 
@@ -157,6 +157,14 @@ def test_a_literal_brace_and_a_placeholder_render_without_evaluating_the_data():
     assert rendered == "{a} {y}"
 
 
+def test_an_input_renders_as_plain_text_in_the_task():
+    render = action_inputs.render_text
+    assert render(["value"], [[33750419.8849]], 1, False) == "33750419.88"
+    assert render(["n", "ok"], [[3.0, True]], 1, False) == "n: 3, ok: true"
+    assert render(["m", "v"], [["a", 1.5], ["b", 2]], 5, True) == "m=a v=1.5; m=b v=2 (first 2 of 5 rows)"
+    assert render(["v"], [], 0, False) == "no rows"
+
+
 def test_publishing_seals_actions_inherits_them_and_refuses_a_query_that_is_gone(actions_env):
     env = actions_env
     version = _publish(env)
@@ -210,7 +218,7 @@ def test_prepare_confirm_start_status_runs_once_and_returns_the_same_run_on_a_se
     prepared = _prepared(env)
     run = prepared["run"]
     assert prepared["state"] == "prepared"
-    assert '"rows":[[1]]' in run["task"] and "{braces}" in run["task"]
+    assert "Open an issue about this: 1." in run["task"] and "{braces}" in run["task"]
 
     first = action_runs.confirm(env["artifact"], _reader(), run["id"], run["payload_hash"])
     second = action_runs.confirm(env["artifact"], _reader(), run["id"], run["payload_hash"])

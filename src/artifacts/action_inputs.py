@@ -71,6 +71,31 @@ def _dump(value: Any) -> str:
     return json.dumps(value, ensure_ascii=False, separators=(",", ":"), default=str)
 
 
+def _plain(value: Any) -> str:
+    if value is None:
+        return "null"
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, float):
+        text = f"{value:.2f}".rstrip("0").rstrip(".")
+        return "0" if text in ("-0", "") else text
+    return str(value)
+
+
+def render_text(columns: list[str], rows: list[list[Any]], row_count: int, truncated: bool) -> str:
+    if not rows:
+        return "no rows"
+    if len(rows) == 1 and len(columns) == 1:
+        body = _plain(rows[0][0])
+    elif len(rows) == 1:
+        body = ", ".join(f"{c}: {_plain(v)}" for c, v in zip(columns, rows[0], strict=False))
+    else:
+        body = "; ".join(" ".join(f"{c}={_plain(v)}" for c, v in zip(columns, row, strict=False)) for row in rows)
+    if truncated:
+        body += f" (first {len(rows)} of {max(row_count, len(rows))} rows)"
+    return body
+
+
 def _freeze(alias: str, query: str, found: dict[str, Any], piece: str) -> ResolvedInput:
     columns = _column_names(found.get("columns"))
     rows = [list(row) for row in found.get("rows") or []]
@@ -103,14 +128,7 @@ def _freeze(alias: str, query: str, found: dict[str, Any], piece: str) -> Resolv
         context_piece=piece,
         verification=_compact_verification(found.get("verification")),
     )
-    resolved.serialized = _dump(
-        {
-            **head,
-            "rows": kept,
-            "shown_rows": len(kept),
-            "truncated": truncated,
-        }
-    )
+    resolved.serialized = render_text(columns, kept, row_count, truncated)
     return resolved
 
 
