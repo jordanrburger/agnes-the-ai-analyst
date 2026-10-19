@@ -6,7 +6,12 @@
   tool check (each tool, its reason and its remedy) is now part of the builder's
   session context and of the one-shot turn, with the rule that those reasons
   come from grants and connection settings and are repeated, not worked around.
-- **Pasting a screenshot into the agent builder no longer advises pasting it
-  into the message.** The refusal for an image says the builder cannot read one
-  yet and already sees the panel and the tool check, so the owner can describe
-  what they see in words.
+
+### Added
+- **A screenshot can be pasted or dropped into the agent builder.** When the
+  builder runs as a chat, a PNG, JPEG, GIF or WebP up to 640 KB is uploaded
+  into the builder's conversation the way the chat page does it and the
+  assistant opens it before answering, so an owner can show it the panel or an
+  error instead of describing it. Without the chat engine the builder says a
+  screenshot cannot be read there, instead of advising to paste it into the
+  message.

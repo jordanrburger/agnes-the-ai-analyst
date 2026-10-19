@@ -3318,6 +3318,10 @@
      from — worse than a clear no. */
   var BINARY_EXT_RE = /\.(pdf|docx?|pptx?|xlsx?|key|pages|numbers|rtf|odt|zip|png|jpe?g|gif|webp|heic)$/i;
   var MAX_CHAT_FILE_BYTES = 512 * 1024;
+  var IMAGE_EXT_RE = /\.(png|jpe?g|gif|webp|svg)$/i;
+  var IMAGE_ACCEPT = '.png,.jpg,.jpeg,.gif,.webp,image/png,image/jpeg,image/gif,image/webp';
+  var IMAGE_MIME_EXT = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/gif': 'gif', 'image/webp': 'webp', 'image/svg+xml': 'svg' };
+  var MAX_CHAT_IMAGE_BYTES = 640 * 1024;
   /* Mirrors MAX_ATTACHMENT_CHARS in app/api/builder_core.py, so the page can
      SAY it sent "the first 20,000 of 84,000 characters". */
   var MAX_ATTACH_CHARS = 20000;
@@ -3942,9 +3946,9 @@
      change shape with an instance setting nobody can see. */
   function createAttach() {
     return {
-      label: 'Attach a file to the conversation',
+      label: engineTransport ? 'Attach a file or a screenshot to the conversation' : 'Attach a file to the conversation',
       file: convFile ? { name: convFile.name, meta: attachMeta(convFile),
-        note: 'Read as notes to build from.' } : null,
+        note: convFile.image ? 'Opened by the assistant as a picture.' : 'Read as notes to build from.' } : null,
     };
   }
 
@@ -5521,9 +5525,13 @@
     }
     var file = convFile;
     if (!text && !file) return false;
+    if (file && file.image && !engineTransport) {
+      toast('The assistant is not running as a chat any more, so a screenshot cannot be sent \u2014 remove it and say in words what it shows.', 'error', 9000);
+      return false;
+    }
     convFile = null;
     turnSeq++;
-    turnFile = file ? file.name : null;
+    turnFile = file && !file.image ? file.name : null;
     turnOrigin = deepCopy(agentPayload(current()));
     convTurnNote = null;
     convKept = [];   // the last turn's "Left X as you had it" is not this turn's
@@ -5565,6 +5573,58 @@
   function attachTranscriptLine(f) {
     return '[Attached ' + f.name + ' · ' + attachMeta(f) + ']';
   }
+  function isImageFile(file) {
+    return /^image\//.test(file.type || '') || IMAGE_EXT_RE.test(file.name || '');
+  }
+  function imageUploadName(file) {
+    var name = String(file.name || ''), dot = name.lastIndexOf('.');
+    var ext = dot > 0 ? name.slice(dot + 1).toLowerCase() : '';
+    if (!/^[a-z0-9]{1,8}$/.test(ext)) ext = IMAGE_MIME_EXT[String(file.type || '').toLowerCase()] || 'png';
+    var stem = (dot > 0 ? name.slice(0, dot) : name).replace(/[^A-Za-z0-9._-]+/g, '_').replace(/_+/g, '_')
+      .replace(/^[^A-Za-z0-9]+/, '').slice(0, 60);
+    if (!stem || stem.toLowerCase() === 'image') stem = 'screenshot';
+    return stem + '-' + Date.now().toString(36) + '.' + ext;
+  }
+  function takeImage(file) {
+    if (!engineTransport) {
+      toast('A screenshot needs the assistant to run as a chat, which is not available here right now \u2014 ' +
+            'say in words what you see, or paste the text itself.', 'error', 9000);
+      return;
+    }
+    if (file.size > MAX_CHAT_IMAGE_BYTES) {
+      toast('That image is ' + fmtSize(file.size) + ', over the ' + fmtSize(MAX_CHAT_IMAGE_BYTES) +
+            ' a conversation turn can carry. Crop it to the part that matters.', 'error', 9000);
+      return;
+    }
+    convFile = { name: imageUploadName(file), image: file, size: file.size };
+    renderConvPane();
+    var box = builderView.querySelector('[data-ag-comp="create"]');
+    if (box) box.focus();
+  }
+  function uploadImage(file) {
+    return builderEngine.connect().then(function () {
+      var session = builderEngine.state.session;
+      if (!session || !session.id) throw new Error('The conversation could not be opened for the image.');
+      var fd = new FormData();
+      fd.append('file', file.image, file.name);
+      fd.append('kind', 'image');
+      fd.append('chat_id', session.id);
+      return fetch('/api/chat/uploads', { method: 'POST', body: fd, credentials: 'same-origin' });
+    }).then(function (r) {
+      if (r.ok) return r.json();
+      return r.json().catch(function () { return {}; }).then(function (b) {
+        var d = b && b.detail;
+        throw new Error(typeof d === 'string' ? d : (r.status === 413 ? 'The image is too large to attach.' : 'The image could not be uploaded (HTTP ' + r.status + ').'));
+      });
+    });
+  }
+  function imageBlock(path) {
+    return '\n\n[Attached image: ' + path + ' \u2014 open it with the Read tool before answering.]' +
+      ATTACHED_MARK + ' \u2014 a picture from the owner, usually of the configuration panel beside this ' +
+      'conversation, its tool check, or an error. Open it with Read before you answer, say what it shows, ' +
+      'and answer about that. A tool it shows as not available has its reason and remedy in the session ' +
+      'context; repeat those rather than changing the configuration.)';
+  }
   function visibleText(text, file) {
     return file ? [text, attachTranscriptLine(file)].filter(Boolean).join('\n\n') : text;
   }
@@ -5578,6 +5638,7 @@
      rather than leaving the owner to find out from an answer that only
      covers the first third of their notes. */
   function attachMeta(f) {
+    if (f.image) return fmtSize(f.size);
     var words = f.text.split(/\s+/).filter(Boolean).length;
     if (!f.truncated) return words.toLocaleString() + (words === 1 ? ' word' : ' words');
     return 'first ' + MAX_ATTACH_CHARS.toLocaleString() + ' of ' + f.totalChars.toLocaleString() + ' characters';
@@ -5648,18 +5709,15 @@
       toast('No AI is configured here, so nothing can read that file. Fill the configuration on the right by hand.', 'error', 8000);
       return;
     }
+    if (isImageFile(file) && !/\.heic$/i.test(file.name)) { takeImage(file); return; }
     if (BINARY_EXT_RE.test(file.name) || (!CHAT_FILE_EXT_RE.test(file.name) && !/^text\//.test(file.type || ''))) {
       /* The likeliest refusal — a brief kept as a PDF or a Word document —
          gets named, with the export that works. */
-      var isImage = /^image\//.test(file.type || '') || /\.(png|jpe?g|gif|webp|heic)$/i.test(file.name);
       toast(/\.(pdf|docx?|pages|rtf|odt)$/i.test(file.name)
         ? file.name + ' can\u2019t be read here yet \u2014 the builder reads text files. Export it as ' +
           'Markdown or plain text, or paste the part that matters into the message.'
-        : isImage
-        ? 'The builder can\u2019t read a screenshot or image yet. It already sees the configuration and ' +
-          'the tool check on the right \u2014 say in words what you see, or paste the text itself.'
-        : 'The builder reads ' + CHAT_FILE_KINDS + ' files. ' + file.name +
-          ' is not one of those \u2014 copy the part that matters into a .md file, or paste it into the message.',
+        : 'The builder reads ' + CHAT_FILE_KINDS + ' files' + (engineTransport ? ' and screenshots' : '') + '. ' +
+          file.name + ' is not one of those \u2014 copy the part that matters into a .md file, or paste it into the message.',
         'error', 10000);
       return;
     }
@@ -5808,7 +5866,14 @@
     turnSent = deepCopy(agentPayload(a));
     if (!lastSentCfg) lastSentCfg = deepCopy(turnSent);
     renderConvPane();
-    builderEngine.send(shown + (file ? attachedBlock(file) : '') + note + directive).catch(function (err) {
+    var body = file && file.image
+      ? uploadImage(file).then(function (up) {
+          if (current() !== a) throw Object.assign(new Error('cancelled'), { kind: 'cancelled' });
+          if (up.delivery_warning) toast(up.delivery_warning, 'info', 9000);
+          return shown + imageBlock(up.workspace_path || ('uploads/' + file.name)) + note + directive;
+        })
+      : Promise.resolve(shown + (file ? attachedBlock(file) : '') + note + directive);
+    body.then(function (text) { return builderEngine.send(text); }).catch(function (err) {
       /* The owner moved to another agent while this send was still
          connecting: the service cancelled it, and the pane state now belongs
          to the new agent — nothing here is ours to change. */
@@ -5818,6 +5883,12 @@
       if (shouldFallBack(err)) {
         console.warn('agents: builder session unavailable, answering without the engine', err);
         engineTransport = false; fallbackShown = true;
+        if (file && file.image) {
+          toast('The assistant cannot run as a chat here, so the screenshot was not sent \u2014 say in words what it shows.', 'error', 9000);
+          if (text) handBack('create', text);
+          renderConvPane();
+          return;
+        }
         return sendOneShotTurn(text, file);
       }
       /* Hand the message back, as the one-shot path does on a failure —
@@ -6171,7 +6242,7 @@
     if (t.hasAttribute('data-ag-restart')) { restartPreview(); return; }
     if (t.hasAttribute('data-ag-attach')) {
       var ci = document.getElementById('ag-chat-file-input');
-      if (ci) { ci.setAttribute('accept', CHAT_FILE_ACCEPT); ci.value = ''; ci.click(); }
+      if (ci) { ci.setAttribute('accept', engineTransport ? CHAT_FILE_ACCEPT + ',' + IMAGE_ACCEPT : CHAT_FILE_ACCEPT); ci.value = ''; ci.click(); }
       return;
     }
     if (t.hasAttribute('data-ag-offer')) {
