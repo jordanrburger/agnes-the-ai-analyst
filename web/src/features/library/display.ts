@@ -53,6 +53,7 @@ export const SECTION_HINTS: Record<string, string> = {
 export const KIND_ORDER = [
   'data_package',
   'recipe',
+  'data_app_table',
   'files',
   'memory_domain',
   'skill',

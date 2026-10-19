@@ -27,7 +27,7 @@ jobs:
   package:
     name: Universal macOS app
     runs-on: macos-15
-    timeout-minutes: 30
+    timeout-minutes: 45
     outputs:
       available: ${{ steps.probe.outputs.available }}
     steps:
@@ -46,6 +46,18 @@ jobs:
             echo "available=false" >> "$GITHUB_OUTPUT"
             echo "::notice::clients/macos/scripts/package-app.sh is not in $SOURCE_SHA; this ref predates the macOS app download, so its image carries no app"
           fi
+
+      - name: Install uv
+        if: steps.probe.outputs.available == 'true'
+        uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7 # v10.2.0
+
+      - name: Make sure x86_64 code can run, for the bundled CLI smoke test
+        if: steps.probe.outputs.available == 'true'
+        run: |
+          if ! arch -x86_64 /usr/bin/true 2>/dev/null; then
+            sudo softwareupdate --install-rosetta --agree-to-license
+          fi
+          arch -x86_64 /usr/bin/true
 
       - name: Build, verify and package the app
         if: steps.probe.outputs.available == 'true'
@@ -72,4 +84,5 @@ jobs:
           name: macos-app
           path: ${{ runner.temp }}/desktop-dist/
           if-no-files-found: error
+          compression-level: 0
           retention-days: 7

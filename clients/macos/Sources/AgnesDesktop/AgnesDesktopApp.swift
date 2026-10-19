@@ -54,10 +54,17 @@ struct AgnesDesktopApp: App {
   @NSApplicationDelegateAdaptor(AgnesApplicationDelegate.self) private var appDelegate
   @StateObject private var model = AppModel()
   @StateObject private var chat = ChatModel()
-  @StateObject private var account = AccountModel()
+  @StateObject private var account: AccountModel
+  @StateObject private var connect: ConnectLinkModel
   @StateObject private var workspace = WorkspaceModels()
   @Environment(\.openSettings) private var openSettings
   @Environment(\.openWindow) private var openWindow
+
+  init() {
+    let account = AccountModel()
+    _account = StateObject(wrappedValue: account)
+    _connect = StateObject(wrappedValue: ConnectLinkModel(account: account))
+  }
 
   var body: some Scene {
     // One `Window`, not a `WindowGroup`: a second window would mean a second
@@ -67,6 +74,22 @@ struct AgnesDesktopApp: App {
         .frame(minWidth: AgnesWindowMetrics.minWidth, minHeight: AgnesWindowMetrics.minHeight)
         .onChange(of: model.appearance, initial: true) { _, appearance in
           NSApp.appearance = Self.nsAppearance(for: appearance)
+        }
+        .onOpenURL { url in
+          NSApp.activate(ignoringOtherApps: true)
+          Task {
+            if model.executableURL == nil { await model.bootstrap() }
+            await connect.receive(url, executable: model.executableURL)
+          }
+        }
+        .sheet(
+          isPresented: Binding(
+            get: { connect.proposal != nil },
+            set: { if !$0 { connect.cancel() } })
+        ) {
+          if let proposal = connect.proposal {
+            ConnectLinkSheet(connect: connect, proposal: proposal, executable: model.executableURL)
+          }
         }
         .onAppear {
           // `onAppear` is not one-shot (SwiftUI may fire it again, e.g. on
