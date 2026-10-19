@@ -72,6 +72,8 @@ MigrationTask = GenericCopyTask
 # (the inspector would need a live connection), so we maintain an explicit
 # map for tables whose PK is NOT a single column named "id".
 _PK_COLUMNS: dict[str, list[str]] = {
+    "product_events": ["event_id"],
+    "mcp_client_names": ["credential_key"],
     "admin_queue_notification_state": ["queue_key"],
     "personal_agents": ["user_id"],
     "agent_notify_outbox": ["key"],
@@ -255,6 +257,7 @@ _PK_COLUMNS: dict[str, list[str]] = {
     "memory_item_usage": ["source", "thread_id", "item_id", "revision", "kind"],
     "company_decision_usage": ["source", "thread_id", "decision_id", "kind", "user_id"],
     "decision_request_votes": ["request_id", "user_id"],
+    "rolling_notification_counts": ["user_id", "event_key"],
     "memory_check_attempts": ["session_id"],
     "memory_open_questions": ["question_key"],
     "agent_job_bindings": ["job_id"],

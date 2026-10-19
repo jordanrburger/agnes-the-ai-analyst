@@ -787,6 +787,18 @@ _Avoid_: Resolved notification, dismissed notification, closed notification
 The Notification each admin gets for one item waiting in an admin queue, such as a blocked store submission or an open issue report; an admin queue is one of the decisions waiting on the admin overview. It opens that one item, counts once on the bell, and becomes a Handled notification for every admin as soon as any admin handles the item, saying how it ended. It comes back as unread if the item re-enters the queue. Items already waiting when a queue first switched to this behaviour are not announced one by one but summarised in a single backlog Notification per queue, which shrinks as the backlog is worked through and is Handled once none remain.
 _Avoid_: Admin alert, digest, admin task, queue notification
 
+**Push notification**:
+A short message Agnes sends to a person's registered iPhone when an answer is ready or an approval or question is waiting for them. It names the agent and one fixed line, never quotes the content, and is not sent while the person has that chat open on a screen that can answer it. It is not a Notification: nothing is kept in the Inbox.
+_Avoid_: Alert, push alert, push message
+
+**Push device**:
+An iPhone registered to receive its owner's Push notifications. It is tied to the personal access token that registered it, so revoking that token ends it, and registering a phone that already belongs to another account moves it to the new account.
+_Avoid_: Registration, device token (alone), endpoint
+
+**Metric owner notification**:
+The one Notification a Metric Owner has per metric they own while something about it waits on them: proposed corrections to decide and reports of a wrong answer to resolve. It says how many, counts that many on the bell, comes back as unread only when the number grows, and becomes a Handled notification once nothing is left or the person no longer owns the metric.
+_Avoid_: Owner alert, metric digest
+
 ## Access
 
 Who may reach what in Agnes, and where the groups that decide it come from.
@@ -836,7 +848,7 @@ A metric whose owner or an admin has signed off on its exact calculation: the ta
 _Avoid_: Certified metric, verified metric, blessed metric
 
 **Metric Owner**:
-The one person accountable for a metric's definition, assigned by an admin. A metric without an owner cannot be approved. An admin who approves in the owner's place is recorded as an override.
+The one person accountable for a metric's definition, assigned by an admin. A metric without an owner cannot be approved. An admin who approves in the owner's place is recorded as an override. While metric governance is on, proposed corrections to the metric that apply organisation-wide and reports that it gave a wrong answer go to its owner instead of the admins: the owner decides the corrections, seeing a summary of their evidence rather than the conversations behind it, and resolves the reports.
 _Avoid_: Steward, maintainer
 
 **Approval Contract**:
@@ -1039,6 +1051,30 @@ _Avoid_: Spend, bill, charge
 The cost of usage on a model Agnes has no price for. It is shown as unknown, never as zero, and a total that includes it is marked incomplete (`cost_complete: false`).
 _Avoid_: Free, zero-cost, unpriced estimate
 
+## Usage Reporting
+
+What an instance reports about how it is used, when its operator turns reporting on.
+
+**Product Event**:
+One thing a person or an agent did in Agnes, kept as metadata: what, when, by whom (a hashed id and an e-mail domain), through which client, on what object, how long it took and whether it succeeded. Never the content of a message, document, comment or query.
+_Avoid_: telemetry (that is how coding-agent sessions arrive), usage event (the session telemetry table), analytics event, beacon, tracking
+
+**Active Person**:
+A person who, in one ISO week, got at least one answer in chat, created or edited an artifact, had an agent run they started finish without error, worked with Agnes in a coding agent on their own computer, or called an Agnes MCP tool themselves. A schedule, a script, a service account or an agent acting on its own never makes anyone active.
+_Avoid_: active user, DAU/WAU (as a definition), engaged user
+
+**Instance (as reported)**:
+The name an instance gives itself in every product event (`product_events.instance_slug`): the fleet slug, or the public host name when none is set. One instance belongs to one CRM account unless a domain map says otherwise.
+_Avoid_: deployment, environment, tenant
+
+**Usage Receiver**:
+The HTTPS destination an operator configures for product events, such as a Keboola Stream source. The instance sends nothing to it until reporting is turned on.
+_Avoid_: collector (that is the OTLP endpoint), sink (the outbox's own word)
+
+**MCP Client Name**:
+The name and version an MCP client declares in its `initialize` request, kept per credential so the tool calls that follow can say which client made them; the HTTP User-Agent stands in when a client declares none.
+_Avoid_: client identity (that is a coding-agent client's account id in session telemetry), user agent (one source of it, not the term)
+
 ## CLI
 
 The `agnes` command-line tool an analyst runs on their own computer.
@@ -1050,6 +1086,10 @@ _Avoid_: Context, connection, account, configuration, instance (as the name of t
 **macOS app**:
 The native Agnes app for a Mac. It works through the `agnes` command-line tool and keeps no sign-in of its own; the Apple Silicon and Intel downloads carry their own copy of that tool, so nothing else needs installing. Each instance hands out the build that ships with its own release, behind the `desktop_app_download` switch.
 _Avoid_: Desktop client, Mac client, Agnes Desktop (as the user-facing name), installer
+
+**iPhone app**:
+The native Agnes app for an iPhone: chat with your agents. It signs in through the same browser approval as the `agnes` command-line tool and holds its own personal access token, which it can revoke itself.
+_Avoid_: iOS client, mobile client, Agnes Mobile (as the user-facing name)
 
 **Light version** (of the macOS app):
 The macOS app download without its own copy of the `agnes` command-line tool, for a Mac where that tool is already installed; it uses the installed one. One download for Apple Silicon and Intel.

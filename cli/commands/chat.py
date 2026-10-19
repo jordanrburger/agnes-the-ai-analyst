@@ -2519,10 +2519,16 @@ def chat_conversations(
 @chat_app.command("conversation-runs")
 def chat_conversation_runs(
     agent: str = typer.Argument(..., help="Agent slug or id (not the default agent)"),
-    session: str = typer.Option(..., "--session", help="Conversation id (see `agnes chat conversations`)"),
+    session: str | None = typer.Option(
+        None,
+        "--session",
+        help="Conversation id (see `agnes chat conversations`). Leave out before your first conversation "
+        "with the agent to see the runs it will start with",
+    ),
     as_json: bool = typer.Option(False, "--json"),
 ) -> None:
     """The scheduled and Run now results that landed in one conversation with an agent."""
+    params = {"session_id": session} if session else {}
 
     def summary(body: dict) -> str:
         lines = [
@@ -2530,11 +2536,11 @@ def chat_conversation_runs(
             f"{r.get('headline') or ''}"
             for r in body.get("items") or []
         ]
-        return "\n".join(lines) or "No runs in this conversation."
+        return "\n".join(lines) or ("No runs in this conversation." if session else "No runs yet.")
 
     _mutate(
         as_json,
-        lambda: api_get_json(f"/api/chat/agents/{encode_segment(agent)}/runs", session_id=session),
+        lambda: api_get_json(f"/api/chat/agents/{encode_segment(agent)}/runs", **params),
         summary,
     )
 

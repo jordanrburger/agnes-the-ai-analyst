@@ -277,7 +277,9 @@ SWITCHES: tuple[Switch, ...] = (
         description=(
             "Session analysis proposes notes to each person from what they said about themselves, their work "
             "and the people they work with, in conversations they typed themselves (web chat and Slack direct "
-            "messages); each note waits for the person on their notes page until they save or dismiss it. "
+            "messages). Under the person's Save automatically setting a note is saved when a model check of "
+            "the note alone finds a fact about them, not an instruction and not a sensitive topic; any other "
+            "note, and every note under Ask before saving, waits on their notes page. "
             "Requires corporate memory, session "
             "analysis and chat user memory to be on, and a Postgres-backed instance. Off: no personal note is "
             "proposed; notes already saved stay."
@@ -1221,6 +1223,21 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="push_notifications",
+        config_keys=("push", "apns", "enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Push notifications to the Agnes iPhone app: a push notification when an answer is ready or an approval "
+            "or question is waiting. Needs the Apple team ID, the key IDs and the APNs signing keys, and an "
+            "iPhone build signed with the configured bundle ID. Postgres-only. Off by default."
+        ),
+    ),
+    Switch(
         name="graph",
         config_keys=("graph", "enabled"),
         env_var="AGNES_GRAPH_ENABLED",
@@ -1731,6 +1748,25 @@ SWITCHES: tuple[Switch, ...] = (
             "Let `agnes mcp` on Windows start the stdio MCP server before the rest of the CLI "
             "loads (the fast path macOS and Linux always use). Off until verified on Windows: "
             "the fast path skips the console UTF-8 setup the full CLI performs."
+        ),
+    ),
+    Switch(
+        name="product_events",
+        config_keys=("product_events", "enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Product events: Agnes records what people and agents do (which action, when, from which "
+            "client, how long it took, whether it worked; never a prompt, message, title, comment, query "
+            "or file name) in a table on the instance and sends it in batches to the receiver set under "
+            "`product_events.endpoint`. People appear only as hashed ids, and `product_events.include_person` "
+            "removes even those from what is sent. Off: nothing is recorded and nothing leaves the instance; "
+            "events already queued stay until the retention window ends. Postgres only; on the DuckDB "
+            "app-state backend the switch has no effect."
         ),
     ),
 )

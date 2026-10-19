@@ -86,6 +86,7 @@ from app.chat.persistence import ChatRepository
 from app.chat.profile_context import PROFILE_KV_PREFIX
 from app.chat.profiles import ARTIFACT_DISCUSS_SLUG, ChatProfile
 from app.chat.provider import SandboxCapacityError, SandboxHandle, SandboxProvider
+from app.chat.push_notify import ChatPushNotifier
 from app.chat.record_sources import attach_record_sources, declares_records
 from app.chat.replay import append_frame
 from app.chat.session_identity import content_principal
@@ -112,6 +113,8 @@ from src.artifacts import action_dispatch
 from src.audit_helpers import log_safe
 from src.llm_pricing import cost_usd
 from src.observability import otel as _otel
+from src.product_events import emit as product_events
+from src.product_events.schema import client_kind_for_surface
 from src.repositories import (
     RequiresPostgresBackend,
     agents_repo,
@@ -1233,6 +1236,9 @@ class LiveSession:
     turn_is_first: bool = False
     turn_first_token_observed: bool = False
     turn_model_start_seconds: float | None = None
+    turn_outcome: str | None = None
+    turn_last_assistant: dict | None = None
+    turn_sender_email: str | None = None
     sp_links_user: bool = True
     channel_seat: bool = False
 
@@ -1671,6 +1677,7 @@ class ChatManager:
         # the entry is dropped by the task's own done-callback, so this never
         # grows past the number of sessions harvesting right now.
         self._harvest_tasks: dict[str, asyncio.Task] = {}
+        self._push = ChatPushNotifier()
         self._harvest_rerun_turn_ids: dict[str, str | None] = {}
         # Sessions whose turn ended while their previous harvest was still
         # running: one more harvest is due once that one finishes (a set, so
@@ -1965,6 +1972,7 @@ class ChatManager:
         that an OTLP hiccup could undo.
         """
         self._start_turn_latency_clock(live)
+        live.turn_sender_email = sender_email
         user_id = None
         with contextlib.suppress(Exception):
             # Best-effort, like every other identity read on this path:
@@ -4114,6 +4122,7 @@ class ChatManager:
             live.sinks.insert(0, SinkEntry(participant_email=live.user_email, sink=ws))
         else:
             live.sinks.append(SinkEntry(participant_email=live.user_email, sink=ws))
+        await self._push.sync_presence(live)
         # Sent directly to this one sink (not _broadcast — every other sink
         # already has its own connection, no fan-out needed here), so it
         # needs its own stamp (wave-2F task 2).
@@ -4737,6 +4746,8 @@ class ChatManager:
         which has no ``request_id`` to resolve — ``_resolve_if_unattended``
         is skipped for it, same as the post-broadcast correction below.
         """
+        await self._push.sync_presence(live)
+        self._push.cards_if_recipient_absent(live, self._turn_actor_email(live, live.turn_sender_email))
         pending = list(live.pending_approvals.values()) + list(live.pending_questions.values())
         if live.pending_confirmation is not None:
             pending.append(live.pending_confirmation)
@@ -4894,6 +4905,40 @@ class ChatManager:
         current = live.last_turn_outcome
         if current is None or rank.get(outcome, 0) > rank.get(current, 0):
             live.last_turn_outcome = outcome
+        live.turn_outcome = live.last_turn_outcome
+
+    def _record_answer_ended(self, live: LiveSession, turn_id: str | None) -> None:
+        outcome = live.turn_outcome
+        last_assistant = live.turn_last_assistant or {}
+        sender_email = live.turn_sender_email
+        live.turn_outcome = None
+        live.turn_last_assistant = None
+        live.turn_sender_email = None
+        if turn_id is None or outcome is None:
+            return
+        surface = str(getattr(live.surface, "value", live.surface) or "")
+        started = live.turn_opened_at
+        duration_ms = None if started is None else int((time.perf_counter() - started) * 1000)
+        if outcome == "completed":
+            self._push.answer_completed(live, turn_id, self._turn_actor_email(live, sender_email))
+        product_events.record(
+            "chat.answer_ended",
+            actor=self._turn_actor_email(live, sender_email) or live.user_email,
+            object_id=live.chat_id,
+            ok=outcome == "completed",
+            error_type=live.turn_error_kind or (outcome if outcome != "completed" else None),
+            duration_ms=duration_ms,
+            client_kind=client_kind_for_surface(surface),
+            source_ref=("chat_turn", turn_id),
+            attrs={
+                "outcome": outcome,
+                "chat_surface": surface,
+                "turn_id": turn_id,
+                "tokens_in": last_assistant.get("tokens_in"),
+                "tokens_out": last_assistant.get("tokens_out"),
+                "model": last_assistant.get("model"),
+            },
+        )
 
     def _publish_status(self, live: LiveSession, *, outcome: str | None = None, state: str | None = None) -> None:
         """Publish ``live``'s status to its owner's channel — if it changed.
@@ -5949,6 +5994,7 @@ class ChatManager:
         # state: it outlives the turn it was raised in).
         await self._replay_pending_approvals_to(live, sink)
         live.sinks.append(SinkEntry(participant_email=participant_email, sink=sink))
+        await self._push.sync_presence(live)
         # Sent directly to this one sink (not _broadcast), so it needs its
         # own stamp (wave-2F task 2). The history-replay frames above are
         # reconstructed from persisted chat_messages, which predates seq
@@ -6982,6 +7028,8 @@ class ChatManager:
                                 await poster(frame)
                 if ftype != "confirmation_required" and not frame.get("attended"):
                     await self._resolve_if_unattended(live, frame)
+            if ftype in ("approval_request", "question_request"):
+                self._push.card_pending(live, frame, self._turn_actor_email(live, live.turn_sender_email))
             if ftype == "assistant_message":
                 interrupted_reason = frame.get("interrupted_reason")
                 if isinstance(interrupted_reason, str) and interrupted_reason:
@@ -7001,6 +7049,11 @@ class ChatManager:
                 # leaving it undrained for this turn would silently hand its
                 # real spend to whatever the user's NEXT turn hydrates.
                 self._hydrate_frame_usage(live, frame)
+                live.turn_last_assistant = {
+                    "tokens_in": frame.get("tokens_in"),
+                    "tokens_out": frame.get("tokens_out"),
+                    "model": frame.get("model"),
+                }
                 if live.turn_interrupted_notice_persisted:
                     # The `human_input_timeout` handler above already wrote
                     # this turn's durable notice row the instant the engine's
@@ -7089,6 +7142,7 @@ class ChatManager:
                 live.unpaired_approvals.clear()
                 if live.turn_in_flight:
                     self._note_turn_outcome(live, "error" if live.turn_error_kind else "completed")
+                self._record_answer_ended(live, finished_turn_id)
                 live.turn_in_flight = False
                 live.turn_interrupted_notice_persisted = False
                 # #2268: copy this turn's deliverables OUT of the sandbox
@@ -7618,6 +7672,7 @@ class ChatManager:
         # released — never raises (best-effort, see append_frame).
         if not getattr(live, "channel_seat", False):
             await append_frame(live.chat_id, frame)
+        self._push.card_resolved(live, frame)
         for entry in dead:
             if entry in live.sinks:
                 live.sinks.remove(entry)
@@ -10157,6 +10212,7 @@ class ChatManager:
                     action="chat.user_message",
                     details={"session_id": chat_id, "chars": len(text)},
                 )
+                _record_message_sent(chat_id, live.surface, sender, message_id, len(text))
                 self._emit_chat_message_event(chat_id=chat_id, surface=live.surface, sender=sender)
                 # The persisted user row's id goes onto the turn record (spec 3.2);
                 # the forwarded (produce_inbound_user_message) path threads the
@@ -10232,6 +10288,7 @@ class ChatManager:
         self._repo.remove_participant(chat_id, participant_email)  # stamps left_at
         leaving = [s for s in live.sinks if s.participant_email == participant_email]
         live.sinks = [s for s in live.sinks if s.participant_email != participant_email]
+        await self._push.sync_presence(live)
         for s in leaving:
             try:
                 await s.sink.close()
@@ -12034,6 +12091,20 @@ def emit_chat_message_event(*, chat_id: str, surface: str, sender: str) -> None:
         logger.warning("usage_events emit failed for chat.message (session %s)", chat_id)
 
 
+def _record_message_sent(chat_id: str, surface: Any, sender: str, message_id: Any, chars: int) -> None:
+    if message_id is None:
+        return
+    surface_name = str(getattr(surface, "value", surface) or "")
+    product_events.record(
+        "chat.message_sent",
+        actor=sender,
+        object_id=chat_id,
+        client_kind=client_kind_for_surface(surface_name),
+        source_ref=("chat_message", str(message_id)),
+        attrs={"chat_surface": surface_name, "chars": chars},
+    )
+
+
 def _unarchive_after_user_message(repo: ChatRepository, chat_id: str) -> None:
     """A conversation that just received a question belongs in its owner's
     history — un-archive it if something archived it out from under them.
@@ -12368,6 +12439,7 @@ async def produce_inbound_user_message(
             action="chat.user_message",
             details={"session_id": chat_id, "chars": len(text)},
         )
+        _record_message_sent(chat_id, session.surface, sender, message_id, len(text))
         emit_chat_message_event(
             chat_id=chat_id,
             surface=getattr(session.surface, "value", str(session.surface)),

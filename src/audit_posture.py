@@ -374,6 +374,10 @@ POSTURE: dict[str, str] = {
     "POST /api/me/memory/notes": "agent.memory.write",
     "DELETE /api/me/memory/notes/{memory_id}": "agent.memory.archive",
     "PUT /api/me/phone-pin": "phone.pin.set",
+    "PUT /api/v1/me/push-devices": "push.device.register",
+    "DELETE /api/v1/me/push-devices/{device_id}": "push.device.remove",
+    "PUT /api/admin/push-secrets/{environment}": "push.secret.set",
+    "DELETE /api/admin/push-secrets/{environment}": "push.secret.clear",
     "DELETE /api/me/phone-pin": "phone.pin.clear",
     # -- app.api.admin_source_connections --------------------------------------
     "DELETE /api/admin/source-connections/{connection_id}": "source_connection.delete",
@@ -856,6 +860,7 @@ POSTURE: dict[str, str] = {
     # -- app.api.semantic_feedback ---------------------------------------------
     "POST /api/admin/semantic-feedback/{feedback_id}/resolve": "semantic_feedback.resolved",
     "POST /api/semantic-feedback": "semantic_feedback.submit",
+    "POST /api/semantic-feedback/{feedback_id}/resolution": "semantic_feedback.resolved",
     # -- app.api.semantic_layer_coverage ---------------------------------------
     # The coverage-tag pair writes no row of its own — AuditFallbackMiddleware
     # emits the action named here on its behalf (this branch declared it
@@ -965,9 +970,9 @@ POSTURE: dict[str, str] = {
     "DELETE /api/users/{user_id}": "user.delete",
     "PATCH /api/users/{user_id}": "user.update",
     "POST /api/users": "user.create",
-    "POST /api/users/{user_id}/activate": "user.update",
+    "POST /api/users/{user_id}/activate": "user.activate",
     "POST /api/users/{user_id}/identity-relink": "user.identity_relink",
-    "POST /api/users/{user_id}/deactivate": "user.update",
+    "POST /api/users/{user_id}/deactivate": "user.deactivate",
     "POST /api/users/{user_id}/reset-password": "user.reset_password",
     "POST /api/users/{user_id}/set-password": "user.set_password",
     # -- app.api.v2_scan -------------------------------------------------------
@@ -1182,6 +1187,13 @@ POSTURE: dict[str, str] = {
     "DELETE /api/admin/artifacts/store-credentials": "artifact.store_credentials.clear",
     "POST /api/admin/artifacts/store-probe": "artifact.store.probe",
     "POST /api/admin/artifacts/usage-telemetry/test": "artifact.usage_telemetry.test",
+    "POST /api/admin/product-events/send-test": "product_events.test",
+    "POST /api/admin/product-events/backfill": "product_events.backfill",
+    "PUT /api/admin/product-events/auth-header": "product_events.auth_header.set",
+    "DELETE /api/admin/product-events/auth-header": "product_events.auth_header.clear",
+    "PUT /api/admin/product-events/endpoint-secret": "product_events.endpoint_secret.set",
+    "DELETE /api/admin/product-events/endpoint-secret": "product_events.endpoint_secret.clear",
+    "POST /api/me/product-events": "exempt:noise",
     # -- app.api.admin_otlp_headers (the OTLP trace collector's vault headers) --
     "PUT /api/admin/observability/otlp-headers": "observability.otlp_headers.set",
     "DELETE /api/admin/observability/otlp-headers": "observability.otlp_headers.clear",
@@ -1504,6 +1516,8 @@ READ_POSTURE: dict[str, str] = {
     # -- app.api.admin_support_secrets --
     "GET /api/admin/support-secrets": "support.secret.read",
     "GET /api/admin/voice-secrets": "voice.secret.read",
+    "GET /api/admin/push-secrets": "push.secret.read",
+    "GET /api/v1/me/push-devices": "exempt:self",
     "GET /api/me/phone-numbers": "phone.number.read",
     "GET /api/me/phone-pin": "phone.pin.read",
     "GET /api/me/phone-calls": "exempt:self",
@@ -2016,6 +2030,7 @@ READ_POSTURE: dict[str, str] = {
     # submissions, but a moderation QUEUE backing a page, same shape and same
     # posture as `GET /api/admin/store/submissions` above.
     "GET /api/admin/semantic-feedback": "exempt:ui_support",
+    "GET /api/metric-catalog/{metric_id:path}/waiting": "exempt:ui_support",
     # -- app.api.semantic_layer_coverage --
     "GET /api/admin/semantic-layer/health": "exempt:ui_support",
     "GET /api/admin/semantic-layer/page-context": "exempt:ui_support",
@@ -2591,6 +2606,10 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/admin/artifacts/usage-telemetry/headers": "artifact.usage_telemetry.headers.read",
     "GET /api/admin/artifacts/store-credentials": "artifact.store_credentials.read",
     "GET /api/admin/artifacts/usage-telemetry/status": "artifact.usage_telemetry.status.read",
+    "GET /api/admin/product-events/status": "product_events.status.read",
+    "GET /api/admin/product-events/export": "product_events.export",
+    "GET /api/admin/product-events/auth-header": "product_events.auth_header.read",
+    "GET /api/admin/product-events/endpoint-secret": "product_events.endpoint_secret.read",
     # -- app.api.admin_otlp_headers --
     "GET /api/admin/observability/otlp-headers": "observability.otlp_headers.read",
     "GET /api/admin/observability/otlp-status": "observability.otlp_status.read",
@@ -2908,6 +2927,9 @@ JOB_POSTURE: dict[str, str] = {
     # admin-configured OTLP endpoint / queues the daily summary. Content-free.
     "artifacts-usage-telemetry-flush": "job.run",
     "artifacts-usage-daily": "job.run",
+    "product-events-flush": "job.run",
+    "product-events-prune": "job.run",
+    "product-events-backfill": "job.run",
     "wallet-reconcile": "job.run",
     "admin-queue-notifications": "job.run",
     "sharepoint-crawl-watch": "job.run",
@@ -2926,6 +2948,8 @@ JOB_POSTURE: dict[str, str] = {
     "agent_run": "job.run",
     "voice-call-post": "job.run",
     "voice-call-sweep": "job.run",
+    "push-deliver": "job.run",
+    "push-maintenance": "job.run",
 }
 
 # MCP foundation tools (app/api/mcp/foundation_tools.py::FOUNDATION_TOOL_NAMES,

@@ -56,6 +56,7 @@ from src.corporate_memory.notebook import notebook_reader, notebook_scope
 from src.corporate_memory.scope import MemoryReader
 from src.memory_note_flags import note_flags
 from src.object_store import object_store
+from src.product_events import emit as product_events
 from src.repositories import (
     RequiresPostgresBackend,
     access_token_repo,
@@ -2480,6 +2481,7 @@ class MemoryRow(BaseModel):
     shared_at: str | None = None
     client: str | None = None
     client_session_id: str | None = None
+    added_automatically: bool = False
     flags: list[dict[str, Any]] = []
     in_budget: bool | None = None
 
@@ -2551,6 +2553,7 @@ def _serialize_memory(row: dict[str, Any], in_budget_ids: set) -> dict[str, Any]
         "shared_at": str(row["shared_at"]) if row.get("shared_at") is not None else None,
         "client": row.get("client"),
         "client_session_id": row.get("client_session_id"),
+        "added_automatically": row.get("auto_applied_at") is not None,
         "flags": note_flags(row["content"]),
     }
     # Only meaningful for active rows — pending/archived memories never
@@ -2559,6 +2562,14 @@ def _serialize_memory(row: dict[str, Any], in_budget_ids: set) -> dict[str, Any]
     if row["status"] == "active":
         out["in_budget"] = row["id"] in in_budget_ids
     return out
+
+
+def _refresh_capture_notice(agent: dict[str, Any], note: dict[str, Any]) -> None:
+    if not agent.get("is_default") or not (note.get("captured_signal_id") or note.get("auto_applied_at")):
+        return
+    from app.services.memory_capture_notify import refresh_memory_capture_notice
+
+    refresh_memory_capture_notice(str(agent["owner_user_id"]))
 
 
 def _erase_agent_lessons(agent_id: str) -> None:
@@ -2746,6 +2757,16 @@ async def update_agent_memory(
         repo.archive(memory_id, reader=reader)
         _record_personal_decline(agent_id, target)
     _audit(user["id"], f"agent.memory.{payload.action}", memory_id, audit_params)
+    _refresh_capture_notice(agent, target)
+    if payload.action == "approve" and target["status"] == "pending":
+        product_events.record(
+            "agent.proposal_decided",
+            actor=user,
+            object_id=agent_id,
+            agent_slug=agent.get("slug"),
+            source_ref=("agent_memory", memory_id),
+            attrs={"decision": "approve", "kind": "memory"},
+        )
 
     updated = repo.get(memory_id, reader=reader)
     assert updated is not None
@@ -2766,3 +2787,13 @@ async def delete_agent_memory(
     _record_personal_decline(agent_id, note)
     memory_notes_repo().erase(memory_id, reader=reader)
     _audit(user["id"], "agent.memory.delete", memory_id, {"agent_id": agent_id})
+    _refresh_capture_notice(agent, note)
+    if note["status"] == "pending":
+        product_events.record(
+            "agent.proposal_decided",
+            actor=user,
+            object_id=agent_id,
+            agent_slug=agent.get("slug"),
+            source_ref=("agent_memory", memory_id),
+            attrs={"decision": "reject", "kind": "memory"},
+        )

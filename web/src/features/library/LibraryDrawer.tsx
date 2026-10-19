@@ -7,7 +7,6 @@ import {
   SHARING_FIELD,
   AppLink,
   FactList,
-  KindTile,
   ReadMore,
   RelatedList,
   SHARING_PENDING,
@@ -27,7 +26,7 @@ import {
   type ConnectReturn,
 } from './ConnectionSignInSection'
 import { KEYS, type LibraryClient } from './api'
-import { glyphOf, toneOf } from './columns'
+import { EntryMark } from './columns'
 import { useDebounced } from './FolderRows'
 import {
   accessLabel,
@@ -225,7 +224,7 @@ export function libraryAside({
     onClose,
     title: displayName(entry),
     subtitle: isFolder(entry) ? 'Folder' : page.type_label,
-    lead: <KindTile kind={glyphOf(entry)} tone={toneOf(entry)} size={40} />,
+    lead: <EntryMark entry={entry} size={40} />,
     footer: band ? (
       <Button asChild variant="invisible" size="small">
         <AppLink href={band.href}>{band.label} →</AppLink>

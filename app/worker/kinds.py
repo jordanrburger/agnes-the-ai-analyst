@@ -1693,7 +1693,7 @@ def _run_artifacts_refresh(payload: dict) -> dict:
     from app.coordination.base import CoordinationUnavailable
     from app.coordination.factory import coordination
     from app.coordination.leases import default_holder_id
-    from src.artifacts.live_data import live_data_service
+    from src.artifacts.live_data import _emit_refresh, live_data_service
     from src.repositories import artifacts_repo
 
     lease_name = f"artifacts-refresh:{artifact_id}"
@@ -1713,13 +1713,26 @@ def _run_artifacts_refresh(payload: dict) -> dict:
         if artifact is None or artifact.get("status") == "trashed":
             logger.info("artifacts-refresh: %s no longer exists/is trashed — skipping", artifact_id)
             return {"skipped": "not_found"}
-        result = live_data_service().refresh_shared(
-            artifact,
-            actor_user_id=payload.get("requested_by"),
-            by_principal=bool(payload.get("requested_by_principal")),
-            only=payload.get("only"),
-            auto=bool(payload.get("auto")),
-        )
+        refresh_started = time.perf_counter()
+        try:
+            result = live_data_service().refresh_shared(
+                artifact,
+                actor_user_id=payload.get("requested_by"),
+                by_principal=bool(payload.get("requested_by_principal")),
+                only=payload.get("only"),
+                auto=bool(payload.get("auto")),
+            )
+        except Exception as exc:
+            _emit_refresh(
+                artifact,
+                "shared",
+                {},
+                actor=None,
+                duration_ms=int((time.perf_counter() - refresh_started) * 1000),
+                error_type=type(exc).__name__,
+                auto=bool(payload.get("auto")),
+            )
+            raise
         log_safe(
             user_id=payload.get("requested_by"),
             action="artifact.data.refresh",
@@ -2365,6 +2378,18 @@ def _run_wallet_reconcile(payload: dict) -> dict:
     return run_wallet_reconcile(payload)
 
 
+def _run_push_maintenance(payload: dict) -> dict:
+    from src.push.maintenance import run_push_maintenance
+
+    return run_push_maintenance(payload)
+
+
+def _run_push_deliver(payload: dict):
+    from src.push.delivery import run_push_deliver
+
+    return run_push_deliver(payload)
+
+
 def _run_admin_queue_notifications(payload: dict) -> dict:
     from app.services.admin_queue_notify import run_admin_queue_notifications
 
@@ -2425,6 +2450,49 @@ def _run_artifacts_usage_daily(payload: dict) -> dict:
     from src.artifacts.usage_telemetry import run_daily
 
     return run_daily()
+
+
+_PRODUCT_EVENTS_BACKFILL_LEASE_S = 3600
+
+
+def _run_product_events_flush(payload: dict) -> dict:
+    from src.product_events.sink import flush
+
+    return flush()
+
+
+def _run_product_events_prune(payload: dict) -> dict:
+    from src.product_events.sink import prune
+
+    return prune()
+
+
+def _run_product_events_backfill(payload: dict) -> dict:
+    from datetime import datetime
+
+    from app.coordination.base import CoordinationUnavailable
+    from app.coordination.factory import coordination
+    from app.coordination.leases import default_holder_id
+    from src.product_events import backfill
+
+    lease_name = "product-events-backfill"
+    holder = default_holder_id()
+    held = False
+    try:
+        if not coordination().lease_acquire(lease_name, holder, ttl_s=_PRODUCT_EVENTS_BACKFILL_LEASE_S):
+            return {"skipped": "lock_held"}
+        held = True
+    except CoordinationUnavailable:
+        logger.warning("product-events-backfill: coordination backend unavailable; proceeding unserialized")
+    try:
+        until = payload.get("until")
+        return backfill.run(datetime.fromisoformat(payload["since"]), datetime.fromisoformat(until) if until else None)
+    finally:
+        if held:
+            try:
+                coordination().lease_release(lease_name, holder)
+            except CoordinationUnavailable:
+                pass
 
 
 def _run_support_sync(payload: dict) -> dict | None:
@@ -2883,6 +2951,24 @@ def register_all_kinds() -> None:
     )
     register_kind(
         JobKind(
+            name="push-maintenance",
+            handler=_run_push_maintenance,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            retry_in_seconds=None,
+        )
+    )
+    register_kind(
+        JobKind(
+            name="push-deliver",
+            handler=_run_push_deliver,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            retry_in_seconds=None,
+        )
+    )
+    register_kind(
+        JobKind(
             name="admin-queue-notifications",
             handler=_run_admin_queue_notifications,
             lane=LIGHT_LANE,
@@ -3044,6 +3130,33 @@ def register_all_kinds() -> None:
             lane=LIGHT_LANE,
             # One aggregate query, one insert per active artifact, one prune.
             lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            retry_in_seconds=None,
+        )
+    )
+    register_kind(
+        JobKind(
+            name="product-events-flush",
+            handler=_run_product_events_flush,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            retry_in_seconds=None,
+        )
+    )
+    register_kind(
+        JobKind(
+            name="product-events-prune",
+            handler=_run_product_events_prune,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            retry_in_seconds=None,
+        )
+    )
+    register_kind(
+        JobKind(
+            name="product-events-backfill",
+            handler=_run_product_events_backfill,
+            lane=LIGHT_LANE,
+            lease_seconds=_PRODUCT_EVENTS_BACKFILL_LEASE_S,
             retry_in_seconds=None,
         )
     )

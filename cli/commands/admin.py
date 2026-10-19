@@ -33,6 +33,7 @@ from cli.commands.admin_memory_domain import admin_memory_domain_app
 from cli.commands.admin_metrics import admin_metrics_app
 from cli.commands.admin_news import admin_news_app
 from cli.commands.admin_process import admin_process_app
+from cli.commands.admin_product_events import admin_product_events_app
 from cli.commands.admin_semantic import admin_semantic_app
 from cli.commands.admin_service_account import service_account_app as admin_service_account_app
 from cli.commands.admin_sessions import sessions_app as admin_sessions_app
@@ -44,6 +45,7 @@ from cli.commands.admin_support import admin_support_secret_app
 from cli.commands.admin_ui_preview import admin_ui_preview_app
 from cli.commands.admin_usage import app as admin_usage_app
 from cli.commands.admin_user_memory import admin_user_app
+from cli.commands.admin_push import admin_push_secret_app
 from cli.commands.admin_voice import admin_voice_secret_app
 from cli.commands.admin_wallet import admin_wallet_app
 from cli.commands.db import db_app as admin_db_app
@@ -91,6 +93,7 @@ admin_app.add_typer(admin_memory_domain_app, name="memory-domain", help="Memory 
 admin_app.add_typer(admin_digest_app, name="digest", help="Maintained digest CRUD (K4)")
 admin_app.add_typer(admin_channel_app, name="channel", help="Team channels on the instance: list, archive, delete")
 admin_app.add_typer(admin_artifacts_app, name="artifacts", help="Artifacts usage, ownership, GC")
+admin_app.add_typer(admin_product_events_app, name="product-events", help="Admin: product-event reporting")
 admin_app.add_typer(admin_user_app, name="user", help="One user's data: personal memory counts and erase")
 admin_app.add_typer(admin_agents_app, name="agents", help="Act on any person's agent: transfer ownership")
 knowledge_app = typer.Typer(help="Knowledge-artifact packaging + digests (K3/K4)")
@@ -122,6 +125,11 @@ admin_app.add_typer(
     admin_voice_secret_app,
     name="voice-secret",
     help="Voice-call secrets: Gemini API key and Twilio credentials (write-only, vault-backed)",
+)
+admin_app.add_typer(
+    admin_push_secret_app,
+    name="push-secret",
+    help="Apple push signing keys for iPhone alerts (write-only, vault-backed)",
 )
 admin_app.add_typer(
     admin_service_account_app,

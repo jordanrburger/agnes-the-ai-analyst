@@ -87,6 +87,7 @@ FRAGMENTS_DIR = "changelog.d"
 # tree is built for the first time (#2863 → #2789).
 OPENAPI_SNAPSHOT_PATH = "tests/snapshots/openapi.json"
 SPA_API_TYPES_PATH = "web/src/api/schema.d.ts"
+PRODUCT_EVENT_SCHEMA_PATH = "src/product_events/schema.py"
 
 # Trees whose change is user-visible for CHANGELOG purposes. `tests/`, `docs/`,
 # `scripts/`, `.claude/` and any Markdown are deliberately outside.
@@ -565,6 +566,89 @@ def _option_flag_literals(default: ast.expr) -> set[str]:
         for arg in default.args
         if isinstance(arg, ast.Constant) and isinstance(arg.value, str) and arg.value.startswith("--")
     }
+
+
+def _literal_attr_keys(schema_source: str) -> frozenset[str] | None:
+    tree = _parse(schema_source)
+    if tree is None:
+        return None
+    for node in tree.body:
+        if isinstance(node, ast.Assign) and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name):
+            name, value = node.targets[0].id, node.value
+        elif isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name) and node.value is not None:
+            name, value = node.target.id, node.value
+        else:
+            continue
+        if name != "ATTR_KEYS":
+            continue
+        if isinstance(value, ast.Call) and _call_name(value) == "frozenset" and len(value.args) == 1:
+            value = value.args[0]
+        if isinstance(value, (ast.Set, ast.List, ast.Tuple)) and all(
+            isinstance(e, ast.Constant) and isinstance(e.value, str) for e in value.elts
+        ):
+            return frozenset(e.value for e in value.elts)
+        return None
+    return None
+
+
+def check_product_event_attrs(
+    added: dict[str, list[tuple[int, str]]], sources: dict[str, str], schema_source: str
+) -> list[Finding]:
+    findings: list[Finding] = []
+    allowed: frozenset[str] | None = None
+    allowed_loaded = False
+
+    for path, lines in added.items():
+        if not path.endswith(".py") or path.startswith("tests/"):
+            continue
+        tree = _parse(sources.get(path))
+        if tree is None:
+            continue
+        added_linenos = {lineno for lineno, _ in lines}
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.Call) or _call_name(node) != "record":
+                continue
+            for keyword in node.keywords:
+                if keyword.arg != "attrs" or not isinstance(keyword.value, ast.Dict):
+                    continue
+                for key in keyword.value.keys:
+                    if not (isinstance(key, ast.Constant) and isinstance(key.value, str)):
+                        continue
+                    if key.lineno not in added_linenos:
+                        continue
+                    if not allowed_loaded:
+                        allowed, allowed_loaded = _literal_attr_keys(schema_source), True
+                    if allowed is None:
+                        findings.append(
+                            Finding(
+                                file=path,
+                                line=key.lineno,
+                                severity=BLOCKING,
+                                rule="Product events → closed attrs vocabulary",
+                                message=(
+                                    f"`{PRODUCT_EVENT_SCHEMA_PATH}` no longer defines `ATTR_KEYS` as a literal "
+                                    f"set of string constants, so the keys of this `record(...)` call cannot be checked."
+                                ),
+                                mirror=PRODUCT_EVENT_SCHEMA_PATH,
+                            )
+                        )
+                    elif key.value not in allowed:
+                        findings.append(
+                            Finding(
+                                file=path,
+                                line=key.lineno,
+                                severity=BLOCKING,
+                                rule="Product events → closed attrs vocabulary",
+                                message=(
+                                    f"`attrs` key `{key.value}` is not in `ATTR_KEYS`. Product-event attributes are a "
+                                    f"closed list so no free text can leave the instance; add the key to `ATTR_KEYS` "
+                                    f"and to the event's `EventSpec` in the same change, or drop it."
+                                ),
+                                mirror=PRODUCT_EVENT_SCHEMA_PATH,
+                            )
+                        )
+
+    return findings
 
 
 # ---------------------------------------------------------------------------
@@ -1538,6 +1622,7 @@ def collect_findings(base: str, *, agent_rules_only: bool = False) -> list[Findi
         _read_or_empty(REPO_ROOT / LABELS_PATH),
     )
     findings += check_scope_flags(added, sources)
+    findings += check_product_event_attrs(added, sources, _read_or_empty(REPO_ROOT / PRODUCT_EVENT_SCHEMA_PATH))
     findings += check_remote_attach(added)
     findings += check_entity_scoped_authz(added, sources)
     findings += check_sharepoint_read_guards(

@@ -22,7 +22,7 @@ from typing import Any, Literal, NamedTuple, Self
 import duckdb
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request
 from fastapi.concurrency import run_in_threadpool
-from pydantic import BaseModel, Field, ValidationError, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 
 from app import support_config
 from app.api.admin_registry_models import RegistryListResponse
@@ -2144,6 +2144,88 @@ def _validate_sharepoint_section(sections: dict[str, dict[str, Any]]) -> None:
         )
 
 
+_PRODUCT_EVENTS_KEYS = (
+    "enabled",
+    "endpoint",
+    "instance_slug",
+    "crm_account_id",
+    "domain_accounts",
+    "include_person",
+    "batch_size",
+    "flush_interval_s",
+    "retention_days",
+)
+
+
+def _validate_product_events_section(sections: dict[str, dict[str, Any]]) -> None:
+    if "product_events" not in sections:
+        return
+    from app.chat.webhook_delivery import validate_and_resolve
+    from src.product_events import sink
+
+    patch = sections["product_events"]
+    if not isinstance(patch, dict):
+        raise HTTPException(status_code=422, detail="product_events must be an object")
+    unknown = sorted(key for key in patch if key not in _PRODUCT_EVENTS_KEYS)
+    if unknown:
+        raise HTTPException(
+            status_code=422,
+            detail=f"unknown product_events key(s): {', '.join(unknown)}. Editable: {', '.join(_PRODUCT_EVENTS_KEYS)}",
+        )
+    for key in ("enabled", "include_person"):
+        if patch.get(key) is not None and not isinstance(patch[key], bool):
+            raise HTTPException(status_code=422, detail=f"product_events.{key} must be a boolean")
+    for key in ("endpoint", "instance_slug", "crm_account_id"):
+        if patch.get(key) is not None and not isinstance(patch[key], str):
+            raise HTTPException(status_code=422, detail=f"product_events.{key} must be a string")
+    endpoint = (patch.get("endpoint") or "").strip()
+    if endpoint:
+        try:
+            validate_and_resolve(endpoint)
+            parts = _urlsplit(endpoint)
+            if parts.username or parts.password or parts.query or parts.fragment:
+                raise ValueError(
+                    "no credentials, query or fragment in the URL; a receiver secret goes to the vault "
+                    "(PUT /api/admin/product-events/endpoint-secret)"
+                )
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=f"product_events.endpoint is not acceptable: {exc}") from exc
+    slug = (patch.get("instance_slug") or "").strip()
+    if slug and not sink.INSTANCE_SLUG_RE.fullmatch(slug):
+        raise HTTPException(
+            status_code=422,
+            detail=(
+                "product_events.instance_slug must be lower-case letters, digits and hyphens, starting with a "
+                f"letter or digit, at most 63 characters, got {slug!r}"
+            ),
+        )
+    accounts = patch.get("domain_accounts")
+    if accounts is not None:
+        if not isinstance(accounts, dict):
+            raise HTTPException(
+                status_code=422,
+                detail="product_events.domain_accounts must be a mapping of an e-mail domain to a CRM account id",
+            )
+        normalised: dict[str, str] = {}
+        for domain, account in accounts.items():
+            key = domain.strip().lower() if isinstance(domain, str) else ""
+            if not key or "@" in key or any(ch.isspace() for ch in key) or not isinstance(account, str):
+                raise HTTPException(
+                    status_code=422,
+                    detail=f"product_events.domain_accounts entry {domain!r} must map a bare e-mail domain to a string",
+                )
+            normalised[key] = account
+        patch["domain_accounts"] = normalised
+    for key, (_default, low, high) in sink.INT_SETTINGS.items():
+        value = patch.get(key)
+        if value is None:
+            continue
+        if isinstance(value, bool) or not isinstance(value, int) or not low <= value <= high:
+            raise HTTPException(
+                status_code=422, detail=f"product_events.{key} must be an integer between {low} and {high}"
+            )
+
+
 def _validate_jira_section(sections: dict[str, dict[str, Any]]) -> None:
     patch = sections.get("jira")
     if not isinstance(patch, dict):
@@ -2938,6 +3020,7 @@ _STATIC_EDITABLE_SECTIONS: tuple[str, ...] = (
     "artifacts",
     "wallet",
     "voice",
+    "push",
     # Only `otlp.endpoint` (`_PARTIAL_SECTION_LEAVES`); `_validate_observability_section`
     # refuses the rest, `content_export` included.
     "observability",
@@ -3205,6 +3288,7 @@ _SECTION_BASELINE_EFFECT: dict[str, str] = {
     "access_policies": "live",  # matches its switch
     "wallet": "live",
     "voice": "live",
+    "push": "live",
     "data_apps": "live",
     "agents": "live",
     "personal_agent": "live",
@@ -3239,6 +3323,7 @@ _SECTION_BASELINE_EFFECT: dict[str, str] = {
     "telegram": "restart",  # services/telegram_bot/bot.py reads instance.yaml ONCE at module import, in a separate process — restarting the API alone does not refresh it
     "data_source": "restart",  # cross-process: THIS process reads it live (resolved per call; reset_cache() explicitly clears connectors.bigquery.access.get_bq_access's cache), but reset_cache() drops only the in-process overlay — under a role-split deployment (api/gateway/worker as separate processes, a documented mode) the scheduler and workers keep extracting against the pre-save coordinates until they are bounced, so a connection-settings save must not be reported as fully live; same reasoning as telegram above. NARROWED scope since D2.2/D2.3: this classification covers writes to THIS yaml overlay only — the Add-data wizard's Snowflake/Databricks panes (and every Keboola/BigQuery connection edit) now write the `source_connections` ROW instead (PUT/POST /api/admin/source-connections*), which every process reads live straight off the DB with no cache to bounce, so those saves carry no restart notice at all. A hand-edited `data_source.snowflake.*`/`data_source.databricks.*` yaml block is IGNORED (not merely stale) once a row of that type exists — connections_seed.py's own deprecation-warning pattern, not this restart flag — but still reachable (and still genuinely restart-classified) on an un-migrated instance with no row yet, or for a source this section still owns end-to-end (keboola's stack_url predates the registry too, though its own CRUD long since moved to source_connections as well).
     "support": "live",  # `intake_url` and `cutover_at` are read per send by the API and the worker (app/support_config.py::_setting -> get_value, no cache), and the scheduler re-derives its `support-sync` retry row and cadence (`support.retry_interval`) every minute (services/scheduler/__main__.py::reconcile_tick, #2855), so a save applies within a minute with no restart. An AGNES_SUPPORT_* environment override still needs a restart, but it locks the field read-only in the editor.
+    "product_events": "live",
 }
 
 _KEY_EFFECT: dict[tuple[str, ...], str] = {
@@ -3919,6 +4004,76 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "mirror on for the first time, is retried on the new footing within about a "
                 "minute, without a restart. Overridden by AGNES_SUPPORT_RETRY_INTERVAL."
             ),
+        },
+    },
+    "product_events": {
+        "enabled": {
+            "kind": "bool",
+            "default": _flag_default("product_events", "enabled", False),
+            "hint": (
+                "Off by default. Turning this on starts recording product events and sending them to "
+                "`endpoint`. Off: nothing is recorded and nothing leaves the instance. Needs the Postgres "
+                "app-state backend."
+            ),
+        },
+        "endpoint": {
+            "kind": "string",
+            "default": "",
+            "hint": (
+                "The https address that receives product events as JSON batches. Empty = nothing is sent. "
+                "https only, SSRF-guarded like webhooks, re-validated on every send. A secret path segment "
+                "and an auth header go in the vault (`agnes admin product-events endpoint-secret` and "
+                "`auth-header`), never in a field here."
+            ),
+        },
+        "instance_slug": {
+            "kind": "string",
+            "default": "",
+            "hint": (
+                "Short name this instance reports under: lower-case letters, digits and hyphens. Empty = "
+                "the host of the instance's public URL; with neither, nothing is sent."
+            ),
+        },
+        "crm_account_id": {
+            "kind": "string",
+            "default": "",
+            "hint": "The CRM account every event of this instance is attributed to. Empty = none.",
+        },
+        "domain_accounts": {
+            "kind": "map",
+            "key_kind": "string",
+            "value_kind": "string",
+            "default": {},
+            "hint": (
+                "CRM account per e-mail domain, for an instance shared by several accounts. A person whose "
+                "domain is listed is attributed to that account instead of the one above."
+            ),
+        },
+        "include_person": {
+            "kind": "bool",
+            "default": True,
+            "hint": (
+                "On by default. When off, hashed person ids, e-mail domains and who a user event is about are "
+                "left out of what is sent and exported. Read right before each send."
+            ),
+        },
+        "batch_size": {
+            "kind": "int",
+            "default": 200,
+            "hint": "Events per request, 1 to 1000. A request is also split before it passes 1 MiB.",
+        },
+        "flush_interval_s": {
+            "kind": "int",
+            "default": 300,
+            "hint": (
+                "Seconds between sends, 60 to 3600. The scheduler re-reads this every minute, so a change "
+                "applies without a restart."
+            ),
+        },
+        "retention_days": {
+            "kind": "int",
+            "default": 90,
+            "hint": "Days events are kept before the daily prune deletes them, sent or not. 7 to 365.",
         },
     },
     "group_sources": {
@@ -5350,6 +5505,52 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "kind": "int",
             "default": 120,
             "hint": "Longest a wallet CSV export may wait on one database read or on a stalled download before it is cut off.",
+        },
+    },
+    "push": {
+        "apns": {
+            "kind": "object",
+            "hint": "Push notifications to the Agnes iPhone app through Apple's push service.",
+            "fields": {
+                "enabled": {
+                    "kind": "bool",
+                    "default": False,
+                    "hint": (
+                        "Send a push notification to a person's registered iPhone when an answer is ready or an approval or question is "
+                        "waiting for them. Needs the team ID, the key IDs and the signing keys below. Off by default."
+                    ),
+                },
+                "team_id": {
+                    "kind": "string",
+                    "hint": "Apple Developer team ID that owns the signing keys. Read on every send.",
+                },
+                "topic": {
+                    "kind": "string",
+                    "default": "com.keboola.agnes.ios",
+                    "hint": (
+                        "Bundle ID of the iPhone app build your devices run. A push is delivered only to a build "
+                        "signed with this bundle ID."
+                    ),
+                },
+                "sandbox_key_id": {
+                    "kind": "string",
+                    "hint": "Key ID of the APNs signing key used for development builds. Its .p8 key goes in the vault.",
+                },
+                "production_key_id": {
+                    "kind": "string",
+                    "hint": "Key ID of the APNs signing key used for App Store and TestFlight builds. Its .p8 key goes in the vault.",
+                },
+            },
+        },
+        "max_devices_per_user": {
+            "kind": "int",
+            "default": 10,
+            "hint": "Most iPhones one person can have registered for push notifications at once.",
+        },
+        "registrations_per_hour": {
+            "kind": "int",
+            "default": 30,
+            "hint": "Most device registrations one person can make per hour.",
         },
     },
     "voice": {
@@ -8680,6 +8881,7 @@ def update_server_config(
     # masked `support.push_secret` must not be refused for a sentinel it
     # never typed.
     _validate_support_section(scrubbed_sections)
+    _validate_product_events_section(scrubbed_sections)
     _validate_jira_section(scrubbed_sections)
     _validate_sharepoint_section(scrubbed_sections)
     _validate_group_sources_section(scrubbed_sections)
@@ -8790,6 +8992,14 @@ def update_server_config(
         from src.artifacts.usage_telemetry import resume as _resume_usage_telemetry
 
         _resume_usage_telemetry()
+
+    product_events_patch = scrubbed_sections.get("product_events")
+    if isinstance(product_events_patch, dict):
+        from src.product_events import sink as _product_events_sink
+
+        _product_events_sink.resume()
+        if product_events_patch.get("enabled") is True:
+            _product_events_sink.mark_live()
 
     # Audit entry — diff is computed on RAW values then `_diff_dicts`
     # redacts each row whose leaf key matches `_is_secret_key`. Pre-
@@ -10632,7 +10842,41 @@ def _overlay_after_configure(overlay: dict, request: ConfigureRequest) -> dict:
     return {**overlay, "data_source": {**data_source, "bigquery": _configured_bigquery_block(request)}}
 
 
-@router.get("/discover-tables")
+class DiscoveredTable(BaseModel):
+    """One table or dataset the configured data source offers for registration."""
+
+    model_config = ConfigDict(extra="allow")
+
+    id: str | None = None
+    name: str | None = None
+    bucket_id: str | None = None
+    bucket_name: str | None = None
+    row_count: int | None = None
+
+
+class DiscoveredDataset(BaseModel):
+    """One BigQuery dataset the configured project offers for browsing."""
+
+    model_config = ConfigDict(extra="allow")
+
+    dataset_id: str
+    full_id: str | None = None
+
+
+class DiscoveredTables(BaseModel):
+    """What the instance's configured data source offers for registration."""
+
+    model_config = ConfigDict(extra="allow")
+
+    tables: list[DiscoveredTable] | None = None
+    datasets: list[DiscoveredDataset] | None = None
+    dataset: str | None = None
+    count: int
+    source: str | None = None
+    error: str | None = None
+
+
+@router.get("/discover-tables", response_model=DiscoveredTables, response_model_exclude_unset=True)
 async def discover_tables(
     user: dict = Depends(require_admin),
     dataset: str | None = None,
@@ -11488,12 +11732,33 @@ def _run_bigquery_materialize_with_timeout(
     return {"status": "timeout"}
 
 
+class RegisteredTable(BaseModel):
+    """The registry row a registration created, and what happens to it next."""
+
+    model_config = ConfigDict(extra="allow")
+
+    id: str
+    name: str | None = None
+    status: str | None = None
+    view_name: str | None = None
+    message: str | None = None
+    detail: str | None = None
+    warnings: list[Any] | None = None
+
+
 @router.post(
     "/register-table",
+    response_model=RegisteredTable,
     responses={
         200: {"description": "BigQuery row registered + materialized synchronously"},
-        201: {"description": "Non-BigQuery row registered (no post-insert materialize)"},
-        202: {"description": "BigQuery row registered; materialize continues in background"},
+        201: {
+            "model": RegisteredTable,
+            "description": "Non-BigQuery row registered (no post-insert materialize)",
+        },
+        202: {
+            "model": RegisteredTable,
+            "description": "BigQuery row registered; materialize continues in background",
+        },
         409: {"description": "Table id or view name already in use"},
         500: {"description": "BigQuery row registered but post-insert rebuild failed"},
     },

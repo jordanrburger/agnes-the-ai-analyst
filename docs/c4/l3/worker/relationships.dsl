@@ -17,6 +17,11 @@ wkRuntime -> apiTelemetry "Claim, failure, duration and running-job metrics" "in
 wkRuntime -> coordination "Per-job leases such as artifacts-refresh" "Redis"
 wkRuntime -> wkProductJobs "agent_run, agent-job-sweep, support-sync, voice and wallet jobs" "in-process"
 wkRuntime -> wkDeliveries "Webhook, artifact watch, mention, expiry and agent-job-deliveries jobs" "in-process"
+wkRuntime -> wkPush "push-deliver jobs" "in-process"
+wkPush -> apns "One push request per device, signed with an ES256 provider token" "HTTPS"
+wkPush -> appState "Devices, delivery ledger, PATs, sessions and the signing keys in the vault" "SQL"
+wkPush -> coordination "Reads presence and pending-card markers" "Redis"
+wkRuntime -> wkProductEventsJobs "product-events flush, prune and backfill jobs" "in-process"
 wkRuntime -> wkPersonalAgent "personal-agent-provision, -sweep, -wake, -digest and -deliver jobs" "in-process"
 wkRuntime -> wkSessionAnalysis "session-facets, session-topics, session-taxonomy-name, session-failure-issues, conversation-export and client-session projection" "in-process"
 wkRuntime -> apiInstanceAdmin "analytics-rebuild materializes the BigQuery extract" "in-process"
@@ -55,6 +60,10 @@ wkDeliveries -> apiNotify "In-app notifications for mentions, expiry and agent r
 wkDeliveries -> appState "Delivery outbox, watch channels and agent webhooks" "SQL"
 wkDeliveries -> gwAgentRuns "Starts an agent run for an agent watch channel" "in-process"
 wkDeliveries -> apiArtifactsSharing "Watch merge rules and share_notify email and chat sends" "in-process"
+
+wkProductEventsJobs -> usageReceiver "Product events as JSON batches" "HTTPS"
+wkProductEventsJobs -> appState "Claims, sends and prunes the outbox" "SQL"
+wkProductEventsJobs -> apiConfig "The switch, the settings and the receiver's vault secrets" "in-process"
 
 wkKeboola -> keboola "Attaches the project and copies tables to parquet" "DuckDB Keboola extension"
 wkKeboola -> keboola "Export jobs, table metadata and change detection; signed-URL slice downloads" "Storage API, HTTPS"
