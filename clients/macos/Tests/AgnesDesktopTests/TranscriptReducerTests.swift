@@ -87,6 +87,13 @@ final class TranscriptReducerTests: XCTestCase {
     XCTAssertEqual(items.card(requestID: "r1")?.phase, .deliveryFailed)
     XCTAssertEqual(items.card(requestID: "r2")?.phase, .awaiting)
 
+    let unrelated = try apply(
+      #"{"type":"RUN_ERROR","message":"answer refused","code":"busy","request_id":"r2"}"#,
+      reducer: &reducer, items: &items)
+    XCTAssertEqual(unrelated.settledCardRequestIDs, [])
+    XCTAssertEqual(unrelated.retiredCardRequestIDs, [])
+    XCTAssertEqual(items.card(requestID: "r2")?.phase, .awaiting)
+
     let ended = try apply(
       #"{"type":"RUN_ERROR","message":"engine failed"}"#, reducer: &reducer, items: &items)
     XCTAssertEqual(ended.retiredCardRequestIDs, ["r2"])

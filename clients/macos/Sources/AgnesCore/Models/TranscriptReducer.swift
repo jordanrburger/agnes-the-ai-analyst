@@ -193,7 +193,9 @@ public struct TranscriptReducer: Equatable, Sendable {
       let activity = TranscriptItem.activity(
         text: "Run error: \(message)\(code.map { " (\($0))" } ?? "")", raw: raw)
       if let requestID = (raw["event"] ?? raw)["request_id"]?.stringValue, !requestID.isEmpty {
-        Self.applyCardEvent(.deliveryFailed(requestID: requestID), to: &items, effects: &effects)
+        if let cardEvent = InteractiveCardDecoder.decode(type: "RUN_ERROR", raw: raw, turnOpID: opID) {
+          Self.applyCardEvent(cardEvent, to: &items, effects: &effects)
+        }
         items.append(activity)
         break
       }

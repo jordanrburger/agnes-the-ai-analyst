@@ -168,19 +168,25 @@ final class ConversationModelTests: XCTestCase {
     XCTAssertTrue(acknowledged)
   }
 
-  func testReopenedHistoryKeepsToolResults() {
-    var history = page(["Done."])
+  func testReopenedHistoryKeepsTheTurnOrderAndToolResults() {
+    var history = page(["A B"])
     history.parts = [
       history.messages[0].id: [
-        .object(["type": .string("text"), "text": .string("Done.")]),
+        .object(["type": .string("text"), "text": .string("A")]),
         .object([
           "type": .string("tool"), "tool": .string("mcp__agnes__query"), "args": .object([:]),
           "state": .string("output-available"), "result": .string("1 row"),
         ]),
+        .object(["type": .string("text"), "text": .string("B")]),
       ]
     ]
-    let blocks = ToolSteps.blocks(from: ConversationModel.items(from: history))
-    guard case .steps(_, let steps) = blocks.first else { return XCTFail("expected a steps block") }
+    let items = ConversationModel.items(from: history)
+    XCTAssertEqual(items.map(\.kind), [.agent, .activity, .activity, .agent])
+    XCTAssertEqual(items.first?.text, "A")
+    XCTAssertEqual(items.last?.text, "B")
+    let blocks = ToolSteps.blocks(from: items)
+    XCTAssertEqual(blocks.count, 3)
+    guard case .steps(_, let steps) = blocks[1] else { return XCTFail("expected a steps block") }
     XCTAssertEqual(steps.map(\.title), ["Query"])
     XCTAssertEqual(steps.first?.result, .string("1 row"))
   }

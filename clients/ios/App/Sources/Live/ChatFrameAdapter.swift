@@ -152,11 +152,9 @@ struct ChatFrameAdapter: Equatable, Sendable {
     }
     var raw: [String: JSONValue] = ["type": .string("RUN_ERROR"), "message": .string(message)]
     if let code { raw["code"] = .string(code) }
-    if let requestID = frame["request_id"]?.stringValue, !requestID.isEmpty,
-      let state = frame["card_state"]?.stringValue, !state.isEmpty
-    {
+    if let requestID = frame["request_id"]?.stringValue, !requestID.isEmpty {
       raw["request_id"] = .string(requestID)
-      raw["card_state"] = .string(state)
+      if let state = frame["card_state"]?.stringValue, !state.isEmpty { raw["card_state"] = .string(state) }
     }
     return .event(.runError(message: message, code: code), raw: .object(raw))
   }

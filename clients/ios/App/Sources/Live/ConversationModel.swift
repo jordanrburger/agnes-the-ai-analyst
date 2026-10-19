@@ -191,8 +191,12 @@ final class ConversationModel {
   static func items(from page: HistoryPage) -> [TranscriptItem] {
     var result: [TranscriptItem] = []
     for message in page.messages {
+      if message.role == "assistant", let parts = page.parts[message.id], let turn = turnItems(message, parts: parts) {
+        result += turn
+        continue
+      }
       if message.role == "assistant" {
-        result += steps(for: message, parts: page.parts[message.id])
+        result += legacySteps(for: message)
       }
       let item = TranscriptItem(historyMessage: message)
       if item.kind == .agent, item.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
@@ -203,11 +207,24 @@ final class ConversationModel {
     return result
   }
 
-  static func steps(for message: ChatHistoryMessage, parts: [JSONValue]?) -> [TranscriptItem] {
+  static func turnItems(_ message: ChatHistoryMessage, parts: [JSONValue]) -> [TranscriptItem]? {
+    let kinds = parts.compactMap { $0["type"]?.stringValue }
+    guard kinds.contains("tool") || kinds.contains("text") else { return nil }
     var result: [TranscriptItem] = []
-    let toolParts = (parts ?? []).filter { $0["type"]?.stringValue == "tool" }
-    if !toolParts.isEmpty {
-      for (index, part) in toolParts.enumerated() {
+    var textCount = 0
+    for (index, part) in parts.enumerated() {
+      switch part["type"]?.stringValue {
+      case "text":
+        let raw = part["text"]?.stringValue ?? ""
+        guard !raw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { continue }
+        let parsed = NextActionsTrailer.parse(raw)
+        result.append(
+          TranscriptItem(
+            id: textCount == 0 ? message.id : "\(message.id)-text-\(index)", kind: .agent, role: "assistant",
+            text: parsed.text, actions: parsed.actions, isPersisted: true,
+            contentTruncated: message.contentTruncated, createdAt: message.createdAt))
+        textCount += 1
+      case "tool":
         guard let tool = part["tool"]?.stringValue, !tool.isEmpty else { continue }
         let id = "\(message.id)-step-\(index)"
         result.append(
@@ -218,17 +235,24 @@ final class ConversationModel {
               id: id + "-result", kind: .activity, role: ToolSteps.resultRole, text: "Tool result", isPersisted: true,
               raw: output))
         }
+      default:
+        continue
       }
-      return result
     }
-    for (index, call) in (message.toolCalls?.arrayValue ?? []).enumerated() {
-      guard let tool = call["tool"]?.stringValue, !tool.isEmpty else { continue }
-      result.append(
-        TranscriptItem(
-          id: "\(message.id)-step-\(index)", kind: .activity, role: ToolSteps.callRole,
-          text: tool, isPersisted: true, raw: call["args"]))
+    if textCount == 0 {
+      let item = TranscriptItem(historyMessage: message)
+      if !item.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { result.append(item) }
     }
     return result
+  }
+
+  static func legacySteps(for message: ChatHistoryMessage) -> [TranscriptItem] {
+    (message.toolCalls?.arrayValue ?? []).enumerated().compactMap { index, call in
+      guard let tool = call["tool"]?.stringValue, !tool.isEmpty else { return nil }
+      return TranscriptItem(
+        id: "\(message.id)-step-\(index)", kind: .activity, role: ToolSteps.callRole,
+        text: tool, isPersisted: true, raw: call["args"])
+    }
   }
 
   private func recover() async {
