@@ -23,6 +23,7 @@ import hashlib
 import os
 import re
 import shutil
+from pathlib import Path
 from typing import Iterator
 
 import pytest
@@ -38,6 +39,7 @@ from sqlalchemy.orm import Session
 # (`relation "users" does not exist` from a half-populated metadata).
 import src.models  # noqa: F401
 from tests.db_pg._schema_replay import drop_public, migrate_to_head, reset_to_head, truncate_dirty
+from tests.db_pg.pgserver_reaper import pgdata_root
 
 
 _VALID_BACKENDS = {"container", "embedded", "pgserver"}
@@ -132,6 +134,28 @@ def _worker_database_name(worker_id: str) -> str | None:
 #: Lock-table slots per connection on the test server (Postgres default: 64).
 _TEST_MAX_LOCKS_PER_TRANSACTION = 1024
 
+_DEFAULT_MAX_CONNECTIONS = 100
+_TEST_CONNECTIONS_PER_WORKER = 32
+
+
+def _test_max_connections() -> int:
+    workers = int(os.environ.get("PYTEST_XDIST_WORKER_COUNT") or 1)
+    return max(_DEFAULT_MAX_CONNECTIONS, _TEST_CONNECTIONS_PER_WORKER * workers)
+
+
+_DURABILITY_OFF_SETTINGS = "fsync = off\nsynchronous_commit = off\nfull_page_writes = off\n"
+
+_DURABILITY_OFF_PGDATA: set[Path] = set()
+
+
+def _test_server_settings(pgdata) -> str:
+    settings = (
+        f"max_locks_per_transaction = {_TEST_MAX_LOCKS_PER_TRANSACTION}\nmax_connections = {_test_max_connections()}\n"
+    )
+    if Path(pgdata).resolve() in _DURABILITY_OFF_PGDATA:
+        settings += _DURABILITY_OFF_SETTINGS
+    return settings
+
 
 def _configure_new_pgdata() -> None:
     """Give every pgserver data dir this run creates a larger lock table.
@@ -153,7 +177,7 @@ def _configure_new_pgdata() -> None:
         original(self)
         if fresh:
             with open(self.pgdata / "postgresql.conf", "a", encoding="utf-8") as conf:
-                conf.write(f"\nmax_locks_per_transaction = {_TEST_MAX_LOCKS_PER_TRANSACTION}\n")
+                conf.write("\n" + _test_server_settings(self.pgdata))
 
     ensure_pgdata_inited._agnes_configured = True
     PostgresServer.ensure_pgdata_inited = ensure_pgdata_inited
@@ -176,7 +200,8 @@ def _start_dedicated_pgserver() -> Iterator[str]:
 
     from tests.db_pg.pgserver_reaper import OWNER_SENTINEL
 
-    tmpdir = tempfile.mkdtemp(prefix="agnes-pgserver-")
+    pgdata_root().mkdir(parents=True, exist_ok=True)
+    tmpdir = tempfile.mkdtemp(prefix="agnes-pgserver-", dir=pgdata_root())
     server = None
     _configure_new_pgdata()
     try:
@@ -219,7 +244,6 @@ def _start_pgserver(testrun_uid: str, worker_id: str) -> Iterator[str]:
     The checkout token keeps two git worktrees from ever selecting the same
     data dir, matching the DATA_DIR scheme in the root conftest.
     """
-    import tempfile
     from pathlib import Path
 
     import pixeltable_pgserver as pgserver
@@ -228,8 +252,9 @@ def _start_pgserver(testrun_uid: str, worker_id: str) -> Iterator[str]:
     from tests.db_pg.pgserver_reaper import OWNER_SENTINEL
 
     checkout_token = hashlib.sha256(str(Path(__file__).resolve().parents[2]).encode()).hexdigest()[:8]
-    pgdata = Path(tempfile.gettempdir()) / f"agnes-pgserver-{checkout_token}-{testrun_uid}"
+    pgdata = pgdata_root() / f"agnes-pgserver-{checkout_token}-{testrun_uid}"
     pgdata.mkdir(parents=True, exist_ok=True)
+    _DURABILITY_OFF_PGDATA.add(pgdata.resolve())
 
     server = None
     _configure_new_pgdata()
