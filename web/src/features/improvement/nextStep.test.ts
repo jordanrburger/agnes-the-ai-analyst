@@ -36,4 +36,11 @@ describe('nextStep for an unshared domain', () => {
     expect(step?.label).toContain('Finance')
     expect(step?.detail).not.toContain('md_gone')
   })
+
+  it('asks an admin to share the domain when the viewer cannot open Access', () => {
+    const step = nextStep(proposal(['md_fin']), domains, false)
+    expect(step?.label).toBe('Ask an admin to share Finance')
+    expect(step?.detail).toContain('Ask an admin to share Finance')
+    expect(step?.href).toBeUndefined()
+  })
 })

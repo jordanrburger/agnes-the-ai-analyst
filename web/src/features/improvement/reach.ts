@@ -23,21 +23,28 @@ function reachText(shared: SharedWith, domains: readonly Domain[]): string {
   return `${groups}, only those who can read ${namesOf(domains, shared.narrowed_by)}`
 }
 
-function unsharedReason(shared: SharedWith, domains: readonly Domain[]): string | null {
+function unsharedReason(
+  shared: SharedWith,
+  domains: readonly Domain[],
+  canOpenAccess: boolean,
+): string | null {
   if (shared.unshared_domains.length === 0) return null
+  const names = namesOf(domains, shared.unshared_domains)
   const verb = shared.unshared_domains.length === 1 ? "isn't" : "aren't"
-  return `${namesOf(domains, shared.unshared_domains)} ${verb} shared with any group`
+  const fact = `${names} ${verb} shared with any group`
+  return canOpenAccess ? fact : `${fact}. Ask an admin to share ${names}.`
 }
 
 export function describeReach(
   shared: SharedWith,
   domains: readonly Domain[],
   retired = false,
+  canOpenAccess = true,
 ): Reach {
   if (retired) return { text: 'No one (retired)', reason: null, fixDomainId: null }
   return {
     text: reachText(shared, domains),
-    reason: unsharedReason(shared, domains),
-    fixDomainId: firstKnown(domains, shared.unshared_domains),
+    reason: unsharedReason(shared, domains, canOpenAccess),
+    fixDomainId: canOpenAccess ? firstKnown(domains, shared.unshared_domains) : null,
   }
 }

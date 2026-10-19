@@ -4,6 +4,7 @@ import { useMemo, useState } from 'react'
 import { ApiError } from '../../../../api/errors'
 import { toast } from '../../../../patterns/toast'
 import { ConfirmAction, DetailPage, StateView } from '../../../../patterns'
+import { canOpenAccess } from '../../../../features/improvement/access'
 import { improvementApi } from '../../../../features/improvement/api'
 import { DecisionDialog } from '../../../../features/improvement/DecisionDialog'
 import { NoteField } from '../../../../features/improvement/NoteField'
@@ -129,7 +130,7 @@ function ProposalRoute() {
           promote: () => setDialog('promote'),
         })
       }
-      notes={(p) => proposalNotes(p, domains.data ?? [])}
+      notes={(p) => proposalNotes(p, domains.data ?? [], canOpenAccess(bootstrap.user))}
       sections={(p) =>
         proposalSections(p, {
           client,

@@ -57,11 +57,12 @@ export function proposalHeader(proposal: Proposal, handlers: ProposalHandlers): 
     eyebrow: gap ? 'Source gap' : 'Improvement proposal',
     title: proposal.semantic?.address || proposal.title,
     subtitle: proposalChange(proposal, true),
-    back: gap
-      ? { href: SOURCE_GAPS_PATH, label: 'Source gaps' }
-      : proposal.evidence_withheld
-        ? { href: '/metric-catalog', label: 'Metrics' }
-        : { href: IMPROVEMENT_PATH, label: 'Review' },
+    back:
+      gap && handlers.isAdmin
+        ? { href: SOURCE_GAPS_PATH, label: 'Source gaps' }
+        : gap || proposal.evidence_withheld
+          ? { href: '/metric-catalog', label: 'Metrics' }
+          : { href: IMPROVEMENT_PATH, label: 'Review' },
     status: { label: label(STATUS_LABELS, proposal.status), color: statusColor(proposal.status) },
     facts: [
       { label: 'Why', value: whyText(proposal) },
@@ -81,8 +82,9 @@ export function proposalHeader(proposal: Proposal, handlers: ProposalHandlers): 
   }
 }
 
-export function proposalNotes(proposal: Proposal, domains: Domain[]) {
-  const step = proposal.target_kind === 'source_gap' ? null : nextStep(proposal, domains)
+export function proposalNotes(proposal: Proposal, domains: Domain[], canOpenAccess: boolean) {
+  const step =
+    proposal.target_kind === 'source_gap' ? null : nextStep(proposal, domains, canOpenAccess)
   return (
     <>
       {step && (

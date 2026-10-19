@@ -109,4 +109,15 @@ describe('isUnknownDomain', () => {
     }))
     expect(isUnknownDomain(many, 'md_elsewhere')).toBe(false)
   })
+
+  it('tells a viewer who cannot open Access to ask an admin, with no fix link', () => {
+    const reach = describeReach(
+      shared({ kind: 'admins_only', unshared_domains: ['md_fin'] }),
+      domains,
+      false,
+      false,
+    )
+    expect(reach.reason).toBe("Finance isn't shared with any group. Ask an admin to share Finance.")
+    expect(reach.fixDomainId).toBeNull()
+  })
 })
