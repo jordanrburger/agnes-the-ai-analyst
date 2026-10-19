@@ -62,6 +62,7 @@ class TestPlainLanguageModes:
         # A blank mode reads as local — the schema default, and what every
         # other consumer already assumes.
         assert _mode_words("")["word"] == "local"
+        assert _mode_words("local", server_only=True) == {"label": "Server only", "word": "local"}
         assert _mode_words(None)["word"] == "local"
 
     def test_an_unknown_mode_reads_as_itself(self, seeded_app):
