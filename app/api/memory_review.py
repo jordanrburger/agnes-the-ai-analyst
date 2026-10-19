@@ -20,12 +20,17 @@ from app.instance_config import get_memory_config
 from src.corporate_memory.checks import check_waits
 from src.corporate_memory.check_scoring import ROLE_PROPOSAL, ROLE_RECHECK
 from src.corporate_memory.check_summary import (
+    ANSWERS_EARLIER,
+    ANSWERS_NONE,
+    ANSWERS_PARTIAL,
     ArmSummary,
     arm_label,
     expectation_text,
     latest_arms,
     outcome_text,
+    partial_outcome_text,
     summarise_run,
+    unfinished_verdict,
     verdict_text,
 )
 from src.corporate_memory.curation import curated_domain_ids, metric_owner_scope, sees_domains, sees_proposal
@@ -644,20 +649,36 @@ def _check_run(row: dict[str, Any]) -> MemoryCheckRunOut:
     return MemoryCheckRunOut.model_validate(fields)
 
 
-def _latest_check_run(runs: list[dict[str, Any]], reader: MemoryReader) -> MemoryCheckLatestOut | None:
+def _latest_check_run(
+    runs: list[dict[str, Any]], reader: MemoryReader, proposal_id: str | None
+) -> MemoryCheckLatestOut | None:
+    repo = memory_checks_repo()
+    current = repo.latest_evaluation(proposal_id, reader=reader) if proposal_id else None
     latest = latest_arms(runs)
     if latest is None:
-        return None
+        stopped = unfinished_verdict(current, answers=ANSWERS_NONE) if current else None
+        if current is None or stopped is None:
+            return None
+        return MemoryCheckLatestOut(evaluation_id=current["id"], verdict=stopped, answers=[])
     evaluation_id, role, with_item, without_item = latest
-    evaluation = memory_checks_repo().get_evaluation(evaluation_id, reader=reader) or {}
+    evaluation = repo.get_evaluation(evaluation_id, reader=reader) or {}
+    if role != ROLE_PROPOSAL:
+        current = None
+    partial = unfinished_verdict(evaluation, answers=ANSWERS_PARTIAL)
+    outcome = partial_outcome_text if partial else outcome_text
     answers = [
         MemoryCheckAnswerOut(
-            label=arm_label(role, s.arm), outcome=outcome_text(s), answer=s.answer, answer_right=s.answer_right
+            label=arm_label(role, s.arm), outcome=outcome(s), answer=s.answer, answer_right=s.answer_right
         )
         for s in (with_item, without_item)
         if s is not None
     ]
-    verdict = verdict_text(role, with_item, without_item, margin=float(evaluation.get("margin") or 0.0))
+    shown = ANSWERS_PARTIAL if current is not None and current["id"] == evaluation_id else ANSWERS_EARLIER
+    verdict = (
+        (unfinished_verdict(current, answers=shown) if current else None)
+        or partial
+        or verdict_text(role, with_item, without_item, margin=float(evaluation.get("margin") or 0.0))
+    )
     return MemoryCheckLatestOut(evaluation_id=evaluation_id, verdict=verdict, answers=answers)
 
 
@@ -993,7 +1014,7 @@ def get_memory_check(check_id: str, reviewer: _Reviewer = Depends(_reviewer)) ->
         {
             **_check(row).model_dump(),
             "runs": [_check_run(r) for r in rows],
-            "latest": _latest_check_run(compared, reader),
+            "latest": _latest_check_run(compared, reader, row.get("proposal_id")),
         }
     )
 
