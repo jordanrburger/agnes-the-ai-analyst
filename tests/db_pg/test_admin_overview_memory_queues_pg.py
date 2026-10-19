@@ -239,7 +239,7 @@ def test_large_counts_are_reported_whole(world):
 
 
 def test_the_per_item_notifier_only_covers_queues_that_have_item_cards(world):
-    assert set(aqn._decision_queue_keys()) <= set(QUEUE_KEYS)
+    assert set(aqn._decision_queue_keys()) == set(QUEUE_KEYS)
     assert not set(aqn._decision_queue_keys()) & aqn.ROLLED_UP_QUEUE_KEYS
 
 
