@@ -5887,10 +5887,13 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "kind": "bool",
             "default": _flag_default("features", "autonomous_agent_enabled", False),
             "hint": (
-                "Autonomous agent: a message an unattended agent run posts to its owner also sends one Slack "
-                "direct message with the conversation title and a link, when Slack is set up and linked. "
-                "Needs agent conversations, agent topics and durable agent runs. OFF sends no Slack message. "
-                "Turn on only once every gateway, API process and worker runs a release that carries it."
+                "Autonomous agent: an agent's owner can pause an agent, and a paused agent starts "
+                "no schedule, run or chat turn; a message an unattended agent run posts to its owner also "
+                "sends one Slack direct message with the conversation title and a link, when Slack is set up "
+                "and linked. Needs agent conversations, agent topics and durable agent runs. OFF: pausing "
+                "answers 409 autonomous_agent_disabled and no Slack message is sent; an existing pause stays "
+                "in force and can be resumed. Turn on only once every gateway, API process and worker runs a "
+                "release that carries it."
             ),
         },
         "standing_instructions_enabled": {
