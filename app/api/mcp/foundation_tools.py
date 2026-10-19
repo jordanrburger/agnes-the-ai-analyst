@@ -1478,6 +1478,7 @@ AGENT_PROFILE_TOOL_NAMES: frozenset[str] = frozenset(
         "agent_run_get",
         "agent_run_transcript",
         "agent_attention",
+        "agent_task_list",
         "agent_schedules",
         "agent_run_report_outcome",
         "agent_run_cancel",
