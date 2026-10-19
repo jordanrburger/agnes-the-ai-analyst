@@ -86,6 +86,14 @@
       <div class="cc-head-text">
         <p id="cc-agent" class="cc-eyebrow"></p>
         <h2 id="cc-title" class="cc-title"></h2>
+        <div class="cc-members-wrap">
+          <button type="button" id="cc-members" class="cc-members" aria-expanded="false" aria-controls="cc-members-pop" hidden></button>
+          <div id="cc-members-pop" class="cc-members-pop" role="dialog" aria-label="People in this channel" hidden>
+            <input id="cc-members-filter" class="cc-members-filter" type="search" placeholder="Filter people" aria-label="Filter people" autocomplete="off" hidden>
+            <ul id="cc-members-list" class="cc-members-list"></ul>
+            <a id="cc-members-add" class="cc-members-add" href="#" hidden>Add people</a>
+          </div>
+        </div>
       </div>
       <a id="cc-settings" class="btn btn-secondary btn-sm" href="#" hidden>Settings</a>
     </header>
@@ -132,9 +140,11 @@
           <div id="cc-menu" class="cloud-chat-slash-menu" hidden>
             <ul id="cc-menu-results" class="cloud-chat-slash-menu-results" role="listbox"></ul>
           </div>
-          <textarea id="cc-input" rows="3" placeholder="Write a message" aria-autocomplete="list" aria-controls="cc-menu-results"></textarea>
-          <div class="cc-composer-row">
-            <button type="submit" id="cc-send" class="btn btn-primary">Send</button>
+          <div class="cc-box">
+            <textarea id="cc-input" rows="1" placeholder="Write a message" aria-autocomplete="list" aria-controls="cc-menu-results"></textarea>
+            <button type="submit" id="cc-send" class="cloud-chat-send-btn" aria-label="Send">
+              <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 19V5M6 11l6-6 6 6" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            </button>
           </div>
           <p id="cc-ask-help" class="cc-help"></p>
         </form>
@@ -173,6 +183,7 @@
          reader's groups gave access, and a way to see how it is set up. Filled
          by chat.js (_paintSharedAgentLine); empty and hidden for own agents. #}
       <span id="chat-thread-agent-meta" class="cloud-chat-shared-line" hidden></span>
+      {% if can_agent_panel %}
       <button type="button" id="chat-agent-panel-open" class="cloud-chat-agent-panel-btn"
               title="Agent panel"
               aria-label="Agent panel" hidden>
@@ -182,6 +193,7 @@
           <path d="M10 2.5v11"/>
         </svg>
       </button>
+      {% endif %}
       <span id="chat-thread-memory" class="cloud-chat-thread-memory" hidden>{{ ds.icon('notebook') }}Memory off</span>
       {# "Files" — the way OUT for files the agent generated in the session
          workspace (#1611): a skill renders a .docx/.pptx into the sandbox and
@@ -355,7 +367,7 @@
     {% if admin_setup and not admin_setup.complete %}
     <script>window._agAdminSetupPending = true;</script>
     {% endif %}
-    <aside id="chat-capabilities" class="cloud-chat-capabilities">
+    <aside id="chat-capabilities" class="cloud-chat-capabilities"{% if embedded_view(request) and request.query_params.get('agent') %} hidden{% endif %}>
       {% set _first_name = user.name.split(' ')[0] if user.name else '' %}
       {# The greeting, shared by both intro branches. Extracted so the markup
          cannot drift between them — the setup state is still a person arriving
@@ -474,9 +486,10 @@
         </span>
         {% else %}
         <span class="cld-orb" aria-hidden="true">
-          {{ agnes_orb.orb(css_class='cld-orb-img', size=76) }}
+          {{ agnes_orb.orb(css_class='cld-orb-img', size=96) }}
         </span>
         {% endif %}
+        <span id="chat-hero-avatar" class="cld-agent-avatar" data-agent-avatar-size="96" data-agent-avatar-face="always" data-agent-avatar-track="cursor" hidden></span>
         <div id="chat-agent-select" class="cloud-chat-agent-select" hidden
              data-brand="{{ instance_brand_short or 'Agnes' }}">
           {# An `h1` AROUND the button, not instead of it. The identity is both
@@ -485,7 +498,8 @@
              <button> has no heading at all, which is what the first cut of
              this hero shipped. The zero state has its own h1 and hides this
              one, so there is exactly one either way. #}
-          <h1 class="cld-identity">
+          {% set identity_tag = 'h2' if embedded_view(request) else 'h1' %}
+          <{{ identity_tag }} class="cld-identity">
           <button type="button" id="chat-agent-select-btn"
                   class="cloud-chat-agent-select-btn"
                   aria-haspopup="listbox" aria-expanded="false"
@@ -493,7 +507,7 @@
             <span id="chat-agent-select-label" class="cloud-chat-agent-select-label">{{ instance_brand_short or 'Agnes' }}</span>
             <svg class="cloud-chat-agent-select-caret" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M6 9l6 6 6-6" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>
           </button>
-          </h1>
+          </{{ identity_tag }}>
           {# The panel. A filter appears only once the list is long enough to need
              one — a search box over five rows is furniture.
 
@@ -679,6 +693,8 @@
       {% endif %}
     </aside>
 
+    <div id="agent-conv-header"></div>
+
     <div id="chat-messages" class="cloud-chat-messages" aria-live="polite"></div>
     <div data-agnes-island="transcript-items" hidden></div>
 
@@ -728,6 +744,8 @@
          author-written strings, never innerHTML). #}
       <div id="chat-artifact-chips" class="cloud-chat-attachments" hidden
            aria-live="polite" aria-label="Attached artifacts"></div>
+      <div id="chat-run-reply" class="cloud-chat-attachments" hidden
+           aria-live="polite" aria-label="About a run"></div>
       <div id="chat-artifact-selection" class="cloud-chat-artifact-selection" hidden aria-live="polite">
         <span id="chat-artifact-selection-label" class="cloud-chat-artifact-selection-label">Selected</span>
         <span id="chat-artifact-selection-text" class="cloud-chat-artifact-selection-text"></span>
@@ -737,6 +755,7 @@
         <div id="chat-artifact-selection-images" class="cloud-chat-artifact-selection-images" hidden></div>
       </div>
       <div data-agnes-island="decision-panel" data-agnes-spa-portal class="tailwindcss-preflight"></div>
+      <p id="chat-composer-reach" class="cloud-chat-composer-reach" hidden aria-live="polite"></p>
       {# Agnes-branded placeholder + an inner .cloud-chat-composer wrapper
          so the green pill can live INSIDE the form while the form itself
          acts as the hero box's middle row in the dashboard empty state
@@ -820,18 +839,8 @@
          thing on the page that can answer anything and the question worth
          suggesting is the setup one — without promising the composer can
          perform the setup itself. #}
-      {# `data-placeholder-blocked` is the third wording, and it is per AGENT
-         rather than per instance, so chat.js swaps it in (`_renderAgentHero`)
-         when the selected agent can reach no data right now.
-         Without it the page's largest, brightest element invited a data
-         question in exactly the four states whose own reach line had just said
-         the data is unavailable — the suggestions were withheld and the
-         composer was not. It still ASKS, because a blocked agent answers
-         general questions perfectly well; it just stops promising the company's
-         numbers. #}
       <textarea id="chat-input" class="cloud-chat-input" rows="1"
         aria-label="Message"
-        data-placeholder-blocked="Ask a general question…"
         data-placeholder-default="{% if admin_notice %}Ask how to get {{ instance_brand_short or 'Agnes' }} set up…{% else %}Ask a question…{% endif %}"
         placeholder="{% if admin_notice %}Ask how to get {{ instance_brand_short or 'Agnes' }} set up…{% else %}Ask a question…{% endif %}"></textarea>
       {# No agent picker in the composer.
@@ -890,6 +899,11 @@
          on, and its whole row now belongs to the suggestions that follow. The
          Stack itself is one click away from the rail and from the Library. #}
     </form>
+
+    <div id="chat-readonly-bar" class="cloud-chat-readonly-bar" role="status" hidden>
+      <span>Earlier conversation &middot; read only</span>
+      <button type="button" id="chat-readonly-back" class="btn btn-secondary btn-sm">Back to current</button>
+    </div>
 
     {# ── Suggested for you — BELOW the composer ──────────────────────────────
        Its own direct child of .cloud-chat-main; flex order (chat.css) places
@@ -1279,7 +1293,10 @@
   {# Deck preview widget island (ADR-FE-7). Hidden until chat.js opens a
      deck; hidden elements take no grid track. #}
   <div data-agnes-island="deck-preview" data-agnes-spa-portal class="tailwindcss-preflight" hidden></div>
+  <div data-agnes-island="agent-conversation" data-agnes-spa-portal class="tailwindcss-preflight" hidden></div>
+  {% if can_agent_panel %}
   <div data-agnes-island="agent-panel" data-placement="docked" data-toasts="own" data-agnes-spa-portal class="tailwindcss-preflight" hidden></div>
+  {% endif %}
 </div>
 {% endblock %}
 
@@ -1340,5 +1357,9 @@
   {{ spa_island_tags('src/islands/deck-preview/main.tsx') }}
   {{ spa_island_tags('src/islands/decision-panel/main.tsx') }}
   {{ spa_island_tags('src/islands/transcript-items/main.tsx') }}
+  {{ spa_island_tags('src/islands/agent-conversation/main.tsx') }}
+  {{ spa_island_tags('src/islands/run-cards/main.tsx') }}
+  {% if can_agent_panel %}
   {{ spa_island_tags('src/islands/agent-panel/main.tsx') }}
+  {% endif %}
 {% endblock %}

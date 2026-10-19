@@ -51,7 +51,7 @@ const offenders = sourceFiles(SRC)
 const RULES =
   'A status is drawn by StatusMark from statusWords.ts: one meaning, one word, one mark, one colour. See the Rules story at Patterns/StatusMark.'
 
-describe('status glyph guard', () => {
+describe('one-meaning-one-word-one-mark: status glyph guard', () => {
   it('spots a status glyph imported from the design system icons, and nothing else', () => {
     expect(
       statusGlyphImports(`import { TriangleAlertIcon, XIcon } from '@keboola/design/icons'`),

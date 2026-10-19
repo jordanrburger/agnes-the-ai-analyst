@@ -165,6 +165,9 @@ public struct ChatSessionInfo: Equatable, Sendable {
   public let resumed: Bool
   public let messages: [ChatHistoryMessage]
   public let historyTruncated: Bool
+  public let agentPostSeq: Int?
+  public let before: String?
+  public let hasMore: Bool?
 
   public init(
     sessionID: String,
@@ -173,7 +176,10 @@ public struct ChatSessionInfo: Equatable, Sendable {
     state: String,
     resumed: Bool,
     messages: [ChatHistoryMessage],
-    historyTruncated: Bool
+    historyTruncated: Bool,
+    agentPostSeq: Int? = nil,
+    before: String? = nil,
+    hasMore: Bool? = nil
   ) {
     self.sessionID = sessionID
     self.agentID = agentID
@@ -182,6 +188,9 @@ public struct ChatSessionInfo: Equatable, Sendable {
     self.resumed = resumed
     self.messages = messages
     self.historyTruncated = historyTruncated
+    self.agentPostSeq = agentPostSeq
+    self.before = before
+    self.hasMore = hasMore
   }
 
   public var isArchived: Bool { state == "archived" }
@@ -448,7 +457,10 @@ public enum ChatRecordDecoder {
       resumed: object["resumed"]?.boolValue ?? false,
       messages: (object["messages"]?.arrayValue ?? []).enumerated()
         .map { decodeHistoryMessage(index: $0.offset, value: $0.element) },
-      historyTruncated: object["history_truncated"]?.boolValue ?? false
+      historyTruncated: object["history_truncated"]?.boolValue ?? false,
+      agentPostSeq: object["agent_post_seq"]?.intValue,
+      before: object["before"].flatMap { $0.isNull ? nil : $0.stringValue },
+      hasMore: object["has_more"]?.boolValue
     )
   }
 

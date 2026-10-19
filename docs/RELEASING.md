@@ -765,20 +765,22 @@ an image.
 - Push to non-main `<prefix>/<branch>` → `:dev`, `:dev-YYYY.MM.N`,
   `:dev-<branch-slug>`, and (when prefix isn't a Git Flow convention)
   `:dev-<prefix>-latest` alias.
-- Dispatch on a `vX.Y.Z` tag → `:vX.Y.Z` only, built from the commit the tag
-  names. `tag-release.yml` dispatches it when it creates or publishes the tag,
+- Dispatch on a `vX.Y.Z` tag → `:vX.Y.Z` only (in GHCR and, when it is
+  configured, in the Artifact Registry mirror, one push so both carry the same
+  digest), built from the commit the tag names. `tag-release.yml` dispatches it when it creates or publishes the tag,
   never for a release that was already published, and only when the tag's own
   `release.yml` has this path (an older tag would run its old workflow and
   publish a dev image, so it gets a warning and no build). The run refuses a
-  tag whose `:vX.Y.Z` already exists, so the image is never replaced;
+  tag whose `:vX.Y.Z` already exists in either registry, so the image is
+  never replaced (a run that landed the GHCR tag but not the mirror's is
+  therefore not re-runnable: cut the next version);
   `gh workflow run release.yml --ref vX.Y.Z` only builds a missing one, and
   only for a tag whose own `release.yml` has this path. Runs
   on a version tag queue instead of cancelling each other. The image carries
   `AGNES_BUILD_TAG=vX.Y.Z`, `AGNES_COMMIT_SHA=<that commit>` and
   `AGNES_VERSION=X.Y.Z+<year>.<month>.<run id>`, and the run refuses a tag
   whose `pyproject.toml` version differs. It claims no CalVer tag, moves no
-  `:stable`, `:rapid`, `:daily` or `:dev-*` tag, skips the Artifact Registry
-  mirror, and runs `smoke-test` but never `rollback-on-smoke-fail` or
+  `:stable`, `:rapid`, `:daily` or `:dev-*` tag, and runs `smoke-test` but never `rollback-on-smoke-fail` or
   `e2e-bind-mount`. This is the image the fleet cuts a release from: it reads
   those three values and requires the run's own `smoke-test` job to have
   passed.
@@ -855,12 +857,19 @@ Notes:
 - The workflow does NOT delete the failed git tag (CalVer immutability is
   preserved) — only the `:stable` and `:rapid` aliases are re-pointed (in
   GHCR, and in the Artifact Registry mirror when it is configured; never
-  `:daily`) and the failed image gains a GHCR `:deprecated-*` audit alias.
+  `:daily`) and the failed image gains a `:deprecated-*` audit alias in GHCR
+  and, when it is configured, in the mirror (copied by digest and verified).
 - Re-tag order is `:stable`/`:rapid` recovery first, then `:deprecated-*` audit, so
   a mid-step interruption leaves production healthy with at-worst missing
   audit metadata.
 - Concurrency: `cancel-in-progress: false` (overrides the caller workflow's
   cancellation policy) so a rollback is never killed mid-flight.
+- To keep a build out of every fleet cut without rolling anything back, mark
+  it by hand: `gh workflow run rollback.yml -f failed_image_tag=vX.Y.Z -f
+  mark_only=true` (a `stable-YYYY.MM.N` tag works too). It writes only
+  `:deprecated-vX.Y.Z` (or `:deprecated-YYYY.MM.N`), by digest, into GHCR and
+  the mirror, re-points nothing and opens no issue. Use the workflow rather
+  than a local `docker` push: only these workflows can write to the mirror.
 
 ### `promote-daily.yml` — the daily delivery channel
 
@@ -898,8 +907,11 @@ authenticate through GitHub OIDC and Workload Identity Federation
 (`id-token: write`); no service-account key is stored in GitHub. The mirror
 carries the same channel tags as GHCR — `stable`, `rapid`, `daily`,
 `standard` — plus the `stable-YYYY.MM.N` CalVer tags of builds made while it
-was enabled, the branch (`dev`, `dev-YYYY.MM.N`) tags, and `rollback.yml`
-re-points its `stable` and `rapid` together with GHCR's.
+was enabled, the branch (`dev`, `dev-YYYY.MM.N`) tags, and the
+`vX.Y.Z` version-tag images built while it was enabled, and the
+`deprecated-*` markers `rollback.yml` writes; `rollback.yml` re-points its
+`stable` and `rapid` together with GHCR's. GHCR alone carries `sha-*`,
+`dev-<slug>` and `dev-<prefix>-latest`.
 
 `promote-daily.yml` runs daily and re-points `:daily` and `:standard` (GHCR,
 plus the Artifact Registry mirror when configured) at the digest `:rapid` holds

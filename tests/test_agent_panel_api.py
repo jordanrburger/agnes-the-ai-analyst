@@ -14,6 +14,12 @@ def _auth(token: str) -> dict:
 
 @pytest.fixture
 def env(tmp_path, monkeypatch, shared_app):
+    from app import switches
+
+    real_switch_value = switches.switch_value
+    monkeypatch.setattr(
+        switches, "switch_value", lambda name: True if name == "agent_panel" else real_switch_value(name)
+    )
     monkeypatch.setenv("DATA_DIR", str(tmp_path))
     monkeypatch.setenv("JWT_SECRET_KEY", "test-secret-key-minimum-32-characters!!")
 
@@ -72,7 +78,7 @@ def test_owner_gets_management_and_the_about_details(env):
     assert body["kind"] == "built"
     assert body["role"] == "Digests the pipeline"
     assert body["can_manage"] is True
-    assert body["builder_path"] == f"/agents?open={env['agent_id']}"
+    assert body["builder_path"] == f"/agents/build?open={env['agent_id']}"
     assert body["tabs"] == ["about", "schedules"]
 
 
@@ -137,3 +143,12 @@ def test_instructions_tab_follows_the_switch_and_the_viewer(env, monkeypatch):
     assert "instructions" in _panel(env, "recipient1").json()["tabs"]
     assert "instructions" not in _panel(env, "admin1").json()["tabs"]
     assert _panel(env, "stranger1").status_code == 404
+
+
+def test_panel_refuses_with_a_typed_404_while_the_switch_is_off(env, monkeypatch):
+    from app import switches
+
+    monkeypatch.setattr(switches, "switch_value", lambda name: False)
+    res = _panel(env, "owner1")
+    assert res.status_code == 404
+    assert res.json()["detail"]["code"] == "agent_panel_disabled"

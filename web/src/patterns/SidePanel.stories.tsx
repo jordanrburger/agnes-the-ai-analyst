@@ -126,13 +126,12 @@ function DockedDemo({ initialOpen = true }: { initialOpen?: boolean }) {
       title="Monthly close checker"
       closeLabel="Close agent panel"
       tabs={{
-        label: 'Agent panel',
         value: tab,
         onChange: setTab,
         items: [
           { value: 'runs', label: 'Runs', flag: 'Needs your attention' },
           { value: 'files', label: 'Files' },
-          { value: 'how', label: 'How it works' },
+          { value: 'about', label: 'About' },
         ],
       }}
     >
@@ -170,7 +169,7 @@ export const DockedOnAPhone: Story = {
     docs: {
       description: {
         story:
-          'On a phone the same props open the overlay sheet: the title in its header, the tabs as the first row of the body.',
+          'On a phone the same props open the overlay sheet with the same one row: the tabs and Close stay pinned above the scrolling body.',
       },
     },
   },
@@ -186,12 +185,11 @@ export const DockedOnAPhone: Story = {
           docked
           title="Monthly close checker"
           tabs={{
-            label: 'Agent panel',
             value: tab,
             onChange: setTab,
             items: [
               { value: 'runs', label: 'Runs' },
-              { value: 'how', label: 'How it works' },
+              { value: 'about', label: 'About' },
             ],
           }}
         >

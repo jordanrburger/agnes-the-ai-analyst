@@ -7,6 +7,7 @@ import typer
 from cli.client import api_delete, api_get, api_patch, api_post, api_put, error_detail, error_detail_object
 from cli.commands.admin_activity import activity_app
 from cli.commands.admin_analytics import analytics_app as admin_analytics_app
+from cli.commands.admin_agents import admin_agents_app
 from cli.commands.admin_artifacts import admin_artifacts_app
 from cli.commands.admin_ask import app as admin_ask_app
 from cli.commands.admin_autodoc import autodoc_tables
@@ -47,12 +48,31 @@ from cli.commands.admin_voice import admin_voice_secret_app
 from cli.commands.admin_wallet import admin_wallet_app
 from cli.commands.db import db_app as admin_db_app
 from cli.commands.memory_admin import memory_admin_app
-from src.repositories import (
-    column_metadata_repo,
-    user_group_members_repo,
-    user_groups_repo,
-    users_repo,
-)
+
+
+def column_metadata_repo():
+    from src.repositories import column_metadata_repo as _factory
+
+    return _factory()
+
+
+def user_group_members_repo():
+    from src.repositories import user_group_members_repo as _factory
+
+    return _factory()
+
+
+def user_groups_repo():
+    from src.repositories import user_groups_repo as _factory
+
+    return _factory()
+
+
+def users_repo():
+    from src.repositories import users_repo as _factory
+
+    return _factory()
+
 
 admin_app = typer.Typer(help="Admin operations (requires admin role)")
 admin_app.add_typer(
@@ -72,6 +92,7 @@ admin_app.add_typer(admin_digest_app, name="digest", help="Maintained digest CRU
 admin_app.add_typer(admin_channel_app, name="channel", help="Team channels on the instance: list, archive, delete")
 admin_app.add_typer(admin_artifacts_app, name="artifacts", help="Artifacts usage, ownership, GC")
 admin_app.add_typer(admin_user_app, name="user", help="One user's data: personal memory counts and erase")
+admin_app.add_typer(admin_agents_app, name="agents", help="Act on any person's agent: transfer ownership")
 knowledge_app = typer.Typer(help="Knowledge-artifact packaging + digests (K3/K4)")
 knowledge_app.add_typer(
     admin_knowledge_packaging_app, name="packaging", help="Per-collection knowledge.duckdb artifact packaging (K3)"

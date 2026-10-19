@@ -456,6 +456,28 @@ class TestEffectiveAccessTool:
             with pytest.raises(httpx.HTTPStatusError, match="internal error"):
                 _run(mod.effective_access(table="bi_chargeability"))
 
+    def test_a_table_in_a_granted_but_unsubscribed_package_gets_the_subscribe_hint(self):
+        mod = _import_mod()
+        payload = _effective_access_payload()
+        payload["table_stack_hint"] = {
+            "table_id": "bi_chargeability",
+            "available_in": [{"id": "pkg_people", "name": "People"}],
+        }
+
+        with patch("app.api.mcp_http._current_token") as tv, patch("httpx.AsyncClient") as MC:
+            tv.get.return_value = "tok"
+            get = AsyncMock(return_value=_mock_resp(payload))
+            MC.return_value.__aenter__.return_value.get = get
+            result = _run(mod.effective_access(table="Bi_Chargeability"))
+
+        assert get.call_args_list[0].kwargs["params"] == {"table": "Bi_Chargeability"}
+        assert result["table_id"] == "bi_chargeability"
+        assert result["granted"] is False
+        assert result["in_stack"] is False
+        assert result["available_in"] == [{"id": "pkg_people", "name": "People"}]
+        assert "stack_subscribe" in result["next_step"]
+        assert "pkg_people" in result["next_step"]
+
 
 # ── stack tools (issue #621) ──────────────────────────────────────────────────────
 

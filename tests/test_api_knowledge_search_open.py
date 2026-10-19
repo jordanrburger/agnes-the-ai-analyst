@@ -281,22 +281,22 @@ def test_i1_native_check_is_keyed_on_the_search_type_not_the_mapped_library_kind
     strings for `plugin` today, which is exactly what let the wrong
     comparison hide. This monkeypatches in a NON-identity entry (mirroring
     the docstring's own extension example) and proves the hit still routes
-    native: with the bug, `library_kind = "agent_template"` is not a member
+    native: with the bug, `library_kind = "skill"` is not a member
     of a frozenset built from the search-side key `"agent"`, and the hit
     would silently degrade to `{"path": "/library"}`.
     """
     mapping = dict(ks._SEARCH_KIND_TO_LIBRARY_KIND)
-    mapping["agent"] = "agent_template"
+    mapping["agent"] = "skill"
     monkeypatch.setattr(ks, "_SEARCH_KIND_TO_LIBRARY_KIND", mapping)
     monkeypatch.setattr(
         ks,
         "_NATIVE_SEARCH_KINDS",
         frozenset(k for k, v in mapping.items() if v in LIBRARY_DISPATCH),
     )
-    assert "agent_template" in LIBRARY_DISPATCH, "the example kind must be real, or this test proves nothing"
+    assert "skill" in LIBRARY_DISPATCH, "the example kind must be real, or this test proves nothing"
 
     route = ks._open_route({"type": "agent", "id": "some-agent-template-id"})
-    assert route == {"native": {"destination": "library", "key": "agent_template:some-agent-template-id"}}
+    assert route == {"native": {"destination": "library", "key": "skill:some-agent-template-id"}}
 
 
 def test_m1_table_id_is_url_encoded_like_hreffor(seeded_app, monkeypatch, tmp_path):

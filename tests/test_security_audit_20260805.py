@@ -453,6 +453,10 @@ _NON_SQL_QUOTED_FAMILIES: list[tuple[str, str]] = [
         r'src/voice/prompt\.py:\d+:.*"\{disclosure\}"',
         "voice-call system prompt: quotes delimit the AI disclosure sentence the model speaks, not a SQL identifier",
     ),
+    (
+        r'scripts/agnes_icons\.py:\d+:.*"\{%',
+        "icon macro generator: Jinja block tags ({% macro %}, {% endif %}) written into a template file, not a SQL identifier",
+    ),
     (r"require_resource_access\(", 'FastAPI path-template argument, e.g. "{collection_id}"'),
     (
         r"require_collection_access\(",
