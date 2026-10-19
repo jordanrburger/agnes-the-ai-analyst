@@ -200,6 +200,11 @@ class MemoryProposalOut(MemoryProposalSummaryOut):
 
 class MemoryProposalListResponse(BaseModel):
     proposals: list[MemoryProposalSummaryOut]
+    status_counts: dict[str, int] = Field(
+        default_factory=dict,
+        description="How many proposals the reviewer can list in each status, for the same target kind and action; "
+        "unaffected by `status`, `limit` and `offset`.",
+    )
 
 
 class MemoryItemOut(BaseModel):
@@ -717,6 +722,7 @@ def _curated_items(curated: set[str], domain_id: str | None, status: str | None,
 def list_memory_proposals(
     status: ProposalStatusFilter | None = Query(None),
     limit: int = Query(50, ge=1, le=200),
+    offset: int = Query(0, ge=0, le=50000),
     reviewer: _Reviewer = Depends(_proposal_reviewer),
     target_kind: TargetKind = Query("memory"),
     action: ProposalAction | None = Query(None),
@@ -728,23 +734,23 @@ def list_memory_proposals(
     instead, and `target_kind=source_gap` lists the source gaps found in conversations, which never enter Review;
     both are admin-only, except that a metric owner sees the organisation-wide semantic-layer findings on the metrics
     they own. `action` narrows the list to one proposal action, e.g. `resolve_conflict`. `status=open` lists every
-    proposal still waiting for review (queued, checking, or checked), however many were decided since. Each row's
+    proposal still waiting for review (queued, checking, or checked), however many were decided since. `offset`
+    pages through the list, and `status_counts` gives the true total per status. Each row's
     `can_decide` says whether the signed-in reviewer may reject it.
     """
     owner_list = target_kind == SEMANTIC_TARGET_KIND and reviewer.curated is not None and bool(reviewer.owned)
     if target_kind != "memory" and reviewer.curated is not None and not owner_list:
         raise _forbidden()
-    rows = improvement_proposals_repo().list(
-        target_kind=target_kind,
-        status=status,
-        domain_ids=None if reviewer.curated is None or owner_list else sorted(reviewer.curated),
-        include_unassigned=reviewer.curated is None,
-        limit=limit,
-        action=action,
-        include_admin_only=reviewer.curated is None,
-        metric_ids=sorted(reviewer.owned) if owner_list else None,
-        reader=MemoryReader.organisation(),
-    )
+    scope = {
+        "target_kind": target_kind,
+        "domain_ids": None if reviewer.curated is None or owner_list else sorted(reviewer.curated),
+        "include_unassigned": reviewer.curated is None,
+        "action": action,
+        "include_admin_only": reviewer.curated is None,
+        "metric_ids": sorted(reviewer.owned) if owner_list else None,
+        "reader": MemoryReader.organisation(),
+    }
+    rows = improvement_proposals_repo().list(status=status, limit=limit, offset=offset, **scope)
     if owner_list:
         rows = [r for r in rows if owner_may_see(reviewer.owned, r)]
     ids = [r["id"] for r in rows]
@@ -754,6 +760,7 @@ def list_memory_proposals(
     owners = _gap_owners(rows)
     names = _user_names([*(r.get("decided_by") for r in rows), *owners.values()])
     return MemoryProposalListResponse(
+        status_counts=improvement_proposals_repo().count_by_status(**scope),
         proposals=[
             MemoryProposalSummaryOut.model_validate(
                 _summary(

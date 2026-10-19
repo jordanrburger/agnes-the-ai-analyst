@@ -887,6 +887,30 @@ def test_status_open_lists_every_waiting_proposal_past_the_limit_and_no_decided_
     assert {r["id"] for r in rows} == {p["id"] for p in waiting}
 
 
+def test_every_decided_proposal_is_reachable_by_offset_past_the_limit_with_true_counts(api):
+    import sqlalchemy as sa
+    from src.repositories import improvement_proposals_repo
+
+    repo = improvement_proposals_repo()
+    ids = [api["propose"]()["id"] for _ in range(403)]
+    with repo._engine.begin() as conn:
+        for status, chunk in (("applied", ids[:201]), ("rejected", ids[201:402])):
+            conn.execute(
+                sa.update(repo._proposals).where(repo._proposals.c.id.in_(chunk)).values(status=status)
+            )
+    c = api["client"]
+
+    def page(status, offset):
+        return c.get(f"/api/memory/proposals?status={status}&limit=200&offset={offset}", headers=api["admin"]).json()
+
+    for status in ("applied", "rejected"):
+        first, rest = page(status, 0), page(status, 200)
+        assert (len(first["proposals"]), len(rest["proposals"])) == (200, 1)
+        assert {p["id"] for p in first["proposals"]}.isdisjoint(p["id"] for p in rest["proposals"])
+        assert first["status_counts"]["applied"] == 201 and first["status_counts"]["rejected"] == 201
+    assert page("open", 0)["status_counts"]["drafted"] == 1
+
+
 def test_an_item_carries_the_evidence_of_the_proposals_behind_it(api):
     item_id = api["approve"](["md_finance"])
     detail = api["client"].get(f"/api/memory/items/{item_id}", headers=api["curator"]).json()

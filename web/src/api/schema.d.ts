@@ -22942,7 +22942,8 @@ export interface paths {
          *     instead, and `target_kind=source_gap` lists the source gaps found in conversations, which never enter Review;
          *     both are admin-only, except that a metric owner sees the organisation-wide semantic-layer findings on the metrics
          *     they own. `action` narrows the list to one proposal action, e.g. `resolve_conflict`. `status=open` lists every
-         *     proposal still waiting for review (queued, checking, or checked), however many were decided since. Each row's
+         *     proposal still waiting for review (queued, checking, or checked), however many were decided since. `offset`
+         *     pages through the list, and `status_counts` gives the true total per status. Each row's
          *     `can_decide` says whether the signed-in reviewer may reject it.
          */
         get: operations["list_memory_proposals_api_memory_proposals_get"];
@@ -50756,6 +50757,13 @@ export interface components {
         MemoryProposalListResponse: {
             /** Proposals */
             proposals: components["schemas"]["MemoryProposalSummaryOut"][];
+            /**
+             * Status Counts
+             * @description How many proposals the reviewer can list in each status, for the same target kind and action; unaffected by `status`, `limit` and `offset`.
+             */
+            status_counts?: {
+                [key: string]: number;
+            };
         };
         /** MemoryProposalOut */
         MemoryProposalOut: {
@@ -108917,6 +108925,7 @@ export interface operations {
             query?: {
                 status?: ("open" | "drafted" | "evaluating" | "unverified" | "verified" | "rejected" | "applied") | null;
                 limit?: number;
+                offset?: number;
                 target_kind?: "memory" | "semantic_model" | "source_gap";
                 action?: ("create" | "update" | "retire" | "resolve_conflict") | null;
             };

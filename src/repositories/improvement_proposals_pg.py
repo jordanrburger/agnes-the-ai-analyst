@@ -648,30 +648,20 @@ class ImprovementProposalsPgRepository:
         with self._engine.connect() as conn:
             return int(conn.execute(stmt).scalar() or 0)
 
-    def list(
+    def _scoped(
         self,
+        stmt,
         *,
-        target_kind: str = TARGET_KIND_MEMORY,
-        status: str | None = None,
-        domain_ids: Sequence[str] | None = None,
-        include_unassigned: bool = True,
-        limit: int | None = 50,
-        action: str | None = None,
-        include_admin_only: bool = True,
-        metric_ids: Sequence[str] | None = None,
+        target_kind: str,
+        domain_ids: Sequence[str] | None,
+        include_unassigned: bool,
+        action: str | None,
+        include_admin_only: bool,
+        metric_ids: Sequence[str] | None,
         reader: MemoryReader,
-    ) -> list[dict]:
+    ):
         proposals = self._proposals
-        stmt = (
-            sa.select(proposals)
-            .where(proposals.c.target_kind == target_kind, reader.proposal_clause(proposals))
-            .order_by(proposals.c.created_at.desc(), proposals.c.id)
-            .limit(limit)
-        )
-        if status == STATUS_OPEN:
-            stmt = stmt.where(proposals.c.status.in_(OPEN_STATUSES))
-        elif status is not None:
-            stmt = stmt.where(proposals.c.status == status)
+        stmt = stmt.where(proposals.c.target_kind == target_kind, reader.proposal_clause(proposals))
         if action is not None:
             stmt = stmt.where(proposals.c.action == action)
         if not include_admin_only:
@@ -688,8 +678,73 @@ class ImprovementProposalsPgRepository:
                 proposals.c.payload["metric_id"].astext.in_(list(metric_ids)),
                 sa.func.coalesce(proposals.c.payload["scope"].astext, "all") == "all",
             )
+        return stmt
+
+    def _with_status(self, stmt, status: str | None):
+        if status == STATUS_OPEN:
+            return stmt.where(self._proposals.c.status.in_(OPEN_STATUSES))
+        if status is not None:
+            return stmt.where(self._proposals.c.status == status)
+        return stmt
+
+    def list(
+        self,
+        *,
+        target_kind: str = TARGET_KIND_MEMORY,
+        status: str | None = None,
+        domain_ids: Sequence[str] | None = None,
+        include_unassigned: bool = True,
+        limit: int | None = 50,
+        offset: int = 0,
+        action: str | None = None,
+        include_admin_only: bool = True,
+        metric_ids: Sequence[str] | None = None,
+        reader: MemoryReader,
+    ) -> list[dict]:
+        proposals = self._proposals
+        stmt = self._scoped(
+            sa.select(proposals),
+            target_kind=target_kind,
+            domain_ids=domain_ids,
+            include_unassigned=include_unassigned,
+            action=action,
+            include_admin_only=include_admin_only,
+            metric_ids=metric_ids,
+            reader=reader,
+        )
+        stmt = (
+            self._with_status(stmt, status)
+            .order_by(proposals.c.created_at.desc(), proposals.c.id)
+            .limit(limit)
+            .offset(offset)
+        )
         with self._engine.connect() as conn:
             return [dict(r._mapping) for r in conn.execute(stmt)]
+
+    def count_by_status(
+        self,
+        *,
+        target_kind: str = TARGET_KIND_MEMORY,
+        domain_ids: Sequence[str] | None = None,
+        include_unassigned: bool = True,
+        action: str | None = None,
+        include_admin_only: bool = True,
+        metric_ids: Sequence[str] | None = None,
+        reader: MemoryReader,
+    ) -> dict[str, int]:
+        proposals = self._proposals
+        stmt = self._scoped(
+            sa.select(proposals.c.status, sa.func.count()),
+            target_kind=target_kind,
+            domain_ids=domain_ids,
+            include_unassigned=include_unassigned,
+            action=action,
+            include_admin_only=include_admin_only,
+            metric_ids=metric_ids,
+            reader=reader,
+        ).group_by(proposals.c.status)
+        with self._engine.connect() as conn:
+            return {status: int(count) for status, count in conn.execute(stmt)}
 
     def lock(self, proposal_id: str, *, conn: Connection) -> dict | None:
         row = conn.execute(
