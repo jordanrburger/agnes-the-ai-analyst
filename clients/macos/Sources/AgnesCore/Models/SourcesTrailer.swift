@@ -1,33 +1,33 @@
 import Foundation
 
-struct SourceClaim: Equatable, Sendable {
-  let kind: String
-  let ref: String
-  let origin: String?
-  let why: String?
+public struct SourceClaim: Equatable, Sendable {
+  public let kind: String
+  public let ref: String
+  public let origin: String?
+  public let why: String?
 
-  var isAssumption: Bool { kind == "assumption" }
+  public var isAssumption: Bool { kind == "assumption" }
 }
 
-struct SourcesBlock: Equatable, Sendable {
-  let claims: [SourceClaim]
+public struct SourcesBlock: Equatable, Sendable {
+  public let claims: [SourceClaim]
 
-  var provenance: [SourceClaim] { claims.filter { !$0.isAssumption } }
-  var assumptions: [SourceClaim] { claims.filter(\.isAssumption) }
-  var judgedCount: Int { assumptions.filter { $0.origin == "judgment" }.count }
+  public var provenance: [SourceClaim] { claims.filter { !$0.isAssumption } }
+  public var assumptions: [SourceClaim] { claims.filter(\.isAssumption) }
+  public var judgedCount: Int { assumptions.filter { $0.origin == "judgment" }.count }
 }
 
-enum SourcesTrailer {
-  struct Result: Equatable {
-    let text: String
-    let block: SourcesBlock?
+public enum SourcesTrailer {
+  public struct Result: Equatable {
+    public let text: String
+    public let block: SourcesBlock?
   }
 
-  static let kinds: Set<String> = [
+  public static let kinds: Set<String> = [
     "table", "metric", "glossary", "document", "artifact", "memory", "decision", "assumption",
   ]
 
-  static let origins = ["user", "definition", "data", "judgment"]
+  public static let origins = ["user", "definition", "data", "judgment"]
 
   private static let originAliases: [String: String] = [
     "user": "user", "question": "user", "asked": "user", "request": "user",
@@ -50,7 +50,7 @@ enum SourcesTrailer {
     pattern: "```sources[ \\t]*\\r?\\n", options: [.caseInsensitive])
   private static let closer = "```"
 
-  static func parse(_ text: String) -> Result {
+  public static func parse(_ text: String) -> Result {
     guard let opener else { return Result(text: text, block: nil) }
     var output = text
     var firstBody: String?
@@ -68,7 +68,7 @@ enum SourcesTrailer {
     return Result(text: trimmed, block: SourcesBlock(claims: claims(in: firstBody)))
   }
 
-  static func claims(in body: String) -> [SourceClaim] {
+  public static func claims(in body: String) -> [SourceClaim] {
     body.split(separator: "\n").compactMap { line in
       let trimmed = line.trimmingCharacters(in: .whitespaces)
       guard let colon = trimmed.firstIndex(of: ":") else { return nil }
@@ -83,7 +83,7 @@ enum SourcesTrailer {
     }
   }
 
-  static func splitAssumption(_ ref: String) -> (statement: String, origin: String?, why: String?) {
+  public static func splitAssumption(_ ref: String) -> (statement: String, origin: String?, why: String?) {
     let parts = ref.components(separatedBy: "|")
     var buckets: [String: [String]] = ["statement": [parts[0]], "origin": [], "why": []]
     var current = "statement"
@@ -107,7 +107,7 @@ enum SourcesTrailer {
     return (statement, origin, why.isEmpty ? nil : why)
   }
 
-  static func normalizeOrigin(_ raw: String) -> String? {
+  public static func normalizeOrigin(_ raw: String) -> String? {
     let key = raw.trimmingCharacters(in: .whitespaces)
       .trimmingCharacters(in: CharacterSet(charactersIn: "`'\""))
       .lowercased()

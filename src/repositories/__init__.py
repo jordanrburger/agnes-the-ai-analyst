@@ -233,6 +233,7 @@ __all__ = [
     "company_decisions_repo",
     "company_decision_usage_repo",
     "decision_requests_repo",
+    "rolling_notification_counts_repo",
     "sp_content_dependencies_repo",
     "sp_origin_repo",
     "sharepoint_acl_repo",
@@ -952,6 +953,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     },
     "decision_requests": {
         PG: ("src.repositories.decision_requests_pg", "DecisionRequestsPgRepository"),
+    },
+    "rolling_notification_counts": {
+        PG: ("src.repositories.rolling_notification_counts_pg", "RollingNotificationCountsPgRepository"),
     },
     "sp_content_dependencies": {
         PG: ("src.repositories.sp_content_dependencies_pg", "SpContentDependenciesPgRepository"),
@@ -1845,6 +1849,10 @@ def company_decision_usage_repo() -> Any:
 
 def decision_requests_repo() -> Any:
     return _build("decision_requests")
+
+
+def rolling_notification_counts_repo() -> Any:
+    return _build("rolling_notification_counts")
 
 
 def sp_content_dependencies_repo() -> Any:

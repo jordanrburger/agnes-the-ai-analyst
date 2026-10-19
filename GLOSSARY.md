@@ -787,6 +787,10 @@ _Avoid_: Resolved notification, dismissed notification, closed notification
 The Notification each admin gets for one item waiting in an admin queue, such as a blocked store submission or an open issue report; an admin queue is one of the decisions waiting on the admin overview. It opens that one item, counts once on the bell, and becomes a Handled notification for every admin as soon as any admin handles the item, saying how it ended. It comes back as unread if the item re-enters the queue. Items already waiting when a queue first switched to this behaviour are not announced one by one but summarised in a single backlog Notification per queue, which shrinks as the backlog is worked through and is Handled once none remain.
 _Avoid_: Admin alert, digest, admin task, queue notification
 
+**Metric owner notification**:
+The one Notification a Metric Owner has per metric they own while something about it waits on them: proposed corrections to decide and reports of a wrong answer to resolve. It says how many, counts that many on the bell, comes back as unread only when the number grows, and becomes a Handled notification once nothing is left or the person no longer owns the metric.
+_Avoid_: Owner alert, metric digest
+
 ## Access
 
 Who may reach what in Agnes, and where the groups that decide it come from.
@@ -836,7 +840,7 @@ A metric whose owner or an admin has signed off on its exact calculation: the ta
 _Avoid_: Certified metric, verified metric, blessed metric
 
 **Metric Owner**:
-The one person accountable for a metric's definition, assigned by an admin. A metric without an owner cannot be approved. An admin who approves in the owner's place is recorded as an override.
+The one person accountable for a metric's definition, assigned by an admin. A metric without an owner cannot be approved. An admin who approves in the owner's place is recorded as an override. While metric governance is on, proposed corrections to the metric that apply organisation-wide and reports that it gave a wrong answer go to its owner instead of the admins: the owner decides the corrections, seeing a summary of their evidence rather than the conversations behind it, and resolves the reports.
 _Avoid_: Steward, maintainer
 
 **Approval Contract**:
@@ -1074,6 +1078,10 @@ _Avoid_: Context, connection, account, configuration, instance (as the name of t
 **macOS app**:
 The native Agnes app for a Mac. It works through the `agnes` command-line tool and keeps no sign-in of its own; the Apple Silicon and Intel downloads carry their own copy of that tool, so nothing else needs installing. Each instance hands out the build that ships with its own release, behind the `desktop_app_download` switch.
 _Avoid_: Desktop client, Mac client, Agnes Desktop (as the user-facing name), installer
+
+**iPhone app**:
+The native Agnes app for an iPhone: chat with your agents. It signs in through the same browser approval as the `agnes` command-line tool and holds its own personal access token, which it can revoke itself.
+_Avoid_: iOS client, mobile client, Agnes Mobile (as the user-facing name)
 
 **Light version** (of the macOS app):
 The macOS app download without its own copy of the `agnes` command-line tool, for a Mac where that tool is already installed; it uses the installed one. One download for Apple Silicon and Intel.

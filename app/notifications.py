@@ -82,6 +82,7 @@ _REASONS: dict[str, str] = {
     "decision_request_routed": "You decide for this request's domain",
     "decision_request_draft": "Your agent drafted this decision request",
     "decision_request_resolved": "You asked for or voted on this decision",
+    "metric_owner": "You own this metric",
 }
 NEEDS_YOU_KINDS: frozenset[str] = frozenset(
     {
@@ -98,6 +99,7 @@ NEEDS_YOU_KINDS: frozenset[str] = frozenset(
         "decision_confirmation_requested",
         "decision_request_routed",
         "decision_request_draft",
+        "metric_owner",
     }
 )
 NOTIFICATION_SECTIONS: tuple[str, ...] = ("needs_you", "updates")

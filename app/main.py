@@ -825,6 +825,7 @@ from app.api.recipes import (
 from app.api.recipes import (
     public_router as recipes_public_router,
 )
+from app.api.metric_owner_waiting import router as metric_owner_waiting_router
 from app.api.scripts import router as scripts_router
 from app.api.semantic_annotations import router as semantic_annotations_router
 from app.api.semantic_feedback import router as semantic_feedback_router
@@ -3937,6 +3938,7 @@ def create_app() -> FastAPI:
     # Feedback (F4.5) — its own router because its RBAC shape differs: submit
     # is open to any signed-in caller, only the queue and resolve are admin.
     app.include_router(semantic_feedback_router)
+    app.include_router(metric_owner_waiting_router)
     app.include_router(issues_router)
     app.include_router(ui_previews_router)
     # Artifacts (spec 2026-09-15, plan Task 6) -- PG-only, same
