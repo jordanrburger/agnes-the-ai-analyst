@@ -22273,7 +22273,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/me/sharepoint-access/refresh": {
+    "/api/me/sharepoint-access/membership-refresh": {
         parameters: {
             query?: never;
             header?: never;
@@ -22291,7 +22291,7 @@ export interface paths {
          *     `409 no_linked_entra_identity` without a linked Entra identity, and
          *     `409 no_sharepoint_connection_for_tenant` when no SharePoint connection reads that tenant.
          */
-        post: operations["refresh_my_sharepoint_access_api_me_sharepoint_access_refresh_post"];
+        post: operations["refresh_my_sharepoint_access_api_me_sharepoint_access_membership_refresh_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -107259,7 +107259,7 @@ export interface operations {
             };
         };
     };
-    refresh_my_sharepoint_access_api_me_sharepoint_access_refresh_post: {
+    refresh_my_sharepoint_access_api_me_sharepoint_access_membership_refresh_post: {
         parameters: {
             query?: never;
             header?: {

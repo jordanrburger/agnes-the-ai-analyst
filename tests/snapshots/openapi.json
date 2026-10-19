@@ -154381,10 +154381,10 @@
         ]
       }
     },
-    "/api/me/sharepoint-access/refresh": {
+    "/api/me/sharepoint-access/membership-refresh": {
       "post": {
         "description": "Refresh the calling user's SharePoint membership snapshot now, so a group change in Microsoft Entra ID\nreaches the documents they can read in seconds. Once a minute per person: `429` with\n`retry_after_seconds` otherwise. `409 feature_disabled` when SharePoint is off,\n`409 document_read_model_off` when SharePoint documents are not filtered per person,\n`409 no_linked_entra_identity` without a linked Entra identity, and\n`409 no_sharepoint_connection_for_tenant` when no SharePoint connection reads that tenant.",
-        "operationId": "refresh_my_sharepoint_access_api_me_sharepoint_access_refresh_post",
+        "operationId": "refresh_my_sharepoint_access_api_me_sharepoint_access_membership_refresh_post",
         "parameters": [
           {
             "in": "header",

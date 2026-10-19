@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+import threading
 import time
 from collections.abc import Callable
 from typing import Any
@@ -52,7 +53,7 @@ def linked_entra_tenant(user_id: str) -> str | None:
 
 
 def refresh_user_now(
-    user_id: str, *, before_mark: Callable[[], None] | None = None
+    user_id: str, *, claim: Callable[[], Callable[[], None]] | None = None
 ) -> tuple[list[str], list[dict[str, Any]]]:
     from app.worker.kinds_sharepoint_access import enqueue_users_refresh
     from src.repositories import sharepoint_memberships_repo
@@ -63,12 +64,15 @@ def refresh_user_now(
     connections = tenant_connection_ids(tenant_id)
     if not connections:
         raise NoSharePointConnection(tenant_id)
-    if before_mark is not None:
-        before_mark()
-    sharepoint_memberships_repo().mark_due(tenant_id, [user_id])
-    return connections, [
-        job_summary(connection_id, enqueue_users_refresh(connection_id)) for connection_id in connections
-    ]
+    release = claim() if claim is not None else None
+    try:
+        sharepoint_memberships_repo().mark_due(tenant_id, [user_id])
+        jobs = [job_summary(connection_id, enqueue_users_refresh(connection_id)) for connection_id in connections]
+    except Exception:
+        if release is not None:
+            release()
+        raise
+    return connections, jobs
 
 
 def document_access_on() -> bool:
@@ -91,34 +95,53 @@ def self_refresh_available(user_id: str) -> bool:
         return False
 
 
-def claim_self_refresh(user_id: str) -> None:
+def claim_self_refresh(user_id: str) -> Callable[[], None]:
     from app.coordination.base import CoordinationUnavailable
     from app.coordination.factory import coordination
 
     name = f"sp_membership_self_refresh:{user_id}"
     now = time.time()
+    holder = f"{now:.6f}"
     try:
         store = coordination()
-        if store.lease_acquire(name, f"{now:.3f}", ttl_s=SELF_REFRESH_INTERVAL_S):
-            return
-        holder = store.lease_owner(name)
+        if store.lease_acquire(name, holder, ttl_s=SELF_REFRESH_INTERVAL_S):
+            return lambda: _release_lease(name, holder)
+        owner = store.lease_owner(name)
     except CoordinationUnavailable:
-        _claim_in_process(user_id)
-        return
+        return _claim_in_process(user_id, now)
     try:
-        claimed_at = float(holder) if holder else now
+        claimed_at = float(owner) if owner else now
     except ValueError:
         claimed_at = now
     raise SelfRefreshTooSoon(_retry_after(claimed_at + SELF_REFRESH_INTERVAL_S - now))
 
 
-def _claim_in_process(user_id: str) -> None:
-    from app.api.mcp_policy import RateLimited, check_rate_limit
+def _release_lease(name: str, holder: str) -> None:
+    from app.coordination.factory import coordination
 
     try:
-        check_rate_limit("sp-membership-self-refresh", user_id, 1)
-    except RateLimited as exc:
-        raise SelfRefreshTooSoon(_retry_after(exc.retry_after_seconds)) from exc
+        coordination().lease_release(name, holder)
+    except Exception:
+        logger.warning("sharepoint self-refresh lease %s could not be released", name, exc_info=True)
+
+
+_LOCAL_CLAIMS: dict[str, float] = {}
+_LOCAL_CLAIMS_LOCK = threading.Lock()
+
+
+def _claim_in_process(user_id: str, now: float) -> Callable[[], None]:
+    with _LOCAL_CLAIMS_LOCK:
+        claimed_at = _LOCAL_CLAIMS.get(user_id)
+        if claimed_at is not None and now - claimed_at < SELF_REFRESH_INTERVAL_S:
+            raise SelfRefreshTooSoon(_retry_after(claimed_at + SELF_REFRESH_INTERVAL_S - now))
+        _LOCAL_CLAIMS[user_id] = now
+
+    def release() -> None:
+        with _LOCAL_CLAIMS_LOCK:
+            if _LOCAL_CLAIMS.get(user_id) == now:
+                del _LOCAL_CLAIMS[user_id]
+
+    return release
 
 
 def _retry_after(seconds: float) -> int:

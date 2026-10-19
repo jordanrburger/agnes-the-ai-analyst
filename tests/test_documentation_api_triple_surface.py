@@ -2372,7 +2372,7 @@ _EXEMPT: dict[str, str] = {
         "POST /cli/auth/exchange (the CLI surface). A CLI or MCP caller has a token "
         "already, so minting a code from there is meaningless"
     ),
-    "/api/me/sharepoint-access/refresh": (
+    "/api/me/sharepoint-access/membership-refresh": (
         "self-service trigger that marks the caller's own SharePoint membership snapshot due now — "
         "CLI-reachable (agnes auth sharepoint-refresh) and on /me/profile, not MCP-exposed: a once-a-minute "
         "operator-style refresh of the caller's own access, not an analyst tool a chat session needs"

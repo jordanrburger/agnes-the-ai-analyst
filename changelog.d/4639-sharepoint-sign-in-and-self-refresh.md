@@ -1,7 +1,7 @@
 ### Added
 - **People can refresh their own SharePoint access.** In the `document` read model, a person signed in with
   their Microsoft account gets a *SharePoint documents* section on their profile page with **Refresh my access**
-  (also `agnes auth sharepoint-refresh`, `POST /api/me/sharepoint-access/refresh`). It renews their Membership
+  (also `agnes auth sharepoint-refresh`, `POST /api/me/sharepoint-access/membership-refresh`). It renews their Membership
   Snapshot now, so a group change in Microsoft Entra ID reaches the documents they can read within a minute.
   Once a minute per person; a second request gets `429` with `retry_after_seconds`. Audit record
   `sharepoint.membership_refresh_self`.

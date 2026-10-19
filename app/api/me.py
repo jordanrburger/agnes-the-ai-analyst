@@ -559,7 +559,7 @@ class SharePointAccessRefreshStarted(BaseModel):
     jobs: list[SharePointAccessRefreshJob]
 
 
-@router.post("/sharepoint-access/refresh", status_code=202, response_model=SharePointAccessRefreshStarted)
+@router.post("/sharepoint-access/membership-refresh", status_code=202, response_model=SharePointAccessRefreshStarted)
 def refresh_my_sharepoint_access(user: dict = Depends(get_current_user)):
     """Refresh the calling user's SharePoint membership snapshot now, so a group change in Microsoft Entra ID
     reaches the documents they can read in seconds. Once a minute per person: `429` with
@@ -584,7 +584,7 @@ def refresh_my_sharepoint_access(user: dict = Depends(get_current_user)):
     if read_model.current() != "document":
         raise HTTPException(status_code=409, detail={"error": "document_read_model_off"})
     try:
-        connections, jobs = refresh_user_now(user["id"], before_mark=lambda: claim_self_refresh(user["id"]))
+        connections, jobs = refresh_user_now(user["id"], claim=lambda: claim_self_refresh(user["id"]))
     except SelfRefreshTooSoon as exc:
         raise HTTPException(
             status_code=429,

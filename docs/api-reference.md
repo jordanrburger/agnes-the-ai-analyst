@@ -8138,7 +8138,7 @@ whose tenant a SharePoint connection reads), `debug_auth_enabled`, and the
 browser-session diagnostics `session_claims` + `token_fingerprint` (`null` for a
 personal access token) and `group_sync` (`google_sync_count`, `last_added_at`).
 
-`POST /api/me/sharepoint-access/refresh` → `202 {jobs: [{connection_id, job_id,
+`POST /api/me/sharepoint-access/membership-refresh` → `202 {jobs: [{connection_id, job_id,
 deduped}]}`: marks the caller's own SharePoint Membership Snapshot due now and
 starts the users refresh of every SharePoint connection in the tenant of their
 linked Entra identity (the self-service twin of `POST
@@ -8161,7 +8161,7 @@ sharepoint-refresh`.
 - /api/me/onboarded
 - /api/me/profile
 - /api/me/setup-code
-- /api/me/sharepoint-access/refresh
+- /api/me/sharepoint-access/membership-refresh
 - /api/me/stats/queries
 - /api/me/stats/sessions
 - /api/me/stats/summary
