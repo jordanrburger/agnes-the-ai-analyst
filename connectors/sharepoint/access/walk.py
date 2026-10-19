@@ -56,8 +56,14 @@ def load_connection(connection_id: str) -> dict[str, Any]:
     return dict(row)
 
 
-def access_http(settings: SharePointSettings) -> AccessHttp:
-    return AccessHttp(settings, limiter=ResourceUnitLimiter(settings.tenant_id, settings.client_id), cost=ru_cost)
+ACCESS_SHARE = 0.9
+SNAPSHOT_SHARE = 1.0
+
+
+def access_http(settings: SharePointSettings, *, share: float = ACCESS_SHARE) -> AccessHttp:
+    return AccessHttp(
+        settings, limiter=ResourceUnitLimiter(settings.tenant_id, settings.client_id, share=share), cost=ru_cost
+    )
 
 
 async def drive_site(http: AccessHttp, drive_id: str) -> DriveSite:

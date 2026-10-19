@@ -210,7 +210,14 @@ its continuation.
 The users part of a connection runs one at a time under its own lease
 (`sp-membership-users:<connection>`), not under the slot shared with
 permission walks and ACL refreshes, so it does not wait for a walk. Graph load
-stays capped by `rate_limit_ru_per_minute`. Site parts still share the slot.
+stays capped by `rate_limit_ru_per_minute`: walks, ACL refreshes, deltas and
+site-group reads may use 90 % of it, and the users part the whole budget, so
+the last 10 % is always left for membership snapshots. A request the limiter
+turns away gives its units back, so callers waiting for the next minute do not
+use up that reserve. Measured on the test tenant with the budget lowered to
+120 resource units per minute so a walk ran for two minutes: before the
+reserve, a Refresh Now during the walk took 116 seconds; with it, 1.9 seconds.
+Site parts still share the slot.
 
 A person whose Entra account was deleted (Graph answers `404` for
 `/users/{id}`) gets an empty snapshot with `account_enabled = false` at their

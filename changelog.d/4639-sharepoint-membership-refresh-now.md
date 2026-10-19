@@ -23,3 +23,7 @@
   answers `404` for the account, the next refresh stores an empty snapshot with the account disabled; before,
   the old snapshot was kept until `sharepoint.access.max_age_hours`.
 - A failed users refresh no longer records every due person as failed; only the people it actually tried.
+- **A membership refresh no longer waits behind a permission walk for Graph capacity.** Walks, ACL refreshes,
+  deltas and site-group reads now use at most 90 % of `sharepoint.access.rate_limit_ru_per_minute`, leaving the
+  rest for membership snapshots, and a request the limiter turns away no longer counts against the minute's
+  budget (waiting requests used to fill it, which also made the existing content-delta reserve ineffective).

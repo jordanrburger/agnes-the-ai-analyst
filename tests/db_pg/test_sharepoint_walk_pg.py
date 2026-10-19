@@ -161,7 +161,9 @@ def graph(pg_env, monkeypatch):  # noqa: F811
     for module in (walk, memberships):
         monkeypatch.setattr(module, "load_connection", lambda _cid: {"id": "conn1", "config": CONFIG})
         monkeypatch.setattr(module, "resolve_sharepoint_settings", lambda _c: SETTINGS)
-        monkeypatch.setattr(module, "access_http", lambda s: AccessHttp(s, transport=httpx.MockTransport(fake.handler)))
+        monkeypatch.setattr(
+            module, "access_http", lambda s, **_: AccessHttp(s, transport=httpx.MockTransport(fake.handler))
+        )
     return fake
 
 
@@ -354,7 +356,7 @@ def test_unreachable_graph_records_the_failed_attempt_on_the_part(graph, pg_env,
     monkeypatch.setattr(
         memberships,
         "access_http",
-        lambda s: AccessHttp(s, transport=httpx.MockTransport(unreachable), sleep=no_wait),
+        lambda s, **_: AccessHttp(s, transport=httpx.MockTransport(unreachable), sleep=no_wait),
     )
     with pytest.raises(graph_client.SharePointGraphError):
         asyncio.run(memberships.refresh_part("conn1", {"kind": "site", "site_id": SITE_ID}))

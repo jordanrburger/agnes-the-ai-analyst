@@ -779,7 +779,9 @@ membership-refresh --user <user-id>`; for everyone the connection reads,
 `agnes admin sharepoint access membership-refresh <connection-id>`, which also
 re-reads all site groups. People refreshed by hand go before everyone whose
 snapshot is only due on schedule, and the refresh does not wait for a running
-permission walk, so the person reads by their current groups within seconds.
+permission walk: a tenth of `sharepoint.access.rate_limit_ru_per_minute` is
+kept for membership refreshes, so the person reads by their current groups
+within seconds.
 To also cut sign-in and existing tokens at once, deactivate them in
 {{ brand }} (`agnes admin deactivate <email>`).
 
