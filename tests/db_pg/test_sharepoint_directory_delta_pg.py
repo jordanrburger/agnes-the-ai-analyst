@@ -166,9 +166,28 @@ def test_a_marked_user_whose_refresh_failed_is_retried_in_the_document_read_mode
         "pass_started_at": now,
     }
     assert repo.next_due_user(TENANT, now - timedelta(hours=4), **due) is None
-    retried = repo.next_due_user(TENANT, now - timedelta(hours=4), retry_requested_before=now - timedelta(minutes=1), **due)
+    retried = repo.next_due_user(
+        TENANT, now - timedelta(hours=4), retry_requested_before=now - timedelta(minutes=1), **due
+    )
     assert retried is not None and retried["user_id"] == "u_one"
     pending = repo.next_request_due_at(
         TENANT, provider_type=entra_provider_type(), retry_requested_before=now - timedelta(minutes=1)
     )
     assert pending is not None
+
+
+def test_a_delta_link_outside_the_directory_feed_is_refused_and_not_stored(graph, pg_env):  # noqa: F811
+    graph.page("groups", "latest", [], delta="g1")
+    graph.page("users", "latest", [], delta="u1")
+    _run()
+    graph.pages[("groups", "g1")] = (
+        200,
+        {"value": [], "@odata.nextLink": f"{GRAPH}/users/oid-one/messages?$deltatoken=g2"},
+    )
+    graph.page("oid-one", "g2", [])
+    graph.page("users", "u1", [])
+    with pytest.raises(graph_client.SharePointGraphError):
+        _run()
+    rows = sharepoint_directory_sync_repo().rows("conn1")
+    assert rows["groups"]["delta_link"].endswith("g1") and rows["groups"]["next_link"] is None
+    assert "oid-one:g2" not in graph.requests

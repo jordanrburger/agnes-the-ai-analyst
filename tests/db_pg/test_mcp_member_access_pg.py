@@ -664,7 +664,7 @@ class TestOAuthConnect:
             follow_redirects=False,
         )
         assert r.status_code == 303, r.text
-        assert r.headers["location"] == f"/me/connections?connected={SOURCE_ID}"
+        assert r.headers["location"] == f"/settings/connections?connected={SOURCE_ID}"
         assert mcp_user_oauth_tokens_repo().get(SOURCE_ID, "analyst1") is not None
         assert upstream["calls"] == ["analyst1"]
         assert _grants() == {"search_issues": {sales: False}, "create_issue": {sales: False}}

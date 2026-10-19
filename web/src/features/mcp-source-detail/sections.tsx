@@ -347,10 +347,10 @@ function oauthSection(source: MCPSourceDetail, ctx: SourceSectionsContext): Deta
 }
 
 const MY_SECRET_DESCRIPTION =
-  'This source is per_user-scoped: every analyst connects their own credential (yours is what Introspect / Test connection run under). Analysts do this on My connections (/me/connections); as an admin you can connect yours right here. Write-only — the value is never shown back.'
+  'This source is per_user-scoped: every analyst connects their own credential (yours is what Introspect / Test connection run under). Analysts do this in Settings › Connections (/settings/connections); as an admin you can connect yours right here. Write-only — the value is never shown back.'
 
 const MY_OAUTH_DESCRIPTION =
-  'This source is OAuth-authenticated: every analyst authorizes their own account in their browser (yours is what Introspect / Test connection run under). Analysts do this on My connections; as an admin you can connect yours right here.'
+  'This source is OAuth-authenticated: every analyst authorizes their own account in their browser (yours is what Introspect / Test connection run under). Analysts do this on Settings › Connections; as an admin you can connect yours right here.'
 
 function myStatusText(ctx: SourceSectionsContext): string {
   if (ctx.my.failed) return 'Status unavailable'

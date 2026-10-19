@@ -643,7 +643,7 @@
        /me/profile is deliberately NOT admin-gated, which is what keeps this
        from being a dead end: pausing can always be undone. #}
     <div class="rail-admin">
-        <a class="rail-i rail-i--muted" href="/me/profile#admin-mode"
+        <a class="rail-i rail-i--muted" href="/settings/access#admin-mode"
            title="Admin mode is paused for this browser — you're running on your explicit grants. Click to resume.">
             <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><rect x="5" y="10.5" width="14" height="9" rx="2" stroke="currentColor" stroke-width="1.5"/><path d="M8 10.5V8a4 4 0 0 1 8 0v2.5" stroke="currentColor" stroke-width="1.5"/></svg>
             <span class="rail-i-label">Admin paused</span>
@@ -1064,22 +1064,15 @@
                 <a class="app-user-menu-item has-ico {% if _admin_page %}is-active{% endif %}" role="menuitem" href="/admin" id="rail-admin-link">{{ _mi('settings') }}<span>Admin</span></a>
                 <div class="app-user-menu-sep" role="separator"></div>
                 {% elif session.user.is_admin_paused %}
-                <a class="app-user-menu-item has-ico is-state" role="menuitem" href="/me/profile#admin-mode" id="rail-admin-link">{{ _mi('lock') }}<span>Admin paused <span class="app-user-menu-hint">Resume in Profile</span></span></a>
+                <a class="app-user-menu-item has-ico is-state" role="menuitem" href="/settings/access#admin-mode" id="rail-admin-link">{{ _mi('lock') }}<span>Admin paused <span class="app-user-menu-hint">Resume in Settings</span></span></a>
                 <div class="app-user-menu-sep" role="separator"></div>
                 {% endif %}
-                <a class="app-user-menu-item has-ico {% if _path == '/me/profile' %}is-active{% endif %}" role="menuitem" href="/me/profile">{{ _mi('user') }}<span>Profile</span></a>
-                <a class="app-user-menu-item has-ico {% if _path == '/auth/password/change' %}is-active{% endif %}" role="menuitem" href="/auth/password/change">{{ _mi('key') }}<span>Change password</span></a>
-                <a class="app-user-menu-item has-ico {% if _path.startswith('/me/connections') %}is-active{% endif %}" role="menuitem" href="/me/connections">{{ _mi('link') }}<span>My connections</span></a>
-                {% if can_user_memory %}<a class="app-user-menu-item has-ico {% if _path.startswith('/me/memories') %}is-active{% endif %}" role="menuitem" href="/me/memories">{{ _mi('memory') }}<span>What Agnes remembers</span></a>{% endif %}
-                <div class="app-user-menu-sep" role="separator"></div>
-                <a class="app-user-menu-item has-ico {% if _path.startswith('/me/activity') %}is-active{% endif %}" role="menuitem" href="/me/activity">{{ _mi('activity') }}<span>Activity center</span></a>
-                {% if can_artifacts %}<a class="app-user-menu-item has-ico {% if _path.startswith('/me/artifact-watches') %}is-active{% endif %}" role="menuitem" href="/me/artifact-watches">{{ _mi('eye') }}<span>My watches</span></a>{% endif %}
-                {% if can_personal_agent %}<a class="app-user-menu-item has-ico {% if _path.startswith('/me/personal-agent') %}is-active{% endif %}" role="menuitem" href="{% if personal_agent_conversation_agent_id %}/chat?agent={{ personal_agent_conversation_agent_id | urlencode }}{% else %}/me/personal-agent{% endif %}">{{ _mi('activity') }}<span>Your artifact agent</span></a>{% endif %}
-                {% if can_report_issue %}<a class="app-user-menu-item has-ico {% if _path.startswith('/me/issues') %}is-active{% endif %}" role="menuitem" href="/me/issues">{{ _mi('inbox') }}<span>My reports</span></a>{% endif %}
+                <a class="app-user-menu-item has-ico {% if _path.startswith('/settings') %}is-active{% endif %}" role="menuitem" href="/settings/profile">{{ _mi('user') }}<span>Settings</span></a>
+                <a class="app-user-menu-item has-ico {% if _path.startswith('/me/activity') %}is-active{% endif %}" role="menuitem" href="/me/activity">{{ _mi('activity') }}<span>Your activity</span></a>
                 <div class="app-user-menu-sep" role="separator"></div>
                 {% with theme_toggle_icon=_mi('sun') %}{% include "_theme_toggle.html" %}{% endwith %}
                 <div class="app-user-menu-sep" role="separator"></div>
-                <a class="app-user-menu-item has-ico" role="menuitem" href="{{ url_for('auth.logout') }}">{{ _mi('logout') }}<span>Logout</span></a>
+                <a class="app-user-menu-item has-ico" role="menuitem" href="{{ url_for('auth.logout') }}">{{ _mi('logout') }}<span>Sign out</span></a>
             </div>
         </div>
             <div class="rail-help" id="railHelpMenu">
@@ -1150,16 +1143,17 @@
 {{ _sp('Library › Not added yet', '/library?scope=available', 'Page', 'browse install add available marketplace plugins skills') }}
 {% endif %}
 {% if can_wallet %}{{ _sp('Wallet', '/wallet', 'Page', 'balance purchases spending') }}{% endif %}
-{{ _sp('Activity center', '/me/activity', 'Account', 'usage history my activity') }}
-{{ _sp('Profile', '/me/profile', 'Account', 'account settings name') }}
-{{ _sp('Change password', '/auth/password/change', 'Account', 'reset password') }}
-{{ _sp('API tokens', '/me/profile#tokens', 'Account', 'personal access token pat key') }}
-{{ _sp('My connections', '/me/connections', 'Account', 'oauth integrations accounts') }}
-{% if can_mcp_connector_ui %}{{ _sp('Connect editor', '/mcp-connect', 'Account', 'mcp token editor') }}{% endif %}
-{% if can_artifacts %}{{ _sp('My watches', '/me/artifact-watches', 'Account', 'notifications following subscriptions') }}{% endif %}
-{% if can_personal_agent %}{{ _sp('Your artifact agent', '/me/personal-agent', 'Account', 'personal agent digest follows rules wakes') }}{% endif %}
-{% if can_notifications %}{{ _sp('Inbox', '/inbox', 'Account', 'notifications needs you updates alerts mentions access requests shares unread') }}{% endif %}
-{% if can_user_memory %}{{ _sp('What Agnes remembers', '/me/memories', 'Account', 'memory facts about me remembered') }}{% endif %}
+{{ _sp('Your activity', '/me/activity', 'Page', 'usage history my activity activity center') }}
+{{ _sp('Settings › Profile', '/settings/profile', 'Settings', 'account profile name display name email password change password') }}
+{{ _sp('Settings › Notifications', '/settings/notifications', 'Settings', 'notifications telegram browser phone alerts channels') }}
+{{ _sp('Settings › Connections', '/settings/connections', 'Settings', 'my connections oauth integrations accounts bigquery') }}
+{% if can_user_memory %}{{ _sp('Settings › Memory', '/settings/memory', 'Settings', 'what agnes remembers memory facts about me remembered') }}{% endif %}
+{{ _sp('Settings › Access', '/settings/access', 'Settings', 'groups permissions resources access admin mode') }}
+{{ _sp('Settings › API & CLI', '/settings/api', 'Settings', 'api tokens personal access token pat key cli troubleshooting') }}
+{% if can_mcp_connector_ui %}{{ _sp('Connect editor', '/mcp-connect', 'Settings', 'mcp token editor') }}{% endif %}
+{% if can_artifacts %}{{ _sp('Settings › My watches', '/me/artifact-watches', 'Settings', 'notifications following subscriptions') }}{% endif %}
+{% if can_personal_agent %}{{ _sp('Settings › Your artifact agent', '/me/personal-agent', 'Settings', 'personal agent digest follows rules digest time time zone') }}{% endif %}
+{% if can_notifications %}{{ _sp('Inbox', '/inbox', 'Page', 'notifications needs you updates alerts mentions access requests shares unread') }}{% endif %}
 {{ _sp('Take ' ~ instance_brand_short ~ ' to your tools', '/how-it-works#connect', 'Help', 'mcp cli claude code connect integrate') }}
 {{ _sp('How ' ~ instance_brand_short ~ ' works', '/how-it-works', 'Help', 'tour guide onboarding') }}
 {% if can_agnes_features %}{{ _sp('Agnes features', '/features', 'Help', 'features product tour overview what can agnes do') }}{% endif %}

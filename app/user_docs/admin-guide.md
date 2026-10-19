@@ -14,7 +14,10 @@ access](/documentation/admin-access).
 ## Start at the admin overview
 
 Open the [admin overview](/admin). It shows what needs your attention now,
-such as failing syncs and items waiting for review. It also has a setup
+such as failing syncs, items waiting for review, and the corporate memory
+queues: proposals to review, conflicts, open questions and source gaps. Each
+count opens the queue it counts, and **Checks that couldn't run** opens Review
+filtered to the proposals whose checks errored. It also has a setup
 checklist that tracks the steps below and marks each one done as you go.
 The checklist's last step, **Check what they'll see**, is a good way to
 confirm the whole chain works. It is done once every earlier step is done and
@@ -239,7 +242,7 @@ an owner may also be removed with `agnes admin metrics owner <id> --remove`.
   A server added by URL that signs people in through OAuth is registered
   without a connection check, because it answers only to a signed-in account.
   It is shared with **Everyone** as soon as it is registered: everyone sees it
-  under My connections, can sign in with their own account, and gets its tools
+  under Settings › Connections, can sign in with their own account, and gets its tools
   as they are added, except tools that change data, which stay off until you
   allow them. Pick groups before saving to share it with those groups
   instead, or change them later on its edit page. **Register and sign in**
@@ -258,7 +261,7 @@ an owner may also be removed with `agnes admin metrics owner <id> --remove`.
   project by hand, with the scopes filled in.
   To let groups use a server without choosing its tools first, give it
   **Member Access** with `agnes admin mcp source member-access set <source>
-  --group <group id>`: people in those groups see it under My connections
+  --group <group id>`: people in those groups see it under Settings › Connections
   and can sign in straight away, and the first person to connect makes its
   tools available to everyone in the groups. Tools that change data are
   included only with `--allow-writes`.
@@ -806,7 +809,7 @@ permission walk: in the `document` read model a tenth of
 `sharepoint.access.rate_limit_ru_per_minute` is kept for membership refreshes,
 so the person reads by their current groups within seconds.
 People can also refresh their own snapshot, once a minute, with *Refresh my
-access* on their profile page (`/me/profile`) or `agnes auth
+access* on Settings › Access (`/settings/access`) or `agnes auth
 sharepoint-refresh`.
 To also cut sign-in and existing tokens at once, deactivate them in
 {{ brand }} (`agnes admin deactivate <email>`).
@@ -972,9 +975,9 @@ and `/api/admin/telemetry/identities`.
 - [Improvement](/admin/improvement): what {{ brand }} learned from
   conversations and proposes to change. Its Review tab lists each proposal
   with the proposed statement, where the evidence came from, who the
-  knowledge is shared with, the check result and the next step; opening a
+  knowledge reaches and its domain, the check result and the next step; opening a
   proposal shows each piece of evidence with the person and kind of source it
-  came from, who decided it, and the checks with what each expects; its
+  came from (a chat links to its session transcript for admins, which is audited), who decided it, and the checks with what each expects; its
   [Corporate memory](/admin/improvement/items) tab is the approved knowledge
   itself, with the conversations that used each item. The other tabs are
   conflicts between items, source gaps (data sources people found wrong or
@@ -983,7 +986,11 @@ and `/api/admin/telemetry/identities`.
   question, with the questions that ask the same thing in different words
   folded into it (same Conversation Topic and overlapping wording), and counts
   the people and conversations behind all of them together. Open a row to read
-  every wording in full, see who owns its domain and set the domain. Answer,
+  every wording in full, see who owns its domain, set the domain and see the
+  conversations it came from. On an open question, **Draft with Agnes** opens
+  the chat with the question already typed in, quoted as data, asking for a
+  draft answer with sources and whether it is really a decision; nothing is
+  sent or saved until you send it and answer the question yourself. Answer,
   Dismiss and Request a decision act on the whole group: one answer closes
   every wording, and a later wording joins the closed question instead of
   opening a new row, unless someone asks it again after the answer. A wording

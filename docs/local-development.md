@@ -55,7 +55,7 @@ Group membership is not mocked. The dev user (`dev@localhost`, or
 `LOCAL_DEV_USER_EMAIL`) is seeded at startup by `app/main.py` and made an
 `Admin`, so every group-gated code path answers as an admin. Memberships for
 any other user come from `user_group_members` exactly as in production — the
-OAuth callback writes them via `app/auth/group_sync.py`, and `/me/profile`
+OAuth callback writes them via `app/auth/group_sync.py`, and `/settings/profile`
 lists those rows. To exercise a *non-admin* group path in dev, add a group
 and members with `agnes admin group …` (or `/admin/access`) and use
 `/admin/view-as` to browse as that user.

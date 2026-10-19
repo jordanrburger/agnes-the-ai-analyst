@@ -15,6 +15,7 @@ import {
   CONVERSATION_EVENT,
   DELETE_MESSAGE,
   DUPLICATE_MESSAGE,
+  LIST_SHOWN_MESSAGE,
   PANEL_FOCUS_MESSAGE,
   PANEL_MESSAGE,
   PANEL_READY_MESSAGE,
@@ -43,6 +44,7 @@ export function AgentConversation({ api, brand = 'Agnes' }: { api: ApiClient; br
   const queryClient = useQueryClient()
   const [detail, setDetail] = useState<ConversationDetail | null>(null)
   const [panelOpen, setPanelOpen] = useState(false)
+  const [listShown, setListShown] = useState(false)
   const [sharing, setSharing] = useState(false)
   const [templating, setTemplating] = useState(false)
   const [deleting, setDeleting] = useState(false)
@@ -60,8 +62,9 @@ export function AgentConversation({ api, brand = 'Agnes' }: { api: ApiClient; br
       if (event.origin !== window.location.origin || event.source !== window.parent) return
       const data: unknown = event.data
       if (!data || typeof data !== 'object') return
-      const message = data as { type?: unknown; open?: unknown }
+      const message = data as { type?: unknown; open?: unknown; shown?: unknown }
       if (message.type === PANEL_STATE_MESSAGE) setPanelOpen(message.open === true)
+      else if (message.type === LIST_SHOWN_MESSAGE) setListShown(message.shown === true)
       else if (message.type === PANEL_FOCUS_MESSAGE)
         document.querySelector<HTMLElement>('[data-panel-toggle]')?.focus()
     }
@@ -72,10 +75,19 @@ export function AgentConversation({ api, brand = 'Agnes' }: { api: ApiClient; br
 
   const reportedAgent = detail?.agentId
   const reportedSession = detail?.sessionId ?? null
+  const reportedPinned = Boolean(
+    detail &&
+    (detail.topic !== null || (detail.sessionId && detail.sessionId !== detail.liveSessionId)),
+  )
   useEffect(() => {
     if (reportedAgent)
-      tellParent({ type: SESSION_MESSAGE, agentId: reportedAgent, sessionId: reportedSession })
-  }, [reportedAgent, reportedSession])
+      tellParent({
+        type: SESSION_MESSAGE,
+        agentId: reportedAgent,
+        sessionId: reportedSession,
+        pinned: reportedPinned,
+      })
+  }, [reportedAgent, reportedSession, reportedPinned])
 
   const headerSlot = useSlot('agent-conv-header', detail !== null)
 
@@ -144,6 +156,7 @@ export function AgentConversation({ api, brand = 'Agnes' }: { api: ApiClient; br
               brand={brand}
               schedules={schedules}
               detail={detail}
+              listShown={embedded && listShown}
               panelOpen={panelOpen}
               onShare={() => {
                 if (embedded) tellParent({ type: SHARE_MESSAGE, agentId: agent.id })

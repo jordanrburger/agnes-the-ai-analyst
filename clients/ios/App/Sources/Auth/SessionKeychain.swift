@@ -13,6 +13,18 @@ struct AuthSession: Codable, Equatable, Sendable {
   var displayHost: String { originURL?.host ?? origin }
 }
 
+protocol SessionStoring {
+  func load() -> AuthSession?
+  func save(_ session: AuthSession) -> Bool
+  func wipe()
+}
+
+struct KeychainSessionStore: SessionStoring {
+  func load() -> AuthSession? { SessionKeychain.load() }
+  func save(_ session: AuthSession) -> Bool { SessionKeychain.save(session) }
+  func wipe() { SessionKeychain.wipe() }
+}
+
 enum SessionKeychain {
   private static let service = "com.keboola.agnes.ios.session"
   private static let account = "session"

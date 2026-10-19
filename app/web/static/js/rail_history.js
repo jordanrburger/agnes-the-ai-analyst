@@ -215,11 +215,11 @@
     }
 
     function chatHref(row) {
-      return `/chat?agent=${encodeURIComponent(row.agent_id)}`;
+      return `/agents?open=${encodeURIComponent(row.agent_id)}`;
     }
 
-    function topicHref(topic) {
-      return `/chat?session=${encodeURIComponent(topic.session_id)}`;
+    function topicHref(row, topic) {
+      return `/agents?open=${encodeURIComponent(row.agent_id)}&session=${encodeURIComponent(topic.session_id)}`;
     }
 
     function topicTitle(topic) {
@@ -228,7 +228,7 @@
 
     function openTopic(row, topic) {
       if (!openHandler) {
-        window.location.assign(topicHref(topic));
+        window.location.assign(topicHref(row, topic));
         return;
       }
       openHandler(row, topic);
@@ -259,7 +259,7 @@
 
       const link = document.createElement("a");
       link.className = "cloud-chat-list-link";
-      link.href = topicHref(topic);
+      link.href = topicHref(row, topic);
       link.title = topicTitle(topic);
       link.setAttribute("aria-label", topic.unread && !closed ? `${topicTitle(topic)}, unread messages` : topicTitle(topic));
       if (topic.session_id === activeSessionId) link.setAttribute("aria-current", "page");
@@ -349,20 +349,6 @@
       const group = document.createElement("li");
       group.className = "rail-topics-group";
       group.dataset.agentId = row.agent_id;
-      const head = document.createElement("div");
-      head.className = "rail-topics-head";
-      const headLabel = document.createElement("span");
-      headLabel.className = "rail-topics-label";
-      headLabel.textContent = "Your topics";
-      head.appendChild(headLabel);
-      const addTopic = document.createElement("button");
-      addTopic.type = "button";
-      addTopic.className = "rail-topics-add";
-      addTopic.textContent = "+ New topic";
-      addTopic.setAttribute("aria-label", `New topic with ${row.agent_name}`);
-      addTopic.addEventListener("click", () => startNewTopic(row));
-      head.appendChild(addTopic);
-      group.appendChild(head);
       const ul = document.createElement("ul");
       ul.className = "cloud-chat-list rail-topic-list";
       ul.setAttribute("role", "list");
@@ -613,6 +599,15 @@
       label.className = "cloud-chat-list-label";
       label.textContent = row.agent_name;
       link.appendChild(label);
+
+      const openTopics = (row.topics || []).length;
+      if (topicsOn && openTopics > 0 && !expandedAgents.has(row.agent_id)) {
+        const count = document.createElement("span");
+        count.className = "rail-agent-topic-count";
+        count.title = openTopics === 1 ? "1 open topic" : `${openTopics} open topics`;
+        count.textContent = String(openTopics);
+        link.appendChild(count);
+      }
 
       if (row.unread) {
         const dot = document.createElement("span");
@@ -1118,8 +1113,8 @@
     // /library and the row chat.js draws on /chat are the same row — which is
     // the whole reason the mark is a shared component and the monogram is
     // derived on the server (js/components/agent_mark.js).
-    const mark = window.agentMark && window.agentMark.el(s);
-    if (mark) link.appendChild(mark);
+    const kind = window.agentMark && window.agentMark.register(s);
+    if (kind === "named" || kind === "gone") link.appendChild(window.agentMark.el(s));
 
     const label = document.createElement("span");
     label.className = "cloud-chat-list-label";

@@ -681,7 +681,7 @@ without re-authenticating constantly:
 
 Option 2 ships: it needs no new server-side grant type, no new secret class
 to protect, and no new revocation surface — the existing PAT list/revoke
-API (`agnes auth token list` / `revoke`, `/me/profile`) already covers it.
+API (`agnes auth token list` / `revoke`, `/settings/api`) already covers it.
 The tradeoff is a small UX cost (an occasional re-login) in exchange for
 not introducing a longer-lived secret than the 90-day PAT already is.
 

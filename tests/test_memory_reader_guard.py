@@ -86,6 +86,7 @@ WRITES = {
     "release_evaluation",
     "replace_for_conversation",
     "set_payload_value",
+    "settle_costs_from_ledger",
     "repoint_decision",
     "request_recheck",
     "requeue_for_evaluation",

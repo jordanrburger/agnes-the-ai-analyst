@@ -43,7 +43,16 @@ def devices_list(json: bool = typer.Option(False, "--json", help="Emit raw JSON"
 @push_devices_app.command("remove")
 def devices_remove(device_id: str = typer.Argument(..., help="The device id `agnes push-devices list` prints")) -> None:
     """Stop sending push notifications to one of your iPhones."""
-    resp = api_delete(f"{_API}/{encode_segment(device_id)}")
+    listed = api_get(_API)
+    if listed.status_code != 200:
+        _fail(listed)
+    device = next((d for d in listed.json().get("devices", []) if d["id"] == device_id), None)
+    if device is None:
+        typer.echo("No such device. List yours with: agnes push-devices list", err=True)
+        raise typer.Exit(1)
+    resp = api_delete(
+        f"{_API}/{encode_segment(device_id)}", params={"registration_generation": device["registration_generation"]}
+    )
     if resp.status_code == 404:
         typer.echo("No such device. List yours with: agnes push-devices list", err=True)
         raise typer.Exit(1)

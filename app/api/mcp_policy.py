@@ -618,11 +618,11 @@ def enforce_action_sign_in(tool: Dict[str, Any], source: Dict[str, Any], authori
 # unset public URL degrades gracefully instead of emitting a broken link. Both
 # live here as constants so every transport emits identical text.
 _REMEDY_WEB = (
-    "You are not connected to {label!r}. Open {base}/me/connections?source={sid} and add your token, then try again."
+    "You are not connected to {label!r}. Open {base}/settings/connections?source={sid} and add your token, then try again."
 )
 _REMEDY_CLI = "You are not connected to {label!r}. Run `agnes mcp my-secret set {sid}` to connect your own account."
 _REMEDY_WEB_OAUTH = (
-    "You are not connected to {label!r}. Open {base}/me/connections?source={sid}, choose "
+    "You are not connected to {label!r}. Open {base}/settings/connections?source={sid}, choose "
     '"Connect with {label}" to sign in with your own account, then try again.'
 )
 _REMEDY_CLI_OAUTH = (
@@ -636,7 +636,7 @@ class PerUserCredentialMissing(Exception):
 
     ``source_label`` is the human-facing source name for the sentence;
     ``source_id`` is the opaque primary key used to build the deep link
-    (``/me/connections?source=<id>``) — never the name, which would break the
+    (``/settings/connections?source=<id>``) — never the name, which would break the
     id-based page lookup and leak into browser history / referrers.
     """
 
@@ -812,7 +812,7 @@ def _oauth_credential_missing(source_id: str, caller_user_id: str) -> bool:
 def oauth_connection_usable(source_id: str, caller_user_id: str) -> bool:
     """Status-surface twin of :func:`_oauth_credential_missing`: True iff the
     caller's OAuth connection would pass ``enforce_per_user_credential`` right
-    now. The /me/connections page, the admin "Your connection" card, and
+    now. The /settings/connections page, the admin "Your connection" card, and
     ``GET …/my-secret`` must use THIS — not bare row existence — so a lapsed,
     unrenewable connection never shows a green "Connected" badge while every
     actual call 403s (Devin Review on #1130)."""

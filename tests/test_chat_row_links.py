@@ -207,7 +207,6 @@ def test_rail_rows_are_links_with_the_menu_beside_them():
         assert "cloud-chat-list-label" in [c["cls"] for c in link["children"]]
         assert link["attrs"]["aria-label"] == link["title"]
     assert [c["cls"] for c in _link(rows[0])["children"]] == [
-        "agent-mark agent-mark--default",
         "cloud-chat-list-label",
         "cloud-chat-list-status",
         "chat-origin-badge",

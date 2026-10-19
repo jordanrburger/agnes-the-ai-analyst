@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { createFileRoute, useRouter } from '@tanstack/react-router'
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { toast } from '../../patterns/toast'
 import { agentsListApi, type AgentTemplate } from '../../features/agents-list/api'
 import {
@@ -34,10 +34,15 @@ import { AgentDetail } from '../../features/agents-list/AgentDetail'
 import { ConversationPane } from '../../features/agents-list/ConversationPane'
 import { UnavailableAgentPane } from '../../features/agents-list/UnavailableAgentPane'
 import { useRailHold } from '../../features/agents-list/useRailHold'
+import { useRailOpensHere } from '../../features/agents-list/useRailOpensHere'
 import { useRailAgentCount } from '../../features/agents-list/useRailAgentCount'
 import { AgentPanel } from '../../features/agent-conversation/AgentPanel'
 import { useAgentPanel } from '../../features/agent-conversation/useAgentPanel'
 import { AgentsList } from '../../features/agents-list/AgentsList'
+import { TopicTree } from '../../features/agents-list/TopicTree'
+import { conversationApi } from '../../features/agent-conversation/api'
+import type { TopicItem } from '../../features/agent-conversation/model'
+import { startTopic } from '../../features/agent-conversation/ConversationHeader'
 import { AgentsWelcome } from '../../features/agents-list/AgentsWelcome'
 import {
   clearAttention,
@@ -644,6 +649,120 @@ function AgentsRoute() {
   useRailHold(openAgent !== null)
   useRailAgentCount(agents ? agents.length : null)
 
+  const [topicsOn] = useState(() => document.getElementById('rail-agents')?.dataset.topics === '1')
+  const listTopics = useQuery({
+    queryKey: ['agent-topics-list', openAgent?.id ?? null],
+    queryFn: () => conversationApi.topics(openAgent?.id ?? ''),
+    enabled: topicsOn && openAgent !== null,
+    retry: false,
+  })
+  useEffect(() => {
+    if (!topicsOn) return
+    const refresh = () => {
+      void queryClient.invalidateQueries({ queryKey: ['agent-topics-list'] })
+      void queryClient.invalidateQueries({ queryKey: ['agent-topics-done'] })
+    }
+    document.addEventListener('agnes:agent-conversations-updated', refresh)
+    return () => document.removeEventListener('agnes:agent-conversations-updated', refresh)
+  }, [topicsOn, queryClient])
+  const openTopicId =
+    search.session && listTopics.data?.some((t) => t.session_id === search.session)
+      ? search.session
+      : null
+  const topicChanged = () => {
+    void queryClient.invalidateQueries({ queryKey: ['agent-topics-list'] })
+    void queryClient.invalidateQueries({ queryKey: ['agent-topics-done'] })
+    ;(window as unknown as { railAgents?: { reload: () => unknown } }).railAgents?.reload()
+  }
+  const updateTopic = async (
+    sessionId: string,
+    body: { closed?: boolean; title?: string },
+    failed: string,
+  ) => {
+    try {
+      await conversationApi.updateTopic(sessionId, body)
+      topicChanged()
+    } catch (err) {
+      const code =
+        err instanceof ApiError ? (err.detail as { code?: string } | undefined)?.code : undefined
+      toast(
+        code === 'turn_running'
+          ? 'The agent is still answering in this topic. Try again when the answer is done.'
+          : failed,
+        'error',
+      )
+    }
+  }
+  const topicActions = {
+    onRename: async (topic: TopicItem) => {
+      const prompt = (
+        window as unknown as {
+          promptModal?: (o: Record<string, string>) => Promise<string | null>
+        }
+      ).promptModal
+      if (typeof prompt !== 'function') return
+      const next = (
+        await prompt({
+          title: 'Rename topic',
+          defaultValue: topic.title ?? '',
+          placeholder: 'Topic title',
+          confirmText: 'Rename',
+        })
+      )?.trim()
+      if (!next || next === topic.title) return
+      await updateTopic(
+        topic.session_id,
+        { title: next },
+        'The topic could not be renamed. Try again.',
+      )
+    },
+    onDone: (topic: TopicItem) =>
+      void updateTopic(
+        topic.session_id,
+        { closed: true },
+        'The topic could not be marked done. Try again.',
+      ),
+    onReopen: (topic: TopicItem) =>
+      void updateTopic(
+        topic.session_id,
+        { closed: false },
+        'The topic could not be reopened. Try again.',
+      ),
+  }
+  useRailOpensHere((agentId, topic) => {
+    if (topic && topicsOn)
+      queryClient.setQueryData<TopicItem[]>(['agent-topics-list', agentId], (old) =>
+        old?.some((t) => t.session_id === topic.session_id)
+          ? old
+          : [
+              {
+                kind: 'topic',
+                unread: false,
+                closed_at: null,
+                message_count: 0,
+                title: null,
+                ...topic,
+              },
+              ...(old ?? []),
+            ],
+      )
+    void navigate({
+      search: (s) => ({
+        ...s,
+        open: agentId,
+        session: topic?.session_id,
+        run: undefined,
+        schedule: undefined,
+      }),
+    })
+  })
+  const openTopicInList = (sessionId: string) => {
+    if (!openAgent) return
+    void navigate({
+      search: (s) => ({ ...s, open: openAgent.id, session: sessionId, run: undefined }),
+    })
+  }
+
   const listState = index.isPending ? 'loading' : index.isError ? 'failed' : 'ready'
   const schedulesState = ownerSchedules.isPending
     ? 'loading'
@@ -893,6 +1012,29 @@ function AgentsRoute() {
           }),
         })
       }
+      mainOpen={openTopicId === null}
+      under={(agent) =>
+        topicsOn && openAgent && agent.id === openAgent.id && listTopics.isSuccess ? (
+          <TopicTree
+            agentId={agent.id}
+            agentName={agent.name}
+            topics={listTopics.data}
+            sessionId={search.session ?? null}
+            onOpen={openTopicInList}
+            actions={topicActions}
+            onNew={() =>
+              void startTopic(agent.id, (created) => {
+                queryClient.setQueryData<TopicItem[]>(['agent-topics-list', agent.id], (old) => [
+                  created,
+                  ...(old ?? []),
+                ])
+                openTopicInList(created.session_id)
+                void listTopics.refetch()
+              })
+            }
+          />
+        ) : null
+      }
       templatesBody={templatesBody}
       templateFilter={{
         facets,
@@ -972,6 +1114,7 @@ function AgentsRoute() {
         agentId={openAgent.id}
         agentName={agentDisplayName(openAgent, brand)}
         sessionId={search.session}
+        sessionIsTopic={openTopicId !== null}
         question={search.ask}
         fullScreen={narrow}
         panelOpen={agentPanel.open}
@@ -979,7 +1122,11 @@ function AgentsRoute() {
         onClose={close}
         show={shownRun}
         onRunDetails={openRunDetails}
-        onSession={(sessionId) => setReported({ agentId: openAgent.id, sessionId })}
+        onSession={(sessionId, pinned) => {
+          setReported({ agentId: openAgent.id, sessionId })
+          const inUrl = pinned ? (sessionId ?? undefined) : undefined
+          if (inUrl !== search.session) void navigate({ search: (s) => ({ ...s, session: inUrl }) })
+        }}
         onSaveTemplate={
           openAgent.mine && openAgent.ownership.kind === 'mine'
             ? () => openSaveTemplate(openAgent)
@@ -1036,16 +1183,9 @@ function AgentsRoute() {
     ) : null
 
   const dockedPanel =
-    conversationOpen && agentPanel.docked && agentPanel.open ? panel('docked') : null
-  const withDockedPanel = (main: ReactNode) =>
-    main && dockedPanel ? (
-      <div className="agents-pane">
-        <div className="agents-pane__main">{main}</div>
-        <div className="agents-pane__aside">{dockedPanel}</div>
-      </div>
-    ) : (
-      main
-    )
+    conversationOpen && agentPanel.docked ? (
+      <div className="agents-pane__aside">{panel('docked')}</div>
+    ) : undefined
 
   return (
     <>
@@ -1063,9 +1203,11 @@ function AgentsRoute() {
                 ? templatePane
                 : null
               : search.open || scheduleAgent || !narrow
-                ? withDockedPanel(pane)
+                ? pane
                 : null
           }
+          aside={templatesView ? undefined : dockedPanel}
+          asideOpen={agentPanel.open}
           empty={
             templatesView ? (
               <StateView

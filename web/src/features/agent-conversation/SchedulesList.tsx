@@ -104,7 +104,12 @@ function problem(
 
 export function schedulePhrase(schedule: ScheduleRow): string {
   if (!schedule.enabled) return 'Paused'
-  const cadence = cadenceWords(schedule.schedule_label, schedule.schedule, schedule.next_run_at)
+  const cadence = cadenceWords(
+    schedule.schedule_label,
+    schedule.schedule,
+    schedule.next_run_at,
+    schedule.timezone,
+  )
   const next = schedule.next_run_at
     ? nextRunWords(schedule.next_run_at).replace(/^Next run /, 'next ')
     : ''

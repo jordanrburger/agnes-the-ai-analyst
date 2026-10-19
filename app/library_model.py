@@ -376,7 +376,7 @@ def _mcp_source_row(source: dict, state: str | None) -> dict:
     row["connection"] = {
         "scope": source["scope"],
         "state": state if per_user else None,
-        "connect_path": "/me/connections" if per_user else None,
+        "connect_path": "/settings/connections" if per_user else None,
         "catalog_slug": source.get("catalog_slug"),
         "catalog_name": source.get("catalog_name"),
     }

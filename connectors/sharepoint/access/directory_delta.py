@@ -5,9 +5,9 @@ import time
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Any
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit
 
-from connectors.sharepoint.access.delta_feed import DeltaBudgetSpent, iter_delta_pages, latest_cursor
+from connectors.sharepoint.access.delta_feed import DeltaBudgetSpent, check_feed_link, iter_delta_pages, latest_cursor
 from connectors.sharepoint.access.drive_sync import next_round
 from connectors.sharepoint.access.http import AccessHttp
 from connectors.sharepoint.access.walk import access_http, load_connection
@@ -235,7 +235,9 @@ class _Reader:
                 if exc.status_code != 410:
                     raise
         params = {"$select": DELTA_SELECT[resource], "$deltatoken": "latest"}
-        cursor = await latest_cursor(self._http, DELTA_URLS[resource], params)
+        cursor = check_feed_link(
+            await latest_cursor(self._http, DELTA_URLS[resource], params), urlsplit(DELTA_URLS[resource]).path
+        )
         if cursor is None:
             raise SharePointGraphError(f"{resource} delta answered without a delta link", status_code=None)
         due_at = datetime.now(UTC) + REPLICATION_DELAY
@@ -246,7 +248,8 @@ class _Reader:
         self._note_due(due_at)
 
     async def _read_chain(self, resource: str, url: str) -> None:
-        async for page in iter_delta_pages(self._http, url, deadline=self._deadline):
+        feed_path = urlsplit(DELTA_URLS[resource]).path
+        async for page in iter_delta_pages(self._http, url, deadline=self._deadline, feed_path=feed_path):
             self._stats["pages"] += 1
             self._stats["rows"] += len(page.rows)
             users = await self._resolver.affected_users(plan_directory_page(resource, page.rows))

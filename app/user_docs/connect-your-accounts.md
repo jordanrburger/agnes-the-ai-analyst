@@ -5,7 +5,7 @@ section: Getting started
 order: 35
 ---
 
-[My connections](/me/connections) lists the connections your administrator
+[Settings › Connections](/settings/connections) lists the connections your administrator
 offers you, such as Gmail, Google Calendar, GitHub, Linear, Slack or Keboola.
 When you connect one, {{ brand }} works in that service as you: it sees what
 your own account sees there, and nothing more.

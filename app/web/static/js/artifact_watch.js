@@ -36,7 +36,7 @@
   // for this user. Telegram links on the profile page; Slack is bound from
   // Slack itself (`/agnes link`), so the note says so rather than linking.
   var SURFACE_NOT_LINKED = {
-    telegram: { text: "Connect Telegram in your profile", href: "/me/profile#notifications" },
+    telegram: { text: "Connect Telegram in Settings", href: "/settings/notifications" },
     slack: { text: "Connect Slack: run /agnes link in Slack", href: null },
   };
   var SURFACE_NOT_CONFIGURED = {
@@ -93,9 +93,16 @@
   function digestLabel(minutes) {
     return DIGEST_LABELS[minutes || 0] || "every " + minutes + " min";
   }
+  var agentNames = {};
+  function agentLabel(row) {
+    var name = agentNames[row.agent_id];
+    if (name) return name;
+    var slug = String(row.agent_slug || "").replace(/[-_]+/g, " ").trim();
+    return slug ? slug.charAt(0).toUpperCase() + slug.slice(1) : "your agent";
+  }
   function describeChannel(c) {
     var target = c.target_kind === "agent"
-      ? "your agent " + (c.agent_slug || "") + " → " + (SURFACE_LABELS[c.deliver_to] || c.deliver_to)
+      ? agentLabel(c) + " → " + (SURFACE_LABELS[c.deliver_to] || c.deliver_to)
       : "a signed POST to " + (c.url || "your URL");
     return target + ", " + digestLabel(c.digest_minutes);
   }
@@ -111,6 +118,10 @@
   }
 
   async function loadChannels() {
+    try {
+      var agents = await api("GET", "/api/v1/agents");
+      if (agents.ok) ((await agents.json()).data || []).forEach(function (a) { if (a.name) agentNames[a.id] = a.name; });
+    } catch (_) { }
     var res = await api("GET", CHANNELS);
     if (!res.ok) throw new Error(await errorOf(res, "Could not load your channels"));
     return res.json();
@@ -491,7 +502,7 @@
       target.appendChild(el("span", "aw-kind", w.target_kind === "agent" ? "My agent" : "My URL"));
       target.appendChild(el("span", "", w.channel_name));
       var detail = w.target_kind === "agent"
-        ? (w.agent_slug || "") + " → " + (SURFACE_LABELS[w.deliver_to] || w.deliver_to || "Agnes") + ", " + digestLabel(w.digest_minutes)
+        ? agentLabel(w) + " → " + (SURFACE_LABELS[w.deliver_to] || w.deliver_to || "Agnes") + ", " + digestLabel(w.digest_minutes)
         : digestLabel(w.digest_minutes);
       target.appendChild(el("span", "aw-sub", detail));
       var result = el("span", "aw-result", "");

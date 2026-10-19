@@ -23546,6 +23546,33 @@
         "title": "ConfirmOut",
         "type": "object"
       },
+      "ConfirmScheduleProposalOut": {
+        "properties": {
+          "created": {
+            "title": "Created",
+            "type": "boolean"
+          },
+          "proposal": {
+            "$ref": "#/components/schemas/ScheduleProposalOut"
+          },
+          "schedule": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ScheduleOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "proposal",
+          "created"
+        ],
+        "title": "ConfirmScheduleProposalOut",
+        "type": "object"
+      },
       "ConfirmScopeBody": {
         "properties": {
           "access_mode": {
@@ -26755,6 +26782,17 @@
           "schedule": {
             "title": "Schedule",
             "type": "string"
+          },
+          "timezone": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Timezone"
           }
         },
         "required": [
@@ -50390,6 +50428,45 @@
         "title": "MemoryCheckRunOut",
         "type": "object"
       },
+      "MemoryCheckWaitOut": {
+        "properties": {
+          "budget_spent": {
+            "description": "Today's memory check budget has no room for another check.",
+            "title": "Budget Spent",
+            "type": "boolean"
+          },
+          "budget_too_small": {
+            "description": "One check costs more than the whole daily budget, so the checks cannot run until it is raised.",
+            "title": "Budget Too Small",
+            "type": "boolean"
+          },
+          "position": {
+            "description": "The proposal's place among the memory proposals waiting for checks, from 1.",
+            "title": "Position",
+            "type": "integer"
+          },
+          "runs_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When the checks can run again because the daily budget resets; null when they run on the next check run.",
+            "title": "Runs At"
+          }
+        },
+        "required": [
+          "position",
+          "runs_at",
+          "budget_spent",
+          "budget_too_small"
+        ],
+        "title": "MemoryCheckWaitOut",
+        "type": "object"
+      },
       "MemoryCreateRequest": {
         "properties": {
           "content": {
@@ -50802,6 +50879,17 @@
               }
             ],
             "title": "Conversation End"
+          },
+          "conversation_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Conversation Url"
           },
           "evidence_kind": {
             "title": "Evidence Kind",
@@ -51643,6 +51731,16 @@
             ],
             "title": "Audience Hint"
           },
+          "check_wait": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MemoryCheckWaitOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "conflict_item_ids": {
             "items": {
               "type": "string"
@@ -51933,6 +52031,16 @@
               }
             ],
             "title": "Audience Hint"
+          },
+          "check_wait": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MemoryCheckWaitOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "conflict_item_ids": {
             "items": {
@@ -59213,13 +59321,47 @@
           "captures": {
             "$ref": "#/components/schemas/CaptureHealthOut"
           },
+          "check_budget_resets_at": {
+            "description": "When the daily memory check budget starts again (UTC midnight).",
+            "format": "date-time",
+            "title": "Check Budget Resets At",
+            "type": "string"
+          },
+          "check_budget_state": {
+            "description": "off: the budget is 0; near: 80% of it is spent; spent: no further memory check can start today; over: today's spend passed the budget; too_small: one check costs more than the whole budget.",
+            "enum": [
+              "off",
+              "ok",
+              "near",
+              "spent",
+              "over",
+              "too_small"
+            ],
+            "title": "Check Budget State",
+            "type": "string"
+          },
+          "check_budget_too_small": {
+            "description": "One check costs more than the whole daily budget, so no reset lets checks run until it is raised.",
+            "title": "Check Budget Too Small",
+            "type": "boolean"
+          },
           "check_budget_usd": {
             "title": "Check Budget Usd",
+            "type": "number"
+          },
+          "check_estimate_usd": {
+            "description": "What one memory check attempt is expected to cost: the dearest recent attempt with its grading.",
+            "title": "Check Estimate Usd",
             "type": "number"
           },
           "check_spent_today_usd": {
             "title": "Check Spent Today Usd",
             "type": "number"
+          },
+          "checks_waiting": {
+            "description": "Memory proposals waiting for their checks, including those stopped by a spent budget.",
+            "title": "Checks Waiting",
+            "type": "integer"
           },
           "cost": {
             "items": {
@@ -59265,6 +59407,11 @@
           "cost",
           "check_budget_usd",
           "check_spent_today_usd",
+          "check_budget_state",
+          "check_budget_too_small",
+          "check_estimate_usd",
+          "check_budget_resets_at",
+          "checks_waiting",
           "signals",
           "judgement",
           "embeddings",
@@ -60875,6 +61022,11 @@
             ],
             "title": "Active"
           },
+          "can_change_password": {
+            "default": false,
+            "title": "Can Change Password",
+            "type": "boolean"
+          },
           "created_at": {
             "anyOf": [
               {
@@ -60893,6 +61045,11 @@
           "email": {
             "title": "Email",
             "type": "string"
+          },
+          "has_password": {
+            "default": false,
+            "title": "Has Password",
+            "type": "boolean"
           },
           "id": {
             "title": "Id",
@@ -61444,6 +61601,40 @@
           "content"
         ],
         "title": "PromptPutRequest",
+        "type": "object"
+      },
+      "ProposeScheduleRequest": {
+        "properties": {
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "prompt": {
+            "title": "Prompt",
+            "type": "string"
+          },
+          "schedule": {
+            "title": "Schedule",
+            "type": "string"
+          },
+          "timezone": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Timezone"
+          }
+        },
+        "required": [
+          "name",
+          "schedule",
+          "prompt"
+        ],
+        "title": "ProposeScheduleRequest",
         "type": "object"
       },
       "PublishFileBody": {
@@ -62122,6 +62313,10 @@
             "title": "Last Seen At",
             "type": "string"
           },
+          "registration_generation": {
+            "title": "Registration Generation",
+            "type": "integer"
+          },
           "topic": {
             "title": "Topic",
             "type": "string"
@@ -62131,6 +62326,7 @@
           "id",
           "environment",
           "topic",
+          "registration_generation",
           "created_at",
           "last_seen_at"
         ],
@@ -62160,10 +62356,15 @@
           "id": {
             "title": "Id",
             "type": "string"
+          },
+          "registration_generation": {
+            "title": "Registration Generation",
+            "type": "integer"
           }
         },
         "required": [
-          "id"
+          "id",
+          "registration_generation"
         ],
         "title": "PushDeviceRegistered",
         "type": "object"
@@ -66633,6 +66834,17 @@
             ],
             "title": "Schedule Label"
           },
+          "timezone": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Timezone"
+          },
           "updated_at": {
             "anyOf": [
               {
@@ -66654,6 +66866,133 @@
           "enabled"
         ],
         "title": "ScheduleOut",
+        "type": "object"
+      },
+      "ScheduleProposalOut": {
+        "properties": {
+          "agent_id": {
+            "title": "Agent Id",
+            "type": "string"
+          },
+          "agent_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Agent Name"
+          },
+          "agent_slug": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Agent Slug"
+          },
+          "confirm_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Confirm Url"
+          },
+          "created_at": {
+            "title": "Created At",
+            "type": "string"
+          },
+          "decided_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Decided At"
+          },
+          "expires_at": {
+            "title": "Expires At",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "next_runs": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Next Runs",
+            "type": "array"
+          },
+          "prompt": {
+            "title": "Prompt",
+            "type": "string"
+          },
+          "schedule": {
+            "title": "Schedule",
+            "type": "string"
+          },
+          "schedule_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Schedule Id"
+          },
+          "schedule_label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Schedule Label"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "timezone": {
+            "title": "Timezone",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "agent_id",
+          "name",
+          "schedule",
+          "timezone",
+          "prompt",
+          "status",
+          "created_at",
+          "expires_at"
+        ],
+        "title": "ScheduleProposalOut",
         "type": "object"
       },
       "ScheduleRowOut": {
@@ -66821,6 +67160,17 @@
               }
             ],
             "title": "Schedule Label"
+          },
+          "timezone": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Timezone"
           }
         },
         "required": [
@@ -84846,6 +85196,17 @@
               }
             ],
             "title": "Schedule"
+          },
+          "timezone": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Timezone"
           }
         },
         "title": "UpdateScheduleRequest",
@@ -152916,7 +153277,7 @@
     },
     "/api/me/effective-access": {
       "get": {
-        "description": "Same payload as /api/admin/users/{id}/effective-access but scoped to\nthe calling user. Drives the /me/profile page's read-only access summary \u2014\nso non-admin callers can self-audit without elevation. Admins get the\nsame explicit grant breakdown as everyone else (no short-circuit) so\nthe profile page audits the actual grant graph; runtime authorization\nstill gives Admin god-mode regardless of this list.\n\n``tables`` (\u00a710.2) resolves the policy diagnosis against the FULL\n``user`` principal from ``get_current_user`` \u2014 including\n``credential_surface`` when the caller authenticated with a PAT \u2014 so a\n``surface='stack'`` admin token (the ``agnes init`` default) audits\nitself as filtered, exactly like a live ``agnes query`` call with that\nsame token would be (\u00a712: \"policies follow the credential surface\").\n\n``table`` asks the one question the positive-only ``tables`` list cannot\nanswer: \"I cannot read this table \u2014 is it one subscription away?\". When\nthe caller cannot read it but a data package already granted to them\ncarries it and is not in their stack, ``table_stack_hint`` names those\npackages. Every other case leaves it null \u2014 the table does not exist, no\npackage granted to the caller carries it, the caller already reads it, or\nthe instance runs auto-membership \u2014 so a table the caller is not entitled\nto answers exactly like one that does not exist.",
+        "description": "Same payload as /api/admin/users/{id}/effective-access but scoped to\nthe calling user. Drives the /settings/profile page's read-only access summary \u2014\nso non-admin callers can self-audit without elevation. Admins get the\nsame explicit grant breakdown as everyone else (no short-circuit) so\nthe profile page audits the actual grant graph; runtime authorization\nstill gives Admin god-mode regardless of this list.\n\n``tables`` (\u00a710.2) resolves the policy diagnosis against the FULL\n``user`` principal from ``get_current_user`` \u2014 including\n``credential_surface`` when the caller authenticated with a PAT \u2014 so a\n``surface='stack'`` admin token (the ``agnes init`` default) audits\nitself as filtered, exactly like a live ``agnes query`` call with that\nsame token would be (\u00a712: \"policies follow the credential surface\").\n\n``table`` asks the one question the positive-only ``tables`` list cannot\nanswer: \"I cannot read this table \u2014 is it one subscription away?\". When\nthe caller cannot read it but a data package already granted to them\ncarries it and is not in their stack, ``table_stack_hint`` names those\npackages. Every other case leaves it null \u2014 the table does not exist, no\npackage granted to the caller carries it, the caller already reads it, or\nthe instance runs auto-membership \u2014 so a table the caller is not entitled\nto answers exactly like one that does not exist.",
         "operationId": "my_effective_access_api_me_effective_access_get",
         "parameters": [
           {
@@ -154921,7 +155282,7 @@
     },
     "/api/me/profile": {
       "get": {
-        "description": "The calling user's own profile: account, group memberships, admin mode,\nnotification links, voice language and session diagnostics.\n\nSelf-scoped read backing the `/me/profile` page. The session diagnostics\n(decoded claims, token fingerprint) describe the browser session cookie,\nso a PAT caller gets `null` for both.",
+        "description": "The calling user's own profile: account, group memberships, admin mode,\nnotification links, voice language and session diagnostics.\n\nSelf-scoped read backing the `/settings/profile` page. The session diagnostics\n(decoded claims, token fingerprint) describe the browser session cookie,\nso a PAT caller gets `null` for both.",
         "operationId": "get_profile_api_me_profile_get",
         "parameters": [
           {
@@ -162170,7 +162531,7 @@
     },
     "/api/source-credentials/callback": {
       "get": {
-        "description": "Google redirects the browser here after consent (or refusal).\n\nA landing page, not a JSON API: every outcome is a 303 to\n``/me/connections`` \u2014 ``?connected=<connection>`` on success, else\n``?connect_error=<code>``. ``error_description`` is accepted and ignored:\nit is attacker-controllable text on a URL anyone can craft.",
+        "description": "Google redirects the browser here after consent (or refusal).\n\nA landing page, not a JSON API: every outcome is a 303 to\n``/settings/connections`` \u2014 ``?connected=<connection>`` on success, else\n``?connect_error=<code>``. ``error_description`` is accepted and ignored:\nit is attacker-controllable text on a URL anyone can craft.",
         "operationId": "source_credential_callback_api_source_credentials_callback_get",
         "parameters": [
           {
@@ -162341,7 +162702,7 @@
     },
     "/api/source-credentials/{connection}/connect": {
       "get": {
-        "description": "Start connecting your own account for ``connection``: 302 to Google's consent screen.\n\nA browser navigation (the Connect button on ``/me/connections``, the link\nin a ``credential_missing`` refusal, or the URL ``agnes sources connect``\nprints). Without a session it bounces through login and returns here.\nFailures land back on ``/me/connections`` with a fixed banner code.",
+        "description": "Start connecting your own account for ``connection``: 302 to Google's consent screen.\n\nA browser navigation (the Connect button on ``/settings/connections``, the link\nin a ``credential_missing`` refusal, or the URL ``agnes sources connect``\nprints). Without a session it bounces through login and returns here.\nFailures land back on ``/settings/connections`` with a fixed banner code.",
         "operationId": "connect_source_credential_api_source_credentials__connection__connect_get",
         "parameters": [
           {
@@ -167942,6 +168303,72 @@
         "summary": "Cancel Agent Run",
         "tags": [
           "agent-runtime"
+        ]
+      }
+    },
+    "/api/v1/agent-schedule-proposals": {
+      "post": {
+        "description": "Record a recurring run the agent proposes for its owner, from inside the owner's live web chat. Nothing is scheduled: the proposal is inert until the owner opens `confirm_url` in a browser and presses Create schedule. The agent and the owner come from the session, never from the body. The time zone is the one given, else the owner's, else the instance default, and is frozen into the proposal. `403 not_your_agent` for anyone but the agent's owner, `403 human_turn_required` for a scheduled, triggered, delegated, API or channel run, `409 agent_is_draft` / `agent_paused` / `default_agent`, `429 too_many_pending_proposals`.",
+        "operationId": "propose_schedule_api_v1_agent_schedule_proposals_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProposeScheduleRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScheduleProposalOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Propose Schedule",
+        "tags": [
+          "agent-schedule-proposals"
         ]
       }
     },
@@ -176457,7 +176884,7 @@
             "description": "push_registration_rate_limited"
           },
           "503": {
-            "description": "push_not_enabled"
+            "description": "push_not_enabled: push is off or not set up for the requested environment"
           }
         },
         "summary": "Register Push Device",
@@ -176468,7 +176895,7 @@
     },
     "/api/v1/me/push-devices/{device_id}": {
       "delete": {
-        "description": "Remove one of the caller's push devices. Another account's device answers 404.",
+        "description": "Remove one of the caller's push devices.\n\nAllowed for the personal access token that registered the device, or for any of the caller's credentials that\nnames the device's current registration_generation. A token that was replaced by a newer registration removes\nnothing. Another account's device answers 404.",
         "operationId": "remove_push_device_api_v1_me_push_devices__device_id__delete",
         "parameters": [
           {
@@ -176478,6 +176905,24 @@
             "schema": {
               "title": "Device Id",
               "type": "string"
+            }
+          },
+          {
+            "description": "The device's current registration_generation, to remove it with a credential other than the one that registered it.",
+            "in": "query",
+            "name": "registration_generation",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The device's current registration_generation, to remove it with a credential other than the one that registered it.",
+              "title": "Registration Generation"
             }
           },
           {
@@ -176524,6 +176969,201 @@
         "summary": "Remove Push Device",
         "tags": [
           "push-devices"
+        ]
+      }
+    },
+    "/api/v1/schedule-proposals/{proposal_id}": {
+      "get": {
+        "description": "One schedule proposal an agent made for the caller, with its exact terms, the next run times in its time zone and its state (`pending`, `created`, `declined` or `expired`). Anyone but the owner gets `404 proposal_not_found`.",
+        "operationId": "get_schedule_proposal_api_v1_schedule_proposals__proposal_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "proposal_id",
+            "required": true,
+            "schema": {
+              "title": "Proposal Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScheduleProposalOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Schedule Proposal",
+        "tags": [
+          "agent-schedule-proposals"
+        ]
+      }
+    },
+    "/api/v1/schedule-proposals/{proposal_id}/confirm": {
+      "post": {
+        "description": "Create the schedule a proposal describes, running unattended as the caller. Only the owner's own browser session can do this: a chat or agent sandbox credential, a personal access token and an MCP connector token are all refused. Confirming twice returns the same schedule without creating another. `409 proposal_expired` / `proposal_declined` / `schedule_name_taken`, `400 schedule_limit`.",
+        "operationId": "confirm_schedule_proposal_api_v1_schedule_proposals__proposal_id__confirm_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "proposal_id",
+            "required": true,
+            "schema": {
+              "title": "Proposal Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConfirmScheduleProposalOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Confirm Schedule Proposal",
+        "tags": [
+          "agent-schedule-proposals"
+        ]
+      }
+    },
+    "/api/v1/schedule-proposals/{proposal_id}/decline": {
+      "post": {
+        "description": "Decline a schedule proposal; nothing is scheduled. Only the owner's own browser session can do this. Declining twice is harmless; `409 proposal_already_created` once the schedule exists.",
+        "operationId": "decline_schedule_proposal_api_v1_schedule_proposals__proposal_id__decline_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "proposal_id",
+            "required": true,
+            "schema": {
+              "title": "Proposal Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScheduleProposalOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Decline Schedule Proposal",
+        "tags": [
+          "agent-schedule-proposals"
         ]
       }
     },
@@ -188066,56 +188706,6 @@
           }
         },
         "summary": "Me Mcp Redirect",
-        "tags": [
-          "web"
-        ]
-      }
-    },
-    "/me/profile": {
-      "get": {
-        "description": "User profile \u2014 self-service view of identity and group memberships.\n\nRenders the user's account info plus a list of group memberships joined\nagainst ``user_groups`` (with the source label so users can tell which\nwere added by an admin, by Google sync, or seeded at deploy).",
-        "operationId": "profile_page_me_profile_get",
-        "parameters": [
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "text/html": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Profile Page",
         "tags": [
           "web"
         ]

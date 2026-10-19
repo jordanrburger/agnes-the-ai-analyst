@@ -338,7 +338,7 @@ is `sharepoint.membership_refresh_sign_in`. In the `collection` read model
 nothing changes: the first snapshot comes with the next 15-minute run.
 
 **Refresh my access** lets a person do the same for themselves, once a minute:
-the *SharePoint documents* section of `/me/profile` (shown in the `document`
+the *SharePoint documents* section of `/settings/access` (shown in the `document`
 read model to a person with a linked Entra identity whose tenant a SharePoint
 connection reads), `agnes auth sharepoint-refresh`, or `POST
 /api/me/sharepoint-access/membership-refresh`. A second request within a minute gets
@@ -556,7 +556,7 @@ subscription, and up to 15 minutes without one. To apply a change now, run
 `agnes admin sharepoint access membership-refresh --user <user-id>`; the
 person's snapshot is read again within seconds, also while a permission walk
 runs. The person can do it themselves with *Refresh my access* on
-`/me/profile` or `agnes auth sharepoint-refresh`. To cut sign-in and tokens too, `agnes admin deactivate <email>`.
+`/settings/access` or `agnes auth sharepoint-refresh`. To cut sign-in and tokens too, `agnes admin deactivate <email>`.
 
 **A library shows `not ready`.** It was never walked, or its permission data
 is older than `max_age_hours`. Run `agnes admin sharepoint access walk
