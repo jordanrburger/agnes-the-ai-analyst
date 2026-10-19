@@ -3,6 +3,7 @@ import { unwrap } from '../../api/errors'
 import type {
   AdminAgentsInventory,
   AdminAgentTokensRevoked,
+  AdminAgentTransferred,
   AgentShareHistory,
   GroupMember,
   ShareDecision,
@@ -16,6 +17,13 @@ export function adminAgentsApi(api: ApiClient) {
       unwrap(
         api.POST('/api/admin/agents/{agent_id}/revoke-tokens', {
           params: { path: { agent_id } },
+        }),
+      ),
+    transfer: (agent_id: string, new_owner_user_id: string): Promise<AdminAgentTransferred> =>
+      unwrap(
+        api.POST('/api/admin/agents/{agent_id}/transfer-ownership', {
+          params: { path: { agent_id } },
+          body: { new_owner_user_id },
         }),
       ),
     remove: (agent_id: string): Promise<unknown> =>
@@ -32,6 +40,12 @@ export function adminAgentsApi(api: ApiClient) {
           params: { path: { agent_id }, query: { group_id, ...(all ? { all: true } : {}) } },
         }),
       ),
+    instructions: async (agent_id: string): Promise<string> => {
+      const agent = (await unwrap(
+        api.GET('/api/v1/agents/{agent_id}', { params: { path: { agent_id } } }),
+      )) as { instructions?: string | null } | null
+      return agent?.instructions?.trim() ?? ''
+    },
     groupMembers: (group_id: string): Promise<GroupMember[]> =>
       unwrap(
         api.GET('/api/admin/groups/{group_id}/members', {

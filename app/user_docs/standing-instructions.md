@@ -28,7 +28,7 @@ Two things to know. An agent only records what you write yourself in a chat with
 
 ## Seeing and changing them
 
-In the web, open an agent on [Agents](/agents) and find **Your standing instructions** in its settings: it lists yours, with **Edit** and **Remove** for each, and a box to **Add an instruction**. **Remove** leaves an **Undo** line in the same place for as long as you stay on the agent. For your personal artifact agent the same list is **Standing instructions** on [Your artifact agent](/me/personal-agent). Both show how many instructions and characters you have used out of the limit.
+In the web, open an agent on [Agents](/agents) and find **Your standing instructions** in its settings: it lists yours, with **Edit** and **Remove** for each, and a box to **Add an instruction**. **Remove** leaves an **Undo** line in the same place for as long as you stay on the agent. Where the agent panel is turned on, the same list is also its **Instructions** tab. For your personal artifact agent the same list is **Standing instructions** on [Your artifact agent](/me/personal-agent). Both show how many instructions and characters you have used out of the limit.
 
 When something changes in a chat, a line right under your message says so: **Remembered**, **Updated** or **Removed**, with the words as stored. **Undo** reverts that change and **Edit** lets you reword it on the spot. They stay available until the instruction changes again some other way; after that the line only reports what happened.
 

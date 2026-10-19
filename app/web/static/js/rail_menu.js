@@ -694,6 +694,7 @@
       var badgeClass = (c.needs_you_new > 0 ? "rail-i-attn" : "rail-i-attn is-quiet") + (c.needs_you > 99 ? " is-wide" : "");
       var badge = marker(row, doc, "data-rail-badge", badgeClass);
       badge.textContent = cappedCount(c.needs_you);
+      badge.setAttribute("title", c.needs_you + (c.needs_you === 1 ? " item needs you" : " items need you"));
     } else {
       var oldBadge = row.querySelector('[data-rail-badge="notifications"]');
       if (oldBadge) oldBadge.remove();
@@ -735,7 +736,9 @@
     var suffix = " \u2014 unread agent messages";
     document.addEventListener("agnes:agent-conversations-updated", function (event) {
       var rows = (event.detail && event.detail.rows) || [];
-      var unread = rows.some(function (row) { return row.unread; });
+      var groups = (event.detail && event.detail.channels) || [];
+      var unread = rows.some(function (row) { return row.unread; }) ||
+        groups.some(function (group) { return (group.channels || []).some(function (c) { return c.unread > 0; }); });
       toggle.classList.toggle("has-agent-unread", unread);
       toggle.setAttribute("aria-label", unread && base.indexOf(suffix) === -1 ? base + suffix : base);
     });

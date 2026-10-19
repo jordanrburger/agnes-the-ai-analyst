@@ -38,7 +38,7 @@ and swallowed.
    read side of agent memory; the write side is the remember tool (V1c
    Task 4).
 
-   **Precedence note (important):** ``agent_memories_repo().list_active``
+   **Precedence note (important):** ``memory_notes_repo().list_active``
    returns memories newest-first, and ``select_in_budget`` consumes them
    in that order, packing as many as fit under ``_MEMORY_BUDGET_CHARS``.
    A memory's "active" status therefore does NOT guarantee it is actually
@@ -618,6 +618,10 @@ however you reached it (an explicit read, a collection search, the fact graph):
   (`memory: mem_…`, on the line under the item's heading in your
   `.claude/rules/km_*.md` files or in a `knowledge_search` result), whether or
   not you searched for it.
+- `decision:` — every company decision the answer relied on, by its id
+  (`decision: dec_…`, on the line under the decision's heading in
+  `.claude/rules/km_decisions.md`, or in a `knowledge_search` or
+  `decision_get` result).
 - `assumption:` — anything the number depends on that you chose rather than
   read, one per line, and never a source: a file you read is a `document:`
   and a term you looked up is a `glossary:`, and filing either here shows the
@@ -629,6 +633,11 @@ however you reached it (an explicit read, a collection search, the fact graph):
   value, so a proxy or a subset stood in), `judgment` (your own choice, with
   nothing behind it); `why:` is one short sentence a reader could check. An
   assumption without them is shown to the reader as "origin not stated".
+
+When a `collections_search` hit or a `collection_get` file carries a
+`source_url`, name that file in the prose as a markdown link to it, so the
+reader can open it where it lives, and keep its `document:` line the bare
+filename.
 
 The chat lifts this block out of your reply and renders it as provenance next
 to the answer; it never appears as text. Never report a number whose origin
@@ -856,7 +865,9 @@ def _context_skill(agent_row: dict, *, advertise_memory_write: bool = True) -> s
     from app.instance_config import get_agent_profiles_enabled
     from src.corporate_memory.explicit_capture import organization_capture_available
 
-    memory_write_mode = agent_row.get("memory_write_mode") or "propose"
+    from app.chat.user_memory import write_mode_of
+
+    memory_write_mode = write_mode_of(agent_row)
     if advertise_memory_write and memory_write_mode != "off" and get_agent_profiles_enabled():
         lines.append(
             "\n## Remember\n\n"
@@ -1097,7 +1108,7 @@ def record_snapshot(session_id: str, agent_row: dict, caller_email: str | None =
 
 def select_in_budget(memories: list[dict], max_chars: int) -> tuple[list[dict], list[dict]]:
     """Split ``memories`` — assumed already newest-first, the order
-    ``agent_memories_repo().list_active`` returns — into ``(in_budget,
+    ``memory_notes_repo().list_active`` returns — into ``(in_budget,
     shadowed)`` by a cumulative character budget on each memory's
     ``content``.
 
@@ -1135,17 +1146,6 @@ def _memory_date(memory: dict) -> str:
     return text[:10] if text else "unknown-date"
 
 
-def memory_visible_to(memory: dict, owner_user_id: Any, reader_ids: list[str]) -> bool:
-    if not reader_ids:
-        return False
-    writer = memory.get("written_by_user_id")
-    shared = memory.get("shared_at") is not None
-    owner = str(owner_user_id) if owner_user_id is not None else None
-    return all(
-        shared or reader == owner or (writer is not None and reader == str(writer)) for reader in map(str, reader_ids)
-    )
-
-
 def memory_reader_ids(session: Any) -> list[str]:
     try:
         if getattr(session, "is_co_session", False):
@@ -1176,16 +1176,15 @@ def memory_audience_is_public(session: Any) -> bool:
 
 
 def active_memories_for_readers(agent_row: dict, reader_ids: list[str], *, shared_only: bool = False) -> list[dict]:
-    from src.repositories import agent_memories_repo
+    from src.corporate_memory.scope import MemoryReader
+    from src.repositories import memory_notes_repo
     from src.sharepoint_access.manifest import readable_agent_memories, reader_scopes
 
-    owner = agent_row.get("owner_user_id")
-    visible = [
-        m
-        for m in agent_memories_repo().list_active(agent_row["id"])
-        if memory_visible_to(m, owner, reader_ids) and (not shared_only or m.get("shared_at") is not None)
-    ]
-    return readable_agent_memories(reader_scopes(reader_ids), visible)
+    if not reader_ids or agent_row.get("is_default"):
+        return []
+    agent_id = str(agent_row["id"])
+    reader = MemoryReader.agent_shared(agent_id) if shared_only else MemoryReader.agent_run(agent_id, reader_ids)
+    return readable_agent_memories(reader_scopes(reader_ids), memory_notes_repo().list_active(reader=reader))
 
 
 def _rendered_memories_with_count(

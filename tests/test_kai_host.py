@@ -1133,7 +1133,7 @@ def test_the_workspace_archive_carries_the_data_app_kit_under_a_template_overrid
     assert f"{skill_dir}/scaffolds/nodejs-dashboard/server/index.ts" in names
 
 
-def _mint_agent_session(seeded_app, agent_kwargs, memories=()):
+def _mint_agent_session(seeded_app, agent_kwargs, memories=(), monkeypatch=None):
     """An engine credential for a session BOUND to an agent — the shape
     `ChatManager.create_session(agent_id=...)` produces on an engine instance
     (`POST /api/kai/sessions` itself never binds one)."""
@@ -1141,18 +1141,16 @@ def _mint_agent_session(seeded_app, agent_kwargs, memories=()):
 
     from app.api.kai import mint_engine_session_token
     from app.chat.types import Surface
-    from src.repositories import agent_memories_repo, agents_repo, chat_session_repo
+    from types import SimpleNamespace
+
+    from src.repositories import agents_repo, chat_session_repo
 
     agent_id = str(_uuid.uuid4())
     agents_repo().create(id=agent_id, owner_user_id="analyst1", **agent_kwargs)
-    for content in memories:
-        agent_memories_repo().create(
-            id=str(_uuid.uuid4()),
-            agent_id=agent_id,
-            owner_user_id="analyst1",
-            content=content,
-            source_session_id=None,
-            status="active",
+    if memories:
+        rows = [{"id": str(_uuid.uuid4()), "content": content, "created_at": None} for content in memories]
+        monkeypatch.setattr(
+            "src.repositories.memory_notes_repo", lambda: SimpleNamespace(list_active=lambda *, reader: list(rows))
         )
     session = chat_session_repo().create_session(
         user_email="analyst@test.com",
@@ -1164,7 +1162,7 @@ def _mint_agent_session(seeded_app, agent_kwargs, memories=()):
     return _claims(token)["downstream_credential"]
 
 
-def test_workspace_carries_the_agent_persona_skill_and_memories(seeded_app, kai_env):
+def test_workspace_carries_the_agent_persona_skill_and_memories(seeded_app, kai_env, monkeypatch):
     """The three artifacts the native workdir seam materializes for an agent
     session must ride the tarball — this provider spawns nothing, so the
     tarball IS the only channel a persona/memory can take to the turn.
@@ -1181,6 +1179,7 @@ def test_workspace_carries_the_agent_persona_skill_and_memories(seeded_app, kai_
         seeded_app,
         {"name": "Analyst Persona", "slug": "analyst-persona", "system_prompt": "You are the revenue analyst."},
         memories=("Analyst prefers charts over tables.",),
+        monkeypatch=monkeypatch,
     )
     resp = seeded_app["client"].get("/api/kai/workspace", headers={"Authorization": f"Bearer {credential}"})
     assert resp.status_code == 200

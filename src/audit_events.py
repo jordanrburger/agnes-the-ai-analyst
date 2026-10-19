@@ -273,6 +273,16 @@ CATALOG: dict[str, AuditEvent] = {
     ),
     # -- mutation: everything else — writes, admin config, chat lifecycle --
     "agent.memory.write": AuditEvent("agent.memory.write", "mutation", "An agent's memory notebook was written."),
+    "memory.personal_capture": AuditEvent(
+        "memory.personal_capture",
+        "mutation",
+        "Session analysis wrote a note it captured from a person's conversation into their notebook.",
+    ),
+    "memory.agent_capture": AuditEvent(
+        "memory.agent_capture",
+        "mutation",
+        "Session analysis wrote a note it captured from a named agent's conversation into that agent's notebook, or deferred it.",
+    ),
     "notification.read": AuditEvent(
         "notification.read", "mutation", "A user marked one of their own inbox notifications as read."
     ),
@@ -428,7 +438,9 @@ CATALOG: dict[str, AuditEvent] = {
     "register_table": AuditEvent("register_table", "mutation", "A table was registered."),
     "session.upload": AuditEvent("session.upload", "mutation", "A session file was uploaded."),
     "session.private": AuditEvent(
-        "session.private", "mutation", "An analyst marked one of their Claude Code or Codex sessions private, erasing its content."
+        "session.private",
+        "mutation",
+        "An analyst marked one of their Claude Code or Codex sessions private, erasing its content.",
     ),
     "session.retract": AuditEvent(
         "session.retract", "mutation", "An analyst removed a session transcript they had uploaded."
@@ -953,6 +965,39 @@ CATALOG: dict[str, AuditEvent] = {
         "chat.copresence.leave", "mutation", "A participant left a co-presence chat session."
     ),
     # Task 4 (F2b — agent invocation + worker/job execution + silent scheduler jobs)
+    "agent.paused": AuditEvent(
+        "agent.paused",
+        "mutation",
+        "An agent was paused by its owner or an admin: it starts no schedule, run or chat turn until resumed.",
+    ),
+    "agent.resumed": AuditEvent("agent.resumed", "mutation", "A paused agent was resumed by its owner or an admin."),
+    "agent.task.continue": AuditEvent(
+        "agent.task.continue",
+        "mutation",
+        "A running unattended agent opened or continued the task for one subject, or was told another run holds it.",
+    ),
+    "agent.task.cancel": AuditEvent(
+        "agent.task.cancel", "mutation", "An agent's owner or an admin cancelled an agent task and stopped its run."
+    ),
+    "agent.task.retry": AuditEvent(
+        "agent.task.retry", "mutation", "An agent's owner queued a failed agent task again with its failures reset."
+    ),
+    "agent.question.ask": AuditEvent(
+        "agent.question.ask",
+        "mutation",
+        "A running unattended agent asked one of its contacts a question about a task and went to wait for the answer.",
+    ),
+    "agent.question.answer": AuditEvent(
+        "agent.question.answer", "mutation", "A person answered a question an agent asked them."
+    ),
+    "agent.contact.add": AuditEvent(
+        "agent.contact.add",
+        "mutation",
+        "An agent's owner let the agent ask a person questions and agreed it may share what it worked on with them.",
+    ),
+    "agent.contact.remove": AuditEvent(
+        "agent.contact.remove", "mutation", "An agent's owner stopped letting the agent ask a person questions."
+    ),
     "agent.invoke": AuditEvent(
         "agent.invoke", "mutation", "An agent was invoked via POST /api/v1/agents/{slug}/responses."
     ),
@@ -981,6 +1026,65 @@ CATALOG: dict[str, AuditEvent] = {
         "agent.thread.post",
         "mutation",
         "A running agent posted a message into a person's conversation, possibly opening a topic.",
+    ),
+    "chat_channel.create": AuditEvent(
+        "chat_channel.create", "mutation", "A person created a team channel with a shared agent and a fixed data scope."
+    ),
+    "chat_channel.update": AuditEvent(
+        "chat_channel.update", "mutation", "A channel owner or manager renamed a channel or changed its description."
+    ),
+    "chat_channel.archive": AuditEvent(
+        "chat_channel.archive", "mutation", "A channel owner or manager archived a channel, making it read-only."
+    ),
+    "chat_channel.delete": AuditEvent(
+        "chat_channel.delete", "mutation", "A channel owner erased a channel with all of its threads and messages."
+    ),
+    "chat_channel.member_add": AuditEvent(
+        "chat_channel.member_add", "mutation", "A person was added to a channel."
+    ),
+    "chat_channel.member_role": AuditEvent(
+        "chat_channel.member_role", "mutation", "A channel owner changed a member's role."
+    ),
+    "chat_channel.member_remove": AuditEvent(
+        "chat_channel.member_remove", "mutation", "A member was removed from a channel or left it."
+    ),
+    "chat_channel.thread_create": AuditEvent(
+        "chat_channel.thread_create", "mutation", "A member opened a thread in a channel."
+    ),
+    "chat_channel.thread_update": AuditEvent(
+        "chat_channel.thread_update", "mutation", "A member renamed, closed or reopened a channel thread."
+    ),
+    "chat_channel.message_post": AuditEvent(
+        "chat_channel.message_post", "mutation", "A member posted a message into a channel thread."
+    ),
+    "chat_channel.turn_start": AuditEvent(
+        "chat_channel.turn_start", "mutation", "A member's @mention started an agent turn in a channel thread."
+    ),
+    "chat_channel.turn_refused": AuditEvent(
+        "chat_channel.turn_refused", "mutation", "An @mention of a channel's agent was refused, with a typed reason."
+    ),
+    "chat_channel.turn_stop": AuditEvent(
+        "chat_channel.turn_stop", "mutation", "A running channel turn was stopped by its actor, an owner or a manager."
+    ),
+    "chat_channel.turn_revoked": AuditEvent(
+        "chat_channel.turn_revoked",
+        "system",
+        "A running channel turn was cancelled because a condition it needs no longer held.",
+    ),
+    "chat_channel.messages_read": AuditEvent(
+        "chat_channel.messages_read", "read", "A member read the messages of a channel thread."
+    ),
+    "chat_channel.admin_list": AuditEvent(
+        "chat_channel.admin_list", "read", "An admin listed every channel on the instance."
+    ),
+    "chat_channel.admin_archive": AuditEvent(
+        "chat_channel.admin_archive", "mutation", "An admin archived a channel."
+    ),
+    "chat_channel.admin_delete": AuditEvent(
+        "chat_channel.admin_delete", "mutation", "An admin erased a channel with all of its threads and messages."
+    ),
+    "agent.allow_in_channels": AuditEvent(
+        "agent.allow_in_channels", "mutation", "An agent's owner allowed or stopped allowing it in team channels."
     ),
     "standing_instruction.add": AuditEvent(
         "standing_instruction.add", "mutation", "A person added a standing instruction for an agent."
@@ -1162,7 +1266,7 @@ CATALOG: dict[str, AuditEvent] = {
     "semantic_finding.reject": AuditEvent(
         "semantic_finding.reject",
         "mutation",
-        "A reviewer rejected a semantic-layer finding; no annotation changed.",
+        "A reviewer rejected a semantic-layer finding; no annotation changed. params.as is admin or metric_owner.",
     ),
     "semantic_annotations.browse": AuditEvent(
         "semantic_annotations.browse",
@@ -1242,7 +1346,7 @@ CATALOG: dict[str, AuditEvent] = {
     "semantic_feedback.resolved": AuditEvent(
         "semantic_feedback.resolved",
         "mutation",
-        "An admin resolved a semantic-layer feedback report.",
+        "An admin or the metric's owner resolved a semantic-layer feedback report; params.as says which.",
     ),
     # -- Wave 2 -- Task 1: declarative action emission -----------------------
     # 127 actions minted while flipping the 135 mutating routes that were
@@ -1544,10 +1648,28 @@ CATALOG: dict[str, AuditEvent] = {
     "agent.admin_delete": AuditEvent(
         "agent.admin_delete", "mutation", "An admin deleted another user's agent profile (/admin/agents)."
     ),
+    "agent.admin_transfer": AuditEvent(
+        "agent.admin_transfer", "mutation", "An admin moved another user's agent profile to a new owner."
+    ),
     "agent.admin_tokens_revoke": AuditEvent(
         "agent.admin_tokens_revoke", "mutation", "An admin revoked every live agent token of another user's agent."
     ),
     "agent.update": AuditEvent("agent.update", "mutation", "An agent profile's configuration was updated."),
+    "agent.save_template": AuditEvent(
+        "agent.save_template", "mutation", "An agent profile was saved as a reusable agent template."
+    ),
+    "agent.duplicate": AuditEvent(
+        "agent.duplicate", "mutation", "A user made their own copy of an agent profile they can use."
+    ),
+    "agent_template.edit": AuditEvent(
+        "agent_template.edit", "mutation", "An owner edited an agent template's name, description or content."
+    ),
+    "agent_template.update_from_agent": AuditEvent(
+        "agent_template.update_from_agent",
+        "mutation",
+        "An owner copied an agent's current behaviour into the template saved from it.",
+    ),
+    "agent_template.delete": AuditEvent("agent_template.delete", "mutation", "An owner deleted an agent template."),
     "agent.tool_approvals.update": AuditEvent(
         "agent.tool_approvals.update",
         "mutation",
@@ -1750,8 +1872,55 @@ CATALOG: dict[str, AuditEvent] = {
     "decision.reaffirm": AuditEvent(
         "decision.reaffirm", "mutation", "A decision owner confirmed a decision still holds."
     ),
+    "decision.bundle_download": AuditEvent(
+        "decision.bundle_download",
+        "read",
+        "Someone's workspace downloaded the company decisions delivered to their agents.",
+    ),
     "decision.browse": AuditEvent(
         "decision.browse", "read", "Someone listed or read company decisions, the binding choices agents follow."
+    ),
+    "decision_request.file": AuditEvent(
+        "decision_request.file",
+        "mutation",
+        "Someone asked for a company decision: a person's request opens at once (or adds their vote to the same "
+        "open question), an agent's lands as a draft only its person sees.",
+    ),
+    "decision_request.confirm": AuditEvent(
+        "decision_request.confirm",
+        "mutation",
+        "A person confirmed a decision request their agent drafted, opening it or adding their vote to an open one.",
+    ),
+    "decision_request.discard": AuditEvent(
+        "decision_request.discard", "mutation", "A person discarded a decision request their agent drafted."
+    ),
+    "decision_request.vote": AuditEvent(
+        "decision_request.vote", "mutation", "Someone added their vote to an open decision request."
+    ),
+    "decision_request.update": AuditEvent(
+        "decision_request.update",
+        "mutation",
+        "A requester edited a decision request's context or readings, or a decision owner moved it to another domain.",
+    ),
+    "decision_request.decide": AuditEvent(
+        "decision_request.decide",
+        "mutation",
+        "A decision owner answered a decision request by recording a company decision, "
+        "pending when it names another decider.",
+    ),
+    "decision_request.link": AuditEvent(
+        "decision_request.link",
+        "mutation",
+        "A decision owner answered a decision request with a company decision that already existed.",
+    ),
+    "decision_request.decline": AuditEvent(
+        "decision_request.decline", "mutation", "A decision owner closed a decision request without a decision."
+    ),
+    "decision_request.withdraw": AuditEvent(
+        "decision_request.withdraw", "mutation", "The requester or an admin withdrew a decision request."
+    ),
+    "decision_request.browse": AuditEvent(
+        "decision_request.browse", "read", "Someone listed or read decision requests they may see."
     ),
     "certification_request.file": AuditEvent(
         "certification_request.file",
@@ -2110,6 +2279,12 @@ CATALOG: dict[str, AuditEvent] = {
         "memory.proposals_browse",
         "read",
         "A reviewer read memory proposals, including cross-user conversation quotes as evidence.",
+    ),
+    "memory.user_summary_read": AuditEvent(
+        "memory.user_summary_read", "read", "An admin read the counts of one person's personal memory."
+    ),
+    "memory.user_erase": AuditEvent(
+        "memory.user_erase", "mutation", "An admin erased one person's personal memory."
     ),
     "memory.items_browse": AuditEvent(
         "memory.items_browse",
@@ -2833,6 +3008,11 @@ CATALOG: dict[str, AuditEvent] = {
         "read",
         "A reporter's file was downloaded through the signed link its comment carried to support",
     ),
+    "issue.screenshot_link_view": AuditEvent(
+        "issue.screenshot_link_view",
+        "read",
+        "A report's screenshot was viewed through the signed link its chat mirror carried",
+    ),
     # -- 2026-09-08 LLM observability design §3.6 — the effective content-export
     # policy is written once at startup so the decision is in the trail.
     # Written by src/observability/content_policy.py with no actor: nobody
@@ -3318,6 +3498,11 @@ CATALOG: dict[str, AuditEvent] = {
         "read",
         "An admin read the OTLP trace export status (collector host, header presence, content-export policy).",
     ),
+    "chat.runtime_handoff": AuditEvent(
+        "chat.runtime_handoff",
+        "system",
+        "A conversation last run by the other chat runtime continued on the instance's current one after a provider switch.",
+    ),
     "kai.e2b_key.set": AuditEvent(
         "kai.e2b_key.set",
         "mutation",
@@ -3374,6 +3559,81 @@ CATALOG: dict[str, AuditEvent] = {
     ),
     "telemetry.identity.unassign": AuditEvent(
         "telemetry.identity.unassign", "mutation", "An admin removed a client identity's assignment."
+    ),
+    "product_events.flush": AuditEvent(
+        "product_events.flush",
+        "system",
+        "A batch of product events was delivered to, or dropped by, the configured receiver (counts only).",
+    ),
+    "product_events.rejected": AuditEvent(
+        "product_events.rejected",
+        "system",
+        "The receiver answered a product-event batch with a client error and the batch was dropped.",
+    ),
+    "product_events.dropped": AuditEvent(
+        "product_events.dropped",
+        "system",
+        "Unsent product events older than the retention window were deleted before delivery (count only).",
+    ),
+    "product_events.test": AuditEvent(
+        "product_events.test",
+        "mutation",
+        "An admin sent one synthetic product event to the configured receiver (an outbound request).",
+    ),
+    "product_events.export": AuditEvent(
+        "product_events.export",
+        "read",
+        "An admin exported product events, which describe other users' activity, for a time window.",
+    ),
+    "product_events.backfill": AuditEvent(
+        "product_events.backfill",
+        "mutation",
+        "An admin queued a backfill that rebuilds product events from existing history for a time window.",
+    ),
+    "product_events.status.read": AuditEvent(
+        "product_events.status.read",
+        "read",
+        "An admin read the product-event delivery status (backlog, last success/error, paused).",
+    ),
+    "product_events.auth_header.read": AuditEvent(
+        "product_events.auth_header.read",
+        "read",
+        "The product-event receiver's auth header presence was read (never a value).",
+    ),
+    "product_events.auth_header.set": AuditEvent(
+        "product_events.auth_header.set",
+        "mutation",
+        "The product-event receiver's auth header was set/rotated in the vault.",
+    ),
+    "product_events.auth_header.clear": AuditEvent(
+        "product_events.auth_header.clear",
+        "mutation",
+        "The product-event receiver's auth header was cleared from the vault.",
+    ),
+    "product_events.endpoint_secret.read": AuditEvent(
+        "product_events.endpoint_secret.read",
+        "read",
+        "The product-event receiver's URL secret presence was read (never a value).",
+    ),
+    "product_events.endpoint_secret.set": AuditEvent(
+        "product_events.endpoint_secret.set",
+        "mutation",
+        "The product-event receiver's URL secret was set/rotated in the vault.",
+    ),
+    "product_events.endpoint_secret.clear": AuditEvent(
+        "product_events.endpoint_secret.clear",
+        "mutation",
+        "The product-event receiver's URL secret was cleared from the vault.",
+    ),
+    "product_events.client_record": AuditEvent(
+        "product_events.client_record",
+        "mutation",
+        "The local MCP bridge reported one tool call it served, recorded as a product event.",
+    ),
+    "agent.builder.proposal_decided": AuditEvent(
+        "agent.builder.proposal_decided",
+        "mutation",
+        "A person approved an agent-builder proposal, applying its changes to the agent profile.",
     ),
 }
 

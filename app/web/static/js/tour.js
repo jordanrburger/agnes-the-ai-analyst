@@ -444,6 +444,7 @@ let _active = null; // { id, steps, index, overlay, popover, spotlight }
 // an operator turning onboarding off. Only an explicit `false` disables, so
 // the switch can never be triggered by a missing global.
 function _onboardingEnabled() {
+  if (document.documentElement.dataset.embedded) return false;
   return window._agOnboardingEnabled !== false;
 }
 
@@ -536,7 +537,8 @@ function pathMatches(page, path) {
   // the COMPARISON strips it. Comparing the raw string instead is an infinite
   // navigation loop: we'd arrive at /how-it-works, decide we still weren't
   // there, and navigate again.
-  const norm = (p) => String(p).split('#')[0].split('?')[0].replace(/\/$/, '') || '/';
+  const norm = (p) =>
+    String(p).split('#')[0].split('?')[0].replace(/^\/_legacy(?=\/|$)/, '').replace(/\/$/, '') || '/';
   return norm(page) === norm(path);
 }
 

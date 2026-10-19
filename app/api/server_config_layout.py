@@ -801,6 +801,77 @@ FIELDS: dict[str, _Field] = {
         "versions, comments and sharing. The daily summary is sent "
         "either way. On by default.",
     },
+    "product_events.enabled": {
+        "label": "Report product events",
+        "area": "integrations",
+        "group": "Product events",
+        "tier": "advanced",
+        "help": "Records what people and agents do and sends it to the receiver below. "
+        "Never includes prompts, messages, titles, queries or file names. Off by default. "
+        "Needs the Postgres app-state backend.",
+    },
+    "product_events.endpoint": {
+        "label": "Product events receiver URL",
+        "area": "integrations",
+        "group": "Product events",
+        "tier": "advanced",
+        "help": "Full https address that receives product events as JSON batches.",
+    },
+    "product_events.instance_slug": {
+        "label": "Name in reports",
+        "area": "integrations",
+        "group": "Product events",
+        "tier": "advanced",
+        "help": "Short name this instance reports under: lower-case letters, digits and "
+        "hyphens. Leave empty to use the host of the public URL.",
+    },
+    "product_events.crm_account_id": {
+        "label": "CRM account",
+        "area": "integrations",
+        "group": "Product events",
+        "tier": "advanced",
+        "help": "The CRM account every event of this instance is attributed to.",
+    },
+    "product_events.domain_accounts": {
+        "label": "CRM account per e-mail domain",
+        "area": "integrations",
+        "group": "Product events",
+        "tier": "advanced",
+        "help": "For an instance shared by several accounts: people whose e-mail domain "
+        "is listed are attributed to that account instead of the one above.",
+    },
+    "product_events.include_person": {
+        "label": "Include hashed person ids",
+        "area": "integrations",
+        "group": "Product events",
+        "tier": "advanced",
+        "help": "On by default. Turn off to leave person ids, e-mail domains and who a "
+        "user event is about out of what is sent and exported.",
+    },
+    "product_events.batch_size": {
+        "label": "Events per request",
+        "area": "integrations",
+        "group": "Product events",
+        "tier": "advanced",
+        "unit": "events",
+        "help": "How many events go in one request, 1 to 1000.",
+    },
+    "product_events.flush_interval_s": {
+        "label": "Send every",
+        "area": "integrations",
+        "group": "Product events",
+        "tier": "advanced",
+        "unit": "seconds",
+        "help": "How often queued events are sent, 60 to 3600.",
+    },
+    "product_events.retention_days": {
+        "label": "Keep events for",
+        "area": "integrations",
+        "group": "Product events",
+        "tier": "advanced",
+        "unit": "days",
+        "help": "How long events are kept before the daily clean-up deletes them, sent or not. 7 to 365.",
+    },
     "artifacts.download_mode": {
         "label": "Raw download delivery",
         "area": "server",
@@ -1039,6 +1110,72 @@ FIELDS: dict[str, _Field] = {
         "help": "Topics are normally refitted from the current ones, so they "
         "stay stable. Every this many days they are refitted from scratch "
         "instead. 1 to 3650.",
+    },
+    "session_analysis.taxonomy.match_threshold": {
+        "label": "How alike a Conversation Topic must be to keep its identity",
+        "area": "knowledge",
+        "group": "Session analysis",
+        "tier": "advanced",
+        "help": "After each refit, a new group of conversations keeps an existing "
+        "Conversation Topic's name and history only if it is at least this similar. "
+        "Lowering it merges different work into one Conversation Topic. 0.5 to 1.0.",
+    },
+    "session_analysis.taxonomy.retire_after_cold_refits": {
+        "label": "Full refits before an unused Conversation Topic retires",
+        "area": "knowledge",
+        "group": "Session analysis",
+        "tier": "advanced",
+        "help": "How many full refits in a row a Conversation Topic can go unmatched "
+        "before it is retired. Until then it is paused and can come back. 1 to 100.",
+    },
+    "session_analysis.taxonomy.model": {
+        "label": "Model for naming Conversation Topics",
+        "area": "knowledge",
+        "group": "Session analysis",
+        "tier": "advanced",
+        "help": "Writes Conversation Topic names and groups them into Conversation Categories and Themes. Blank uses the session analysis model.",
+    },
+    "session_analysis.taxonomy.rename_check_below": {
+        "label": "When to recheck a Conversation Topic's name",
+        "area": "knowledge",
+        "group": "Session analysis",
+        "tier": "advanced",
+        "help": "When a Conversation Topic's conversations have moved this far from where it was named, the next run asks whether the name still fits. 0.5 to 1.0.",
+    },
+    "session_analysis.taxonomy.max_naming_calls_per_run": {
+        "label": "Naming calls per run",
+        "area": "knowledge",
+        "group": "Session analysis",
+        "tier": "advanced",
+        "help": "Most AI calls one naming run makes; the rest wait for the next run. 0 to 10000.",
+    },
+    "session_analysis.taxonomy.max_new_categories_per_run": {
+        "label": "New Conversation Categories per run",
+        "area": "knowledge",
+        "group": "Session analysis",
+        "tier": "advanced",
+        "help": "Most new Conversation Categories one run may add; more go to the closest existing one. 0 to 100.",
+    },
+    "session_analysis.taxonomy.max_new_themes_per_run": {
+        "label": "New Conversation Themes per run",
+        "area": "knowledge",
+        "group": "Session analysis",
+        "tier": "advanced",
+        "help": "Most new Conversation Themes one run may add; more go to the closest existing one. 0 to 50.",
+    },
+    "session_analysis.taxonomy.induction_max_topics": {
+        "label": "Conversation Topics per grouping call",
+        "area": "knowledge",
+        "group": "Session analysis",
+        "tier": "advanced",
+        "help": "Most Conversation Topics sent in one grouping call; above it they are grouped in batches. 20 to 5000.",
+    },
+    "session_analysis.taxonomy.naming_backfill_threshold": {
+        "label": "Wait for embeddings before naming",
+        "area": "knowledge",
+        "group": "Session analysis",
+        "tier": "advanced",
+        "help": "While more than this share of analysed conversations still waits for an embedding, naming waits. 0.0 to 1.0.",
     },
     "session_analysis.failure_issues.enabled": {
         "label": "File recurring tool failures as issue reports",
@@ -1654,6 +1791,15 @@ FIELDS: dict[str, _Field] = {
         "group": "Optional pages",
         "tier": "advanced",
         "help": "Pages that explain what Agnes can do and what is new, reached from the Help menu. Off by default.",
+        "control": "toggle",
+    },
+    "features.desktop_app_download": {
+        "label": "macOS app download",
+        "area": "look",
+        "group": "Optional pages",
+        "tier": "advanced",
+        "help": "Lets signed-in people download the Agnes app for macOS that ships with this server, from How it works "
+        "and with agnes desktop download. Off by default.",
         "control": "toggle",
     },
     "features.knowledge_digests_enabled": {
@@ -2319,6 +2465,23 @@ FIELDS: dict[str, _Field] = {
         "help": "Lets people with decision rights record binding company decisions that every agent follows.",
         "control": "toggle",
     },
+    "company_decisions.bundle_token_budget": {
+        "label": "Decisions file size",
+        "area": "knowledge",
+        "group": "Company decisions",
+        "tier": "advanced",
+        "unit": "tokens",
+        "help": "How much of an agent's rules the active decisions may take. Decisions that "
+        "don't fit in full are listed by title, then counted. Between 500 and 50000.",
+    },
+    "company_decisions.request_file_per_minute": {
+        "label": "Decision requests a minute",
+        "area": "knowledge",
+        "group": "Company decisions",
+        "tier": "advanced",
+        "unit": "requests",
+        "help": "How many decision requests one person, or their agents, may file a minute. Between 1 and 120.",
+    },
     "semantic_layer.annotations_enabled": {
         "label": "Turn on semantic annotations",
         "area": "knowledge",
@@ -2827,6 +2990,22 @@ FIELDS: dict[str, _Field] = {
         "control": "toggle",
         "essential": 9,
     },
+    "features.personal_memory_capture": {
+        "label": "Propose notes from what people say about themselves",
+        "area": "chat",
+        "group": "Chat",
+        "tier": "advanced",
+        "help": "Session analysis proposes a note to a person from what they said about themselves, their work or the people they work with; each waits for them to save it. Needs corporate memory, session analysis and chat memory.",
+        "control": "toggle",
+    },
+    "features.agent_memory_capture": {
+        "label": "Keep what each agent is taught with the agent",
+        "area": "chat",
+        "group": "Chat",
+        "tier": "advanced",
+        "help": "What people teach a named agent also waits as a note in that agent's notebook for its owner; a note meant for everyone still goes to review. Needs corporate memory and agent profiles.",
+        "control": "toggle",
+    },
     "voice.enabled": {
         "label": "Voice calls",
         "area": "ai",
@@ -3233,12 +3412,103 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "A person talks to an agent in one conversation that keeps its full history, instead of a new chat each time. Off by default.",
     },
+    "features.chat_channels_enabled": {
+        "label": "Let a team talk with a shared agent in a channel",
+        "area": "server",
+        "group": "AI",
+        "tier": "advanced",
+        "help": "A team keeps one conversation with one agent that uses only data every member may read. Needs agent conversations. Off by default.",
+    },
+    "features.agent_panel_enabled": {
+        "label": "Show the agent panel",
+        "area": "server",
+        "group": "AI",
+        "tier": "advanced",
+        "help": "A side panel that shows one agent, opened from the agent's name in a conversation and from its card on the agents page. Needs agent profiles. Off by default.",
+    },
+    "chat_channels.max_members": {
+        "label": "People per channel",
+        "area": "server",
+        "group": "AI",
+        "tier": "advanced",
+        "help": "Most people one channel can have at once.",
+    },
+    "chat_channels.max_open_threads": {
+        "label": "Open threads per channel",
+        "area": "server",
+        "group": "AI",
+        "tier": "advanced",
+        "help": "Most open threads one channel can hold. Closing a thread frees a place.",
+    },
+    "chat_channels.turn_lease_seconds": {
+        "label": "Seconds an agent answer in a channel may take",
+        "area": "server",
+        "group": "AI",
+        "tier": "advanced",
+        "help": "An answer that takes longer is dropped and the thread is free again.",
+    },
+    "chat_channels.message_max_chars": {
+        "label": "Longest channel message",
+        "area": "server",
+        "group": "AI",
+        "tier": "advanced",
+        "help": "Most characters one message in a channel thread may have.",
+    },
+    "chat_channels.max_scope_items": {
+        "label": "Data items per channel",
+        "area": "server",
+        "group": "AI",
+        "tier": "advanced",
+        "help": "Most tables and collections one channel scope may hold.",
+    },
+    "features.autonomous_agent_enabled": {
+        "label": "Let agents work on their own",
+        "area": "server",
+        "group": "AI",
+        "tier": "advanced",
+        "help": "An agent's owner can pause an agent, an unattended run's message to its owner also sends one Slack direct message with a link, an agent can keep a task per subject across runs, and it can ask one of its contacts a question and wait for the answer. Needs agent conversations, agent topics and durable agent runs. Off by default.",
+    },
     "features.agent_topics_enabled": {
         "label": "Let people keep several topics with an agent",
         "area": "server",
         "group": "AI",
         "tier": "advanced",
         "help": "Besides the main conversation a person can keep topics with an agent, and the agent can post into a topic. Needs agent conversations. Off by default.",
+    },
+    "autonomous_agent.task_max_attempts": {
+        "label": "Attempts per agent task",
+        "area": "server",
+        "group": "AI",
+        "tier": "advanced",
+        "help": "How many times an agent task may fail with a confirmed outcome before it is marked failed. A run with an unknown outcome is never retried.",
+    },
+    "autonomous_agent.task_retry_after_minutes": {
+        "label": "Minutes before an agent task is retried",
+        "area": "server",
+        "group": "AI",
+        "tier": "advanced",
+        "help": "How long a task waits before a new run starts after a run failed with a confirmed outcome.",
+    },
+    "autonomous_agent.question_reminder_working_days": {
+        "label": "Working days before an unanswered agent question is reminded",
+        "area": "server",
+        "group": "AI",
+        "tier": "advanced",
+        "help": "Monday to Friday in the addressee's time zone, no holidays. The person gets one reminder.",
+    },
+    "autonomous_agent.question_expiry_working_days": {
+        "label": "Working days before an unanswered agent question expires",
+        "area": "server",
+        "group": "AI",
+        "tier": "advanced",
+        "help": "The agent's owner is told and the task continues without the answer. A late answer is still kept and shown to the owner.",
+    },
+    "autonomous_agent.max_questions_per_task": {
+        "label": "Questions an agent may ask per task",
+        "area": "server",
+        "group": "AI",
+        "tier": "advanced",
+        "help": "How many times an agent may ask a contact about one task.",
     },
     "agent_conversations.max_open_topics_per_agent": {
         "label": "Open topics per person and agent",
@@ -3441,6 +3711,10 @@ _ONLY_WHEN_RULES: list[tuple[tuple[str, ...], _OnlyWhen]] = [
         {"key": "features.agent_run_cancel", "values": [True]},
     ),
     (("corporate_memory_v2.min_distinct_users",), {"key": "corporate_memory_v2.approval_policy", "values": ["auto"]}),
+    (
+        ("company_decisions.bundle_token_budget", "company_decisions.request_file_per_minute"),
+        {"key": "company_decisions.enabled", "values": [True]},
+    ),
     (
         ("data_source.snowflake.private_key_env", "data_source.snowflake.private_key_passphrase_env"),
         {"key": "data_source.snowflake.auth_type", "values": ["key_pair"]},

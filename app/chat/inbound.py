@@ -181,7 +181,9 @@ async def publish_inbound(
     slack: Optional[dict] = None,
     turn_id: Optional[str] = None,
     message_id: Optional[str] = None,
+    client_msg_id: str | None = None,
     sender: Optional[str] = None,
+    response_format: dict | None = None,
 ) -> int:
     """Append a user message to ``chat_id``'s inbound stream and best-effort
     notify any subscribed owner. Returns the assigned seq.
@@ -220,6 +222,8 @@ async def publish_inbound(
     id and to treating the sender as unknown, as before.
     """
     payload: dict = {"type": "user_message", "text": text}
+    if response_format is not None:
+        payload["response_format"] = response_format
     if slack:
         origin = {k: v for k, v in slack.items() if v}
         if origin:
@@ -230,6 +234,8 @@ async def publish_inbound(
         payload["turn_id"] = turn_id
     if message_id:
         payload["message_id"] = message_id
+    if client_msg_id:
+        payload["client_msg_id"] = client_msg_id
     return await _publish_entry(chat_id, payload)
 
 

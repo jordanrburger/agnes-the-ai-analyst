@@ -51,7 +51,7 @@ def test_one_proposal_check_getting_worse_is_a_regression_even_if_the_mean_lifts
 
 def test_missing_attempts_are_incomplete_not_failed():
     results = [
-        ArmResult("c1", "proposal", "baseline", 0, 2, 0, 3),
+        ArmResult("c1", "proposal", "baseline", 0, 1, 0, 3),
         ArmResult("c1", "proposal", "candidate", 3, 3, 0, 3),
     ]
     assert score_evaluation(results, margin=0.5).reason == "incomplete"

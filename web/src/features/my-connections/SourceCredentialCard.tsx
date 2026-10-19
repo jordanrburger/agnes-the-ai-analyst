@@ -19,7 +19,7 @@ function Pill({ credential }: { credential: SourceCredential }) {
     )
   return (
     <Badge variant="pill" color="amber-inverse">
-      {credential.stored ? 'Expired' : 'Not connected'}
+      {credential.stored ? 'Sign-in expired' : 'Sign in needed'}
     </Badge>
   )
 }
@@ -77,7 +77,7 @@ export function SourceCredentialCard({
           <p className="tw:text-sm tw:text-muted-foreground">Account: {credential.display_key}</p>
         )}
         <div className="tw:flex tw:flex-wrap tw:items-center tw:gap-2">
-          <Button asChild variant="primary">
+          <Button asChild variant={credential.connected ? 'secondary' : 'primary'}>
             <a href={sourceConnectHref(credential.connection)}>
               {credential.stored ? 'Reconnect' : 'Connect Google account'}
             </a>
@@ -85,7 +85,7 @@ export function SourceCredentialCard({
           {credential.stored && (
             <Button
               type="button"
-              variant="danger"
+              variant="invisible"
               disabled={busy}
               onClick={() => setConfirming(true)}
             >

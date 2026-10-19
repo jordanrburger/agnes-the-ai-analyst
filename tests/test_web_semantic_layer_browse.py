@@ -822,7 +822,7 @@ class TestLibraryEntryPoint:
         _grant_model(row["id"])
         _seed_metric()
         c = seeded_app["client"]
-        r = c.get("/library", headers=_auth(seeded_app["analyst_token"]))
+        r = c.get("/_legacy/library", headers=_auth(seeded_app["analyst_token"]))
         assert r.status_code == 200
         assert 'class="lib-defs__cta" href="/semantic-layer' in r.text
 
@@ -831,7 +831,7 @@ class TestLibraryEntryPoint:
         with no grant is not sent to an empty browse page."""
         _seed_model()  # instance has a model, but this analyst has no grant
         c = seeded_app["client"]
-        r = c.get("/library", headers=_auth(seeded_app["analyst_token"]))
+        r = c.get("/_legacy/library", headers=_auth(seeded_app["analyst_token"]))
         assert r.status_code == 200
         assert 'href="/semantic-layer/retail"' not in r.text
 
@@ -843,7 +843,7 @@ class TestLibraryEntryPoint:
         _seed_metric()  # a visible metric forces the section to render
         _seed_model()  # a model exists, but this analyst has no grant on it
         c = seeded_app["client"]
-        r = c.get("/library", headers=_auth(seeded_app["analyst_token"]))
+        r = c.get("/_legacy/library", headers=_auth(seeded_app["analyst_token"]))
         assert r.status_code == 200
         assert 'class="lib-defs__cta" href="/semantic-layer?tab=all_metrics"' in r.text
         assert 'href="/semantic-layer/retail"' not in r.text  # but no model row
@@ -851,7 +851,7 @@ class TestLibraryEntryPoint:
     def test_semantic_layer_linked_from_library_for_admin(self, seeded_app):
         _seed_model()
         c = seeded_app["client"]
-        r = c.get("/library", headers=_auth(seeded_app["admin_token"]))
+        r = c.get("/_legacy/library", headers=_auth(seeded_app["admin_token"]))
         assert r.status_code == 200
         assert 'class="lib-defs__cta" href="/semantic-layer' in r.text
 
@@ -886,7 +886,7 @@ class TestLibraryStatesTheModelCount:
         _seed_model(id="manual/_/finance", slug="finance")  # no grant for this analyst
         _grant_model(granted["id"])
         _seed_metric()
-        r = seeded_app["client"].get("/library", headers=_auth(seeded_app["analyst_token"]))
+        r = seeded_app["client"].get("/_legacy/library", headers=_auth(seeded_app["analyst_token"]))
         assert r.status_code == 200
         counts = self._counts(r.text)
         assert "1 semantic model," in counts
@@ -901,7 +901,7 @@ class TestLibraryStatesTheModelCount:
         _seed_model()
         _seed_model(id="manual/_/finance", slug="finance")
         _seed_metric()
-        r = seeded_app["client"].get("/library", headers=_auth(seeded_app["admin_token"]))
+        r = seeded_app["client"].get("/_legacy/library", headers=_auth(seeded_app["admin_token"]))
         assert r.status_code == 200
         assert "2 semantic models," in self._counts(r.text)
 
@@ -912,7 +912,7 @@ class TestLibraryStatesTheModelCount:
         _seed_model()
         _seed_document(_SLUG, _document_json(_SLUG), source="ossie_git")
         _seed_metric()
-        r = seeded_app["client"].get("/library", headers=_auth(seeded_app["admin_token"]))
+        r = seeded_app["client"].get("/_legacy/library", headers=_auth(seeded_app["admin_token"]))
         assert r.status_code == 200
         assert "1 semantic model," in self._counts(r.text)
 
@@ -921,7 +921,7 @@ class TestLibraryStatesTheModelCount:
         instance whose flat definitions were written by hand — true, and not
         what this line is for."""
         _seed_metric()
-        r = seeded_app["client"].get("/library", headers=_auth(seeded_app["admin_token"]))
+        r = seeded_app["client"].get("/_legacy/library", headers=_auth(seeded_app["admin_token"]))
         assert r.status_code == 200
         counts = self._counts(r.text)
         assert "semantic model" not in counts

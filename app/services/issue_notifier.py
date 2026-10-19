@@ -12,14 +12,17 @@ user-supplied URL must never reach this function — route it through
 
 from __future__ import annotations
 
+import html
 import logging
 import os
+from urllib.parse import urlsplit
 
 from services.telegram_bot.sender import post_webhook
 
 logger = logging.getLogger(__name__)
 
 _EXCERPT_CHARS = 300
+_GOOGLE_CHAT_HOST = "chat.googleapis.com"
 
 
 def _config_value() -> str:
@@ -40,9 +43,22 @@ def _excerpt(body: str | None) -> str:
     return flat if len(flat) <= _EXCERPT_CHARS else flat[: _EXCERPT_CHARS - 1] + "…"
 
 
+def _meta_parts(row: dict) -> list[str]:
+    ctx = row.get("context_json") or {}
+    meta = []
+    if row.get("page_url"):
+        meta.append(f"Page: {row['page_url']}")
+    version = ctx.get("app_version")
+    if version:
+        commit = ctx.get("app_commit")
+        meta.append(f"Version {version} ({commit})" if commit else f"Version {version}")
+    if ctx.get("chat_session_id"):
+        meta.append(f"chat session {ctx['chat_session_id']}")
+    return meta
+
+
 def build_text(row: dict, *, public_base_url: str) -> str:
     base = public_base_url.rstrip("/")
-    ctx = row.get("context_json") or {}
     who = row.get("created_by_email") or row.get("created_by") or "unknown"
     # No `kind` in the headline: no caller sends one any more, so the column's
     # `NOT NULL DEFAULT 'bug'` made the parenthetical read "(bug)" on every
@@ -53,15 +69,7 @@ def build_text(row: dict, *, public_base_url: str) -> str:
     excerpt = _excerpt(row.get("body"))
     if excerpt:
         lines.append(f"> {excerpt}")
-    meta = []
-    if row.get("page_url"):
-        meta.append(f"Page: {row['page_url']}")
-    version = ctx.get("app_version")
-    if version:
-        commit = ctx.get("app_commit")
-        meta.append(f"Version {version} ({commit})" if commit else f"Version {version}")
-    if ctx.get("chat_session_id"):
-        meta.append(f"chat session {ctx['chat_session_id']}")
+    meta = _meta_parts(row)
     if meta:
         lines.append("  ·  ".join(meta))
     if row.get("screenshot_path"):
@@ -112,10 +120,70 @@ def _issue_reporting_page_available() -> bool:
         return False
 
 
+def _is_google_chat(url: str) -> bool:
+    try:
+        return urlsplit(url).hostname == _GOOGLE_CHAT_HOST
+    except ValueError:
+        return False
+
+
+def _screenshot_url(row: dict, base: str) -> str:
+    from app.services.issue_file_links import mint_screenshot
+
+    link = mint_screenshot(str(row["id"]))
+    return link.url if link else f"{base}/api/issues/{row['id']}/screenshot"
+
+
+def _paragraph(text: str) -> dict:
+    return {"textParagraph": {"text": html.escape(text, quote=False)}}
+
+
+def _button(label: str, url: str) -> dict:
+    return {"text": label, "onClick": {"openLink": {"url": url}}}
+
+
+def build_google_chat_message(row: dict, *, public_base_url: str) -> dict:
+    base = public_base_url.rstrip("/")
+    who = row.get("created_by_email") or row.get("created_by") or "unknown"
+    headline = f"New issue #{row['number']} from {who}"
+    widgets: list[dict] = []
+    excerpt = _excerpt(row.get("body"))
+    if excerpt:
+        widgets.append(_paragraph(excerpt))
+    meta = _meta_parts(row)
+    if meta:
+        widgets.append(_paragraph("  ·  ".join(meta)))
+    buttons = []
+    if _issue_reporting_page_available():
+        buttons.append(_button("Open in Agnes (admin)", f"{base}/admin/issues?report={row['number']}"))
+    if row.get("screenshot_path"):
+        buttons.append(_button("Screenshot", _screenshot_url(row, base)))
+    if buttons:
+        widgets.append({"buttonList": {"buttons": buttons}})
+    widgets.append(_paragraph(f"agnes admin issue show {row['number']}  (admin)"))
+    title = " ".join(str(row.get("title", "")).split())
+    return {
+        "text": headline,
+        "cardsV2": [
+            {
+                "cardId": f"issue-{row['id']}",
+                "card": {
+                    "header": {"title": f"#{row['number']} {title}", "subtitle": f"from {who}"},
+                    "sections": [{"widgets": widgets}],
+                },
+            }
+        ],
+    }
+
+
 def notify_issue_filed(row: dict, *, public_base_url: str) -> bool:
     """Post the summary; ``True`` only when the webhook answered 2xx."""
     url = issues_webhook_url()
     if not url:
         logger.debug("issues.webhook_url not configured; report %s kept in the instance only", row.get("id"))
         return False
-    return bool(post_webhook(url, {"text": build_text(row, public_base_url=public_base_url)}))
+    if _is_google_chat(url):
+        payload = build_google_chat_message(row, public_base_url=public_base_url)
+    else:
+        payload = {"text": build_text(row, public_base_url=public_base_url)}
+    return bool(post_webhook(url, payload))

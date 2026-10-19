@@ -1,3 +1,4 @@
+import AgnesCore
 import Foundation
 
 /// The cache key every list and command result is keyed by (spec 3.9).
@@ -11,36 +12,64 @@ public struct WorkspaceKey: Hashable, Equatable, Sendable {
   }
 }
 
+public enum Capability: String, CaseIterable, Sendable {
+  case canChat = "can_chat"
+  case canAgentProfiles = "can_agent_profiles"
+  case canNews = "can_news"
+  case canAgnesFeatures = "can_agnes_features"
+  case passwordAuth = "password_auth"
+  case dataApps = "data_apps"
+  case canAgentConversations = "can_agent_conversations"
+  case canAgentTopics = "can_agent_topics"
+  case canChatChannels = "can_chat_channels"
+  case canNotifications = "can_notifications"
+  case canPersonalAgent = "can_personal_agent"
+  case canArtifacts = "can_artifacts"
+  case canWallet = "can_wallet"
+  case canUserMemory = "can_user_memory"
+
+  var camelCaseKey: String {
+    let parts = rawValue.split(separator: "_")
+    return parts.enumerated().map { index, part in
+      index == 0 ? String(part) : part.prefix(1).uppercased() + part.dropFirst()
+    }.joined()
+  }
+}
+
+public enum CapabilityState: String, Equatable, Sendable {
+  case on
+  case off
+  case unknown
+}
+
 public struct AccountFeatures: Decodable, Equatable, Sendable {
-  public let canChat: Bool
-  public let canAgentProfiles: Bool
-  public let canNews: Bool
-  public let passwordAuth: Bool
-  public let dataApps: Bool
+  private let values: [String: Bool]
 
   public init(from decoder: Decoder) throws {
-    let c = try decoder.container(keyedBy: CodingKeys.self)
-    canChat = c.value(.canChat, default: false)
-    canAgentProfiles = c.value(.canAgentProfiles, default: false)
-    canNews = c.value(.canNews, default: false)
-    passwordAuth = c.value(.passwordAuth, default: false)
-    dataApps = c.value(.dataApps, default: false)
+    let raw = (try? decoder.singleValueContainer().decode([String: JSONValue].self)) ?? [:]
+    values = raw.compactMapValues(\.boolValue)
   }
 
-  enum CodingKeys: String, CodingKey {
-    case canChat, canAgentProfiles, canNews, passwordAuth, dataApps
+  init(values: [String: Bool]) {
+    self.values = values
   }
 
-  public static let empty = AccountFeatures(
-    canChat: false, canAgentProfiles: false, canNews: false, passwordAuth: false, dataApps: false)
+  public static let empty = AccountFeatures(values: [:])
 
-  init(canChat: Bool, canAgentProfiles: Bool, canNews: Bool, passwordAuth: Bool, dataApps: Bool) {
-    self.canChat = canChat
-    self.canAgentProfiles = canAgentProfiles
-    self.canNews = canNews
-    self.passwordAuth = passwordAuth
-    self.dataApps = dataApps
+  public func state(_ capability: Capability) -> CapabilityState {
+    guard let value = values[capability.rawValue] ?? values[capability.camelCaseKey] else {
+      return .unknown
+    }
+    return value ? .on : .off
   }
+
+  public func isOn(_ capability: Capability) -> Bool { state(capability) == .on }
+
+  public var canChat: Bool { isOn(.canChat) }
+  public var canAgentProfiles: Bool { isOn(.canAgentProfiles) }
+  public var canNews: Bool { isOn(.canNews) }
+  public var passwordAuth: Bool { isOn(.passwordAuth) }
+  public var dataApps: Bool { isOn(.dataApps) }
 }
 
 public struct AccountBrand: Decodable, Equatable, Sendable {
@@ -120,11 +149,14 @@ public struct AccountIdentity: Decodable, Equatable, Sendable {
   public let brand: AccountBrand
   public let instance: AccountInstance
   public let journey: AccountJourney?
+  public let conversations: ConversationSlots?
   /// The wire value verbatim — `"server"` on the primary path, `"cached_
   /// token"` on the offline JWT fallback. Defaults to `"server"` when
   /// absent (a CLI predating this field) rather than treating an unlabeled
   /// response as suspect.
   public let source: String
+  public let server: String
+  public let profile: String
 
   /// The offline fallback's sentinel `source` value — see this type's own
   /// doc comment. `AccountModel.refresh` checks this before ever trusting
@@ -168,33 +200,61 @@ public struct AccountIdentity: Decodable, Equatable, Sendable {
     brand = c.value(.brand, default: .empty)
     instance = c.value(.instance, default: .empty)
     journey = try? c.decodeIfPresent(AccountJourney.self, forKey: .journey)
+    conversations = try? c.decodeIfPresent(ConversationSlots.self, forKey: .conversations)
     source = c.value(.source, default: "server")
+    server = c.value(.server, default: "")
+    profile = c.value(.profile, default: "")
   }
 
   enum CodingKeys: String, CodingKey {
     case accountId, name, firstName, email, isAdmin, adminElevated, credential, features, brand
-    case instance, journey, source
+    case instance, journey, conversations, source, server, profile
   }
 }
 
+public struct ConversationSlots: Decodable, Equatable, Sendable {
+  public let running: Int
+  public let limit: Int?
+}
+
 public struct AuthStatus: Decodable, Equatable, Sendable {
+  public enum Server: Equatable, Sendable {
+    case unreported
+    case notConfigured
+    case configured(String)
+  }
+
   public let signedIn: Bool
+  public let verified: Bool?
   public let credential: String?
   public let accountId: String?
   public let instanceId: String?
   public let expiresAt: String?
+  public let profile: String?
+  public let server: Server
 
   public init(from decoder: Decoder) throws {
     let c = try decoder.container(keyedBy: CodingKeys.self)
-    signedIn = c.value(.signedIn, default: false)
+    signedIn = try c.decode(Bool.self, forKey: .signedIn)
+    verified = try c.decodeIfPresent(Bool.self, forKey: .verified)
     credential = try? c.decodeIfPresent(String.self, forKey: .credential)
     accountId = try? c.decodeIfPresent(String.self, forKey: .accountId)
     instanceId = try? c.decodeIfPresent(String.self, forKey: .instanceId)
     expiresAt = try? c.decodeIfPresent(String.self, forKey: .expiresAt)
+    profile = (try? c.decodeIfPresent(String.self, forKey: .profile)).flatMap { $0.isEmpty ? nil : $0 }
+    if !c.contains(.server) {
+      server = .unreported
+    } else if let configured = try? c.decode(String.self, forKey: .server), !configured.isEmpty {
+      server = .configured(configured)
+    } else if (try? c.decodeNil(forKey: .server)) == true {
+      server = .notConfigured
+    } else {
+      server = .unreported
+    }
   }
 
   enum CodingKeys: String, CodingKey {
-    case signedIn, credential, accountId, instanceId, expiresAt
+    case signedIn, verified, credential, accountId, instanceId, expiresAt, profile, server
   }
 }
 
@@ -215,6 +275,7 @@ public struct AuthLogoutResult: Decodable, Equatable, Sendable {
 /// `agnes status --json`, enough to key the cache before `whoami` succeeds.
 public struct CLIStatusReport: Decodable, Equatable, Sendable {
   public let apiUrl: String?
+  public let profile: String?
   public let accountId: String?
   public let instanceId: String?
 
@@ -235,9 +296,12 @@ public struct CLIStatusReport: Decodable, Equatable, Sendable {
   public init(from decoder: Decoder) throws {
     let c = try decoder.container(keyedBy: CodingKeys.self)
     apiUrl = try? c.decodeIfPresent(String.self, forKey: .apiUrl)
+    profile = (try? c.decodeIfPresent(String.self, forKey: .profile))?.flatMap {
+      $0.isEmpty ? nil : $0
+    }
     accountId = try? c.decodeIfPresent(String.self, forKey: .accountId)
     instanceId = try? c.decodeIfPresent(String.self, forKey: .instanceId)
   }
 
-  enum CodingKeys: String, CodingKey { case apiUrl, accountId, instanceId }
+  enum CodingKeys: String, CodingKey { case apiUrl, profile, accountId, instanceId }
 }

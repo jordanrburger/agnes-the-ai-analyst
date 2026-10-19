@@ -70,6 +70,7 @@ class Agent(Base):
     memory_write_mode: Mapped[str] = mapped_column(String, server_default=text("'propose'"), nullable=False)
     is_default: Mapped[bool] = mapped_column(Boolean, server_default=text("FALSE"), nullable=False)
     graph_mode: Mapped[str] = mapped_column(String, server_default=text("'all'"), nullable=False)
+    allow_in_channels: Mapped[bool] = mapped_column(Boolean, server_default=text("FALSE"), nullable=False)
     memory_auto_notice_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     # v110: paper-theme agent-builder superset. role/tone/greeting are authored
     # profile fields; knowledge/plugins/surfaces are opaque id-list JSON the
@@ -347,6 +348,8 @@ class AgentRun(Base):
     attention_tool: Mapped[str | None] = mapped_column(String, nullable=True)
     acknowledged_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     acknowledged_by: Mapped[str | None] = mapped_column(String, nullable=True)
+    stuck_dismissed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    stuck_dismissed_by: Mapped[str | None] = mapped_column(String, nullable=True)
     error_code: Mapped[str | None] = mapped_column(String, nullable=True)
     error_message: Mapped[str | None] = mapped_column(Text, nullable=True)
     tokens_input: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
@@ -367,6 +370,8 @@ class AgentRun(Base):
     completion_verified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     compactions: Mapped[int | None] = mapped_column(Integer, nullable=True)
     end_detail: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    report_kind: Mapped[str | None] = mapped_column(String, nullable=True)
+    headline: Mapped[str | None] = mapped_column(String, nullable=True)
     scrubbed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
     __table_args__ = (
@@ -383,5 +388,14 @@ class AgentRun(Base):
             "ix_agent_runs_cancel_unconfirmed",
             "cancel_signalled_at",
             postgresql_where=text("cancel_requested_at IS NOT NULL AND cancel_confirmed_at IS NULL"),
+        ),
+        Index(
+            "ix_agent_runs_active_started",
+            "started_at",
+            postgresql_where=text("status IN ('queued', 'running') AND stuck_dismissed_at IS NULL"),
+        ),
+        CheckConstraint(
+            "report_kind IS NULL OR report_kind IN ('none', 'findings', 'question', 'problem')",
+            name="ck_agent_runs_report_kind",
         ),
     )

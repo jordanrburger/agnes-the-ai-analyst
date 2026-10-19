@@ -1233,6 +1233,8 @@ def _run_agent_response(payload: dict) -> dict:
                 "mandate": MandateSpec(**payload["mandate"]),
                 "mandate_id": payload.get("mandate_id"),
             }
+        if payload.get("response_format") is not None:
+            mandate_kwargs["response_format"] = payload["response_format"]
         try:
             bind_kwargs = _legacy_run_bind(payload)
         except RunDispatchRefused as exc:
@@ -1497,6 +1499,18 @@ def _run_personal_agent_sweep(payload: dict) -> dict:
     return run_sweep_job(payload)
 
 
+def _run_agent_notify_sweep(payload: dict) -> dict:
+    from app.chat.agent_notify import run_sweep_job
+
+    return run_sweep_job(payload)
+
+
+def _run_agent_task_sweep(payload: dict) -> dict:
+    from src.agent_tasks.commands import run_sweep_job
+
+    return run_sweep_job(payload)
+
+
 def _run_personal_agent_digest(payload: dict, claim: ClaimContext) -> dict:
     from src.personal_agent.digest import run_digest_job
 
@@ -1679,7 +1693,7 @@ def _run_artifacts_refresh(payload: dict) -> dict:
     from app.coordination.base import CoordinationUnavailable
     from app.coordination.factory import coordination
     from app.coordination.leases import default_holder_id
-    from src.artifacts.live_data import live_data_service
+    from src.artifacts.live_data import _emit_refresh, live_data_service
     from src.repositories import artifacts_repo
 
     lease_name = f"artifacts-refresh:{artifact_id}"
@@ -1699,13 +1713,26 @@ def _run_artifacts_refresh(payload: dict) -> dict:
         if artifact is None or artifact.get("status") == "trashed":
             logger.info("artifacts-refresh: %s no longer exists/is trashed — skipping", artifact_id)
             return {"skipped": "not_found"}
-        result = live_data_service().refresh_shared(
-            artifact,
-            actor_user_id=payload.get("requested_by"),
-            by_principal=bool(payload.get("requested_by_principal")),
-            only=payload.get("only"),
-            auto=bool(payload.get("auto")),
-        )
+        refresh_started = time.perf_counter()
+        try:
+            result = live_data_service().refresh_shared(
+                artifact,
+                actor_user_id=payload.get("requested_by"),
+                by_principal=bool(payload.get("requested_by_principal")),
+                only=payload.get("only"),
+                auto=bool(payload.get("auto")),
+            )
+        except Exception as exc:
+            _emit_refresh(
+                artifact,
+                "shared",
+                {},
+                actor=None,
+                duration_ms=int((time.perf_counter() - refresh_started) * 1000),
+                error_type=type(exc).__name__,
+                auto=bool(payload.get("auto")),
+            )
+            raise
         log_safe(
             user_id=payload.get("requested_by"),
             action="artifact.data.refresh",
@@ -2160,6 +2187,12 @@ def _run_session_topics_fit(payload: dict) -> dict:
     return run_fit(payload)
 
 
+def _run_session_taxonomy_name(payload: dict) -> dict:
+    from app.worker.kinds_session_taxonomy import run_name
+
+    return run_name(payload)
+
+
 def _run_session_failure_issues(payload: dict) -> dict:
     from app.worker.kinds_session_failure_issues import run
 
@@ -2405,6 +2438,49 @@ def _run_artifacts_usage_daily(payload: dict) -> dict:
     from src.artifacts.usage_telemetry import run_daily
 
     return run_daily()
+
+
+_PRODUCT_EVENTS_BACKFILL_LEASE_S = 3600
+
+
+def _run_product_events_flush(payload: dict) -> dict:
+    from src.product_events.sink import flush
+
+    return flush()
+
+
+def _run_product_events_prune(payload: dict) -> dict:
+    from src.product_events.sink import prune
+
+    return prune()
+
+
+def _run_product_events_backfill(payload: dict) -> dict:
+    from datetime import datetime
+
+    from app.coordination.base import CoordinationUnavailable
+    from app.coordination.factory import coordination
+    from app.coordination.leases import default_holder_id
+    from src.product_events import backfill
+
+    lease_name = "product-events-backfill"
+    holder = default_holder_id()
+    held = False
+    try:
+        if not coordination().lease_acquire(lease_name, holder, ttl_s=_PRODUCT_EVENTS_BACKFILL_LEASE_S):
+            return {"skipped": "lock_held"}
+        held = True
+    except CoordinationUnavailable:
+        logger.warning("product-events-backfill: coordination backend unavailable; proceeding unserialized")
+    try:
+        until = payload.get("until")
+        return backfill.run(datetime.fromisoformat(payload["since"]), datetime.fromisoformat(until) if until else None)
+    finally:
+        if held:
+            try:
+                coordination().lease_release(lease_name, holder)
+            except CoordinationUnavailable:
+                pass
 
 
 def _run_support_sync(payload: dict) -> dict | None:
@@ -2689,6 +2765,24 @@ def register_all_kinds() -> None:
         JobKind(
             name="personal-agent-sweep",
             handler=_run_personal_agent_sweep,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            retry_in_seconds=None,
+        )
+    )
+    register_kind(
+        JobKind(
+            name="agent-notify-sweep",
+            handler=_run_agent_notify_sweep,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            retry_in_seconds=None,
+        )
+    )
+    register_kind(
+        JobKind(
+            name="agent-task-sweep",
+            handler=_run_agent_task_sweep,
             lane=LIGHT_LANE,
             lease_seconds=_DEFAULT_LIGHT_LEASE_S,
             retry_in_seconds=None,
@@ -3011,6 +3105,33 @@ def register_all_kinds() -> None:
     )
     register_kind(
         JobKind(
+            name="product-events-flush",
+            handler=_run_product_events_flush,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            retry_in_seconds=None,
+        )
+    )
+    register_kind(
+        JobKind(
+            name="product-events-prune",
+            handler=_run_product_events_prune,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            retry_in_seconds=None,
+        )
+    )
+    register_kind(
+        JobKind(
+            name="product-events-backfill",
+            handler=_run_product_events_backfill,
+            lane=LIGHT_LANE,
+            lease_seconds=_PRODUCT_EVENTS_BACKFILL_LEASE_S,
+            retry_in_seconds=None,
+        )
+    )
+    register_kind(
+        JobKind(
             name="knowledge-packaging",
             handler=_run_knowledge_packaging,
             lane=LIGHT_LANE,
@@ -3245,6 +3366,15 @@ def register_all_kinds() -> None:
             # fit anyway (there is still no valid active run), and the
             # previous active run stays intact meanwhile, for an operator to
             # look at the failure.
+            retry_in_seconds=None,
+        )
+    )
+    register_kind(
+        JobKind(
+            name="session-taxonomy-name",
+            handler=_run_session_taxonomy_name,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_HEARTBEAT_PROTECTED_LEASE_S,
             retry_in_seconds=None,
         )
     )

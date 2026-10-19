@@ -35,7 +35,7 @@ One-line purposes quoted from each script's header docstring.
 | `fix_description_escapes.py` | One-shot cleanup for `table_registry.description` rows corrupted by shell-quoting |
 | `generate_openapi.py` | Generate OpenAPI snapshot from the current FastAPI app |
 | `leak_matrix.py` | Persona x resource leak sweep against a live instance |
-| `release_cut.py` | Pure functions for the Agnes daily release-cut |
+| `release_cut.py` | Pure functions for the Agnes release-cut |
 | `release_digest.py` | Daily Slack digest of GitHub Releases |
 | `repair_data_app_grant_keys.py` | Re-key `data_app` grants that were written with an app's row id |
 | `repair_mcp_materialize_debris.py` | Return write-shaped MCP tools left in `materialize` mode to `passthrough` |

@@ -61,7 +61,7 @@ def test_empty_optional_domain_hidden(seeded_app, monkeypatch):
     empty = _make_domain("lib-empty", "Lib Empty")
     _grant_domain("Everyone", empty, users=["analyst1"])
     c = seeded_app["client"]
-    resp = c.get("/library", headers=_auth(seeded_app["analyst_token"]))
+    resp = c.get("/_legacy/library", headers=_auth(seeded_app["analyst_token"]))
     assert resp.status_code == 200
     assert "Lib Empty" not in resp.text
 
@@ -71,6 +71,6 @@ def test_empty_required_domain_stays_visible(seeded_app, monkeypatch):
     dom = _make_domain("lib-empty-req", "Lib Empty Required")
     _grant_domain("Everyone", dom, requirement="required", users=["analyst1"])
     c = seeded_app["client"]
-    resp = c.get("/library", headers=_auth(seeded_app["analyst_token"]))
+    resp = c.get("/_legacy/library", headers=_auth(seeded_app["analyst_token"]))
     assert resp.status_code == 200
     assert "Lib Empty Required" in resp.text

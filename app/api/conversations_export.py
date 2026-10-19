@@ -4,7 +4,7 @@
 An evaluation-corpus pull, not telemetry: one COMPLETE record per chat
 session (see ``src/conversation_export.py`` for the shape), built
 on-instance from ``chat_sessions``/``chat_messages``/``llm_calls``/
-``chat_message_feedback``/``agent_memories`` — data the instance already
+``chat_message_feedback``/``memory_items`` — data the instance already
 keeps, never truncated the way a span's content is.
 
 **Postgres-only** (A3 PG-first ratchet): the export reads ``llm_calls`` and
@@ -69,11 +69,11 @@ def _export_repo_bundle_deps() -> dict[str, Any]:
     empty page.
     """
     from src.repositories import (
-        agent_memories_repo,
         chat_message_feedback_repo,
         chat_message_repo,
         chat_session_repo,
         llm_calls_repo,
+        memory_notes_repo,
         users_repo,
     )
 
@@ -84,7 +84,7 @@ def _export_repo_bundle_deps() -> dict[str, Any]:
         "messages": chat_message_repo(),
         "calls": calls,
         "feedback": feedback,
-        "memories": agent_memories_repo(),
+        "memories": memory_notes_repo(),
         "users": users_repo(),
     }
 

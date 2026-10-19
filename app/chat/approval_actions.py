@@ -1342,7 +1342,60 @@ def _design_version_add(ctx: _Ctx) -> None:
 
 
 #: tool → (headline, describer). The headline follows "Approval required · ".
+def _domain_name(domain_id: str | None) -> str | None:
+    if not domain_id:
+        return None
+    try:
+        from src.repositories import memory_domains_repo
+
+        domain = memory_domains_repo().get(domain_id)
+    except Exception:  # noqa: BLE001
+        return "a domain that could not be looked up"
+    return str(domain["name"]) if domain else "a domain that does not exist"
+
+
+def _reading_text(item: Any) -> str | None:
+    if isinstance(item, str):
+        return " ".join(item.split()) or None
+    if not isinstance(item, dict):
+        return None
+    parts = [item.get("label"), item.get("statement")]
+    text = ": ".join(" ".join(p.split()) for p in parts if isinstance(p, str) and p.strip())
+    implies = item.get("implies")
+    if isinstance(implies, str) and implies.strip():
+        text = f"{text} (implies: {' '.join(implies.split())})" if text else " ".join(implies.split())
+    return text or None
+
+
+def _reading_labels(value: Any) -> list[str]:
+    if not isinstance(value, list):
+        return []
+    return [text for text in (_reading_text(item) for item in value) if text]
+
+
+def _decision_request_file(ctx: _Ctx) -> None:
+    ctx.strong("draft a request for a company decision")
+    question = _str(ctx.get("question"))
+    if question:
+        ctx.text(": ")
+        ctx.quoted(question)
+    else:
+        ctx.refuse("The request has no question.")
+    ctx.fact("Context", _str(ctx.get("context")))
+    ctx.fact("Domain", _domain_name(_str(ctx.get("domain_id"))) or "None chosen (admins route it)")
+    readings = _reading_labels(ctx.get("readings"))
+    for number, reading in enumerate(readings[:MAX_LISTED], start=1):
+        ctx.fact(f"Competing answer {number}", _bounded(reading))
+    if len(readings) > MAX_LISTED:
+        ctx.fact("More competing answers", str(len(readings) - MAX_LISTED))
+    ctx.note(
+        "It is saved as a draft that only you see. It reaches the people who decide only after you confirm it "
+        "on the Decision requests page or from your Inbox."
+    )
+
+
 ACTIONS: dict[str, tuple[str, Callable[[_Ctx], None]]] = {
+    "decision_request_file": ("Draft a decision request", _decision_request_file),
     "artifact_share": ("Share an artifact", _share),
     "artifact_unshare": ("Stop sharing an artifact", _unshare),
     "artifact_password": ("Set a link password", _password),

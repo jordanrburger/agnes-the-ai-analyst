@@ -64,6 +64,7 @@ from uuid import uuid4
 from src.artifacts import certified_entries, provenance, result_records, verified_metrics
 from src.artifacts.errors import ArtifactError
 from src.artifacts.queries import HARD_MAX_ROWS, Manifest, parse_manifest, validate_manifest
+from src.product_events import emit as product_events
 from src.semantic.metric_compiler import CompileError
 from src.source_access import bq_references
 
@@ -516,6 +517,7 @@ class LiveDataService:
         ``by_principal``: the refresh was requested by a restricted principal
         (agent / co-session / data-app viewer), not by the person behind it —
         the usage event then carries no personal identity."""
+        run_started = time.perf_counter()
         self._require_mode(artifact, "shared")
         pid = artifact["id"]
         pending = self.next_allowed_at(artifact) if only is None else None
@@ -704,7 +706,14 @@ class LiveDataService:
         refresh_actor: dict | None = None
         if actor_user_id:
             refresh_actor = {"id": actor_user_id, **({"principal": "requested_by_principal"} if by_principal else {})}
-        _emit_refresh(artifact, "shared", results, actor=refresh_actor)
+        _emit_refresh(
+            artifact,
+            "shared",
+            results,
+            actor=refresh_actor,
+            duration_ms=int((time.perf_counter() - run_started) * 1000),
+            auto=auto,
+        )
         return {
             "generation": generation,
             "results": results,
@@ -713,6 +722,7 @@ class LiveDataService:
         }
 
     def refresh_viewer(self, artifact: dict, *, viewer: dict, http_request: Any = None) -> dict:
+        run_started = time.perf_counter()
         self._require_mode(artifact, "viewer")
         self.refuse_view_as_passthrough(artifact, viewer)
         self.require_person_session(artifact, viewer, http_request)
@@ -791,7 +801,13 @@ class LiveDataService:
             # both come from the stored stamps.
             self.cache.kv_set(key, json.dumps(payload, allow_nan=False), ttl_s=ttl_s)
             self._retain_viewer_results(conn, artifact, viewer, results, enforcement_mode, ttl_s)
-        _emit_refresh(artifact, "viewer", results, actor=viewer)
+        _emit_refresh(
+            artifact,
+            "viewer",
+            results,
+            actor=viewer,
+            duration_ms=int((time.perf_counter() - run_started) * 1000),
+        )
         return {
             "generation": 0,
             # Carried-forward rows pass the same serve-time check as cached
@@ -1864,19 +1880,44 @@ class LiveDataService:
         return str(detail if detail is not None else exc)[:500]
 
 
-def _emit_refresh(artifact: dict, mode: str, results: dict[str, Any], *, actor: Any) -> None:
+def _emit_refresh(
+    artifact: dict,
+    mode: str,
+    results: dict[str, Any],
+    *,
+    actor: Any,
+    duration_ms: int | None = None,
+    error_type: str | None = None,
+    auto: bool = False,
+) -> None:
     """One ``agnes.artifact.data_refresh`` usage event for a completed run
     (spec §2): the mode and whether every query succeeded — never a query,
     a row or an error text. Never raises."""
     try:
         from src.artifacts import usage_telemetry
 
-        ok = all(not (r or {}).get("error") for r in results.values())
+        ok = error_type is None and all(not (r or {}).get("error") for r in results.values())
         usage_telemetry.emit(
             usage_telemetry.EVENT_DATA_REFRESH,
             artifact,
             actor=actor,
             attributes={"agnes.data.mode": mode, "agnes.data.ok": ok},
+        )
+        artifact_id = artifact["id"]
+        attempt = datetime.now(UTC).strftime("%Y%m%dT%H%M%S")
+        data_generation = artifact.get("data_generation")
+        by_principal = isinstance(actor, dict) and bool(actor.get("principal"))
+        product_events.record(
+            "artifact.data_refreshed",
+            actor=None if by_principal else actor,
+            actor_kind="agent" if by_principal else ("schedule" if auto and actor is None else None),
+            object_id=artifact_id,
+            ok=ok,
+            error_type=error_type,
+            duration_ms=duration_ms,
+            client_kind="scheduler" if auto else ("agent" if by_principal else None),
+            source_ref=("artifact_refresh", f"{artifact_id}:{data_generation}:{attempt}"),
+            attrs={"data_mode": mode, "auto": auto},
         )
     except Exception:
         log.warning("artifacts: usage telemetry for the refresh of %s failed", artifact.get("id"), exc_info=True)

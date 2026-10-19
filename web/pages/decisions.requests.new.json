@@ -1,0 +1,19 @@
+{
+  "path": "/decisions/requests/new",
+  "status": {
+    "state": "flipped"
+  },
+  "route": {
+    "spa": true,
+    "legacy": false,
+    "title": "Ask for a decision",
+    "chrome": "app",
+    "guard": "company_decisions",
+    "admin": false
+  },
+  "gate": {
+    "maxDiffRatio": 0.001,
+    "masks": [],
+    "skip": "Postgres-only page: decision requests live in a Postgres-only repository; covered by web/src/routes/decisions/requests."
+  }
+}

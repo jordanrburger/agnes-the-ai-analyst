@@ -23,6 +23,7 @@ describe('archetype guard', () => {
       const rel = relative(ROUTES, file)
       if (rel in bespoke.routes) return []
       const source = readFileSync(file, 'utf8')
+      if (!/\bcomponent\s*:/.test(source) && /\bthrow redirect\(/.test(source)) return []
       const tags = rootTags(source)
       const bindings = archetypeBindings(source)
       const ok =

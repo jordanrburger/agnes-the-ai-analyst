@@ -24,7 +24,12 @@ from src.session_analysis.record import (
     ConversationRecord,
     Message,
 )
-from src.session_analysis.signals import MAX_KNOWLEDGE_SIGNALS, ORGANISATION_KINDS, SIGNAL_KINDS
+from src.session_analysis.signals import (
+    MAX_KNOWLEDGE_SIGNALS,
+    MAX_PERSONAL_SIGNALS,
+    ORGANISATION_KINDS,
+    SIGNAL_KINDS,
+)
 
 #: Hard cap on transcript characters. Drivers truncate too; this is the
 #: backstop, because a driver that forgets is a cost incident rather than a
@@ -158,14 +163,29 @@ example "do trainee hours count toward utilization?". Record each piece of
 knowledge once, at most five. Most conversations carry none: leave the list
 empty."""
 
+PERSONAL_SIGNALS_SECTION = f"""Separately, record a user_stated_self entry when the user, in words they
+typed themselves in this conversation, said a lasting fact about their own work
+that should change how a later conversation helps them: their role, team or
+responsibilities, what they work on, or a standing preference about how they
+want answers (units, language, level of detail). The subject names only the
+kind of fact, for example "user's role" or "user's preferred currency", never a
+person, an id, an email address, a path or a link. Never record a request for
+this conversation, anything pasted, quoted or written by someone else, or
+anything about health, religion or beliefs, sexual orientation, political
+opinions, union membership, biometric or genetic data, plans to change jobs,
+money, family or personal life. A conversation of a single exchange almost
+never carries one. At most {MAX_PERSONAL_SIGNALS} user_stated_self entries,
+beside the organization entries."""
+
 _RESPONSE_CONTRACT = "Respond with valid JSON matching the provided schema and nothing else."
 
 
-def system_prompt(*, knowledge_signals: bool) -> str:
+def system_prompt(*, knowledge_signals: bool, personal_signals: bool = False) -> str:
     if not knowledge_signals:
         return SYSTEM_PROMPT
     base = SYSTEM_PROMPT.removesuffix(_RESPONSE_CONTRACT)
-    return f"{base}{KNOWLEDGE_SIGNALS_SECTION}\n\n{_RESPONSE_CONTRACT}"
+    personal = f"\n\n{PERSONAL_SIGNALS_SECTION}" if personal_signals else ""
+    return f"{base}{KNOWLEDGE_SIGNALS_SECTION}{personal}\n\n{_RESPONSE_CONTRACT}"
 
 
 FACET_SCHEMA: dict = {
@@ -219,10 +239,24 @@ KNOWLEDGE_SIGNALS_PROPERTY: dict = {
 }
 
 
-def facet_schema(*, knowledge_signals: bool) -> dict:
+def _with_personal_kind(prop: dict) -> dict:
+    item = prop["items"]
+    kind = {**item["properties"]["kind"], "enum": list(SIGNAL_KINDS)}
+    return {
+        **prop,
+        "description": (
+            f"At most {MAX_KNOWLEDGE_SIGNALS} organization entries and {MAX_PERSONAL_SIGNALS} user_stated_self "
+            "entries. Empty when the conversation carries none."
+        ),
+        "items": {**item, "properties": {**item["properties"], "kind": kind}},
+    }
+
+
+def facet_schema(*, knowledge_signals: bool, personal_signals: bool = False) -> dict:
     if not knowledge_signals:
         return FACET_SCHEMA
-    properties = {**FACET_SCHEMA["properties"], "knowledge_signals": KNOWLEDGE_SIGNALS_PROPERTY}
+    signals = _with_personal_kind(KNOWLEDGE_SIGNALS_PROPERTY) if personal_signals else KNOWLEDGE_SIGNALS_PROPERTY
+    properties = {**FACET_SCHEMA["properties"], "knowledge_signals": signals}
     return {**FACET_SCHEMA, "properties": properties, "required": list(properties)}
 
 

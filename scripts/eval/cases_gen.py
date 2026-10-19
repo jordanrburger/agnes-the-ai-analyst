@@ -11,6 +11,7 @@ from typing import Any
 
 import yaml
 
+from scripts.eval.checks import judge_prompt_sha256
 from scripts.eval.corpus_gen import (
     EVERYONE,
     OUTFITTERS_SEED,
@@ -39,7 +40,29 @@ LOCK_FILES = {
     "regression": "heldout/regression.yaml",
     "graph": "heldout/graph.yaml",
 }
-LOCK_PLACEHOLDERS = ("repo_commit", "answer_model", "judge_model", "second_judge_model")
+LOCK_PLACEHOLDERS = ("repo_commit",)
+LOCK_SETTINGS: dict[str, Any] = {
+    "version": "outfitters-1",
+    "eval_agent": "eval-agent",
+    "answer_model": "claude-sonnet-5-5",
+    "judge_model": "claude-sonnet-5-5",
+    "second_judge_model": "claude-opus-5-5",
+    "runs_per_case": 3,
+    "margin": 0.2,
+    "thresholds": {
+        "regression_drop": 0.05,
+        "judge_agreement": 0.8,
+        "judge_sample": 0.2,
+        "test_bars": {"platform": 0.10, "graph": 0.05},
+    },
+    "estimate": {
+        "answer_input_tokens": 20000,
+        "answer_cache_read_tokens": 60000,
+        "answer_output_tokens": 1500,
+        "judge_input_tokens": 1500,
+        "judge_output_tokens": 120,
+    },
+}
 
 
 @dataclass(frozen=True)
@@ -347,6 +370,7 @@ def build_fixture(seed: int, out: Path) -> dict[str, Any]:
     cases = write_cases(facts, held, out / "heldout", seed)
     spec: dict[str, Any] = {"protocol": "company-brain-change-check", "seed": seed}
     spec |= {key: None for key in LOCK_PLACEHOLDERS}
+    spec |= LOCK_SETTINGS | {"judge_prompt_sha256": judge_prompt_sha256()}
     spec["files"] = {name: {"path": path} for name, path in LOCK_FILES.items()}
     write_lock(spec, out / "protocol.lock")
     regression = yaml.safe_load((out / "heldout" / "regression.yaml").read_text(encoding="utf-8"))

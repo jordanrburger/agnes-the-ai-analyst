@@ -22,7 +22,7 @@ from typing import Any, Literal, NamedTuple, Self
 import duckdb
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request
 from fastapi.concurrency import run_in_threadpool
-from pydantic import BaseModel, Field, ValidationError, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 
 from app import support_config
 from app.api.admin_registry_models import RegistryListResponse
@@ -66,7 +66,7 @@ from src.orchestrator_security import (
     is_config_secret_env_allowed,
     is_producer_key_env_allowed,
 )
-from src.registry_view_name import view_name_for_registry_row
+from src.registry_view_name import display_name_for_registry_row, view_name_for_registry_row
 from src.repositories import (
     RequiresPostgresBackend,
     access_policy_revisions_repo,
@@ -2144,6 +2144,88 @@ def _validate_sharepoint_section(sections: dict[str, dict[str, Any]]) -> None:
         )
 
 
+_PRODUCT_EVENTS_KEYS = (
+    "enabled",
+    "endpoint",
+    "instance_slug",
+    "crm_account_id",
+    "domain_accounts",
+    "include_person",
+    "batch_size",
+    "flush_interval_s",
+    "retention_days",
+)
+
+
+def _validate_product_events_section(sections: dict[str, dict[str, Any]]) -> None:
+    if "product_events" not in sections:
+        return
+    from app.chat.webhook_delivery import validate_and_resolve
+    from src.product_events import sink
+
+    patch = sections["product_events"]
+    if not isinstance(patch, dict):
+        raise HTTPException(status_code=422, detail="product_events must be an object")
+    unknown = sorted(key for key in patch if key not in _PRODUCT_EVENTS_KEYS)
+    if unknown:
+        raise HTTPException(
+            status_code=422,
+            detail=f"unknown product_events key(s): {', '.join(unknown)}. Editable: {', '.join(_PRODUCT_EVENTS_KEYS)}",
+        )
+    for key in ("enabled", "include_person"):
+        if patch.get(key) is not None and not isinstance(patch[key], bool):
+            raise HTTPException(status_code=422, detail=f"product_events.{key} must be a boolean")
+    for key in ("endpoint", "instance_slug", "crm_account_id"):
+        if patch.get(key) is not None and not isinstance(patch[key], str):
+            raise HTTPException(status_code=422, detail=f"product_events.{key} must be a string")
+    endpoint = (patch.get("endpoint") or "").strip()
+    if endpoint:
+        try:
+            validate_and_resolve(endpoint)
+            parts = _urlsplit(endpoint)
+            if parts.username or parts.password or parts.query or parts.fragment:
+                raise ValueError(
+                    "no credentials, query or fragment in the URL; a receiver secret goes to the vault "
+                    "(PUT /api/admin/product-events/endpoint-secret)"
+                )
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=f"product_events.endpoint is not acceptable: {exc}") from exc
+    slug = (patch.get("instance_slug") or "").strip()
+    if slug and not sink.INSTANCE_SLUG_RE.fullmatch(slug):
+        raise HTTPException(
+            status_code=422,
+            detail=(
+                "product_events.instance_slug must be lower-case letters, digits and hyphens, starting with a "
+                f"letter or digit, at most 63 characters, got {slug!r}"
+            ),
+        )
+    accounts = patch.get("domain_accounts")
+    if accounts is not None:
+        if not isinstance(accounts, dict):
+            raise HTTPException(
+                status_code=422,
+                detail="product_events.domain_accounts must be a mapping of an e-mail domain to a CRM account id",
+            )
+        normalised: dict[str, str] = {}
+        for domain, account in accounts.items():
+            key = domain.strip().lower() if isinstance(domain, str) else ""
+            if not key or "@" in key or any(ch.isspace() for ch in key) or not isinstance(account, str):
+                raise HTTPException(
+                    status_code=422,
+                    detail=f"product_events.domain_accounts entry {domain!r} must map a bare e-mail domain to a string",
+                )
+            normalised[key] = account
+        patch["domain_accounts"] = normalised
+    for key, (_default, low, high) in sink.INT_SETTINGS.items():
+        value = patch.get(key)
+        if value is None:
+            continue
+        if isinstance(value, bool) or not isinstance(value, int) or not low <= value <= high:
+            raise HTTPException(
+                status_code=422, detail=f"product_events.{key} must be an integer between {low} and {high}"
+            )
+
+
 def _validate_jira_section(sections: dict[str, dict[str, Any]]) -> None:
     patch = sections.get("jira")
     if not isinstance(patch, dict):
@@ -2949,6 +3031,8 @@ _STATIC_EDITABLE_SECTIONS: tuple[str, ...] = (
     "agents",
     "personal_agent",
     "agent_conversations",
+    "autonomous_agent",
+    "chat_channels",
     "standing_instructions",
 )
 
@@ -3207,6 +3291,8 @@ _SECTION_BASELINE_EFFECT: dict[str, str] = {
     "agents": "live",
     "personal_agent": "live",
     "agent_conversations": "live",
+    "autonomous_agent": "live",
+    "chat_channels": "live",
     "standing_instructions": "live",
     "graph": "live",  # both switches (enabled/visibility_mode) are read per-call — feature_enabled()/switch_value(), no cached object
     "sharepoint": "live",
@@ -3235,6 +3321,7 @@ _SECTION_BASELINE_EFFECT: dict[str, str] = {
     "telegram": "restart",  # services/telegram_bot/bot.py reads instance.yaml ONCE at module import, in a separate process — restarting the API alone does not refresh it
     "data_source": "restart",  # cross-process: THIS process reads it live (resolved per call; reset_cache() explicitly clears connectors.bigquery.access.get_bq_access's cache), but reset_cache() drops only the in-process overlay — under a role-split deployment (api/gateway/worker as separate processes, a documented mode) the scheduler and workers keep extracting against the pre-save coordinates until they are bounced, so a connection-settings save must not be reported as fully live; same reasoning as telegram above. NARROWED scope since D2.2/D2.3: this classification covers writes to THIS yaml overlay only — the Add-data wizard's Snowflake/Databricks panes (and every Keboola/BigQuery connection edit) now write the `source_connections` ROW instead (PUT/POST /api/admin/source-connections*), which every process reads live straight off the DB with no cache to bounce, so those saves carry no restart notice at all. A hand-edited `data_source.snowflake.*`/`data_source.databricks.*` yaml block is IGNORED (not merely stale) once a row of that type exists — connections_seed.py's own deprecation-warning pattern, not this restart flag — but still reachable (and still genuinely restart-classified) on an un-migrated instance with no row yet, or for a source this section still owns end-to-end (keboola's stack_url predates the registry too, though its own CRUD long since moved to source_connections as well).
     "support": "live",  # `intake_url` and `cutover_at` are read per send by the API and the worker (app/support_config.py::_setting -> get_value, no cache), and the scheduler re-derives its `support-sync` retry row and cadence (`support.retry_interval`) every minute (services/scheduler/__main__.py::reconcile_tick, #2855), so a save applies within a minute with no restart. An AGNES_SUPPORT_* environment override still needs a restart, but it locks the field read-only in the editor.
+    "product_events": "live",
 }
 
 _KEY_EFFECT: dict[tuple[str, ...], str] = {
@@ -3917,6 +4004,76 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             ),
         },
     },
+    "product_events": {
+        "enabled": {
+            "kind": "bool",
+            "default": _flag_default("product_events", "enabled", False),
+            "hint": (
+                "Off by default. Turning this on starts recording product events and sending them to "
+                "`endpoint`. Off: nothing is recorded and nothing leaves the instance. Needs the Postgres "
+                "app-state backend."
+            ),
+        },
+        "endpoint": {
+            "kind": "string",
+            "default": "",
+            "hint": (
+                "The https address that receives product events as JSON batches. Empty = nothing is sent. "
+                "https only, SSRF-guarded like webhooks, re-validated on every send. A secret path segment "
+                "and an auth header go in the vault (`agnes admin product-events endpoint-secret` and "
+                "`auth-header`), never in a field here."
+            ),
+        },
+        "instance_slug": {
+            "kind": "string",
+            "default": "",
+            "hint": (
+                "Short name this instance reports under: lower-case letters, digits and hyphens. Empty = "
+                "the host of the instance's public URL; with neither, nothing is sent."
+            ),
+        },
+        "crm_account_id": {
+            "kind": "string",
+            "default": "",
+            "hint": "The CRM account every event of this instance is attributed to. Empty = none.",
+        },
+        "domain_accounts": {
+            "kind": "map",
+            "key_kind": "string",
+            "value_kind": "string",
+            "default": {},
+            "hint": (
+                "CRM account per e-mail domain, for an instance shared by several accounts. A person whose "
+                "domain is listed is attributed to that account instead of the one above."
+            ),
+        },
+        "include_person": {
+            "kind": "bool",
+            "default": True,
+            "hint": (
+                "On by default. When off, hashed person ids, e-mail domains and who a user event is about are "
+                "left out of what is sent and exported. Read right before each send."
+            ),
+        },
+        "batch_size": {
+            "kind": "int",
+            "default": 200,
+            "hint": "Events per request, 1 to 1000. A request is also split before it passes 1 MiB.",
+        },
+        "flush_interval_s": {
+            "kind": "int",
+            "default": 300,
+            "hint": (
+                "Seconds between sends, 60 to 3600. The scheduler re-reads this every minute, so a change "
+                "applies without a restart."
+            ),
+        },
+        "retention_days": {
+            "kind": "int",
+            "default": 90,
+            "hint": "Days events are kept before the daily prune deletes them, sent or not. 7 to 365.",
+        },
+    },
     "group_sources": {
         "okta": {
             "kind": "object",
@@ -4146,6 +4303,72 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "Most messages one agent run, or one interactive turn, may post into a person's conversations "
                 "with its post_to_conversation tool. Read on every call."
             ),
+        },
+    },
+    "autonomous_agent": {
+        "task_max_attempts": {
+            "kind": "int",
+            "default": 3,
+            "hint": (
+                "How many times an agent task may fail with a confirmed outcome before it is marked failed and "
+                "its owner is told. A run whose outcome is unknown is never retried. Read on every call."
+            ),
+        },
+        "task_retry_after_minutes": {
+            "kind": "int",
+            "default": 30,
+            "hint": "Minutes to wait before a task whose run failed with a confirmed outcome starts again. Read on every call.",
+        },
+        "question_reminder_working_days": {
+            "kind": "int",
+            "default": 1,
+            "hint": (
+                "Working days (Monday to Friday in the addressee's time zone, no holidays) after which a person "
+                "who has not answered an agent's question gets one reminder. Read on every call."
+            ),
+        },
+        "question_expiry_working_days": {
+            "kind": "int",
+            "default": 3,
+            "hint": (
+                "Working days after which an unanswered agent question expires: the agent's owner is told and the "
+                "task continues without the answer. Read on every call."
+            ),
+        },
+        "max_questions_per_task": {
+            "kind": "int",
+            "default": 3,
+            "hint": "Most questions an agent may ask about one task. Read on every call.",
+        },
+    },
+    "chat_channels": {
+        "max_members": {
+            "kind": "int",
+            "default": 50,
+            "hint": "Most people one channel can have at once. Read on every call.",
+        },
+        "max_open_threads": {
+            "kind": "int",
+            "default": 30,
+            "hint": "Most open threads one channel can hold; closing a thread frees a place. Read on every call.",
+        },
+        "turn_lease_seconds": {
+            "kind": "int",
+            "default": 900,
+            "hint": (
+                "How long one agent answer in a channel may take. A turn that runs past it is marked failed, "
+                "its answer is never published and the thread is free again. Read on every call."
+            ),
+        },
+        "message_max_chars": {
+            "kind": "int",
+            "default": 8000,
+            "hint": "Longest message a person can post into a channel thread. Read on every call.",
+        },
+        "max_scope_items": {
+            "kind": "int",
+            "default": 500,
+            "hint": "Most concrete data items (tables and collections) one channel scope may hold. Read on every call.",
         },
     },
     "standing_instructions": {
@@ -4899,6 +5122,90 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 },
             },
         },
+        "taxonomy": {
+            "kind": "object",
+            "hint": (
+                "Conversation taxonomy: how each fit's clusters are matched to the durable "
+                "Conversation Topics, so Topics keep their identity across refits. "
+                "Runs whenever clustering runs; no LLM calls."
+            ),
+            "fields": {
+                "match_threshold": {
+                    "kind": "float",
+                    "default": 0.95,
+                    "hint": (
+                        "Lowest centroid cosine at which a new cluster keeps an existing "
+                        "Conversation Topic. Neighbouring Topics sit at 0.88-0.91, so lowering "
+                        "this merges different work. Clamped 0.5-1.0. Read on every fit."
+                    ),
+                },
+                "retire_after_cold_refits": {
+                    "kind": "int",
+                    "default": 2,
+                    "hint": (
+                        "Consecutive cold refits a Conversation Topic may go unmatched before it "
+                        "is retired. Until then it is dormant and can come back. Clamped 1-100."
+                    ),
+                },
+                "model": {
+                    "kind": "string",
+                    "default": "",
+                    "hint": (
+                        "Model that names Conversation Topics and groups them into Conversation Categories "
+                        "and Themes. Blank uses session_analysis.model, then the ai: block's model. "
+                        "Read on every naming run."
+                    ),
+                },
+                "rename_check_below": {
+                    "kind": "float",
+                    "default": 0.92,
+                    "hint": (
+                        "When a named Conversation Topic's centroid has moved below this cosine from where it "
+                        "was named, the next naming run asks whether the name still fits. Clamped 0.5-1.0."
+                    ),
+                },
+                "max_naming_calls_per_run": {
+                    "kind": "int",
+                    "default": 200,
+                    "hint": (
+                        "Most LLM calls one naming run makes. Conversation Topics over the cap wait for the "
+                        "next run. 0 names nothing. Clamped 0-10000."
+                    ),
+                },
+                "max_new_categories_per_run": {
+                    "kind": "int",
+                    "default": 3,
+                    "hint": (
+                        "Most new Conversation Categories one naming run may add. A proposal over the cap goes "
+                        "to the closest existing Category. Clamped 0-100. Does not limit the first grouping."
+                    ),
+                },
+                "max_new_themes_per_run": {
+                    "kind": "int",
+                    "default": 1,
+                    "hint": (
+                        "Most new Conversation Themes one naming run may add. A proposal over the cap goes to "
+                        "the closest existing Theme. Clamped 0-50. Does not limit the first grouping."
+                    ),
+                },
+                "induction_max_topics": {
+                    "kind": "int",
+                    "default": 400,
+                    "hint": (
+                        "Most Conversation Topics sent in one grouping call. Above it, Topics are grouped in "
+                        "batches of similar Topics, then the batches' Categories are reconciled. Clamped 20-5000."
+                    ),
+                },
+                "naming_backfill_threshold": {
+                    "kind": "float",
+                    "default": 0.10,
+                    "hint": (
+                        "While more than this share of analysed conversations still lack a current embedding, "
+                        "naming waits and the previous names stay. Clamped 0.0-1.0."
+                    ),
+                },
+            },
+        },
         "failure_issues": {
             "kind": "object",
             "hint": (
@@ -4947,6 +5254,23 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "kind": "bool",
             "default": _flag_default("company_decisions", "enabled", False),
             "hint": "Turn on the company decision log. Postgres-only.",
+        },
+        "bundle_token_budget": {
+            "kind": "int",
+            "default": 4000,
+            "hint": (
+                "Largest size, in tokens (about four characters each), of the decisions file delivered "
+                "to an agent. Between 500 and 50000. Decisions that do not fit are listed by title, then "
+                "counted. Applies to the next sync or chat session, no restart."
+            ),
+        },
+        "request_file_per_minute": {
+            "kind": "int",
+            "default": 6,
+            "hint": (
+                "How many decision requests one person (or their agents) may file a minute. "
+                "Between 1 and 120. Applies at once, no restart."
+            ),
         },
     },
     "corporate_memory_v2": {
@@ -5730,6 +6054,26 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "API process and worker runs a release that carries it."
             ),
         },
+        "agent_panel_enabled": {
+            "kind": "bool",
+            "default": _flag_default("features", "agent_panel_enabled", False),
+            "hint": (
+                "Agent panel: the side panel that shows one agent, opened from the agent's name in a "
+                "conversation and from an agent's card on the agents page. Needs agent profiles. OFF by "
+                "default. OFF: no opener is shown, the panel is not loaded and "
+                "GET /api/v1/agents/{id}/panel answers 404 agent_panel_disabled. Read on every request."
+            ),
+        },
+        "chat_channels_enabled": {
+            "kind": "bool",
+            "default": _flag_default("features", "chat_channels_enabled", False),
+            "hint": (
+                "Chat Channels: a team keeps one conversation with one shared agent that uses only data every "
+                "member may read. Needs agent conversations. OFF answers 404 chat_channels_disabled on every "
+                "channel route and cancels running channel turns; nothing is deleted. Turn on only once every "
+                "gateway, API process and worker runs a release that carries it."
+            ),
+        },
         "agent_topics_enabled": {
             "kind": "bool",
             "default": _flag_default("features", "agent_topics_enabled", False),
@@ -5738,6 +6082,19 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "agent's post_to_conversation tool. Needs agent conversations. OFF hides existing topics, "
                 "refuses writes to them and the topic routes answer 409 agent_topics_disabled. Turn on only "
                 "once every gateway, API process and worker runs a release that carries it."
+            ),
+        },
+        "autonomous_agent_enabled": {
+            "kind": "bool",
+            "default": _flag_default("features", "autonomous_agent_enabled", False),
+            "hint": (
+                "Autonomous agent: an agent's owner can pause an agent, and a paused agent starts "
+                "no schedule, run or chat turn; a message an unattended run posts to its owner also sends one "
+                "Slack direct message with the conversation title and a link, when Slack is set up and linked. "
+                "Needs agent conversations, agent topics and durable agent runs. OFF: pausing answers 409 "
+                "autonomous_agent_disabled, an existing pause stays in force and can be resumed, and no Slack "
+                "message is sent. Turn on only once every gateway, API process and worker runs a release that "
+                "carries it."
             ),
         },
         "standing_instructions_enabled": {
@@ -5839,6 +6196,17 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "Agnes features: the pages that explain what Agnes can do and what is "
                 "new, reached from the Help menu, plus their API (/api/agnes-features*). "
                 "OFF by default. Off: the pages and the API answer 404."
+            ),
+        },
+        "desktop_app_download": {
+            "kind": "bool",
+            "default": _flag_default("features", "desktop_app_download", False),
+            "hint": (
+                "macOS app download: signed-in people can download the prebuilt Agnes "
+                "app for macOS that ships in this image, from How it works, "
+                "`agnes desktop download` and /api/desktop/macos/latest. OFF by default. "
+                "Off: the section is hidden and the API and the download answer 404. "
+                "Read on every request."
             ),
         },
         "chat_stream_block_sealing": {
@@ -5974,6 +6342,24 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "conversation. OFF by default. Requires a Postgres-backed instance "
                 "and agent profiles. Turning it off keeps saved notes and stops "
                 "using them."
+            ),
+        },
+        "personal_memory_capture": {
+            "kind": "bool",
+            "default": _flag_default("features", "personal_memory_capture", False),
+            "hint": (
+                "Session analysis proposes notes to each person from what they said about "
+                "themselves, their work and the people they work with; each waits for them "
+                "to save it. OFF by default. Requires corporate memory, session analysis "
+                "and chat user memory."
+            ),
+        },
+        "agent_memory_capture": {
+            "kind": "bool",
+            "default": _flag_default("features", "agent_memory_capture", False),
+            "hint": (
+                "What people teach a named agent in its conversations also waits as a note in that "
+                "agent's notebook for its owner. OFF by default. Requires corporate memory and agent profiles."
             ),
         },
         "chat_pdf_conversion": {
@@ -8447,6 +8833,7 @@ def update_server_config(
     # masked `support.push_secret` must not be refused for a sentinel it
     # never typed.
     _validate_support_section(scrubbed_sections)
+    _validate_product_events_section(scrubbed_sections)
     _validate_jira_section(scrubbed_sections)
     _validate_sharepoint_section(scrubbed_sections)
     _validate_group_sources_section(scrubbed_sections)
@@ -8557,6 +8944,14 @@ def update_server_config(
         from src.artifacts.usage_telemetry import resume as _resume_usage_telemetry
 
         _resume_usage_telemetry()
+
+    product_events_patch = scrubbed_sections.get("product_events")
+    if isinstance(product_events_patch, dict):
+        from src.product_events import sink as _product_events_sink
+
+        _product_events_sink.resume()
+        if product_events_patch.get("enabled") is True:
+            _product_events_sink.mark_live()
 
     # Audit entry — diff is computed on RAW values then `_diff_dicts`
     # redacts each row whose leaf key matches `_is_secret_key`. Pre-
@@ -10399,7 +10794,41 @@ def _overlay_after_configure(overlay: dict, request: ConfigureRequest) -> dict:
     return {**overlay, "data_source": {**data_source, "bigquery": _configured_bigquery_block(request)}}
 
 
-@router.get("/discover-tables")
+class DiscoveredTable(BaseModel):
+    """One table or dataset the configured data source offers for registration."""
+
+    model_config = ConfigDict(extra="allow")
+
+    id: str | None = None
+    name: str | None = None
+    bucket_id: str | None = None
+    bucket_name: str | None = None
+    row_count: int | None = None
+
+
+class DiscoveredDataset(BaseModel):
+    """One BigQuery dataset the configured project offers for browsing."""
+
+    model_config = ConfigDict(extra="allow")
+
+    dataset_id: str
+    full_id: str | None = None
+
+
+class DiscoveredTables(BaseModel):
+    """What the instance's configured data source offers for registration."""
+
+    model_config = ConfigDict(extra="allow")
+
+    tables: list[DiscoveredTable] | None = None
+    datasets: list[DiscoveredDataset] | None = None
+    dataset: str | None = None
+    count: int
+    source: str | None = None
+    error: str | None = None
+
+
+@router.get("/discover-tables", response_model=DiscoveredTables, response_model_exclude_unset=True)
 async def discover_tables(
     user: dict = Depends(require_admin),
     dataset: str | None = None,
@@ -10757,6 +11186,7 @@ def _read_registry():
         t["rows"] = state.get("rows") if state else None
         t["file_size_bytes"] = state.get("file_size_bytes") if state else None
 
+        t["display_name"] = display_name_for_registry_row(t)
         t["refresh_mode"] = refresh_mode_for_row(t)
         # The cadence the sweep actually applies — differs from the stored
         # string only for a materialized row with none (the hourly default).
@@ -11254,12 +11684,33 @@ def _run_bigquery_materialize_with_timeout(
     return {"status": "timeout"}
 
 
+class RegisteredTable(BaseModel):
+    """The registry row a registration created, and what happens to it next."""
+
+    model_config = ConfigDict(extra="allow")
+
+    id: str
+    name: str | None = None
+    status: str | None = None
+    view_name: str | None = None
+    message: str | None = None
+    detail: str | None = None
+    warnings: list[Any] | None = None
+
+
 @router.post(
     "/register-table",
+    response_model=RegisteredTable,
     responses={
         200: {"description": "BigQuery row registered + materialized synchronously"},
-        201: {"description": "Non-BigQuery row registered (no post-insert materialize)"},
-        202: {"description": "BigQuery row registered; materialize continues in background"},
+        201: {
+            "model": RegisteredTable,
+            "description": "Non-BigQuery row registered (no post-insert materialize)",
+        },
+        202: {
+            "model": RegisteredTable,
+            "description": "BigQuery row registered; materialize continues in background",
+        },
         409: {"description": "Table id or view name already in use"},
         500: {"description": "BigQuery row registered but post-insert rebuild failed"},
     },

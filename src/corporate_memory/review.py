@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from src.corporate_memory.scope import MemoryReader
+
 import logging
 from collections.abc import Sequence
 from typing import Any
@@ -11,6 +13,7 @@ from src.corporate_memory.check_adoption import adopt_checks
 from src.corporate_memory.checks import request_item_rechecks
 from src.corporate_memory.payload import edited_fields, merged_payload
 from src.corporate_memory.policy import policy_decision as decide_policy
+from src.corporate_memory.scope import KIND_GROUP, Scope
 from src.corporate_memory.proposal_dependencies import manifest_blocks_auto, proposal_files
 from src.knowledge_directive_scan import scan_for_agent_directives
 from src.repositories import improvement_proposals_repo, memory_checks_repo, memory_items_repo, user_groups_repo
@@ -28,12 +31,12 @@ from src.repositories.memory_items_pg import (
     new_item_id,
 )
 from src.semantic import annotation_review
+from src.semantic.metric_owner_routes import owner_may_see
 from src.sharepoint_access.dependencies import SubjectKind, record
 from src.sharepoint_access.manifest import memory_revision_subject_id
 
 logger = logging.getLogger(__name__)
 
-ALLOWED_AUDIENCE_PREFIX = "group:"
 REVISING_ACTIONS = frozenset({"create", "update", "resolve_conflict"})
 POLICY_DECISIONS = frozenset({"review", "auto"})
 
@@ -50,12 +53,14 @@ def _validate(action: str, payload: dict[str, Any]) -> None:
         return
     if not payload["statement"]:
         raise ReviewError("empty_statement", 422)
-    audience = payload["audience"]
-    if audience == "all":
-        return
-    group_id = audience[len(ALLOWED_AUDIENCE_PREFIX) :] if audience.startswith(ALLOWED_AUDIENCE_PREFIX) else ""
-    if not group_id or user_groups_repo().get(group_id) is None:
-        raise ReviewError("invalid_audience", 422)
+    try:
+        scope = Scope.parse(payload["scope"])
+    except ValueError:
+        raise ReviewError("invalid_scope", 422) from None
+    if not scope.organisational:
+        raise ReviewError("invalid_scope", 422)
+    if scope.kind == KIND_GROUP and user_groups_repo().get(scope.group_id) is None:
+        raise ReviewError("invalid_scope", 422)
 
 
 def _require_curated(curated: set[str] | None, *domain_sets: Sequence[str]) -> None:
@@ -74,7 +79,7 @@ def _lock_targets(
         raise ReviewError("target_not_active", 409)
     items = memory_items_repo()
     statuses = items.lock_items([target, *losers], conn=conn)
-    domains = items.domain_ids_for(list(statuses), conn=conn)
+    domains = items.domain_ids_for(list(statuses), conn=conn, reader=MemoryReader.organisation())
     _require_curated(curated, *(domains.get(item_id, []) for item_id in statuses))
     if statuses.get(target) != ITEM_ACTIVE:
         raise ReviewError("target_not_active", 409)
@@ -97,7 +102,7 @@ def _apply(
         "title": payload["title"] or proposal["subject"],
         "statement": payload["statement"],
         "entities": payload["entities"],
-        "audience": payload["audience"],
+        "scope": payload["scope"],
         "domain_ids": payload["domain_ids"],
         "proposal_id": proposal["id"],
         "created_by": actor_id,
@@ -111,7 +116,7 @@ def _apply(
         if action == "retire":
             _lock_targets(conn, target, [], curated)
             items.retire(target, conn=conn)
-            return items.get(target, conn=conn)
+            return items.get(target, conn=conn, reader=MemoryReader.organisation())
         if action == "resolve_conflict":
             losers = list(dict.fromkeys(i for i in payload["conflict_item_ids"] if i != target))
             _lock_targets(conn, target, losers, curated)
@@ -141,7 +146,7 @@ def _statement_edited(payload: dict[str, Any]) -> bool:
 def _verification_after_approval(proposal_id: str, payload: dict[str, Any]) -> str:
     if _statement_edited(payload):
         return VERIFICATION_UNVERIFIED
-    latest = memory_checks_repo().latest_evaluation(proposal_id)
+    latest = memory_checks_repo().latest_evaluation(proposal_id, reader=MemoryReader.organisation())
     if latest is not None and latest.get("status") == VERIFICATION_VERIFIED:
         return VERIFICATION_VERIFIED
     return VERIFICATION_UNVERIFIED
@@ -156,6 +161,7 @@ def decide(
     edits: dict[str, Any] | None = None,
     policy_decision: str = "review",
     curated: set[str] | None = None,
+    owned_metric_ids: frozenset[str] = frozenset(),
 ) -> dict:
     if decision not in ("approve", "reject"):
         raise ReviewError("invalid_decision", 422)
@@ -171,6 +177,9 @@ def decide(
         if proposal is None:
             raise ReviewError("proposal_not_found", 404)
         original = proposal["payload"] or {}
+        as_owner = curated is not None and owner_may_see(owned_metric_ids, proposal)
+        if as_owner:
+            curated = None
         if curated is not None and original.get("admin_only") is True:
             raise ReviewError("not_a_curator", 403)
         _require_curated(curated, original.get("domain_ids") or [])
@@ -205,7 +214,7 @@ def decide(
                 **proposal,
                 "payload": payload,
                 "directive_findings": findings,
-                "evidence": proposals.evidence_rows(proposal_id, conn=conn),
+                "evidence": proposals.evidence_rows(proposal_id, conn=conn, reader=MemoryReader.organisation()),
             }
             if policy_decision == "auto":
                 if decide_policy(rechecked, get_memory_config(), manifest_unknown=manifest_blocks_auto(rechecked)) != "auto":
@@ -232,14 +241,21 @@ def decide(
                 conn=conn,
             )
     if semantic is not None:
-        annotation_review.after_decision(semantic, actor_id=actor_id)
+        annotation_review.after_decision(semantic, actor_id=actor_id, decided_as=_decided_as(actor_id, as_owner))
     if recheck is not None:
         request_item_rechecks([recheck])
     return {
-        "proposal": proposals.get(proposal_id),
+        "proposal": proposals.get(proposal_id, reader=MemoryReader.organisation()),
         "item": item,
         "annotation": semantic.annotation if semantic is not None else None,
+        "decided_as": _decided_as(actor_id, as_owner),
     }
+
+
+def _decided_as(actor_id: str | None, as_owner: bool) -> str:
+    if actor_id is None:
+        return "policy"
+    return "metric_owner" if as_owner else "admin"
 
 
 def _dismiss_source_gap(
@@ -301,7 +317,7 @@ def _decide_semantic(
 
 
 def auto_apply_if_allowed(proposal_id: str) -> dict | None:
-    proposal = improvement_proposals_repo().get(proposal_id)
+    proposal = improvement_proposals_repo().get(proposal_id, reader=MemoryReader.organisation())
     if proposal is None:
         logger.info("memory auto-apply declined for %s: proposal_not_found", proposal_id)
         return None
@@ -321,7 +337,7 @@ def retire_item(item_id: str, *, curated: set[str] | None = None) -> dict:
         statuses = items.lock_items([item_id], conn=conn)
         if item_id not in statuses:
             raise ReviewError("item_not_found", 404)
-        _require_curated(curated, items.domain_ids_for([item_id], conn=conn).get(item_id, []))
+        _require_curated(curated, items.domain_ids_for([item_id], conn=conn, reader=MemoryReader.organisation()).get(item_id, []))
         if not items.retire(item_id, conn=conn):
             raise ReviewError("target_not_active", 409)
-        return items.get(item_id, conn=conn)
+        return items.get(item_id, conn=conn, reader=MemoryReader.organisation())

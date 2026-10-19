@@ -563,7 +563,7 @@ def test_data_app_owner_share_roundtrip_writes_the_slug_keyed_grant(seeded_app, 
 
     # The owner's own Library badge reflects the grant instead of claiming
     # "Private" right next to the control that just shared it.
-    lib = c.get("/library", headers=_auth(tok)).text
+    lib = c.get("/_legacy/library", headers=_auth(tok)).text
     row_at = lib.index('data-item-id="shared-dash"')
     assert "Specific groups" in lib[row_at : lib.index("</tr>", row_at)]
 
@@ -580,7 +580,7 @@ def test_a_shared_data_app_appears_in_the_grantees_library_read_only(seeded_app,
     )
     assert r.status_code == 200, r.text
 
-    lib = c.get("/library", headers=_auth(seeded_app["viewer_token"])).text
+    lib = c.get("/_legacy/library", headers=_auth(seeded_app["viewer_token"])).text
     assert "Granted Dash" in lib, "the grantee must see the shared app in their Library"
     row_at = lib.index('data-item-id="granted-dash"')
     row = lib[row_at : lib.index("</tr>", row_at)]
@@ -666,12 +666,50 @@ def test_share_state_names_groups_an_admin_added_that_the_owner_cannot_pick(seed
     assert r.status_code in (200, 202), r.text
 
     state = c.get(f"/api/sharing/agent/{a['id']}", headers=_auth(owner_tok)).json()
-    assert state["locked_groups"] == [{"group_id": theirs, "name": "lib-admin-only-grp"}]
+    assert {"group_id": theirs, "name": "lib-admin-only-grp"} in state["locked_groups"]
     # The owner's save must keep it, exactly as before.
     c.put(f"/api/sharing/agent/{a['id']}", json={"group_ids": [mine]}, headers=_auth(owner_tok))
     state = c.get(f"/api/sharing/agent/{a['id']}", headers=_auth(owner_tok)).json()
     assert theirs in state["group_ids"]
 
+
+
+def test_a_group_an_admin_added_stays_locked_even_when_the_owner_is_in_it(seeded_app):
+    """An admin sharing someone else's agent made a decision the owner did not.
+    The owner sees that group as locked and their save cannot remove it, even
+    when they are a member and could otherwise pick it."""
+    owner_tok = seeded_app["analyst_token"]
+    a = _create_agent(seeded_app, owner_tok, name="Admin Shared Bot")
+    team = _group_with_member("analyst1", "lib-admin-added-grp")
+    c = seeded_app["client"]
+    r = c.put(f"/api/sharing/agent/{a['id']}", json={"group_ids": [team]}, headers=_auth(seeded_app["admin_token"]))
+    assert r.status_code in (200, 202), r.text
+
+    owner = _auth(owner_tok)
+    state = c.get(f"/api/sharing/agent/{a['id']}", headers=owner).json()
+    assert state["locked_groups"] == [{"group_id": team, "name": "lib-admin-added-grp"}]
+    c.put(f"/api/sharing/agent/{a['id']}", json={"group_ids": []}, headers=owner)
+    state = c.get(f"/api/sharing/agent/{a['id']}", headers=owner).json()
+    assert team in state["group_ids"]
+
+    admin_state = c.get(f"/api/sharing/agent/{a['id']}", headers=_auth(seeded_app["admin_token"])).json()
+    assert admin_state["locked_groups"] == []
+
+
+def test_a_group_the_owner_added_stays_theirs_to_remove(seeded_app):
+    owner_tok = seeded_app["analyst_token"]
+    a = _create_agent(seeded_app, owner_tok, name="Own Shared Bot")
+    team = _group_with_member("analyst1", "lib-owner-added-grp")
+    c = seeded_app["client"]
+    owner = _auth(owner_tok)
+    r = c.put(f"/api/sharing/agent/{a['id']}", json={"group_ids": [team]}, headers=owner)
+    assert r.status_code in (200, 202), r.text
+    if team not in c.get(f"/api/sharing/agent/{a['id']}", headers=owner).json()["group_ids"]:
+        pytest.skip("this backend queues the share for approval")
+
+    assert c.get(f"/api/sharing/agent/{a['id']}", headers=owner).json()["locked_groups"] == []
+    c.put(f"/api/sharing/agent/{a['id']}", json={"group_ids": []}, headers=owner)
+    assert team not in c.get(f"/api/sharing/agent/{a['id']}", headers=owner).json()["group_ids"]
 
 def test_share_state_lists_locked_groups_for_every_type(seeded_app):
     tok = seeded_app["admin_token"]
@@ -691,7 +729,7 @@ def test_agent_shared_with_me_is_not_in_my_library(seeded_app):
     other = _auth(seeded_app["analyst_token"])
     listed = seeded_app["client"].get("/api/v1/agents", headers=other).json()["data"]
     assert any(x["id"] == a["id"] for x in listed)
-    assert "Borrowed Bot" not in seeded_app["client"].get("/library", headers=other).text
+    assert "Borrowed Bot" not in seeded_app["client"].get("/_legacy/library", headers=other).text
 
 
 def test_the_cross_tab_note_is_a_sibling_of_the_count_not_a_child(seeded_app):
@@ -705,7 +743,7 @@ def test_the_cross_tab_note_is_a_sibling_of_the_count_not_a_child(seeded_app):
     filter, and the failure is invisible server-side: the page ships correct
     HTML and loses the note only once the user interacts.
     """
-    text = seeded_app["client"].get("/library", headers=_auth(seeded_app["admin_token"])).text
+    text = seeded_app["client"].get("/_legacy/library", headers=_auth(seeded_app["admin_token"])).text
 
     count_at = text.index('id="lib-item-count"')
     note_at = text.index('id="lib-crosstab"')
@@ -776,7 +814,7 @@ def test_library_lists_granted_resources_of_every_kind(seeded_app):
     _grant(gid, "memory_domain", dom, requirement="required")
     _grant(gid, "recipe", rec)
 
-    text = seeded_app["client"].get("/library", headers=_auth(seeded_app["analyst_token"])).text
+    text = seeded_app["client"].get("/_legacy/library", headers=_auth(seeded_app["analyst_token"])).text
     assert "Sales Data" in text
     assert "Pricing Memory" in text
     assert "Churn Recipe" in text
@@ -815,7 +853,7 @@ def test_granted_rows_link_to_the_individual_item(seeded_app):
     _grant(gid, "data_package", pkg)
     _grant(gid, "memory_domain", dom, requirement="required")
 
-    text = seeded_app["client"].get("/library", headers=_auth(seeded_app["analyst_token"])).text
+    text = seeded_app["client"].get("/_legacy/library", headers=_auth(seeded_app["analyst_token"])).text
     assert "/catalog/p/lib-drill-data" in text
     assert "/memory/d/lib-drill-memory?source=library" in text
 
@@ -836,7 +874,7 @@ def test_granted_resources_are_not_reshareable_by_the_caller(seeded_app):
     )
     _grant(gid, "data_package", pkg)
 
-    text = seeded_app["client"].get("/library", headers=_auth(seeded_app["analyst_token"])).text
+    text = seeded_app["client"].get("/_legacy/library", headers=_auth(seeded_app["analyst_token"])).text
     assert "Locked Package" in text
     # The data-package row is not owner-shareable.
     assert 'data-share-type="data_package"' not in text
@@ -860,5 +898,5 @@ def test_library_excludes_resources_not_granted_to_me(seeded_app):
         color=None,
         created_by="admin",
     )
-    text = seeded_app["client"].get("/library", headers=_auth(seeded_app["analyst_token"])).text
+    text = seeded_app["client"].get("/_legacy/library", headers=_auth(seeded_app["analyst_token"])).text
     assert "Ungranted Package" not in text
