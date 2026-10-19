@@ -16,6 +16,7 @@ import {
   nextStep,
   proposalChange,
   SharedWithCell,
+  SIGNAL_LABELS,
   STATUS_LABELS,
   statusColor,
   WAITING_STATUSES,
@@ -198,7 +199,7 @@ function evidenceSection(proposal: Proposal): DetailSection {
   const summary = proposal.evidence_summary
   if (proposal.evidence_withheld && summary) {
     const signals = Object.entries(summary.signal_kinds)
-      .map(([kind, count]) => `${kind} ${count}`)
+      .map(([kind, count]) => `${label(SIGNAL_LABELS, kind)} ${count}`)
       .join(', ')
     return {
       id: 'evidence',

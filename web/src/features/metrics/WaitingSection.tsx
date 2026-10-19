@@ -1,6 +1,6 @@
 import { Button, FormGroup, Label, Textarea } from '@keboola/design'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import {
   ConfirmAction,
   ListRow,
@@ -31,12 +31,18 @@ export function WaitingSection({
   const queryClient = useQueryClient()
   const [resolving, setResolving] = useState<Report | null>(null)
   const [note, setNote] = useState('')
+  const open = useRef<string | null>(null)
+  const openReport = (report: Report | null) => {
+    open.current = report?.id ?? null
+    setResolving(report)
+    setNote('')
+  }
   const resolve = useMutation({
-    mutationFn: (report: Report) => client.resolveReport(report.id, note.trim() || null),
-    onSuccess: (_, report) => {
+    mutationFn: ({ report, text }: { report: Report; text: string | null }) =>
+      client.resolveReport(report.id, text),
+    onSuccess: (_, { report }) => {
       toast('Report resolved.', 'success')
-      setResolving(null)
-      setNote('')
+      if (open.current === report.id) openReport(null)
       const key = ['metrics', 'waiting', waiting.metric_id]
       queryClient.setQueryData<MetricWaiting | null>(key, (current) =>
         current
@@ -97,7 +103,7 @@ export function WaitingSection({
                       <Button
                         type="button"
                         variant="secondary"
-                        onClick={() => setResolving(item.report)}
+                        onClick={() => openReport(item.report)}
                       >
                         Resolve
                       </Button>
@@ -112,16 +118,15 @@ export function WaitingSection({
       <ConfirmAction
         open={resolving !== null}
         title="Resolve this report?"
-        body="The report closes with your name and note on it."
+        body="The report closes with your name on it, and your note if you add one."
         confirmLabel="Resolve"
         busyLabel="Resolving…"
         busy={resolve.isPending}
         tone="primary"
-        onCancel={() => {
-          setResolving(null)
-          setNote('')
-        }}
-        onConfirm={() => resolving && resolve.mutate(resolving)}
+        onCancel={() => openReport(null)}
+        onConfirm={() =>
+          resolving && resolve.mutate({ report: resolving, text: note.trim() || null })
+        }
       >
         <FormGroup>
           <Label htmlFor="metric-report-note">What did you do about it? (optional)</Label>

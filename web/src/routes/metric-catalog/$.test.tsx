@@ -253,10 +253,12 @@ describe('Metric detail', () => {
     mount()
 
     expect(await screen.findByRole('link', { name: /Refunds excluded/ })).toBeVisible()
-    const dialog = await screen.findByRole('dialog', { name: /Resolve this report/ })
-    const row = screen.getAllByRole('button', { name: 'Resolve' }).find((b) => !dialog.contains(b))
+    const row = screen
+      .getAllByRole('button', { name: 'Resolve' })
+      .find((b) => !b.closest('[role="dialog"]'))
     if (!row) throw new Error('no Resolve button on the report row')
     await userEvent.click(row)
+    const dialog = await screen.findByRole('dialog', { name: /Resolve this report/ })
     await userEvent.type(within(dialog).getByRole('textbox'), 'Fixed the filter')
     await userEvent.click(within(dialog).getByRole('button', { name: 'Resolve' }))
 
