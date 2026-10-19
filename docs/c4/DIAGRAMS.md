@@ -843,6 +843,7 @@ flowchart LR
   e_gwChatApi["Chat API<br/>[Component in role: gateway: FastAPI, WebSocket]"]
   e_gwChatChannels["Chat Channels<br/>[Component in role: gateway: FastAPI, Python]"]
   e_gwGrounding["Answer grounding and suggestions<br/>[Component in role: gateway: Python]"]
+  e_wkRuntime["Job runtime<br/>[Component in role: worker: Python]"]
   e_wkCrawler["SharePoint crawler<br/>[Component in role: worker: Python, Microsoft Graph]"]
   e_coordination["Coordination backend<br/>[Container in Agnes: Redis #124; in-process]"]
   e_appState[("App state<br/>[Container in Agnes: PostgreSQL #124; DuckDB]")]
@@ -874,6 +875,7 @@ flowchart LR
   e_apiAuthProviders -->|"Auth rate-limit buckets [Redis]"| e_coordination
   e_apiAuthProviders -->|"Mints the session JWT and signs connect state [in-process]"| e_apiPatResolver
   e_apiAuthProviders -->|"Records product events [in-process]"| e_apiProductEvents
+  e_apiAuthProviders -->|"An Entra sign-in with a missing or stale Membership Snapshot marks it due now…"| e_wkRuntime
   e_apiGroupSync -->|"Directory groups.list [HTTPS]"| e_googleWorkspace
   e_apiGroupSync -->|"transitiveMemberOf with the sign-in token or app-only client credentials…"| e_entra
   e_apiGroupSync -->|"Okta users and groups [HTTPS]"| e_oidcIdp
@@ -930,7 +932,7 @@ flowchart LR
   classDef datastore fill:#4a6fa5,stroke:#33507a,color:#ffffff
   classDef external fill:#1a5c33,stroke:#0f3a20,color:#ffffff
   classDef infra fill:#444444,stroke:#222222,color:#ffffff
-  class e_spaAdminData,e_spaAdminStore,e_apiConfig,e_apiMiddleware,e_apiAuthProviders,e_apiGroupSync,e_apiPatResolver,e_apiAccess,e_apiGrants,e_apiIdentityApi,e_apiRepositories,e_apiQuery,e_apiSqlGate,e_apiPolicies,e_apiSharepointAccess,e_apiAgentAuthority,e_apiMcp,e_apiArtifacts,e_apiArtifactsReader,e_apiArtifactsLiveData,e_apiContentSystems,e_apiLibraryModels,e_apiMarketplaceServer,e_apiSessionTelemetry,e_apiProductEvents,e_apiWeb,e_gwChatApi,e_gwChatChannels,e_gwGrounding,e_wkCrawler,e_cliAuth,e_cliSharedContracts,e_cliClients,e_cliAdminData component
+  class e_spaAdminData,e_spaAdminStore,e_apiConfig,e_apiMiddleware,e_apiAuthProviders,e_apiGroupSync,e_apiPatResolver,e_apiAccess,e_apiGrants,e_apiIdentityApi,e_apiRepositories,e_apiQuery,e_apiSqlGate,e_apiPolicies,e_apiSharepointAccess,e_apiAgentAuthority,e_apiMcp,e_apiArtifacts,e_apiArtifactsReader,e_apiArtifactsLiveData,e_apiContentSystems,e_apiLibraryModels,e_apiMarketplaceServer,e_apiSessionTelemetry,e_apiProductEvents,e_apiWeb,e_gwChatApi,e_gwChatChannels,e_gwGrounding,e_wkRuntime,e_wkCrawler,e_cliAuth,e_cliSharedContracts,e_cliClients,e_cliAdminData component
   class e_appState datastore
   class e_keboola,e_entra,e_googleWorkspace,e_oidcIdp,e_smtpRelay external
   class e_coordination infra
@@ -1988,10 +1990,11 @@ flowchart LR
   e_apiVaultSecrets -->|"Publishes slack-secrets-changed [Redis]"| e_coordination
   e_apiOnboarding -->|"Initial workspace template and CLAUDE.md rendering [in-process]"| e_apiWorkspaceTemplates
   e_apiOnboarding -->|"Notification inbox [in-process]"| e_apiNotify
-  e_apiOnboarding -->|"CLI login state [Redis]"| e_coordination
+  e_apiOnboarding -->|"CLI login state; the once-a-minute Refresh my access lease [Redis]"| e_coordination
   e_apiOnboarding -->|"Initial workspace settings in the overlay [File]"| e_stateDisk
   e_apiOnboarding -->|"Onboarding state, prompts, notifications and setup tokens [SQL]"| e_appState
   e_apiOnboarding -->|"Phone-number enrolment call and verification [in-process]"| e_apiVoice
+  e_apiOnboarding -->|"Refresh my access marks the caller's Membership Snapshot due now and queues…"| e_wkRuntime
   e_apiUsage -->|"OTLP ingest and session search [in-process]"| e_apiSessionTelemetry
   e_apiUsage -->|"Telemetry ask and facet-model resolution [in-process]"| e_wkLlmClient
   e_apiUsage -->|"Queues session-facets and session-topics-fit [job queue]"| e_wkSessionAnalysis
@@ -2055,7 +2058,7 @@ flowchart LR
   e_wkSessionAnalysis -->|"Conversation export records, client-session projection and usage events…"| e_apiSessionTelemetry
   e_wkSessionAnalysis -->|"Mirrors the issue reports it files for recurring tool failures [in-process]"| e_apiNotify
   e_wkArtifactsJobs -->|"Notifies the author of a review verdict [in-process]"| e_apiNotify
-  e_cliAuth -->|"Loopback login: /cli/auth/start and /cli/auth/exchange; /api/me [HTTPS]"| e_apiOnboarding
+  e_cliAuth -->|"Loopback login: /cli/auth/start and /cli/auth/exchange; /api/me; refresh my…"| e_apiOnboarding
   e_cliKnowledge -->|"Documentation and the connector manifest [HTTPS]"| e_apiOnboarding
   e_cliConverge -->|"Server-rendered CLAUDE.md, the initial workspace template, connector params…"| e_apiOnboarding
   e_cliClients -->|"Probes the OTLP ingest endpoint [HTTPS]"| e_apiUsage
@@ -2581,6 +2584,7 @@ flowchart LR
   e_apiAppFactory["App factory and process roles<br/>[Component in role: api: Python, FastAPI]"]
   e_apiConfig["Runtime configuration, switches and secrets<br/>[Component in role: api: Python]"]
   e_apiTelemetry["Metrics, logging and debug panels<br/>[Component in role: api: Python, Prometheus]"]
+  e_apiAuthProviders["Sign-in providers<br/>[Component in role: api: Python, OIDC]"]
   e_apiManifest["Distribution and sync API<br/>[Component in role: api: FastAPI]"]
   e_apiJiraConnector["Jira connector<br/>[Component in role: api: Python]"]
   e_apiCollectionsApi["Collections and fact graph API<br/>[Component in role: api: FastAPI]"]
@@ -2591,6 +2595,7 @@ flowchart LR
   e_apiArtifactsSharing["Artifacts sharing<br/>[Component in role: api: Python]"]
   e_apiArtifactsLiveData["Artifacts live data<br/>[Component in role: api: Python, DuckDB]"]
   e_apiInstanceAdmin["Instance admin and operations<br/>[Component in role: api: FastAPI]"]
+  e_apiOnboarding["Onboarding and self-service API<br/>[Component in role: api: FastAPI]"]
   e_apiLlmObservability["LLM observability and cost<br/>[Component in role: api: Python]"]
   e_apiPushDevices["Push devices and notification queue<br/>[Component in role: api: FastAPI]"]
   e_apiNotify["Notifications and operator mirrors<br/>[Component in role: api: Python]"]
@@ -2630,6 +2635,7 @@ flowchart LR
     end
   end
   e_apiAppFactory -->|"Starts the worker loop when the worker role is enabled [in-process]"| e_wkRuntime
+  e_apiAuthProviders -->|"An Entra sign-in with a missing or stale Membership Snapshot marks it due now…"| e_wkRuntime
   e_apiManifest -->|"Queues data-refresh [job queue]"| e_wkRuntime
   e_apiJiraConnector -->|"Queues a deduplicated jira-refresh [job queue]"| e_wkRuntime
   e_apiCollectionsApi -->|"Queues collections-purge, corpus-extraction, facts and, for a walked drive…"| e_wkRuntime
@@ -2638,6 +2644,7 @@ flowchart LR
   e_apiArtifactsSharing -->|"Sends grant and access-request notices to linked Telegram or Slack; delivers a…"| e_wkDeliveries
   e_apiArtifactsLiveData -->|"Queues artifacts-refresh [job queue]"| e_wkRuntime
   e_apiInstanceAdmin -->|"Queues analytics-rebuild, knowledge-packaging and other registered kinds [job…"| e_wkRuntime
+  e_apiOnboarding -->|"Refresh my access marks the caller's Membership Snapshot due now and queues…"| e_wkRuntime
   e_apiPushDevices -->|"Queues a push-deliver job per device [job queue]"| e_wkPush
   e_apiWalletApi -->|"Queues wallet-catalog-sync on demand [job queue]"| e_wkProductJobs
   e_apiVoice -->|"Queues the post-call summary and the sweep [job queue]"| e_wkProductJobs
@@ -2715,7 +2722,7 @@ flowchart LR
   classDef datastore fill:#4a6fa5,stroke:#33507a,color:#ffffff
   classDef external fill:#1a5c33,stroke:#0f3a20,color:#ffffff
   classDef infra fill:#444444,stroke:#222222,color:#ffffff
-  class e_apiAppFactory,e_apiConfig,e_apiTelemetry,e_apiManifest,e_apiJiraConnector,e_apiCollectionsApi,e_apiCollectionsIngest,e_apiSharepointAccess,e_apiStandingInstructions,e_apiArtifactsService,e_apiArtifactsSharing,e_apiArtifactsLiveData,e_apiInstanceAdmin,e_apiLlmObservability,e_apiPushDevices,e_apiNotify,e_apiWalletApi,e_apiWalletPayments,e_apiWalletAccess,e_apiVoice,e_gwAgentSessions,e_gwChatManager,e_gwAgentRuns,e_wkRuntime,e_wkProductJobs,e_wkPersonalAgent,e_wkDeliveries,e_wkPush,e_wkProductEventsJobs,e_wkOrchestrator,e_wkMirror,e_wkCrawler,e_wkSpPermissions,e_wkSpFreshness,e_wkFacts,e_wkLlmClient,e_wkMemoryCapture,e_wkMemoryChecks,e_wkSessionAnalysis,e_wkSessionCollector,e_wkKnowledgePackaging,e_wkMarketplaceSync,e_wkArtifactsJobs component
+  class e_apiAppFactory,e_apiConfig,e_apiTelemetry,e_apiAuthProviders,e_apiManifest,e_apiJiraConnector,e_apiCollectionsApi,e_apiCollectionsIngest,e_apiSharepointAccess,e_apiStandingInstructions,e_apiArtifactsService,e_apiArtifactsSharing,e_apiArtifactsLiveData,e_apiInstanceAdmin,e_apiOnboarding,e_apiLlmObservability,e_apiPushDevices,e_apiNotify,e_apiWalletApi,e_apiWalletPayments,e_apiWalletAccess,e_apiVoice,e_gwAgentSessions,e_gwChatManager,e_gwAgentRuns,e_wkRuntime,e_wkProductJobs,e_wkPersonalAgent,e_wkDeliveries,e_wkPush,e_wkProductEventsJobs,e_wkOrchestrator,e_wkMirror,e_wkCrawler,e_wkSpPermissions,e_wkSpFreshness,e_wkFacts,e_wkLlmClient,e_wkMemoryCapture,e_wkMemoryChecks,e_wkSessionAnalysis,e_wkSessionCollector,e_wkKnowledgePackaging,e_wkMarketplaceSync,e_wkArtifactsJobs component
   class e_appState datastore
   class e_anthropic,e_vertex,e_slack,e_telegram,e_apns,e_smtpRelay,e_webhookReceivers,e_usageReceiver,e_evmChain,e_x402Network external
   class e_coordination infra
@@ -3132,7 +3139,7 @@ flowchart LR
   e_gwAgentSessions -->|"Transcript-part caps [in-process]"| e_cliSharedContracts
   e_cliCore -->|"Every server call: JSON REST with a bearer PAT [HTTPS]"| e_caddy
   e_cliCore -->|"Matches the 401 detail literals [in-process]"| e_cliSharedContracts
-  e_cliAuth -->|"Loopback login: /cli/auth/start and /cli/auth/exchange; /api/me [HTTPS]"| e_apiOnboarding
+  e_cliAuth -->|"Loopback login: /cli/auth/start and /cli/auth/exchange; /api/me; refresh my…"| e_apiOnboarding
   e_cliAuth -->|"Personal access tokens under /auth/tokens [HTTPS]"| e_apiIdentityApi
   e_cliAuth -->|"Password login and group refresh [HTTPS]"| e_apiAuthProviders
   e_cliConverge -->|"Client ids and the launcher word [in-process]"| e_cliSharedContracts

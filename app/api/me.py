@@ -549,6 +549,61 @@ async def get_external_identity(user: dict = Depends(get_current_user)):
     }
 
 
+class SharePointAccessRefreshJob(BaseModel):
+    connection_id: str
+    job_id: str | None
+    deduped: bool
+
+
+class SharePointAccessRefreshStarted(BaseModel):
+    jobs: list[SharePointAccessRefreshJob]
+
+
+@router.post("/sharepoint-access/membership-refresh", status_code=202, response_model=SharePointAccessRefreshStarted)
+def refresh_my_sharepoint_access(user: dict = Depends(get_current_user)):
+    """Refresh the calling user's SharePoint membership snapshot now, so a group change in Microsoft Entra ID
+    reaches the documents they can read in seconds. Once a minute per person: `429` with
+    `retry_after_seconds` otherwise. `409 feature_disabled` when SharePoint is off,
+    `409 document_read_model_off` when SharePoint documents are not filtered per person,
+    `409 no_linked_entra_identity` without a linked Entra identity, and
+    `409 no_sharepoint_connection_for_tenant` when no SharePoint connection reads that tenant."""
+    from app.api.admin_sharepoint import _require_sharepoint_enabled
+    from app.chat.session_principal_guard import deny_principal
+    from src.audit_helpers import log_safe
+    from src.sharepoint_access import read_model
+    from src.sharepoint_access.membership_refresh import (
+        NoLinkedEntraIdentity,
+        NoSharePointConnection,
+        SelfRefreshTooSoon,
+        claim_self_refresh,
+        refresh_user_now,
+    )
+
+    deny_principal(user)
+    _require_sharepoint_enabled()
+    if read_model.current() != "document":
+        raise HTTPException(status_code=409, detail={"error": "document_read_model_off"})
+    try:
+        connections, jobs = refresh_user_now(user["id"], claim=lambda: claim_self_refresh(user["id"]))
+    except SelfRefreshTooSoon as exc:
+        raise HTTPException(
+            status_code=429,
+            detail={"error": "rate_limited", "retry_after_seconds": exc.retry_after_seconds},
+            headers={"Retry-After": str(exc.retry_after_seconds)},
+        ) from None
+    except NoLinkedEntraIdentity:
+        raise HTTPException(status_code=409, detail={"error": "no_linked_entra_identity"}) from None
+    except NoSharePointConnection:
+        raise HTTPException(status_code=409, detail={"error": "no_sharepoint_connection_for_tenant"}) from None
+    log_safe(
+        user_id=user["id"],
+        action="sharepoint.membership_refresh_self",
+        resource=f"user:{user['id']}",
+        params={"connections": connections},
+    )
+    return {"jobs": jobs}
+
+
 class MyConnectionSource(BaseModel):
     id: str
     name: str
@@ -562,6 +617,21 @@ class MyConnectionSource(BaseModel):
     can_act: bool
     updated_at: str | None = None
     expires_at: str | None = None
+    display_name: str = ""
+    summary: str = ""
+    category: str = "Other"
+    catalog_slug: str | None = None
+    has_icon: bool = False
+    can_do: list[str] = Field(default_factory=list)
+    cannot_do: str = ""
+    example_question: str = ""
+    access_level: Literal["view", "change"] | None = None
+    attention: Literal["sign_in_again", "setup_incomplete", "no_longer_available"] | None = None
+    family: str | None = None
+    family_label: str | None = None
+    user_count: int | None = None
+    popular: bool = False
+    offered: bool = True
 
 
 class MyConnectBanner(BaseModel):
@@ -581,6 +651,11 @@ class MySourceCredential(BaseModel):
     required: bool
     display_key: str | None = None
     updated_at: str | None = None
+    display_name: str = ""
+    summary: str = ""
+    category: str = "Data"
+    user_count: int | None = None
+    popular: bool = False
 
 
 class MyConnectionsResponse(BaseModel):
@@ -606,11 +681,13 @@ async def get_my_connections(
     data-source accounts (BigQuery) with their connection state."""
     from app.api.source_credentials import apply_source_banner, connection_cards
     from app.auth.access import is_user_admin
+    from app.services.connection_popularity import instance_popularity
     from app.services.per_user_connections import connect_banner, connection_statuses
 
     caller_is_admin = is_user_admin(user["id"], conn)
-    sources = connection_statuses(user, is_admin=caller_is_admin)
-    source_cards = connection_cards(user)
+    popularity = instance_popularity()
+    sources = connection_statuses(user, is_admin=caller_is_admin, popularity=popularity)
+    source_cards = connection_cards(user, popularity=popularity)
     banner = connect_banner(
         user,
         sources,
@@ -683,6 +760,7 @@ class ProfileResponse(BaseModel):
     telegram: ProfileTelegram
     external_identity: ProfileExternalIdentity | None = None
     google_group_prefix: str | None = None
+    sharepoint_access_refresh: bool = False
     debug_auth_enabled: bool
     session_claims: ProfileSessionClaims | None = None
     token_fingerprint: str | None = None
@@ -763,6 +841,7 @@ def get_profile(
     from app.auth.access import is_user_admin
     from app.auth.elevation import elevation_paused
     from src.repositories import user_group_members_repo
+    from src.sharepoint_access.membership_refresh import self_refresh_available
 
     memberships = []
     for m in user_group_members_repo().list_groups_with_meta_for_user(user["id"]):
@@ -801,6 +880,7 @@ def get_profile(
         ),
         external_identity=_profile_external_identity(user["id"]),
         google_group_prefix=os.environ.get("AGNES_GOOGLE_GROUP_PREFIX", "").strip() or None,
+        sharepoint_access_refresh=self_refresh_available(user["id"]),
         debug_auth_enabled=is_debug_auth_enabled(),
         session_claims=ProfileSessionClaims.model_validate(claims) if claims else None,
         token_fingerprint=_token_fingerprint(raw_token),

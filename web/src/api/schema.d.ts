@@ -22273,6 +22273,31 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/me/sharepoint-access/membership-refresh": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Refresh My Sharepoint Access
+         * @description Refresh the calling user's SharePoint membership snapshot now, so a group change in Microsoft Entra ID
+         *     reaches the documents they can read in seconds. Once a minute per person: `429` with
+         *     `retry_after_seconds` otherwise. `409 feature_disabled` when SharePoint is off,
+         *     `409 document_read_model_off` when SharePoint documents are not filtered per person,
+         *     `409 no_linked_entra_identity` without a linked Entra identity, and
+         *     `409 no_sharepoint_connection_for_tenant` when no SharePoint connection reads that tenant.
+         */
+        post: operations["refresh_my_sharepoint_access_api_me_sharepoint_access_membership_refresh_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/me/stats/queries": {
         parameters: {
             query?: never;
@@ -51580,6 +51605,10 @@ export interface components {
         };
         /** MyConnectionSource */
         MyConnectionSource: {
+            /** Access Level */
+            access_level?: ("view" | "change") | null;
+            /** Attention */
+            attention?: ("sign_in_again" | "setup_incomplete" | "no_longer_available") | null;
             /**
              * Auth Kind
              * @enum {string}
@@ -51587,13 +51616,46 @@ export interface components {
             auth_kind: "oauth" | "secret";
             /** Can Act */
             can_act: boolean;
+            /** Can Do */
+            can_do?: string[];
+            /**
+             * Cannot Do
+             * @default
+             */
+            cannot_do: string;
+            /** Catalog Slug */
+            catalog_slug?: string | null;
+            /**
+             * Category
+             * @default Other
+             */
+            category: string;
             /**
              * Connect Hint
              * @default
              */
             connect_hint: string;
+            /**
+             * Display Name
+             * @default
+             */
+            display_name: string;
+            /**
+             * Example Question
+             * @default
+             */
+            example_question: string;
             /** Expires At */
             expires_at?: string | null;
+            /** Family */
+            family?: string | null;
+            /** Family Label */
+            family_label?: string | null;
+            /**
+             * Has Icon
+             * @default false
+             */
+            has_icon: boolean;
             /** Has Secret */
             has_secret: boolean;
             /** Has Tools */
@@ -51602,14 +51664,31 @@ export interface components {
             id: string;
             /** Name */
             name: string;
+            /**
+             * Offered
+             * @default true
+             */
+            offered: boolean;
+            /**
+             * Popular
+             * @default false
+             */
+            popular: boolean;
             /** Source Has Tools */
             source_has_tools: boolean;
             /** Stored */
             stored: boolean;
+            /**
+             * Summary
+             * @default
+             */
+            summary: string;
             /** Transport */
             transport?: string | null;
             /** Updated At */
             updated_at?: string | null;
+            /** User Count */
+            user_count?: number | null;
         };
         /** MyConnectionsResponse */
         MyConnectionsResponse: {
@@ -51654,22 +51733,44 @@ export interface components {
         };
         /** MySourceCredential */
         MySourceCredential: {
+            /**
+             * Category
+             * @default Data
+             */
+            category: string;
             /** Connected */
             connected: boolean;
             /** Connection */
             connection: string;
             /** Display Key */
             display_key?: string | null;
+            /**
+             * Display Name
+             * @default
+             */
+            display_name: string;
             /** Label */
             label: string;
+            /**
+             * Popular
+             * @default false
+             */
+            popular: boolean;
             /** Required */
             required: boolean;
             /** Status */
             status: string;
             /** Stored */
             stored: boolean;
+            /**
+             * Summary
+             * @default
+             */
+            summary: string;
             /** Updated At */
             updated_at?: string | null;
+            /** User Count */
+            user_count?: number | null;
         };
         /** MyStackResponse */
         MyStackResponse: {
@@ -53976,6 +54077,11 @@ export interface components {
             /** Preferred Language */
             preferred_language?: string | null;
             session_claims?: components["schemas"]["ProfileSessionClaims"] | null;
+            /**
+             * Sharepoint Access Refresh
+             * @default false
+             */
+            sharepoint_access_refresh: boolean;
             telegram: components["schemas"]["ProfileTelegram"];
             /** Token Fingerprint */
             token_fingerprint?: string | null;
@@ -58297,6 +58403,20 @@ export interface components {
             expires_at: string;
             /** Id */
             id: string;
+        };
+        /** SharePointAccessRefreshJob */
+        SharePointAccessRefreshJob: {
+            /** Connection Id */
+            connection_id: string;
+            /** Deduped */
+            deduped: boolean;
+            /** Job Id */
+            job_id: string | null;
+        };
+        /** SharePointAccessRefreshStarted */
+        SharePointAccessRefreshStarted: {
+            /** Jobs */
+            jobs: components["schemas"]["SharePointAccessRefreshJob"][];
         };
         /** SharePreview */
         SharePreview: {
@@ -107547,6 +107667,51 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SetupCodeResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    refresh_my_sharepoint_access_api_me_sharepoint_access_membership_refresh_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SharePointAccessRefreshStarted"];
                 };
             };
             /** @description Not authenticated */

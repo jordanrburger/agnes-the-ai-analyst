@@ -1,7 +1,6 @@
 import { Button } from '@keboola/design'
 import { useState } from 'react'
-import { ConfirmAction, SignInStatus } from '../../patterns'
-import { SectionCard } from '../../patterns/SectionCard'
+import { ConfirmAction } from '../../patterns'
 import type { MyConnectionsApi, SourceCredential } from './api'
 
 type Status = { text: string; error?: boolean }
@@ -10,15 +9,7 @@ export function sourceConnectHref(connection: string): string {
   return `/api/source-credentials/${encodeURIComponent(connection)}/connect`
 }
 
-function Pill({ credential }: { credential: SourceCredential }) {
-  return (
-    <SignInStatus
-      state={credential.connected ? 'connected' : credential.stored ? 'expired' : 'needed'}
-    />
-  )
-}
-
-export function SourceCredentialCard({
+export function SourceCredentialSignIn({
   credential,
   brand,
   client,
@@ -54,13 +45,12 @@ export function SourceCredentialCard({
   }
 
   return (
-    <SectionCard
-      id={`source-cred-${credential.connection}`}
-      title={credential.label}
-      badges={<Pill credential={credential} />}
-      meta={`Sign in with your own Google account — ${brand} reads BigQuery as you, with your own permissions`}
-    >
+    <div id={`source-cred-${credential.connection}`}>
       <div className="tw:flex tw:flex-col tw:gap-2">
+        <p className="tw:text-sm tw:text-muted-foreground">
+          You will sign in with your own Google account. {brand} reads BigQuery as you, with your
+          own permissions.
+        </p>
         {credential.required && !credential.connected && (
           <p className="tw:text-sm tw:text-muted-foreground">
             BigQuery queries are refused until you connect: each person reads only the data their
@@ -111,6 +101,6 @@ export function SourceCredentialCard({
           onConfirm={() => void disconnect()}
         />
       )}
-    </SectionCard>
+    </div>
   )
 }

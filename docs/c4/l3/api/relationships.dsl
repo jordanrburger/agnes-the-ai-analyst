@@ -42,6 +42,7 @@ apiAuthProviders -> appState "Users and Everyone membership, OAuth clients, logi
 apiAuthProviders -> coordination "Auth rate-limit buckets" "Redis"
 apiAuthProviders -> apiPatResolver "Mints the session JWT and signs connect state" "in-process"
 apiAuthProviders -> apiProductEvents "Records product events" "in-process"
+apiAuthProviders -> wkRuntime "An Entra sign-in with a missing or stale Membership Snapshot marks it due now and queues the users part" "job queue"
 
 apiGroupSync -> googleWorkspace "Directory groups.list" "HTTPS"
 apiGroupSync -> entra "transitiveMemberOf with the sign-in token or app-only client credentials" "Microsoft Graph"
@@ -412,10 +413,11 @@ apiVaultSecrets -> coordination "Publishes slack-secrets-changed" "Redis"
 
 apiOnboarding -> apiWorkspaceTemplates "Initial workspace template and CLAUDE.md rendering" "in-process"
 apiOnboarding -> apiNotify "Notification inbox" "in-process"
-apiOnboarding -> coordination "CLI login state" "Redis"
+apiOnboarding -> coordination "CLI login state; the once-a-minute Refresh my access lease" "Redis"
 apiOnboarding -> stateDisk "Initial workspace settings in the overlay" "File"
 apiOnboarding -> appState "Onboarding state, prompts, notifications and setup tokens" "SQL"
 apiOnboarding -> apiVoice "Phone-number enrolment call and verification" "in-process"
+apiOnboarding -> wkRuntime "Refresh my access marks the caller's Membership Snapshot due now and queues the users part" "job queue"
 
 apiUsage -> apiSessionTelemetry "OTLP ingest and session search" "in-process"
 apiUsage -> wkLlmClient "Telemetry ask and facet-model resolution" "in-process"

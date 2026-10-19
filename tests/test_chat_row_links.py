@@ -153,6 +153,7 @@ def _chat_renderer(setup: str, body: str) -> dict:
     pin_svg = _slice(src, "const PIN_SVG =", '"</svg>";\n')
     make = _slice(src, "function _makeSidebarItem(s) {")
     mark_active = _slice(src, "function markActiveSidebar(chatId) {")
+    host_rail = _slice(src, "function _hostRail() {")
     rows = _slice(src, "function _sidebarRows() {")
     rename = _slice(src, "function applySessionRename(frame) {")
     return _run(
@@ -172,6 +173,7 @@ def _chat_renderer(setup: str, body: str) -> dict:
         {_modules()}
         {pin_svg}
         {make}
+        {host_rail}
         {mark_active}
         {rows}
         {rename}
