@@ -118,11 +118,13 @@ export function accessSections({
   api,
   brand,
   access,
+  connections,
 }: {
   profile: Profile
   api: MeProfileApi
   brand: string
   access: AccessQuery
+  connections: ReadonlySet<string>
 }): DetailSection[] {
   const sections: DetailSection[] = []
   if (profile.is_admin)
@@ -150,7 +152,7 @@ export function accessSections({
       body: (
         <div>
           <p>What those groups give you, and which group brings each one.</p>
-          <AccessBody query={access} />
+          <AccessBody query={access} connections={connections} />
         </div>
       ),
     },

@@ -18,7 +18,6 @@ import logging
 import os
 from datetime import datetime
 from typing import Any
-from urllib.parse import quote
 
 import duckdb
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query
@@ -29,13 +28,13 @@ from app.auth.access import is_user_admin, require_admin
 from app.auth.dependencies import _get_db, get_current_user
 from app.auth.read_scope import get_read_scope
 from app.resource_types import ResourceType, list_resource_types
+from app.services.user_shares import shares_owned_by
 from app.services.library_sharing import (
     approve_pending_for_grant,
     record_agent_share_added,
     record_agent_share_removed,
     release_store_review,
 )
-from app.services.user_shares import shares_owned_by
 from connectors.sharepoint import site_group_map
 from src.audit_helpers import log_safe
 from src.grant_scopes import (
@@ -2153,20 +2152,12 @@ def _resource_display_index(types_needed: set, scope: ReadScope | None = None) -
                 rid = item.get("resource_id")
                 if not rid:
                     continue
+                slug = item.get("slug")
                 index[(raw, str(rid))] = {
                     "name": item.get("name") or str(rid),
-                    "href": _resource_href(raw, str(rid), item),
+                    "href": f"/catalog/p/{slug}" if raw == "data_package" and slug else None,
                 }
     return index
-
-
-def _resource_href(resource_type: str, resource_id: str, item: dict) -> str | None:
-    slug = item.get("slug")
-    if resource_type == "data_package" and slug:
-        return f"/catalog/p/{slug}"
-    if resource_type == "mcp_source" and item.get("scope") == "per_user" and item.get("enabled", True):
-        return f"/settings/connections?source={quote(resource_id)}"
-    return None
 
 
 class TablePolicyDiagnosis(BaseModel):

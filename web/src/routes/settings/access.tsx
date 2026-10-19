@@ -1,8 +1,9 @@
 import { useQuery } from '@tanstack/react-query'
 import { createFileRoute } from '@tanstack/react-router'
-import { useEffect } from 'react'
+import { useEffect, useMemo } from 'react'
 import { ApiError } from '../../api/errors'
 import { meProfileApi, profileKeys } from '../../features/me-profile/api'
+import { myConnectionsApi } from '../../features/my-connections/api'
 import { accessSections } from '../../features/me-profile/sections'
 import { settingsNav, SettingsPending } from '../../features/settings/nav'
 import { DetailPage } from '../../patterns'
@@ -18,6 +19,14 @@ function SettingsAccessRoute() {
   const brand = bootstrap.instance.brand_short || bootstrap.instance.brand
   const query = useQuery({ queryKey: profileKeys.profile, queryFn: api.profile })
   const access = useQuery({ queryKey: profileKeys.access, queryFn: api.effectiveAccess })
+  const mine = useQuery({
+    queryKey: ['my-connections', {}],
+    queryFn: () => myConnectionsApi(client).list({}),
+  })
+  const connections = useMemo(
+    () => new Set((mine.data?.sources ?? []).map((source) => source.id)),
+    [mine.data],
+  )
 
   useEffect(() => {
     document.title = `Access — ${bootstrap.instance.name}`
@@ -36,7 +45,7 @@ function SettingsAccessRoute() {
         title: 'Access',
         subtitle: `What you can reach in ${brand}, and why.`,
       })}
-      sections={(profile) => accessSections({ profile, api, brand, access })}
+      sections={(profile) => accessSections({ profile, api, brand, access, connections })}
     />
   )
 }

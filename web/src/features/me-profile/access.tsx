@@ -69,8 +69,12 @@ const KIND_PAGE: Record<string, (id: string) => string> = {
   data_app: (id) => `/apps/detail/${encodeURIComponent(id)}`,
 }
 
-function itemHref(item: AccessItem): string | null {
+function itemHref(item: AccessItem, connections: ReadonlySet<string>): string | null {
   if (item.unresolved) return null
+  if (item.resource_type === 'mcp_source')
+    return connections.has(item.resource_id)
+      ? `/settings/connections?source=${encodeURIComponent(item.resource_id)}`
+      : null
   return item.href ?? KIND_PAGE[item.resource_type]?.(item.resource_id) ?? null
 }
 
@@ -137,13 +141,13 @@ const groupFacet: Facet<AccessItem> = {
   multi: true,
 }
 
-const accessColumns: Column<AccessItem>[] = [
+const accessColumns = (connections: ReadonlySet<string>): Column<AccessItem>[] => [
   {
     id: 'name',
     header: 'Resource',
     cell: (item) => {
       const name = item.name || item.resource_id
-      const href = itemHref(item)
+      const href = itemHref(item, connections)
       return (
         <span>
           {href ? <AppLink href={href}>{name}</AppLink> : name}
@@ -169,7 +173,9 @@ const accessColumns: Column<AccessItem>[] = [
 
 export function AccessBody({
   query,
+  connections,
 }: {
+  connections: ReadonlySet<string>
   query: { data: EffectiveAccess | undefined; isPending: boolean; isError: boolean; error: unknown }
 }) {
   const [term, setTerm] = useState('')
@@ -218,7 +224,7 @@ export function AccessBody({
       }
       nothingFound="No resources match this search."
       body={{
-        columns: accessColumns,
+        columns: accessColumns(connections),
         groups: kindGroups,
         rowKey: (item) => `${item.resource_type}:${item.resource_id}`,
         messages: { loading: 'Loading your access…', empty: '' },
