@@ -325,7 +325,10 @@ def pending_change(root: Path, pending: list[str], reviewed: dict) -> tuple[int,
     total = 0
     new_files = []
     for rel in pending:
-        known = rel in reviewed and cached_ref_alive(reviewed.get(rel))
+        if rel in reviewed and not cached_ref_alive(reviewed.get(rel)):
+            new_files.append(rel)
+            continue
+        known = rel in reviewed
         before = reviewed.get(rel) if known else blob_at(root, base, rel)
         current = blob_of_file(root, rel)
         if before is None and current is not None and not known:

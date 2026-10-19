@@ -108,7 +108,7 @@ def test_a_session_is_held_once_per_real_change_and_released_only_by_a_review(tm
     assert gate.handle("stop", {"session_id": "other", "cwd": str(repo)}) is None
 
 
-def test_a_changed_line_counts_whatever_it_starts_with_and_a_lost_baseline_falls_back(tmp_path, monkeypatch):
+def test_a_changed_line_counts_whatever_it_starts_with_and_a_lost_baseline_needs_review(tmp_path, monkeypatch):
     monkeypatch.setattr(gate, "BLOB_DIR", tmp_path / "blobs")
     (tmp_path / "old.tsx").write_text("a\n--b\n")
     (tmp_path / "new.tsx").write_text("a\n" + "".join(f"++x{i}\n" for i in range(20)))
@@ -118,3 +118,5 @@ def test_a_changed_line_counts_whatever_it_starts_with_and_a_lost_baseline_falls
     assert gate.cached_ref_alive(old)
     (gate.BLOB_DIR / old.removeprefix(gate.CACHED)).unlink()
     assert not gate.cached_ref_alive(old)
+    _, needs_review = gate.pending_change(tmp_path, ["new.tsx"], {"new.tsx": old})
+    assert needs_review == ["new.tsx"]
