@@ -24,7 +24,9 @@ function AnswerText({
   if (!answer) return null
   return (
     <>
-      <p>{right ? 'An answer graded right:' : 'An answer graded wrong:'}</p>
+      {right == null ? null : (
+        <p>{right ? 'An answer graded right:' : 'An answer graded wrong:'}</p>
+      )}
       <ReadMore>
         <ProseBlock source={answer} />
       </ReadMore>
