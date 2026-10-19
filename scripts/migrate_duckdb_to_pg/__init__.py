@@ -74,6 +74,7 @@ MigrationTask = GenericCopyTask
 _PK_COLUMNS: dict[str, list[str]] = {
     "admin_queue_notification_state": ["queue_key"],
     "personal_agents": ["user_id"],
+    "agent_notify_outbox": ["key"],
     "agent_thread_post_receipts": ["producer_key"],
     "user_memory_settings": ["user_id"],
     "chat_channel_members": ["channel_id", "user_id"],
