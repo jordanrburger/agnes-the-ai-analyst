@@ -10,8 +10,6 @@ order the work happens — the shape decided by the admin redesign
     People                       accounts · groups · tokens
     Data                         sources · tables · packages · semantics
     Access                       who can use what · simulate a person
-    Improvement                  review what the memory loop proposes (only
-                                 with corporate memory on)
     ── maintain ──
     Library                      what analysts can find: curation, moderation,
                                  and the sources it arrives from (marketplaces,
@@ -20,8 +18,7 @@ order the work happens — the shape decided by the admin redesign
     Activity                     what's happening: audit, telemetry, adoption
 
 Three intent sections under MANAGE (get people in, get data in, get the data
-to the people) plus Improvement, the review queue worked daily, and three
-maintenance sections under MAINTAIN. Overview sits above
+to the people), three maintenance sections under MAINTAIN. Overview sits above
 both labels — it is a peer of the whole column, not a member of either half.
 
 ── TWO TIERS, NOT ONE LONG LIST ──────────────────────────────────────────
@@ -63,7 +60,6 @@ Each section:
             it would silently reset every browser's stored preference.
     label — sidebar row text (destination) or section heading (group).
     icon  — name passed to `macros/_icon.html`'s `icon()` macro.
-    when  — optional context flag; a falsey flag drops the whole section.
     href  — DESTINATION ONLY: where the sidebar row goes. Must equal the
             first tab's href, so clicking the row and clicking its first tab
             land in the same place.
@@ -300,8 +296,6 @@ ADMIN_NAV_SECTIONS: list[dict] = [
         "match": ["/admin/access", "/admin/grants", "/admin/groups"],
     },
     {
-        # DESTINATION in the MANAGE half: the review queue is daily work, not
-        # upkeep. A section-level `when` hides it whole when memory is off.
         "key": "improvement",
         "label": "Improvement",
         "icon": "memory",
