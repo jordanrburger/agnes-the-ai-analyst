@@ -1,7 +1,7 @@
 """rolling notification counts: the last count a per-person rolling Inbox item announced
 
-Revision ID: 0360_rolling_notification_counts
-Revises: 0359_agent_contacts_questions
+Revision ID: 0361_rolling_notification_counts
+Revises: 0360_product_events
 Create Date: 2026-10-18
 """
 
@@ -12,8 +12,8 @@ from collections.abc import Sequence
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = "0360_rolling_notification_counts"
-down_revision: str | Sequence[str] | None = "0359_agent_contacts_questions"
+revision: str = "0361_rolling_notification_counts"
+down_revision: str | Sequence[str] | None = "0360_product_events"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

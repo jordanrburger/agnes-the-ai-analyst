@@ -279,6 +279,7 @@ __all__ = [
     "data_app_tables_repo",
     # Artifacts (port of the KBC Artifact Hub, issue #2502) — Postgres-only
     "artifacts_repo",
+    "product_events_repo",
     "artifact_access_requests_repo",
     "artifact_comments_repo",
     "design_systems_repo",
@@ -1079,6 +1080,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     # app-state tables, no DuckDB backend.
     "artifacts": {
         PG: ("src.repositories.artifacts_pg", "ArtifactsPgRepository"),
+    },
+    "product_events": {
+        PG: ("src.repositories.product_events_pg", "ProductEventsPgRepository"),
     },
     "artifact_comments": {
         PG: ("src.repositories.artifact_comments_pg", "ArtifactCommentsPgRepository"),
@@ -2025,6 +2029,10 @@ def data_app_collaborators_repo() -> Any:
 def artifacts_repo() -> Any:
     """Artifacts metadata (PG-only)."""
     return _build("artifacts")
+
+
+def product_events_repo() -> Any:
+    return _build("product_events")
 
 
 def artifact_access_requests_repo() -> Any:

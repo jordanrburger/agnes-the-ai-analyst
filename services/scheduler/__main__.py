@@ -804,6 +804,20 @@ def _artifacts_usage_telemetry_schedules() -> "tuple[str, str] | None":
     return "every 1m", "daily 00:15"
 
 
+def _product_events_schedules() -> "tuple[str, str] | None":
+    try:
+        from src.product_events.sink import settings
+        from src.repositories import use_pg
+
+        if not use_pg():
+            return None
+        flush_interval_s = int(settings()["flush_interval_s"])
+    except Exception:
+        logger.exception("scheduler: could not read the product events settings; no product-events rows")
+        return None
+    return f"every {max(1, flush_interval_s // 60)}m", "daily 02:10"
+
+
 def _session_topics_schedule() -> "str | None":
     """``every Nh``/``every Nm`` row for the ``session-topics-assign`` job
     (design 2026-09-16), or ``None`` when clustering is off.
@@ -1153,6 +1167,14 @@ _ENQUEUE_BODIES: dict[str, dict[str, str]] = {
     "artifacts-usage-daily": {
         "kind": "artifacts-usage-daily",
         "idempotency_key": "artifacts-usage-daily",
+    },
+    "product-events-flush": {
+        "kind": "product-events-flush",
+        "idempotency_key": "product-events-flush",
+    },
+    "product-events-prune": {
+        "kind": "product-events-prune",
+        "idempotency_key": "product-events-prune",
     },
 }
 
@@ -1877,6 +1899,11 @@ def build_jobs() -> list[JobRow | EnqueueJobRow]:
     telemetry_scheds = _artifacts_usage_telemetry_schedules()
     if telemetry_scheds is not None:
         for name, sched in zip(("artifacts-usage-telemetry-flush", "artifacts-usage-daily"), telemetry_scheds):
+            jobs.append((name, sched, "/api/jobs", "POST", _ENQUEUE_TIMEOUT_SEC, _ENQUEUE_BODIES[name]))
+
+    product_events_scheds = _product_events_schedules()
+    if product_events_scheds is not None:
+        for name, sched in zip(("product-events-flush", "product-events-prune"), product_events_scheds):
             jobs.append((name, sched, "/api/jobs", "POST", _ENQUEUE_TIMEOUT_SEC, _ENQUEUE_BODIES[name]))
 
     return jobs

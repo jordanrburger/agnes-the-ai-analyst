@@ -134,6 +134,10 @@ otlpCollector = softwareSystem "OTLP collector" "Admin-configured endpoint for L
     tags "Vendor"
 }
 
+usageReceiver = softwareSystem "Usage receiver" "The operator-configured HTTPS endpoint product events are sent to, such as a Keboola Stream source." {
+    tags "Vendor"
+}
+
 evmChain = softwareSystem "EVM chain (Base)" "JSON-RPC node for USDC state and wallet reconciliation." {
     tags "Vendor"
 }
