@@ -1812,6 +1812,7 @@ Owns every live chat and agent session on its replica: create, spawn through a s
   - → `anthropic` Anthropic API — Auto-title, called directly and not through the broker [HTTPS]
   - → `vertex` Google Vertex AI — Auto-title when the chat provider is Vertex [HTTPS]
   - → `gwArtifactChat` Ask Agnes in artifacts — Enforces artifact bindings and attaches approval previews to artifact writes [in-process]
+  - → `stateDisk` Instance data disk — Per-chat runtime generations and workspace snapshots (chat_runtime/) and native marketplace launch snapshots (native_runtime/) [File]
 - Used by:
   - ← `apiAppFactory` App factory and process roles — Constructs ChatManager when the gateway role is enabled [in-process]
   - ← `apiSemanticApi` Semantic layer API — Auto-draft sweep runs headless sessions [in-process]
@@ -3010,6 +3011,7 @@ DATA_DIR outside the extracts tree: the instance.yaml overlay and .env overlay, 
   - ← `gwChatApi` Chat API — Stores chat uploads; serves session files from the user's workspace [File]
   - ← `gwProvider` Sandbox providers — Bind-mounts the user's workspace into the docker sandbox [File]
   - ← `gwWorkspace` Workspace and profile staging — Per-user workspace and session directories [File]
+  - ← `gwChatManager` ChatManager — Per-chat runtime generations and workspace snapshots (chat_runtime/) and native marketplace launch snapshots (native_runtime/) [File]
   - ← `gwFileIntake` File intake and previews — Caches rendered deck slides [File]
   - ← `gwArtifactChat` Ask Agnes in artifacts — Writes selection images into the user's uploads directory [File]
   - ← `wkCrawler` SharePoint crawler — Per-connection state files on the frozen DuckDB backend [File]

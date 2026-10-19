@@ -6,6 +6,7 @@ import typer
 
 from cli.client import api_delete, api_get, api_patch, api_post, api_put, error_detail, error_detail_object
 from cli.commands.admin_activity import activity_app
+from cli.commands.admin_ai_key import admin_ai_key_app
 from cli.commands.admin_analytics import analytics_app as admin_analytics_app
 from cli.commands.admin_agents import admin_agents_app
 from cli.commands.admin_artifacts import admin_artifacts_app
@@ -24,7 +25,6 @@ from cli.commands.admin_group_source import admin_group_source_app
 from cli.commands.admin_issue import admin_issue_app
 from cli.commands.admin_jira import admin_jira_secret_app
 from cli.commands.admin_jobs import admin_jobs_app
-from cli.commands.admin_ai_key import admin_ai_key_app
 from cli.commands.admin_kai import admin_kai_app
 from cli.commands.admin_knowledge_packaging import packaging_app as admin_knowledge_packaging_app
 from cli.commands.admin_marketplace import admin_marketplace_app
