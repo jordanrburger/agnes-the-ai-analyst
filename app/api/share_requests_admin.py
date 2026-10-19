@@ -290,7 +290,9 @@ def _decide(
             scope=EVERYONE if row["requested_group_id"] == carrier_group_id() else None,
         )
         release_store_review(row["resource_type"], row["resource_id"], background_tasks)
-        close_requests_covered_by_everyone(row["resource_type"], row["resource_id"], actor_id=user["id"])
+        close_requests_covered_by_everyone(
+            row["resource_type"], row["resource_id"], actor_id=user["id"], via="admin_queue"
+        )
 
     _audit(
         user["id"],

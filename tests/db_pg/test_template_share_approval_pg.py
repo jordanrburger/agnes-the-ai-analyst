@@ -344,6 +344,7 @@ def test_approving_everyone_closes_the_group_requests_it_covers(tmp_path, monkey
     ).json()["data"]
     assert [c["id"] for c in closed] == [group["id"]]
     assert closed[0]["note"] == "Closed automatically: already shared with everyone"
+    assert closed[0]["decided_by"] is None
     assert not [n for n in _inbox("owner1", "template_share_decision") if "Finance" in (n["body"] or "")]
 
 

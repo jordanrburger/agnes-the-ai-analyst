@@ -265,11 +265,12 @@ def test_close_covered_by_everyone_withdraws_only_group_requests_everyone_alread
             )
         )
 
-    closed = repo.close_covered_by_everyone(carrier_group_id="carrier", closed_by=None, note="covered")
+    closed = repo.close_covered_by_everyone(carrier_group_id="carrier")
 
     assert [r["id"] for r in closed] == [covered["id"]]
     assert repo.get(covered["id"])["status"] == "withdrawn"
-    assert repo.get(covered["id"])["note"] == "covered"
+    assert repo.get(covered["id"])["note"] == "Closed automatically: already shared with everyone"
+    assert repo.get(covered["id"])["decided_by"] is None
     assert repo.get(everyone["id"])["status"] == "pending"
     assert repo.get(elsewhere["id"])["status"] == "pending"
-    assert repo.close_covered_by_everyone(carrier_group_id="carrier", closed_by=None, note="covered") == []
+    assert repo.close_covered_by_everyone(carrier_group_id="carrier") == []

@@ -20,6 +20,7 @@ from sqlalchemy.engine import Engine
 
 _VALID_STATUSES = frozenset({"pending", "approved", "rejected", "withdrawn"})
 _DECISIONS = frozenset({"approved", "rejected"})
+COVERED_NOTE = "Closed automatically: already shared with everyone"
 
 
 class ShareRequestsPgRepository:
@@ -274,15 +275,10 @@ class ShareRequestsPgRepository:
         self,
         *,
         carrier_group_id: str | None,
-        closed_by: str | None,
-        note: str,
         resource_type: str | None = None,
         resource_id: str | None = None,
     ) -> list[dict[str, Any]]:
-        """Withdraw every pending group request whose resource already reaches
-        everyone, through an everyone-scoped grant or an approved agent
-        template, and return the closed rows. The everyone request itself is
-        never closed here."""
+        """Withdraw pending group requests on resources that already reach everyone."""
         clauses = [
             "sr.status = 'pending'",
             "sr.resource_type IN ('agent', 'store_entity')",
@@ -297,8 +293,7 @@ class ShareRequestsPgRepository:
         ]
         params: dict[str, Any] = {
             "carrier": carrier_group_id,
-            "by": closed_by,
-            "note": note,
+            "note": COVERED_NOTE,
             "now": datetime.now(UTC),
         }
         if resource_type:
@@ -312,7 +307,7 @@ class ShareRequestsPgRepository:
                 conn.execute(
                     sa.text(
                         "UPDATE share_requests sr "
-                        "SET status = 'withdrawn', decided_by = :by, decided_at = :now, note = :note "
+                        "SET status = 'withdrawn', decided_by = NULL, decided_at = :now, note = :note "
                         f"WHERE {' AND '.join(clauses)} RETURNING sr.*"
                     ),
                     params,

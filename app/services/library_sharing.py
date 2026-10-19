@@ -706,7 +706,13 @@ def _audit_request_closed(actor_id: str | None, action: str, row: dict[str, Any]
     )
 
 
-COVERED_BY_EVERYONE_NOTE = "Closed automatically: already shared with everyone"
+COVERED_BY_EVERYONE = "covered_by_everyone"
+
+
+def closed_as_covered(row: dict[str, Any]) -> bool:
+    from src.repositories.share_requests_pg import COVERED_NOTE
+
+    return row.get("status") == "withdrawn" and row.get("note") == COVERED_NOTE
 
 
 def close_requests_covered_by_everyone(
@@ -721,18 +727,18 @@ def close_requests_covered_by_everyone(
     from src.repositories import RequiresPostgresBackend, share_requests_repo
 
     try:
-        repo = share_requests_repo()
+        closed = share_requests_repo().close_covered_by_everyone(
+            carrier_group_id=carrier_group_id(),
+            resource_type=resource_type,
+            resource_id=resource_id,
+        )
     except RequiresPostgresBackend:
         return []
-    closed = repo.close_covered_by_everyone(
-        carrier_group_id=carrier_group_id(),
-        closed_by=actor_id,
-        note=COVERED_BY_EVERYONE_NOTE,
-        resource_type=resource_type,
-        resource_id=resource_id,
-    )
+    except Exception:
+        logger.exception("could not close share requests already covered by everyone")
+        return []
     for row in closed:
-        _audit_request_closed(actor_id, "share_request.withdrawn", row, via=via)
+        _audit_request_closed(actor_id, "share_request.withdrawn", row, via=via or COVERED_BY_EVERYONE)
     if closed:
         from app.services.admin_queue_notify import request_refresh
 

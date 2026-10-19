@@ -1554,3 +1554,14 @@ def test_approving_everyone_for_an_agent_closes_its_group_requests(tmp_path, mon
     assert client.get("/api/admin/share-requests?status=pending", headers=_auth(admin_token)).json()["data"] == []
     state = client.get(f"/api/sharing/agent/{agent_id}", headers=_auth(env["owner_token"])).json()
     assert state["pending_group_ids"] == [] and state["group_ids"] == ["everyone"]
+
+    from app.services.admin_agents_inventory import build_share_history
+    from app.services.admin_queue_notify import outcome_text
+    from src.repositories import admin_queue_items_repo
+
+    [closed] = [e for e in build_share_history(agent_id)["events"] if e["kind"] == "withdrawn"]
+    assert closed["via"] == "covered_by_everyone"
+    assert not closed.get("actor")
+    group_request = next(row for row in rows if not row["is_everyone"])
+    state = admin_queue_items_repo().states("agent_share_requests", [group_request["id"]])[group_request["id"]]
+    assert outcome_text("agent_share_requests", state) == "Closed, everyone already has it"
