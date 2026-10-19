@@ -190,9 +190,10 @@ read the tags, pause while a newer release claims the badge, and resume with a
 stale answer. The global question re-reads immediately before it writes, so it
 cannot go stale; every release is created as not-latest and that job assigns
 the badge. It gives the badge only to a release whose tag has a `release.yml`
-run with a passed `smoke-test`: the highest such version among the 20 highest
-published ones, or nobody new, so a version whose image failed its smoke test
-never takes it. It runs after `build-image`, which waits for the `release.yml`
+run with a passed `smoke-test`: the highest such calendar version
+(`vYYYY.W.P`), or nobody new, so a version whose image failed its smoke test
+never takes it. Releases from before calendar versions are not candidates:
+their tags never had a version tag build. It runs after `build-image`, which waits for the `release.yml`
 run it dispatched on the tag and fails when that run's `smoke-test` did not
 pass.
 
@@ -422,9 +423,9 @@ and only its smoke test failed, re-run that run's failed jobs
 (`gh run rerun <run id> --failed`) instead: a new dispatch is refused by the
 existing image. Once `smoke-test` passed, re-dispatch `tag-release.yml` with the
 same `-f tag=vX.Y.Z -f target=<cut merge commit>` as above; its
-`reconcile-latest` then gives the badge to the highest version among the 20
-highest published ones whose tag passed `smoke-test`, which is the repaired one
-only if no higher version passed. When `build-image` itself timed out, the
+`reconcile-latest` then gives the badge to the highest calendar version whose
+tag passed `smoke-test`, which is the repaired one only if no higher version
+passed. When `build-image` itself timed out, the
 `release.yml` run it dispatched (linked in its summary) keeps running: wait for
 it instead of dispatching another, and re-dispatch `tag-release.yml` once its
 `smoke-test` passed, since nothing reconciles the badge when it finishes late.

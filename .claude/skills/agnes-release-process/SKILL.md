@@ -173,8 +173,8 @@ its `smoke-test`. When the image exists and only `smoke-test` failed, re-run
 that run's failed jobs (`gh run rerun <run id> --failed`) instead; a new build
 is refused by the existing image. The Latest badge goes only to a release whose
 tag has a `release.yml` run with a passed `smoke-test`: once it passed, dispatch
-`tag-release.yml` again as above; the badge goes to the highest of the 20 highest
-published versions whose tag passed, so the repaired one only if none higher did.
+`tag-release.yml` again as above; the badge goes to the highest calendar version
+whose tag passed, so the repaired one only if none higher did.
 When `build-image` timed out, the `release.yml` run it started (linked in its
 summary) is still running: wait for it rather than dispatching another.
 

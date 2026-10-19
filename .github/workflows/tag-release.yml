@@ -322,13 +322,12 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
-          CANDIDATE_LIMIT: "20"
         run: |
           set -euo pipefail
           # Read the releases themselves, not local tags: a tag without a
           # published release cannot hold the badge, and drafts must not.
           RELEASED=$(gh api "repos/$REPO/releases" --paginate \
-                      --jq '.[] | select(.draft or .prerelease | not) | .tag_name | select(test("^v[0-9]+\\.[0-9]+\\.[0-9]+$"))' \
+                      --jq '.[] | select(.draft or .prerelease | not) | .tag_name | select(test("^v[1-9][0-9]{3}\\.([1-9]|[1-4][0-9]|5[0-3])\\.(0|[1-9][0-9]*)$"))' \
                     | sort -rV)
           smoke_passed() {
             local runs run passed
@@ -351,9 +350,9 @@ jobs:
               HIGHEST="$CANDIDATE"
               break
             fi
-          done <<< "$(head -n "$CANDIDATE_LIMIT" <<< "$RELEASED")"
+          done <<< "$RELEASED"
           if [ -z "$HIGHEST" ]; then
-            echo "none of the $CANDIDATE_LIMIT highest releases has a release.yml run on its tag whose smoke-test passed; Latest stays where it is"; exit 0
+            echo "no vYYYY.W.P release has a release.yml run on its tag whose smoke-test passed; Latest stays where it is"; exit 0
           fi
           gh release edit "$HIGHEST" --repo "$REPO" --latest=true >/dev/null
           echo "latest: $HIGHEST"
