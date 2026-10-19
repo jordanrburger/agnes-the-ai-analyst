@@ -460,7 +460,6 @@ class TestASentUploadIsTombstoned:
                 sa.text("UPDATE issue_reports SET removed_attachment_ids = ARRAY['26880'] WHERE id = :id"),
                 {"id": row["id"]},
             )
-            # The push's scan runs now, while the upload still has no id: a miss.
             assert (
                 push.execute(
                     sa.text(
