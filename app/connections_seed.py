@@ -35,8 +35,39 @@ def _pinned_stack_url() -> str:
     return pin[1] if pin else ""
 
 
-def seed_default_connections() -> None:
+_SETUP_TOKEN_ENV = "KEBOOLA_STORAGE_TOKEN"
+
+
+def _create_default_keboola(repo, stack_url: str) -> None:
     from src.connection_specs import validate_connection_config
+
+    repo.create(
+        id=str(uuid.uuid4()),
+        name="keboola",
+        source_type="keboola",
+        config=validate_connection_config("keboola", {"stack_url": stack_url}),
+        token_env=_SETUP_TOKEN_ENV,
+        is_default=True,
+        created_by="seed",
+    )
+
+
+def point_setup_keboola_connection(stack_url: str) -> None:
+    from src.connection_specs import validate_connection_config
+    from src.repositories import source_connections_repo
+
+    repo = source_connections_repo()
+    rows = repo.list(source_type="keboola")
+    if not rows:
+        _create_default_keboola(repo, stack_url)
+        return
+    for row in rows:
+        if row.get("token_env") == _SETUP_TOKEN_ENV:
+            config = {**row["config"], "stack_url": stack_url}
+            repo.update(row["id"], config=validate_connection_config("keboola", config))
+
+
+def seed_default_connections() -> None:
     from src.repositories import source_connections_repo
 
     repo = source_connections_repo()
@@ -63,16 +94,7 @@ def seed_default_connections() -> None:
                 "registry (/admin/connections); the env value is ignored."
             )
     elif stack_url:
-        cfg = validate_connection_config("keboola", {"stack_url": stack_url})
-        repo.create(
-            id=str(uuid.uuid4()),
-            name="keboola",
-            source_type="keboola",
-            config=cfg,
-            token_env="KEBOOLA_STORAGE_TOKEN",
-            is_default=True,
-            created_by="seed",
-        )
+        _create_default_keboola(repo, stack_url)
         logger.info("Seeded default keboola connection from env/yaml")
 
     _seed_bigquery(repo)
