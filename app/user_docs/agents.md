@@ -561,7 +561,9 @@ and how many wait, and a note saved this way is listed as saved
 automatically. You see the note itself, never who said it. A note meant for the whole
 organization, with no personal details in it, also goes to your organization's
 review, marked with the agent it came from, so a note nobody approves here is
-not lost. Delete a note and it is not proposed again. Conversations
+not lost. Delete a note and it is not proposed again. When someone's data is
+erased, every note from their conversations that you did not approve yourself
+goes with it, including one saved automatically. Conversations
 with your own default chat are not affected, a Slack channel thread teaches the
 agent nothing, and an agent whose mode is `off` keeps nothing.
 

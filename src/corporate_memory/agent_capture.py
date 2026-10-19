@@ -143,7 +143,7 @@ def erase_agent_lessons_from(user_id: str) -> int:
         with signals.agent_routing_lock(agent_id):
             for note_id in signals.agent_notes_from_user(user_id, agent_id=agent_id):
                 note = notes.get(note_id, reader=reader)
-                if note is not None and note.get("status") == "pending":
+                if note is not None and (note.get("status") == "pending" or note.get("auto_applied_at") is not None):
                     notes.erase(note_id, reader=reader)
                     erased += 1
             erased += signals.delete_agent_signals_from_user(user_id, agent_id=agent_id)
