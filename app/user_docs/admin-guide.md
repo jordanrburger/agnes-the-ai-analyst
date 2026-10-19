@@ -775,11 +775,18 @@ switch starts is described under
 **Membership Change Tracking** reads Microsoft's list of directory changes
 every 5 minutes for each connection: people added to or removed from an Entra
 or Microsoft 365 group (as a member or an owner, also through a nested group),
-deleted and restored groups, and disabled or deleted accounts. Each person
-affected has their snapshot renewed 30 seconds later, so a change takes effect
-within about 5.5 minutes. The *Document permissions* panel and `agnes admin
-sharepoint access status <connection-id>` show it as *live* with the time of
-the last read, or *off* with the permission the app lacks. It is off when the
+deleted and restored groups, and disabled or deleted accounts. Microsoft
+also notifies {{ brand }} of each such change, which starts that read at once.
+Each person affected has their snapshot renewed 30 seconds after the read, so
+a change takes effect within about 1–2 minutes, and within about 5.5 minutes
+when a notification is lost. The notifications need the connection's webhook
+secret and a public HTTPS address for the instance; without them only the
+5-minute read runs. {{ brand }} creates and renews them by itself and removes
+them when the `document` read model is switched off or the connection is
+deleted. The *Document permissions* panel and `agnes admin sharepoint access
+status <connection-id>` show it as *live* with the time of the last read and
+until when change notifications are set up, or *off* with the permission the
+app lacks. It is off when the
 app has no `GroupMember.Read.All`; it turns live by itself within an hour of
 the consent being granted, and while it is off every admin gets one
 notification, *Membership Change Tracking needs attention*. When it is off,

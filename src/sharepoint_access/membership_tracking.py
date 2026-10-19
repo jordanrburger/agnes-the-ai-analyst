@@ -38,6 +38,24 @@ def tick(connection_ids: list[str], now: datetime) -> dict[str, list[str]]:
     return reads
 
 
+def stand_down() -> dict[str, dict[str, str]]:
+    from connectors.sharepoint.directory_subscriptions import remove_for_connection
+    from src.repositories import sharepoint_directory_sync_repo, source_connections_repo, use_pg
+
+    if not use_pg():
+        return {}
+    removed: dict[str, dict[str, str]] = {}
+    for connection_id in sharepoint_directory_sync_repo().connections_with_subscriptions():
+        connection = source_connections_repo().get(connection_id)
+        if connection is None:
+            continue
+        try:
+            removed[connection_id] = remove_for_connection(connection)
+        except Exception:
+            logger.exception("sharepoint directory subscriptions of connection %s were not removed", connection_id)
+    return removed
+
+
 def _requeue_pending_requests(connection_id: str, now: datetime) -> None:
     from app.worker.kinds_sharepoint_access import enqueue_users_refresh
     from connectors.sharepoint.access.memberships import entra_provider_type
@@ -76,6 +94,11 @@ def status(connection_id: str, now: datetime) -> dict[str, Any] | None:
                 "consent_denied_until": rows.get(resource, {}).get("consent_denied_until"),
             }
             for resource in DIRECTORY_RESOURCES
+        ],
+        "subscriptions": [
+            {"resource": resource, "expires_at": rows[resource].get("subscription_expires_at")}
+            for resource in DIRECTORY_RESOURCES
+            if rows.get(resource, {}).get("subscription_id")
         ],
     }
 

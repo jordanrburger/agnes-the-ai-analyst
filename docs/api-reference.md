@@ -2490,7 +2490,9 @@ per-site role-definition flags; membership snapshot counts;
 otherwise `state` `live` or `off`, `last_ok_at` of the older of the two directory
 delta feeds, and per feed `groups`/`users` its `state`, `last_ok_at`,
 `last_error` and `consent_denied_until`: a feed is `off` for an hour after Graph
-answered `403`); `not_walked_scopes`
+answered `403`; `subscriptions` lists the `/groups` and `/users` change
+notification subscriptions with their `resource` and `expires_at`, empty when
+the instance has no webhook secret or public HTTPS URL); `not_walked_scopes`
 (scope drives and sites with no walk yet); and `readiness` (origin
 classification pending, every drive walked and fresh, SharePoint files with no
 binding, and `files_not_ready`: SharePoint files hidden in the `document` read
@@ -2800,7 +2802,13 @@ Two request shapes on the same route, matching Graph's own contract:
   (still `202`) when the `sharepoint` switch is off, so a webhook burst never
   queues a job doomed to fail. The `webhook.sharepoint_received` audit row
   records `subscription_ids`, `resources`, `change_types`, `decision`,
-  `reasons` and `cursor_held`. Hard 1 MiB request-body cap, enforced by streaming rather than
+  `reasons` and `cursor_held`. A verified directory notification (resource
+  `Groups/…` or `Users/…`, or a lifecycle notification such as
+  `reauthorizationRequired`) never reaches that path: before the `202` it
+  records a directory read request for the connection and queues
+  `sp-directory-delta` (Membership Change Tracking, `document` read model
+  only), audited with `decision` `directory`; if the request cannot be
+  recorded the answer is `503` and Graph retries. Hard 1 MiB request-body cap, enforced by streaming rather than
   buffering first (`413` on overflow).
 
 Admin-only wizard/system-to-system bookkeeping with no analyst CLI/MCP

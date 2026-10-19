@@ -130,7 +130,7 @@ wkRuntime -> wkSpFreshness "sp-delta, sp-content-delta, sp-acl-refresh, sp-recon
 wkSpFreshness -> sharepoint "Drive delta, item permissions and change subscriptions" "Microsoft Graph"
 wkSpFreshness -> wkSpPermissions "Permission reads, mapper and the fenced commit of ACL Sets and ACL Bindings" "in-process"
 wkSpFreshness -> wkCrawler "Corpus ingest and purge of changed content, Graph transport" "in-process"
-wkSpFreshness -> entra "Directory delta of groups and users (Membership Change Tracking), members of a changed group" "Microsoft Graph"
+wkSpFreshness -> entra "Directory delta of groups and users (Membership Change Tracking), members of a changed group; /groups and /users change notification subscriptions" "Microsoft Graph"
 wkSpFreshness -> appState "Drive generations, delta cursors, folder tree, ACL Sets, ACL Bindings and corpus_files; directory delta cursors and due-now marks on Membership Snapshots; the webhook secret in the vault" "SQL"
 wkSpPermissions -> coordination "Publishes sp-readability-invalidate after a walk or membership refresh; holds the per-connection users-refresh lease" "Redis"
 wkSpFreshness -> coordination "Publishes sp-readability-invalidate after a permission delta, refresh or reconcile" "Redis"

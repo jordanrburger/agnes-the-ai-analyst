@@ -1400,7 +1400,11 @@ function _spMembershipTrackingHtml(tracking) {
   const detail = off
     .map((r) => ` — ${_esc(r.resource)} changes are not read: grant ${_esc(permission[r.resource] || "")} to the app; next try after ${_esc(_spTime(r.consent_denied_until))}`)
     .join("");
-  return `<li><b>Membership Change Tracking</b>: ${_esc(tracking.state)} · last read ${_esc(_spTime(tracking.last_ok_at))}${detail}</li>`;
+  const subs = tracking.subscriptions || [];
+  const push = subs.length
+    ? ` · change notifications on ${subs.map((s) => `${_esc(s.resource)} until ${_esc(_spTime(s.expires_at))}`).join(", ")}`
+    : " · no change notifications (read every 5 min)";
+  return `<li><b>Membership Change Tracking</b>: ${_esc(tracking.state)} · last read ${_esc(_spTime(tracking.last_ok_at))}${push}${detail}</li>`;
 }
 
 function _spDocPermissionsHtml(body) {
