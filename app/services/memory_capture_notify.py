@@ -43,9 +43,9 @@ def capture_counts(user_id: str) -> tuple[int, int]:
 
 def _payload(user_id: str, remembered: int, waiting: int) -> dict[str, Any] | None:
     if remembered:
-        from app.branding import get_brand
+        from app.instance_config import get_instance_brand_short
 
-        title = f"{get_brand().name} remembered {_things(remembered)} about you"
+        title = f"{get_instance_brand_short()} remembered {_things(remembered)} about you"
         body = row_body("Undo or edit any of them", f"{waiting} more waiting for you" if waiting else None)
     elif waiting:
         title = f"{_notes(waiting)} about you {'is' if waiting == 1 else 'are'} waiting for you"
