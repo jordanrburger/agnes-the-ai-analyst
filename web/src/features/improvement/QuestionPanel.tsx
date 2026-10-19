@@ -189,6 +189,27 @@ function sourceLabel(source: string): string {
     : `${source.charAt(0).toUpperCase()}${source.slice(1)} conversation`
 }
 
+function DraftWithAgnes({ question, canChat }: { question: OpenQuestion; canChat: boolean }) {
+  if (!canChat || question.status !== 'open') return null
+  return (
+    <SidePanelSection
+      title="Draft an answer"
+      description="Agnes researches it with your own tools and drafts an answer with its sources. Nothing is sent or saved until you send the chat and answer the question yourself."
+      end={
+        <AskAgentLink
+          prompt={draftAnswerPrompt(
+            question,
+            questionLink(window.location.origin, question.question_id),
+          )}
+          label="Draft with Agnes"
+          canChat={canChat}
+          size="small"
+        />
+      }
+    />
+  )
+}
+
 function ExampleConversations({ samples }: { samples: OpenQuestionSample[] }) {
   if (samples.length === 0) return null
   return (
@@ -211,7 +232,6 @@ function ExampleConversations({ samples }: { samples: OpenQuestionSample[] }) {
 function bar(
   question: OpenQuestion,
   decisionsOn: boolean,
-  canChat: boolean,
   handlers: QuestionPanelHandlers,
 ): SidePanelBar | undefined {
   if (question.status === 'decided') return undefined
@@ -237,15 +257,6 @@ function bar(
             <AppLink href={newRequestPath(question.question_id)}>Request a decision</AppLink>
           </Button>
         )}
-        <AskAgentLink
-          prompt={draftAnswerPrompt(
-            question,
-            questionLink(window.location.origin, question.question_id),
-          )}
-          label="Draft with Agnes"
-          canChat={canChat}
-          size="small"
-        />
         <Button type="button" size="small" onClick={() => handlers.answer(question)}>
           Answer
         </Button>
@@ -271,10 +282,11 @@ export function questionAside(
     subtitle:
       question && grouped ? `${question.wordings.length} wordings of one question` : undefined,
     focusKey: question?.question_id,
-    bar: question ? bar(question, decisionsOn, canChat, handlers) : undefined,
+    bar: question ? bar(question, decisionsOn, handlers) : undefined,
     content: question ? (
       <>
         <FactList layout="properties" facts={facts(question, domains, handlers)} />
+        <DraftWithAgnes question={question} canChat={canChat} />
         <ExampleConversations samples={question.samples} />
         <SimilarQuestions question={question} handlers={handlers} />
         <SidePanelSection
