@@ -14,7 +14,7 @@ const topic = (id: string, title: string, unread = false): TopicItem => ({
   message_count: 1,
 })
 
-function mount(onOpen = vi.fn(), onNew = vi.fn()) {
+function mount(onOpen = vi.fn(), onNew = vi.fn(), onDone = vi.fn()) {
   render(
     <QueryClientProvider client={new QueryClient()}>
       <TopicTree
@@ -24,10 +24,11 @@ function mount(onOpen = vi.fn(), onNew = vi.fn()) {
         sessionId="t2"
         onOpen={onOpen}
         onNew={onNew}
+        actions={{ onRename: vi.fn(), onDone, onReopen: vi.fn() }}
       />
     </QueryClientProvider>,
   )
-  return { onOpen, onNew }
+  return { onOpen, onNew, onDone }
 }
 
 describe('TopicTree', () => {
@@ -58,5 +59,12 @@ describe('TopicTree', () => {
     expect(onOpen).toHaveBeenCalledWith('t1')
     await userEvent.click(screen.getByRole('button', { name: 'New topic' }))
     expect(onNew).toHaveBeenCalled()
+  })
+
+  it('marks a topic done from its row menu', async () => {
+    const { onDone } = mount()
+    await userEvent.click(screen.getByRole('button', { name: 'More actions for Vendor invoices' }))
+    await userEvent.click(await screen.findByRole('menuitem', { name: 'Mark done' }))
+    expect(onDone).toHaveBeenCalledWith(expect.objectContaining({ session_id: 't2' }))
   })
 })

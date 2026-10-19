@@ -40,6 +40,7 @@ import { useAgentPanel } from '../../features/agent-conversation/useAgentPanel'
 import { AgentsList } from '../../features/agents-list/AgentsList'
 import { TopicTree } from '../../features/agents-list/TopicTree'
 import { conversationApi } from '../../features/agent-conversation/api'
+import type { TopicItem } from '../../features/agent-conversation/model'
 import { startTopic } from '../../features/agent-conversation/ConversationHeader'
 import { AgentsWelcome } from '../../features/agents-list/AgentsWelcome'
 import {
@@ -667,6 +668,66 @@ function AgentsRoute() {
     search.session && listTopics.data?.some((t) => t.session_id === search.session)
       ? search.session
       : null
+  const topicChanged = () => {
+    void queryClient.invalidateQueries({ queryKey: ['agent-topics-list'] })
+    void queryClient.invalidateQueries({ queryKey: ['agent-topics-done'] })
+    ;(window as unknown as { railAgents?: { reload: () => unknown } }).railAgents?.reload()
+  }
+  const updateTopic = async (
+    sessionId: string,
+    body: { closed?: boolean; title?: string },
+    failed: string,
+  ) => {
+    try {
+      await conversationApi.updateTopic(sessionId, body)
+      topicChanged()
+    } catch (err) {
+      const code =
+        err instanceof ApiError ? (err.detail as { code?: string } | undefined)?.code : undefined
+      toast(
+        code === 'turn_running'
+          ? 'The agent is still answering in this topic. Try again when the answer is done.'
+          : failed,
+        'error',
+      )
+    }
+  }
+  const topicActions = {
+    onRename: async (topic: TopicItem) => {
+      const prompt = (
+        window as unknown as {
+          promptModal?: (o: Record<string, string>) => Promise<string | null>
+        }
+      ).promptModal
+      if (typeof prompt !== 'function') return
+      const next = (
+        await prompt({
+          title: 'Rename topic',
+          defaultValue: topic.title ?? '',
+          placeholder: 'Topic title',
+          confirmText: 'Rename',
+        })
+      )?.trim()
+      if (!next || next === topic.title) return
+      await updateTopic(
+        topic.session_id,
+        { title: next },
+        'The topic could not be renamed. Try again.',
+      )
+    },
+    onDone: (topic: TopicItem) =>
+      void updateTopic(
+        topic.session_id,
+        { closed: true },
+        'The topic could not be marked done. Try again.',
+      ),
+    onReopen: (topic: TopicItem) =>
+      void updateTopic(
+        topic.session_id,
+        { closed: false },
+        'The topic could not be reopened. Try again.',
+      ),
+  }
   const openTopicInList = (sessionId: string) => {
     if (!openAgent) return
     void navigate({
@@ -932,6 +993,7 @@ function AgentsRoute() {
             topics={listTopics.data}
             sessionId={search.session ?? null}
             onOpen={openTopicInList}
+            actions={topicActions}
             onNew={() =>
               void startTopic(agent.id, (created) => {
                 void listTopics.refetch()

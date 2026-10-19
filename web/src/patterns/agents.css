@@ -1606,3 +1606,30 @@
   flex: none;
   color: var(--ds-text-muted);
 }
+
+.agents-topic-row {
+  position: relative;
+}
+
+.agents-topic-row .agents-topic {
+  padding-right: 36px;
+}
+
+.agents-topic-row__menu {
+  position: absolute;
+  top: 0;
+  right: 0;
+  opacity: 0;
+}
+
+.agents-topic-row:hover .agents-topic-row__menu,
+.agents-topic-row:focus-within .agents-topic-row__menu,
+.agents-topic-row__menu:has([data-state='open']) {
+  opacity: 1;
+}
+
+@media (hover: none) {
+  .agents-topic-row__menu {
+    opacity: 1;
+  }
+}

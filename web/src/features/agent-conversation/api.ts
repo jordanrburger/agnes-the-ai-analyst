@@ -2,7 +2,7 @@ import { ApiError } from '../../api/errors'
 import type { ConversationList, TopicItem } from './model'
 import type { RunCardItem } from './runCardModel'
 
-async function call<T>(method: 'GET' | 'POST', path: string, body?: unknown): Promise<T> {
+async function call<T>(method: 'GET' | 'POST' | 'PATCH', path: string, body?: unknown): Promise<T> {
   const res = await fetch(path, {
     method,
     credentials: 'include',
@@ -63,6 +63,11 @@ export const conversationApi = {
     )
     return page.data.filter((t) => t.kind === 'topic')
   },
+  updateTopic: (
+    sessionId: string,
+    body: { closed?: boolean; title?: string },
+  ): Promise<TopicItem> =>
+    call('PATCH', `/api/v1/agent-threads/${encodeURIComponent(sessionId)}`, body),
   newTopic: (agentId: string, title: string): Promise<TopicItem> =>
     call('POST', `/api/v1/agents/${encodeURIComponent(agentId)}/topics`, { title }),
   instructions: async (agentId: string): Promise<string> => {

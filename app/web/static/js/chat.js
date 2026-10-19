@@ -9317,6 +9317,12 @@ async function _syncTopicChrome(chatId) {
   }
   setThreadTitle(view.title || "Untitled topic");
   _paintTopicBanner(!!view.closed_at);
+  if (_agentConvDetail && _agentConvDetail.sessionId === view.session_id) {
+    _publishAgentConversation({
+      ..._agentConvDetail,
+      topic: { title: view.title || "Untitled topic", closed: !!view.closed_at },
+    });
+  }
   if (!view.closed_at) _markTopicRead(view);
 }
 
@@ -9535,7 +9541,8 @@ async function _reconcileOpenTopicWithRail(meta) {
   const chatId = meta.id;
   const listed = rail.topicForSession(chatId);
   const closedHere = _openTopicClosed;
-  if ((listed && closedHere) || (!listed && !closedHere && _openTopicIsCurrent())) {
+  const renamed = !!(listed && _openTopicIsCurrent() && (listed.title || null) !== (_openTopic.title || null));
+  if (renamed || (listed && closedHere) || (!listed && !closedHere && _openTopicIsCurrent())) {
     await _syncTopicChrome(chatId);
     return;
   }
