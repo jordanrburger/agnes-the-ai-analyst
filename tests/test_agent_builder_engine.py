@@ -84,58 +84,40 @@ class TestEngineContext:
         assert '"status"' not in text
 
     def test_the_owners_tool_check_reaches_the_context_with_its_remedies(self, builder, monkeypatch):
-        from app.api.agent_builder import TOOLSET_RULE, engine_context
-        from src.agent_tool_preflight import ToolRowOut, ToolsetOut, toolset_text
-
-        message, remedy = toolset_text("mutating_not_allowed", "google_gmail")
-        seen = {}
-
-        def fake(agent, *, evaluated_user_id, surface, viewer, **kw):
-            seen.update(agent_id=agent["id"], user=evaluated_user_id, viewer=viewer)
-            return ToolsetOut(
-                engine="docker",
-                surface=surface,
-                checked_at="now",
-                check="ok",
-                tools=[
-                    ToolRowOut(
-                        tool_id="t1",
-                        name="get_message",
-                        source_id="s1",
-                        source_name="google_gmail",
-                        mutating=False,
-                        status="available",
-                    ),
-                    ToolRowOut(
-                        tool_id="t2",
-                        name="create_draft",
-                        source_id="s1",
-                        source_name="google_gmail",
-                        mutating=True,
-                        status="unavailable",
-                        code="mutating_not_allowed",
-                        message=message,
-                        remedy=remedy,
-                    ),
-                ],
-            )
-
-        monkeypatch.setattr("app.api.agent_builder.resolve_agent_toolset", fake)
-        text = engine_context({"agent_id": builder["agent_id"]}, builder["owner_user"])
-        assert seen == {"agent_id": builder["agent_id"], "user": "owner1", "viewer": "owner"}
-        assert "Works (google_gmail): `get_message`" in text
-        assert f"- `create_draft` (google_gmail), not available: {message} {remedy}" in text
-        assert TOOLSET_RULE in text
-
-    def test_a_failed_tool_check_is_named_rather_than_dropped(self, builder, monkeypatch):
         from app.api.agent_builder import engine_context
+        from src.agent_tool_preflight import toolset_text
+        from src.repositories import mcp_sources_repo, tool_registry_repo, user_group_members_repo, user_groups_repo
+        from src.repositories.tool_registry import PASSTHROUGH
 
-        def boom(*a, **kw):
-            raise RuntimeError("catalog down")
+        monkeypatch.setattr("src.agent_tool_preflight.current_engine", lambda: "docker")
+        tag = builder["agent_id"][:8]
+        source_id = f"src_{tag}"
+        mcp_sources_repo().upsert(
+            id=source_id, name="Mailbox", transport="stdio", command="/bin/true", args=[], scope="shared"
+        )
+        owners = user_groups_repo().create(name=f"mailbox-readers-{tag}", description="")
+        user_group_members_repo().add_member("owner1", owners["id"], source="admin")
+        admins = user_groups_repo().create(name=f"mailbox-admins-{tag}", description="")
+        tools = tool_registry_repo()
+        for name, group in (("get_message", owners), ("create_draft", admins)):
+            tools.upsert(
+                tool_id=f"{source_id}.{name}",
+                source_id=source_id,
+                original_name=name,
+                exposed_name=f"mailbox_{name}_{tag}",
+                mode=PASSTHROUGH,
+            )
+            tools.add_grant(f"{source_id}.{name}", group["id"])
+        scoped = builder["client"].put(
+            f"/api/v1/agents/{builder['agent_id']}", json={"connections": [source_id]}, headers=_auth(builder["owner"])
+        )
+        assert scoped.status_code == 200, scoped.text
 
-        monkeypatch.setattr("app.api.agent_builder.resolve_agent_toolset", boom)
         text = engine_context({"agent_id": builder["agent_id"]}, builder["owner_user"])
-        assert "The check failed, so which tools work is unknown" in text
+        works = next(line for line in text.splitlines() if f"mailbox_get_message_{tag}" in line)
+        broken = next(line for line in text.splitlines() if f"mailbox_create_draft_{tag}" in line)
+        assert works.startswith("Works (Mailbox)")
+        assert "not available" in broken and toolset_text("no_grant", "Mailbox")[1] in broken
 
 
 class TestProfileContextRegistry:

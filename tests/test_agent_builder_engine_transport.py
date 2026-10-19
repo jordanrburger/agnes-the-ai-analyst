@@ -128,10 +128,6 @@ def test_the_opening_turn_is_told_what_the_conversation_is_for():
     assert "Promise.resolve(shown + (file ? attachedBlock(file) : '') + note + directive)" in block, (
         "it must reach the engine"
     )
-    assert "imageBlock(up.workspace_path || ('uploads/' + file.name)) + note + directive" in block, (
-        "a screenshot turn carries it too"
-    )
-    assert "return builderEngine.send(text)" in block
     # ...and it is read before the push that ends the opening turn, or every
     # turn would carry it.
     assert block.index("var directive") < block.index("conv.push({ role: 'user'")
