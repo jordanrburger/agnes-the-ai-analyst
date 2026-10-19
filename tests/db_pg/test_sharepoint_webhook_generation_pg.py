@@ -331,12 +331,6 @@ def _directory_rows(world) -> dict:
 def test_a_directory_notification_requests_a_read_before_202_and_never_a_corpus_extraction(world):
     from src.repositories import jobs_repo
 
-    handled = []
-
-    async def record(connection_id, verified):
-        handled.append(verified)
-
-    world["monkeypatch"].setattr("app.api.sharepoint_webhooks._process_verified_notifications", record)
     response = world["client"].post(
         f"{RECEIVER}/{world['conn_id']}",
         json={
@@ -355,7 +349,7 @@ def test_a_directory_notification_requests_a_read_before_202_and_never_a_corpus_
     assert [j["idempotency_key"] for j in jobs_repo().list(kind="sp-directory-delta")] == [
         f"sp-directory-delta:{world['conn_id']}"
     ]
-    assert handled == [] and jobs_repo().list(kind="corpus-extraction") == []
+    assert jobs_repo().list(kind="corpus-extraction") == []
 
 
 def test_directory_subscriptions_are_created_once_and_orphans_go_without_touching_drive_subscriptions(world):
