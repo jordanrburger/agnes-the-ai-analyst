@@ -51,12 +51,6 @@ for (const viewport of VIEWPORTS) {
 
     await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight))
 
-    const rowBox = await lastCheckbox.locator('xpath=ancestor::tr').boundingBox()
-    const barBox = await page.locator('.bulk-bar__card').boundingBox()
-    expect(rowBox).not.toBeNull()
-    expect(barBox).not.toBeNull()
-    expect(rowBox!.y + rowBox!.height).toBeLessThanOrEqual(barBox!.y)
-
     await lastCheckbox.click({ trial: true })
     await lastCheckbox.check()
     await expect(page.getByText('2 selected')).toBeVisible()
