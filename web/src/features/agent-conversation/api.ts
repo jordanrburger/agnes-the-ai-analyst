@@ -56,6 +56,13 @@ export const conversationApi = {
     )
     return page.data.filter((t) => t.kind === 'topic')
   },
+  doneTopics: async (agentId: string): Promise<TopicItem[]> => {
+    const page = await call<{ data: TopicItem[] }>(
+      'GET',
+      `/api/v1/agents/${encodeURIComponent(agentId)}/threads?closed_only=true&limit=50`,
+    )
+    return page.data.filter((t) => t.kind === 'topic')
+  },
   newTopic: (agentId: string, title: string): Promise<TopicItem> =>
     call('POST', `/api/v1/agents/${encodeURIComponent(agentId)}/topics`, { title }),
   instructions: async (agentId: string): Promise<string> => {

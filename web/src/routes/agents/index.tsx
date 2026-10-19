@@ -38,6 +38,9 @@ import { useRailAgentCount } from '../../features/agents-list/useRailAgentCount'
 import { AgentPanel } from '../../features/agent-conversation/AgentPanel'
 import { useAgentPanel } from '../../features/agent-conversation/useAgentPanel'
 import { AgentsList } from '../../features/agents-list/AgentsList'
+import { TopicTree } from '../../features/agents-list/TopicTree'
+import { conversationApi } from '../../features/agent-conversation/api'
+import { startTopic } from '../../features/agent-conversation/ConversationHeader'
 import { AgentsWelcome } from '../../features/agents-list/AgentsWelcome'
 import {
   clearAttention,
@@ -644,6 +647,33 @@ function AgentsRoute() {
   useRailHold(openAgent !== null)
   useRailAgentCount(agents ? agents.length : null)
 
+  const [topicsOn] = useState(() => document.getElementById('rail-agents')?.dataset.topics === '1')
+  const listTopics = useQuery({
+    queryKey: ['agent-topics-list', openAgent?.id ?? null],
+    queryFn: () => conversationApi.topics(openAgent?.id ?? ''),
+    enabled: topicsOn && openAgent !== null,
+    retry: false,
+  })
+  useEffect(() => {
+    if (!topicsOn) return
+    const refresh = () => {
+      void queryClient.invalidateQueries({ queryKey: ['agent-topics-list'] })
+      void queryClient.invalidateQueries({ queryKey: ['agent-topics-done'] })
+    }
+    document.addEventListener('agnes:agent-conversations-updated', refresh)
+    return () => document.removeEventListener('agnes:agent-conversations-updated', refresh)
+  }, [topicsOn, queryClient])
+  const openTopicId =
+    search.session && listTopics.data?.some((t) => t.session_id === search.session)
+      ? search.session
+      : null
+  const openTopicInList = (sessionId: string) => {
+    if (!openAgent) return
+    void navigate({
+      search: (s) => ({ ...s, open: openAgent.id, session: sessionId, run: undefined }),
+    })
+  }
+
   const listState = index.isPending ? 'loading' : index.isError ? 'failed' : 'ready'
   const schedulesState = ownerSchedules.isPending
     ? 'loading'
@@ -893,6 +923,24 @@ function AgentsRoute() {
           }),
         })
       }
+      mainOpen={openTopicId === null}
+      under={(agent) =>
+        topicsOn && openAgent && agent.id === openAgent.id && listTopics.isSuccess ? (
+          <TopicTree
+            agentId={agent.id}
+            agentName={agent.name}
+            topics={listTopics.data}
+            sessionId={search.session ?? null}
+            onOpen={openTopicInList}
+            onNew={() =>
+              void startTopic(agent.id, (created) => {
+                void listTopics.refetch()
+                openTopicInList(created.session_id)
+              })
+            }
+          />
+        ) : null
+      }
       templatesBody={templatesBody}
       templateFilter={{
         facets,
@@ -972,6 +1020,7 @@ function AgentsRoute() {
         agentId={openAgent.id}
         agentName={agentDisplayName(openAgent, brand)}
         sessionId={search.session}
+        sessionIsTopic={openTopicId !== null}
         question={search.ask}
         fullScreen={narrow}
         panelOpen={agentPanel.open}

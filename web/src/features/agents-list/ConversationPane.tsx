@@ -32,6 +32,7 @@ export function ConversationPane({
   agentId,
   agentName,
   sessionId,
+  sessionIsTopic = false,
   question,
   fullScreen,
   panelOpen,
@@ -48,6 +49,7 @@ export function ConversationPane({
   agentId: string
   agentName: string
   sessionId?: string
+  sessionIsTopic?: boolean
   question?: string
   fullScreen: boolean
   panelOpen: boolean
@@ -78,7 +80,7 @@ export function ConversationPane({
     if (target && !unavailable) {
       target.postMessage(
         sessionId
-          ? { type: OPEN_SESSION_EVENT, sessionId, agentId }
+          ? { type: OPEN_SESSION_EVENT, sessionId, agentId, topic: sessionIsTopic }
           : { type: OPEN_AGENT_EVENT, agentRef: agentId },
         window.location.origin,
       )
@@ -87,7 +89,7 @@ export function ConversationPane({
     frameWindow.current = null
     setUnavailable(false)
     setFrame((current) => ({ src: conversationSrc(agentId, sessionId), epoch: current.epoch + 1 }))
-  }, [agentId, sessionId, unavailable])
+  }, [agentId, sessionId, sessionIsTopic, unavailable])
 
   const tell = useCallback((target: MessageEventSource | null, open: boolean) => {
     ;(target as Window | null)?.postMessage(

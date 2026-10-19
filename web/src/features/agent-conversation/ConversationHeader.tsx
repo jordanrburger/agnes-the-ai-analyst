@@ -43,7 +43,7 @@ function topicLimitWords(err: unknown): string {
   return 'The topic could not be started. Try again.'
 }
 
-async function startTopic(agentId: string, onDone: () => void) {
+export async function startTopic(agentId: string, onCreated: (topic: TopicItem) => void) {
   const prompt = (
     window as unknown as {
       promptModal?: (o: Record<string, string>) => Promise<string | null>
@@ -59,9 +59,7 @@ async function startTopic(agentId: string, onDone: () => void) {
   const title = raw?.trim()
   if (!title) return
   try {
-    const topic = await conversationApi.newTopic(agentId, title)
-    onDone()
-    openTopic(agentId, topic)
+    onCreated(await conversationApi.newTopic(agentId, title))
   } catch (err) {
     toast(topicLimitWords(err), 'error')
   }
@@ -122,7 +120,14 @@ function Switcher({
           </DropdownMenu.Item>
         ) : null}
         {topics ? (
-          <DropdownMenu.Item onSelect={() => void startTopic(detail.agentId, onTopicsChanged)}>
+          <DropdownMenu.Item
+            onSelect={() =>
+              void startTopic(detail.agentId, (created) => {
+                onTopicsChanged()
+                openTopic(detail.agentId, created)
+              })
+            }
+          >
             New topic…
           </DropdownMenu.Item>
         ) : null}

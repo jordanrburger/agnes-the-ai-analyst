@@ -8864,6 +8864,12 @@ window.addEventListener("message", (e) => {
   if (data.type === "agnes:open-agent-conversation" && typeof data.agentRef === "string" && data.agentRef) {
     _switchAgentConversation({ agentRef: data.agentRef });
   } else if (data.type === "agnes:open-session" && typeof data.sessionId === "string" && data.sessionId) {
+    if (data.topic === true && typeof data.agentId === "string" && data.agentId) {
+      _journeyStart("chat_open");
+      openTopicConversation({ session_id: data.sessionId, agent_id: data.agentId, title: null, message_count: null })
+        .catch((err) => console.error("chat: could not open the topic", err));
+      return;
+    }
     _switchAgentConversation({ sessionId: data.sessionId, agentId: typeof data.agentId === "string" ? data.agentId : null });
   }
 });

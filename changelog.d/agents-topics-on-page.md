@@ -5,6 +5,9 @@
   topic, starts a new topic, and renames or marks the open topic done. Links
   to a topic in Chat, including older notifications, open it on the Agents
   page.
+- **The open agent's topics are listed under it on the Agents page**, with
+  unread marks, New topic and the done topics, so switching between topics
+  needs one click and every open topic is in view.
 - **The sidebar's Agents section shows topics as a tree under each agent.**
   The "Your topics" header is gone; a folded agent shows how many open topics
   it has, and New topic stays on the agent's row.
