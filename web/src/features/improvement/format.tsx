@@ -1,7 +1,7 @@
 import { Badge } from '@keboola/design'
 import type { ComponentProps } from 'react'
 import { AppLink, dayAndClock } from '../../patterns'
-import type { Domain, Item, ProposalSummary } from './types'
+import type { Domain, ProposalSummary } from './types'
 
 type BadgeColor = ComponentProps<typeof Badge>['color']
 
@@ -122,60 +122,21 @@ export function whyText(
 
 export type SharedWith = ProposalSummary['shared_with']
 
-export function domainName(domains: readonly Domain[], id: string): string {
-  return domains.find((d) => d.id === id)?.name ?? id
+const DOMAIN_CATALOG_LIMIT = 200
+
+export function isUnknownDomain(domains: readonly Domain[], id: string): boolean {
+  const complete = domains.length > 0 && domains.length < DOMAIN_CATALOG_LIMIT
+  return complete && !domains.some((domain) => domain.id === id)
 }
 
-export function sharedWithText(shared: SharedWith, domains: readonly Domain[]): string {
-  if (shared.kind === 'everyone') return 'Everyone'
-  if (shared.kind === 'admins_only') return 'Admins only'
-  const groups = shared.groups.join(', ')
-  if (shared.narrowed_by.length === 0) return groups
-  return `${groups} who also have ${shared.narrowed_by.map((id) => domainName(domains, id)).join(', ')}`
-}
-
-export function sharedWithHint(shared: SharedWith, domains: readonly Domain[]): string | null {
-  if (shared.unshared_domains.length === 0) return null
-  const names = shared.unshared_domains.map((id) => domainName(domains, id)).join(', ')
-  return shared.kind === 'admins_only'
-    ? `${names} is not shared with any group, so only admins receive this`
-    : `${names} is not shared with any group`
+export function domainLabel(domains: readonly Domain[], id: string): string {
+  const known = domains.find((d) => d.id === id)
+  if (known) return known.name
+  return isUnknownDomain(domains, id) ? 'Unknown domain' : 'Domain'
 }
 
 export function accessPath(domainId: string): string {
   return `/admin/access?resource=${encodeURIComponent(`memory_domain:${domainId}`)}`
-}
-
-export function SharedWithCell({
-  shared,
-  domainIds,
-  domains,
-  retired = false,
-}: {
-  shared: SharedWith
-  domainIds: readonly string[]
-  domains: readonly Domain[]
-  retired?: boolean
-}) {
-  const hint = retired ? 'A retired item reaches no one' : sharedWithHint(shared, domains)
-  return (
-    <span className="tw:flex tw:flex-col tw:gap-1" title={hint ?? undefined}>
-      <span>{retired ? 'No one (retired)' : sharedWithText(shared, domains)}</span>
-      {domainIds.length > 0 && (
-        <span className="tw:flex tw:flex-wrap tw:gap-1">
-          {domainIds.map((id) => (
-            <Badge
-              key={id}
-              variant="pill"
-              color={shared.unshared_domains.includes(id) ? 'orange-inverse' : 'gray-inverse'}
-            >
-              {domainName(domains, id)}
-            </Badge>
-          ))}
-        </span>
-      )}
-    </span>
-  )
 }
 
 export interface CheckState {
@@ -343,10 +304,17 @@ export function nextStep(
   if (!WAITING_STATUSES.includes(proposal.status)) return null
   const shared = proposal.shared_with
   if (shared.kind === 'admins_only' && shared.unshared_domains.length > 0) {
-    const first = shared.unshared_domains[0]!
-    const names = shared.unshared_domains.map((id) => domainName(domains, id)).join(', ')
+    const known = shared.unshared_domains.filter((id) => !isUnknownDomain(domains, id))
+    const first = known[0]
+    if (first === undefined)
+      return {
+        label: 'Pick an existing domain',
+        detail:
+          'A domain on this proposal no longer exists. Choose another domain when you approve it, or only admins receive this.',
+      }
+    const names = known.map((id) => domainLabel(domains, id)).join(', ')
     return {
-      label: `Share ${domainName(domains, first)} first`,
+      label: `Share ${domainLabel(domains, first)} first`,
       detail: `Share ${names} with a group on Access, or only admins receive this.`,
       href: accessPath(first),
     }
@@ -417,8 +385,4 @@ export function NextStepCell({
       </AppLink>
     )
   return <span title={step.detail}>{step.label}</span>
-}
-
-export function itemSharedWith(item: Pick<Item, 'shared_with'>): SharedWith {
-  return item.shared_with
 }
