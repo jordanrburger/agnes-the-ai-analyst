@@ -11,3 +11,9 @@
 - **The sidebar's Agents section shows topics as a tree under each agent.**
   The "Your topics" header is gone; a folded agent shows how many open topics
   it has, and New topic stays on the agent's row.
+
+### Fixed
+- **Picking a run in the agent panel while a topic is open now opens the main
+  conversation at that run**, instead of doing nothing. A run picked in the
+  panel also stays in view when the conversation opens on a card that needs
+  you.

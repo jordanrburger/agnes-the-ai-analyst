@@ -8655,6 +8655,7 @@ function _createRunCards({ api: runApi, getHost, getSlot, getComposer, giveUpScr
     const host = getHost();
     if (host) _scrollIntoClearBand(host, target, reducedMotion() ? "auto" : "smooth");
     pulse(target);
+    if (state.detail) state.landedFor = keyOf(state.detail);
   }
 
   function endPending() {
@@ -8820,7 +8821,11 @@ function _openRunConversation(sessionId, live) {
 }
 
 function _showRun(runId) {
-  if (runId) _runCards.showRun(runId, _openRunConversation);
+  if (!runId) return;
+  const detail = _agentConvDetail;
+  const agent = detail && detail.topic ? _agentById(detail.agentId) : null;
+  _runCards.showRun(runId, _openRunConversation);
+  if (agent) _openAgentConversationOrFail(_agentPostKey(agent));
 }
 
 window.addEventListener("agnes:show-run", (e) => _showRun(e.detail && e.detail.runId));
