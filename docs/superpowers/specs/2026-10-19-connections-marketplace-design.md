@@ -116,9 +116,8 @@ with the same states and actions.
   whole instance, not per group. Decided by the product owner.
 - For the merged Keboola card it is the count of distinct users with at least
   one regional connection.
-- Below 3 users the count is not shown; the card shows `New` and "Be one of the
-  first to try it" instead, so nobody can be identified. (My call: threshold
-  3.)
+- Below 3 users the count is not shown; the card says "Be one of the first to
+  try it" instead, so nobody can be identified. (My call: threshold 3.)
 - `Popular` marks the three most-connected tools, each with at least 3 users.
   (My call.)
 - Names, avatars or any per-user data never leave the server. The coloured dots
