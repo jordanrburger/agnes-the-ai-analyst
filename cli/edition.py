@@ -5,6 +5,7 @@ import sys
 from pathlib import Path
 from typing import NoReturn
 
+import click
 import typer
 
 from cli.commands.self_upgrade import APP_BUNDLE_MARKER
@@ -52,9 +53,10 @@ def is_supported_in_app(path: list[str]) -> bool:
     return not path or path[0] in APP_EDITION_COMMANDS
 
 
-def invoked_command_path(root, argv: list[str]) -> list[str]:
+def resolve_invocation(root, argv: list[str]):
     path: list[str] = []
     command = root
+    rest = list(argv)
     for word in argv:
         if word.startswith("-"):
             continue
@@ -63,7 +65,25 @@ def invoked_command_path(root, argv: list[str]) -> list[str]:
             break
         path.append(word)
         command = child
-    return path
+        rest.remove(word)
+    return path, command, rest
+
+
+def wants_json(command, args: list[str]) -> bool:
+    try:
+        with command.make_context("agnes", list(args), resilient_parsing=True) as context:
+            values = dict(context.params)
+    except click.ClickException:
+        return False
+    for param in command.params:
+        if not isinstance(param, click.Option):
+            continue
+        value = values.get(param.name)
+        if "--json" in param.opts and value is True:
+            return True
+        if {"--format", "-f"} & set(param.opts) and str(value).lower() == "json":
+            return True
+    return False
 
 
 def _render(code: str, message: str, path: list[str], as_json: bool) -> None:

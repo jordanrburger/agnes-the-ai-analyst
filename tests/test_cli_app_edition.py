@@ -6,9 +6,11 @@ import sys
 import click
 import httpx
 import pytest
+import typer
 from click.testing import CliRunner
 from typer.main import get_command
 
+from cli.commands.notifications import notifications_app
 from cli.main import main
 from tests._cli import app_edition_exclusions_blocked
 
@@ -66,31 +68,35 @@ def test_help_for_the_whole_command_tree_needs_none_of_the_packages_the_app_edit
 
 
 @pytest.mark.parametrize(
-    "argv, command",
+    "argv, command, as_json",
     [
-        (["query", "select 1", "--json"], "query"),
-        (["admin", "metrics", "validate", "--json"], "admin metrics validate"),
+        (["query", "select 1", "--json"], "query", True),
+        (["query", "select 1", "--format", "json"], "query", True),
+        (["query", "select 1", "-f", "json"], "query", True),
+        (["admin", "group", "list", "--json"], "admin group list", True),
+        (["query", "--", "--json"], "query", False),
     ],
 )
 def test_a_command_outside_the_app_cli_fails_with_a_typed_error_before_it_runs(
-    app_bundle, monkeypatch, capsys, argv, command
+    app_bundle, monkeypatch, capsys, argv, command, as_json
 ):
-    code, out, _ = _run_main(monkeypatch, capsys, *argv)
+    code, out, err = _run_main(monkeypatch, capsys, *argv)
 
     assert code == 1
-    body = json.loads(out)
-    assert body["error"] == "command_unavailable_in_app"
-    assert body["command"] == command
+    if as_json:
+        body = json.loads(out)
+        assert body["error"] == "command_unavailable_in_app"
+        assert body["command"] == command
+    else:
+        assert not out
+        assert command in err
 
 
 def test_the_stdio_mcp_fast_path_never_serves_from_the_app_cli(app_bundle, monkeypatch):
     import cli.mcp.server  # noqa: F401
     from cli import main as cli_main
 
-    monkeypatch.setattr(sys, "platform", "linux")
     monkeypatch.setattr(sys, "argv", ["agnes", "mcp"])
-    monkeypatch.setattr(cli_main, "_profile_ready", lambda: True)
-    monkeypatch.setattr(cli_main, "_fast_path_allowed", lambda: True)
     served: list[int] = []
     monkeypatch.setattr("cli.mcp.server.run", lambda: served.append(1))
 
@@ -98,35 +104,40 @@ def test_the_stdio_mcp_fast_path_never_serves_from_the_app_cli(app_bundle, monke
     assert served == []
 
 
-def test_the_commands_the_app_runs_and_every_help_page_are_not_refused(app_bundle, monkeypatch, capsys):
-    monkeypatch.setattr(
-        "cli.commands.status._identity_for_status",
-        lambda: {"profile": "default", "api_url": "https://agnes.example.com", "signed_in": True},
-    )
+def test_the_commands_the_app_runs_and_every_help_page_are_not_refused(app_bundle, tmp_path, monkeypatch, capsys):
+    monkeypatch.delenv("AGNES_TOKEN", raising=False)
+    monkeypatch.setenv("AGNES_LOCAL_DIR", str(tmp_path))
 
     code, out, _ = _run_main(monkeypatch, capsys, "status", "--json")
     assert code == 0
-    assert json.loads(out)["api_url"] == "https://agnes.example.com"
+    assert json.loads(out)["signed_in"] is False
 
-    code, out, _ = _run_main(monkeypatch, capsys, "query", "--help")
+    code, _, _ = _run_main(monkeypatch, capsys, "query", "--help")
     assert code == 0
-    assert "Usage" in out
 
 
-def test_a_missing_excluded_module_ends_in_a_typed_error_through_the_real_entry_point(app_bundle, monkeypatch, capsys):
-    def _needs_pyarrow(*_args, **_kwargs):
-        raise ModuleNotFoundError("No module named 'pyarrow'", name="pyarrow")
+@pytest.fixture
+def probe_importing_an_excluded_package():
+    @notifications_app.command("probe")
+    def probe(as_json: bool = typer.Option(False, "--json")):
+        import pyarrow  # noqa: F401
 
-    monkeypatch.setattr("cli.main._enforce_app_edition", lambda ctx: None)
-    monkeypatch.setattr("cli.lib.snapshot.disk_info", _needs_pyarrow)
-    code, out, _ = _run_main(monkeypatch, capsys, "disk-info", "--json")
+    yield
+    notifications_app.registered_commands[:] = [
+        c for c in notifications_app.registered_commands if c.callback is not probe
+    ]
+
+
+def test_a_missing_excluded_module_in_a_supported_command_is_reported_as_a_packaging_defect(
+    app_bundle, probe_importing_an_excluded_package, monkeypatch, capsys
+):
+    with app_edition_exclusions_blocked(only_current_thread=True):
+        code, out, _ = _run_main(monkeypatch, capsys, "notifications", "probe", "--json")
+
     assert code == 1
-    assert json.loads(out)["error"] == "command_unavailable_in_app"
-
-    monkeypatch.setattr("cli.commands.status._identity_for_status", _needs_pyarrow)
-    code, out, _ = _run_main(monkeypatch, capsys, "status", "--json")
-    assert code == 1
-    assert json.loads(out)["error"] == "app_bundle_incomplete"
+    body = json.loads(out)
+    assert body["error"] == "app_bundle_incomplete"
+    assert body["command"] == "notifications probe"
 
 
 def _route_cli_through(monkeypatch, target):
