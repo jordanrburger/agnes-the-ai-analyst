@@ -4,6 +4,7 @@ import { DomainCell } from './DomainCell'
 import {
   ACTION_LABELS,
   CheckBadge,
+  domainLabel,
   label,
   NextStepCell,
   proposalChange,
@@ -41,7 +42,6 @@ export function proposalSearchText(row: ProposalSummary): string[] {
 }
 
 export function proposalFacets(domains: Domain[], showTarget: boolean): Facet<ProposalSummary>[] {
-  const names = new Map(domains.map((d) => [d.id, d.name]))
   const facets: Facet<ProposalSummary>[] = [
     {
       key: 'action',
@@ -52,7 +52,7 @@ export function proposalFacets(domains: Domain[], showTarget: boolean): Facet<Pr
       key: 'domain',
       label: 'Domain',
       multi: true,
-      values: (row) => row.domain_ids.map((id) => names.get(id) ?? id),
+      values: (row) => row.domain_ids.map((id) => domainLabel(domains, id)),
     },
   ]
   if (showTarget)

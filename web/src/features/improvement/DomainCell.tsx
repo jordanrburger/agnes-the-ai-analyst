@@ -1,7 +1,6 @@
 import { Badge } from '@keboola/design'
 import { InfoTip } from '../../patterns'
-import { domainName } from './format'
-import { isUnknownDomain } from './reach'
+import { domainLabel, isUnknownDomain } from './format'
 import type { Domain } from './types'
 
 export function DomainCell({
@@ -32,7 +31,7 @@ export function DomainCell({
             variant="pill"
             color={unsharedIds.includes(id) ? 'orange-inverse' : 'gray-inverse'}
           >
-            {domainName(domains, id)}
+            {domainLabel(domains, id)}
           </Badge>
         ),
       )}

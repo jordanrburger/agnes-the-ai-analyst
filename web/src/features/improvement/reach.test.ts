@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { describeReach, isUnknownDomain } from './reach'
+import { isUnknownDomain } from './format'
+import { describeReach } from './reach'
 import type { Domain } from './types'
 
 const domains: Domain[] = [

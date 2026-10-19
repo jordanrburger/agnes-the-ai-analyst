@@ -1,4 +1,4 @@
-import { domainName, type SharedWith } from './format'
+import { domainLabel, isUnknownDomain, type SharedWith } from './format'
 import type { Domain } from './types'
 
 export interface Reach {
@@ -7,14 +7,8 @@ export interface Reach {
   fixDomainId: string | null
 }
 
-export function isUnknownDomain(domains: readonly Domain[], id: string): boolean {
-  return domains.length > 0 && !domains.some((domain) => domain.id === id)
-}
-
 function namesOf(domains: readonly Domain[], ids: readonly string[]): string {
-  return ids
-    .map((id) => (isUnknownDomain(domains, id) ? 'Unknown domain' : domainName(domains, id)))
-    .join(', ')
+  return ids.map((id) => domainLabel(domains, id)).join(', ')
 }
 
 function firstKnown(domains: readonly Domain[], ids: readonly string[]): string | null {

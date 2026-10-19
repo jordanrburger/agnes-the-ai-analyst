@@ -122,8 +122,14 @@ export function whyText(
 
 export type SharedWith = ProposalSummary['shared_with']
 
-export function domainName(domains: readonly Domain[], id: string): string {
-  return domains.find((d) => d.id === id)?.name ?? id
+export function isUnknownDomain(domains: readonly Domain[], id: string): boolean {
+  return domains.length > 0 && !domains.some((domain) => domain.id === id)
+}
+
+export function domainLabel(domains: readonly Domain[], id: string): string {
+  const known = domains.find((d) => d.id === id)
+  if (known) return known.name
+  return domains.length > 0 ? 'Unknown domain' : 'Domain'
 }
 
 export function accessPath(domainId: string): string {
@@ -295,10 +301,17 @@ export function nextStep(
   if (!WAITING_STATUSES.includes(proposal.status)) return null
   const shared = proposal.shared_with
   if (shared.kind === 'admins_only' && shared.unshared_domains.length > 0) {
-    const first = shared.unshared_domains[0]!
-    const names = shared.unshared_domains.map((id) => domainName(domains, id)).join(', ')
+    const known = shared.unshared_domains.filter((id) => !isUnknownDomain(domains, id))
+    const first = known[0]
+    if (first === undefined)
+      return {
+        label: 'Pick an existing domain',
+        detail:
+          'A domain on this proposal no longer exists. Choose another domain when you approve it, or only admins receive this.',
+      }
+    const names = known.map((id) => domainLabel(domains, id)).join(', ')
     return {
-      label: `Share ${domainName(domains, first)} first`,
+      label: `Share ${domainLabel(domains, first)} first`,
       detail: `Share ${names} with a group on Access, or only admins receive this.`,
       href: accessPath(first),
     }

@@ -1,6 +1,6 @@
 import { TitleCell, Timestamp, type Column, type Facet } from '../../patterns'
 import { DomainCell } from './DomainCell'
-import { ITEM_VERIFICATION_LABELS, label } from './format'
+import { domainLabel, ITEM_VERIFICATION_LABELS, label } from './format'
 import { itemPath } from './paths'
 import { ReachCell } from './ReachCell'
 import type { Domain, Item } from './types'
@@ -12,23 +12,17 @@ export const ITEM_VIEWS: readonly { id: ItemView; label: string }[] = [
   { id: 'retired', label: 'Retired' },
 ]
 
-export function domainNames(domains: Domain[], ids: readonly string[]): string {
-  const names = new Map(domains.map((d) => [d.id, d.name]))
-  return ids.map((id) => names.get(id) ?? id).join(', ')
-}
-
 export function itemSearchText(row: Item): string[] {
   return [row.title, row.statement]
 }
 
 export function itemFacets(domains: Domain[]): Facet<Item>[] {
-  const names = new Map(domains.map((d) => [d.id, d.name]))
   return [
     {
       key: 'domain',
       label: 'Domain',
       multi: true,
-      values: (row) => row.domain_ids.map((id) => names.get(id) ?? id),
+      values: (row) => row.domain_ids.map((id) => domainLabel(domains, id)),
     },
     {
       key: 'verification',
